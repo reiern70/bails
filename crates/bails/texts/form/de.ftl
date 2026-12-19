@@ -2,6 +2,7 @@
 ### `Texts::builder().form_texts(&["de"])`. { $label } is the field's label, and the bounds, { $min } and
 ### { $max }, are numbers of characters in the lengths' messages.
 
+already-sent = Dieses Formular wurde bereits gesendet. Prüfen Sie es, bevor Sie es erneut senden.
 required = „{ $label }“ ist ein Pflichtfeld.
 not-a-number = „{ $label }“ muss eine Zahl sein.
 not-an-integer = „{ $label }“ muss eine ganze Zahl sein.
@@ -14,12 +15,16 @@ not-a-choice = „{ $label }“ muss eine der Auswahlmöglichkeiten sein.
 too-short = „{ $label }“ muss mindestens { $min } Zeichen lang sein.
 too-long = „{ $label }“ darf höchstens { $max } Zeichen lang sein.
 length-out-of-range = „{ $label }“ muss zwischen { $min } und { $max } Zeichen lang sein.
+too-few = „{ $label }“: Wählen Sie mindestens { $min } aus.
+too-many = „{ $label }“: Wählen Sie höchstens { $max } aus.
+count-out-of-range = „{ $label }“: Wählen Sie zwischen { $min } und { $max } aus.
 too-small = „{ $label }“ muss mindestens { $min } sein.
 too-large = „{ $label }“ darf höchstens { $max } sein.
 out-of-range = „{ $label }“ muss zwischen { $min } und { $max } liegen.
 no-match = „{ $label }“ hat nicht die erwartete Form.
 not-an-email = „{ $label }“ muss eine E-Mail-Adresse sein, etwa name@example.com.
 not-a-url = „{ $label }“ muss eine Webadresse sein, etwa https://example.com.
+not-a-card-number = „{ $label }“ muss eine gültige Kartennummer sein.
 not-equal = „{ $label }“ muss mit „{ $other }“ übereinstimmen.
 not-the-same = „{ $label }“ muss mit dem Feld übereinstimmen, das es wiederholt.
 input-not-kept = Das Formular enthielt zu viel, um „{ $label }“ zu behalten: Füllen Sie dieses Feld erneut aus.

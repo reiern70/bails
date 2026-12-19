@@ -824,7 +824,7 @@ async fn widths_the_keys_gave_go_before_a_call_that_draws_the_table_again() {
     tab.wait_for(&format!("Math.abs({} - {widened}) < 1.5", width("name")))
         .await;
 
-    tab.run("location.reload()").await;
+    tab.reload().await;
     tab.wait_for("window.Bails !== undefined && document.querySelector('#bails-people > colgroup') !== null")
         .await;
     tab.wait_for(&format!("Math.abs({} - {widened}) < 1.5", width("name")))
@@ -852,7 +852,7 @@ async fn a_table_as_wide_as_its_parent_keeps_that_width_its_empty_last_column_ta
     );
 
     tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
-    tab.run("location.reload()").await;
+    tab.reload().await;
     tab.wait_for("window.Bails !== undefined && document.querySelector('#bails-people > colgroup') !== null")
         .await;
     tab.wait_for(&format!("{filler} > {before} + 20")).await;
@@ -872,7 +872,7 @@ async fn a_table_as_wide_as_its_parent_keeps_that_width_its_empty_last_column_ta
     assert!(kept >= 47.5, "the empty column keeps its width: {kept}");
 
     tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
-    tab.run("location.reload()").await;
+    tab.reload().await;
     tab.wait_for("window.Bails !== undefined && document.querySelector('#bails-people > colgroup') !== null")
         .await;
     tab.wait_for(&format!("{gap} < -10")).await;

@@ -318,8 +318,7 @@ async fn a_json_tree_loads_a_branchs_children_once_builds_them_as_text_and_the_s
     );
     assert!(tab.eval::<bool>("window.kept === true").await, "no link was followed");
 
-    tab.run("window.before = true; location.reload()").await;
-    tab.wait_for("window.before === undefined").await;
+    tab.reload().await;
     ready(&tab).await;
     assert_eq!(
         tab.eval::<String>(&shown("json")).await,

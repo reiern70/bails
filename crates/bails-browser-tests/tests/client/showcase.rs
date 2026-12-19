@@ -271,7 +271,23 @@ async fn the_dates_are_told_below_the_form_and_the_calendars_take_the_locale_cho
     tab.wait_for("document.getElementById('bails-form:born-control-calendar').matches(':popover-open')")
         .await;
     let after: String = tab.eval(first_day).await;
-    assert_eq!(after, "Monday", "the first day of the week changes with the locale");
+    assert_eq!(
+        after, "Montag",
+        "the first day of the week and its name change with the locale"
+    );
+    let shown: String = tab
+        .eval("document.getElementById('bails-form:born-control-text').value")
+        .await;
+    assert_eq!(shown, "20.05.1990");
+
+    // A date typed as Germany writes it is sent as ISO text.
+    tab.run(
+        "const box = document.getElementById('bails-form:born-control-text'); box.value = '3.2.1991'; \
+         box.dispatchEvent(new Event('change', { bubbles: true }))",
+    )
+    .await;
+    tab.wait_for("byPath('choices').textContent.startsWith('Born Feb 3, 1991;')")
+        .await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -362,6 +378,33 @@ async fn a_double_click_issues_one_invoice() {
     for address in ["/double-submit", "/double-submit?veil=off"] {
         issues_one_invoice(address).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_double_click_without_the_veil_is_refused_with_a_message() {
+    let (_server, browser, tab) = page("/double-submit?veil=off").await;
+
+    tab.double_click(&by_path("form:issue")).await;
+    tab.wait_for("byPath('form:errors').textContent.includes('already sent')")
+        .await;
+    assert_eq!(
+        tab.eval::<usize>("byPath('issued').querySelectorAll('tbody tr').length")
+            .await,
+        1
+    );
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_double_click_with_both_protections_off_issues_two_invoices() {
+    let (_server, browser, tab) = page("/double-submit?veil=off&version=off").await;
+
+    tab.double_click(&by_path("form:issue")).await;
+    tab.wait_for("byPath('issued').querySelectorAll('tbody tr').length === 2")
+        .await;
+    assert!(browser.take_violations().is_empty());
 }
 
 /// A double click on the page at `address` issues one invoice.
@@ -901,7 +944,7 @@ async fn two_files_go_at_once_and_those_unfinished_are_listed_after_a_reload_and
     tab.wait_for(&format!("{states} === 'queued,uploading,uploading'"))
         .await;
 
-    tab.run("location.reload()").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for("byPath('tracked').querySelectorAll('li').length === 2")
         .await;
@@ -1365,8 +1408,7 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
         .await;
 
     // The old document shows the same columns, so its mark has to be gone before the new one is read.
-    tab.run("window.reloaded = false; location.reload()").await;
-    tab.wait_for("window.reloaded === undefined").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for(&format!("{GRID_COLUMNS} === '{arranged}'")).await;
 
@@ -1703,6 +1745,55 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
     // The close link closes it, and the server follows.
     tab.click(&format!("{window} a.antilia-floating-panel-close")).await;
     tab.wait_for(&format!("!({})", floating("users:edit"))).await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn escape_leaves_the_bean_grids_floating_form_open_over_changes_and_over_errors() {
+    let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
+    let open = floating("users:edit");
+    tab.run(
+        "window.closes = 0; document.addEventListener('click', (event) => { \
+         if (event.target.closest('a.antilia-floating-panel-close')) { window.closes += 1; } }, true)",
+    )
+    .await;
+
+    // A user's form not touched closes.
+    tab.click("a[data-dt-action='antilia-crud-edit']:not(.ant-data-table-icon-action)")
+        .await;
+    tab.wait_for(&open).await;
+    tab.wait_for("document.activeElement === byPath('users:edit:form:fields:first_name')")
+        .await;
+    tab.press("Escape").await;
+    tab.wait_for(&format!("!({open})")).await;
+    assert_eq!(tab.eval::<u32>("window.closes").await, 1);
+
+    // Changed, it stays, with what was typed.
+    tab.click("[data-dt-action='antilia-crud-new']").await;
+    tab.wait_for(&open).await;
+    tab.type_into(&by_path("users:edit:form:fields:first_name"), "Ada")
+        .await;
+    tab.press("Escape").await;
+    assert_eq!(tab.eval::<u32>("window.closes").await, 1);
+
+    // Refused, its fields are written with what was typed, and it stays.
+    tab.run("byPath('users:edit:form').noValidate = true").await;
+    tab.click(&by_path("users:edit:form:save")).await;
+    tab.wait_for("byPath('users:edit:form')?.dataset.modified === 'true'")
+        .await;
+    assert_eq!(
+        tab.eval::<String>("byPath('users:edit:form:fields:first_name').defaultValue")
+            .await,
+        "Ada"
+    );
+    tab.press("Escape").await;
+    assert_eq!(tab.eval::<u32>("window.closes").await, 1);
+
+    // The close link closes it all the same.
+    tab.click("[bails\\:path='users:edit'] a.antilia-floating-panel-close")
+        .await;
+    tab.wait_for(&format!("!({open})")).await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -2192,8 +2283,7 @@ async fn drags_wider(path: &str, table: &str, column: &str) {
     .await;
     let resized: f64 = tab.eval(&width).await;
 
-    tab.run("window.reloaded = false; location.reload()").await;
-    tab.wait_for("window.reloaded === undefined").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for(&format!("Math.abs({width} - {resized}) < 3")).await;
     assert!(browser.take_violations().is_empty());
@@ -2429,8 +2519,7 @@ async fn the_resizables_are_dragged_keyed_reset_and_their_sizes_kept_by_the_serv
         )
     };
     // The old document satisfies the wait, so its mark has to be gone before the new one is read.
-    tab.run("window.reloaded = false; location.reload()").await;
-    tab.wait_for("window.reloaded === undefined").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for(&loaded(400)).await;
     tab.run("location.assign('/resizable')").await;
@@ -2955,11 +3044,8 @@ async fn the_desktops_windows_move_minimize_tile_and_launch_in_panes_and_the_ser
     );
     let tiled: String = tab.eval(&places).await;
 
-    tab.run("window.reloaded = false; location.reload()").await;
-    tab.wait_for(&format!(
-        "window.reloaded === undefined && document.readyState === 'complete' && {places} === {tiled:?}"
-    ))
-    .await;
+    tab.reload().await;
+    tab.wait_for(&format!("{places} === {tiled:?}")).await;
     started(&tab).await;
 
     choose_in(&tab, "bails-options:taskbar", "On the left").await;
@@ -3200,7 +3286,7 @@ async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_serv
     ))
     .await;
 
-    tab.run("location.reload()").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for(&format!(
         "{} && {}",
@@ -3529,7 +3615,7 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
     ))
     .await;
 
-    tab.run("location.reload()").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for(&format!(
         "{} && {}",
@@ -3747,7 +3833,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     let json_editor = "byPath('cases:files_case:files:json:form:editor')";
     tab.wait_for(&format!(
         "{json_editor}?.classList.contains('antilia-code-editor') && {json_editor}.offsetHeight > 0 && \
-         {}.querySelector('.antilia-tab-mark').hidden",
+         {}.querySelector('.antilia-tab-mark').hidden && {IDLE}",
         file_tab("json")
     ))
     .await;
@@ -3867,7 +3953,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     ))
     .await;
 
-    tab.run("location.reload()").await;
+    tab.reload().await;
     started(&tab).await;
     show_case(&tab, "notes_case").await;
     tab.wait_for(&format!(
@@ -4494,7 +4580,7 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
     tab.wait_for(&known("260 px of the width, the editor 20 % of the height"))
         .await;
 
-    tab.run("location.href = '/split-panel'").await;
+    tab.go("/split-panel").await;
     started(&tab).await;
     tab.wait_for(&format!("{files} === 260 && {editor} === 65")).await;
 

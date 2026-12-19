@@ -547,7 +547,7 @@ async fn an_upload_left_unfinished_is_offered_again_after_a_reload_and_goes_on_w
     // After a reload, the field asks the server how far it got, and offers to continue it with its file. The reload
     // breaks off the piece going: only the sending is slow, so the page loads as fast as ever.
     let before = album.server.exchanges().len();
-    tab.run("location.reload()").await;
+    tab.reload().await;
     let question = element("photos", ".antilia-resumable-upload-question");
     tab.wait_for(&format!(
         "{question} && !{question}.hidden && {question}.textContent.includes('Uploads you started earlier did not \
@@ -602,7 +602,7 @@ async fn an_upload_left_unfinished_can_be_discarded_and_another_session_never_se
     throttle(tab, Some(400_000.0)).await;
     choose(tab, "photos", &[("harbour.png", &PNG, size)]).await;
     album.first_piece(0).await;
-    tab.run("location.reload()").await;
+    tab.reload().await;
     tab.wait_for(&format!("{question} && !{question}.hidden")).await;
     let before = album.server.exchanges().len();
     tab.click(&within("photos", ".antilia-resumable-upload-question-cancel"))
@@ -626,7 +626,7 @@ async fn an_upload_left_unfinished_can_be_discarded_and_another_session_never_se
         .await
         .expect("the cookies cleared");
     let before = album.server.exchanges().len();
-    tab.run("location.reload()").await;
+    tab.reload().await;
     assert_eq!(album.answered(Method::HEAD, before).await, StatusCode::NOT_FOUND);
     taken_over(tab).await;
     tab.wait_for(&format!("{}.length === 0", remembered("photos"))).await;

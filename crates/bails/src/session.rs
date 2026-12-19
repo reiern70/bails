@@ -1426,6 +1426,8 @@ pub(crate) struct SessionCell {
     keeps_new: bool,
     /// The cookies the request's handlers set, which its answer gets (#239).
     cookies: crate::cookie::AnswerCookies,
+    /// The status and the headers the request's page gives its answer (#1122).
+    page_answer: crate::page_answer::PageAnswer,
 }
 
 impl SessionCell {
@@ -1435,6 +1437,7 @@ impl SessionCell {
             secret: [0; 32],
             keeps_new: false,
             cookies: crate::cookie::AnswerCookies::default(),
+            page_answer: Default::default(),
         }
     }
 
@@ -1447,6 +1450,11 @@ impl SessionCell {
     /// The cookies the request's handlers set, which its answer gets (#239).
     pub(crate) fn cookies(&self) -> &crate::cookie::AnswerCookies {
         &self.cookies
+    }
+
+    /// The status and the headers the request's page gives its answer (#1122).
+    pub(crate) fn page_answer(&self) -> &crate::page_answer::PageAnswer {
+        &self.page_answer
     }
 
     /// The same cell, whose session's key is made with `secret`; `keeps_new` when the request keeps the session it

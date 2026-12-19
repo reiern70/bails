@@ -205,6 +205,15 @@ export const TAB_FIELD = 'bails-tab';
 /** The field, with the value `1`, of a call sent beside an upload on its way (#811): it spends no render, makes no version. */
 export const BESIDE_FIELD = 'bails-beside';
 
+/**
+ * The attribute of a form that says what becomes of a submit made while another of it waits or is on its way (#1043):
+ * `refuse`, the server is sent it and tells the user, or `run`, it runs too. Without it, the client drops it.
+ */
+export const SENT_TWICE_ATTRIBUTE = 'data-bails-sent-twice';
+
+/** The field, with the value `1`, of a submit the form refuses as sent twice (#1043). */
+export const SENT_TWICE_FIELD = 'bails-sent-twice';
+
 /** The attribute of a form's button whose submit the client leaves to the browser, which posts the page whole (#471). */
 export const PAGE_SUBMIT_ATTRIBUTE = 'data-bails-page-submit';
 

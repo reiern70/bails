@@ -77,6 +77,7 @@ use bails::{App, AppBuilder, Mode, Texts};
 use frameworks::FrameworksExt;
 use serde::{Deserialize, Serialize};
 
+use errors::ErrorsPage;
 use product::Products;
 
 pub use address_book::AddressBookPage;
@@ -423,7 +424,7 @@ fn builder_keeping_uploads(mode: Mode, folder: &Path) -> AppBuilder {
 
 fn builder_of(mode: Mode, folder: &Path, products: Products) -> AppBuilder {
     popovers::started();
-    App::builder()
+    let builder = App::builder()
         .mount::<HomePage>("/")
         .mount::<AddressBookPage>("/address-book")
         .mount::<ShopPage>("/shop")
@@ -488,6 +489,9 @@ fn builder_of(mode: Mode, folder: &Path, products: Products) -> AppBuilder {
         .assets(style::ALL)
         .assets([&style::DOWNLOADS_PNG])
         .assets(pictures::ALL.iter().map(|(_, picture)| picture))
-        .error_pages(errors::ShowcaseErrors)
-        .mode(mode)
+        .mount::<ErrorsPage>("/error")
+        .mode(mode);
+    errors::KINDS
+        .into_iter()
+        .fold(builder, |builder, kind| builder.error_page::<ErrorsPage>(kind, ()))
 }

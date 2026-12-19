@@ -146,7 +146,7 @@ async fn the_page_the_browser_loads_makes_the_call_once_its_module_ran() {
     assert_eq!(notes(&tab).await, ["Saved 1 quietly."]);
     assert_eq!(tab.text(&by_id("bails-count")).await, "1");
 
-    tab.run("location.reload()").await;
+    tab.reload().await;
     tab.wait_for("document.readyState === 'complete' && window.Bails !== undefined")
         .await;
     tokio::time::sleep(Duration::from_millis(500)).await;

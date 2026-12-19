@@ -227,13 +227,17 @@
 //! | `not-json` | `$line`, `$column` | Name must be JSON, which it stops being at line 2, column 8. |
 //! | `not-a-choice` | | Name must be one of the choices. |
 //! | `too-short`, `too-long` | `$min`, `$max` | Name must be at least 2 characters long. |
+//! | `already-sent` | | This form was already sent. Check it before you send it again. |
 //! | `input-not-kept` | | Name could not be kept, as the form held too much: type it again. |
 //! | `length-out-of-range` | `$min`, `$max` | Name must be between 2 and 40 characters long. |
+//! | `too-few`, `too-many` | `$min`, `$max` | Topics takes at least 2 choices. |
+//! | `count-out-of-range` | `$min`, `$max` | Topics takes between 2 and 4 choices. |
 //! | `too-small`, `too-large` | `$min`, `$max` | Name must be at least 18. |
 //! | `out-of-range` | `$min`, `$max` | Name must be between 1 and 9. |
 //! | `no-match` | `$pattern` | Name is not in the expected form. |
 //! | `not-an-email` | | Name must be an email address, such as `name@example.com`. |
 //! | `not-a-url` | `$schemes` | Name must be a web address, such as `https://example.com`. |
+//! | `not-a-card-number` | | Name must be a valid card number. |
 //! | `not-equal` | `$other` | Repeat must be the same as Email. |
 //! | `not-the-same` | | Repeat must match the field it repeats. |
 //! | `file-too-large` | `$file`, `$size` | Photo takes files of at most 2 MB: beach.png is larger. |
@@ -294,7 +298,10 @@ mod text_choices;
 mod uploaded;
 mod validate;
 
-use crate::ajax::{AjaxAttributes, EVENT_ATTRIBUTE_PREFIX, STATE_FIELD, TOKEN_FIELD, TYPING_DEBOUNCE, VALIDATE_EVENT};
+use crate::ajax::{
+    AjaxAttributes, EVENT_ATTRIBUTE_PREFIX, SENT_TWICE_ATTRIBUTE, STATE_FIELD, TOKEN_FIELD, TYPING_DEBOUNCE,
+    VALIDATE_EVENT,
+};
 use crate::asset::Asset;
 use crate::component::{child_of, for_each_child_of, no_such_event};
 use crate::{
@@ -322,10 +329,12 @@ pub use panel::FieldPanel;
 pub(crate) use panel::{AroundParts, Reading};
 pub use text_choices::{ChoiceKey, TextChoices};
 pub use uploaded::UploadedFile;
+pub(crate) use validate::Later;
 #[cfg(feature = "regex")]
 pub use validate::Pattern;
 pub use validate::{
-    Email, Equal, EqualValue, FormTextsExt, Length, Range, Url, ValidationError, Validator, form_text_languages,
+    Awaiting, CardNetwork, Checked, Checks, Count, CreditCard, Email, Equal, EqualValue, FormTextsExt, Length, Range,
+    Unchecked, Url, ValidationError, Validator, form_text_languages, validate_within,
 };
 
 pub(crate) use file_fields::GRANT_SEPARATOR;
@@ -366,6 +375,20 @@ pub enum FormPart<'a, S> {
     Button(&'a dyn Submitter<S>),
 }
 
+/// What becomes of a form's submit sent again before the page showed what the first one made (#1043), as by a double
+/// click, or again from the same render: [`Form::sent_twice`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SentTwice {
+    /// It runs nothing, and is answered as the first was: the user is told nothing.
+    #[default]
+    Answered,
+    /// It runs nothing, and the form gets the error `already-sent`, as one that refuses its input; or, when the page
+    /// shows errors already, it keeps them.
+    Refused,
+    /// It runs as the first did, on the page the first left: a double click does the work twice.
+    Runs,
+}
+
 /// What Bails asks of a form when it is submitted, besides its children: its own checks and its handler.
 pub trait FormHandler<S>: Send + Sync {
     /// The form's own checks, of the state with every field's input written into it: one error for each that fails.
@@ -386,6 +409,11 @@ pub trait FormHandler<S>: Send + Sync {
     /// it is submitted itself (#163); see [Forms inside forms](self#forms-inside-forms). `false` by default.
     fn independent(&self) -> bool {
         false
+    }
+
+    /// What becomes of a submit of it sent twice (#1043); see [`Form::sent_twice`].
+    fn sent_twice(&self) -> SentTwice {
+        SentTwice::default()
     }
 
     /// Whether the form checks its input as the user types, without taking it (#186): its event
@@ -480,6 +508,7 @@ pub struct Form<S, C = ()> {
     validating: Option<Handler<S>>,
     validators: Vec<Box<dyn Validator<S>>>,
     independent: bool,
+    sent_twice: SentTwice,
     default_button: Option<String>,
 }
 
@@ -493,6 +522,7 @@ impl<S, C> Form<S, C> {
             validating: None,
             validators: Vec::new(),
             independent: false,
+            sent_twice: SentTwice::default(),
             default_button: None,
         }
     }
@@ -534,6 +564,24 @@ impl<S, C> Form<S, C> {
     /// ```
     pub fn independent(mut self) -> Self {
         self.independent = true;
+        self
+    }
+
+    /// The same form, whose submit sent twice is `sent_twice` (#1043): answered as the first by default, refused with
+    /// the message `already-sent`, or run too. A form inside another says it for its own submits alone.
+    ///
+    /// A submit sent twice goes where the first sent the browser, when it did. One with files that the browser sends
+    /// twice without the JavaScript client is answered as the first was, whatever the form says.
+    ///
+    /// ```
+    /// # use bails::{Form, form::SentTwice};
+    /// # struct Invoice;
+    /// # fn invoice<C>(children: C) -> Form<Invoice, C> {
+    /// Form::new(children).sent_twice(SentTwice::Refused)
+    /// # }
+    /// ```
+    pub fn sent_twice(mut self, sent_twice: SentTwice) -> Self {
+        self.sent_twice = sent_twice;
         self
     }
 
@@ -649,6 +697,11 @@ impl<S, C: Children<S>> Component<S> for Form<S, C> {
             cx.set_bails_attribute("action", &url);
             cx.set_bails_attribute("method", "post");
             cx.set_bails_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}submit"), &url);
+            match self.sent_twice {
+                SentTwice::Answered => {}
+                SentTwice::Refused => cx.set_bails_attribute(SENT_TWICE_ATTRIBUTE, "refuse"),
+                SentTwice::Runs => cx.set_bails_attribute(SENT_TWICE_ATTRIBUTE, "run"),
+            }
             if self.validating.is_some() {
                 let url = cx.event_url(VALIDATE_EVENT);
                 cx.set_bails_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}input"), &url);
@@ -734,6 +787,10 @@ impl<S, C: Children<S>> FormHandler<S> for Form<S, C> {
 
     fn independent(&self) -> bool {
         self.independent
+    }
+
+    fn sent_twice(&self) -> SentTwice {
+        self.sent_twice
     }
 
     fn validates_as_typed(&self) -> bool {

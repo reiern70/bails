@@ -4,8 +4,8 @@ use std::cmp::Reverse;
 use std::future::ready;
 
 use super::panel::{AroundParts, KeptParts, Reading};
-use super::validate::Named;
-use super::{Field, FormHandler, FormPart, Level, Message, ValidationError, default_message};
+use super::validate::{Later, Named};
+use super::{Field, FormHandler, FormPart, Level, Message, SentTwice, ValidationError, default_message};
 use crate::component::{below, shown};
 use crate::given::{Gifts, Given, SharedGifts, givers};
 use crate::state::encoded_len;
@@ -257,6 +257,25 @@ async fn process<S: Send + Sync>(
             && sent.get(&part.name).is_some()
     });
 
+    if purpose == Purpose::Submit && event.is_sent_twice() && handler.sent_twice() == SentTwice::Refused {
+        // The errors the first submit left stay, with the input it refused.
+        let input = cx.keep_errors(&base);
+        if input.is_none() {
+            let refusal = Refusal {
+                path: base.clone(),
+                scope: form_scope.clone(),
+                error: ValidationError::new("already-sent"),
+                input: None,
+                labels: Vec::new(),
+            };
+            let text = message(cx, &refusal)?;
+            cx.message_for(refusal.path, Level::Error, text);
+        }
+        cx.reject(input.unwrap_or_default());
+        handler.refuse(state, cx);
+        return Ok(());
+    }
+
     if let Some(button) = button.filter(|button| button.kind == Kind::Button { validates: false }) {
         return press(form, markup, button, &base, state, cx);
     }
@@ -291,9 +310,16 @@ async fn process<S: Send + Sync>(
             continue;
         }
         let mut errors = Vec::new();
+        let later = Later::default();
         forms.run(index, state, cx, &mut |handler, state, cx| {
-            errors = handler.validate(state, &cx.page_context().with_given(cx.gifts()));
+            let page = cx.page_context().with_given(cx.gifts());
+            errors = handler.validate(state, &page.with_later(&later));
         })?;
+        if errors.is_empty() {
+            for check in later.take() {
+                errors.extend(check.await.err());
+            }
+        }
         let within = &forms.all[index];
         let named = |relative: &str| -> Result<(ComponentPath, Scope)> {
             let mut segments = within.segments.clone();
@@ -417,12 +443,21 @@ impl<S: Send> Reader<'_, S> {
                     kept: &self.kept,
                     around: &part.panels,
                 });
-                let cx = cx.with_given(part.field_given.as_deref().unwrap_or_default());
+                let later = Later::default();
+                let cx = cx
+                    .with_given(part.field_given.as_deref().unwrap_or_default())
+                    .with_later(&later);
                 let at = self.base.to_string();
-                (
-                    update(self.root, self.markup, at, state, &part.segments, &values, &cx).await,
-                    true,
-                )
+                let mut result = update(self.root, self.markup, at, state, &part.segments, &values, &cx).await;
+                if let Some(Ok(())) = result {
+                    for check in later.take() {
+                        if let Err(error) = check.await {
+                            result = Some(Err(error));
+                            break;
+                        }
+                    }
+                }
+                (result, true)
             }
         };
         let refused = if let Some(Err(error)) = result {

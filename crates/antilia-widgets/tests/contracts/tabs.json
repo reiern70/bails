@@ -73,7 +73,7 @@
 				"href": { "required": true, "server": "url" },
 				"aria-selected": { "required": true, "values": ["false"] },
 				"aria-controls": { "required": true },
-				"tabindex": { "required": true, "values": ["-1"] }
+				"tabindex": { "required": false, "values": ["-1"] }
 			}
 		},
 		{

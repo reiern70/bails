@@ -7,7 +7,7 @@
 use antilia_widgets::font_awesome;
 use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardButton, WizardState, title_id};
 use antilia_widgets::{ButtonVariant, Dialog, DialogSize, DialogState, WidgetTextsExt, WidgetsExt, Wizard};
-use bails::form::ValidationError;
+use bails::form::{Awaiting, ValidationError};
 use bails::{
     App, Args, Button, CheckBox, Component, ComponentExt, Container, Form, Label, Link, Mode, Page, PageContext,
     Result, TextArea, TextField, Texts, lens, template,
@@ -69,6 +69,20 @@ impl Page for OrderPage {
                         Ok(())
                     }
                 })
+                // One that awaits (#1151) names its field from the step too.
+                .validator(
+                    "delivery",
+                    Awaiting::new(|order: &Order, _: &PageContext<'_>| {
+                        let city = order.city.clone();
+                        async move {
+                            if city == "Avalon" {
+                                Err(ValidationError::new("not-a-place").with("label", "City").at("city"))
+                            } else {
+                                Ok(())
+                            }
+                        }
+                    }),
+                )
                 .validator("note", |order: &Order| {
                     if order.message.len() > 40 {
                         Err(ValidationError::new("too-long-for-a-gift"))
@@ -207,19 +221,21 @@ async fn next_checks_the_step_shown_alone_and_previous_keeps_what_was_typed() {
     assert!(has_button(&tester, "previous") && has_button(&tester, "next"));
 
     // Step 2, with an error of the step's validator: refused, the input kept.
-    tester
-        .form("wizard:form")
-        .fill("body:delivery:street", "1 Sea Road")
-        .fill("body:delivery:city", "Atlantis")
-        .submit_with("next")
-        .await;
+    for city in ["Atlantis", "Avalon"] {
+        tester
+            .form("wizard:form")
+            .fill("body:delivery:street", "1 Sea Road")
+            .fill("body:delivery:city", city)
+            .submit_with("next")
+            .await;
 
-    assert_eq!(step(&tester), "delivery");
-    tester
-        .assert_feedback("wizard:form:feedback", &["City is not a place we deliver to."])
-        .assert_attribute("wizard:form:body:delivery:city", "aria-invalid", "true")
-        .assert_value("wizard:form:body:delivery:city", "Atlantis")
-        .assert_value("wizard:form:body:delivery:street", "1 Sea Road");
+        assert_eq!(step(&tester), "delivery");
+        tester
+            .assert_feedback("wizard:form:feedback", &["City is not a place we deliver to."])
+            .assert_attribute("wizard:form:body:delivery:city", "aria-invalid", "true")
+            .assert_value("wizard:form:body:delivery:city", city)
+            .assert_value("wizard:form:body:delivery:street", "1 Sea Road");
+    }
 
     // Back to step 1, without checks, keeping what step 2 holds.
     tester

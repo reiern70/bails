@@ -198,6 +198,7 @@ use tower_service::Service;
 
 pub use detach::Detach;
 pub use development::PeerAddress;
+pub(crate) use errors::ShownError;
 pub use errors::{DefaultErrorPages, ErrorPage, ErrorPages};
 pub use expired::ExpiredPages;
 pub use host::PageHost;
@@ -474,6 +475,8 @@ pub struct AppBuilder {
     /// Whether a proxy removes the base path from the requests' paths (#330).
     base_path_stripped: bool,
     error_pages: Option<Box<dyn ErrorPages>>,
+    /// The mounted pages for the errors of each kind (#1029), found at build.
+    mounted_error_pages: Vec<(ErrorKind, ErrorPageOf)>,
     expired_pages: ExpiredPages,
     /// Where the application is reached over HTTPS, and whether every request must come that way (#184).
     https: Option<Https>,
@@ -541,6 +544,9 @@ pub struct AppBuilder {
 /// The sign-in page's type, and what writes its URL once every page is mounted (#160).
 type SignInUrl = (TypeId, Box<dyn FnOnce(&Routes) -> Result<String> + Send + Sync>);
 
+/// What finds a page for an error once every page is mounted (#1029).
+type ErrorPageOf = Box<dyn FnOnce(&Routes) -> Result<routes::Home> + Send + Sync>;
+
 /// What answers a request for a path nothing is mounted at (#184): [`AppBuilder::fallback`].
 type Fallback = Box<dyn Fn(Unmatched) -> BoxFuture<'static, Option<Mapped>> + Send + Sync>;
 
@@ -602,6 +608,7 @@ impl Default for AppBuilder {
             base_path: None,
             base_path_stripped: false,
             error_pages: None,
+            mounted_error_pages: Vec::new(),
             expired_pages: ExpiredPages::default(),
             https: None,
             public_origin: None,
@@ -671,6 +678,11 @@ impl AppBuilder {
     /// Mounts page `P` at `path`, such as `/customers/{id}`: a [`Page`](crate::Page), or a [`DataPage`]. The `{…}`
     /// segments and the query become [`P::Params`](DataPage::Params). A literal segment wins over a `{…}` one:
     /// `/customers/new` over `/customers/{id}`.
+    ///
+    /// The last segments may be optional (#1120): `/search/{term?}` answers `/search` too, with `term` left out, so an
+    /// `Option` in the parameters. `/docs/{path*}` takes the rest of the path, or none, as one text, `guide/forms`:
+    /// never an empty segment, `.`, `..`, nor one holding a `/` or a `\`. The closest pattern wins: a literal, then
+    /// `{id}`, `{id?}` and `{id*}`.
     ///
     /// # Panics
     ///
@@ -1250,6 +1262,24 @@ impl AppBuilder {
     /// Writes the error pages with `pages`; [`DefaultErrorPages`] by default.
     pub fn error_pages(mut self, pages: impl ErrorPages) -> Self {
         self.error_pages = Some(Box::new(pages));
+        self
+    }
+
+    /// Answers the errors of `kind` with page `P`, mounted, with `params` (#1029): at the address asked for, with the
+    /// error's status. [`PageContext::error_page`](crate::PageContext::error_page) gives the page its error. The page's
+    /// events go to its own URL. The [`error_pages`](Self::error_pages) answer when the page fails, refuses the visitor
+    /// or sends the browser elsewhere, and for what shows no page, as a picture not found.
+    ///
+    /// # Panics
+    ///
+    /// When `params` cannot be written into a URL, and at [`build`](Self::build), when `P` is not mounted or its URL
+    /// does not lead to it.
+    pub fn error_page<P: DataPage>(mut self, kind: ErrorKind, params: P::Params) -> Self {
+        let pairs: Vec<(String, String)> = serde_urlencoded::to_string(&params)
+            .map(|encoded| form_urlencoded::parse(encoded.as_bytes()).into_owned().collect())
+            .unwrap_or_else(|error| panic!("the error page's parameters cannot be written: {error}"));
+        let page = move |routes: &Routes| routes.error_page_of::<P>(&pairs);
+        self.mounted_error_pages.push((kind, Box::new(page)));
         self
     }
 
@@ -1978,6 +2008,15 @@ impl AppBuilder {
             type_id,
             url: url(&self.routes).unwrap_or_else(|error| panic!("the sign-in page has no URL: {error}")),
         });
+        let mounted_error_pages = self
+            .mounted_error_pages
+            .into_iter()
+            .map(|(kind, page)| {
+                let page = page(&self.routes)
+                    .unwrap_or_else(|error| panic!("cannot make the page for the errors of kind {kind:?}: {error}"));
+                (kind, page)
+            })
+            .collect();
         // The URLs kept as paths within the application are made: those written from now on, outside a request, begin
         // with the base path (#199), as those of a request do.
         self.routes.set_base(base.clone());
@@ -2049,6 +2088,7 @@ impl AppBuilder {
                 language_prefix: self.language_prefix,
                 base,
                 base_stripped: self.base_path_stripped,
+                mounted_error_pages,
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
                 expired_pages: self.expired_pages,
                 https: self.https.map(|https| https::Guard::new(https, self.https_pages)),
@@ -2228,6 +2268,8 @@ pub(crate) struct Inner {
     /// Whether the requests come without the base path (#330).
     base_stripped: bool,
     error_pages: Box<dyn ErrorPages>,
+    /// The mounted pages for the errors of each kind (#1029).
+    mounted_error_pages: HashMap<ErrorKind, routes::Home>,
     /// What a request for a page whose version expired is answered with (#184).
     expired_pages: ExpiredPages,
     /// What sends the requests over plain HTTP to HTTPS (#184).
@@ -3007,7 +3049,7 @@ impl Inner {
         // The request listeners commit what a request answered with a success or a redirect did, when no state of it
         // was written to call them before (#181); should they fail, it failed.
         let answered = match answered {
-            Ok(response) if exchange.tracked.is_some() && is_kept(response.status()) => {
+            Ok(response) if exchange.tracked.is_some() && is_kept(&response) => {
                 match panics::catch(self.completing(exchange), self.forward_panics).await {
                     Ok(Ok(())) => Ok(response),
                     Ok(Err(error)) => Err(error.into()),
@@ -3021,9 +3063,10 @@ impl Inner {
         if answered.is_err() {
             self.save_unsaved(exchange).await;
         }
+        let mut shown = None;
         let (response, kept) = match answered {
             Ok(response) => {
-                let kept = is_kept(response.status());
+                let kept = is_kept(&response);
                 if let Some(tracked) = &exchange.tracked {
                     tracked.kept.store(kept, Ordering::Relaxed);
                 }
@@ -3033,18 +3076,24 @@ impl Inner {
             // request sets no cookie its handlers set (#239).
             Err(failure) => {
                 exchange.session.cookies().clear();
+                let error = self.shown_error(exchange, &failure);
                 match self.failure_mapped(exchange, failure, true) {
                     (response, true) => (response, false),
                     // The answer to an Ajax request for a page whose state is gone, `reload`, keeps the session it
                     // made.
                     (response, false) => {
-                        let kept = is_kept(response.status());
+                        shown = error;
+                        let kept = is_kept(&response);
                         (response, kept)
                     }
                 }
             }
         };
-        self.finish(exchange, response, kept).await
+        let response = self.finish(exchange, response, kept).await;
+        match shown {
+            Some(shown) => Box::pin(self.show_error(&exchange.parts, shown, response)).await,
+            None => response,
+        }
     }
 
     /// The language the request of `parts`, whose session is `session`, is answered in with `texts`, its locale, and the
@@ -3814,9 +3863,12 @@ impl Inner {
     }
 }
 
-/// Whether an answer of `status`, a success or a redirect, keeps what its request did.
-fn is_kept(status: StatusCode) -> bool {
-    status.is_success() || status.is_redirection()
+/// Whether `response`, a success, a redirect or a page of a status it chose (#1122), keeps what its request did.
+fn is_kept(response: &Response<Body>) -> bool {
+    let status = response.status();
+    response.extensions().get::<crate::page_answer::Chosen>().is_some()
+        || status.is_success()
+        || status.is_redirection()
 }
 
 /// Whether the request's body is a form, `application/x-www-form-urlencoded`.
