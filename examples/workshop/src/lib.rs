@@ -29,7 +29,7 @@
 //! chooses (#224): the page's, the choices of the form, what the labels say, the messages of the handlers and of the
 //! form's checks, and the page's description, which the decorator puts in the request's language. The labels show
 //! texts the code names, `Label::text` and `Text`, in the language of each render (#243); what the browser told, a
-//! sentence put together of texts, reads them from the request being answered (#364).
+//! sentence of any number of texts joined, reads them from the request being answered.
 //!
 //! `main.rs` serves the application on Axum, and `tests/workshop.rs` drives it with the tester.
 
@@ -280,7 +280,7 @@ impl Page for WorkshopPage {
 }
 
 /// The application's text `key` with `args`, in the language of the request being answered: what the browser told, a
-/// sentence of parts that are texts of their own, put together, which a `Text`'s arguments cannot hold yet (#364).
+/// sentence of any number of parts that are texts of their own, joined, which one `Text` cannot be.
 /// The key itself when there is no such text, which the tests' check of the texts rules out.
 fn text(key: &str, args: &Args) -> String {
     current::request()

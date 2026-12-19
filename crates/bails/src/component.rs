@@ -1578,10 +1578,7 @@ impl<'r> RenderContext<'r> {
     /// them takes them: the session keeps them no longer once the request is done, and every component the request
     /// renders reads them all. None outside a request.
     pub fn next_page_messages(&self) -> Vec<crate::form::Message> {
-        self.left_for_next_page(crate::form::NEXT_PAGE_MESSAGES)
-            .into_iter()
-            .filter_map(|value| serde_json::from_value(value).ok())
-            .collect()
+        crate::form::Message::of_next_page(self.left_for_next_page(crate::form::NEXT_PAGE_MESSAGES))
     }
 
     /// The values a handler left under `key` for the next page the browser shows, with
@@ -1819,6 +1816,14 @@ impl<'r> RenderContext<'r> {
     /// The text `key` with its arguments, `{ $count }` in Fluent; see [`text`](Self::text).
     pub fn text_with(&self, key: &str, args: &Args) -> Result<String> {
         self.find_text(key, Some(args))
+    }
+
+    /// The text of `message`, for a component that shows feedback messages: the string it was given, or its
+    /// [`Text`](crate::Text) in the language of this render (#361), looked up as one of the component whose handler
+    /// added it. A missing text is an error, as for [`text`](Self::text).
+    pub fn message_text(&self, message: &crate::form::Message) -> Result<String> {
+        let (language, locale) = self.texts.of_component(self.given(), &self.language, self.locale());
+        message.text_in(self.texts, &language, locale)
     }
 
     fn find_text(&self, key: &str, args: Option<&Args>) -> Result<String> {
