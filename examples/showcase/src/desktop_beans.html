@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<body>
+<bails:panel>
+<div bails:id="users" data-modified="false">
+<table bails:id="columns">
+<td bails:id="number">{{@number}}</td>
+<td bails:id="id">{{id}}</td>
+<td bails:id="first_name" data-footer="{{users}}">{{first_name}}</td>
+<td bails:id="last_name"><a role="button" data-dt-action="antilia-crud-edit">{{last_name}}</a></td>
+<td bails:id="born" data-footer="{{age}}">{{born}}</td>
+<td bails:id="address">{{address}}, {{city}}, {{country_name}}</td>
+<td bails:id="phones"><span class="user-phones"><b><bails:message key="grid-home">Home:</bails:message></b> <span data-antilia-copy="{{home_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{home_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span><b><bails:message key="grid-cell">Cell:</bails:message></b> <span data-antilia-copy="{{cell_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{cell_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span></span></td>
+<td bails:id="progress"><div class="antilia-progress-bar"><progress class="antilia-progress-bar-value" max="100" value="{{progress}}">{{progress}}%</progress><span class="antilia-progress-bar-label" aria-hidden="true">{{progress}}%</span></div></td>
+<td bails:id="home_phone">{{home_phone}}</td>
+<td bails:id="cell_phone">{{cell_phone}}</td>
+<td bails:id="city">{{city}}</td>
+<td bails:id="country">{{country_name}}</td>
+</table>
+<div bails:id="form" class="user-edit" data-modified="auto"></div>
+</div>
+</bails:panel>
+</body>
+</html>
