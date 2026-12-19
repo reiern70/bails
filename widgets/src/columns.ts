@@ -55,6 +55,9 @@ const WIDTH = 'data-dt-width';
 /** A width in pixels, as the server writes them. */
 const WIDTH_PATTERN = /^(\d{1,4})px$/;
 
+/** The share of a column, in percent. */
+const SHARE_PATTERN = /^(\d{1,3}(?:\.\d{1,6})?)%$/;
+
 /** The attribute of a table as wide as its parent. */
 const FILL = 'data-dt-fill';
 
@@ -387,7 +390,7 @@ function held(table: HTMLTableElement): void {
 	for (const cell of headerCells(table)) {
 		const least = ownLeast(cell);
 		const content = cell.firstElementChild;
-		if (least > 0 && content instanceof HTMLElement) {
+		if (least > 0 && content instanceof HTMLElement && !content.matches('input')) {
 			const style = view.getComputedStyle(cell);
 			const around = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
 				.reduce((sum, value) => sum + (parseFloat(value) || 0), 0);
@@ -488,6 +491,7 @@ function apply(table: HTMLTableElement, widths: number[]): void {
 function forget(page: Page, table: HTMLTableElement): void {
 	page.contents.delete(table.id);
 	refits.delete(table);
+	shares.delete(table);
 }
 
 function sendWidths(page: Page, table: HTMLTableElement): void {
@@ -602,6 +606,9 @@ const watched = new WeakSet<HTMLTableElement>();
 
 /** What lays a table out by its content again once it or what holds it changes its size. */
 const refits = new WeakMap<HTMLTableElement, () => void>();
+
+/** The shares the server gave the columns of a table some of which have a least width, in percent (#1058). */
+const shares = new WeakMap<HTMLTableElement, number[]>();
 
 /** The width of the content box of the table's parent, in pixels. */
 function roomOf(table: HTMLTableElement): number {
@@ -779,6 +786,45 @@ function layOut(page: Page, table: HTMLTableElement): void {
 	table.classList.add(LAID_OUT);
 }
 
+/**
+ * The shares, in percent, the server gives the columns of the table that fill its parent, when one of them has a least
+ * width, which a layout by shares does not hold; null otherwise. The empty last column has none.
+ */
+function sharesOf(table: HTMLTableElement): number[] | null {
+	const colgroup = Array.from(table.children).find((each) => each.matches(COLGROUP));
+	const cells = headerCells(table);
+	if (!colgroup || fits(table) || !table.hasAttribute(FILL) || colgroup.children.length !== cells.length
+		|| !cells.some((cell) => ownLeast(cell) > 0)) {
+		return null;
+	}
+	const filler = endsWithFiller(table) ? cells.length - 1 : -1;
+	const given = Array.from(colgroup.children)
+		.map((col, index) => index === filler ? 0 : Number(col.getAttribute(WIDTH)?.match(SHARE_PATTERN)?.[1] ?? NaN));
+	return given.every((share) => Number.isFinite(share)) ? given : null;
+}
+
+/**
+ * Lays out the columns the server gave the shares `given` as `fitted` does those measured: a column gets its share of
+ * the room, or its least width, the table then wider than its parent.
+ */
+function layOutShares(page: Page, table: HTMLTableElement, given: number[]): void {
+	shares.set(table, given);
+	refits.set(table, () => layOutShares(page, table, given));
+	if (table.getClientRects().length === 0) {
+		return;
+	}
+	const cells = headerCells(table);
+	const room = roomOf(table) - spacingOf(table, cells.length) - (endsWithFiller(table) ? FILLER_LEAST : 0);
+	const sum = given.reduce((total, share) => total + share, 0);
+	if (cells.length !== given.length || room <= 0 || sum <= 0) {
+		return;
+	}
+	const columns = cells.map((cell) => cell.getAttribute(COLUMN_ID));
+	table.setAttribute(FILL, '');
+	apply(table, fitted(table, { columns, widths: given.map((share) => room * share / sum), fill: true }));
+	table.classList.add(LAID_OUT);
+}
+
 /** Whether the columns of the table stretch it and the server gave them no widths, or this module laid them out. */
 function byContent(table: HTMLTableElement): boolean {
 	if (fits(table)) {
@@ -847,7 +893,11 @@ function scan(page: Page, root: ParentNode): void {
 	];
 	for (const table of tables) {
 		held(table);
+		const given = sharesOf(table) ?? (table.classList.contains(LAID_OUT) ? shares.get(table) : undefined);
 		if (!table.hasAttribute(RESIZE)) {
+			if (given) {
+				layOutShares(page, table, given);
+			}
 			if (headerCells(table).some((cell) => ownLeast(cell) > 0)) {
 				widened(table);
 			}
@@ -870,7 +920,9 @@ function scan(page: Page, root: ParentNode): void {
 				continue;
 			}
 		}
-		if (!sent && byContent(table)) {
+		if (!sent && given) {
+			layOutShares(page, table, given);
+		} else if (!sent && byContent(table)) {
 			layOut(page, table);
 		}
 		labelled(table);
