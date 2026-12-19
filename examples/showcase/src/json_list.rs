@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use antilia_widgets::infinite_list::{self, InfiniteList, repaint_entry};
-use antilia_widgets::table::{Reading, TableData, TableState};
-use antilia_widgets::{Dialog, DialogSize, DialogState, Dropdown};
+use antilia_widgets::table::{self, Reading, TableData, TableState};
+use antilia_widgets::{Dialog, DialogState, Dropdown};
 use bails::ajax::AjaxAttributes;
 use bails::data::{DataProvider, Query, Sort, Written};
 use bails::{
@@ -172,7 +172,6 @@ impl JsonList {
         } else {
             match records.update(draft.id, self.version, &draft) {
                 Written::Done => {
-                    cx.info(text_with("grid-saved", &name));
                     repaint_entry(cx, "users", &draft.id);
                     self.show(draft.id, cx);
                 }
@@ -246,12 +245,12 @@ impl DataPage for JsonListPage {
     fn build(page: &View) -> Box<dyn Component<View>> {
         Box::new(JsonListView {
             layout: demo(page.frame.notifications, Demo::shown_by("json_list.rs")),
-            progress: ProgressStyles,
+            styles: CardStyles,
             options: Form::new(json_list_view::Options {
                 filter: TextField::new(InState(lens!(JsonList => filter)))
                     .max_length(MAX_LENGTH)
                     .on_update("input", |page: &mut View, cx| page.start_over(cx))
-                    .ajax_attributes("input", AjaxAttributes::new().debounce(TYPING))
+                    .ajax_attributes("input", AjaxAttributes::new().debounce(TYPING).veil("bails-users"))
                     .set_attribute("placeholder", |_: &View| text("list-filter-placeholder")),
                 sort: Dropdown::new(InState(lens!(JsonList => sort)), |_: &View| {
                     SORTS.map(str::to_owned).to_vec()
@@ -262,13 +261,14 @@ impl DataPage for JsonListPage {
                 ))
                 .required()
                 .on_update("change", |page: &mut View, cx| page.start_over(cx)),
-                apply: Button::new(|page: &mut View, cx| page.start_over(cx)),
+                apply: Button::new(|_: &mut View, _: &mut EventContext<'_>| {}),
                 add: Link::new(|page: &mut View, cx| {
                     page.draft = User::default();
                     page.version = 0;
                     page.edit_dialog.open(cx, "edit_dialog");
                 }),
-            }),
+            })
+            .on_submit(|page: &mut View, cx| page.start_over(cx)),
             users: InfiniteList::new(InState(lens!(JsonList => users)), |page: &View| &page.data().users)
                 .label("list-users")
                 .scrolling()
@@ -298,8 +298,6 @@ impl DataPage for JsonListPage {
             })
             .with_markup_id(),
             edit_dialog: Dialog::new(InState(lens!(JsonList => edit_dialog)))
-                .size(DialogSize::Medium)
-                .close_on_click(true)
                 .labelled_by("edit-dialog-title")
                 .with_children(json_list_view::EditDialog {
                     edit_title: Label::new(|page: &View| {
@@ -333,7 +331,6 @@ impl DataPage for JsonListPage {
                     }),
                 }),
             delete_dialog: Dialog::new(InState(lens!(JsonList => delete_dialog)))
-                .size(DialogSize::Small)
                 .labelled_by("delete-dialog-title")
                 .with_children(json_list_view::DeleteDialog {
                     question: Label::new(|page: &View| {
@@ -348,16 +345,19 @@ impl DataPage for JsonListPage {
     }
 }
 
-/// Asks for the style sheets of the progress bars the cards' template writes; it writes nothing.
-pub struct ProgressStyles;
+/// Asks for the style sheets of the progress bars the cards' template writes and of the buttons; it writes nothing.
+struct CardStyles;
 
-impl<S> Component<S> for ProgressStyles {
+impl<S> Component<S> for CardStyles {
     fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
         Ok(())
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         antilia_widgets::progress_styles(head);
+        for style in table::styles() {
+            head.style(style.url());
+        }
         Ok(())
     }
 }
