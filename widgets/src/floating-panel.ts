@@ -22,7 +22,10 @@ const CLOSE = 'a.antilia-floating-panel-close';
 const DRAGGING = 'antilia-floating-panel-dragging';
 
 /** What takes the focus in a panel opened. */
-const FIELD = 'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])';
+const FIELD = 'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])';
+
+/** What takes it in a panel without fields, as one that asks: «Cancel» may be a link. */
+const ACTION = `button:not([disabled]), a[href]:not(${CLOSE})`;
 
 function offsetOf(moved: HTMLElement): { x: number; y: number } {
 	const [x, y] = moved.style.translate.split(' ').map((part) => parseFloat(part) || 0);
@@ -84,7 +87,8 @@ function focusIn(frame: Element): void {
 	if (shown?.contains(document.activeElement)) {
 		return;
 	}
-	const first = shown?.querySelector<HTMLElement>(FIELD) ?? shown?.querySelector<HTMLElement>(CLOSE);
+	const first = shown?.querySelector<HTMLElement>(FIELD) ?? shown?.querySelector<HTMLElement>(ACTION)
+		?? shown?.querySelector<HTMLElement>(CLOSE);
 	first?.focus();
 }
 
