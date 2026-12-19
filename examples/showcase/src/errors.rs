@@ -3,7 +3,10 @@
 use antilia_widgets::Theme;
 use bails::html::HtmlWriter;
 use bails::{ErrorKind, ErrorPage, ErrorPages, current};
+use chrono::Datelike;
 
+use crate::catalog::REPOSITORY;
+use crate::frame::today;
 use crate::style;
 
 pub struct ShowcaseErrors;
@@ -39,6 +42,14 @@ fn texts_of(page: &ErrorPage<'_>) -> (&'static str, &'static str, &'static str, 
     }
 }
 
+/// The first of the frame's `<svg>` starting with `start`.
+fn drawing(start: &str) -> &'static str {
+    let frame = include_str!("frame.html");
+    let at = frame.find(start).unwrap_or_default();
+    let length = frame[at..].find("</svg>").map_or(0, |end| end + "</svg>".len());
+    &frame[at..at + length]
+}
+
 fn text(key: &str, default: &str) -> String {
     current::request()
         .and_then(|request| request.text(key).ok())
@@ -57,23 +68,33 @@ impl ErrorPages for ShowcaseErrors {
         let mut out = HtmlWriter::new();
         out.markup("<!DOCTYPE html>\n<html");
         out.attribute("lang", &language);
-        out.attribute("class", &Theme::BROWSER.classes());
+        out.attribute("class", &Theme::DEFAULT.classes());
         out.markup(
             "><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
         );
         out.markup("<link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\"><title>");
         out.text(&format!("{title} · {brand}"));
         out.markup("</title>");
-        for sheet in Theme::styles().into_iter().chain([&style::BASE]) {
+        for sheet in Theme::styles().into_iter().chain([&style::BASE, &style::SHOWCASE]) {
             out.markup("<link rel=\"stylesheet\"");
             out.attribute("href", sheet.url());
             out.markup(">");
         }
         out.markup("</head><body><header class=\"topbar\"><div class=\"container topbar__inner\"><a class=\"brand\"");
         out.attribute("href", page.home_url().unwrap_or("/"));
-        out.markup("><span>");
+        out.markup(">");
+        out.markup(drawing("<svg class=\"logo\""));
+        out.markup("<span>");
         out.text(&brand);
-        out.markup("</span></a></div></header>");
+        out.markup("</span></a><div class=\"topbar__tools\"><a class=\"topbar__github\"");
+        out.attribute("href", REPOSITORY);
+        let github = text("github", "GitHub: the code and the issues");
+        out.attribute("title", &github);
+        out.markup(">");
+        out.markup(drawing("<svg viewBox=\"0 0 16 16\""));
+        out.markup("<span class=\"visually-hidden\">");
+        out.text(&github);
+        out.markup("</span></a></div></div></header>");
         out.markup("<main class=\"container register\"><div class=\"register__card register__card--done\"><h1>");
         out.text(&title);
         out.markup("</h1><p>");
@@ -96,7 +117,25 @@ impl ErrorPages for ShowcaseErrors {
             out.text(details);
             out.markup("</pre>");
         }
-        out.markup("</div></main></body></html>\n");
+        out.markup("</div></main><footer class=\"footer\"><div class=\"container footer__inner\"><span>&copy; ");
+        out.text(&today().year().to_string());
+        out.markup(" Ernesto Reinaldo Barreiro. ");
+        out.text(&text("license", "Licensed under the Apache License, Version 2.0."));
+        out.markup("</span><span class=\"footer__links\">");
+        for (key, default, path) in [("source-code", "Code on GitHub", ""), ("issues", "Issues", "/issues")] {
+            out.markup("<a class=\"footer__link\"");
+            out.attribute("href", &format!("{REPOSITORY}{path}"));
+            out.markup(">");
+            out.text(&text(key, default));
+            out.markup("</a>");
+        }
+        out.markup("</span><span class=\"footer__built\"><span>");
+        out.text(&text("powered-by", "Powered by"));
+        out.markup(" <a class=\"footer__link\"");
+        out.attribute("href", REPOSITORY);
+        out.markup(">Bails</a> ");
+        out.text(env!("CARGO_PKG_VERSION"));
+        out.markup("</span></span></div></footer></body></html>\n");
         out.into_string()
     }
 }

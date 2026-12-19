@@ -137,6 +137,11 @@ fn crud_built(
         .validator(|product: &Product| match product.price {
             0 => Err(ValidationError::new("price-zero").at("price")),
             _ => Ok(()),
+        })
+        .on_search(|page: &mut View, cx| {
+            let found = format!("searched {}", page.products.table().filter());
+            page.changes.push(found);
+            cx.add("changes");
         }),
     };
     if let Some(permits) = permits {
@@ -993,6 +998,32 @@ async fn a_record_deleted_while_it_is_edited_closes_the_dialog() {
     assert!(!is_open(&tester, "products:edit"));
     assert_eq!(notified(&tester), [("warning".to_owned(), GONE.to_owned())]);
     assert!(stored(&store, 7).is_none());
+}
+
+#[tokio::test]
+async fn the_page_hears_the_search_of_the_toolbar_and_of_the_navigation() {
+    for (grid, search) in [
+        (false, "products:toolbar:search"),
+        (true, "products:table:crud_search:search"),
+    ] {
+        for javascript in [true, false] {
+            let mut tester = Tester::new(app()).with_extension(store());
+            if grid {
+                tester.start::<GridShopPage>(()).await;
+            } else {
+                tester.start::<ShopPage>(()).await;
+            }
+            tester.set_javascript(javascript);
+            tester.form(search).fill("text", " 2 ").submit_with("find").await;
+            tester
+                .assert_status(StatusCode::OK)
+                .assert_text("changes", "searched 2");
+            assert_eq!(keys(&tester), [2, 12, 20, 21, 22, 23, 24, 25]);
+            if javascript {
+                tester.assert_updated("changes");
+            }
+        }
+    }
 }
 
 // Without JavaScript.
