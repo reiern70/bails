@@ -4320,14 +4320,18 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
     .await;
 }
 
-/// Holds the page's calls of `event` until `window.release()`, counting them in `window.held`.
+/// The JavaScript expression of whether the server heard the article's outline, which the editor tells as it starts.
+const OUTLINE_HEARD: &str = "byPath('cases:article_case:outline')?.textContent.includes('Field notes from the coast')";
+
+/// Holds the page's calls of `event` until `window.release()`, counting them in `window.held`; those that tell the
+/// article's outline, which each new editor does, go at once.
 fn holding(event: &str) -> String {
     format!(
         "window.held = 0; window.waiting = []; window.release = () => window.waiting.splice(0).forEach((go) => go()); \
          const fetching = window.fetch; window.fetch = (url, init) => {{ \
          const body = init?.body instanceof URLSearchParams ? init.body.toString() \
          : init?.body instanceof FormData ? [...init.body.values()].join('&') : String(init?.body ?? ''); \
-         if (!(String(url) + body).includes({event:?})) return fetching(url, init); \
+         if (/(^|[=&])outline(&|$)/.test(body) || !(String(url) + body).includes({event:?})) return fetching(url, init); \
          window.held++; window.heldAt = performance.now(); return new Promise((go) => window.waiting.push(go)).then(() => fetching(url, init)); }}"
     )
 }
@@ -4338,6 +4342,7 @@ async fn a_control_of_the_article_changed_while_the_editor_s_change_is_on_its_wa
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
         .await;
+    tab.wait_for(OUTLINE_HEARD).await;
     let editor = by_path("cases:article_case:editor_form:editor");
     tab.run(&holding("rich-text-change")).await;
 
@@ -4368,6 +4373,7 @@ async fn the_click_the_veil_catches_between_the_press_and_the_release_goes_to_th
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
         .await;
+    tab.wait_for(OUTLINE_HEARD).await;
     let upload_dialog = by_path("cases:article_case:controls:upload_dialog");
     tab.run(&holding("")).await;
 
