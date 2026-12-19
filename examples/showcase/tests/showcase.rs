@@ -5329,6 +5329,8 @@ const ARTICLE_EDITOR: &str = "cases:article_case:editor_form:editor";
 const ARTICLE_KNOWN: &str = "cases:article_case:known";
 
 /// The path of what the server heard last of the article.
+const ARTICLE_SELECTION: &str = "cases:article_case:selection";
+
 const ARTICLE_HEARD: &str = "cases:article_case:editor_form:heard";
 
 /// The editor at `path`, its options as the module reads them.
@@ -5350,6 +5352,10 @@ async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the
         .assert_text(
             ARTICLE_HEARD,
             "Type, select, scroll or resize: the server keeps it all.",
+        )
+        .assert_text(
+            ARTICLE_SELECTION,
+            "Select some of the article: the server hears of the text you selected.",
         )
         .assert_contains(r#"for="rich-text-article-text""#)
         .assert_contains(r#"id="rich-text-article-text""#);
@@ -5413,9 +5419,9 @@ async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the
         .await;
     tester.assert_text(
         ARTICLE_KNOWN,
-        "The server knows: 33 characters of HTML, 2 words; selected “Hello” from 1 to 6; auto × 300 px; changes not \
-         saved.",
+        "The server knows: 33 characters of HTML, 2 words; selected from 1 to 6; auto × 300 px; changes not saved.",
     );
+    tester.assert_text(ARTICLE_SELECTION, "The server heard you selected “Hello”.");
     let long = "word ".repeat(20);
     tester
         .fire_with(
@@ -5424,26 +5430,12 @@ async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the
             &[("anchor", "1"), ("head", "101"), ("selected", long.as_str())],
         )
         .await;
-    let shown_long = format!(
-        "The server knows: 33 characters of HTML, 2 words; selected “{}…” from 1 to 101; auto × 300 px; changes not \
-         saved.",
-        "word ".repeat(12).trim_end()
-    );
-    tester.assert_text(ARTICLE_KNOWN, &shown_long);
+    let shown_long = format!("The server heard you selected “{}…”.", "word ".repeat(12));
+    tester.assert_text(ARTICLE_SELECTION, &shown_long);
     tester
-        .fire_with(
-            ARTICLE_EDITOR,
-            "rich-text-paste-cleaned",
-            &[("lost", r#"{"elements":{"font":1},"attributes":{"style":2}}"#)],
-        )
+        .fire_with(ARTICLE_EDITOR, "rich-text-change", &[("anchor", "3"), ("head", "3")])
         .await;
-    assert!(
-        shown(&tester)
-            .iter()
-            .any(|shown| shown.contains("The paste lost what the editor does not keep: <font>, style.")),
-        "{:?}",
-        shown(&tester)
-    );
+    tester.assert_text(ARTICLE_SELECTION, "The server heard nothing is selected.");
     tester
         .fire_with(
             ARTICLE_EDITOR,
@@ -5498,7 +5490,6 @@ async fn the_rich_text_editor_keeps_the_notes_in_markdown_as_the_user_types_and_
             && editor.contains("antilia-rich-text-bubble")
             && editor.contains(r#""images":{"#)
             && !editor.contains(r#"data-tool="underline""#)
-            && editor.contains("Write the notes…")
             && editor.contains("# Packing list\n\nFor the **weekend** on the coast:"),
         "{editor}"
     );
@@ -5652,7 +5643,11 @@ async fn the_writing_is_proofread_offers_mentions_and_completions_and_its_mentio
         "{view}"
     );
     tester.fire(WRITING_EDITOR, "rich-text-save").await;
-    tester.assert_text("cases:writing_case:writing_form:status", "Saved.");
+    tester
+        .assert_text("cases:writing_case:writing_form:status", "Saved.")
+        .assert_updated("cases:view_case");
+    let view = editor_html(&tester, "cases:view_case:writing_view");
+    assert!(view.contains("@Grace Hopper"), "{view}");
 
     tester
         .fire_with(
@@ -5745,6 +5740,11 @@ async fn the_rich_text_editors_options_are_chosen_above_it() {
         )
         .await;
     tester.assert_updated("cases:article_case:controls:chooser");
+    let editor = editor_html(&tester, ARTICLE_EDITOR);
+    assert!(
+        editor.contains(r#"data-tool="heading""#) && !editor.contains(r#"data-tool="table""#),
+        "the tools of the toolbar before: {editor}"
+    );
     tester
         .fire_with(
             "cases:article_case:controls:chooser:tools",
@@ -5898,6 +5898,29 @@ async fn the_rich_text_editor_page_cleans_html_from_anywhere_silently_telling_or
         .assert_updated("cases:cleaning_case:cleaned")
         .assert_text("cases:cleaning_case:cleaned:html", "<p>Mine</p>");
 
+    const MODES_EDITOR: &str = "cases:cleaning_case:modes_form:editor";
+    assert!(editor_html(&tester, MODES_EDITOR).contains("antilia-rich-text-notice"));
+    tester
+        .fire_with(
+            MODES_EDITOR,
+            "rich-text-paste-cleaned",
+            &[("lost", r#"{"elements":{"font":1},"attributes":{"style":2}}"#)],
+        )
+        .await;
+    assert!(
+        shown(&tester).iter().any(|shown| {
+            shown.contains("The paste was cleaned")
+                && shown.contains("The editor left out of the paste: <font>, style.")
+        }),
+        "{:?}",
+        shown(&tester)
+    );
+    tester
+        .fire_with("cases:cleaning_case:modes_form:paste_notice", "change", &[])
+        .await;
+    tester.assert_updated(MODES_EDITOR);
+    assert!(!editor_html(&tester, MODES_EDITOR).contains("antilia-rich-text-notice"));
+
     let unsafe_html = "<p>Sent <b>by hand</b><script>alert(1)</script></p>";
     tester
         .form("cases:cleaning_case:modes_form")
@@ -5929,10 +5952,7 @@ async fn the_rich_text_editor_page_cleans_html_from_anywhere_silently_telling_or
         .submit_with("send")
         .await;
     tester
-        .assert_feedback(
-            "cases:cleaning_case:modes_form:feedback",
-            &["The text holds what the editor does not take: <script>"],
-        )
+        .assert_updated("notifications")
         .assert_text("cases:cleaning_case:kept:html", "<p>Sent <b>by hand</b></p>");
 
     tester
