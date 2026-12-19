@@ -623,7 +623,7 @@ function roomOf(table: HTMLTableElement): number {
 	return parent.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
 }
 
-/** The widths `cells` take by their content in `table`, laid out as wide as that content; [] when hidden. */
+/** The whole pixels `cells` take by their content in `table`, laid out as wide as that content; [] when hidden. */
 function natural(table: HTMLTableElement, cells: HTMLTableCellElement[]): number[] {
 	const cols = Array.from(table.children).filter((each) => each.matches('colgroup'))
 		.flatMap((colgroup) => Array.from(colgroup.children) as HTMLElement[]);
@@ -632,7 +632,7 @@ function natural(table: HTMLTableElement, cells: HTMLTableCellElement[]): number
 	cols.forEach((col) => col.style.removeProperty('width'));
 	table.style.width = 'max-content';
 	table.style.tableLayout = 'auto';
-	const widths = cells.map((cell) => cell.getBoundingClientRect().width);
+	const widths = cells.map((cell) => Math.ceil(cell.getBoundingClientRect().width));
 	table.style.width = width;
 	table.style.tableLayout = tableLayout;
 	cols.forEach((col, index) => {

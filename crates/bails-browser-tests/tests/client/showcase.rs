@@ -2800,6 +2800,44 @@ async fn a_desktops_grid_edits_a_user_by_its_last_name_and_asks_before_its_windo
     assert!(browser.take_violations().is_empty());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_columns_of_a_desktops_grid_are_as_wide_as_their_text() {
+    let (_server, browser, tab) = page("/desktop").await;
+    let table = format!(
+        "document.querySelector('{}')",
+        in_window("bean", "table.antilia-resizable-columns-laid-out")
+    );
+    tab.page()
+        .execute(SetDeviceMetricsOverrideParams::new(1280, 900, 1.0, false))
+        .await
+        .expect("the page 1280 px wide");
+    tab.wait_for(&format!("{table} !== null")).await;
+    tab.wait_for(&format!("{table}.querySelectorAll('td').length > 20"))
+        .await;
+    let cut: Vec<String> = tab
+        .eval(
+            &r#"[...TABLE.querySelectorAll(':not(th)')].flatMap((each) => {
+                const style = getComputedStyle(each);
+                const text = each.textContent.trim();
+                if (style.textOverflow !== 'ellipsis' || text === '' || !each.checkVisibility()) {
+                    return [];
+                }
+                const range = document.createRange();
+                range.selectNodeContents(each);
+                const needed = range.getBoundingClientRect().width;
+                const room = each.getBoundingClientRect().width - parseFloat(style.paddingLeft)
+                    - parseFloat(style.paddingRight) - parseFloat(style.borderLeftWidth)
+                    - parseFloat(style.borderRightWidth);
+                return needed > room + 0.02 ? [`${text}: ${needed} in ${room}`] : [];
+            })"#
+            .replace("TABLE", &table),
+        )
+        .await;
+    assert_eq!(cut, Vec::<String>::new());
+    assert!(browser.take_violations().is_empty());
+}
+
 /// The JavaScript expression of the window `key` of the desktop.
 fn desktop_window(key: &str) -> String {
     format!("document.getElementById('bails-desktop:{key}-window')")
