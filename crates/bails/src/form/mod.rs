@@ -316,7 +316,7 @@ pub use fields::{
 pub use file_fields::{FileControl, FileField, FileTextsExt, FilesField, UploadProgress, file_text_languages};
 pub use file_type::FileType;
 pub use files::{FilePart, FileParts, FileSink};
-pub use groups::{Check, CheckGroup, Radio, RadioGroup};
+pub use groups::{Check, CheckGroup, CheckGroupSelector, Radio, RadioGroup};
 pub use lists::{ListChoice, ListMultipleChoice};
 pub use panel::FieldPanel;
 pub(crate) use panel::{AroundParts, Reading};

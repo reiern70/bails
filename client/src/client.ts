@@ -75,6 +75,7 @@ import {
 	type Update
 } from './protocol.ts';
 import { PushConnection, type OpenEvents, type OpenSocket } from './push.ts';
+import { Selectors } from './selectors.ts';
 import { TabGuard, tabEnvironment, tabId, type TabEnvironment, type Verdict } from './tabs.ts';
 import { Topic, Topics, type Subscriber, type Unsubscribe } from './topics.ts';
 import { Busy, Indicators, LocalVeils, veilDrops } from './veil.ts';
@@ -420,6 +421,8 @@ export class Client {
 	readonly #localVeils: LocalVeils;
 	/** The lazy panels' loads (#771). */
 	readonly #lazy: LazyPanels;
+	/** The check boxes that check a whole group (#1004). */
+	readonly #selectors: Selectors;
 	#queue: Array<Request | Pushed> = [];
 	#current: Request | Pushed | null = null;
 	/** Aborts the request on its way, its timer and the wait for its answer's head items. */
@@ -479,6 +482,7 @@ export class Client {
 			edits: () => this.#editCount,
 			apply: (answer, since, signal) => this.#applyLazy(answer, since, signal)
 		});
+		this.#selectors = new Selectors(this.#document, (box) => this.#edits.set(box, ++this.#editCount));
 		this.#session = new SessionWatch(
 			environment.window,
 			(url, init) => environment.fetch(url, init),
@@ -578,6 +582,7 @@ export class Client {
 		window.addEventListener('pagehide', hidden);
 		this.#document.addEventListener('visibilitychange', visibility);
 		const unfollow = this.#caught.start();
+		const unselect = this.#selectors.start();
 		// The calls kept for the page are made once it has loaded, after the deferred scripts that register them; then
 		// the page connects for its pushes.
 		let loaded = false;
@@ -585,6 +590,7 @@ export class Client {
 			if (!loaded) {
 				loaded = true;
 				remember(this.#document);
+				this.#selectors.sync();
 				this.#whenChecked(() => {
 					this.#pageCalls();
 					this.#subscribe();
@@ -620,6 +626,7 @@ export class Client {
 			window.removeEventListener('pagehide', hidden);
 			this.#document.removeEventListener('visibilitychange', visibility);
 			unfollow();
+			unselect();
 			this.#tabs?.stop();
 			this.#tabs = null;
 			this.#checking = false;
@@ -1049,6 +1056,7 @@ export class Client {
 		}
 		// The lazy panels the page shows now load (#771).
 		this.#lazy.scan();
+		this.#selectors.sync();
 	}
 
 	/**

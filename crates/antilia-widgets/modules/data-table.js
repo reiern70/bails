@@ -180,10 +180,16 @@ const view=document.defaultView??window;const page={adapter,document,loading:new
 if(typeof view.ResizeObserver==="function"){page.resizing=new view.ResizeObserver((entries)=>{for(const table of new Set(entries.map(({target})=>tableOf(target)))){if(table?.isConnected){layout(page,table);}}});}
 const{signal}=page.listening;document.addEventListener("click",(event)=>clicked(page,event),{signal});document.addEventListener("change",(event)=>changed(page,event),{signal});document.addEventListener("focusin",(event)=>focused(page,event),{signal});document.addEventListener("keydown",(event)=>pressed(page,event),{signal});const unsubscribe=[adapter.register(TOP,(sent)=>top(page,sent)),adapter.register(ROWS_CALL,(sent)=>rowsCalled(page,sent)),adapter.onCall((call,phase)=>{if(phase==="done"){const table=tableOf(call.element);if(table){page.loading.delete(table);}
 updated(page);}}),adapter.onNodeRemoving((element)=>unwatch(page,element))];mark(document);watch(page,document);arrange(page);place(document);scan(page);const stop=()=>{if(started.get(document)===stop){started.delete(document);page.listening.abort();page.observer?.disconnect();page.resizing?.disconnect();page.fetching.forEach((each)=>each.abort());page.fetching.clear();page.polls.forEach((each)=>clearTimeout(each));unsubscribe.forEach((each)=>each());}};started.set(document,stop);return stop;}
-return{startDataTable};})();const MORE='_antilia-more';const RECOUNT='_antilia-recount';const CANCEL='caption.ant-data-table-overlay [data-dt-action="_antilia-close-overlay"]';function focusQuestion(element){const cancel=element.querySelector(CANCEL);if(cancel){queueMicrotask(()=>cancel.focus());}}
-function shown(table){const mine=(row)=>row.closest('table[data-antilia-table]')===table;const rows=Array.from(table.querySelectorAll('tr[data-key]')).filter(mine).length;const more=Array.from(table.querySelectorAll('tr.ant-data-table-more')).some(mine);return{shown:String(rows),more:more?'1':'0'};}
+return{startDataTable};})();const MORE='_antilia-more';const MORE_ROW='tr.ant-data-table-more';const ADDED_CALL='antilia-table-added';const MOST_SENT=1024;const RECOUNT='_antilia-recount';const CANCEL='caption.ant-data-table-overlay [data-dt-action="_antilia-close-overlay"]';function focusQuestion(element){const cancel=element.querySelector(CANCEL);if(cancel){queueMicrotask(()=>cancel.focus());}}
+function shown(table){return{shown:String(rowsOf(table,'tr[data-key]').length),more:rowsOf(table,MORE_ROW).length>0?'1':'0'};}
+function rowsOf(table,selector){return Array.from(table.querySelectorAll(selector)).filter((row)=>row.closest('table[data-antilia-table]')===table);}
+function showing(table){const rows=rowsOf(table,'tr[data-key]');const last=rows.at(-1)?.getAttribute('data-key')??'';return last.length>MOST_SENT?{}:{shown:String(rows.length),last};}
+function added(target){const table=typeof target?.id==='string'?document.getElementById(target.id):null;const box=table&&document.getElementById(`${table.id}:rows`);if(!table||!box||box.parentElement!==table){return;}
+const own=(row)=>!box.contains(row);const last=rowsOf(table,MORE_ROW).find(own);const keys=new Set(rowsOf(table,'tr[data-key]').filter(own).map((row)=>row.getAttribute('data-key')));for(const row of rowsOf(table,'tr[data-key]')){if(!own(row)&&!keys.has(row.getAttribute('data-key'))){last?.before(row);}}
+if(!box.querySelector(MORE_ROW)){last?.remove();}
+box.remove();}
 function rowsVeiled(adapter){return{...adapter,fire(table,event,fields){if(fields?.action===RECOUNT){return adapter.fire(table,event,{...fields,...shown(table)});}
-const own=fields?.key!==undefined||fields?.action===MORE;const rows=own&&table.id?document.getElementById(`${table.id}-rows`):null;return rows&&window.Bails
-?window.Bails.fire(table,event,fields,rows)
-:adapter.fire(table,event,fields);}};}
-bailsAdapter().onNodeAdded(focusQuestion);focusQuestion(document);startDataTable(rowsVeiled(bailsAdapter()));
+const sent=fields?.action===MORE?{...fields,...showing(table)}:fields;const own=fields?.key!==undefined||fields?.action===MORE;const rows=own&&table.id?document.getElementById(`${table.id}-rows`):null;return rows&&window.Bails
+?window.Bails.fire(table,event,sent,rows)
+:adapter.fire(table,event,sent);}};}
+bailsAdapter().onNodeAdded(focusQuestion);focusQuestion(document);bailsAdapter().register(ADDED_CALL,(sent)=>added(sent));startDataTable(rowsVeiled(bailsAdapter()));

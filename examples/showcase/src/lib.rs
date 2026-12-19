@@ -101,7 +101,7 @@ pub use looks::{LooksPage, LooksParams};
 pub use master_detail::MasterDetailPage;
 pub use menus::{MenusPage, Place};
 pub use modal_dialog::ModalDialogPage;
-pub use notifications::NotificationsPage;
+pub use notifications::{NotificationsPage, NotificationsParams};
 pub use palette::PalettePage;
 pub use panels::PanelsPage;
 pub use partial_updates::PartialUpdatesPage;

@@ -3,8 +3,8 @@
 
 use bails::form::FeedbackPanel;
 use bails::{
-    App, Button, Check, CheckGroup, Component, ComponentExt, Form, Label, ListView, Mode, Page, PageContext, Radio,
-    RadioGroup, Result, TextField, lens, template,
+    App, Button, Check, CheckGroup, CheckGroupSelector, Component, ComponentExt, Form, Label, ListView, Mode, Page,
+    PageContext, Radio, RadioGroup, Result, TextField, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
@@ -73,9 +73,11 @@ impl Page for TripPage {
                 )
                 .required()
                 .on_update("change", |_: &mut Trip, cx| cx.add("summary")),
+                all: CheckGroupSelector::of("extras"),
                 extras: CheckGroup::new(
                     lens!(Trip => extras),
                     trip_view::trip::Extras {
+                        every: CheckGroupSelector::new().enabled_when(|trip: &Trip| trip.saved == 0),
                         rows: ListView::new(
                             |_: &Trip| vec![1_u32, 2, 3],
                             |number: u32| trip_view::trip::extras::Rows {
@@ -261,4 +263,33 @@ async fn an_ajax_behavior_of_a_group_takes_its_value_from_its_own_inputs_alone()
 
     tester.fire_with("trip:extras", "change", &[]).await;
     tester.assert_text("summary", "Some(11) [] 0");
+}
+
+#[tokio::test]
+async fn a_selector_names_its_group_sends_nothing_and_is_disabled_until_the_client_enables_it() {
+    let mut tester = started(Trip::default()).await;
+    tester
+        .assert_attribute("trip:extras", "data-bails-check-group", "trip:extras")
+        .assert_attribute("trip:extras", "data-bails-check-name", "extras")
+        .assert_no_attribute("trip:flight", "data-bails-check-group")
+        .assert_no_attribute("trip:all", "name")
+        .assert_no_attribute("trip:all", "checked");
+    for selector in ["trip:all", "trip:extras:every"] {
+        tester
+            .assert_attribute(selector, "data-bails-selects", "trip:extras")
+            .assert_attribute(selector, "disabled", "");
+    }
+
+    tester
+        .form("trip")
+        .select("flight", "rows:11:pick")
+        .select_many("extras", &["rows:1:pick"])
+        .submit_with("save")
+        .await;
+
+    // One the application disabled is never enabled.
+    tester
+        .assert_text("summary", "Some(11) [1] 1")
+        .assert_attribute("trip:extras:every", "disabled", "")
+        .assert_no_attribute("trip:extras:every", "data-bails-selects");
 }
