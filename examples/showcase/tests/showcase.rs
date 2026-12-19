@@ -4663,7 +4663,10 @@ async fn the_address_book_adds_edits_and_deletes_contacts_for_its_session_alone(
         .await;
     // No country and no profession is chosen for the user.
     for field in ["country", "profession"] {
-        tester.assert_attribute(&format!("{edit}:fields:{field}"), "aria-invalid", "true");
+        let element = tester
+            .element(&format!("{edit}:fields:{field}"))
+            .expect("the drop-down");
+        assert!(element.html().contains("aria-invalid=\"true\""), "{field}");
     }
     tester
         .form(edit)
