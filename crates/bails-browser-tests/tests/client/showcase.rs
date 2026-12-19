@@ -2112,7 +2112,7 @@ async fn the_master_and_detail_show_their_rows_320_pixels_high_under_their_navig
     .await;
     tab.wait_for(&format!("{users}.classList.contains('antilia-resizable-columns')"))
         .await;
-    choose(&tab, "options:resize", "none").await;
+    choose(&tab, "options:resize", "not").await;
     tab.wait_for(&format!(
         "!document.getElementById('bails-tables').querySelector('.antilia-resizable-columns') && \
          {users}.querySelector('.ant-data-table-body').getBoundingClientRect().height === 320"
@@ -2210,11 +2210,11 @@ async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
     let (_server, browser, tab) = page("/tree-grid").await;
     tab.wait_for("byPath('details:none') !== null").await;
 
-    tab.click("#bails-taxa tr[data-key=theropods] a.antilia-tree-toggle")
+    tab.click("[id$=taxa] tr[data-key=theropods] a.antilia-tree-toggle")
         .await;
-    tab.wait_for("document.querySelector('#bails-taxa tr[data-key=tyrannosaurus]') !== null")
+    tab.wait_for("document.querySelector('[id$=taxa] tr[data-key=tyrannosaurus]') !== null")
         .await;
-    tab.click("#bails-taxa tr[data-key=tyrannosaurus] a.antilia-tree-content")
+    tab.click("[id$=taxa] tr[data-key=tyrannosaurus] a.antilia-tree-content")
         .await;
     tab.wait_for("byPath('details:species:name')?.textContent === 'Tyrannosaurus rex'")
         .await;
@@ -2226,29 +2226,27 @@ async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
 
     guide_ends_with_the_rows_shown(&tab).await;
     choose(&tab, "options:resize", "stretching").await;
-    tab.wait_for("document.querySelector('#bails-taxa table')?.dataset.dtResize === 'stretch'")
+    tab.wait_for("document.querySelector('[id$=taxa] table')?.dataset.dtResize === 'stretch'")
         .await;
-    choose(&tab, "options:icons", "Font Awesome").await;
-    tab.wait_for("document.querySelector('#bails-taxa .antilia-tree-icon svg.antilia-svg-icon') !== null")
+    choose(&tab, "options:icons", "Icon::svg").await;
+    tab.wait_for("document.querySelector('[id$=taxa] .antilia-tree-icon svg.antilia-svg-icon') !== null")
         .await;
     assert!(
-        tab.eval::<bool>("document.querySelector('#bails-taxa tr[data-key=tyrannosaurus]') !== null")
+        tab.eval::<bool>("document.querySelector('[id$=taxa] tr[data-key=tyrannosaurus]') !== null")
             .await,
         "the grid keeps its branches open"
     );
     guide_ends_with_the_rows_shown(&tab).await;
-    choose(&tab, "options:icons", "Font Awesome, font").await;
-    tab.wait_for("document.querySelector('#bails-taxa .antilia-tree-icon i.fa-solid') !== null")
+    choose(&tab, "options:icons", "Icon::font").await;
+    tab.wait_for("document.querySelector('[id$=taxa] .antilia-tree-icon i.fa-solid') !== null")
         .await;
     tab.wait_for(
         "[...document.fonts].some((face) => face.family.includes('Font Awesome') && face.status === 'loaded')",
     )
     .await;
     assert_eq!(
-        tab.eval::<String>(
-            "getComputedStyle(document.querySelector('#bails-taxa i.fa-folder'), '::before').fontFamily"
-        )
-        .await,
+        tab.eval::<String>("getComputedStyle(document.querySelector('[id$=taxa] i.fa-folder'), '::before').fontFamily")
+            .await,
         "\"Font Awesome 7 Free\""
     );
     guide_ends_with_the_rows_shown(&tab).await;
@@ -2260,7 +2258,7 @@ async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
 async fn guide_ends_with_the_rows_shown(tab: &Tab) {
     assert!(
         tab.eval::<bool>(
-            "(() => { const resizer = document.querySelector(\"#bails-taxa th[data-dt-column-id='name'] > \
+            "(() => { const resizer = document.querySelector(\"[id$=taxa] th[data-dt-column-id='name'] > \
              .antilia-col-resizer\"); const at = resizer.getBoundingClientRect(); \
              const pointer = (type) => new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, buttons: 1, \
              clientX: at.left, clientY: at.top }); resizer.dispatchEvent(pointer('pointerdown')); \
@@ -4038,8 +4036,10 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
         .await,
         "the cards are added in their place"
     );
+    // The progress pushed meanwhile repaints cards one by one, each an element that holds no card.
     assert_eq!(
-        tab.eval::<Vec<String>>("window.added").await,
+        tab.eval::<Vec<String>>("window.added.filter((added) => !added.endsWith(' 0'))")
+            .await,
         ["bails-users:entries 24"],
         "the new cards alone"
     );

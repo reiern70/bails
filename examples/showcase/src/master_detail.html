@@ -9,9 +9,12 @@
 <bails:extend layout="demo.html">
 <div class="master-detail">
 <form bails:id="options" class="master-detail__options">
-<label><bails:message key="master-detail-resize">Resizing</bails:message> <select bails:id="resize"></select></label>
-<label><bails:message key="master-detail-width">Width</bails:message> <select bails:id="width"></select></label>
-<label><bails:message key="master-detail-layout">Layout</bails:message> <select bails:id="layout"></select></label>
+<label bails:for="resize"><bails:message key="master-detail-resize">Resizable columns</bails:message></label>
+<select bails:id="resize"></select>
+<label bails:for="width"><bails:message key="master-detail-width">Width</bails:message></label>
+<select bails:id="width"></select>
+<label bails:for="layout"><bails:message key="master-detail-layout">Layout</bails:message></label>
+<select bails:id="layout"></select>
 </form>
 <div bails:id="tables" class="master-detail__tables">
 <section class="master-detail__table">

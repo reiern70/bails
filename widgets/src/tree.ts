@@ -9,6 +9,8 @@
  * data-antilia-height, again after each Ajax call.
  */
 
+import { copyPart, fill, isNode, type JsonNode, MOST_LEVEL, MOST_NODES, readChildren } from './shared/tree-nodes.ts';
+
 /** A tree, the component's element. */
 const TREE = '[data-antilia-tree]';
 
@@ -33,28 +35,8 @@ const LEVEL_PATTERN = /^\d{1,2}$/;
 /** A height in whole pixels. */
 const HEIGHT_PATTERN = /^\d{1,5}$/;
 
-/** A field of a template: `{{name}}`, `{{{name}}}`, `{{@key}}` or `{{a.b}}`. */
-const FIELD_PATTERN = /\{\{\{?\s*(@?[A-Za-z0-9_.-]{1,100})\s*\}?\}\}/g;
-
-/** The most nodes a JSON tree builds from one answer. */
-const MOST_NODES = 5000;
-
-/** The deepest level a tree shows. */
-const MOST_LEVEL = 64;
-
-/** The most bytes of a key, as the server takes them. */
-const MOST_KEY = 200;
-
 /** The key of the node focused while its tree is rendered again, by the tree's id. */
 const focused = new Map<string, string>();
-
-/** A node as a JSON tree's resource gives it. */
-interface JsonNode {
-	key: string;
-	leaf: boolean;
-	data: unknown;
-	children?: JsonNode[];
-}
 
 function treeOf(element: Element): HTMLElement | null {
 	return element.closest<HTMLElement>(TREE);
@@ -121,62 +103,11 @@ function focus(item: HTMLLIElement | undefined): void {
 	item.focus();
 }
 
-/** A copy of a tree's template `part`. */
-function part(tree: HTMLElement, name: string): DocumentFragment {
-	const template = Array.from(tree.querySelectorAll<HTMLTemplateElement>(':scope > template.antilia-tree-template'))
-		.find((each) => each.getAttribute('data-antilia-tree-part') === name);
-	return template ? document.importNode(template.content, true) : document.createDocumentFragment();
-}
-
 /** The icon of an item: a leaf, or a branch closed or open. */
 function setIcon(tree: HTMLElement, item: HTMLLIElement): void {
 	const icon = item.querySelector<HTMLElement>(':scope > .antilia-tree-row > .antilia-tree-icon');
 	const expanded = item.getAttribute('aria-expanded');
-	icon?.replaceChildren(part(tree, expanded === null ? 'leaf' : expanded === 'true' ? 'folder-open' : 'folder'));
-}
-
-/** The value at `path` of a node's fields, as text. */
-function valueOf(data: unknown, meta: Record<string, string>, path: string): string {
-	if (path.startsWith('@')) {
-		return meta[path.slice(1)] ?? '';
-	}
-	let value: unknown = data;
-	for (const name of path.split('.')) {
-		value = value !== null && typeof value === 'object' && Object.hasOwn(value, name)
-			? (value as Record<string, unknown>)[name]
-			: undefined;
-	}
-	return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? String(value) : '';
-}
-
-/** Whether a template fills the attribute `name`: none that runs script or names an address. */
-function fillable(name: string): boolean {
-	return name === 'class' || name === 'title' || name === 'alt' || name.startsWith('aria-') ||
-		(name.startsWith('data-') && !name.startsWith('data-bails'));
-}
-
-/** Fills the fields of a node's template in its text and the attributes it may, as text alone. */
-function fill(root: Node, data: unknown, meta: Record<string, string>): void {
-	const filled = (text: string): string => text.replace(FIELD_PATTERN, (_, path: string) => valueOf(data, meta, path));
-	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-		if (node instanceof Text) {
-			if (node.data.includes('{{')) {
-				node.data = filled(node.data);
-			}
-		} else if (node instanceof Element) {
-			for (const attribute of Array.from(node.attributes)) {
-				if (!attribute.value.includes('{{')) {
-					continue;
-				}
-				if (fillable(attribute.name)) {
-					attribute.value = filled(attribute.value);
-				} else {
-					node.removeAttribute(attribute.name);
-				}
-			}
-		}
-	}
+	icon?.replaceChildren(copyPart(tree, expanded === null ? 'leaf' : expanded === 'true' ? 'folder-open' : 'folder'));
 }
 
 /** The item of `node`, at `level`, built from the tree's templates, with its children's if it has them. */
@@ -204,14 +135,14 @@ function build(tree: HTMLElement, node: JsonNode, level: number, count: { nodes:
 	toggle.className = 'antilia-tree-toggle';
 	toggle.setAttribute('aria-hidden', 'true');
 	if (branch) {
-		toggle.append(part(tree, 'toggle'));
+		toggle.append(copyPart(tree, 'toggle'));
 	}
 	const icon = document.createElement('span');
 	icon.className = 'antilia-tree-icon';
 	icon.setAttribute('aria-hidden', 'true');
 	const content = document.createElement('span');
 	content.className = 'antilia-tree-content';
-	const template = part(tree, 'node');
+	const template = copyPart(tree, 'node');
 	fill(template, node.data, { key: node.key, level: String(level) });
 	content.append(template);
 	row.append(toggle, icon, content);
@@ -251,20 +182,6 @@ function status(tree: HTMLElement, kind: 'empty' | 'loading', level: number): HT
 	return item;
 }
 
-function isNode(value: unknown): value is JsonNode {
-	if (value === null || typeof value !== 'object') {
-		return false;
-	}
-	const node = value as Record<string, unknown>;
-	return typeof node.key === 'string' && node.key !== '' && node.key.length <= MOST_KEY &&
-		typeof node.leaf === 'boolean' && (node.children === undefined || Array.isArray(node.children));
-}
-
-/** Whether `url` is of the page's own site. */
-function siteUrl(url: string): boolean {
-	return url !== '' && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(url) && !url.startsWith('//') && !url.includes('\\');
-}
-
 /** Reads the children of a JSON tree's branch `item` and puts their group into it. */
 async function load(tree: HTMLElement, item: HTMLLIElement): Promise<void> {
 	const url = tree.getAttribute('data-antilia-tree-children') ?? '';
@@ -276,24 +193,7 @@ async function load(tree: HTMLElement, item: HTMLLIElement): Promise<void> {
 	waiting.append(status(tree, 'loading', level));
 	item.append(waiting);
 	toggle?.classList.add('antilia-tree-toggle--loading');
-	let nodes: JsonNode[] | null = null;
-	if (siteUrl(url)) {
-		const address = new URL(url, document.baseURI);
-		const state = document.querySelector('meta[name="bails-state"]')?.getAttribute('content');
-		if (state) {
-			address.searchParams.set('s', state);
-		}
-		for (const key of lineageOf(item)) {
-			address.searchParams.append('key', key);
-		}
-		try {
-			const response = await fetch(address.href, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
-			const answer = response.ok ? await response.json() as { nodes?: unknown } : null;
-			nodes = Array.isArray(answer?.nodes) ? answer.nodes as JsonNode[] : null;
-		} catch {
-			nodes = null;
-		}
-	}
+	const nodes = await readChildren(url, lineageOf(item));
 	toggle?.classList.remove('antilia-tree-toggle--loading');
 	waiting.remove();
 	if (!item.isConnected) {

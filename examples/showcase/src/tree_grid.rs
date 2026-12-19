@@ -1,12 +1,14 @@
-//! The tree grid, `/tree-grid`: the tree of life, with the card of the group or the species selected beside it.
+//! The tree grid, `/tree-grid`: the tree of life rendered on the server and loaded as JSON, a pill each, with the card
+//! of the group or the species selected beside them.
 
 use antilia_widgets::table::{Column, Resizing};
+use antilia_widgets::tabs::{Design, Tabs};
 use antilia_widgets::{Dropdown, Icon, TreeGrid, TreeGridState, TreeIcons, fields, font_awesome};
 use bails::form::ChoiceRenderer;
 use bails::head::Head;
 use bails::{
-    Component, ComponentExt, Container, Form, Label, ListView, Markup, Page, PageContext, RenderContext, Result,
-    template,
+    Component, ComponentExt, Container, EventContext, Form, Label, ListView, Markup, Page, PageContext, RenderContext,
+    Result, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -23,10 +25,19 @@ pub(crate) const ICONS: [&str; 3] = ["built-in", "svg", "font"];
 
 pub const HEIGHT: u32 = 384;
 
+/// The path of the tree grid rendered on the server.
+const SERVER_GRID: &str = "cases:server_case:taxa";
+
+/// The path of the tree grid rendered from JSON.
+const JSON_GRID: &str = "cases:json_case:json";
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TreeGridDemo {
     pub frame: Frame,
+    pub case: String,
     pub taxa: TreeGridState,
+    pub json: TreeGridState,
+    pub selected: Option<String>,
     pub resize: String,
     pub icons: String,
 }
@@ -43,7 +54,7 @@ impl Framed for TreeGridDemo {
 
 impl TreeGridDemo {
     fn selected(&self) -> Option<&'static Taxon> {
-        self.taxa.selected().and_then(|id| TreeOfLife::get().by_id(id))
+        self.selected.as_deref().and_then(|id| TreeOfLife::get().by_id(id))
     }
 
     /// The group selected, or the group of the species selected.
@@ -138,6 +149,17 @@ impl<S> Component<S> for FontAwesomeStyle {
     }
 }
 
+/// The details of what a grid selected, shown again.
+fn chosen(state: &mut TreeGridDemo, card: &Card, cx: &mut EventContext<'_>) {
+    state.selected = Some(card.id.to_owned());
+    cx.add("details");
+}
+
+fn repaint(cx: &mut EventContext<'_>) {
+    cx.add(SERVER_GRID);
+    cx.add(JSON_GRID);
+}
+
 /// The tree grid's page.
 pub struct TreeGridPage;
 
@@ -149,8 +171,10 @@ impl Page for TreeGridPage {
         Ok(TreeGridDemo {
             frame: Frame::of(cx),
             taxa: TreeGridState::expanded(EXPANDED),
+            json: TreeGridState::expanded(EXPANDED),
             resize: "fit".to_owned(),
             icons: ICONS[0].to_owned(),
+            ..TreeGridDemo::default()
         })
     }
 
@@ -163,32 +187,53 @@ impl Page for TreeGridPage {
                 })
                 .renderer(Labels("resize-"))
                 .required()
-                .on_update("change", |_: &mut TreeGridDemo, cx| cx.add("taxa")),
+                .on_update("change", |_: &mut TreeGridDemo, cx| repaint(cx)),
                 icons: Dropdown::new(bails::lens!(TreeGridDemo => icons), |_: &TreeGridDemo| {
                     ICONS.map(str::to_owned).to_vec()
                 })
                 .renderer(Labels("icons-"))
                 .required()
-                .on_update("change", |_: &mut TreeGridDemo, cx| cx.add("taxa")),
+                .on_update("change", |_: &mut TreeGridDemo, cx| repaint(cx)),
             }),
-            taxa: TreeGrid::new(bails::lens!(TreeGridDemo => taxa), TreeOfLifeProvider)
-                .columns(tree_grid_view::Taxa {
-                    name: Column::new(fields!(Card: name)).header("name"),
-                    scientific: Column::new(fields!(Card: scientific)).header("scientific"),
-                    rank: Column::new(fields!(Card: rank)).header("rank"),
-                    period: Column::new(fields!(Card: period)).header("period"),
-                    lived: Column::new(fields!(Card: lived)).header("lived"),
-                })
-                .label("tree-of-life")
-                .select_branches()
-                .height(HEIGHT)
-                .resizable(resizing(&state.resize))
-                .icons(|state: &TreeGridDemo| icons(&state.icons))
-                .on_select(|state: &mut TreeGridDemo, card: &Card, cx| {
-                    if TreeOfLife::get().by_id(card.id).is_some_and(|taxon| !taxon.is_leaf()) {
-                        state.taxa.expand(card.id);
-                    }
-                    cx.add("details");
+            cases: Tabs::new("case", bails::lens!(TreeGridDemo => case))
+                .design(Design::Pills)
+                .label("cases")
+                .with_children(tree_grid_view::Cases {
+                    server_case: Container::new(tree_grid_view::cases::ServerCase {
+                        taxa: TreeGrid::new(bails::lens!(TreeGridDemo => taxa), TreeOfLifeProvider)
+                            .columns(tree_grid_view::cases::server_case::Taxa {
+                                name: Column::new(fields!(Card: name)).header("name"),
+                                scientific: Column::new(fields!(Card: scientific)).header("scientific"),
+                                rank: Column::new(fields!(Card: rank)).header("rank"),
+                                period: Column::new(fields!(Card: period)).header("period"),
+                                lived: Column::new(fields!(Card: lived)).header("lived"),
+                            })
+                            .label("tree-of-life")
+                            .select_branches()
+                            .open_on_select()
+                            .height(HEIGHT)
+                            .resizable(resizing(&state.resize))
+                            .icons(|state: &TreeGridDemo| icons(&state.icons))
+                            .on_select(chosen),
+                    }),
+                    json_case: Container::new(tree_grid_view::cases::JsonCase {
+                        json: TreeGrid::new(bails::lens!(TreeGridDemo => json), TreeOfLifeProvider)
+                            .columns(tree_grid_view::cases::json_case::Json {
+                                name: Column::new(fields!(Card: name)).header("name"),
+                                scientific: Column::new(fields!(Card: scientific)).header("scientific"),
+                                rank: Column::new(fields!(Card: rank)).header("rank"),
+                                period: Column::new(fields!(Card: period)).header("period"),
+                                lived: Column::new(fields!(Card: lived)).header("lived"),
+                            })
+                            .json()
+                            .label("tree-of-life")
+                            .select_branches()
+                            .open_on_select()
+                            .height(HEIGHT)
+                            .resizable(resizing(&state.resize))
+                            .icons(|state: &TreeGridDemo| icons(&state.icons))
+                            .on_select(chosen),
+                    }),
                 }),
             details: Container::new(tree_grid_view::Details {
                 lineage: Container::new(tree_grid_view::details::Lineage {
@@ -200,7 +245,7 @@ impl Page for TreeGridPage {
                                 move |_: &TreeGridDemo| TreeOfLife::get().by_id(&id).map(name).unwrap_or_default()
                             })
                             .set_attribute("aria-current", move |state: &TreeGridDemo| {
-                                (state.taxa.selected() == Some(id.as_str())).then_some("true")
+                                (state.selected.as_deref() == Some(id.as_str())).then_some("true")
                             }),
                         },
                     ),
