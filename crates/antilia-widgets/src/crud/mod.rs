@@ -234,7 +234,7 @@ use bails::data::{
 };
 use bails::form::{
     FeedbackPanel, Field, FormHandler, FormPart, Level, SentTwice, Submitter, TEXT_FIELD_MAX_LENGTH, ValidationError,
-    Validator,
+    Validator, validate_within,
 };
 
 use bails::{
@@ -2819,8 +2819,7 @@ where
         self.crud
             .validators
             .iter()
-            .filter_map(|validator| validator.validate_in(record, cx).err())
-            .map(|error| error.within(FIELDS))
+            .filter_map(|validator| validate_within(validator.as_ref(), record, cx, FIELDS).err())
             .collect()
     }
 

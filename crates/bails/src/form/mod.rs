@@ -328,11 +328,12 @@ pub use panel::FieldPanel;
 pub(crate) use panel::{AroundParts, Reading};
 pub use text_choices::{ChoiceKey, TextChoices};
 pub use uploaded::UploadedFile;
+pub(crate) use validate::Later;
 #[cfg(feature = "regex")]
 pub use validate::Pattern;
 pub use validate::{
-    Checked, Checks, Count, Email, Equal, EqualValue, FormTextsExt, Length, Range, Unchecked, Url, ValidationError,
-    Validator, form_text_languages,
+    Awaiting, Checked, Checks, Count, Email, Equal, EqualValue, FormTextsExt, Length, Range, Unchecked, Url,
+    ValidationError, Validator, form_text_languages, validate_within,
 };
 
 pub(crate) use file_fields::GRANT_SEPARATOR;
