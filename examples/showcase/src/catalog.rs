@@ -271,7 +271,7 @@ impl Demo {
             "split-panel" => 2,
             "code-editor" => 5,
             "rich-text-editor" => 3,
-            "desktop" => 5,
+            "desktop" => 6,
             "tabs" => 3,
             "lazy-panel" => 2,
             "menus" => 3,

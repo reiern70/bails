@@ -5191,8 +5191,9 @@ async fn the_desktop_holds_the_grids_and_the_dropdowns_and_tells_what_the_server
     tester.start::<DesktopPage>(()).await;
     tester.assert_status(StatusCode::OK).assert_text(
         "states",
-        "The server knows: taskbar below; panes Grids, Dropdowns, showing Grids; JSON grid where the page puts it; \
-         Bean grid where the page puts it; Dropdowns where the page puts it; Keyboard where the page puts it.",
+        "The server knows: taskbar below; panes Grids, Dropdowns, showing Grids; JSON grid at 16, 16, 900 × 460; \
+         Bean grid at 56, 56, 900 × 460; Dropdowns at 16, 16, 700 × 460 in Dropdowns; Keyboard at 560, 16, \
+         640 × 620 in Grids, minimized.",
     );
     let html = tester.html().to_owned();
     for part in [
@@ -5205,7 +5206,7 @@ async fn the_desktop_holds_the_grids_and_the_dropdowns_and_tells_what_the_server
         ">Grids</button>",
         ">Dropdowns</button>",
         r#"data-kind="notes""#,
-        r#"data-kind="people""#,
+        r#"data-kind="bean-grid""#,
         "<kbd>F11</kbd>",
     ] {
         assert!(html.contains(part), "{part} in {html}");
@@ -5215,7 +5216,10 @@ async fn the_desktop_holds_the_grids_and_the_dropdowns_and_tells_what_the_server
         .expect("the JSON grid")
         .html()
         .to_owned();
-    assert!(users.contains("<td>Alba</td>"), "{users}");
+    assert!(
+        users.contains("<td>Alba</td>") && users.contains("antilia-crud-edit"),
+        "{users}"
+    );
 
     tester
         .fire_with(
@@ -5275,40 +5279,139 @@ async fn the_desktop_holds_the_grids_and_the_dropdowns_and_tells_what_the_server
         .fire_with("desktop", "launch", &[("kind", "notes"), ("pane", "0")])
         .await;
     tester
-        .fire_with("desktop", "launch", &[("kind", "people"), ("pane", "0")])
+        .fire_with("desktop", "launch", &[("kind", "bean-grid"), ("pane", "0")])
         .await;
     let opened = tester.ajax_answer().expect("an Ajax answer").updates.clone();
     assert!(
-        opened.iter().any(|update| update.id == "bails-desktop:people-2-window"),
+        opened
+            .iter()
+            .any(|update| update.id == "bails-desktop:bean-grid-2-window"),
         "{opened:?}"
     );
-    let people = tester
-        .element("desktop:people-2")
-        .expect("the people")
-        .html()
-        .to_owned();
-    assert!(people.contains("<li"), "{people}");
-    assert!(!people.contains("<textarea"), "{people}");
     tester.assert_text(
         "states",
         "The server knows: taskbar above, filling the page; panes Grids, Dropdowns, Mine, showing Grids; \
          Bean grid at 40, 30, 800 × 400 in Grids; JSON grid at 16, 16, 900 × 460 in Grids, folded; \
          Dropdowns at 16, 16, 700 × 460 in Dropdowns; Keyboard at 560, 16, 640 × 620 in Grids; \
-         Notes at 200, 40, 360 × 240 in Grids; People at 240, 80, 320 × 300 in Grids.",
+         Notes at 200, 40, 360 × 240 in Grids; Bean grid at 96, 56, 900 × 460 in Grids.",
     );
 
     tester
-        .form("desktop:dropdowns")
+        .form("desktop:dropdowns:form")
         .select("size", "XL")
         .select("country", "ES")
         .submit_with("send")
         .await;
     let told = shown(&tester);
     assert!(
-        told.len() == 1 && told[0].contains("Sent: size XL, country Spain, skills Rust, Bails."),
+        told.len() == 1 && told[0].contains("Sent: Size XL, country Spain; skills: Rust, Bails; languages: nothing"),
         "{told:?}"
     );
     tester.assert_updated("desktop:dropdowns");
+}
+
+#[tokio::test]
+async fn the_desktops_grids_add_edit_and_delete_users_each_window_launched_with_a_grid_of_its_own() {
+    let mut tester = showcase();
+    tester.start::<DesktopPage>(()).await;
+    for kind in ["bean-grid", "bean-grid", "notes"] {
+        tester
+            .fire_with("desktop", "launch", &[("kind", kind), ("pane", "0")])
+            .await;
+    }
+    tester.assert_text(
+        "desktop:notes-3:notes",
+        "Write here. The window keeps what you write while you move it, fold it or minimize it.",
+    );
+
+    let grids = [
+        "desktop:json",
+        "desktop:bean",
+        "desktop:bean-grid-1:bean",
+        "desktop:bean-grid-2:bean",
+    ];
+    for grid in grids {
+        let users = panel_html(&tester, &format!("{grid}:users"));
+        for part in [
+            EDIT_ACTION,
+            DELETE_ACTION,
+            "grid-jcard",
+            r#"data-modified="false""#,
+            ">Actions<",
+            "New user",
+        ] {
+            assert!(users.contains(part), "{grid}: {part} in {users}");
+        }
+        let linked = users.contains(r#"<a role="button" data-dt-action="antilia-crud-edit""#);
+        assert_eq!(linked, grid != "desktop:json", "{grid}: the last name edits");
+    }
+
+    let users = "desktop:bean-grid-2:bean:users";
+    let (table, edit, delete) = (
+        format!("{users}:table"),
+        format!("{users}:edit"),
+        format!("{users}:delete"),
+    );
+    tester
+        .fire_with(&table, ACTION_EVENT, &[("action", NEW_ACTION), ("key", "")])
+        .await;
+    assert!(floating(&tester, &edit) && over_page(&tester, &edit));
+    assert!(panel_html(&tester, &edit).contains(r#"data-modified="auto""#));
+    assert!(
+        !floating(&tester, "desktop:bean:users:edit"),
+        "the other windows open no form"
+    );
+    tester
+        .form(&format!("{edit}:form"))
+        .fill("fields:first_name", "Wanda")
+        .fill("fields:last_name", "Windowed")
+        .select("fields:country", "DE")
+        .fill("fields:city", "Leipzig")
+        .fill("fields:address", "1 Mill Lane")
+        .submit_with("save")
+        .await;
+    assert!(
+        shown(&tester).iter().any(|text| text.contains("Saved Wanda Windowed.")),
+        "{:?}",
+        shown(&tester)
+    );
+
+    tester
+        .form(&format!("{table}:crud_search:search"))
+        .fill("text", "windowed")
+        .submit()
+        .await;
+    let keys = row_keys(&tester, &table);
+    assert_eq!(keys.len(), 1);
+    assert!(
+        row_keys(&tester, "desktop:bean:users:table").len() > 1,
+        "the other windows search on their own"
+    );
+    let key = keys[0].to_string();
+    tester
+        .fire_with(&table, ACTION_EVENT, &[("action", EDIT_ACTION), ("key", &key)])
+        .await;
+    tester.assert_value(&format!("{edit}:form:fields:city"), "Leipzig");
+    tester
+        .form(&format!("{edit}:form"))
+        .fill("fields:city", "Bergen")
+        .submit_with("save")
+        .await;
+    assert!(panel_html(&tester, users).contains("1 Mill Lane, Bergen, Germany"));
+    tester
+        .fire_with(&table, ACTION_EVENT, &[("action", DELETE_ACTION), ("key", &key)])
+        .await;
+    assert!(floating(&tester, &delete));
+    tester.form(&format!("{delete}:confirm")).submit_with("yes").await;
+    assert!(row_keys(&tester, &table).is_empty());
+
+    tester
+        .fire_with("desktop", "dispose", &[("window", "bean-grid-2")])
+        .await;
+    tester.assert_status(StatusCode::OK);
+    tester.reload().await;
+    assert!(tester.element(users).is_none(), "the window closed is gone");
+    tester.assert_status(StatusCode::OK);
 }
 
 /// The path of the code editor page's editor.

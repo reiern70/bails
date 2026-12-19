@@ -2748,6 +2748,47 @@ async fn a_window_the_launcher_opens_comes_in_front_active_over_the_windows_of_i
     assert!(browser.take_violations().is_empty());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_desktops_grid_edits_a_user_by_its_last_name_and_asks_before_its_window_closes_with_changes() {
+    let (_server, browser, tab) = page("/desktop").await;
+    let bean = desktop_window("bean");
+    tab.wait_for(&format!("!{bean}.hidden && {bean}.hasAttribute('data-active')"))
+        .await;
+    // What is typed in the search is nothing to lose.
+    tab.click(&in_window("bean", "input[name$='text']")).await;
+    tab.type_text("al").await;
+    assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
+
+    let field = "document.querySelector('.user-edit input')";
+    let form_open = format!("{field} !== null && {field}.checkVisibility()");
+    tab.click(&in_window(
+        "bean",
+        "tbody td a[data-dt-action='antilia-crud-edit']:not(.ant-data-table-action)",
+    ))
+    .await;
+    tab.wait_for(&form_open).await;
+    assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
+    tab.click(".user-edit input").await;
+    tab.type_text("Zoe").await;
+    assert!(tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
+
+    // The form covers the page: the window closes by its own button, as the keyboard presses it.
+    tab.run(&format!("{bean}.querySelector('[data-action=close]').click()"))
+        .await;
+    tab.wait_for("!document.querySelector('[data-desktop-dialog=confirm]').hidden")
+        .await;
+    tab.run("document.querySelector('[data-desktop-dialog=confirm] [data-confirm=discard]').click()")
+        .await;
+    tab.wait_for(&format!(
+        "{bean}.hidden && {}",
+        desktop_knows("Bean grid at 56, 56, 900 × 460 in Grids, closed")
+    ))
+    .await;
+    assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
+    assert!(browser.take_violations().is_empty());
+}
+
 /// The JavaScript expression of the window `key` of the desktop.
 fn desktop_window(key: &str) -> String {
     format!("document.getElementById('bails-desktop:{key}-window')")
