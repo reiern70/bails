@@ -204,7 +204,7 @@ pub use host::PageHost;
 use pages::PageType;
 use panics::Panic;
 use resources::ResourceType;
-use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
+use routes::{EVENT_PARAM, MountId, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 pub use tabs::DuplicateTabs;
 use tabs::Tabs;
 
@@ -845,7 +845,8 @@ impl AppBuilder {
     /// subscribes to topics (#13), looks at the files at the [poll interval](Self::poll_interval), at least 100 ms
     /// apart; when one changed, the application pushes a reload to its pages. So it needs the runtime's
     /// [`Timer`](crate::push::Timer) in the requests' extensions, which `bails-axum` gives, and a page with an
-    /// `<html>`. An error page does not reload by itself yet (#291): reload it once the file is mended.
+    /// `<html>`. The error page of a request for a page reloads too (#291), when the browser keeps the request's
+    /// session.
     pub fn live_reload(mut self, live: bool) -> Self {
         self.live_reload = live;
         self
@@ -2332,6 +2333,8 @@ pub(crate) struct Exchange {
     tab: std::sync::OnceLock<TabId>,
     /// What the request listeners follow of the request (#181); none without listeners.
     pub(crate) tracked: Option<Tracked>,
+    /// Where the pushes stood when the request started, with live reload, from which its error page catches up (#291).
+    started: Option<push::Mark>,
     /// The language the URLs it writes begin with, when its path began with one (#184).
     pub(crate) prefix: Option<prefix::UrlPrefix>,
     /// The base path the URLs it writes begin with, before the language (#199).
@@ -2356,6 +2359,7 @@ impl Exchange {
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked: None,
+            started: None,
             prefix: None,
             base_path: None,
         }
@@ -2383,6 +2387,7 @@ impl Exchange {
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked: None,
+            started: None,
             prefix: None,
             base_path: None,
         }
@@ -2890,6 +2895,7 @@ impl Inner {
                 || form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
                     .any(|(name, _)| name == RESOURCE_PARAM)
         });
+        let started = self.live_reload.as_ref().map(|_| self.hub.mark());
         let (session, opened) = self.sessions.open(&parts.headers).await;
         let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
         let mut base = routes::base_url(&parts.uri);
@@ -2934,6 +2940,7 @@ impl Inner {
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked,
+            started,
             prefix: url_language.clone().map(prefix::UrlPrefix::new),
             base_path: self.base.clone(),
         };
@@ -3652,7 +3659,7 @@ impl Inner {
                 home: home.as_deref(),
                 nonce: exchange.nonce(),
             };
-            html_response(status, self.error_page(&page))
+            html_response(status, self.reloading(exchange, self.error_page(&page)))
         };
         if let Some(allow) = allow {
             let allow = HeaderValue::from_str(&allow).expect("the allowed methods are ASCII");
@@ -3668,6 +3675,30 @@ impl Inner {
 }
 
 impl Inner {
+    /// The error page `html`, subscribed to the application's topic of development with live reload (#291): only when
+    /// the request asked for a page, not for an event a reload would run again, and the browser keeps its session.
+    fn reloading(&self, exchange: &Exchange, html: String) -> String {
+        let (Some(live), Some(started)) = (&self.live_reload, &exchange.started) else {
+            return html;
+        };
+        let parts = &exchange.parts;
+        let asks_page = matches!(parts.method, Method::GET | Method::HEAD)
+            && !exchange.resource
+            && !form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
+                .any(|(name, _)| name == EVENT_PARAM);
+        if !asks_page || !exchange.session.lock().outlives_failure() {
+            return html;
+        }
+        let instance = InstanceId::generate();
+        let params = security::push_params(None).expect("no parameters fit a token");
+        let token = exchange
+            .session
+            .push_token(instance, MountId::ERROR_PAGE, &params, &live.topic);
+        let session = SessionKey::new(security::session_key(&self.secret, &exchange.session_id()));
+        let mark = security::push_mark(&self.secret, &session, instance, &started.to_string());
+        pages::with_live_reload(html, &token, &mark, exchange.nonce(), self.base.as_ref())
+    }
+
     /// Logs `failure` of the request of `exchange`, unless it was logged where it was caught, as a panic is (#156), and
     /// gives its details: the error and its causes.
     fn logged(&self, exchange: &Exchange, failure: &Failure) -> String {

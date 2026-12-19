@@ -214,10 +214,7 @@ impl<'r> AjaxAnswerContext<'r> {
     /// shows them in the feedback panels it renders that show them, so a listener adds those when there are any. They
     /// stay kept until a component renders them.
     pub fn next_page_messages(&self) -> Vec<Message> {
-        self.left_for_next_page(crate::form::NEXT_PAGE_MESSAGES)
-            .into_iter()
-            .filter_map(|value| serde_json::from_value(value).ok())
-            .collect()
+        Message::of_next_page(self.left_for_next_page(crate::form::NEXT_PAGE_MESSAGES))
     }
 
     /// The values kept under `key` for the next page the browser shows (#278), oldest first, those the event's handler
@@ -225,6 +222,12 @@ impl<'r> AjaxAnswerContext<'r> {
     /// until a component renders them.
     pub fn left_for_next_page(&self, key: &str) -> Vec<serde_json::Value> {
         self.page.peek_next_page(key)
+    }
+
+    /// The text of `message` in the request's language (#361), as
+    /// [`RenderContext::message_text`](crate::RenderContext::message_text) gives it while rendering.
+    pub fn message_text(&self, message: &Message) -> Result<String> {
+        self.page.message_text(message)
     }
 
     /// What the listener can see of the request: its headers and extensions, its language and its session.

@@ -25,6 +25,7 @@ use crate::app::Exchange;
 use crate::app::routes::{Route, Routes};
 use crate::client_info::ClientInfo;
 use crate::form::{FeedbackPanel, Field, FormHandler, FormPart, Submitter, ValidationError};
+use crate::given::Gift;
 use crate::session::SessionCell;
 use crate::{
     Announcement, Answer, Binding, BoxFuture, Child, Component, Computed, Event, EventContext, Head, Language, Lens,
@@ -846,6 +847,8 @@ pub struct PageContext<'r> {
     field_markup: Option<&'r Markup>,
     /// The parts of the panels around that field, which it writes into (#948).
     reading: Option<crate::form::Reading<'r>>,
+    /// What the components around that field give, its own included (#347).
+    given: &'r [Gift],
     /// The files the request brought for Bails' file fields (#177), while a field's input is read.
     files: Option<&'r crate::form::UploadedFiles>,
     /// Where a page about to be shown sends the browser instead (#270, #296): from a fresh visit's `init`, and from
@@ -940,6 +943,7 @@ impl<'r> PageContext<'r> {
             field: None,
             field_markup: None,
             reading: None,
+            given: &[],
             files: None,
             going: None,
             routes: None,
@@ -966,6 +970,18 @@ impl<'r> PageContext<'r> {
     /// The text `key` with its arguments; see [`text`](Self::text).
     pub fn text_with(&self, key: &str, args: &crate::text::Args) -> Result<String> {
         self.find_text(key, Some(args))
+    }
+
+    /// The text of `message` in the request's language (#361).
+    pub(crate) fn message_text(&self, message: &crate::form::Message) -> Result<String> {
+        match (self.texts, message.text().plain()) {
+            (Some(texts), _) => message.text_in(texts, self.language, self.locale),
+            (None, Some(text)) => Ok(text.to_owned()),
+            (None, None) => Err(crate::Error::new(
+                crate::ErrorKind::Internal,
+                "no text of a message: the context was made outside a request, without the application's texts",
+            )),
+        }
     }
 
     fn find_text(&self, key: &str, args: Option<&crate::text::Args>) -> Result<String> {
@@ -1049,6 +1065,14 @@ impl<'r> PageContext<'r> {
         }
     }
 
+    /// The same context, for a field around which the components give `given` (#347).
+    pub(crate) fn with_given<'p>(self, given: &'p [Gift]) -> PageContext<'p>
+    where
+        'r: 'p,
+    {
+        PageContext { given, ..self }
+    }
+
     pub(crate) fn reading(&self) -> Option<crate::form::Reading<'r>> {
         self.reading
     }
@@ -1085,6 +1109,14 @@ impl<'r> PageContext<'r> {
     /// it, as the uploads it started (#66), tells them by it. `None` elsewhere.
     pub fn field_path(&self) -> Option<&'r crate::ComponentPath> {
         self.field
+    }
+
+    /// The value of type `T` the nearest component around the field whose input is being read gives, or the field
+    /// itself, in [`Component::provide`], in [`Field::update`] and
+    /// [`Validator::validate_in`](crate::form::Validator::validate_in) (#347): as the submit came, before any field
+    /// took its input. `None` when none does, and elsewhere. See the [`given`](crate::given#in-fields) module.
+    pub fn given<T: std::any::Any>(&self) -> Option<&'r T> {
+        crate::given::nearest(self.given)
     }
 
     /// The language the request is answered in: the one the user chose, kept in the session, or else the one its

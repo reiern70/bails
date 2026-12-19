@@ -129,6 +129,9 @@ pub(crate) struct Route {
 pub(crate) struct MountId(pub(crate) u64);
 
 impl MountId {
+    /// What the push token of an error page that reloads by itself (#291) names, in place of a page's mount.
+    pub(crate) const ERROR_PAGE: Self = Self(0);
+
     /// The id of page `name` mounted at `pattern`.
     pub(crate) fn of(name: &str, pattern: &str) -> Self {
         let mut hash = Sha256::new();

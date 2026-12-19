@@ -1969,7 +1969,6 @@ where
         state: &'a mut S,
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        let _ = cx;
         let text = input.first().map_or("", |sent| sent.trim()).to_owned();
         let result = if text.is_empty() && self.choices.required {
             Err(input::required())
@@ -1978,7 +1977,7 @@ where
         } else {
             self.validators
                 .iter()
-                .try_for_each(|validator| validator.validate(&text))
+                .try_for_each(|validator| validator.validate_in(&text, cx))
         };
         if result.is_ok() {
             self.lens.write(state, text);

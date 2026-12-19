@@ -34,7 +34,7 @@ use crate::ajax::{
     REPLACE_META, STATE_FIELD, TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, VEIL_META, Veil, client_url,
 };
 use crate::component::shown;
-use crate::form::{Feedback, FormPart, Level, Message, Panels};
+use crate::form::{Feedback, FormPart, Level, Message, Panels, PlainFeedback};
 use crate::given::Given;
 use crate::head::WrittenHead;
 use crate::hooks::{Kept, Seen};
@@ -529,7 +529,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // other feedback, which may take what the limit leaves (#379).
             let room = feedback_room(
                 app.state_limit,
-                stored.state.len(),
+                &stored.state,
                 &before_feedback,
                 before_outcome.as_ref(),
             );
@@ -1415,9 +1415,10 @@ fn changed(
     /// outcome.
     fn state_part<'s>(sealed: &'s [u8], (feedback, outcome): (&Feedback, Option<&Outcome>)) -> Option<&'s [u8]> {
         let (_, rest): (&str, &[u8]) = postcard::take_from_bytes(sealed.get(1..)?).ok()?;
+        let feedback = feedback.kept_as(sealed[0]);
         let trailing = match outcome {
-            Some(outcome) => postcard::to_allocvec(&(feedback, outcome)),
-            None => postcard::to_allocvec(feedback),
+            Some(outcome) => postcard::to_allocvec(&(&feedback, outcome)),
+            None => postcard::to_allocvec(&feedback),
         }
         .ok()?
         .len();
@@ -1515,12 +1516,14 @@ fn seal<P: DataPage>(
     Ok(sealed)
 }
 
-/// The bytes the feedback of a version of `limit` bytes at most may take, when the version is the stored one of
-/// `stored` bytes, whose feedback is `feedback` and whose outcome is `outcome`, with other feedback and no outcome
+/// The bytes the feedback of a version of `limit` bytes at most may take, when the version is the one
+/// `stored`, whose feedback is `feedback` and whose outcome is `outcome`, with other feedback and no outcome
 /// (#379): format 1 writes the feedback and the outcome last, each as `postcard` encodes it alone.
-fn feedback_room(limit: usize, stored: usize, feedback: &Feedback, outcome: Option<&Outcome>) -> usize {
+fn feedback_room(limit: usize, stored: &[u8], feedback: &Feedback, outcome: Option<&Outcome>) -> usize {
+    let format = stored.first().copied().unwrap_or(PAGE_STATE_FORMAT);
     let used = stored
-        .saturating_sub(encoded_len(feedback))
+        .len()
+        .saturating_sub(encoded_len(&feedback.kept_as(format)))
         .saturating_sub(outcome.map_or(0, encoded_len));
     limit.saturating_sub(used)
 }
@@ -1535,8 +1538,9 @@ fn seal_state<S: Serialize>(
 ) -> Result<Bytes> {
     debug_assert!((1..=PAGE_STATE_FORMAT).contains(&format), "format {format}");
     // The format's number, then the route, the state, from format 2 the paths the page held (#766), from format 3 the
-    // rows it shows (#782), the feedback and the outcome.
+    // rows it shows (#782), the feedback, whose messages keep their texts from format 4 (#361), and the outcome.
     let (paths, rows) = (&seen.paths, &seen.rows);
+    let feedback = &feedback.kept_as(format);
     match (format, outcome) {
         (1, None) => encode_after(vec![format], &(pattern, state, feedback), limit),
         (1, Some(outcome)) => encode_after(vec![format], &(pattern, state, feedback, outcome), limit),
@@ -1614,18 +1618,23 @@ fn unseal<S: DeserializeOwned>(pattern: &str, bytes: &[u8]) -> Result<Opened<S>,
     }
     let ((state, seen, feedback), outcome): ((S, Kept, Feedback), &[u8]) = match format {
         1 => {
-            let ((state, feedback), outcome): ((S, Feedback), &[u8]) =
+            let ((state, feedback), outcome): ((S, PlainFeedback), &[u8]) =
                 postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
-            ((state, Kept::default(), feedback), outcome)
+            ((state, Kept::default(), feedback.into()), outcome)
         }
         2 => {
-            let ((state, paths, feedback), outcome): ((S, Seen, Feedback), &[u8]) =
+            let ((state, paths, feedback), outcome): ((S, Seen, PlainFeedback), &[u8]) =
                 postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
             let kept = Kept {
                 paths,
                 ..Kept::default()
             };
-            ((state, kept, feedback), outcome)
+            ((state, kept, feedback.into()), outcome)
+        }
+        3 => {
+            let ((state, paths, rows, feedback), outcome): ((S, Seen, _, PlainFeedback), &[u8]) =
+                postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
+            ((state, Kept { paths, rows }, feedback.into()), outcome)
         }
         _ => {
             let ((state, paths, rows, feedback), outcome) = postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
@@ -2047,22 +2056,14 @@ fn with_meta(
         let Some(content) = content else {
             continue;
         };
-        meta.markup("<meta");
-        meta.attribute("name", name);
-        meta.attribute("content", content);
-        meta.markup(">");
+        write_meta(&mut meta, name, content);
     }
     if let Some(url) = stateful {
         meta.markup("<noscript><meta http-equiv=\"refresh\"");
         meta.attribute("content", &format!("0;url={url}"));
         meta.markup("></noscript>");
     }
-    meta.markup("<script");
-    meta.attribute("src", &base::join(base, client_url()));
-    if let Some(nonce) = nonce {
-        meta.attribute("nonce", nonce);
-    }
-    meta.markup("></script>");
+    write_client(&mut meta, nonce, base);
     if let Some(debug) = debug {
         meta.push_raw(debug);
     }
@@ -2071,6 +2072,54 @@ fn with_meta(
         let end = rfind_ignoring_case(&html, "</body>").unwrap_or(html.len());
         html.insert_str(end, &head.body);
     }
+    with_head_markup(html, meta.as_str())
+}
+
+/// The error page `html`, whose `<html>` subscribes with `token`, and which catches up from `mark` (#291); as it is
+/// without an `<html>`.
+pub(super) fn with_live_reload(
+    html: String,
+    token: &str,
+    mark: &str,
+    nonce: Option<&str>,
+    base: Option<&BasePath>,
+) -> String {
+    if html_tag(&html).is_none() {
+        return html;
+    }
+    let mut attributes = HtmlAttributes::default();
+    attributes.append(PUSH_ATTRIBUTE, token, " ");
+    let html = with_html_attributes(html, &attributes);
+    let mut head = HtmlWriter::new();
+    for (name, content) in [(BASE_META, base.map(BasePath::as_str)), (MARK_META, Some(mark))] {
+        if let Some(content) = content {
+            write_meta(&mut head, name, content);
+        }
+    }
+    write_client(&mut head, nonce, base);
+    with_head_markup(html, head.as_str())
+}
+
+/// Writes `<meta name="<name>" content="<content>">`.
+fn write_meta(out: &mut HtmlWriter, name: &str, content: &str) {
+    out.markup("<meta");
+    out.attribute("name", name);
+    out.attribute("content", content);
+    out.markup(">");
+}
+
+/// Writes the `<script>` of the client.
+fn write_client(out: &mut HtmlWriter, nonce: Option<&str>, base: Option<&BasePath>) {
+    out.markup("<script");
+    out.attribute("src", &base::join(base, client_url()));
+    if let Some(nonce) = nonce {
+        out.attribute("nonce", nonce);
+    }
+    out.markup("></script>");
+}
+
+/// `html` with `markup` at the end of its head, or after its doctype without one.
+fn with_head_markup(mut html: String, markup: &str) -> String {
     let at = find_ignoring_case(&html, "</head>").unwrap_or_else(|| {
         let start = html.len() - html.trim_start().len();
         if starts_with_ignoring_case(&html[start..], "<!doctype") {
@@ -2079,7 +2128,7 @@ fn with_meta(
             0
         }
     });
-    html.insert_str(at, meta.as_str());
+    html.insert_str(at, markup);
     html
 }
 
@@ -2381,6 +2430,37 @@ mod tests {
         feedback
     }
 
+    /// The feedback of the fixtures from format 4 on, with a text in a text.
+    fn feedback_with_text() -> Feedback {
+        let mut feedback = feedback();
+        let text = crate::Text::new("heard").with("what", crate::Text::new("a-page").with("count", 2));
+        let path = ComponentPath::parse("form:save").unwrap();
+        let mut scope = crate::text::Scope::default();
+        scope.enter(&crate::Markup::root(&[], "templates/cart.html"));
+        scope.push(false);
+        scope.push(true);
+        feedback.push(Message::new(path.clone(), Level::Success, text).asked_by(&path, &scope));
+        feedback
+    }
+
+    #[test]
+    fn a_text_of_a_message_is_kept_as_its_wording_in_the_formats_before_4() {
+        let path = ComponentPath::root();
+        let mut texts = Feedback::new();
+        texts.push(Message::new(path.clone(), Level::Info, crate::Text::new("thanks")).worded("Thanks!".into()));
+        let mut plain = Feedback::new();
+        plain.push(Message::new(path, Level::Info, "Thanks!"));
+        for format in 1..=3 {
+            let seal =
+                |feedback| seal_state(format, "/cart", (&(1u32,), &Kept::default()), (feedback, None), 1024).unwrap();
+            let sealed = seal(&texts);
+
+            assert_eq!(sealed, seal(&plain));
+            assert_eq!(unseal::<(u32,)>("/cart", &sealed).unwrap().2, plain);
+            assert!(!changed(&sealed, (&texts, None), &seal(&plain), (&plain, None)));
+        }
+    }
+
     #[test]
     fn a_version_of_every_format_reads_and_is_written_again_as_it_was() {
         let cart: Cart = (7, vec!["pears".into(), "figs".into()]);
@@ -2391,7 +2471,8 @@ mod tests {
             rows: crate::hooks::Rows(vec![("people".into(), vec![row])]),
         };
         for format in 1..=PAGE_STATE_FORMAT {
-            let written = seal_state(format, "/cart/{id}", (&cart, &seen), (&feedback(), Some(&went)), 1024).unwrap();
+            let feedback = if format < 4 { feedback() } else { feedback_with_text() };
+            let written = seal_state(format, "/cart/{id}", (&cart, &seen), (&feedback, Some(&went)), 1024).unwrap();
             let kept = crate::fixtures::kept(&format!("page-state-{format}.bin"), &written);
 
             assert_eq!(kept[0], format);
@@ -2407,7 +2488,7 @@ mod tests {
             };
             assert_eq!(
                 (state, read_seen, read, outcome),
-                (cart.clone(), seen, feedback(), Some(Outcome::Went("/orders/7".into())))
+                (cart.clone(), seen, feedback, Some(Outcome::Went("/orders/7".into())))
             );
             assert_eq!(&written[..], kept, "format {format}: a change to it needs a new format");
         }

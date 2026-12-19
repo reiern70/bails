@@ -12,7 +12,7 @@ use crate::app::{Exchange, accept_language};
 use crate::client_info::ClientInfo;
 use crate::cookie::Cookie;
 use crate::download::{Download, Ordered};
-use crate::form::{Feedback, Level, Message, UploadedFiles, ValidationError};
+use crate::form::{Feedback, Level, Message, MessageText, UploadedFiles, ValidationError};
 use crate::given::{self, Gifts};
 use crate::push::{Audience, PageKey, Push};
 use crate::session::SessionCell;
@@ -692,8 +692,30 @@ impl<'r> EventContext<'r> {
         self.texts.find(&language, locale, &self.scope, &self.path, key, args)
     }
 
+    /// The text of `message` in the request's language (#361), as
+    /// [`RenderContext::message_text`](crate::RenderContext::message_text) gives it while rendering.
+    pub fn message_text(&self, message: &Message) -> Result<String> {
+        let (language, locale) = self.texts.of_component(self.given(), &self.language, &self.locale);
+        message.text_in(self.texts, &language, locale)
+    }
+
+    /// `message` as one the component the event was sent to adds; `None`, and the event fails, when its text is missing.
+    fn asked(&mut self, message: Message) -> Option<Message> {
+        if message.text().plain().is_some() {
+            return Some(message);
+        }
+        let message = message.asked_by(&self.path, &self.scope);
+        match self.message_text(&message) {
+            Ok(wording) => Some(message.worded(wording)),
+            Err(error) => {
+                self.fail(error);
+                None
+            }
+        }
+    }
+
     /// Adds a message of `level` for the component the event was sent to, as [`message_for`](Self::message_for).
-    pub fn message(&mut self, level: Level, text: impl Into<String>) {
+    pub fn message(&mut self, level: Level, text: impl Into<MessageText>) {
         let path = self.path.clone();
         self.message_for(path, level, text);
     }
@@ -701,28 +723,35 @@ impl<'r> EventContext<'r> {
     /// Adds a message of `level` for the component at `path`, which the page shows next, in its
     /// [`FeedbackPanel`](crate::form::FeedbackPanel)s (#9): the page that renders after this event, and that version
     /// of the page when it is shown again. The messages do not go with [`redirect`](Self::redirect) to another page.
-    pub fn message_for(&mut self, path: ComponentPath, level: Level, text: impl Into<String>) {
-        self.feedback.push(Message::new(path, level, text));
+    ///
+    /// `text` is a string, or a [`Text`](crate::Text), which shows in the language of each render (#361):
+    /// `cx.success(Text::new("thanks").with("name", name))`. It is looked up among the texts of the component the event
+    /// was sent to, as [`text`](Self::text) looks it up, whichever component the message is about; the event fails when
+    /// it is missing.
+    pub fn message_for(&mut self, path: ComponentPath, level: Level, text: impl Into<MessageText>) {
+        if let Some(message) = self.asked(Message::new(path, level, text)) {
+            self.feedback.push(message);
+        }
     }
 
     /// Adds an information message for the component the event was sent to: [`message`](Self::message) with
     /// [`Level::Info`].
-    pub fn info(&mut self, text: impl Into<String>) {
+    pub fn info(&mut self, text: impl Into<MessageText>) {
         self.message(Level::Info, text);
     }
 
     /// Adds a message of success, such as "Saved.", for the component the event was sent to.
-    pub fn success(&mut self, text: impl Into<String>) {
+    pub fn success(&mut self, text: impl Into<MessageText>) {
         self.message(Level::Success, text);
     }
 
     /// Adds a warning for the component the event was sent to.
-    pub fn warning(&mut self, text: impl Into<String>) {
+    pub fn warning(&mut self, text: impl Into<MessageText>) {
         self.message(Level::Warning, text);
     }
 
     /// Adds an error message for the component the event was sent to.
-    pub fn error(&mut self, text: impl Into<String>) {
+    pub fn error(&mut self, text: impl Into<MessageText>) {
         self.message(Level::Error, text);
     }
 
@@ -743,10 +772,14 @@ impl<'r> EventContext<'r> {
     /// the Ajax answer that [keeps the page](Self::keep_page) renders it in the components it updates that show it,
     /// such as the feedback panels the application's [Ajax listeners](crate::AjaxRequestListener) add. It is about no
     /// component: its path is the page's.
-    pub fn message_on_next_page(&mut self, level: Level, text: impl Into<String>) {
-        let message = Message::new(ComponentPath::root(), level, text);
-        let value = serde_json::to_value(message).expect("a message is JSON");
-        self.leave_for_next_page(crate::form::NEXT_PAGE_MESSAGES, value);
+    pub fn message_on_next_page(&mut self, level: Level, text: impl Into<MessageText>) {
+        let Some(message) = self.asked(Message::new(ComponentPath::root(), level, text)) else {
+            return;
+        };
+        match message.for_next_page() {
+            Ok(value) => self.leave_for_next_page(crate::form::NEXT_PAGE_MESSAGES, value),
+            Err(error) => self.fail(crate::Error::internal("a message for the next page", error)),
+        }
     }
 
     /// Leaves `value` under `key` for the next page the browser shows, wherever the event takes it (#278): kept in the

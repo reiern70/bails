@@ -307,8 +307,8 @@ pub use convert::Convert;
 #[doc(hidden)]
 pub use disabled::DisabledValues;
 pub use disabled::{DisabledWhen, NeverDisabled};
-pub use feedback::{Feedback, FeedbackPanel, Level, Message, MessageFilter};
-pub(crate) use feedback::{NEXT_PAGE_MESSAGES, PagePanels, Panels};
+pub use feedback::{Feedback, FeedbackPanel, Level, Message, MessageFilter, MessageText};
+pub(crate) use feedback::{NEXT_PAGE_MESSAGES, PagePanels, Panels, PlainFeedback};
 pub use fields::{
     CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, PasswordField, TEXT_AREA_MAX_LENGTH,
     TEXT_FIELD_MAX_LENGTH, TextArea, TextField,
@@ -410,6 +410,8 @@ pub trait Field<S>: Send + Sync {
     /// auto-complete's chosen customer, finds the value by it in the database whose pool the application put into the
     /// request's extensions, and refuses a key that names none, or one the user may not see (#64). The form awaits
     /// its fields one after the other, in the order of the markup.
+    ///
+    /// It reads the values the components around the field give with [`PageContext::given`] (#347).
     ///
     /// It runs at a submit, at a field's own Ajax behavior, and, in a [validating](Form::validating) form, at every pause
     /// in the user's typing, whose writes are dropped: it does nothing besides writing the state, no database writes and

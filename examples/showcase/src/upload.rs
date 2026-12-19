@@ -373,7 +373,7 @@ fn refused(cx: &mut EventContext<'_>, bar: &str) {
         .messages()
         .iter()
         .find(|message| message.level() == Level::Error)
-        .map(|message| message.text().to_owned())
+        .and_then(|message| cx.message_text(message).ok())
         .unwrap_or_else(|| text("upload-refused"));
     fail_upload(cx, bar, &why);
     cx.add("notifications");

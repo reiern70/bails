@@ -24,6 +24,14 @@
 //! answer render with what is given from the state it left, since every render asks anew. A listener of an
 //! announcement (#185) reads what is given around it as it hears, once the handler is done.
 //!
+//! # In fields
+//!
+//! A field reads them while it converts and checks its input (#347), with
+//! [`PageContext::given`](crate::PageContext::given) in [`Field::update`](crate::form::Field::update), and so does a
+//! validator of the field, in [`Validator::validate_in`](crate::form::Validator::validate_in): on a submit, on a check
+//! as the user types, and in an Ajax update of the field alone. It reads the values given as the event came, before
+//! any field took its input.
+//!
 //! `provide` must be pure: what it gives comes from the state alone, and it changes nothing, since it runs on every
 //! render of the component, on the walk of every Ajax update that goes through it, and on the way of every event and
 //! request sent to it or to a component inside it. The values live for one render, or one event, and are never stored.
@@ -96,6 +104,9 @@ pub(crate) struct Gift {
 
 /// The values given around the component being rendered, the nearest last.
 pub(crate) type Gifts = Vec<Gift>;
+
+/// The values given around a field (#347), shared by the fields around which the same are given; `None` for none.
+pub(crate) type SharedGifts = Option<Arc<[Gift]>>;
 
 /// The nearest value of type `T` in `gifts`.
 pub(crate) fn nearest<T: Any>(gifts: &[Gift]) -> Option<&T> {
