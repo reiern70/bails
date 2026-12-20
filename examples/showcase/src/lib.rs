@@ -26,6 +26,7 @@ mod labels;
 mod lazy_panel;
 mod links;
 mod lists;
+mod logged_out;
 mod looks;
 mod master_detail;
 mod menus;
@@ -73,7 +74,7 @@ use antilia_widgets::upload::UploadsExt;
 use antilia_widgets::{SplitState, WidgetTextsExt, WidgetsExt};
 use bails::form::FormTextsExt;
 use bails::table::TableTextsExt;
-use bails::{App, AppBuilder, Mode, Texts};
+use bails::{App, AppBuilder, Mode, SessionEndGuard, Texts};
 use frameworks::FrameworksExt;
 use serde::{Deserialize, Serialize};
 
@@ -100,6 +101,7 @@ pub use labels::LabelsPage;
 pub use lazy_panel::LazyPanelPage;
 pub use links::LinksPage;
 pub use lists::ListsPage;
+pub use logged_out::LoggedOutPage;
 pub use looks::{LooksPage, LooksParams};
 pub use master_detail::MasterDetailPage;
 pub use menus::{MenusPage, Place};
@@ -370,6 +372,10 @@ pub fn texts() -> Texts {
         .add_template("partial_updates", "de", include_str!("../texts/de/partial_updates.ftl"))
         .add_template("partial_updates", "es", include_str!("../texts/es/partial_updates.ftl"))
         .add_template("partial_updates", "fr", include_str!("../texts/fr/partial_updates.ftl"))
+        .add_template("logged_out", "en", include_str!("../texts/en/logged_out.ftl"))
+        .add_template("logged_out", "de", include_str!("../texts/de/logged_out.ftl"))
+        .add_template("logged_out", "es", include_str!("../texts/es/logged_out.ftl"))
+        .add_template("logged_out", "fr", include_str!("../texts/fr/logged_out.ftl"))
         .widget_texts(&LANGUAGES)
         .table_texts(&LANGUAGES)
         .default_language("en")
@@ -482,6 +488,8 @@ fn builder_of(mode: Mode, folder: &Path, products: Products) -> AppBuilder {
         .websockets()
         .texts(texts())
         .session::<Kept>()
+        .mount::<LoggedOutPage>("/logged-out")
+        .session_guard(SessionEndGuard::new("/logged-out"))
         .widgets()
         .default_look(|page| frame::Chosen::of(page).look)
         .frameworks()
