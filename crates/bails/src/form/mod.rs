@@ -506,7 +506,7 @@ pub trait Submitter<S>: Send + Sync {
 }
 
 /// What an event of a component submits a form with (#1154): see
-/// [`Component::form_submitter`](crate::Component::form_submitter).
+/// [`Component::form_submitter`].
 pub struct FormSubmitter<'a, S: 'a>(Box<dyn Submitter<S> + 'a>);
 
 impl<'a, S: 'a> FormSubmitter<'a, S> {
