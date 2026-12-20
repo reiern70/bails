@@ -1,12 +1,12 @@
 //! The downloads, `/downloads`.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use antilia_widgets::{
-    ButtonExt, ButtonOptions, ButtonVariant, Dropdown, Icon, Notification, NotifyExt, Tabs, font_awesome,
+    ButtonExt, ButtonOptions, ButtonVariant, DownloadButton, Dropdown, Icon, Notification, NotifyExt, Tabs,
+    font_awesome,
 };
 use bails::form::{Level, Range};
 use bails::{
@@ -107,9 +107,6 @@ pub struct DownloadsDemo {
     pub title: String,
     pub format: Kind,
     pub rows: Option<u32>,
-    /// The path of the buttons whose download runs.
-    #[serde(default)]
-    pub busy: Vec<String>,
 }
 
 impl Framed for DownloadsDemo {
@@ -123,15 +120,6 @@ impl Framed for DownloadsDemo {
 }
 
 impl DownloadsDemo {
-    fn is_busy(&self, button: &str) -> bool {
-        self.busy.iter().any(|busy| busy == button)
-    }
-
-    fn done(&mut self, button: &str, cx: &mut EventContext<'_>) {
-        self.busy.retain(|busy| busy != button);
-        cx.add(button);
-    }
-
     fn report_file(&self) -> String {
         format!("{}.{}", file_name(&self.title), self.format.extension())
     }
@@ -266,8 +254,8 @@ impl Page for DownloadsPage {
                             rows: TextField::new(bails::lens!(DownloadsDemo => rows))
                                 .required()
                                 .validator(Range::between(1, u32::try_from(COUNTRIES.len()).unwrap_or(u32::MAX))),
-                            download: reported("download", Place::Blob),
-                            open: reported("open", Place::NewWindow),
+                            download: reported(Place::Blob),
+                            open: reported(Place::NewWindow),
                         })
                         .on_error(|_: &mut DownloadsDemo, cx| {
                             cx.add("cases:form_case:report");
@@ -297,57 +285,45 @@ fn drawn(icon: Icon, variant: ButtonVariant) -> ButtonOptions {
     ButtonOptions::default().icon(icon).variant(variant)
 }
 
-/// Orders the download of the resource `file` of `component` into `place`, the button at `button` busy until it ends.
-fn order(state: &mut DownloadsDemo, cx: &mut EventContext<'_>, component: &str, place: Place, button: &str) {
-    let mut download = Download::resource(component, "file").mode(place.mode());
+/// The download of the resource `file` of `component` into `place`.
+fn file_of(component: &str, place: Place) -> Download {
+    let download = Download::resource(component, "file").mode(place.mode());
     if place == Place::NewWindow {
-        download = download.param("inline", "1");
-    }
-    if cx.download(download).is_err() {
-        cx.keep_page();
+        download.param("inline", "1")
     } else {
-        state.busy.push(button.to_owned());
-        cx.add(button);
+        download
     }
 }
 
 /// The button that downloads the file chosen into `place`, and tells how it went.
 fn located(place: Place) -> impl Component<DownloadsDemo> {
-    let button: Arc<str> = format!("cases:ajax_case:locations:{}", place.name()).into();
-    let (ordered, came, failed, shown) = (button.clone(), button.clone(), button.clone(), button);
-    Link::new(move |state: &mut DownloadsDemo, cx: &mut EventContext<'_>| {
-        order(state, cx, "cases:ajax_case", place, &ordered);
-    })
-    .drawn_as_button(move |state: &DownloadsDemo| place.button().busy(state.is_busy(&shown)))
-    .with_markup_id()
-    .on_downloaded(move |state: &mut DownloadsDemo, cx| {
+    DownloadButton::new(
+        move |_: &DownloadsDemo| place.button(),
+        move |_: &mut DownloadsDemo, _: &mut EventContext<'_>| file_of("cases:ajax_case", place),
+    )
+    .on_success(move |state, cx| {
         let file = format!("countries.{}", state.file.extension());
-        state.done(&came, cx);
         told(cx, Level::Success, "downloaded", file, place);
     })
-    .on_download_failed(move |state: &mut DownloadsDemo, cx, _| {
+    .on_failure(move |state, cx, _| {
         let file = format!("countries.{}", state.file.extension());
-        state.done(&failed, cx);
         told(cx, Level::Error, "failed", file, place);
     })
 }
 
-/// The button `id` that downloads the form's report into `place`, and tells how it went.
-fn reported(id: &str, place: Place) -> impl Component<DownloadsDemo> {
-    let button: Arc<str> = format!("cases:form_case:report:{id}").into();
-    let (ordered, came, failed, shown) = (button.clone(), button.clone(), button.clone(), button);
-    Button::new(move |state: &mut DownloadsDemo, cx: &mut EventContext<'_>| {
+/// The form's button that downloads its report into `place`, and tells how it went.
+fn reported(place: Place) -> impl Component<DownloadsDemo> {
+    Button::new(move |_: &mut DownloadsDemo, cx: &mut EventContext<'_>| {
         cx.add("cases:form_case:report");
-        order(state, cx, "cases:form_case", place, &ordered);
+        if cx.download(file_of("cases:form_case", place)).is_err() {
+            cx.keep_page();
+        }
     })
-    .drawn_as_button(move |state: &DownloadsDemo| place.button().busy(state.is_busy(&shown)))
-    .with_markup_id()
+    .drawn_as_button(move |_: &DownloadsDemo| place.button().busy_while_calling())
     .on_downloaded(move |state: &mut DownloadsDemo, cx| {
-        state.done(&came, cx);
         told(cx, Level::Success, "downloaded", state.report_file(), place);
     })
     .on_download_failed(move |state: &mut DownloadsDemo, cx, _| {
-        state.done(&failed, cx);
         told(cx, Level::Error, "failed", state.report_file(), place);
     })
 }

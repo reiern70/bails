@@ -409,7 +409,7 @@ pub struct ButtonOptions {
     pub size: ButtonSize,
     /// Whether it shows its icon only, and is square.
     pub icon_only: bool,
-    /// Whether it is busy, ignoring clicks, while its calls run.
+    /// Whether it is busy, ignoring clicks, while its calls run, and the download one orders.
     pub busy_while_calling: bool,
     /// Whether it is busy, ignoring clicks, as while a download it started runs.
     pub busy: bool,
@@ -496,7 +496,7 @@ impl ButtonOptions {
         self
     }
 
-    /// The same button, busy while its calls run.
+    /// The same button, busy while its calls run, and the download one orders (#1172).
     pub fn busy_while_calling(mut self) -> Self {
         self.busy_while_calling = true;
         self
