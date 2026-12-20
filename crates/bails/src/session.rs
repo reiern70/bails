@@ -219,7 +219,7 @@ use crate::app::base::BasePath;
 use crate::app::security::{self, SentId};
 use crate::client_info::ClientInfo;
 use crate::lifecycle::SessionEnd;
-use crate::state::{HOST_SESSION_COOKIE, SESSION_COOKIE, SealedStore, cookie};
+use crate::state::{HOST_SESSION_COOKIE, SESSION_COOKIE, SealedStore, check_keys, cookie};
 use crate::{
     BoxFuture, Error, ErrorKind, InstanceId, Language, Result, SealingKey, SessionId, StateKey, StateStore, StateToken,
 };
@@ -464,10 +464,33 @@ impl MemorySessionStore {
     /// restart. The folder is its own, for one server; its other files stay.
     ///
     /// Its writes and reads are blocking, in the thread that calls them, and keep the store for themselves while they
-    /// run. A session is written as the application encoded it, as a database keeps it: on Unix, its files, and the
+    /// run. A session is written as the application encoded it, as a database keeps it, or
+    /// [encrypted](Self::spill_encrypted): on Unix, its files, and the
     /// folder when it makes it, are for their owner alone.
     pub fn spill_with_limits(self, root: impl Into<PathBuf>, limits: SpillLimits) -> io::Result<Self> {
-        let (disk, forgotten) = Disk::open(root.into(), limits)?;
+        self.spill_to(root.into(), limits, Vec::new())
+    }
+
+    /// As [`spill_with_limits`](Self::spill_with_limits), with the sessions and their ids encrypted on disk (#1144): the
+    /// first of `keys` encrypts, and every key opens. Give it the application's
+    /// [`secret`](crate::AppBuilder::secret), then those [before it](crate::AppBuilder::previous_secrets). The files it
+    /// finds that none of them opens, or that are not encrypted, are removed.
+    ///
+    /// # Panics
+    ///
+    /// When `keys` is empty or two keys share an id.
+    pub fn spill_encrypted(
+        self,
+        root: impl Into<PathBuf>,
+        limits: SpillLimits,
+        keys: Vec<SealingKey>,
+    ) -> io::Result<Self> {
+        check_keys(&keys);
+        self.spill_to(root.into(), limits, keys)
+    }
+
+    fn spill_to(self, root: PathBuf, limits: SpillLimits, keys: Vec<SealingKey>) -> io::Result<Self> {
+        let (disk, forgotten) = Disk::open(root, limits, keys)?;
         {
             let mut kept = self.lock();
             kept.disk = Some(disk);

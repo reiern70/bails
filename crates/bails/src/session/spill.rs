@@ -12,10 +12,16 @@ use sha2::{Digest, Sha256};
 
 use super::by_expiry::ByExpiry;
 use super::{Forgotten, Kept, now_millis};
-use crate::state::{SessionId, hex, random_bytes};
+use crate::state::{SealingKey, SessionId, hex, random_bytes};
 
 /// The format of a session's file, its first byte.
 const FORMAT: u8 = 1;
+
+/// The format of an encrypted session's file (#1144): its id and the session are each sealed for the file's name.
+const SEALED_FORMAT: u8 = 2;
+
+/// The bytes [`SealingKey::seal_at_rest`] adds: the key's id, the nonce and the tag.
+const SEAL: usize = 1 + 12 + 16;
 
 /// The bytes of a session's file before its id: the format and when it expires.
 const HEAD: usize = 9;
@@ -44,6 +50,8 @@ impl Default for SpillLimits {
 pub(super) struct Disk {
     root: PathBuf,
     limits: SpillLimits,
+    /// The keys that seal the files; none when they are written as they are.
+    keys: Vec<SealingKey>,
     /// The bytes of each session's file.
     files: ByExpiry<u64>,
     bytes: u64,
@@ -58,7 +66,11 @@ struct Spilled {
 
 impl Disk {
     /// The sessions in the folder `root`, made when it is not there: gives those that expired, removed.
-    pub(super) fn open(root: PathBuf, limits: SpillLimits) -> io::Result<(Self, Vec<(SessionId, Forgotten)>)> {
+    pub(super) fn open(
+        root: PathBuf,
+        limits: SpillLimits,
+        keys: Vec<SealingKey>,
+    ) -> io::Result<(Self, Vec<(SessionId, Forgotten)>)> {
         let mut folder = DirBuilder::new();
         folder.recursive(true);
         #[cfg(unix)]
@@ -70,6 +82,7 @@ impl Disk {
                 bytes: limits.bytes,
                 sessions: limits.sessions.max(1),
             },
+            keys,
             files: ByExpiry::default(),
             bytes: 0,
         };
@@ -81,7 +94,7 @@ impl Disk {
             if !entry.file_type()?.is_file() || !ours(&entry.file_name().to_string_lossy()) {
                 continue;
             }
-            let Some(head) = read(&path, HEAD + 1 + usize::from(u8::MAX))? else {
+            let Some(head) = disk.read(&path, false)? else {
                 remove(&path)?;
                 continue;
             };
@@ -117,17 +130,28 @@ impl Disk {
         let Ok(length) = u8::try_from(id.as_str().len()) else {
             return vec![(id, Forgotten::Evicted)];
         };
-        let mut file = Vec::with_capacity(HEAD + 1 + usize::from(length) + kept.session.len());
-        file.push(FORMAT);
+        let path = self.path(&id);
+        let mut file = Vec::with_capacity(HEAD + 1 + usize::from(length) + kept.session.len() + 2 * SEAL);
+        file.push(if self.keys.is_empty() { FORMAT } else { SEALED_FORMAT });
         file.extend_from_slice(&now_millis().saturating_add(left).to_be_bytes());
         file.push(length);
-        file.extend_from_slice(id.as_str().as_bytes());
-        file.extend_from_slice(&kept.session);
+        match self.keys.first() {
+            None => {
+                file.extend_from_slice(id.as_str().as_bytes());
+                file.extend_from_slice(&kept.session);
+            }
+            Some(key) => {
+                let head: [u8; HEAD] = file[..HEAD].try_into().expect("the head is written");
+                let name = name(&path);
+                file.extend(key.seal_at_rest(name, &place(b"id", &head), id.as_str().as_bytes()));
+                file.extend(key.seal_at_rest(name, &place(b"session", &head), &kept.session));
+            }
+        }
         let bytes = file.len() as u64;
         if bytes > self.limits.bytes {
             return vec![(id, Forgotten::Evicted)];
         }
-        if let Err(error) = write(&self.root, &self.path(&id), &file) {
+        if let Err(error) = write(&self.root, &path, &file) {
             tracing::warn!("a session could not be moved to disk, and is forgotten: {error}");
             return vec![(id, Forgotten::Evicted)];
         }
@@ -147,7 +171,7 @@ impl Disk {
             self.discard(id);
             return Ok(Some(Err(Forgotten::Expired)));
         }
-        let found = read(&path, usize::MAX)?.filter(|spilled| spilled.id == *id);
+        let found = self.read(&path, true)?.filter(|spilled| spilled.id == *id);
         self.take(id)?;
         Ok(Some(match found {
             Some(spilled) => Ok(Kept {
@@ -213,6 +237,51 @@ impl Disk {
         Some(expires)
     }
 
+    /// The session's file at `path`, with the session when it is to be read `whole`: `None` when it is not one, of the
+    /// format it writes.
+    fn read(&self, path: &Path, whole: bool) -> io::Result<Option<Spilled>> {
+        let seal = if self.keys.is_empty() { 0 } else { SEAL };
+        let limit = if whole {
+            u64::MAX
+        } else {
+            (HEAD + 1 + usize::from(u8::MAX) + seal) as u64
+        };
+        let mut bytes = Vec::new();
+        match File::open(path) {
+            Ok(file) => file.take(limit).read_to_end(&mut bytes)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        Ok(self.parse(path, bytes, whole))
+    }
+
+    fn parse(&self, path: &Path, bytes: Vec<u8>, whole: bool) -> Option<Spilled> {
+        let (head, rest) = bytes.split_first_chunk::<HEAD>()?;
+        let (length, rest) = rest.split_first()?;
+        let length = usize::from(*length);
+        let expires = u64::from_be_bytes(head[1..].try_into().expect("8 bytes"));
+        let (id, session) = match (head[0], self.keys.is_empty()) {
+            (FORMAT, true) => {
+                let id = rest.get(..length)?.to_vec();
+                (id, Bytes::from(bytes).slice(HEAD + 1 + length..))
+            }
+            (SEALED_FORMAT, false) => {
+                let (id, session) = rest.split_at_checked(length + SEAL)?;
+                let open = |what: &[u8], sealed: &[u8]| {
+                    SealingKey::open_at_rest(&self.keys, name(path), &place(what, head), sealed)
+                };
+                let session = if whole { open(b"session", session)? } else { Vec::new() };
+                (open(b"id", id)?, Bytes::from(session))
+            }
+            _ => return None,
+        };
+        Some(Spilled {
+            id: SessionId::new(String::from_utf8(id).ok()?),
+            expires,
+            session,
+        })
+    }
+
     /// The file of `id`: a hash of it, so no id is ever a path.
     fn path(&self, id: &SessionId) -> PathBuf {
         self.root
@@ -227,28 +296,14 @@ fn ours(name: &str) -> bool {
         || name.strip_prefix('t').is_some_and(|name| digits(name, 16))
 }
 
-/// Up to `limit` bytes of the session's file at `path`: `None` when it is not one, of a format it knows.
-fn read(path: &Path, limit: usize) -> io::Result<Option<Spilled>> {
-    let mut bytes = Vec::new();
-    match File::open(path) {
-        Ok(file) => file.take(limit as u64).read_to_end(&mut bytes)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    if bytes.len() <= HEAD || bytes[0] != FORMAT {
-        return Ok(None);
-    }
-    let expires = u64::from_be_bytes(bytes[1..HEAD].try_into().expect("8 bytes"));
-    let end = HEAD + 1 + usize::from(bytes[HEAD]);
-    let Some(Ok(id)) = bytes.get(HEAD + 1..end).map(std::str::from_utf8) else {
-        return Ok(None);
-    };
-    let id = SessionId::new(id);
-    Ok(Some(Spilled {
-        id,
-        expires,
-        session: Bytes::from(bytes).slice(end..),
-    }))
+/// The name of the file at `path`, which its keys are made for.
+fn name(path: &Path) -> &str {
+    path.file_name().and_then(|name| name.to_str()).unwrap_or_default()
+}
+
+/// What binds a sealed part of a file to what it is and to the file's `head`, its format and when it expires.
+fn place(what: &[u8], head: &[u8; HEAD]) -> Vec<u8> {
+    [what, head].concat()
 }
 
 /// Writes `bytes` to `path` whole, through a file in `folder` renamed into place.
