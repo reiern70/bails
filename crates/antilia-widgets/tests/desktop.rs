@@ -18,6 +18,7 @@ struct Office {
     desktop: DesktopState,
     heard: u32,
     counted: u32,
+    named: bool,
 }
 
 struct OfficePage;
@@ -62,6 +63,9 @@ impl Page for OfficePage {
                 )
                 .kind(DesktopWindow::new("note").title("note-title").size(300, 200))
                 .launched("opened")
+                .title(|office: &Office, key| {
+                    (office.named && matches!(key, "users" | "note-1")).then(|| format!("<{key}> & co"))
+                })
                 .on_change(|office: &mut Office, cx| {
                     office.heard += 1;
                     cx.add("told");
@@ -124,6 +128,11 @@ impl Page for OfficePage {
                 )
             })
             .with_markup_id(),
+            name: Container::empty().on("click", |office: &mut Office, cx| {
+                office.named = true;
+                DesktopAt::new("desktop").retitle(cx, "users");
+                DesktopAt::new("desktop").retitle(cx, "note-1");
+            }),
             open: Container::empty().on("click", |office: &mut Office, cx| {
                 office.desktop.activate("help");
                 DesktopAt::new("desktop").activate(cx, "help");
@@ -487,6 +496,33 @@ async fn a_handler_brings_a_window_to_the_front_and_updates_one() {
         .find(|update| update.id == "bails-desktop:users-window")
         .expect("the window is updated whole");
     has(&users.html, &["<header", r#"data-window="users""#, ">1</span>"]);
+}
+
+#[tokio::test]
+async fn the_state_names_windows_in_their_title_bars_and_on_the_taskbar() {
+    let mut tester = page().await;
+    for _ in 0..2 {
+        tester.fire_with("desktop", "launch", &[("kind", "note")]).await;
+    }
+    has(&written(&tester, "desktop:note-1"), &[">A note</span>"]);
+    tester.fire("name", "click").await;
+    tester.assert_status(StatusCode::OK);
+    tester.assert_updated("desktop:-taskbar");
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    for key in ["users", "note-1"] {
+        let id = format!("bails-desktop:{key}-window");
+        let window = answer.updates.iter().find(|update| update.id == id);
+        let title = format!(">&lt;{key}&gt; &amp; co</span>");
+        has(&window.expect("the window is updated").html, &[&title]);
+        has(&written(&tester, "desktop:-taskbar"), &[&title]);
+    }
+    has(&written(&tester, "desktop:note-2"), &[">A note</span>"]);
+    let taskbar = written(&tester, "desktop:-taskbar");
+    assert_eq!(
+        taskbar.matches(">A note</span>").count(),
+        2,
+        "note-2 and its kind: {taskbar}"
+    );
 }
 
 #[tokio::test]

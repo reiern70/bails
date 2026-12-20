@@ -559,6 +559,22 @@ impl DesktopWindow {
 
 type Handler<S> = Arc<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 
+type Title<S> = Box<dyn Fn(&S, &str) -> Option<String> + Send + Sync>;
+
+/// The title of window `key`: the one `title` gives, else the text of `spec`.
+fn title_of<S>(
+    title: Option<&Title<S>>,
+    state: &S,
+    cx: &RenderContext<'_>,
+    key: &str,
+    spec: &DesktopWindow,
+) -> Result<String> {
+    match title.and_then(|title| title(state, key)) {
+        Some(title) => Ok(title),
+        None => cx.text(spec.title_key()),
+    }
+}
+
 /// Advanced Widgets' desktop: see [the module](self).
 ///
 /// ```
@@ -588,6 +604,7 @@ pub struct Desktop<S, L, C = ()> {
     panes: bool,
     editable_panes: bool,
     look: WidgetLook<S>,
+    title: Option<Title<S>>,
     on_change: Option<Handler<S>>,
     children: C,
 }
@@ -607,6 +624,7 @@ impl<S, L: Lens<S, Target = DesktopState>> Desktop<S, L> {
             panes: true,
             editable_panes: true,
             look: WidgetLook::default(),
+            title: None,
             on_change: None,
             children: (),
         }
@@ -628,6 +646,7 @@ impl<S, L, C> Desktop<S, L, C> {
             panes: self.panes,
             editable_panes: self.editable_panes,
             look: self.look,
+            title: self.title,
             on_change: self.on_change,
             children,
         }
@@ -691,6 +710,14 @@ impl<S, L, C> Desktop<S, L, C> {
     /// The same desktop, whose parts take the classes of the look `look` gives from the page's state.
     pub fn look(mut self, look: impl Model<S, Value = Look> + 'static) -> Self {
         self.look = WidgetLook::of(look);
+        self
+    }
+
+    /// The same desktop, whose window's title, in its title bar and on the taskbar, is what `title` gives for its key,
+    /// a launched one's too, else the text of its [`DesktopWindow::title`]. A handler that changes it calls
+    /// [`DesktopAt::retitle`].
+    pub fn title(mut self, title: impl Fn(&S, &str) -> Option<String> + Send + Sync + 'static) -> Self {
+        self.title = Some(Box::new(title));
         self
     }
 
@@ -1014,6 +1041,7 @@ where
                 hidden: is_hidden(&placed.window, &shown),
                 z: index + 1,
                 pane_button: self.panes,
+                title: self.title.as_ref(),
                 placed,
                 count,
             })
@@ -1265,6 +1293,7 @@ where
                 hidden: is_hidden(&placed.window, &shown),
                 z: index + 1,
                 pane_button: self.panes,
+                title: self.title.as_ref(),
                 placed,
                 count,
             };
@@ -1484,6 +1513,7 @@ struct Slot<'a, S> {
     z: usize,
     count: usize,
     pane_button: bool,
+    title: Option<&'a Title<S>>,
 }
 
 /// Writes a button of a window's title bar or of the taskbar.
@@ -1527,7 +1557,7 @@ impl<S> Component<S> for Slot<'_, S> {
         let _ = cx.markup_id(markup);
         let section = window_id(cx.path());
         let look = Look::around(cx);
-        let title = cx.text(spec.title_key())?;
+        let title = title_of(self.title, state, cx, key, spec)?;
         cx.set_attribute("id", &section);
         cx.set_attribute("class", &look.classes(&[Part::WINDOW]));
         cx.set_attribute("data-window", key);
@@ -1790,7 +1820,7 @@ where
                 .map(|path| window_id(&path))
                 .map_err(|error| Error::new(ErrorKind::Internal, error.to_string()))?;
             tasks.push((
-                cx.text(placed.spec.title_key())?,
+                title_of(desktop.title.as_ref(), state, cx, &placed.key, &placed.spec)?,
                 placed.spec.icon,
                 placed.key.clone(),
                 placed.window.clone(),
@@ -2024,6 +2054,17 @@ impl<'a> DesktopAt<'a> {
     /// The desktop at `path`.
     pub fn new(path: &'a str) -> Self {
         Self { path }
+    }
+
+    /// Renders window `key` and the taskbar again, as the state gives the window another [title](Desktop::title).
+    /// Nothing for a path or a key that is malformed.
+    pub fn retitle(self, cx: &mut EventContext<'_>, key: &str) {
+        if let Ok(path) = ComponentPath::parse(self.path)
+            && let (Ok(window), Ok(taskbar)) = (path.child(key), path.child(TASKBAR))
+        {
+            cx.add(window.as_str());
+            cx.add(taskbar.as_str());
+        }
     }
 
     /// Brings window `key` to the front in the browser, opened again when closed, restored when minimized, its pane
