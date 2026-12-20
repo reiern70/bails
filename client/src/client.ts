@@ -34,6 +34,8 @@ import {
 	DATA_FIELD,
 	DOWNLOAD_FAILED_EVENT,
 	DOWNLOADED_EVENT,
+	ERROR_PAGE_HEADER,
+	ERROR_PATH,
 	DYNAMIC_PARAMS_LIMIT,
 	EVENT_ATTRIBUTE_PREFIX,
 	EVENT_PARAM,
@@ -1614,6 +1616,7 @@ export class Client {
 		controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 		let status = 0;
 		let answer: unknown;
+		let errorPage: unknown = null;
 		if (socket && push) {
 			const sending = push.send(request.url, body.toString(), controller.signal);
 			this.#moment('after', request);
@@ -1624,13 +1627,14 @@ export class Client {
 				}
 				if (typeof reply.error === 'number') {
 					status = reply.error;
+					errorPage = reply.page;
 					throw new Error(`the answer is ${status}: ${String(reply.text ?? '')}`);
 				}
 				status = 200;
 				answer = reply.answer;
 			} catch (error) {
 				if (this.#current === request) {
-					this.#fail(request, status, error);
+					this.#fail(request, status, error, errorPage);
 				}
 				return;
 			} finally {
@@ -1688,6 +1692,7 @@ export class Client {
 		try {
 			const response = await fetching;
 			status = response.status;
+			errorPage = response.headers.get(ERROR_PAGE_HEADER);
 			if (status !== 200 || !isJson(response)) {
 				throw new Error(`the answer is ${status}, not JSON`);
 			}
@@ -1701,7 +1706,7 @@ export class Client {
 				if (request.cancelled) {
 					this.#cancelled(request, error);
 				} else {
-					this.#fail(request, status, error);
+					this.#fail(request, status, error, errorPage);
 				}
 			}
 			return;
@@ -2164,9 +2169,10 @@ export class Client {
 
 	/**
 	 * The call of `request` failed: the requests that wait are dropped, its `failure` runs (#152), then the event
-	 * `bails:error`, whose default shows the message, then its `complete` and `done`, then those of the calls dropped.
+	 * `bails:error`, whose default goes to `errorPage`, the URL of the error's page (#1138), or shows the message without
+	 * one, then its `complete` and `done`, then those of the calls dropped.
 	 */
-	#fail(request: Request, status: number, error: unknown): void {
+	#fail(request: Request, status: number, error: unknown, errorPage: unknown = null): void {
 		console.error(`Bails: the request failed (${status})`, error);
 		if (request.ticking) {
 			request.ticking.failed = true;
@@ -2179,12 +2185,23 @@ export class Client {
 		this.#moment('failure', request, error, status);
 		const window = this.#environment.window;
 		const event = new window.CustomEvent('bails:error', { detail: { status }, cancelable: true });
-		if (this.#document.dispatchEvent(event)) {
+		const page = this.#document.dispatchEvent(event) ? this.#errorPage(errorPage) : null;
+		if (page === null && !event.defaultPrevented) {
 			this.#busy.showMessage(this.options.errorText);
 		}
 		this.#moment('complete', request, status);
 		this.#moment('done', request);
 		this.#drop(dropped);
+		if (page !== null && !this.#leaving && !this.#stopped) {
+			this.#leave();
+			this.#environment.assign(page);
+		}
+	}
+
+	/** `url` when it is that of an error's page (#1138), under the application's own path; else `null`. */
+	#errorPage(url: unknown): string | null {
+		const base = this.#base();
+		return typeof url === 'string' && base !== null && url.startsWith(`${base}${ERROR_PATH}?`) ? url : null;
 	}
 
 	async #apply(

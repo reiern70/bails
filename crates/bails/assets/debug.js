@@ -33,15 +33,20 @@ if(bytes<1024*1024){return`${(bytes / 1024).toFixed(1)} KiB`;}
 return`${(bytes / (1024 * 1024)).toFixed(1)} MiB`;}
 function sizesOf(value){if(!isObject(value)){return null;}
 const read=(key)=>{const number=typeof value[key]==='string'?Number(value[key]):value[key];return typeof number==='number'&&Number.isSafeInteger(number)&&number>=0?number:null;};const[state,session,version]=[read('state'),read('session'),read('version')];return state===null||session===null||version===null?null:{state,session,version};}
+function figuresOf(value){let figures=value;if(typeof value==='string'){try{figures=JSON.parse(value);}catch{return[];}}
+return Array.isArray(figures)
+?figures.filter((figure)=>isObject(figure)&&typeof figure.name==='string'&&typeof figure.value==='string')
+:[];}
 class Bar{element;#sizes;constructor(document){this.element=document.createElement('div');this.element.className=BAR_CLASS;this.element.setAttribute('aria-label','Bails debug bar');const title=document.createElement('strong');title.textContent='Bails';this.#sizes=document.createElement('span');const hide=document.createElement('button');hide.type='button';hide.textContent='×';hide.title='Hide the debug bar';hide.setAttribute('aria-label','Hide the debug bar');hide.addEventListener('click',()=>this.element.remove());this.element.append(title,this.#sizes,hide);}
-show(sizes){this.#sizes.textContent=`state ${formatBytes(sizes.state)} · session ${formatBytes(sizes.session)} · version ${sizes.version}`;}}
-function startBar(document,events,sizes){const bar=new Bar(document);if(sizes){bar.show(sizes);}
-events.subscribe(events.Topic.AJAX_CALL_SUCCESS,(_,_attrs,answer)=>{const debug=isObject(answer)?sizesOf(answer.debug):null;if(debug){bar.show(debug);}});const place=()=>{document.body.append(bar.element);};if(document.body){place();}else{document.addEventListener('DOMContentLoaded',place,{once:true});}
+show(sizes,figures=[]){const shown=[`state ${formatBytes(sizes.state)}`,`session ${formatBytes(sizes.session)}`,`version ${sizes.version}`];this.#sizes.textContent=[...shown,...figures.map(({name,value})=>`${name} ${value}`)].join(' · ');}}
+function startBar(document,events,sizes,figures=[]){const bar=new Bar(document);if(sizes){bar.show(sizes,figures);}
+events.subscribe(events.Topic.AJAX_CALL_SUCCESS,(_,_attrs,answer)=>{if(!isObject(answer)){return;}
+const debug=sizesOf(answer.debug);if(debug){bar.show(debug,figuresOf(answer.figures));}});const place=()=>{document.body.append(bar.element);};if(document.body){place();}else{document.addEventListener('DOMContentLoaded',place,{once:true});}
 return bar;}
 const STARTED=Symbol.for('bails-debug-started');function startDebug(window){const document=window.document;const meta=document.querySelector(`meta[name="${DEBUG_META}"]`);const marked=window;if(!meta||marked[STARTED]){return;}
 const events=window.Bails?.Event;if(!events){console.warn("Bails: the development aids need the client, whose script comes before theirs");return;}
 marked[STARTED]=true;const aids=new Set((meta.getAttribute('content')??'').split(/\s+/));if(aids.has('log')){startLog(events,console);}
-if(aids.has('bar')){startBar(document,events,sizesOf({state:meta.getAttribute('data-state'),session:meta.getAttribute('data-session'),version:meta.getAttribute('data-version')}));}}
+if(aids.has('bar')){const sizes=sizesOf({state:meta.getAttribute('data-state'),session:meta.getAttribute('data-session'),version:meta.getAttribute('data-version')});startBar(document,events,sizes,figuresOf(meta.getAttribute('data-figures')));}}
 function isObject(value){return typeof value==='object'&&value!==null;}
 startDebug(window);
 })();

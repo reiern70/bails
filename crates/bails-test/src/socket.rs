@@ -39,8 +39,8 @@ pub(crate) struct Connection {
 pub(crate) enum Reply {
     /// The Ajax answer, and the cookies it set, sealed.
     Answer(Value, Option<String>),
-    /// The status the request would have had, and its text.
-    Error(StatusCode, String),
+    /// The status the request would have had, its text, and the URL of its error page, if it has one.
+    Error(StatusCode, String, Option<String>),
 }
 
 impl Connection {
@@ -124,7 +124,8 @@ impl Connection {
                             .and_then(|status| StatusCode::from_u16(status).ok())
                             .unwrap_or_else(|| panic!("the socket answered `{url}` with no status: {reply}"));
                         let text = reply["text"].as_str().unwrap_or_default().to_owned();
-                        Reply::Error(status, text)
+                        let page = reply.get("page").and_then(Value::as_str).map(str::to_owned);
+                        Reply::Error(status, text, page)
                     }
                     None => {
                         let cookie = reply.get("cookie").and_then(Value::as_str).map(str::to_owned);

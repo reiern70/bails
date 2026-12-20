@@ -282,6 +282,18 @@ describe('the socket', () => {
 		expect(socket().sent).toHaveLength(0);
 	});
 
+	test('goes to the error page an event that failed names (#1138)', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page();
+		await settle();
+		socket().greet();
+		post();
+		socket().frame({ re: 1, error: 500, text: 'Internal Server Error', page: '/_bails/error?e=sealed' });
+		await settle();
+		expect(environment.assign).toHaveBeenCalledWith('/_bails/error?e=sealed');
+		expect(document.querySelector('.bails-error')).toBeNull();
+	});
+
 	test('answers an event that failed with its status, which is an error as an Ajax status', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		const statuses: number[] = [];

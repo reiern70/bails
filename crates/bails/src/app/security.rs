@@ -574,6 +574,40 @@ pub(crate) fn open_ticket(secret: &[u8; 32], session: &SessionKey, ticket: &str)
         .ok()
 }
 
+/// The associated data of a failed Ajax request's error (#1138).
+const ERROR_AAD: &[u8] = b"bails ajax error 1";
+
+fn error_key(secret: &[u8; 32]) -> ChaCha20Poly1305 {
+    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+    mac.update(b"bails ajax error key");
+    ChaCha20Poly1305::new_from_slice(&mac.finalize().into_bytes()).expect("the key has 32 bytes")
+}
+
+/// The error `payload` of a failed Ajax request (#1138), sealed for the URL of its page, in URL-safe base64.
+pub(crate) fn seal_error(secret: &[u8; 32], payload: &[u8]) -> String {
+    let nonce: [u8; 12] = random_bytes();
+    let payload = Payload {
+        msg: payload,
+        aad: ERROR_AAD,
+    };
+    let sealed = error_key(secret)
+        .encrypt(&Nonce::from(nonce), payload)
+        .expect("encryption in memory does not fail");
+    URL_SAFE_NO_PAD.encode([&nonce[..], &sealed].concat())
+}
+
+/// What [`seal_error`] sealed with `secret`; `None` when it was not, or was changed.
+pub(crate) fn open_error(secret: &[u8; 32], sealed: &str) -> Option<Vec<u8>> {
+    let blob = URL_SAFE_NO_PAD.decode(sealed).ok()?;
+    let (nonce, sealed) = blob.split_at_checked(12)?;
+    let nonce: [u8; 12] = nonce.try_into().ok()?;
+    let payload = Payload {
+        msg: sealed,
+        aad: ERROR_AAD,
+    };
+    error_key(secret).decrypt(&Nonce::from(nonce), payload).ok()
+}
+
 /// Whether `a` and `b` are the same bytes, compared in constant time for bytes of the same length.
 pub(crate) fn same_bytes(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |differ, (a, b)| differ | (a ^ b)) == 0

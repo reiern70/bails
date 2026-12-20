@@ -203,7 +203,7 @@ pub use detach::Detach;
 pub use development::{ClientAddress, PeerAddress};
 pub use document::Document;
 pub(crate) use errors::ShownError;
-pub use errors::{DefaultErrorPages, ErrorPage, ErrorPages};
+pub use errors::{AjaxErrors, DefaultErrorPages, ErrorPage, ErrorPages};
 pub use expired::ExpiredPages;
 use expired::Restarted;
 pub use host::PageHost;
@@ -216,8 +216,8 @@ use tabs::Tabs;
 
 use crate::access::{self, AccessRule, Requested, SignInPage};
 use crate::ajax::{
-    AJAX_HEADER, BESIDE_FIELD, DOWNLOAD_PATH, FORK_FIELD, LEAVING_FIELD, LINK_KEY_SEPARATOR, STATE_FIELD, TAB_FIELD,
-    TOKEN_FIELD,
+    AJAX_HEADER, BESIDE_FIELD, DOWNLOAD_PATH, ERROR_PATH, FORK_FIELD, LEAVING_FIELD, LINK_KEY_SEPARATOR, STATE_FIELD,
+    TAB_FIELD, TOKEN_FIELD,
 };
 use crate::announce::AppListener;
 use crate::asset::{Asset, Assets, Bundle, Minifier};
@@ -460,6 +460,7 @@ pub struct AppBuilder {
     client_log: bool,
     /// Whether the pages show the debug bar, in development (#184).
     debug_bar: bool,
+    debug_figures: Vec<debug::Figure>,
     secret: Option<[u8; 32]>,
     previous_secrets: Vec<[u8; 32]>,
     state_ttl: Duration,
@@ -484,6 +485,7 @@ pub struct AppBuilder {
     error_pages: Option<Box<dyn ErrorPages>>,
     /// The mounted pages for the errors of each kind (#1029), found at build.
     mounted_error_pages: Vec<(ErrorKind, ErrorPageOf)>,
+    ajax_errors: AjaxErrors,
     expired_pages: ExpiredPages,
     /// Where the application is reached over HTTPS, and whether every request must come that way (#184).
     https: Option<Https>,
@@ -604,6 +606,7 @@ impl Default for AppBuilder {
             live_reload: false,
             client_log: false,
             debug_bar: false,
+            debug_figures: Vec::new(),
             secret: None,
             previous_secrets: Vec::new(),
             state_ttl: Duration::from_secs(30 * 60),
@@ -622,6 +625,7 @@ impl Default for AppBuilder {
             base_path_stripped: false,
             error_pages: None,
             mounted_error_pages: Vec::new(),
+            ajax_errors: AjaxErrors::default(),
             expired_pages: ExpiredPages::default(),
             https: None,
             public_origin: None,
@@ -918,6 +922,59 @@ impl AppBuilder {
     /// [`Mode::Production`] never writes them, even when asked: the build logs a warning.
     pub fn debug_bar(mut self, bar: bool) -> Self {
         self.debug_bar = bar;
+        self
+    }
+
+    /// Shows the figure `name` in the [debug bar](Self::debug_bar) after Bails' own (#1149), with what `value` gives for
+    /// the request that renders the page, and for each event answered by Ajax: as text, at most 200 characters, in the
+    /// order they were added. A figure whose name was added already takes its place. `value` runs only where the bar
+    /// shows, never in [`Mode::Production`].
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use std::sync::atomic::{AtomicU32, Ordering};
+    /// use bails::App;
+    ///
+    /// /// The queries of a request, put into its extensions by a layer in front of the application.
+    /// #[derive(Clone)]
+    /// struct Queries(Arc<AtomicU32>);
+    ///
+    /// let app = App::builder().debug_bar(true).debug_figure("queries", |request| {
+    ///     let queries = request.extension::<Queries>();
+    ///     queries.map_or(0, |Queries(count)| count.load(Ordering::Relaxed))
+    /// });
+    /// # drop(app);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When `name` is empty or longer than 40 characters, or there are 20 figures already.
+    pub fn debug_figure<V: fmt::Display>(
+        mut self,
+        name: impl Into<String>,
+        value: impl Fn(&crate::current::CurrentRequest) -> V + Send + Sync + 'static,
+    ) -> Self {
+        let name = name.into();
+        assert!(
+            (1..=40).contains(&name.chars().count()),
+            "`{}` cannot name a figure of the debug bar: 1 to 40 characters",
+            name.escape_debug()
+        );
+        let figure = debug::Figure {
+            name,
+            value: Box::new(move |request| value(request).to_string()),
+        };
+        match self.debug_figures.iter_mut().find(|other| other.name == figure.name) {
+            Some(other) => *other = figure,
+            None => {
+                assert!(
+                    self.debug_figures.len() < debug::MAX_FIGURES,
+                    "the debug bar shows {} figures of the application's at most",
+                    debug::MAX_FIGURES
+                );
+                self.debug_figures.push(figure);
+            }
+        }
         self
     }
 
@@ -1309,6 +1366,12 @@ impl AppBuilder {
             .unwrap_or_else(|error| panic!("the error page's parameters cannot be written: {error}"));
         let page = move |routes: &Routes| routes.error_page_of::<P>(&pairs);
         self.mounted_error_pages.push((kind, Box::new(page)));
+        self
+    }
+
+    /// What the client shows when an Ajax request fails (#1138): a message by default.
+    pub fn ajax_errors(mut self, errors: AjaxErrors) -> Self {
+        self.ajax_errors = errors;
         self
     }
 
@@ -2187,6 +2250,7 @@ impl AppBuilder {
                 poll_interval: self.poll_interval,
                 live_reload,
                 debug,
+                debug_figures: self.debug_figures,
                 secret,
                 state_ttl: match self.resumable_pages {
                     // The sweep finds the pages of a session that ended on its own before they expire (#578).
@@ -2212,6 +2276,7 @@ impl AppBuilder {
                 base,
                 base_stripped: self.base_path_stripped,
                 mounted_error_pages,
+                ajax_errors: self.ajax_errors,
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
                 expired_pages: self.expired_pages,
                 https: self.https.map(|https| https::Guard::new(https, self.https_pages)),
@@ -2369,6 +2434,8 @@ pub(crate) struct Inner {
     pub(crate) live_reload: Option<LiveReload>,
     /// The development aids it turned on (#184), never in production.
     pub(crate) debug: Option<debug::DebugAids>,
+    /// The application's own figures in the debug bar (#1149).
+    pub(crate) debug_figures: Vec<debug::Figure>,
     pub(crate) secret: [u8; 32],
     state_ttl: Duration,
     pub(crate) state_limit: usize,
@@ -2402,6 +2469,8 @@ pub(crate) struct Inner {
     error_pages: Box<dyn ErrorPages>,
     /// The mounted pages for the errors of each kind (#1029).
     mounted_error_pages: HashMap<ErrorKind, routes::Home>,
+    /// What the client shows when an Ajax request fails (#1138).
+    ajax_errors: AjaxErrors,
     /// What a request for a page whose version expired is answered with (#184).
     expired_pages: ExpiredPages,
     /// What sends the requests over plain HTTP to HTTPS (#184).
@@ -3077,20 +3146,27 @@ impl Inner {
             return self.download(parts, body, begun).await;
         }
         let report = parts.uri.path() == REPORT_PATH && self.security_headers.policy().is_some_and(Csp::logs_reports);
+        let error = parts.uri.path() == ERROR_PATH && self.ajax_errors == AjaxErrors::Page;
         if report || routes::is_bails_path(parts.uri.path()) {
             let Some(begun) = begun else {
                 return match report {
                     true => self.csp_reports.answer(&parts, body).await,
+                    false if error => self.asked_error(&parts).await,
                     false => self.assets.answer(&parts, self.development_poll()),
                 };
             };
-            let resolved = if report { Resolved::CspReport } else { Resolved::Asset };
+            let resolved = match (report, error) {
+                (true, _) => Resolved::CspReport,
+                (_, true) => Resolved::AjaxError,
+                _ => Resolved::Asset,
+            };
             let (tracked, begun) = begun.tracked(resolved);
             let response = match begun {
                 Ok(()) => {
                     self.resolved(&parts, &tracked);
                     match report {
                         true => self.csp_reports.answer(&parts, body).await,
+                        false if error => self.asked_error(&parts).await,
                         false => self.assets.answer(&parts, self.development_poll()),
                     }
                 }
@@ -3934,6 +4010,10 @@ impl Inner {
             let headers = response.headers_mut();
             headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
             headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            if exchange.ajax && !exchange.resource {
+                let language = exchange.parts.extensions.get::<prefix::UrlLanguage>();
+                self.with_error_page(&mut response, error.kind(), &details, language);
+            }
             response
         } else {
             let home = self.error_home();
@@ -4050,6 +4130,9 @@ impl Inner {
             let headers = response.headers_mut();
             headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
             headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            if asks.ajax {
+                self.with_error_page(&mut response, kind, details, None);
+            }
             return response;
         }
         let home = self.error_home();

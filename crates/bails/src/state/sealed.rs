@@ -56,6 +56,40 @@ impl SealingKey {
     pub fn id(&self) -> u8 {
         self.id
     }
+
+    /// `bytes` encrypted for a disk (#1144), with a key of `owner`'s made from this one, and bound to `place`: this
+    /// key's id, a nonce, and the rest.
+    pub(crate) fn seal_at_rest(&self, owner: &str, place: &[u8], bytes: &[u8]) -> Vec<u8> {
+        let nonce: [u8; NONCE_LEN] = random_bytes();
+        let sealed = self
+            .at_rest(owner)
+            .encrypt(&Nonce::from(nonce), Payload { msg: bytes, aad: place })
+            .expect("encryption in memory does not fail");
+        [&[self.id][..], &nonce, &sealed].concat()
+    }
+
+    /// What [`seal_at_rest`](Self::seal_at_rest) sealed with one of `keys` for `owner` and `place`; `None` when none
+    /// opens it.
+    pub(crate) fn open_at_rest(keys: &[Self], owner: &str, place: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
+        let (id, rest) = sealed.split_first()?;
+        let key = keys.iter().find(|key| key.id == *id)?;
+        let (nonce, sealed) = rest.split_at_checked(NONCE_LEN)?;
+        let nonce: [u8; NONCE_LEN] = nonce.try_into().ok()?;
+        key.at_rest(owner)
+            .decrypt(
+                &Nonce::from(nonce),
+                Payload {
+                    msg: sealed,
+                    aad: place,
+                },
+            )
+            .ok()
+    }
+
+    fn at_rest(&self, owner: &str) -> ChaCha20Poly1305 {
+        let purpose = [b"bails at rest ", owner.as_bytes()].concat();
+        ChaCha20Poly1305::new_from_slice(&derive(&self.encryption, &purpose)).expect("the key has 32 bytes")
+    }
 }
 
 impl fmt::Debug for SealingKey {
@@ -63,6 +97,18 @@ impl fmt::Debug for SealingKey {
         f.debug_struct("SealingKey")
             .field("id", &self.id)
             .finish_non_exhaustive()
+    }
+}
+
+/// Panics when `keys` is empty or two of them share an id.
+pub(crate) fn check_keys(keys: &[SealingKey]) {
+    assert!(!keys.is_empty(), "sealing needs a key");
+    for (i, key) in keys.iter().enumerate() {
+        assert!(
+            keys[..i].iter().all(|other| other.id != key.id),
+            "two sealing keys have the id {}",
+            key.id
+        );
     }
 }
 
@@ -119,14 +165,7 @@ impl SealedStore {
     }
 
     fn with(keys: Vec<SealingKey>, encrypt: bool) -> Self {
-        assert!(!keys.is_empty(), "a SealedStore needs a key");
-        for (i, key) in keys.iter().enumerate() {
-            assert!(
-                keys[..i].iter().all(|other| other.id != key.id),
-                "two sealing keys have the id {}",
-                key.id
-            );
-        }
+        check_keys(&keys);
         Self {
             keys,
             encrypt,

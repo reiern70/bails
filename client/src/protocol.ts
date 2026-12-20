@@ -343,6 +343,12 @@ export interface Answer {
 	download?: Download;
 }
 
+/** The path of the error page of a failed request (#1138): `/_bails/error?e=<error>`, below `BASE_META`. */
+export const ERROR_PATH = '/_bails/error';
+
+/** The header of a failed answer that gives the URL of its error page (#1138). */
+export const ERROR_PAGE_HEADER = 'bails-error-page';
+
 /**
  * The path of a download's one-time URL (#179): `/_bails/download?t=<ticket>`, below the application's base path
  * (#199), `BASE_META`.

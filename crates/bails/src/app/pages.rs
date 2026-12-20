@@ -17,6 +17,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::base::{self, BasePath};
+use super::debug;
 use super::downloads::ScriptlessDownload;
 use super::expired::Restarted;
 use super::host::KeptTree;
@@ -902,6 +903,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // What the debug bar shows of the page now, in development alone (#184).
             if app.debug.is_some_and(|aids| aids.bar) {
                 answer.debug = Some(debug_sizes(exchange, size, made.1));
+                answer.figures = debug::Figure::shown(&app.debug_figures);
             }
             if !app.ajax_listeners.is_empty() {
                 for listener in &app.ajax_listeners {
@@ -2240,9 +2242,14 @@ async fn render<P: DataPage>(
         html = noscript::with_notice(html, &noscript::notice(&exchange.texts, &exchange.language));
     }
     // The development aids (#184), never in production.
-    let debug = app
-        .debug
-        .map(|aids| aids.markup(debug_sizes(exchange, size, at.1), exchange.nonce(), app.base.as_ref()));
+    let debug = app.debug.map(|aids| {
+        let figures = match aids.bar {
+            true => debug::Figure::shown(&app.debug_figures),
+            false => Vec::new(),
+        };
+        let sizes = debug_sizes(exchange, size, at.1);
+        aids.markup(sizes, &figures, exchange.nonce(), app.base.as_ref())
+    });
     let html = with_meta(
         html,
         &urls.events,
