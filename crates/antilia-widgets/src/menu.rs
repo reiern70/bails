@@ -669,12 +669,11 @@ impl<S> Menu<S> {
     }
 
     /// Plans the entries of a list, the bar's or a submenu's, inside the items of `outer`: their labels, whether they
-    /// are enabled, in an `enabled` list, and current, on the page at `page`.
+    /// are enabled, in an `enabled` list, and current, on the page being rendered.
     fn plan<'a>(
         items: &'a [MenuItem<S>],
         outer: &[&'a MenuItem<S>],
         enabled: bool,
-        page: &str,
         state: &S,
         cx: &RenderContext<'_>,
     ) -> Result<Vec<Entry<'a, S>>> {
@@ -718,11 +717,11 @@ impl<S> Menu<S> {
             }
             let current = match (&item.current, &item.kind) {
                 (Some(current), _) => current.get(state),
-                (None, Kind::Link(href)) => path_of(href) == page,
+                (None, Kind::Link(href)) => cx.is_page_path(href),
                 _ => false,
             };
             let entries_of = match &item.kind {
-                Kind::Submenu(inner) => Self::plan(inner, &chain, enabled, page, state, cx)?,
+                Kind::Submenu(inner) => Self::plan(inner, &chain, enabled, state, cx)?,
                 _ => Vec::new(),
             };
             let parent = entries_of.iter().any(|entry| {
@@ -922,8 +921,7 @@ impl<S> Component<S> for Menu<S> {
         }
         let look = self.look.get(state, cx);
         let id = menu_id(markup, cx.path());
-        let page = path_of(cx.page_url()).to_owned();
-        let entries = Self::plan(&self.items, &[], cx.is_enabled(), &page, state, cx)?;
+        let entries = Self::plan(&self.items, &[], cx.is_enabled(), state, cx)?;
         let label = match &self.label {
             Some(label) => label.get(state),
             None => cx.text(LABEL_TEXT)?,
@@ -1211,22 +1209,9 @@ fn menu_id(markup: &Markup, path: &ComponentPath) -> String {
         .map_or_else(|| path.markup_id(), str::to_owned)
 }
 
-/// The path of `url`, without its query and its fragment.
-fn path_of(url: &str) -> &str {
-    url.split(['?', '#']).next().unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_path_of_a_url_leaves_out_its_query_and_its_fragment() {
-        assert_eq!(path_of("/notes?s=1&e=menu.save"), "/notes");
-        assert_eq!(path_of("/notes#top"), "/notes");
-        assert_eq!(path_of("/"), "/");
-        assert_eq!(path_of(""), "");
-    }
 
     #[test]
     #[should_panic(expected = "is no menu item's key")]

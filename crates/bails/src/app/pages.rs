@@ -24,7 +24,8 @@ use super::noscript;
 use super::push::Mark;
 use super::renders::{Again, Made, Spent, new_render};
 use super::routes::{
-    EVENT_PARAM, MountId, RESOURCE_PARAM, Route, STATE_PARAM, STATEFUL_LINKS_PARAM, UrlParams, push_param, with_param,
+    EVENT_PARAM, MountId, RESOURCE_PARAM, Route, Routes, STATE_PARAM, STATEFUL_LINKS_PARAM, UrlParams, push_param,
+    with_param,
 };
 use super::security::{AnswerLinkKeys, LINK_NONCE_LEN, MAX_PUSH_PARAMS, REQUEST_PAD_LEN};
 use super::updates::{Rendering, Wanted};
@@ -847,7 +848,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 Focus::Paths(&updated),
             )
             .await?;
-            let pushed = PushPage::of::<P>(route, &page.state)?;
+            let pushed = PushPage::of::<P>(&app.routes, route, &page.state)?;
             let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance, pushed, false)?;
             let rendering = Rendering {
                 mode: app.mode,
@@ -954,7 +955,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             )
             .await?;
             let base = base_url::<P>(app, route, exchange, &page.state)?;
-            let pushed = PushPage::of::<P>(route, &page.state)?;
+            let pushed = PushPage::of::<P>(&app.routes, route, &page.state)?;
             let urls = PageUrls::new(
                 &base,
                 token.as_str(),
@@ -2124,7 +2125,7 @@ struct PushPage<'a> {
 
 impl<'a> PushPage<'a> {
     /// What the push tokens of a render of `state`, of page `P` at `route`, name of it.
-    fn of<P: DataPage>(route: &'a Route, state: &P::State) -> Result<Self> {
+    fn of<P: DataPage>(routes: &Routes, route: &'a Route, state: &P::State) -> Result<Self> {
         let params = P::params(state)
             .map(|params| serde_urlencoded::to_string(&params))
             .transpose()
@@ -2132,7 +2133,13 @@ impl<'a> PushPage<'a> {
         Ok(Self {
             route: route.pattern(),
             mount: route.mount_id(),
-            params: security::push_params(params.as_deref()),
+            params: match params
+                .as_deref()
+                .and_then(|params| routes.sealed_push_params(route, params))
+            {
+                Some(sealed) => security::sealed_push_params(&sealed),
+                None => security::push_params(params.as_deref()),
+            },
             told: AtomicBool::new(false),
         })
     }
@@ -2168,7 +2175,7 @@ async fn render<P: DataPage>(
         token.as_str(),
         &exchange.session,
         at.0,
-        PushPage::of::<P>(route, &page.state)?,
+        PushPage::of::<P>(&app.routes, route, &page.state)?,
         exchange.stateful_links(),
     )?;
     let context = PageContext::new(exchange, &app.routes, P::template());
