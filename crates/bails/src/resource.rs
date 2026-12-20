@@ -167,6 +167,17 @@ pub trait Resource: Send + Sync + 'static {
     /// its own, for uploads. See [`request_body`].
     const BODY: ResourceBody = ResourceBody::whole();
 
+    /// The query parameters a request may bring in the clear when the resource's URLs are sealed
+    /// ([`AppBuilder::seal_resource_urls`](crate::AppBuilder::seal_resource_urls), #1308), such as the window of rows a
+    /// script adds to the URL it was given: none by default. Any other is answered with `404`, and so is one of these
+    /// that the URL seals already, so nothing sealed is changed from outside.
+    const CLEAR_QUERY: &'static [&'static str] = &[];
+
+    /// Whether the resource's URLs may be sealed (#1308): `false` for one whose URLs are written by hand, kept, or read
+    /// by a script or another site, which [`AppBuilder::seal_resource_urls`](crate::AppBuilder::seal_resource_urls)
+    /// then leaves in the clear.
+    const SEALABLE: bool = true;
+
     /// The answer to a request with `params`. An error of kind [`NotFound`](ErrorKind::NotFound) when they point at
     /// nothing, as for a page; every error is answered with its status.
     fn respond(params: Self::Params, cx: &ResourceContext<'_>) -> impl Future<Output = Result<Answer>> + Send;

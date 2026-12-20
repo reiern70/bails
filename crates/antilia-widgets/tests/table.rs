@@ -2336,13 +2336,17 @@ impl DataPage for MountedPage {
 }
 
 fn mounted_tester() -> Tester {
+    mounted_tester_of(App::builder())
+}
+
+fn mounted_tester_of(builder: bails::AppBuilder) -> Tester {
     let texts = Texts::builder()
         .add("en", TEXTS)
         .widget_texts(&["en"])
         .table_texts(&["en"])
         .build()
         .expect("the texts read");
-    let app = App::builder()
+    let app = builder
         .mount::<MountedPage>("/mounted")
         .mount_resource::<JsonRowsResource<PeopleRows>>("/api/people")
         .mount_resource::<JsonRowsResource<ClosedRows>>("/api/closed")
@@ -2358,6 +2362,18 @@ fn rows_url(tester: &Tester) -> String {
     let html = tester.html();
     let start = html.find(ROWS).expect("the table has its row template") + ROWS.len();
     html[start..start + html[start..].find('"').expect("the URL ends")].replace("&amp;", "&")
+}
+
+#[tokio::test]
+async fn a_mounted_resource_s_sealed_url_takes_the_window_alone_in_the_clear() {
+    let mut tester = mounted_tester_of(App::builder().seal_resource_urls(true));
+    tester.start::<MountedPage>(()).await;
+    let url = rows_url(&tester);
+    assert!(url.starts_with("/api/people/~"), "{url}");
+    let answer: serde_json::Value = json_rows(&mut tester, "first=3&count=1&key=192").await.json();
+    assert_eq!(answered(&answer), [("192".into(), 4, "Person 104".into())]);
+    let refused = json_rows(&mut tester, "first=0&filter=%22%22").await;
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

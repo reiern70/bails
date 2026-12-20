@@ -59,6 +59,9 @@ pub(crate) struct StartParams {
 impl Resource for Start {
     type Params = StartParams;
 
+    /// The uploader adds the field's grant, itself signed.
+    const SEALABLE: bool = false;
+
     const METHODS: &'static [Method] = &[Method::POST];
 
     async fn respond(params: StartParams, cx: &ResourceContext<'_>) -> Result<Answer> {
@@ -78,6 +81,9 @@ pub(crate) struct PieceParams {
 
 impl Resource for Piece {
     type Params = PieceParams;
+
+    /// The uploader reads the upload's id, a random one, in the URL.
+    const SEALABLE: bool = false;
 
     const METHODS: &'static [Method] = &[Method::HEAD, Method::PATCH, Method::DELETE, Method::POST];
 

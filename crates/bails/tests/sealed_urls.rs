@@ -5,7 +5,7 @@ use bails::access::{Access, AccessContext};
 use bails::lifecycle::Mapped;
 use bails::{
     Answer, App, AppBuilder, Component, ComponentExt, Container, Download, ErrorKind, HtmlWriter, Label, Link, Markup,
-    Mode, Page, PageContext, PageLink, RenderContext, Result, Texts, template,
+    Mode, Page, PageContext, PageLink, RenderContext, Resource, ResourceContext, Result, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
@@ -389,4 +389,175 @@ async fn a_page_at_two_paths_keeps_the_one_it_is_shown_at() {
         status_of(&app, &url.replace("/orders/", "/old/")).await,
         StatusCode::NOT_FOUND
     );
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Photo {
+    id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    page: Option<u32>,
+}
+
+fn photo(id: u32) -> Photo {
+    Photo { id, ..Photo::default() }
+}
+
+/// A resource that says its parameters, whose `page` a script may add in the clear.
+struct Photos;
+
+impl Resource for Photos {
+    type Params = Photo;
+
+    const CLEAR_QUERY: &'static [&'static str] = &["page"];
+
+    async fn respond(photo: Photo, _cx: &ResourceContext<'_>) -> Result<Answer> {
+        let size = photo.size.as_deref().unwrap_or("-");
+        Ok(Answer::text(format!("{} {size} {}", photo.id, photo.page.unwrap_or(0))))
+    }
+}
+
+/// A resource whose only parameter is of its query.
+struct Found;
+
+impl Resource for Found {
+    type Params = Filter;
+
+    async fn respond(filter: Filter, _cx: &ResourceContext<'_>) -> Result<Answer> {
+        Ok(Answer::text(filter.q.unwrap_or_default()))
+    }
+}
+
+/// A resource whose URLs stay in the clear.
+struct Open;
+
+impl Resource for Open {
+    type Params = Filter;
+
+    const SEALABLE: bool = false;
+
+    async fn respond(filter: Filter, _cx: &ResourceContext<'_>) -> Result<Answer> {
+        Ok(Answer::text(filter.q.unwrap_or_default()))
+    }
+}
+
+fn with_resources(builder: AppBuilder) -> AppBuilder {
+    builder
+        .mount_resource::<Photos>("/photos/{id}")
+        .mount_resource::<Found>("/found")
+        .mount_resource::<Open>("/open")
+}
+
+async fn fetched(app: &App, url: &str) -> (StatusCode, String) {
+    let answer = Tester::new(app.clone()).fetch_url(url).await;
+    (answer.status(), answer.text().to_owned())
+}
+
+#[tokio::test]
+async fn a_resource_s_url_hides_its_parameters_and_opens_it() {
+    let app = with_resources(builder()).seal_resource_urls(true).build();
+    let large = Photo {
+        size: Some("large".to_owned()),
+        ..photo(42)
+    };
+    let url = app.url_of_resource::<Photos>(&large).unwrap();
+    assert!(url.starts_with("/photos/~") && !url.contains('?'), "{url}");
+    assert_eq!(url, app.url_of_resource::<Photos>(&large).unwrap());
+    assert_eq!(fetched(&app, &url).await, (StatusCode::OK, "42 large 0".to_owned()));
+    let found = app.url_of_resource::<Found>(&filter("a")).unwrap();
+    assert!(found.starts_with("/found/~"), "{found}");
+    assert_eq!(fetched(&app, &found).await, (StatusCode::OK, "a".to_owned()));
+    // Another resource's, or changed.
+    for url in [url.replace("/photos/", "/found/"), format!("{url}A")] {
+        assert_eq!(fetched(&app, &url).await.0, StatusCode::NOT_FOUND, "{url}");
+    }
+    // Without any parameter nothing is hidden, and the pages are not sealed.
+    assert_eq!(app.url_of_resource::<Found>(&Filter::default()).unwrap(), "/found");
+    assert_eq!(fetched(&app, "/found").await.0, StatusCode::OK);
+    assert_eq!(app.url_of::<OrderPage>(&order(7, "")).unwrap(), "/orders/7");
+}
+
+#[tokio::test]
+async fn a_resource_takes_in_the_clear_the_query_it_names_alone() {
+    let app = with_resources(builder()).seal_resource_urls(true).build();
+    let url = app.url_of_resource::<Photos>(&photo(42)).unwrap();
+    // The page's state, which a script adds, is Bails' own.
+    for query in ["page=3", "s=1.2&page=3"] {
+        assert_eq!(fetched(&app, &format!("{url}?{query}")).await.1, "42 - 3", "{query}");
+    }
+    let paged = app
+        .url_of_resource::<Photos>(&Photo {
+            page: Some(2),
+            ..photo(42)
+        })
+        .unwrap();
+    for url in [
+        "/photos/42".to_owned(),
+        "/photos/42?page=3".to_owned(),
+        "/photos/42?r=rows.csv".to_owned(),
+        "/found?q=a".to_owned(),
+        "/found?%71=a".to_owned(),
+        // A component's resource is a page's alone.
+        "/found?r=rows.csv&q=a".to_owned(),
+        format!("{url}?size=large"),
+        format!("{url}?id=43"),
+        format!("{url}?r=rows.csv&size=large"),
+        // What is sealed is not changed.
+        format!("{paged}?page=3"),
+        format!("{paged}?p%61ge=3"),
+    ] {
+        assert_eq!(fetched(&app, &url).await.0, StatusCode::NOT_FOUND, "{url}");
+    }
+}
+
+#[tokio::test]
+async fn a_resource_alone_is_sealed_and_one_may_refuse_it() {
+    let app = with_resources(builder()).seal_resource_urls_of::<Photos>().build();
+    assert!(
+        app.url_of_resource::<Photos>(&photo(42))
+            .unwrap()
+            .starts_with("/photos/~")
+    );
+    assert_eq!(app.url_of_resource::<Found>(&filter("a")).unwrap(), "/found?q=a");
+    assert_eq!(fetched(&app, "/found?q=a").await.1, "a");
+    for app in [
+        with_resources(sealed()).build(),
+        with_resources(builder()).seal_resource_urls(true).build(),
+    ] {
+        assert_eq!(app.url_of_resource::<Open>(&filter("a")).unwrap(), "/open?q=a");
+        assert_eq!(fetched(&app, "/open?q=a").await.1, "a");
+    }
+    // The pages' seal leaves the resources in the clear.
+    let app = with_resources(sealed()).build();
+    assert_eq!(app.url_of_resource::<Photos>(&photo(42)).unwrap(), "/photos/42");
+}
+
+#[tokio::test]
+async fn a_resource_s_sealed_url_keeps_the_base_path_and_opens_with_a_previous_secret() {
+    let app = with_resources(builder())
+        .seal_resource_urls(true)
+        .base_path("/shop")
+        .build();
+    let url = app.url_of_resource::<Photos>(&photo(42)).unwrap();
+    assert!(url.starts_with("/shop/photos/~"), "{url}");
+    let rotated = with_resources(builder())
+        .seal_resource_urls(true)
+        .base_path("/shop")
+        .secret([2; 32])
+        .previous_secrets([[1; 32]])
+        .build();
+    assert_eq!(fetched(&rotated, &url).await.1, "42 - 0");
+}
+
+#[test]
+#[should_panic(expected = "which is not mounted as a resource")]
+fn a_resource_sealed_is_mounted() {
+    App::builder().seal_resource_urls_of::<Photos>().build();
+}
+
+#[test]
+#[should_panic(expected = "whose URLs may not be sealed")]
+fn a_resource_that_refuses_it_is_not_sealed() {
+    with_resources(App::builder()).seal_resource_urls_of::<Open>().build();
 }

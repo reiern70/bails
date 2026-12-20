@@ -32,6 +32,12 @@ pub(crate) trait ResourceHandler: Send + Sync {
     /// [`Resource::BODY`].
     fn body(&self) -> ResourceBody;
 
+    /// [`Resource::CLEAR_QUERY`].
+    fn clear_query(&self) -> &'static [&'static str];
+
+    /// [`Resource::SEALABLE`].
+    fn sealable(&self) -> bool;
+
     /// [`Resource::access`] for a request with the path's parameters and the query.
     fn access(
         &self,
@@ -71,6 +77,14 @@ impl<R: Resource> ResourceHandler for ResourceType<R> {
 
     fn body(&self) -> ResourceBody {
         R::BODY
+    }
+
+    fn clear_query(&self) -> &'static [&'static str] {
+        R::CLEAR_QUERY
+    }
+
+    fn sealable(&self) -> bool {
+        R::SEALABLE
     }
 
     fn access(

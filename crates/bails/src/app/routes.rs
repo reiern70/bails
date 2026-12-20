@@ -96,13 +96,13 @@ pub(crate) struct Routes {
     seal: Option<UrlSeal>,
 }
 
-/// What a request's path and query are, with the URLs of some pages sealed (#1145).
+/// What a request's path and query are, with the URLs of some pages and resources sealed (#1145, #1308).
 pub(crate) enum Opening {
     /// As they are.
     Plain,
     /// Sealed: the path with its query they stand for.
     Opened(String),
-    /// Neither a sealed URL that opens nor one the page may be asked for in the clear: nothing is there.
+    /// Neither a sealed URL that opens nor one the page or resource may be asked for in the clear: nothing is there.
     Refused,
 }
 
@@ -135,7 +135,7 @@ pub(crate) struct Route {
     /// The size of the HTML its page answered with last, at most [`MAX_SIZE_HINT`]: what the buffer of its next
     /// render starts at, so that it rarely grows (#141).
     rendered: AtomicUsize,
-    /// Whether its page's URLs are sealed (#1145).
+    /// Whether the URLs of its page or resource are sealed (#1145, #1308).
     sealed: bool,
 }
 
@@ -489,15 +489,20 @@ impl Routes {
         Ok(mapped.url())
     }
 
-    /// `url` as [`listened`](Self::listened) gives it, sealed when the page at `route` asks for it (#1145).
+    /// `url` as [`listened`](Self::listened) gives it, sealed when the page or resource at `route` asks for it (#1145).
     pub(crate) fn page_url(&self, route: &Route, url: String) -> Result<String> {
         Ok(self.sealed(route, self.listened(route, url)?))
     }
 
-    /// Seals the URLs of the pages of `types`, or of every page, with the first of `secrets` (#1145).
-    pub(crate) fn seal_urls(&mut self, all: bool, types: &[TypeId], secrets: &[[u8; 32]]) {
+    /// Seals the URLs of the pages and resources of `types`, of every page when `pages`, and of every resource that lets
+    /// them be when `resources`, with the first of `secrets` (#1145, #1308).
+    pub(crate) fn seal_urls(&mut self, pages: bool, resources: bool, types: &[TypeId], secrets: &[[u8; 32]]) {
         for route in &mut self.routes {
-            route.sealed = !route.is_resource() && (all || types.contains(&route.type_id));
+            let all = match &route.target {
+                Target::Page(_) => pages,
+                Target::Resource(resource) => resources && resource.sealable(),
+            };
+            route.sealed = all || types.contains(&route.type_id);
         }
         self.seal = self
             .routes
@@ -512,9 +517,9 @@ impl Routes {
         Some(seal.seal(super::security::PUSH_PARAMS_PURPOSE, params))
     }
 
-    /// `url`, a path with its query of the page at `route`, without the language and the base path, sealed when the
-    /// page asks for it (#1145): `/orders/~<sealed>` for `/orders/7?tab=lines`. A URL without any parameter stays as
-    /// it is.
+    /// `url`, a path with its query of the page or resource at `route`, without the language and the base path,
+    /// sealed when it asks for it (#1145): `/orders/~<sealed>` for `/orders/7?tab=lines`. A URL without any parameter
+    /// stays as it is.
     pub(crate) fn sealed(&self, route: &Route, url: String) -> String {
         let Some(seal) = self.seal.as_ref().filter(|_| route.sealed) else {
             return url;
@@ -532,8 +537,8 @@ impl Routes {
         format!("{}/{MARK}{}", route.literal_path(), seal.seal(&route.pattern, &hidden))
     }
 
-    /// The page a sealed `path` is of, where the literal segments of its route begin in it, and what the path seals;
-    /// `None` when it is not sealed, or does not open.
+    /// The page or resource a sealed `path` is of, where the literal segments of its route begin in it, and what the path
+    /// seals; `None` when it is not sealed, or does not open.
     fn unsealed(&self, path: &str) -> Option<(&Route, usize, String)> {
         let seal = self.seal.as_ref()?;
         let (before, last) = path.rsplit_once('/')?;
@@ -563,12 +568,23 @@ impl Routes {
             let name = form_urlencoded::parse(pair.as_bytes()).next();
             name.map(|(name, _)| name.into_owned()).unwrap_or_default()
         };
-        // What a component's script asks its resource for is the resource's, never the page's parameters.
-        let shows = pairs().any(|pair| !is_reserved(&name(pair))) && !pairs().any(|pair| name(pair) == RESOURCE_PARAM);
+        // Whether the query brings in the clear what `route`, whose URL seals the query `sealed`, must have sealed.
+        let shows = |route: &Route, sealed: &str| match &route.target {
+            // What a component's script asks its resource for is the resource's, never the page's parameters.
+            Target::Page(_) => {
+                pairs().any(|pair| !is_reserved(&name(pair))) && !pairs().any(|pair| name(pair) == RESOURCE_PARAM)
+            }
+            Target::Resource(resource) => pairs().map(name).any(|asked| {
+                !is_reserved(&asked)
+                    && (!resource.clear_query().contains(&&*asked)
+                        || form_urlencoded::parse(sealed.as_bytes()).any(|(name, _)| name == asked))
+            }),
+        };
         if let Some((route, front, hidden)) = self.unsealed(path) {
             let mut url = route.clear_url(&hidden);
-            let found = self.find(url.split_once('?').map_or(&*url, |(path, _)| path));
-            if front != 0 || shows || !found.is_some_and(|(found, _)| std::ptr::eq(found, route)) {
+            let (clear_path, sealed) = url.split_once('?').unwrap_or((&url, ""));
+            let found = self.find(clear_path);
+            if front != 0 || shows(route, sealed) || !found.is_some_and(|(found, _)| std::ptr::eq(found, route)) {
                 return Opening::Refused;
             }
             for pair in pairs() {
@@ -578,7 +594,7 @@ impl Routes {
             return Opening::Opened(url);
         }
         match self.find(path) {
-            Some((route, params)) if route.sealed && (shows || !params.is_empty()) => Opening::Refused,
+            Some((route, params)) if route.sealed && (!params.is_empty() || shows(route, "")) => Opening::Refused,
             Some(_) => Opening::Plain,
             None => {
                 let sealed = path.rsplit_once('/').is_some_and(|(before, last)| {
@@ -621,6 +637,14 @@ impl Routes {
     /// deploy that moved it.
     pub(crate) fn page_by_mount(&self, id: MountId) -> Option<&Route> {
         self.by_mount.get(&id).map(|index| &self.routes[*index])
+    }
+
+    /// Whether the resource of `type_id` lets its URLs be sealed (#1308); `None` when it is not mounted as a resource.
+    pub(crate) fn seals_resource(&self, type_id: TypeId) -> Option<bool> {
+        match &self.routes[*self.by_type.get(&type_id)?].target {
+            Target::Page(_) => None,
+            Target::Resource(resource) => Some(resource.sealable()),
+        }
     }
 
     /// Whether the type of `type_id` is mounted as a page.

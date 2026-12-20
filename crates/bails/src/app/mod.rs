@@ -500,6 +500,9 @@ pub struct AppBuilder {
     /// Whether the URLs of every page are sealed (#1145), and the pages whose are.
     seal_urls: bool,
     sealed_pages: Vec<(TypeId, &'static str)>,
+    /// Whether the URLs of every resource are sealed (#1308), and the resources whose are.
+    seal_resource_urls: bool,
+    sealed_resources: Vec<(TypeId, &'static str)>,
     compression: crate::Compression,
     page_compression: Vec<(TypeId, crate::Compression)>,
     /// The pages whose events run on the page started again when its version expired (#1126).
@@ -635,6 +638,8 @@ impl Default for AppBuilder {
             page_duplicate_tabs: Vec::new(),
             seal_urls: false,
             sealed_pages: Vec::new(),
+            seal_resource_urls: false,
+            sealed_resources: Vec::new(),
             compression: crate::Compression::off(),
             page_compression: Vec::new(),
             expired_events: Vec::new(),
@@ -1516,8 +1521,8 @@ impl AppBuilder {
     /// Bails encrypts what follows the literal segments the page's path begins with, the query too, with a key made
     /// from the [`secret`](Self::secret), and opens what [`previous_secrets`](Self::previous_secrets) sealed, so
     /// bookmarks last as long as the secrets. One page with the same parameters always has the same URL. What an
-    /// application reads, a [URL listener](Self::url_listener) as a page, is the URL in the clear. A resource's own URL is
-    /// not sealed.
+    /// application reads, a [URL listener](Self::url_listener) as a page, is the URL in the clear. The URLs of
+    /// mounted resources are sealed with [`seal_resource_urls`](Self::seal_resource_urls).
     ///
     /// A sealed URL that does not open is answered with `404`, and so is a URL with parameters in the clear, in its path
     /// or its query: code that writes a page's URL by hand does not reach it, so it takes it from
@@ -1539,6 +1544,31 @@ impl AppBuilder {
     /// In [`build`](Self::build), when `P` is not mounted as a page: a mistake of the code, found at startup.
     pub fn seal_urls_of<P: DataPage>(mut self) -> Self {
         self.sealed_pages.push((TypeId::of::<P>(), std::any::type_name::<P>()));
+        self
+    }
+
+    /// Whether the URLs of every mounted resource are sealed (#1308), as [`seal_urls`](Self::seal_urls) those of the
+    /// pages: `/photos/~<sealed>` for `/photos/42`. By default they are not; a resource alone may ask for it with
+    /// [`seal_resource_urls_of`](Self::seal_resource_urls_of).
+    ///
+    /// The URL comes from [`url_of_resource`](crate::RenderContext::url_of_resource), and one with parameters in the
+    /// clear is answered with `404`, but for those of the query the resource takes so
+    /// ([`Resource::CLEAR_QUERY`]). A resource that is not [`SEALABLE`](Resource::SEALABLE) stays in the clear.
+    pub fn seal_resource_urls(mut self, seal: bool) -> Self {
+        self.seal_resource_urls = seal;
+        self
+    }
+
+    /// Seals the URLs of resource `R`, as [`seal_resource_urls`](Self::seal_resource_urls) those of every resource
+    /// (#1308). `R` may be mounted before or after.
+    ///
+    /// # Panics
+    ///
+    /// In [`build`](Self::build), when `R` is not mounted as a resource, or is not [`SEALABLE`](Resource::SEALABLE): a
+    /// mistake of the code, found at startup.
+    pub fn seal_resource_urls_of<R: Resource>(mut self) -> Self {
+        self.sealed_resources
+            .push((TypeId::of::<R>(), std::any::type_name::<R>()));
         self
     }
 
@@ -2156,10 +2186,23 @@ impl AppBuilder {
                 "seal_urls_of names {name}, which is not mounted as a page"
             );
         }
+        for (type_id, name) in &self.sealed_resources {
+            match self.routes.seals_resource(*type_id) {
+                Some(true) => {}
+                Some(false) => panic!("seal_resource_urls_of names {name}, whose URLs may not be sealed"),
+                None => panic!("seal_resource_urls_of names {name}, which is not mounted as a resource"),
+            }
+        }
         let secrets: Vec<[u8; 32]> = std::iter::once(secret).chain(self.previous_secrets).collect();
         // Before any URL is written, as the sign-in page's below.
-        let sealed: Vec<TypeId> = self.sealed_pages.iter().map(|(type_id, _)| *type_id).collect();
-        self.routes.seal_urls(self.seal_urls, &sealed, &secrets);
+        let sealed: Vec<TypeId> = self
+            .sealed_pages
+            .iter()
+            .chain(&self.sealed_resources)
+            .map(|(type_id, _)| *type_id)
+            .collect();
+        self.routes
+            .seal_urls(self.seal_urls, self.seal_resource_urls, &sealed, &secrets);
         let bus = self.push.bus.clone().unwrap_or_else(|| Arc::new(MemoryPushBus::new()));
         let hub = Arc::new(Hub::new(self.push.per_session, self.push.per_server, self.push.replay));
         let store = self.store.unwrap_or_else(|| Box::new(MemoryStore::new()));
