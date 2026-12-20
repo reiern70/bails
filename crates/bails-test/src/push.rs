@@ -358,6 +358,7 @@ impl Tester {
             );
         }
         self.ajax = None;
+        self.redirects.clear();
         self.pushed = Some(push.clone());
         if push.end {
             self.push = None;
@@ -369,8 +370,9 @@ impl Tester {
             if leaves(location) {
                 // Another site's page (#372): the tester does not follow it.
                 self.left = Some(location.clone());
+                self.redirects.push(location.clone());
             } else {
-                self.navigate(Method::GET, resolve(&page, location), None).await;
+                self.redirected(resolve(&page, location)).await;
             }
             return;
         }

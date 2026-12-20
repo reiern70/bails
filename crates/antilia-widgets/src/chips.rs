@@ -303,6 +303,10 @@ where
     M: Model<S, Value = Vec<U>>,
     U: Convert,
 {
+    fn always_required(&self) -> bool {
+        self.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],

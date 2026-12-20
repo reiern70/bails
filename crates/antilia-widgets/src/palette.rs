@@ -722,6 +722,10 @@ where
     R: ChoiceRenderer<T>,
     D: DisabledChoices<T>,
 {
+    fn always_required(&self) -> bool {
+        self.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],

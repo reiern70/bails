@@ -627,6 +627,10 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
 
 /// A field written for the state, in the tree of a [`DataPage`]: it writes into the state.
 impl<S, D, C: Component<S>> Field<Loaded<S, D>> for InState<C> {
+    fn always_required(&self) -> bool {
+        matches!(self.0.form_part(), Some(FormPart::Field(field)) if field.always_required())
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -667,6 +671,12 @@ impl<S, D, C: Component<S>> Submitter<Loaded<S, D>> for InState<C> {
     fn submit(&self, page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
         if let Some(FormPart::Button(button)) = self.0.form_part() {
             button.submit(&mut page.state, cx);
+        }
+    }
+
+    fn refuse(&self, page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
+        if let Some(FormPart::Button(button)) = self.0.form_part() {
+            button.refuse(&mut page.state, cx);
         }
     }
 }

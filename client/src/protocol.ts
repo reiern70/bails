@@ -302,6 +302,9 @@ export interface Download {
 	key?: string;
 }
 
+/** The classes a field's state gives its label (#1158). */
+export const LABEL_CLASSES = ['bails-required', 'bails-invalid', 'bails-disabled'];
+
 /** The answer to an Ajax request. */
 export interface Answer {
 	v: number;
@@ -317,6 +320,8 @@ export interface Answer {
 	/** The functions to call before the updates are applied (#186). */
 	prepend?: Call[];
 	updates?: Update[];
+	/** The classes the labels of the controls in the updates have, of `LABEL_CLASSES`, by the control's id (#1158). */
+	labels?: Record<string, string>;
 	focus?: string;
 	append?: Call[];
 	/** The file to download once the calls are made (#179). */

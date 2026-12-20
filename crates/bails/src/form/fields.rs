@@ -387,6 +387,10 @@ where
     L: Binding<S, K, Value = T>,
     C: Converter<T>,
 {
+    fn always_required(&self) -> bool {
+        self.input.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -498,6 +502,10 @@ where
     L: Binding<S, K, Value = T>,
     C: Converter<T>,
 {
+    fn always_required(&self) -> bool {
+        self.input.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -607,6 +615,10 @@ where
     L: Binding<S, K, Value = T>,
     T: Convert,
 {
+    fn always_required(&self) -> bool {
+        self.input.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -709,6 +721,10 @@ where
     L: Binding<S, K, Value = bool>,
     W: Checks<bool>,
 {
+    fn always_required(&self) -> bool {
+        self.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -956,6 +972,10 @@ where
     W: Checks<T>,
     G: ChoiceGroups<T>,
 {
+    fn always_required(&self) -> bool {
+        self.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],

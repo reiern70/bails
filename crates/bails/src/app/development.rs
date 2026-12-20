@@ -30,6 +30,13 @@ use crate::Body;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PeerAddress(pub SocketAddr);
 
+/// The address of the client a request came from (#1130), which Bails puts into its extensions, for every context and
+/// listener that gives them: the [`PeerAddress`]'s, or, when the peer is a proxy the application trusts
+/// ([`Https::behind_proxy`](crate::https::Https::behind_proxy)), the one the proxies say. A request without a
+/// [`PeerAddress`] has none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ClientAddress(pub IpAddr);
+
 /// The text of the answer to a peer a development application refuses.
 pub(crate) const REFUSED: &str = "Forbidden: this application runs in development mode, which answers only loopback, \
                                   private and link-local addresses.\n";
