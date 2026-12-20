@@ -41,6 +41,7 @@
 
 mod backed;
 mod cached;
+mod encrypted;
 mod file;
 mod memory;
 mod queued;
@@ -59,9 +60,11 @@ use serde::de::DeserializeOwned;
 
 pub use backed::{BackedStore, BackedVersion, Backing, BackingLimits, Found, Record, Spending, SpentRender};
 pub use cached::CachedStore;
+pub use encrypted::EncryptedBacking;
 pub use file::{FileBacking, FileLimits};
 pub use memory::{MemoryStore, MemoryStoreLimits};
 pub use queued::Queued;
+pub(crate) use sealed::check_keys;
 pub use sealed::{SealedStore, SealingKey};
 pub use session_file::SessionFileBacking;
 pub use spent::{SPENT_MARK_FORMAT, SPENT_NOTE_LIMIT, SpentId, SpentSet};
