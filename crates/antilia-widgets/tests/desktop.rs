@@ -195,6 +195,7 @@ async fn the_desktop_writes_its_windows_taskbar_and_dialogs_for_the_module() {
             r#"data-text-restore="Restore""#,
             r#"data-bails-on-change="/office?e=desktop.change""#,
             r#"data-bails-on-launch="/office?e=desktop.launch""#,
+            r#"data-bails-ajax="{&quot;change&quot;:{&quot;nv&quot;:true}}""#,
             r#"<div class="antilia-desktop-area" id="bails-desktop:-area">"#,
             "/_bails/widgets/modules/desktop-",
             "/_bails/widgets/desktop-",

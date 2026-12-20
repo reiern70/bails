@@ -4,6 +4,8 @@
 //! The examples in `docs/ajax/` are the protocol's fixtures: the tests read them into [`AjaxResponse`], and the
 //! client's tests can use them as fake answers.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 pub use crate::head::{HeadItem, HeadKind};
@@ -324,6 +326,11 @@ pub struct AjaxResponse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub updates: Vec<Update>,
 
+    /// The classes the `<label>`s of the controls in the updates have (#1158), by the id of the control, their `for`:
+    /// `bails-required bails-invalid`, or none. The client gives them these, and takes those of them they lack away.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
+
     /// The markup id of the element to focus once the updates are applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<String>,
@@ -376,6 +383,7 @@ impl Default for AjaxResponse {
             head: Vec::new(),
             prepend: Vec::new(),
             updates: Vec::new(),
+            labels: BTreeMap::new(),
             focus: None,
             append: Vec::new(),
             download: None,

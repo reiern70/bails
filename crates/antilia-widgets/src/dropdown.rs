@@ -904,6 +904,10 @@ where
     G: ChoiceGroups<T>,
     D: DisabledWhen<S, T>,
 {
+    fn always_required(&self) -> bool {
+        self.list.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -1113,6 +1117,10 @@ where
     G: ChoiceGroups<T>,
     D: DisabledWhen<S, T>,
 {
+    fn always_required(&self) -> bool {
+        self.list.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],

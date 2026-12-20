@@ -183,7 +183,7 @@ use bails::ajax::{
     DOWNLOADED_EVENT, DownloadMode, DownloadOrder, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, LINK_KEY_SEPARATOR,
     PAGE_SUBMIT_ATTRIBUTE, PROTOCOL_VERSION, STATE_FIELD, STATUS_FIELD, TEXT_FIELD, TOKEN_FIELD, link_event_url,
 };
-use bails::form::DEFAULT_BUTTON_CLASS;
+use bails::form::{DEFAULT_BUTTON_CLASS, Level};
 use bails::head::{CrossOrigin, LinkRel, Preload};
 use bails::push::MARK_META;
 use bails::state::SessionId;
@@ -202,6 +202,7 @@ pub use http::StatusCode;
 pub use probe::Probe;
 
 pub mod backings;
+mod component;
 mod csp;
 mod markup;
 mod probe;
@@ -317,6 +318,9 @@ const ORIGIN_URL: &str = "http://bails.test";
 /// How many redirects in a row a step follows before it gives up.
 const MAX_REDIRECTS: usize = 10;
 
+/// The elements a user fills or presses in a form.
+const CONTROLS_OF_FORMS: [&str; 4] = ["input", "select", "textarea", "button"];
+
 /// The attribute that [`Mode::Development`] writes with each component's path.
 const PATH_ATTRIBUTE: &str = "bails:path";
 
@@ -346,6 +350,9 @@ pub struct Tester {
     downloaded: Option<Fetched>,
     /// The URL of the other site the last step sent the browser to (#372), which the tester does not follow.
     left: Option<String>,
+    /// Where the redirects of the last step sent the browser, in order (#1142).
+    redirects: Vec<String>,
+    follow_redirects: bool,
     /// The `Set-Cookie` headers of the answers since the test last asked for them (#239).
     set_cookies: Vec<String>,
     /// The ids of the last Ajax answer's updates that the page had no element with (#140): a browser shows none of
@@ -451,6 +458,8 @@ impl Tester {
             set_cookies: Vec::new(),
             downloaded: None,
             left: None,
+            redirects: Vec::new(),
+            follow_redirects: true,
             unmatched: Vec::new(),
         }
     }
@@ -482,6 +491,14 @@ impl Tester {
     /// new version. Other events, which only the client sends, fail the test. By Ajax at first.
     pub fn set_javascript(&mut self, on: bool) -> &mut Self {
         self.javascript = on;
+        self
+    }
+
+    /// Follows the redirects within the application, as a browser does, or, with `false`, stops at each (#1142), which
+    /// [`redirects`](Self::redirects) then gives: after a redirect, the current page is the redirect's answer, the
+    /// `303 See Other`; after an Ajax answer or a push, it stays the page it came to. Followed at first.
+    pub fn set_follow_redirects(&mut self, on: bool) -> &mut Self {
+        self.follow_redirects = on;
         self
     }
 
@@ -624,6 +641,7 @@ impl Tester {
                 Some(link) => {
                     self.ajax = None;
                     self.downloaded = None;
+                    self.redirects.clear();
                     self.navigate(Method::GET, link, None).await;
                 }
                 None => self.post_event(url, Posted::form(&sent)).await,
@@ -941,6 +959,26 @@ impl Tester {
         self.left.as_deref()
     }
 
+    /// The URLs the last step's redirects sent the browser to, in order (#1142): those of the answers, of an Ajax answer
+    /// or of a push, with the path and the query, or as the application wrote it for [another site](Self::left_for).
+    /// Empty when the step was not redirected.
+    pub fn redirects(&self) -> &[String] {
+        &self.redirects
+    }
+
+    /// Asserts that the last redirect of the last step sent the browser to `url`, as [`redirects`](Self::redirects)
+    /// gives it (#1142).
+    #[track_caller]
+    pub fn assert_redirect(&self, url: &str) -> &Self {
+        if self.redirects.last().is_none_or(|last| last != url) {
+            self.fail(format_args!(
+                "expected the last step to redirect to {url:?}, but its redirects are {:?}",
+                self.redirects
+            ));
+        }
+        self
+    }
+
     /// The `Set-Cookie` headers of the answers the tester got since the test last asked for them, in order and as the
     /// application wrote them: to check a cookie's path, domain and flags, which [`cookie`](Self::cookie) leaves out
     /// (#239). Those of the answers to an event, of the redirects it led to, and of the cookie path that sets an
@@ -1075,6 +1113,40 @@ impl Tester {
         if let Some(actual) = self.shown(path).attribute(name) {
             self.fail(format_args!(
                 "expected `{path}` to have no {name}, but it has {name}={actual:?}"
+            ));
+        }
+        self
+    }
+
+    /// Asserts that the user can use the component at `path` (#1142): that it is not disabled, as
+    /// [`assert_disabled`](Self::assert_disabled) tells.
+    #[track_caller]
+    pub fn assert_enabled(&self, path: &str) -> &Self {
+        if self.is_disabled(path) {
+            self.fail(format_args!("expected `{path}` to be enabled, but it is disabled"));
+        }
+        self
+    }
+
+    /// Asserts that the component at `path` is disabled on the current page (#1142): its element is `disabled`, or
+    /// `aria-disabled="true"` as a link, or stands in a disabled `<fieldset>`; or it is a group whose every control
+    /// is disabled.
+    #[track_caller]
+    pub fn assert_disabled(&self, path: &str) -> &Self {
+        if !self.is_disabled(path) {
+            self.fail(format_args!("expected `{path}` to be disabled, but it is enabled"));
+        }
+        self
+    }
+
+    /// Asserts that the field at `path` is marked required (#1142): its element has `aria-required="true"` or
+    /// `required`.
+    #[track_caller]
+    pub fn assert_required(&self, path: &str) -> &Self {
+        let element = self.shown(path);
+        if element.attribute("required").is_none() && element.attribute("aria-required") != Some("true") {
+            self.fail(format_args!(
+                "expected `{path}` to be required, but its element is not marked so"
             ));
         }
         self
@@ -1240,27 +1312,32 @@ impl Tester {
     }
 
     /// Asserts that the feedback panel at `path` shows the messages `texts`, in order: the texts of its items, as
-    /// [`Element::text`] gives them. `&[]` asserts that it shows none.
+    /// [`Element::text`] gives them. `&[]` asserts that it shows none. [`assert_messages`](Self::assert_messages) checks
+    /// their level too.
     #[track_caller]
     pub fn assert_feedback(&self, path: &str, texts: &[&str]) -> &Self {
-        let element = self.shown(path);
-        let fragment = Html::parse_fragment(element.html());
-        let shown: Vec<String> = fragment
-            .tree
-            .nodes()
-            .filter_map(ElementRef::wrap)
-            .filter(|item| item.value().name() == "li")
-            .map(|item| {
-                item.text()
-                    .collect::<String>()
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-            .collect();
+        let shown: Vec<String> = self.messages(path).into_iter().map(|(_, text)| text).collect();
         if shown != texts {
             self.fail(format_args!(
                 "expected the feedback panel `{path}` to show {texts:?}, but it shows {shown:?}"
+            ));
+        }
+        self
+    }
+
+    /// Asserts that the messages of `level` the feedback panel at `path` shows are `texts`, in order (#1142), whatever
+    /// it shows of other levels. `&[]` asserts that it shows none of `level`.
+    #[track_caller]
+    pub fn assert_messages(&self, path: &str, level: Level, texts: &[&str]) -> &Self {
+        let shown = self.messages(path);
+        let of_level = shown
+            .iter()
+            .filter(|(of, _)| of == level.name())
+            .map(|(_, text)| text.as_str());
+        if !of_level.eq(texts.iter().copied()) {
+            self.fail(format_args!(
+                "expected the feedback panel `{path}` to show the {} messages {texts:?}, but it shows {shown:?}",
+                level.name()
             ));
         }
         self
@@ -1285,6 +1362,48 @@ impl Tester {
     }
 
     // How it works.
+
+    /// The messages of the feedback panel at `path`, each with the name of its level, empty when its class has none.
+    #[track_caller]
+    fn messages(&self, path: &str) -> Vec<(String, String)> {
+        let panel = self.shown(path);
+        Html::parse_fragment(panel.html())
+            .tree
+            .nodes()
+            .filter_map(ElementRef::wrap)
+            .filter(|item| item.value().name() == "li")
+            .map(|item| {
+                let level = item
+                    .value()
+                    .classes()
+                    .find_map(|class| class.strip_prefix("bails-feedback-"));
+                (level.unwrap_or_default().to_owned(), Element::of(item).text)
+            })
+            .collect()
+    }
+
+    /// Whether the element of the component at `path`, which the page must show, is disabled (#1142).
+    #[track_caller]
+    fn is_disabled(&self, path: &str) -> bool {
+        self.shown(path);
+        let document = Html::parse_document(&self.current().body);
+        let elements: Vec<ElementRef<'_>> = document
+            .tree
+            .nodes()
+            .filter_map(ElementRef::wrap)
+            .filter(|element| {
+                element.value().attr(PATH_ATTRIBUTE) == Some(path) && element.value().name() != "template"
+            })
+            .collect();
+        elements.iter().any(|element| disabled(*element)) || {
+            let mut controls = elements
+                .iter()
+                .flat_map(|element| element.descendent_elements())
+                .filter(|element| CONTROLS_OF_FORMS.contains(&element.value().name()))
+                .peekable();
+            controls.peek().is_some() && controls.all(disabled)
+        }
+    }
 
     #[track_caller]
     fn current(&self) -> &Answer {
@@ -1432,6 +1551,7 @@ impl Tester {
     async fn go(&mut self, url: String) -> &mut Self {
         self.ajax = None;
         self.downloaded = None;
+        self.redirects.clear();
         self.navigate(Method::GET, url, None).await;
         self
     }
@@ -1445,6 +1565,7 @@ impl Tester {
     /// client posts it, with its answer applied in its turn.
     async fn post_event(&mut self, url: String, body: Posted) {
         self.downloaded = None;
+        self.redirects.clear();
         let mut next = Some((url, body));
         while let Some((url, body)) = next.take() {
             let Some(download) = self.post_one_event(url, body).await else {
@@ -1598,14 +1719,23 @@ impl Tester {
         self.left = None;
         if let Some(location) = ajax.redirect.as_ref().filter(|location| leaves(location)) {
             self.left = Some(location.clone());
+            self.redirects.push(location.clone());
         } else if let Some(location) = &ajax.redirect {
-            self.navigate(Method::GET, resolve(&page, location), None).await;
+            self.redirected(resolve(&page, location)).await;
         } else if ajax.reload {
             self.navigate(Method::GET, page, None).await;
         } else {
             self.apply(&ajax);
         }
         self.ajax = Some(ajax);
+    }
+
+    /// Goes to `url`, where an Ajax answer or a push sends the browser, unless the test follows no redirects (#1142).
+    async fn redirected(&mut self, url: String) {
+        self.redirects.push(url.clone());
+        if self.follow_redirects {
+            self.navigate(Method::GET, url, None).await;
+        }
     }
 
     /// Applies an Ajax answer that updates the current page, as the client does: the state token and the URL, then
@@ -1671,6 +1801,7 @@ impl Tester {
                 self.unmatched.push(update.id.clone());
             }
         }
+        markup::sync_labels(&mut page.body, &ajax.labels);
         if !ajax.updates.is_empty() {
             references::check(&page.body, &format!("the page at `{}`, updated by Ajax,", page.url));
         }
@@ -1717,10 +1848,16 @@ impl Tester {
             if leaves(location) {
                 // Another site's page (#372): the tester stops at the redirect.
                 self.left = Some(location.to_owned());
+                self.redirects.push(location.to_owned());
                 self.current = Some(answer);
                 return;
             }
             url = resolve(&url, location);
+            self.redirects.push(url.clone());
+            if !self.follow_redirects {
+                self.current = Some(answer);
+                return;
+            }
             if answer.status != StatusCode::TEMPORARY_REDIRECT && answer.status != StatusCode::PERMANENT_REDIRECT {
                 method = Method::GET;
                 form = None;
@@ -3188,6 +3325,25 @@ impl Element {
     pub fn html(&self) -> &str {
         &self.html
     }
+}
+
+/// Whether `element` is disabled, itself or by a `<fieldset>` around it, whose first `<legend>` stays enabled.
+fn disabled(element: ElementRef<'_>) -> bool {
+    let own = element.value();
+    if own.attr("disabled").is_some() || own.attr("aria-disabled") == Some("true") {
+        return true;
+    }
+    let mut inside = element;
+    for around in element.ancestors().filter_map(ElementRef::wrap) {
+        if around.value().name() == "fieldset" && around.value().attr("disabled").is_some() {
+            let legend = around.child_elements().find(|child| child.value().name() == "legend");
+            if legend != Some(inside) {
+                return true;
+            }
+        }
+        inside = around;
+    }
+    false
 }
 
 /// `body` decoded as its answer's `Content-Encoding` says, as a browser does (#768): gzip or brotli; `None` when it does

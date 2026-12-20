@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><title>Guest</title></head>
+<body>
+<form bails:id="form">
+  <label class="wide" id="name-label" bails:for="name">Name</label> <input type="text" bails:id="name">
+  <label bails:id="caption" bails:for="email" class="wide">Email</label> <input type="text" bails:id="email">
+  <label bails:enclosure="phone" bails:for="phone">Phone <input type="text" bails:id="phone"></label>
+  <label bails:for="vat">VAT</label> <input type="text" bails:id="vat">
+  <label bails:for="free">Free</label> <input type="text" bails:id="free">
+  <label bails:for="stay:from">From</label> <div bails:id="stay"><input type="text" bails:id="from"></div>
+  <button bails:id="save">Save</button>
+</form>
+<button type="button" bails:id="check">Check</button>
+</body>
+</html>
