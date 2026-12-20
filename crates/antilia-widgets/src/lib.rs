@@ -314,7 +314,7 @@ use sha2::{Digest, Sha256};
 
 pub use autocomplete::{
     Autocomplete, AutocompleteAction, AutocompleteOptions, ChoiceItem, ChoiceProvider, FindAutocomplete,
-    MultiAutocomplete, NoAction, OnAction, SearchAutocomplete,
+    MultiAutocomplete, NoAction, NoChoose, OnAction, OnChoose, SearchAutocomplete,
 };
 pub use breadcrumb::{Breadcrumb, Crumb, Separator as BreadcrumbSeparator};
 pub use button::{Button, ButtonExt, ButtonOptions, ButtonSize, ButtonVariant, DrawnAsButton};

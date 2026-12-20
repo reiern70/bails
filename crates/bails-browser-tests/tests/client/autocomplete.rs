@@ -242,7 +242,12 @@ impl Page for OptionsPage {
                         cx.add("said");
                     },
                 ),
-                query: SearchAutocomplete::new(lens!(Order => query), People),
+                query: SearchAutocomplete::new(lens!(Order => query), People).on_choose(
+                    |order: &mut Order, person: Person, cx: &mut EventContext<'_>| {
+                        order.said = format!("chose {} as {}", person.name, order.query);
+                        cx.add("said");
+                    },
+                ),
                 contact: Autocomplete::new(lens!(Order => contact), People)
                     .row(TrustedHtml::trust("{{@labelMatch}} <small>#{{@id}}</small>"))
                     .action(AutocompleteAction::new("mail", TrustedHtml::trust("✉")).label("Write to {0}"))
@@ -840,6 +845,11 @@ async fn a_search_box_sends_the_text_typed_which_a_choice_only_completes() {
     showing(&tab, "form:query", &["Diana Vega"]).await;
     tab.click(&by_id(&option("form:query", 0))).await;
     shut(&tab, "form:query").await;
+    said(&tab, "chose Diana Vega as Diana Vega").await;
+    assert_eq!(
+        sent(&server).last(),
+        Some(&fields(&[("query", "Diana Vega"), ("antilia-chosen", "3")]))
+    );
     assert_eq!(tab.value(&by_id(&text("form:query"))).await, "Diana Vega");
     assert_eq!(tab.value(&by_id(&input("form:query"))).await, "Diana Vega");
     tab.press("Enter").await;

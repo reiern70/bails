@@ -266,6 +266,7 @@ where
             min_length: options.min_length.unwrap_or(0),
             max_length: MAX_TERM,
             submit: false,
+            tells: false,
             max: SHOWN,
             max_values: Some(self.max_values),
             highlight: true,
