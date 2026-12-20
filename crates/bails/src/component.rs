@@ -1903,6 +1903,7 @@ impl<'r> RenderContext<'r> {
     /// added it. A missing text is an error, as for [`text`](Self::text).
     pub fn message_text(&self, message: &crate::form::Message) -> Result<String> {
         let (language, locale) = self.texts.of_component(self.given(), &self.language, self.locale());
+        crate::form::note_shown(message);
         message.text_in(self.texts, &language, locale)
     }
 

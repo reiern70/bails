@@ -947,6 +947,9 @@ fn message(cx: &mut EventContext<'_>, refusal: &Refusal) -> Result<String> {
     let outer = cx.enter(refusal.path.clone(), refusal.scope.clone(), None);
     let text = text_of(cx, refusal, &labels);
     cx.leave(outer);
+    if let Some(key) = refusal.error.key() {
+        super::unshown::note_key(&refusal.path, key);
+    }
     text
 }
 
