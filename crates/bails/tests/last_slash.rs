@@ -106,6 +106,25 @@ async fn it_never_goes_to_another_host() {
 }
 
 #[tokio::test]
+async fn under_the_rest_of_a_path_it_goes_to_a_page_and_not_to_a_resource() {
+    let mut app = App::builder()
+        .mount::<OrdersPage>("/orders/{slug*}")
+        .mount_resource::<Feed>("/files/{path*}")
+        .build();
+    assert_eq!(
+        ask(&mut app, Method::GET, "/orders/a/b/").await,
+        (StatusCode::PERMANENT_REDIRECT, Some("/orders/a/b".to_owned()))
+    );
+    for url in ["/files/", "/files/guide/"] {
+        assert_eq!(
+            ask(&mut app, Method::GET, url).await,
+            (StatusCode::NOT_FOUND, None),
+            "{url}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn it_keeps_the_base_path_and_the_language() {
     let texts = Texts::builder()
         .add("en", "a = A")
