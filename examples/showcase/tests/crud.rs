@@ -5,7 +5,7 @@
 //! rows shown; the line above the panel, which counts what the panel announces it wrote; the page in Spanish; and the
 //! same without JavaScript.
 
-use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION};
+use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
 use antilia_widgets::table::{ACTION_EVENT, TOP_CALL, link_event};
 use bails::Mode;
 use bails_sqlx::sqlx::sqlite::SqlitePool;
@@ -91,6 +91,31 @@ async fn act(tester: &mut Tester, action: &str, key: &str) {
             &[("action", action), ("key", key)],
         )
         .await;
+}
+
+/// Sends the table of the tab `tab` its action «New», as a click on it in the navigation does.
+async fn open_new(tester: &mut Tester, tab: &str) {
+    tester
+        .fire_with(
+            &format!("tabs:{tab}:crud:table"),
+            ACTION_EVENT,
+            &[("action", NEW_ACTION), ("key", "")],
+        )
+        .await;
+}
+
+/// The title of «New» in the navigation of the table of the tab `tab`.
+fn title_of_new(tester: &Tester, tab: &str) -> String {
+    let path = format!("tabs:{tab}:crud:table");
+    let table = tester.element(&path).expect("the tab has its table");
+    let html = table.html();
+    let at = html
+        .find(&format!("data-dt-action=\"{NEW_ACTION}\""))
+        .expect("the navigation has «New»");
+    let tag = &html[html[..at].rfind('<').expect("its tag starts")..];
+    let tag = &tag[..tag.find('>').expect("its tag ends")];
+    let (_, title) = tag.split_once(" title=\"").expect("it has a title");
+    title[..title.find('"').expect("the title ends")].to_owned()
 }
 
 /// The link of the action `action` of the row with `key` in the panel's table, as the browser follows it without
@@ -182,19 +207,24 @@ async fn the_page_lists_the_catalogue_ten_products_a_page() {
     let (tester, _pool) = shop().await;
 
     tester
-        .assert_text("tabs:products:crud:toolbar:new", "New")
         .assert_text("changes", "You have not changed anything since you opened the page.")
         .assert_contains("href=\"/_bails/showcase/crud/css/CrudPage-")
         .assert_contains("<th class=\"date wicket_orderNone\"")
         .assert_contains(">Date added<");
+    assert_eq!(title_of_new(&tester, "products"), "New record");
     assert_eq!(label(&tester), "Showing 1 to 10 of 40");
     assert_eq!(keys(&tester), (1..=10).collect::<Vec<_>>());
-    tester.assert_contains(
-        "<tr id=\"bails-tabs:products:crud:table-row-1\" data-key=\"1\" data-number=\"1\" class=\"even\">\
-         <td data-dt-field=\"name\">A Field Guide to Birds</td>\
-         <td data-dt-field=\"category\">Books</td><td class=\"number\" data-dt-field=\"price\">24.50</td>\
-         <td class=\"date\" data-dt-field=\"added\">2026-01-08</td>",
-    );
+    tester
+        .assert_contains(
+            "<tr id=\"bails-tabs:products:crud:table-row-1\" data-key=\"1\" data-number=\"1\" class=\"even\">\
+             <td class=\"ant-data-table-selection\"><input type=\"checkbox\"",
+        )
+        .assert_contains("<td data-dt-field=\"@number\">1</td><td class=\"antilia-crud-actions\">")
+        .assert_contains(
+            "<td data-dt-field=\"name\">A Field Guide to Birds</td>\
+             <td data-dt-field=\"category\">Books</td><td class=\"number\" data-dt-field=\"price\">24.50</td>\
+             <td class=\"date\" data-dt-field=\"added\">2026-01-08</td>",
+        );
     assert_eq!(CATALOGUE.len(), 40);
 }
 
@@ -203,9 +233,9 @@ async fn the_search_finds_products_by_name_and_by_category() {
     let (mut tester, _pool) = shop().await;
 
     tester
-        .form("tabs:products:crud:toolbar:search")
+        .form("tabs:products:crud:table:crud_search:search")
         .fill("text", "garden")
-        .submit_with("find")
+        .submit()
         .await;
 
     assert!(reloads(&tester));
@@ -434,7 +464,7 @@ async fn the_table_sorts_by_price_and_by_date_and_pages() {
 async fn new_adds_a_product() {
     let (mut tester, pool) = shop().await;
 
-    tester.click("tabs:products:crud:toolbar:new").await;
+    open_new(&mut tester, "products").await;
     assert!(is_open(&tester, "tabs:products:crud:edit"));
     tester
         .assert_text("tabs:products:crud:edit:title", "New product")
@@ -626,8 +656,8 @@ async fn keys_not_of_the_rows_shown_get_the_same_answer() {
 #[tokio::test]
 async fn the_page_speaks_french_and_german_once_chosen() {
     for (language, added, new, new_title) in [
-        ("fr", "Date d’ajout", "Nouveau", "Nouveau produit"),
-        ("de", "Hinzugefügt am", "Neu", "Neues Produkt"),
+        ("fr", "Date d’ajout", "Nouvel enregistrement", "Nouveau produit"),
+        ("de", "Hinzugefügt am", "Neuer Datensatz", "Neues Produkt"),
     ] {
         let (mut tester, _pool) = shop().await;
 
@@ -636,9 +666,9 @@ async fn the_page_speaks_french_and_german_once_chosen() {
         tester
             .assert_contains(&format!("<html lang=\"{language}\""))
             .assert_contains("<title>CRUD · Bails Widgets (BW)</title>")
-            .assert_contains(&format!(">{added}<"))
-            .assert_text("tabs:products:crud:toolbar:new", new);
-        tester.click("tabs:products:crud:toolbar:new").await;
+            .assert_contains(&format!(">{added}<"));
+        assert_eq!(title_of_new(&tester, "products"), new);
+        open_new(&mut tester, "products").await;
         tester.assert_text("tabs:products:crud:edit:title", new_title);
     }
 }
@@ -653,9 +683,9 @@ async fn the_page_speaks_spanish_once_chosen() {
         .assert_contains("<html lang=\"es\"")
         .assert_contains("<title>CRUD · Bails Widgets (BW)</title>")
         .assert_contains(">Fecha de alta<")
-        .assert_text("tabs:products:crud:toolbar:new", "Nuevo")
         .assert_text("changes", "No ha cambiado nada desde que abrió la página.");
-    tester.click("tabs:products:crud:toolbar:new").await;
+    assert_eq!(title_of_new(&tester, "products"), "Nuevo registro");
+    open_new(&mut tester, "products").await;
     tester.assert_text("tabs:products:crud:edit:title", "Nuevo producto");
     tester
         .form("tabs:products:crud:edit:form")
@@ -714,16 +744,16 @@ async fn without_javascript_the_table_searches_sorts_and_pages() {
     tester.set_javascript(false);
 
     tester
-        .form("tabs:products:crud:toolbar:search")
+        .form("tabs:products:crud:table:crud_search:search")
         .fill("text", "kitchen")
-        .submit_with("find")
+        .submit()
         .await;
     assert_eq!(keys(&tester), [3, 7, 11, 15, 19, 23, 27, 31, 35, 37]);
 
     tester
-        .form("tabs:products:crud:toolbar:search")
+        .form("tabs:products:crud:table:crud_search:search")
         .fill("text", "")
-        .submit_with("find")
+        .submit()
         .await;
     tester.get(&link_of(&tester, "_bails-sort:price", None)).await;
     assert_eq!(keys(&tester)[..3], [32, 24, 16]);
@@ -779,7 +809,10 @@ async fn without_javascript_the_links_of_the_rows_edit_and_delete_and_the_dialog
     assert!(stored(&pool, 3).await.is_none());
     assert_eq!(keys(&tester)[..3], [1, 2, 4]);
 
-    tester.click("tabs:products:crud:toolbar:new").await;
+    // «New» in the navigation is no link yet (#1286): its event is sent as the client does.
+    tester.set_javascript(true);
+    open_new(&mut tester, "products").await;
+    tester.set_javascript(false);
     tester
         .form("tabs:products:crud:edit:form")
         .fill("fields:name", "Flower pot")
@@ -858,9 +891,25 @@ async fn the_tabs_show_users_orders_and_products_on_one_page() {
 }
 
 #[tokio::test]
+async fn the_rows_show_the_records_they_point_at_by_name() {
+    let (mut tester, pool) = shop().await;
+    let (_, customer, _, product, _) = orders(&pool).await.remove(0);
+    tester
+        .assert_contains(&format!("<td data-dt-field=\"customer.label\">{customer}</td>"))
+        .assert_contains(&format!("<td data-dt-field=\"product.label\">{product}</td>"));
+
+    sqlx::query("UPDATE product SET warehouse_id = 1, warehouse_name = 'North' WHERE id = 1")
+        .execute(&pool)
+        .await
+        .expect("SQLite answers");
+    tester.get("/crud?tab=products").await;
+    tester.assert_contains("<td data-dt-field=\"warehouse.label\">North</td>");
+}
+
+#[tokio::test]
 async fn an_order_picks_its_user_and_product_by_name_or_key() {
     let (mut tester, pool) = shop().await;
-    tester.click("tabs:orders:crud:toolbar:new").await;
+    open_new(&mut tester, "orders").await;
     assert!(is_open(&tester, "tabs:orders:crud:edit"));
     tester.assert_text("tabs:orders:crud:edit:title", "New order");
 
@@ -909,7 +958,7 @@ async fn an_order_picks_its_user_and_product_by_name_or_key() {
 #[tokio::test]
 async fn the_dialogs_stack_three_deep_and_choose_what_they_created() {
     let (mut tester, pool) = shop().await;
-    tester.click("tabs:orders:crud:toolbar:new").await;
+    open_new(&mut tester, "orders").await;
 
     // The plus next to the user opens the dialog that creates one, over the order's.
     tester.click("tabs:orders:crud:edit:form:fields:new_customer").await;
@@ -981,7 +1030,7 @@ async fn the_dialogs_stack_three_deep_and_choose_what_they_created() {
 #[tokio::test]
 async fn cancelling_a_dialog_over_the_order_leaves_the_order_as_it_was() {
     let (mut tester, pool) = shop().await;
-    tester.click("tabs:orders:crud:toolbar:new").await;
+    open_new(&mut tester, "orders").await;
     tester.click("tabs:orders:crud:edit:form:fields:new_customer").await;
     tester.click("new_customer:edit:form:cancel").await;
     assert!(!is_open(&tester, "new_customer:edit"));

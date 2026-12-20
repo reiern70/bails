@@ -436,6 +436,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         self.0.is_enabled(&page.state)
     }
 
+    fn is_required(&self, page: &Loaded<S, D>) -> bool {
+        self.0.is_required(&page.state)
+    }
+
     fn configure(&self, page: &Loaded<S, D>, configure: &mut crate::configure::Configure) {
         self.0.configure(&page.state, configure);
     }
@@ -742,6 +746,10 @@ impl<S> Component<S> for Held<'_, S> {
         self.child.component().is_enabled(state)
     }
 
+    fn is_required(&self, state: &S) -> bool {
+        self.child.component().is_required(state)
+    }
+
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
         if !self.is_hidden() {
             self.child.component().configure(state, configure);
@@ -886,6 +894,8 @@ pub struct PageContext<'r> {
     field_markup: Option<&'r Markup>,
     /// The parts of the panels around that field, which it writes into (#948).
     reading: Option<crate::form::Reading<'r>>,
+    /// Whether a rule of the state requires that field (#1155).
+    required: bool,
     /// Where the validators that await leave their checks, while a form asks them (#1151).
     later: Option<&'r crate::form::Later>,
     /// What the components around that field give, its own included (#347).
@@ -992,6 +1002,7 @@ impl<'r> PageContext<'r> {
             field: None,
             field_markup: None,
             reading: None,
+            required: false,
             later: None,
             given: &[],
             files: None,
@@ -1132,6 +1143,17 @@ impl<'r> PageContext<'r> {
             later: Some(later),
             ..self
         }
+    }
+
+    /// The same context, for a field a rule of the state requires (#1155).
+    pub(crate) fn requiring(self) -> Self {
+        PageContext { required: true, ..self }
+    }
+
+    /// Whether a rule of the state [requires](crate::Component::is_required) the field whose input is being read, which
+    /// then refuses input that is missing, as one that is always required does (#1155).
+    pub fn is_required(&self) -> bool {
+        self.required
     }
 
     pub(crate) fn later(&self) -> Option<&'r crate::form::Later> {

@@ -137,9 +137,8 @@ async fn the_table_shows_the_products_and_searches_sorts_and_pages_them() {
     tab.run("window.marker = 'kept'").await;
 
     // The search keeps the products of the garden, and «The Patient Gardener».
-    tab.type_into(&by_path("tabs:products:crud:toolbar:search:text"), "garden")
+    tab.type_into(&by_path("tabs:products:crud:table:crud_search:search:text"), "garden")
         .await;
-    tab.click(&by_path("tabs:products:crud:toolbar:search:find")).await;
     tab.wait_for(&format!("{LABEL} === 'Showing 1 to 10 of 11'")).await;
     shows(&tab, 10, "2").await;
 
@@ -225,9 +224,11 @@ async fn with_no_rows_the_table_shows_none() {
     let browser = Browser::launch().await;
     let tab = started(&browser, &server).await;
     shows(&tab, 10, "1").await;
-    tab.type_into(&by_path("tabs:products:crud:toolbar:search:text"), "nothing like it")
-        .await;
-    tab.click(&by_path("tabs:products:crud:toolbar:search:find")).await;
+    tab.type_into(
+        &by_path("tabs:products:crud:table:crud_search:search:text"),
+        "nothing like it",
+    )
+    .await;
     tab.wait_for(&format!("{KEYS}.length === 0")).await;
     assert!(tab.has(TABLE).await);
     browser.close().await;
@@ -244,7 +245,8 @@ async fn the_dialogs_create_edit_and_delete_a_product_and_keep_a_refused_form_op
     changes(&tab, "You have not changed anything since you opened the page.").await;
 
     // New: an empty dialog, its drop-down and date picker drawn by the server.
-    tab.click(&by_path("tabs:products:crud:toolbar:new")).await;
+    tab.click(&format!("{TABLE} [data-dt-action=\"antilia-crud-new\"]"))
+        .await;
     tab.wait_for(&format!("{SHOWN} === 1")).await;
     assert_eq!(tab.text(&by_path("tabs:products:crud:edit:title")).await, "New product");
     tab.wait_for("byPath('tabs:products:crud:edit:form:fields:category')?.querySelector(':scope > button') != null")
@@ -407,11 +409,10 @@ async fn with_the_widgets_scripts_blocked_the_table_works_by_its_links() {
     tab.wait_for(&format!("{KEYS}.length === 10 && !{KEYS}.includes('32')"))
         .await;
 
-    // The toolbar searches by Ajax, and the table is rendered again.
+    // The navigation searches by Ajax, once the typing pauses, and the table is rendered again.
     tab.run("window.marker = 'kept'").await;
-    tab.type_into(&by_path("tabs:products:crud:toolbar:search:text"), "kitchen")
+    tab.type_into(&by_path("tabs:products:crud:table:crud_search:search:text"), "kitchen")
         .await;
-    tab.click(&by_path("tabs:products:crud:toolbar:search:find")).await;
     tab.wait_for(&format!(
         "{KEYS}.length === 10 && {KEYS}.every((key) => \
          ['3', '7', '11', '15', '19', '23', '27', '31', '35', '37', '39'].includes(key))"
@@ -523,7 +524,8 @@ async fn the_dialogs_that_create_stack_over_the_order_and_choose_what_they_creat
         .await;
     let order = "tabs:orders:crud";
 
-    tab.click(&by_path(&format!("{order}:toolbar:new"))).await;
+    tab.click("[id=\"bails-tabs:orders:crud:table\"] [data-dt-action=\"antilia-crud-new\"]")
+        .await;
     tab.wait_for(&format!("{SHOWN} === 1")).await;
     assert_eq!(tab.text(&by_path(&format!("{order}:edit:title"))).await, "New order");
 

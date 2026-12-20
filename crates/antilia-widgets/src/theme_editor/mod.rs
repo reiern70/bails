@@ -1252,6 +1252,10 @@ impl<S: Send + Sync> Component<S> for Sample<S> {
         self.preview.as_ref().is_none_or(|preview| preview.is_enabled(state))
     }
 
+    fn is_required(&self, state: &S) -> bool {
+        self.preview.as_ref().is_some_and(|preview| preview.is_required(state))
+    }
+
     fn placeholder(&self) -> bool {
         self.preview.as_ref().is_some_and(|preview| preview.placeholder())
     }
