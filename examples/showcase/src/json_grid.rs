@@ -137,6 +137,12 @@ impl ActionIcons {
             .unwrap_or(built_in)
     }
 
+    /// The icon of the button that clears the selection.
+    pub fn clear(self, built_in: Icon) -> Icon {
+        self.pick(font_awesome::TRASH_CAN, "fa-solid fa-trash-can")
+            .unwrap_or(built_in)
+    }
+
     /// The icons of the panel's actions, «New», «Edit», «Delete» and «jCard»; none when the panel draws its own.
     pub fn panel(self) -> Vec<(&'static str, Icon)> {
         [

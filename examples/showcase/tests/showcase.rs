@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
 use antilia_widgets::infinite_list::TOP_CALL;
 use antilia_widgets::table::{
-    ACTION_EVENT, DESELECT_ACTION, MORE_ACTION, NEXT_PAGE_ACTION, RESIZE_COLUMNS_ACTION, ROWS_PER_PAGE_ACTION,
-    SELECT_ACTION,
+    ACTION_EVENT, CLEAR_SELECTION_ACTION, DESELECT_ACTION, MORE_ACTION, NEXT_PAGE_ACTION, RESIZE_COLUMNS_ACTION,
+    ROWS_PER_PAGE_ACTION, SELECT_ACTION, SELECT_PAGE_ACTION,
 };
 use bails::session::{EXPIRY_META, WARNING_META};
 use bails::{App, Body, Component, Error, ErrorKind, Mode, Page, PageContext};
@@ -3789,9 +3789,17 @@ async fn the_json_grids_options_place_its_navigation_and_choose_its_selection_an
 #[tokio::test]
 async fn the_json_grids_options_draw_its_actions_as_icons_of_font_awesome() {
     const JCARD: &str = "grid-jcard";
-    const ACTIONS: [&str; 5] = [NEW_ACTION, EDIT_ACTION, DELETE_ACTION, JCARD, "slow"];
+    const ACTIONS: [&str; 6] = [
+        NEW_ACTION,
+        EDIT_ACTION,
+        DELETE_ACTION,
+        JCARD,
+        "slow",
+        CLEAR_SELECTION_ACTION,
+    ];
     let mut tester = showcase();
     tester.start::<JsonGridPage>(()).await;
+    grid_act(&mut tester, SELECT_PAGE_ACTION, "").await;
     tester
         .assert_contains("<option value=\"icons-built-in\" selected>built in</option>")
         .assert_contains("widgets/font-awesome/all");
@@ -3799,6 +3807,7 @@ async fn the_json_grids_options_draw_its_actions_as_icons_of_font_awesome() {
         (EDIT_ACTION, "M4.5 19.5h4l11-11-4-4-11 11z"),
         (DELETE_ACTION, "M4 7h16"),
         (JCARD, "M12 3v12"),
+        (CLEAR_SELECTION_ACTION, "M4 7h16"),
     ] {
         let drawn = drawn(&tester, action);
         assert!(
@@ -3825,6 +3834,7 @@ async fn the_json_grids_options_draw_its_actions_as_icons_of_font_awesome() {
         "fa-solid fa-trash-can",
         "fa-solid fa-download",
         "fa-solid fa-hourglass-half",
+        "fa-solid fa-trash-can",
     ]) {
         let drawn = drawn(&tester, action);
         assert!(

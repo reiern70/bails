@@ -67,6 +67,7 @@ use serde_json::{Value, json};
 
 use crate::ProgressOptions;
 use crate::crud::SearchLook;
+use crate::icon::Icon;
 use crate::look::{Look, Part, WidgetLook};
 use crate::progress_bar::{bar_classes, write_bar};
 use crate::{assets, crud, modules};
@@ -86,7 +87,7 @@ pub use state::{AsTableState, TableState};
 use column::Tools;
 use columns::{Facts, is_valid_move};
 use export::{Exporting, Sheet};
-use navigation::{CLEAR, MAX_PAGE_LINKS, Navigating, TableHandler, ToolbarHandler, pages_around};
+use navigation::{COLUMNS, MAX_PAGE_LINKS, Navigating, TableHandler, ToolbarHandler, pages_around};
 use template::{RowActionsOf, Template, fill};
 
 pub use confirm::{CANCEL_ACTION, CONFIRM_ACTION, Confirmation};
@@ -356,6 +357,9 @@ struct Shown<'a, R, F: 'static> {
 struct Arranging {
     /// Whether the navigation has a column chooser.
     chooser: bool,
+    /// The key of the chooser's label among the page's texts.
+    chooser_label: Cow<'static, str>,
+    chooser_icon: Icon,
     /// Whether the movable columns have a handle that moves them.
     moving: bool,
     resizing: Option<Resizing>,
@@ -370,6 +374,8 @@ impl Default for Arranging {
     fn default() -> Self {
         Self {
             chooser: false,
+            chooser_label: Cow::Borrowed("antilia-table-columns"),
+            chooser_icon: COLUMNS,
             moving: false,
             resizing: Some(Resizing::Stretch),
             min_width: None,
@@ -978,6 +984,20 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         self
     }
 
+    /// The same table, whose column chooser ([`column_chooser`](Self::column_chooser)) has the page's text `label` as
+    /// its tooltip and accessible name, `antilia-table-columns` by default.
+    pub fn column_chooser_label(mut self, label: impl Into<Cow<'static, str>>) -> Self {
+        self.arranging.chooser_label = label.into();
+        self
+    }
+
+    /// The same table, whose column chooser ([`column_chooser`](Self::column_chooser)) is drawn as `icon`, a grid of
+    /// columns by default.
+    pub fn column_chooser_icon(mut self, icon: Icon) -> Self {
+        self.arranging.chooser_icon = icon;
+        self
+    }
+
     /// The same table, whose movable columns ([`Column::movable`]) the user moves by a handle in their headers,
     /// dragged by a pointer, a pen or a finger with a marker where it drops, or by the arrow keys; the others keep
     /// their places.
@@ -1147,6 +1167,13 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     /// Says in the navigation how many rows are selected, with a button that leaves them unselected.
     pub fn selection_count(mut self) -> Self {
         self.navigating.count = true;
+        self
+    }
+
+    /// The same table, whose button next to the count of the selection ([`selection_count`](Self::selection_count))
+    /// is drawn as `icon`, a bin by default.
+    pub fn selection_clear_icon(mut self, icon: Icon) -> Self {
+        self.navigating.clear_icon = icon;
         self
     }
 
@@ -3263,7 +3290,7 @@ where
         let chooser = if layout.chooser.is_empty() {
             None
         } else {
-            Some((cx.text("antilia-table-columns")?, cx.text("antilia-table-apply")?))
+            Some((cx.text(&self.arranging.chooser_label)?, cx.text("antilia-table-apply")?))
         };
         let enabled = cx.is_enabled();
         let mut labels = Vec::with_capacity(self.navigating.toolbar.len());
@@ -3313,7 +3340,15 @@ where
         };
         write_actions(out, false);
         if let Some((title, apply)) = chooser {
-            write_chooser(out, &layout.chooser, &title, &apply, enabled, self.pushed.is_some());
+            write_chooser(
+                out,
+                &layout.chooser,
+                &title,
+                self.arranging.chooser_icon,
+                &apply,
+                enabled,
+                self.pushed.is_some(),
+            );
         }
         for (format, label, url) in &exports {
             out.markup("<span><a role=\"button\"");
@@ -3345,7 +3380,7 @@ where
                 out.markup(" aria-disabled=\"true\"");
             }
             out.markup(">");
-            CLEAR.write(out);
+            self.navigating.clear_icon.write(out);
             out.markup("</button></span>");
         }
         out.markup("</div>");
@@ -4066,12 +4101,13 @@ pub(crate) fn template(column: &Markup, cx: &RenderContext<'_>) -> Result<String
     Ok(out.into_string())
 }
 
-/// Writes the column chooser of the table's navigation, titled `title`, whose button `apply` sends the columns chosen
+/// Writes the column chooser of the table's navigation, titled `title` and drawn as `icon`, whose button `apply` sends the columns chosen
 /// among `columns`, each with its id, the text of its header and whether it is shown.
 fn write_chooser(
     out: &mut bails::HtmlWriter,
     columns: &[(String, String, bool)],
     title: &str,
+    icon: Icon,
     apply: &str,
     enabled: bool,
     pushed: bool,
@@ -4079,15 +4115,16 @@ fn write_chooser(
     out.markup("<span><details class=\"ant-data-table-column-chooser\"");
     // An update leaves the chooser open, with its ticks, until what the server renders in it changes (#643).
     if pushed {
-        let drawn = format!("{columns:?}{title:?}{apply:?}{enabled}");
+        let drawn = format!("{columns:?}{title:?}{icon:?}{apply:?}{enabled}");
         out.attribute(bails::ajax::WIDGET_ATTRIBUTE, &crate::code_editor::version(&drawn));
     }
     out.markup("><summary class=\"ant-data-table-action\"");
     out.attribute("title", title);
     out.attribute("aria-label", title);
+    out.markup(">");
+    icon.write(out);
     out.markup(
-        "><svg aria-hidden=\"true\" focusable=\"false\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\"><path \
-         fill=\"currentColor\" d=\"M3 4h18v16H3zm2 2v12h4V6zm6 0v12h2V6zm4 0v12h4V6z\"></path></svg></summary>\
+        "</summary>\
          <div class=\"ant-data-table-column-chooser-menu\" role=\"group\"",
     );
     out.attribute("aria-label", title);
