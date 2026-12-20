@@ -491,6 +491,21 @@ impl<'r> EventContext<'r> {
         self.event.form().get(crate::ajax::CHILD_FIELD)
     }
 
+    /// The id of the element that had the focus when the browser sent the call, as Wicket's
+    /// `AjaxRequestTarget.getLastFocusedElementId` (#1164): the [`FOCUS_FIELD`](crate::ajax::FOCUS_FIELD) the client
+    /// sends. `None` without the client, and when nothing with an id had the focus. A component's element has its
+    /// [markup id](ComponentPath::markup_id) when it carries it ([`with_markup_id`](crate::ComponentExt::with_markup_id)).
+    ///
+    /// It comes from the browser, which could send any: take it as the user's input. One that is no id, with spaces or
+    /// control characters, or is longer than [`FOCUS_ID_LIMIT`](crate::ajax::FOCUS_ID_LIMIT) is none.
+    pub fn focused(&self) -> Option<&'r str> {
+        self.event.form().get(crate::ajax::FOCUS_FIELD).filter(|id| {
+            !id.is_empty()
+                && id.len() <= crate::ajax::FOCUS_ID_LIMIT
+                && !id.chars().any(|c| c.is_whitespace() || c.is_control())
+        })
+    }
+
     /// The parameter `name` of the call (#186), as a `T`: the first of the request's body, where those of an element's
     /// attributes ([`AjaxAttributes::param`](crate::ajax::AjaxAttributes::param)) and of the page script's functions
     /// ([`dynamic_params`](crate::ajax::AjaxAttributes::dynamic_params)) go, after the event's own fields. `None`

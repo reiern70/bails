@@ -34,6 +34,7 @@ import {
 	Plugin,
 	PluginKey,
 	Placeholder,
+	SchemaParser,
 	Strike,
 	Subscript,
 	Superscript,
@@ -56,7 +57,8 @@ import {
 } from 'tiptap';
 import { highlight } from './shared/code-highlight.ts';
 import { imageSize, imageType } from './shared/image-headers.ts';
-import { countName, counted, type Counted, LOSSES, lossesOf, lostOf, type Loss, withoutInlineAttributes } from './shared/pasted-html.ts';
+import { countName, counted, countPasted, type Counted, LOSSES, lossesOf, lostOf, type Loss, stylesToElements, withoutInlineAttributes } from './shared/pasted-html.ts';
+import { onlyPicture } from './shared/pasted-picture.ts';
 
 /** An editor's element, its options as JSON. */
 const HOST = '[data-antilia-rich-text-editor]';
@@ -230,12 +232,10 @@ interface RichEditor {
 	choosing: ((files: File[]) => void) | null;
 	/** The writing aids, those of an editor the user writes in with a proofreader or suggesters. */
 	aids: Aids | null;
-	/** The elements and the attributes of the HTML being pasted. */
+	/** What the HTML being pasted holds. */
 	pasted: Counted | null;
 	/** Whether the change under way is the paste the line tells of. */
 	pasting: boolean;
-	/** The elements a rule of the schema reads, by their names. */
-	read: Set<string> | null;
 	/** The features of the page's own, by name. */
 	own: Map<string, Own>;
 }
@@ -409,22 +409,25 @@ function textColor(classes: string[]) {
 	});
 }
 
-/** The color behind the text, a class of its palette on a <mark>. */
+/** The color behind the text, a class of its palette on a <mark>; yellow, if the palette has it, for a <mark> of none. */
 function textBackground(classes: string[]) {
+	const untold = classes.find((each) => each === 'antilia-background-yellow') ?? null;
 	return Mark.create({
 		name: 'textBackground',
 		addAttributes() {
 			return {
 				color: {
 					default: null,
-					parseHTML: (element: HTMLElement) => paletteClass(element, classes),
+					parseHTML: (element: HTMLElement) => paletteClass(element, classes) ?? untold,
 					renderHTML: (attributes: Attributes) =>
 						classes.includes(attributes.color as string) ? { class: attributes.color } : {}
 				}
 			};
 		},
 		parseHTML() {
-			return [{ tag: 'mark' }];
+			const told = { tag: 'mark', getAttrs: (element: HTMLElement) => (paletteClass(element, classes) ? null : false) };
+			// after the rules of the page's own features
+			return untold ? [told, { tag: 'mark', priority: 40 }] : [told];
 		},
 		renderHTML({ HTMLAttributes }: { HTMLAttributes: Attributes }) {
 			return ['mark', HTMLAttributes, 0];
@@ -724,47 +727,21 @@ interface PastedSlice {
 	content: { descendants(f: (node: PastedNode) => boolean | void): void };
 }
 
-/** The names of the elements the rules of the editor's schema read, from their selectors. */
-function readOf(editor: Editor): Set<string> {
-	const read = new Set<string>();
-	const types = [...Object.values(editor.schema.nodes), ...Object.values(editor.schema.marks)];
-	for (const type of types) {
-		for (const rule of type.spec.parseDOM ?? []) {
-			for (const selector of rule.tag?.split(',') ?? []) {
-				const name = /^\s*([a-z][a-z0-9-]*)/i.exec(selector)?.[1];
-				if (name) {
-					read.add(name.toLowerCase());
-				}
-			}
-		}
-	}
-	return read;
-}
-
-/** Counts into `written` the elements and the attributes of a node or a mark as the schema writes it. */
-function countWritten(spec: unknown, written: Counted): void {
+/** Counts into `written` the elements of a node or a mark as the schema writes it, the code of a code block apart. */
+function countWritten(spec: unknown, written: Map<string, number>): void {
 	if (Array.isArray(spec)) {
-		const [name, attributes, ...rest] = spec as unknown[];
-		if (typeof name === 'string') {
-			countName(written.elements, name.slice(name.lastIndexOf(' ') + 1).toLowerCase());
+		const [tag, ...rest] = spec as unknown[];
+		const name = typeof tag === 'string' ? tag.slice(tag.lastIndexOf(' ') + 1).toLowerCase() : '';
+		if (name) {
+			countName(written, name);
 		}
-		const plain = attributes !== null && typeof attributes === 'object' && !Array.isArray(attributes)
-			&& !(attributes instanceof Node);
-		if (plain) {
-			for (const [key, value] of Object.entries(attributes)) {
-				if (value !== null && value !== undefined) {
-					countName(written.attributes, key.toLowerCase());
-				}
+		if (name !== 'pre') {
+			for (const child of rest) {
+				countWritten(child, written);
 			}
-		}
-		for (const child of plain ? rest : [attributes, ...rest]) {
-			countWritten(child, written);
 		}
 	} else if (spec instanceof Element) {
-		countName(written.elements, spec.localName);
-		for (const attribute of Array.from(spec.attributes)) {
-			countName(written.attributes, attribute.name.toLowerCase());
-		}
+		countName(written, spec.localName);
 	} else if (spec !== null && typeof spec === 'object' && 'dom' in spec) {
 		countWritten((spec as { dom: unknown }).dom, written);
 	}
@@ -827,25 +804,23 @@ function notice(rich: RichEditor, said: string): void {
 	}
 }
 
-/** Tells the server and the user what the editor's schema dropped of the HTML pasted, `pasted`, if anything. */
+/** Tells the server and the user what the editor left out of the HTML pasted, `pasted`, if anything. */
 function tellPasteLost(rich: RichEditor, pasted: Counted, slice: PastedSlice): void {
 	const texts = rich.options.pasteNotice;
 	const heard = rich.host.closest(`[data-bails-on-${PASTE_CLEANED}]`) !== null;
 	if (rich.options.disabled || (!heard && !texts)) {
 		return;
 	}
-	rich.read ??= readOf(rich.editor);
-	const read = rich.read;
-	const written = counted();
+	const written = new Map<string, number>();
 	slice.content.descendants((node) => {
 		countWritten(node.type.spec.toDOM?.(node as never), written);
 		for (const mark of node.marks) {
 			countWritten(mark.type.spec.toDOM?.(mark as never, true), written);
 		}
 	});
-	const lost = lostOf(pasted, (name) => read.has(name), written);
+	const lost = lostOf(pasted, written);
 	if (texts) {
-		const losses = lossesOf(lost, pasted, written);
+		const losses = lossesOf(lost);
 		notice(rich, losses.length ? texts.line.replace('{0}', () => losses.map((loss) => texts[loss]).join(', ')) : '');
 		rich.pasting = true;
 		queueMicrotask(() => {
@@ -1598,6 +1573,11 @@ function draw(host: HTMLElement): void {
 				if (!rich || !files.length || !(rich.options.images || rich.options.attachments)) {
 					return false;
 				}
+				// a program of documents puts a picture of what was copied beside its HTML
+				const html = event.clipboardData?.getData('text/html');
+				if (html && !onlyPicture(html)) {
+					return false;
+				}
 				event.preventDefault();
 				void intoText(rich, files, rich.editor.state.selection.from);
 				return true;
@@ -1607,7 +1587,16 @@ function draw(host: HTMLElement): void {
 				if (rich) {
 					rich.pasted = seen;
 				}
-				return withoutInlineAttributes(html, seen);
+				return withoutInlineAttributes(html, seen.handlers);
+			},
+			clipboardParser: {
+				parseSlice: (pasted: ParentNode, how: unknown) => {
+					stylesToElements(pasted);
+					if (rich?.pasted) {
+						countPasted(pasted, safeUrl, rich.pasted);
+					}
+					return SchemaParser.fromSchema(editor.schema).parseSlice(pasted, how);
+				}
 			},
 			transformPasted: (slice: PastedSlice) => {
 				if (rich?.pasted) {
@@ -1669,7 +1658,6 @@ function draw(host: HTMLElement): void {
 		choosing: null,
 		pasted: null,
 		pasting: false,
-		read: null,
 		aids: writable && aidsOf(options)
 			? {
 				checked: new Map(),

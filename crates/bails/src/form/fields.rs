@@ -5,8 +5,9 @@ use std::future::ready;
 use std::marker::PhantomData;
 
 use super::{
-    Checked, Checks, Convert, Converter, DisabledValues, DisabledWhen, Field, FormPart, INVALID_CLASS, NeverDisabled,
-    RESERVED_NAMES, TypeConverter, Unchecked, ValidationError, Validator,
+    Bounds, Checked, Checks, ChoiceGroup, ChoiceGroups, Convert, Converter, DisabledValues, DisabledWhen, Field,
+    FormPart, INVALID_CLASS, MessageText, NeverDisabled, OptionalChoice, RESERVED_NAMES, TypeConverter, Unchecked,
+    Ungrouped, ValidationError, Validator, bounds, option_groups::DisabledOrGrouped,
 };
 use crate::{
     Binding, BoxFuture, Component, Error, ErrorKind, Markup, Model, PageContext, Place, RenderContext, Result,
@@ -54,7 +55,7 @@ pub(crate) fn mark(cx: &mut RenderContext<'_>, required: bool) {
     if !cx.is_enabled() {
         cx.set_flag("disabled");
     }
-    if required {
+    if required || cx.is_required() {
         cx.set_attribute("aria-required", "true");
     }
     if cx.is_invalid() {
@@ -83,21 +84,33 @@ fn limit_length(markup: &Markup, cx: &mut RenderContext<'_>, max: usize) {
     }
 }
 
+/// The spaces of its input a text input drops.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Trim {
+    /// Those around it.
+    Around,
+    /// Those of an input of nothing else, which is then empty.
+    Blank,
+    Nothing,
+}
+
 /// What a text field and a text area share: their lens, whether they are required, their validators, whether they
 /// trim their input, what converts it, and the most characters they take.
 struct TextInput<L, T, C = TypeConverter> {
     lens: L,
     required: bool,
     validators: Vec<Box<dyn Validator<T>>>,
-    trim: bool,
+    trim: Trim,
     converter: C,
     /// Whether the text is the one people type in the request's locale, which some inputs never send.
     localized: bool,
     max_length: usize,
+    /// Whether the text is the type's own, not that of a converter given.
+    own_text: bool,
 }
 
 impl<L, T> TextInput<L, T> {
-    fn new(lens: L, trim: bool, max_length: usize) -> Self {
+    fn new(lens: L, trim: Trim, max_length: usize) -> Self {
         Self {
             lens,
             required: false,
@@ -106,6 +119,7 @@ impl<L, T> TextInput<L, T> {
             converter: TypeConverter::default(),
             localized: false,
             max_length,
+            own_text: true,
         }
     }
 }
@@ -121,6 +135,7 @@ impl<L, T, C> TextInput<L, T, C> {
             converter,
             localized: false,
             max_length: self.max_length,
+            own_text: false,
         }
     }
 
@@ -139,6 +154,27 @@ impl<L, T, C> TextInput<L, T, C> {
         }
     }
 
+    /// Writes the bounds of the validators into the next element, whose value is `text` (#1159).
+    fn write_bounds(&self, markup: &Markup, cx: &mut RenderContext<'_>, text: &str)
+    where
+        C: Converter<T>,
+    {
+        let bounds: Vec<Bounds<String>> = self
+            .validators
+            .iter()
+            .map(|validator| {
+                let Bounds { min, max, step } = validator.bounds();
+                Bounds {
+                    min: min.map(|min| self.converter.write(&min, cx)),
+                    max: max.map(|max| self.converter.write(&max, cx)),
+                    // A converter of the field's own may show the value in another unit than the step's.
+                    step: step.filter(|_| self.own_text),
+                }
+            })
+            .collect();
+        bounds::write(markup, cx, text, self.converter.whole(), bounds.into_iter());
+    }
+
     fn update<S, K>(
         &self,
         input: &[String],
@@ -150,11 +186,15 @@ impl<L, T, C> TextInput<L, T, C> {
         C: Converter<T>,
     {
         let sent = input.first().map_or("", String::as_str);
-        let text = if self.trim { sent.trim() } else { sent };
-        let value = if text.trim().is_empty() {
-            if self.required {
-                return Err(ValidationError::required());
-            }
+        let text = match self.trim {
+            Trim::Around => sent.trim(),
+            Trim::Blank if sent.trim().is_empty() => "",
+            Trim::Blank | Trim::Nothing => sent,
+        };
+        if (self.required || cx.is_required()) && text.trim().is_empty() {
+            return Err(ValidationError::required());
+        }
+        let value = if text.is_empty() {
             self.converter.empty().ok_or_else(ValidationError::required)?
         } else {
             let value = self.converter.read(text, cx)?;
@@ -172,14 +212,17 @@ impl<L, T, C> TextInput<L, T, C> {
 /// in the state, through a lens, converted as [`Convert`] says.
 ///
 /// It sets the element's `name` and `value`, `aria-required="true"` when it is [required](Self::required), and
-/// `disabled` when it is disabled. Its input is trimmed. Empty input is missing when the field is required, and else
-/// the type's [empty value](Convert::empty): the empty text, `None`; the validators check only input that is there.
+/// `disabled` when it is disabled. Its input is trimmed, unless [`trim`](Self::trim) says otherwise. Empty input is
+/// missing when the field is required, and else the type's [empty value](Convert::empty): the empty text, `None`; the
+/// validators check only input that is there.
 ///
 /// It takes at most [`TEXT_FIELD_MAX_LENGTH`] characters, 4 096, unless [`max_length`](Self::max_length) says
 /// another number: longer input is refused with `too-long` before it is converted, and is not kept, so the field shows
 /// empty with its message (#379). It writes the number as the element's `maxlength`, so the browser stops the user
 /// first, on an `<input>` of text (no `type`, or `text`, `search`, `url`, `tel`, `email` or `password`); a smaller
 /// `maxlength` in the template stays.
+///
+/// The bounds of its [`Range`](super::Range) and its step go to the element's `min`, `max` and `step` (#1159).
 ///
 /// Its text is that of HTML's inputs, `1234.5`, `2026-12-31`, whatever the request's language; a
 /// [localized](Self::localized) field reads and writes it as people type it in the request's locale, `1234,5` and
@@ -203,7 +246,7 @@ impl<L, T, K> TextField<L, T, K> {
     /// A text field of the place `lens` points at.
     pub fn new(lens: L) -> Self {
         Self {
-            input: TextInput::new(lens, true, TEXT_FIELD_MAX_LENGTH),
+            input: TextInput::new(lens, Trim::Around, TEXT_FIELD_MAX_LENGTH),
             _kind: PhantomData,
         }
     }
@@ -223,6 +266,21 @@ impl<L, T, K, C> TextField<L, T, K, C> {
     /// ```
     pub fn max_length(mut self, max: usize) -> Self {
         self.input.max_length = max;
+        self
+    }
+
+    /// The same field, whose input is trimmed of the spaces around it, as by default, or kept as it was sent (#1165).
+    /// Spaces alone are missing in a required field either way; an optional one that does not trim keeps them.
+    ///
+    /// ```
+    /// # use bails::{TextField, lens};
+    /// # #[derive(Default)] struct Csv { separator: String }
+    /// let separator = TextField::new(lens!(Csv => separator)).trim(false);
+    /// # fn of<C: bails::Component<Csv>>(_: C) {}
+    /// # of(separator);
+    /// ```
+    pub fn trim(mut self, trim: bool) -> Self {
+        self.input.trim = if trim { Trim::Around } else { Trim::Nothing };
         self
     }
 
@@ -312,6 +370,7 @@ where
         if kind.is_none_or(|kind| LIMITED_INPUTS.iter().any(|limited| kind.eq_ignore_ascii_case(limited))) {
             limit_length(markup, cx, self.input.max_length);
         }
+        self.input.write_bounds(markup, cx, &text);
         mark(cx, self.input.required);
         cx.open_tag(markup);
         cx.close_tag(markup);
@@ -328,6 +387,10 @@ where
     L: Binding<S, K, Value = T>,
     C: Converter<T>,
 {
+    fn always_required(&self) -> bool {
+        self.input.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -343,7 +406,7 @@ where
 }
 
 /// A text area: a `<textarea>` whose text is a `T` in the state, through a lens, as a [`TextField`]'s is; its input
-/// is not trimmed.
+/// is not trimmed, unless [`trim`](Self::trim) says so.
 ///
 /// It takes at most [`TEXT_AREA_MAX_LENGTH`] characters, 16 384, unless [`max_length`](Self::max_length) says another
 /// number, and writes it as its `maxlength`, as a [`TextField`] does (#379). A text area that takes more needs a
@@ -357,7 +420,7 @@ impl<L, T, K> TextArea<L, T, K> {
     /// A text area of the place `lens` points at.
     pub fn new(lens: L) -> Self {
         Self {
-            input: TextInput::new(lens, false, TEXT_AREA_MAX_LENGTH),
+            input: TextInput::new(lens, Trim::Nothing, TEXT_AREA_MAX_LENGTH),
             _kind: PhantomData,
         }
     }
@@ -368,6 +431,13 @@ impl<L, T, K, C> TextArea<L, T, K, C> {
     /// break counting as one.
     pub fn max_length(mut self, max: usize) -> Self {
         self.input.max_length = max;
+        self
+    }
+
+    /// The same area, whose input is kept as it was sent, as by default, or trimmed of the spaces around it (#1165).
+    /// Spaces alone are missing in a required area either way; an optional one that does not trim keeps them.
+    pub fn trim(mut self, trim: bool) -> Self {
+        self.input.trim = if trim { Trim::Around } else { Trim::Nothing };
         self
     }
 
@@ -432,6 +502,10 @@ where
     L: Binding<S, K, Value = T>,
     C: Converter<T>,
 {
+    fn always_required(&self) -> bool {
+        self.input.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -469,7 +543,7 @@ pub struct PasswordField<L, T, K = Place> {
 impl<L, T, K> PasswordField<L, T, K> {
     /// A required password field of the place `lens` points at.
     pub fn new(lens: L) -> Self {
-        let mut input = TextInput::new(lens, false, TEXT_FIELD_MAX_LENGTH);
+        let mut input = TextInput::new(lens, Trim::Blank, TEXT_FIELD_MAX_LENGTH);
         input.required = true;
         Self {
             input,
@@ -541,6 +615,10 @@ where
     L: Binding<S, K, Value = T>,
     T: Convert,
 {
+    fn always_required(&self) -> bool {
+        self.input.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -643,6 +721,10 @@ where
     L: Binding<S, K, Value = bool>,
     W: Checks<bool>,
 {
+    fn always_required(&self) -> bool {
+        self.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -650,7 +732,7 @@ where
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
         let checked = !input.is_empty();
-        let result = if self.required && !checked {
+        let result = if (self.required || cx.is_required()) && !checked {
             Err(ValidationError::required())
         } else {
             self.checks.check(&checked, cx).map(|()| {
@@ -709,6 +791,8 @@ where
 /// It replaces the element's body with an `<option>` for each choice, the one equal to the state's value (by its
 /// option's value) selected. Input that is none of the choices is the error `not-a-choice`. A choice that may be left
 /// empty is an `Option`, with `None` among the choices as the option of value `""`: required, the field refuses it.
+/// [`groups`](Self::groups) puts its choices into `<optgroup>`s. An [`optional`](Self::optional) one writes the empty
+/// option itself.
 ///
 /// ```
 /// use bails::{DropDownChoice, lens};
@@ -736,13 +820,14 @@ where
 /// # fn of<C: bails::Component<Address>>(_: C) {}
 /// # of(country);
 /// ```
-pub struct DropDownChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place, W = Unchecked> {
-    lens: L,
-    choices: M,
-    renderer: R,
-    disabled: D,
-    required: bool,
-    checks: W,
+pub struct DropDownChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place, W = Unchecked, G = Ungrouped> {
+    pub(super) lens: L,
+    pub(super) choices: M,
+    pub(super) renderer: R,
+    pub(super) disabled: D,
+    pub(super) required: bool,
+    pub(super) checks: W,
+    pub(super) groups: G,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -757,14 +842,21 @@ impl<L, M, K> DropDownChoice<L, M, DisplayChoices, NeverDisabled, K> {
             disabled: NeverDisabled,
             required: false,
             checks: Unchecked,
+            groups: Ungrouped,
             _kind: PhantomData,
         }
     }
+
+    /// A drop-down choice of an `Option<T>` at the place `lens` points at, among the choices `choices` gives, of `T`,
+    /// which writes the empty option itself (#1157): see [`OptionalChoice`].
+    pub fn optional(lens: L, choices: M) -> OptionalChoice<L, M, DisplayChoices, NeverDisabled, K> {
+        OptionalChoice::new(lens, choices)
+    }
 }
 
-impl<L, M, R, D, K, W> DropDownChoice<L, M, R, D, K, W> {
+impl<L, M, R, D, K, W, G> DropDownChoice<L, M, R, D, K, W, G> {
     /// The same drop-down choice, its choices shown by `renderer`.
-    pub fn renderer<R2>(self, renderer: R2) -> DropDownChoice<L, M, R2, D, K, W> {
+    pub fn renderer<R2>(self, renderer: R2) -> DropDownChoice<L, M, R2, D, K, W, G> {
         DropDownChoice {
             lens: self.lens,
             choices: self.choices,
@@ -772,12 +864,13 @@ impl<L, M, R, D, K, W> DropDownChoice<L, M, R, D, K, W> {
             disabled: self.disabled,
             required: self.required,
             checks: self.checks,
+            groups: self.groups,
             _kind: PhantomData,
         }
     }
 
     /// The same drop-down choice, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
-    pub fn disabled_when<D2>(self, disabled: D2) -> DropDownChoice<L, M, R, D2, K, W> {
+    pub fn disabled_when<D2>(self, disabled: D2) -> DropDownChoice<L, M, R, D2, K, W, G> {
         DropDownChoice {
             lens: self.lens,
             choices: self.choices,
@@ -785,6 +878,38 @@ impl<L, M, R, D, K, W> DropDownChoice<L, M, R, D, K, W> {
             disabled,
             required: self.required,
             checks: self.checks,
+            groups: self.groups,
+            _kind: PhantomData,
+        }
+    }
+
+    /// The same drop-down choice, its choices in the `<optgroup>`s `groups` gives them, in place of those given before
+    /// (#1156): see [`ChoiceGroups`].
+    ///
+    /// ```
+    /// use bails::form::ChoiceGroup;
+    /// use bails::{DropDownChoice, lens};
+    ///
+    /// # struct Trip { to: String }
+    /// let to = DropDownChoice::new(lens!(Trip => to), |_: &Trip| ["Lima", "Quito", "Oslo"].map(str::to_owned).to_vec())
+    ///     .groups(|city: &String| {
+    ///         Some(match city.as_str() {
+    ///             "Oslo" => ChoiceGroup::new("Europe").disabled(),
+    ///             _ => ChoiceGroup::new("America"),
+    ///         })
+    ///     });
+    /// # fn of<C: bails::Component<Trip>>(_: C) {}
+    /// # of(to);
+    /// ```
+    pub fn groups<G2>(self, groups: G2) -> DropDownChoice<L, M, R, D, K, W, G2> {
+        DropDownChoice {
+            lens: self.lens,
+            choices: self.choices,
+            renderer: self.renderer,
+            disabled: self.disabled,
+            required: self.required,
+            checks: self.checks,
+            groups,
             _kind: PhantomData,
         }
     }
@@ -798,7 +923,7 @@ impl<L, M, R, D, K, W> DropDownChoice<L, M, R, D, K, W> {
     /// The same drop-down choice, which also checks the choice with `validator` (#1148), after those it has. The first that fails
     /// gives the field's error. An empty choice is not checked: whether it may be is what
     /// [`required`](Self::required) says.
-    pub fn validator<V>(self, validator: V) -> DropDownChoice<L, M, R, D, K, Checked<W, V>> {
+    pub fn validator<V>(self, validator: V) -> DropDownChoice<L, M, R, D, K, Checked<W, V>, G> {
         DropDownChoice {
             lens: self.lens,
             choices: self.choices,
@@ -806,18 +931,20 @@ impl<L, M, R, D, K, W> DropDownChoice<L, M, R, D, K, W> {
             disabled: self.disabled,
             required: self.required,
             checks: Checked(self.checks, validator),
+            groups: self.groups,
             _kind: PhantomData,
         }
     }
 }
 
-impl<S, L, M, R, D, T, K, W> Component<S> for DropDownChoice<L, M, R, D, K, W>
+impl<S, L, M, R, D, T, K, W, G> Component<S> for DropDownChoice<L, M, R, D, K, W, G>
 where
     L: Binding<S, K, Value = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     D: DisabledWhen<S, T>,
     W: Checks<T>,
+    G: ChoiceGroups<T>,
 {
     fn deaf() -> bool {
         true
@@ -836,14 +963,19 @@ where
     }
 }
 
-impl<S, L, M, R, D, T, K, W> Field<S> for DropDownChoice<L, M, R, D, K, W>
+impl<S, L, M, R, D, T, K, W, G> Field<S> for DropDownChoice<L, M, R, D, K, W, G>
 where
     L: Binding<S, K, Value = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     D: DisabledWhen<S, T>,
     W: Checks<T>,
+    G: ChoiceGroups<T>,
 {
+    fn always_required(&self) -> bool {
+        self.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -854,7 +986,12 @@ where
     }
 }
 
-/// Writes the `<select>` of `markup` with an `<option>` for each of `choices`, selected when `chosen` holds its value.
+/// Writes the `<select>` of `markup` with an `<option>` for each of `choices`, selected when `chosen` holds its value, in
+/// the `<optgroup>`s of `groups`, after one of value `""` with the label `empty`, if any.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what the fields of one choice and of several share"
+)]
 pub(super) fn render_select<T, R: ChoiceRenderer<T>>(
     markup: &Markup,
     cx: &mut RenderContext<'_>,
@@ -862,18 +999,56 @@ pub(super) fn render_select<T, R: ChoiceRenderer<T>>(
     chosen: &[String],
     disabled: &DisabledValues,
     renderer: &R,
+    groups: &impl ChoiceGroups<T>,
     required: bool,
+    empty: Option<&str>,
 ) -> Result<()> {
     let name = control_name(cx, markup)?;
-    let options: Vec<(String, String)> = choices
-        .iter()
-        .map(|choice| (renderer.value(choice), renderer.label(choice, cx)))
-        .collect();
+    let mut options = Vec::with_capacity(choices.len());
+    let mut last: Option<ChoiceGroup> = None;
+    for choice in choices {
+        let group = groups.group(choice);
+        // The group that starts at the option: its label, none when the options are in no group from here on.
+        let mut starts = None;
+        if group != last {
+            let label = match group.as_ref().map(|group| &group.label) {
+                None => None,
+                Some(MessageText::Plain(label)) => Some(label.clone()),
+                Some(MessageText::Text(text)) => Some(cx.text_with(text.key(), text.args())?),
+            };
+            starts = Some(label.map(|label| (label, group.as_ref().is_some_and(|group| group.disabled))));
+            last = group;
+        }
+        options.push((starts, renderer.value(choice), renderer.label(choice, cx)));
+    }
     cx.set_bails_attribute("name", &name);
     mark(cx, required);
     cx.open_tag(markup);
     let out = cx.out();
-    for (value, label) in &options {
+    if let Some(label) = empty {
+        out.markup("<option value=\"\"");
+        if chosen.iter().all(String::is_empty) {
+            out.markup(" selected");
+        }
+        out.markup(">");
+        out.text(label);
+        out.markup("</option>");
+    }
+    let mut grouped = false;
+    for (starts, value, label) in &options {
+        if let Some(group) = starts {
+            if std::mem::replace(&mut grouped, group.is_some()) {
+                out.markup("</optgroup>");
+            }
+            if let Some((label, disabled)) = group {
+                out.markup("<optgroup");
+                out.attribute("label", label);
+                if *disabled {
+                    out.markup(" disabled");
+                }
+                out.markup(">");
+            }
+        }
         out.markup("<option");
         out.attribute("value", value);
         if chosen.contains(value) {
@@ -886,11 +1061,14 @@ pub(super) fn render_select<T, R: ChoiceRenderer<T>>(
         out.text(label);
         out.markup("</option>");
     }
+    if grouped {
+        out.markup("</optgroup>");
+    }
     cx.close_tag(markup);
     Ok(())
 }
 
-impl<L, M, R, D, K, W> DropDownChoice<L, M, R, D, K, W> {
+impl<L, M, R, D, K, W, G> DropDownChoice<L, M, R, D, K, W, G> {
     /// Renders the `<select>`, of the component `what`, for the error of an element it does not take.
     pub(super) fn render_as<S, T>(
         &self,
@@ -904,13 +1082,29 @@ impl<L, M, R, D, K, W> DropDownChoice<L, M, R, D, K, W> {
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
         D: DisabledWhen<S, T>,
+        G: ChoiceGroups<T>,
     {
         expect_element(markup, &["select"], what)?;
         let choices = self.choices.get(state);
-        let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
+        let disabled = DisabledValues::of(
+            &choices,
+            state,
+            &self.renderer,
+            &DisabledOrGrouped(&self.disabled, &self.groups),
+        );
         let held = self.lens.read(state, |value| self.renderer.value(value));
         let chosen = Vec::from_iter(disabled.shown_one(cx.input(), held));
-        render_select(markup, cx, &choices, &chosen, &disabled, &self.renderer, self.required)
+        render_select(
+            markup,
+            cx,
+            &choices,
+            &chosen,
+            &disabled,
+            &self.renderer,
+            &self.groups,
+            self.required,
+            None,
+        )
     }
 
     /// Writes the choice whose option's value is the first of `input` into `state`.
@@ -925,12 +1119,18 @@ impl<L, M, R, D, K, W> DropDownChoice<L, M, R, D, K, W> {
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
         D: DisabledWhen<S, T>,
+        G: ChoiceGroups<T>,
         W: Checks<T>,
     {
         let choices = self.choices.get(state);
-        let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
+        let disabled = DisabledValues::of(
+            &choices,
+            state,
+            &self.renderer,
+            &DisabledOrGrouped(&self.disabled, &self.groups),
+        );
         let held = self.lens.read(state, |value| self.renderer.value(value));
-        let Some(sent) = disabled.take_one(input, held.as_deref(), self.required)? else {
+        let Some(sent) = disabled.take_one(input, held.as_deref(), self.required || cx.is_required())? else {
             return Ok(());
         };
         let choice = choices

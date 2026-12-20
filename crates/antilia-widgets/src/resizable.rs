@@ -259,6 +259,7 @@ pub(crate) fn mark_resizable(
         pixels(cx, "data-antilia-height", size.height);
     }
     if cx.is_enabled() {
+        cx.default_ajax_attributes(RESIZE_EVENT, bails::ajax::AjaxAttributes::new().no_veil());
         let url = cx.event_url(RESIZE_EVENT);
         cx.set_attribute(format!("{}{RESIZE_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
     } else {
@@ -315,6 +316,10 @@ where
 
     fn is_enabled(&self, state: &S) -> bool {
         self.inner.is_enabled(state)
+    }
+
+    fn is_required(&self, state: &S) -> bool {
+        self.inner.is_required(state)
     }
 
     fn form_submitter(&self, event: &str) -> Option<bails::form::FormSubmitter<'_, S>> {

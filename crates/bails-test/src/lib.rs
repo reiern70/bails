@@ -1671,6 +1671,7 @@ impl Tester {
                 self.unmatched.push(update.id.clone());
             }
         }
+        markup::sync_labels(&mut page.body, &ajax.labels);
         if !ajax.updates.is_empty() {
             references::check(&page.body, &format!("the page at `{}`, updated by Ajax,", page.url));
         }

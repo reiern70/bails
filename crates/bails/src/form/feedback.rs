@@ -1,6 +1,7 @@
 //! Feedback messages, kept with the component they are about, and the [`FeedbackPanel`] that shows them.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::fmt;
 use std::sync::Arc;
 
@@ -471,6 +472,20 @@ pub struct FeedbackPanel {
     filter: Filter,
     taken: MessageFilter,
     fenced: bool,
+    order: Option<Order>,
+    max: Option<usize>,
+}
+
+/// The order a panel shows its messages in.
+#[derive(Clone)]
+struct Order(Arc<Compare>);
+
+type Compare = dyn Fn(&Message, &Message) -> Ordering + Send + Sync;
+
+impl fmt::Debug for Order {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Order")
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -494,8 +509,7 @@ impl FeedbackPanel {
     pub fn of(path: impl Into<String>) -> Self {
         Self {
             filter: Filter::Of(path.into()),
-            taken: MessageFilter::new(),
-            fenced: false,
+            ..Self::default()
         }
     }
 
@@ -504,8 +518,7 @@ impl FeedbackPanel {
     pub fn within(path: impl Into<String>) -> Self {
         Self {
             filter: Filter::Within(path.into()),
-            taken: MessageFilter::new(),
-            fenced: false,
+            ..Self::default()
         }
     }
 
@@ -513,8 +526,7 @@ impl FeedbackPanel {
     pub fn within_parent() -> Self {
         Self {
             filter: Filter::Within(String::new()),
-            taken: MessageFilter::new(),
-            fenced: false,
+            ..Self::default()
         }
     }
 
@@ -522,8 +534,7 @@ impl FeedbackPanel {
     pub fn next_page() -> Self {
         Self {
             filter: Filter::NextPage,
-            taken: MessageFilter::new(),
-            fenced: false,
+            ..Self::default()
         }
     }
 
@@ -580,6 +591,32 @@ impl FeedbackPanel {
         self
     }
 
+    /// The panel, showing only the first `max` of the messages it would show (#1161), in its [order](Self::ordered_by).
+    /// A [fenced](Self::fenced) panel around it shows those it leaves out, and one left out that was kept for the next
+    /// page stays kept.
+    ///
+    /// ```
+    /// use bails::form::FeedbackPanel;
+    ///
+    /// let worst = FeedbackPanel::new().errors_first().max_messages(3);
+    /// ```
+    pub fn max_messages(mut self, max: usize) -> Self {
+        self.max = Some(max);
+        self
+    }
+
+    /// The panel, showing its messages in the order of `compare` (#1161), in place of the one they were added in, which
+    /// those equal to it keep.
+    pub fn ordered_by(mut self, compare: impl Fn(&Message, &Message) -> Ordering + Send + Sync + 'static) -> Self {
+        self.order = Some(Order(Arc::new(compare)));
+        self
+    }
+
+    /// The panel, showing its errors first, then its warnings, its successes and its information (#1161).
+    pub fn errors_first(self) -> Self {
+        self.ordered_by(|one, other| other.level.cmp(&one.level))
+    }
+
     /// The components whose messages the panel shows, when its parent is at `parent`; `None` for one that shows only
     /// those kept for the next page.
     fn scope(&self, parent: &ComponentPath) -> std::result::Result<Option<Scope>, PathError> {
@@ -605,11 +642,19 @@ impl FeedbackPanel {
         let scope = self.scope(parent).ok().flatten()?;
         Some(Shown {
             scope,
-            taken: self.taken.clone(),
+            panel: self.clone(),
         })
     }
 
-    /// The messages of the page's feedback the panel shows.
+    /// Puts `messages` in the panel's order, and leaves out those past its most.
+    fn limit<M>(&self, messages: &mut Vec<M>, message: impl Fn(&M) -> &Message) {
+        if let Some(Order(compare)) = &self.order {
+            messages.sort_by(|one, other| compare(message(one), message(other)));
+        }
+        messages.truncate(self.max.unwrap_or(usize::MAX));
+    }
+
+    /// The messages of the page's feedback the panel shows, before its order and its most.
     fn messages(&self, cx: &RenderContext<'_>, markup: &Markup) -> Result<Vec<Message>> {
         let parent = cx.path().parent().unwrap_or_default();
         let scope = self.scope(&parent).map_err(|error| {
@@ -627,25 +672,27 @@ impl FeedbackPanel {
         let Some(scope) = scope else {
             return Ok(Vec::new());
         };
-        let mut shown: Vec<Message> = cx
+        let held: Vec<&Message> = cx
             .feedback()
             .messages()
             .iter()
-            .filter(|message| scope.holds(&message.path) && self.taken.takes(message))
-            .cloned()
+            .filter(|message| scope.holds(&message.path))
             .collect();
+        let mut fenced_off = vec![false; held.len()];
         if self.fenced
-            && !shown.is_empty()
+            && held.iter().any(|message| self.taken.takes(message))
             && let Some(panels) = cx.panels()
         {
-            let inner: Vec<Shown> = panels
-                .shown(&shown)?
-                .into_iter()
-                .filter(|inner| inner.scope.is_inside(&scope))
-                .collect();
-            shown.retain(|message| !inner.iter().any(|inner| inner.holds(message)));
+            let mut inner = panels.shown(&held)?;
+            inner.retain(|inner| inner.scope.is_inside(&scope));
+            fenced_off = shown_by(inner, &held, &[]);
         }
-        Ok(shown)
+        Ok(held
+            .into_iter()
+            .zip(fenced_off)
+            .filter(|(message, fenced_off)| !fenced_off && self.taken.takes(message))
+            .map(|(message, _)| message.clone())
+            .collect())
     }
 }
 
@@ -678,23 +725,79 @@ impl Scope {
     }
 }
 
-/// The messages a visible panel shows: those of its scope its filter takes.
+/// What a visible panel shows: the messages of its scope its filter takes, the first of them in its order when it has
+/// a most.
 pub(crate) struct Shown {
     scope: Scope,
-    taken: MessageFilter,
+    panel: FeedbackPanel,
 }
 
 impl Shown {
-    pub(crate) fn holds(&self, message: &Message) -> bool {
-        self.scope.holds(&message.path) && self.taken.takes(message)
+    fn holds(&self, message: &Message) -> bool {
+        self.scope.holds(&message.path) && self.panel.taken.takes(message)
     }
+}
+
+/// Whether one of `panels` shows each of `messages`, the page's, when those `kept` for the next page are shown before
+/// them.
+pub(crate) fn shown_by(mut panels: Vec<Shown>, messages: &[&Message], kept: &[Message]) -> Vec<bool> {
+    // A panel's fence leaves out what the panels inside it show, so those come first.
+    panels.sort_by_key(|panel| std::cmp::Reverse((panel.scope.target.depth(), !panel.scope.deep)));
+    let mut by_panel: Vec<(&Scope, Vec<bool>)> = Vec::with_capacity(panels.len());
+    for Shown { scope, panel } in &panels {
+        let held = messages.iter().enumerate().filter(|(index, message)| {
+            scope.holds(&message.path)
+                && panel.taken.takes(message)
+                && !(panel.fenced
+                    && by_panel
+                        .iter()
+                        .any(|(inner, shown)| shown[*index] && inner.is_inside(scope)))
+        });
+        let before = kept
+            .iter()
+            .filter(|message| matches!(panel.filter, Filter::All) && panel.taken.takes(message));
+        let mut held: Vec<(Option<usize>, &Message)> = before
+            .map(|message| (None, message))
+            .chain(held.map(|(index, message)| (Some(index), *message)))
+            .collect();
+        panel.limit(&mut held, |(_, message)| message);
+        let mut shown = vec![false; messages.len()];
+        for index in held.into_iter().filter_map(|(index, _)| index) {
+            shown[index] = true;
+        }
+        by_panel.push((scope, shown));
+    }
+    (0..messages.len())
+        .map(|index| by_panel.iter().any(|(_, shown)| shown[index]))
+        .collect()
+}
+
+/// `messages` without those one of `panels` shows, of the page's `feedback` when those `kept` for the next page are
+/// shown before them.
+pub(crate) fn no_panel_shows(
+    panels: Vec<Shown>,
+    mut messages: Vec<Message>,
+    feedback: &Feedback,
+    kept: &[Message],
+) -> Vec<Message> {
+    let of_page: Vec<&Message> = feedback.messages().iter().collect();
+    // One that is not among the page's was not counted to any panel's most.
+    messages.retain(|message| of_page.contains(&message) || !panels.iter().any(|panel| panel.holds(message)));
+    let shown = shown_by(panels, &of_page, kept);
+    messages.retain(|message| {
+        !of_page
+            .iter()
+            .zip(&shown)
+            .any(|(of_page, shown)| *shown && *of_page == message)
+    });
+    messages
 }
 
 /// Finds the feedback panels a page shows, for a [fenced](FeedbackPanel::fenced) one (#949) and for what shows the
 /// messages no panel does (#1211).
 pub(crate) trait PagePanels: Sync {
     /// What the visible panels show whose scopes may hold one of `messages`.
-    fn shown(&self, messages: &[Message]) -> Result<Vec<Shown>>;
+    fn shown(&self, messages: &[&Message]) -> Result<Vec<Shown>>;
 
     /// What all the visible panels show, wherever they are.
     fn all(&self) -> Result<Vec<Shown>>;
@@ -877,9 +980,9 @@ impl<'a, S> Panels<'a, S> {
 }
 
 impl<S: Sync> PagePanels for Panels<'_, S> {
-    fn shown(&self, messages: &[Message]) -> Result<Vec<Shown>> {
+    fn shown(&self, messages: &[&Message]) -> Result<Vec<Shown>> {
         let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
-        let about: Vec<&ComponentPath> = messages.iter().map(Message::path).collect();
+        let about: Vec<&ComponentPath> = messages.iter().map(|message| message.path()).collect();
         let mut panels = Vec::new();
         self.walk(self.root, Markup::empty(), &ComponentPath::root(), &about, &mut panels)?;
         Ok(panels)
@@ -920,12 +1023,27 @@ impl<S> Component<S> for FeedbackPanel {
                 ),
             ));
         }
-        let mut shown = match &self.filter {
-            Filter::All | Filter::NextPage => cx.next_page_messages(),
+        let kept = match &self.filter {
+            Filter::All | Filter::NextPage => cx.kept_messages(),
             Filter::Page | Filter::Of(_) | Filter::Within(_) => Vec::new(),
         };
-        shown.retain(|message| self.taken.takes(message));
-        shown.extend(self.messages(cx, markup)?);
+        let (kept, not_taken): (Vec<_>, Vec<_>) = kept
+            .into_iter()
+            .partition(|(_, message)| message.as_ref().is_some_and(|message| self.taken.takes(message)));
+        let mut shown: Vec<(Option<usize>, Message)> = kept
+            .into_iter()
+            .filter_map(|(place, message)| Some((Some(place), message?)))
+            .chain(self.messages(cx, markup)?.into_iter().map(|message| (None, message)))
+            .collect();
+        self.limit(&mut shown, |(_, message)| message);
+        // Those past the panel's most stay kept.
+        let taken: Vec<usize> = not_taken
+            .iter()
+            .map(|(place, _)| *place)
+            .chain(shown.iter().filter_map(|(place, _)| *place))
+            .collect();
+        cx.take_kept_messages(&taken);
+        let shown: Vec<Message> = shown.into_iter().map(|(_, message)| message).collect();
         let list = element.is_some_and(|element| element.is("ul") || element.is("ol"));
         let mut texts = Vec::with_capacity(shown.len());
         for message in &shown {

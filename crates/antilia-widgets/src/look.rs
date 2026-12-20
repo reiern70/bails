@@ -463,6 +463,10 @@ impl<S, C: Component<S>> Component<S> for Dressed<C> {
         self.inner.is_enabled(state)
     }
 
+    fn is_required(&self, state: &S) -> bool {
+        self.inner.is_required(state)
+    }
+
     fn form_submitter(&self, event: &str) -> Option<bails::form::FormSubmitter<'_, S>> {
         self.inner.form_submitter(event)
     }

@@ -4,7 +4,7 @@ use fixed_decimal::{Decimal, SignedRoundingMode, UnsignedRoundingMode};
 use icu_calendar::Gregorian;
 use icu_calendar::types::Weekday;
 use icu_calendar::week::WeekInformation;
-use icu_datetime::fieldsets::{T, YMD, YMDE, YMDET, YMDT};
+use icu_datetime::fieldsets::{E, M, T, YM, YMD, YMDE, YMDET, YMDT};
 use icu_datetime::input::{Date as IcuDate, DateTime as IcuDateTime, Time};
 use icu_datetime::options::{TimePrecision, YearStyle};
 use icu_datetime::{DateTimeFormatterPreferences, FixedCalendarDateTimeFormatter, NoCalendarFormatter};
@@ -16,7 +16,9 @@ use icu_experimental::dimension::percent::formatter::PercentFormatter;
 use icu_locale_core::Locale;
 use icu_locale_core::preferences::extensions::unicode::keywords::HourCycle;
 
-use super::{Clock, CurrencyDisplay, DateOptions, DateStyle, Day, Moment, NumberOptions, Style, TimeStyle, Value};
+use super::{
+    CalendarTexts, Clock, CurrencyDisplay, DateOptions, DateStyle, Day, Moment, NumberOptions, Style, TimeStyle, Value,
+};
 use crate::Language;
 
 /// What goes wrong writing a value: why, in a sentence.
@@ -206,6 +208,68 @@ fn write_date(
         Some(DateStyle::Long) => gregorian!(prefs, YMD::long(), date),
         Some(DateStyle::Full) => gregorian!(prefs, YMDE::long(), date),
     }
+}
+
+/// How `language` writes a calendar, on a clock of 12 hours when `hour12`.
+pub(super) fn calendar_texts(language: &Language, hour12: bool) -> Result<CalendarTexts, Problem> {
+    let prefs: DateTimeFormatterPreferences = (&locale(language)).into();
+    let mut clock = prefs;
+    clock.hour_cycle = Some(if hour12 { HourCycle::H12 } else { HourCycle::H23 });
+    let mut twelve = prefs;
+    twelve.hour_cycle = Some(HourCycle::H12);
+
+    let date = |month: u8, day: u8| IcuDate::try_new_gregorian(2026, month, day).map_err(|error| error.to_string());
+    let months = (1..=12).map(|month| date(month, 1)).collect::<Result<Vec<_>, _>>()?;
+    // January 4, 2026 is a Sunday.
+    let days = (4..=10).map(|day| date(1, day)).collect::<Result<Vec<_>, _>>()?;
+    macro_rules! formatter {
+        ($prefs:expr, $fields:expr) => {
+            FixedCalendarDateTimeFormatter::<Gregorian, _>::try_new($prefs, $fields)
+                .map_err(|error| error.to_string())?
+        };
+    }
+    macro_rules! names {
+        ($fields:expr, $dates:expr) => {{
+            let formatter = formatter!(prefs, $fields);
+            $dates.iter().map(|date| formatter.format(date).to_string()).collect()
+        }};
+    }
+    macro_rules! pattern {
+        ($prefs:expr, $fields:expr, $input:expr) => {
+            formatter!($prefs, $fields).format($input).pattern().to_string()
+        };
+    }
+    let first = months[0];
+    let noon = IcuDateTime {
+        date: first,
+        time: Time::try_new(12, 0, 0, 0).map_err(|error| error.to_string())?,
+    };
+    let times = NoCalendarFormatter::try_new(twelve, T::hm()).map_err(|error| error.to_string())?;
+    let period = |hour: u8| -> Result<String, Problem> {
+        let time = Time::try_new(hour, 0, 0, 0).map_err(|error| error.to_string())?;
+        let text = times.format(&time).to_string();
+        let before = text.split(char::is_numeric).next().unwrap_or_default().trim();
+        let after = text.rsplit(char::is_numeric).next().unwrap_or_default().trim();
+        Ok(format!("{before}{after}"))
+    };
+    Ok(CalendarTexts {
+        months: names!(M::long(), months),
+        months_short: names!(M::medium(), months),
+        weekdays: names!(E::long(), days),
+        weekdays_short: names!(E::short(), days),
+        am: period(9)?,
+        pm: period(21)?,
+        date: pattern!(prefs, YMD::short().with_year_style(YearStyle::Full), &first),
+        date_time: pattern!(
+            clock,
+            YMDT::short()
+                .with_year_style(YearStyle::Full)
+                .with_time_precision(TimePrecision::Minute),
+            &noon
+        ),
+        full_date: pattern!(prefs, YMDE::long(), &first),
+        month: pattern!(prefs, YM::long(), &first),
+    })
 }
 
 /// The first day of the week in `language`'s region, 0 for Sunday to 6 for Saturday; Monday, ISO 8601's, when ICU4X

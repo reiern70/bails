@@ -406,6 +406,15 @@ impl RenderKeys {
         mac
     }
 
+    /// The instance of the page started again for an event of the render `id` of the version of token `token`, which is
+    /// gone (#1126): the same for each request that brings the two.
+    pub(crate) fn restarted(&self, token: &str, id: u64) -> InstanceId {
+        let mut mac = self.render_mac(token, id);
+        mac.update(b"restarted");
+        let bytes = mac.finalize().into_bytes();
+        InstanceId(u64::from_be_bytes(bytes[..8].try_into().expect("8 bytes")))
+    }
+
     /// The state token of the events of the render `id` of the version of token `token`: `<token>~<render>`.
     pub(crate) fn event_token(&self, token: &str, id: u64) -> String {
         let mut bytes = [0; 24];

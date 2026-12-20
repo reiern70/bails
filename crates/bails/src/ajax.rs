@@ -4,6 +4,8 @@
 //! The examples in `docs/ajax/` are the protocol's fixtures: the tests read them into [`AjaxResponse`], and the
 //! client's tests can use them as fake answers.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 pub use crate::head::{HeadItem, HeadKind};
@@ -110,6 +112,13 @@ pub const TAB_STATE_META: &str = "bails-tab-state";
 /// The field of an event that holds the id of the browser tab it comes from (#576), the one the client keeps in the
 /// tab's `sessionStorage` (#180), on a page with [`TAB_STATE_META`].
 pub const TAB_FIELD: &str = "bails-tab";
+
+/// The field of an Ajax call that holds the id of the element that had the focus as it went (#1164): the client's own,
+/// read by [`EventContext::focused`](crate::EventContext::focused).
+pub const FOCUS_FIELD: &str = "bails-focus";
+
+/// The most bytes of an id in [`FOCUS_FIELD`]: the client sends no longer one, and the server reads none.
+pub const FOCUS_ID_LIMIT: usize = 1024;
 
 /// The field, with the value `1`, of a call the client sends beside an Ajax submit's upload on its way (#811), as
 /// [`AjaxAttributes::beside_upload`](crate::ajax::AjaxAttributes::beside_upload) asks: it spends no render and makes no
@@ -303,6 +312,11 @@ pub struct AjaxResponse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub updates: Vec<Update>,
 
+    /// The classes the `<label>`s of the controls in the updates have (#1158), by the id of the control, their `for`:
+    /// `bails-required bails-invalid`, or none. The client gives them these, and takes those of them they lack away.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
+
     /// The markup id of the element to focus once the updates are applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<String>,
@@ -355,6 +369,7 @@ impl Default for AjaxResponse {
             head: Vec::new(),
             prepend: Vec::new(),
             updates: Vec::new(),
+            labels: BTreeMap::new(),
             focus: None,
             append: Vec::new(),
             download: None,

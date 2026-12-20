@@ -271,7 +271,23 @@ async fn the_dates_are_told_below_the_form_and_the_calendars_take_the_locale_cho
     tab.wait_for("document.getElementById('bails-form:born-control-calendar').matches(':popover-open')")
         .await;
     let after: String = tab.eval(first_day).await;
-    assert_eq!(after, "Monday", "the first day of the week changes with the locale");
+    assert_eq!(
+        after, "Montag",
+        "the first day of the week and its name change with the locale"
+    );
+    let shown: String = tab
+        .eval("document.getElementById('bails-form:born-control-text').value")
+        .await;
+    assert_eq!(shown, "20.05.1990");
+
+    // A date typed as Germany writes it is sent as ISO text.
+    tab.run(
+        "const box = document.getElementById('bails-form:born-control-text'); box.value = '3.2.1991'; \
+         box.dispatchEvent(new Event('change', { bubbles: true }))",
+    )
+    .await;
+    tab.wait_for("byPath('choices').textContent.startsWith('Born Feb 3, 1991;')")
+        .await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -1729,6 +1745,55 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
     // The close link closes it, and the server follows.
     tab.click(&format!("{window} a.antilia-floating-panel-close")).await;
     tab.wait_for(&format!("!({})", floating("users:edit"))).await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn escape_leaves_the_bean_grids_floating_form_open_over_changes_and_over_errors() {
+    let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
+    let open = floating("users:edit");
+    tab.run(
+        "window.closes = 0; document.addEventListener('click', (event) => { \
+         if (event.target.closest('a.antilia-floating-panel-close')) { window.closes += 1; } }, true)",
+    )
+    .await;
+
+    // A user's form not touched closes.
+    tab.click("a[data-dt-action='antilia-crud-edit']:not(.ant-data-table-icon-action)")
+        .await;
+    tab.wait_for(&open).await;
+    tab.wait_for("document.activeElement === byPath('users:edit:form:fields:first_name')")
+        .await;
+    tab.press("Escape").await;
+    tab.wait_for(&format!("!({open})")).await;
+    assert_eq!(tab.eval::<u32>("window.closes").await, 1);
+
+    // Changed, it stays, with what was typed.
+    tab.click("[data-dt-action='antilia-crud-new']").await;
+    tab.wait_for(&open).await;
+    tab.type_into(&by_path("users:edit:form:fields:first_name"), "Ada")
+        .await;
+    tab.press("Escape").await;
+    assert_eq!(tab.eval::<u32>("window.closes").await, 1);
+
+    // Refused, its fields are written with what was typed, and it stays.
+    tab.run("byPath('users:edit:form').noValidate = true").await;
+    tab.click(&by_path("users:edit:form:save")).await;
+    tab.wait_for("byPath('users:edit:form')?.dataset.modified === 'true'")
+        .await;
+    assert_eq!(
+        tab.eval::<String>("byPath('users:edit:form:fields:first_name').defaultValue")
+            .await,
+        "Ada"
+    );
+    tab.press("Escape").await;
+    assert_eq!(tab.eval::<u32>("window.closes").await, 1);
+
+    // The close link closes it all the same.
+    tab.click("[bails\\:path='users:edit'] a.antilia-floating-panel-close")
+        .await;
+    tab.wait_for(&format!("!({open})")).await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -3642,13 +3707,29 @@ async fn html_pasted_tells_what_it_lost_and_reports_no_violation_of_the_policy()
     .await;
     tab.wait_for(
         "[...document.querySelectorAll('.antilia-notification-body')].some((body) => body.textContent === 'The \
-         editor left out of the paste: <iframe>, onclick, onmouseover, style.')",
+         editor left out of the paste: <iframe>, onclick, onmouseover.')",
     )
     .await;
     // the next change of the text takes the line away
     tab.type_text("!").await;
     tab.wait_for(&format!(
         "{PASTED}.querySelector('.antilia-rich-text-notice').textContent === ''"
+    ))
+    .await;
+    // the styles of Google Docs come as marks, its bold wrapper goes, and neither is told as a loss
+    tab.run(&paste(
+        "<b style=\"font-weight:normal\" id=\"docs-internal-guid-1\"><p>\
+         <span style=\"font-weight:400\">light </span><span style=\"font-weight:700\">heavy</span>\
+         <span style=\"font-style:italic\">slanted</span><span style=\"text-decoration:underline\">lined</span>\
+         <span style=\"text-decoration:line-through\">struck</span></p>\
+         <p style=\"text-align:center\"><mark>marked</mark></p><p>end</p></b>",
+    ))
+    .await;
+    tab.wait_for(&format!(
+        "((text) => text.includes('<strong>heavy</strong><em>slanted</em><u>lined</u><s>struck</s>') && \
+         text.includes('<p class=\"antilia-text-center\"><mark class=\"antilia-background-yellow\">marked</mark></p>') && \
+         !/<strong>[^<]*light/.test(text))({PASTED}.querySelector('.antilia-rich-text-content').innerHTML) && \
+         {PASTED}.querySelector('.antilia-rich-text-notice').textContent === ''"
     ))
     .await;
     let violations = browser.take_violations();
@@ -4000,6 +4081,48 @@ async fn the_article_uploads_pictures_and_files_by_its_forms_and_its_dialog_scal
     ))
     .await;
 
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+/// The JavaScript pasting into the article `html` beside a picture `width` pixels wide named `name`.
+fn pasted_with_picture(html: &str, name: &str, width: u32) -> String {
+    format!(
+        "(async () => {{
+            const canvas = document.createElement('canvas');
+            canvas.width = {width};
+            canvas.getContext('2d').fillRect(0, 0, canvas.width, canvas.height);
+            const data = new DataTransfer();
+            data.items.add(new File([await new Promise((done) => canvas.toBlob(done, 'image/png'))], {name:?}, {{ type: 'image/png' }}));
+            data.setData('text/html', {html:?});
+            {ARTICLE}.querySelector('[contenteditable=\"true\"]').dispatchEvent(
+                new ClipboardEvent('paste', {{ clipboardData: data, bubbles: true, cancelable: true }}));
+        }})()"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_paste_of_html_beside_a_picture_keeps_the_html_unless_it_is_only_that_picture() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    tab.run(&pasted_with_picture(
+        "<p>Copied <strong>cells</strong></p>",
+        "cells.png",
+        7,
+    ))
+    .await;
+    tab.wait_for(&article_shown("Copied <strong>cells</strong>")).await;
+    // the picture of this one uploaded, that of the one before would be too
+    tab.run(&pasted_with_picture(
+        "<meta charset=\"utf-8\"><img src=\"/copied.png\">",
+        "copied.png",
+        9,
+    ))
+    .await;
+    tab.wait_for(&picture_shown(".png", 9)).await;
+    tab.wait_for(&format!("!({})", picture_shown(".png", 7))).await;
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
 }
@@ -4590,6 +4713,30 @@ async fn a_control_of_the_article_changed_while_the_editor_s_change_is_on_its_wa
          `${{[...document.getElementById('rich-text-article-text').value].length}} characters`)"
     ))
     .await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_slow_change_of_the_code_editor_leaves_the_page_unveiled() {
+    let (_server, browser, tab) = page("/code-editor").await;
+    tab.wait_for(&format!("{CODE_EDITOR}?.querySelector('.cm-content') !== null"))
+        .await;
+    tab.run(&holding("code-change")).await;
+
+    tab.click(&format!(
+        "{} .cm-content",
+        by_path("cases:editor_case:editor_form:editor")
+    ))
+    .await;
+    tab.type_text("x").await;
+    tab.wait_for("window.held === 1 && performance.now() - window.heldAt > 600")
+        .await;
+    assert!(!tab.eval::<bool>("document.querySelector('.bails-veil') !== null").await);
+    tab.run("window.release()").await;
+    tab.wait_for(IDLE).await;
 
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");

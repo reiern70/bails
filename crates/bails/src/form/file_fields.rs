@@ -131,7 +131,7 @@ impl FileInput {
         {
             return Err(ValidationError::new(keys::TOO_LARGE_TOGETHER).with("size", human_size(most)));
         }
-        if files.is_empty() && self.required {
+        if files.is_empty() && (self.required || cx.is_required()) {
             return Err(ValidationError::required());
         }
         Ok(files)
@@ -263,6 +263,10 @@ impl<S, L, K> Field<S> for FileField<L, K>
 where
     L: Binding<S, K, Value = Option<UploadedFile>>,
 {
+    fn always_required(&self) -> bool {
+        self.input.required
+    }
+
     fn takes_files(&self) -> bool {
         true
     }
@@ -392,6 +396,10 @@ impl<S, L, K> Field<S> for FilesField<L, K>
 where
     L: Binding<S, K, Value = Vec<UploadedFile>>,
 {
+    fn always_required(&self) -> bool {
+        self.input.required
+    }
+
     fn takes_files(&self) -> bool {
         true
     }

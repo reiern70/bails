@@ -1519,6 +1519,14 @@ impl From<chrono::NaiveDate> for Arg {
     }
 }
 
+/// A time on a clock of 24 hours, `14:30`, as HTML writes it, in every locale.
+#[cfg(feature = "chrono")]
+impl From<chrono::NaiveTime> for Arg {
+    fn from(time: chrono::NaiveTime) -> Self {
+        Self(ArgValue::Text(crate::form::Convert::to_input(&time)))
+    }
+}
+
 #[cfg(feature = "chrono")]
 impl From<chrono::NaiveDateTime> for Arg {
     fn from(moment: chrono::NaiveDateTime) -> Self {
