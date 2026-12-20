@@ -223,6 +223,12 @@ fn files(files: &[(&str, &[u8], usize)]) -> String {
     )
 }
 
+/// Whether the page would ask the user before they leave it.
+async fn asks_before_leaving(tab: &Tab) -> bool {
+    tab.eval("!window.dispatchEvent(new Event('beforeunload', { cancelable: true }))")
+        .await
+}
+
 /// Chooses `chosen` in the file input of the album's upload field `of`, as the user does in the file dialog.
 async fn choose(tab: &Tab, of: &str, chosen: &[(&str, &[u8], usize)]) {
     tab.run(&format!(
@@ -525,6 +531,7 @@ async fn an_upload_left_unfinished_is_offered_again_after_a_reload_and_goes_on_w
     throttle(tab, Some(400_000.0)).await;
     choose(tab, "photos", &[("harbour.png", &PNG, size)]).await;
     album.first_piece(0).await;
+    assert!(asks_before_leaving(tab).await, "the page asks while a file is sent");
 
     // The browser keeps its address, the file's name, size, type and date, and when it expires: never the grant, nor
     // the request token.
@@ -571,6 +578,7 @@ async fn an_upload_left_unfinished_is_offered_again_after_a_reload_and_goes_on_w
     choose(tab, "photos", &[("harbour.png", &PNG, size)]).await;
     tab.wait_for(&format!("{}.length === 1", kept("photos"))).await;
     assert!(tab.eval::<bool>(&format!("{question}.hidden")).await);
+    assert!(!asks_before_leaving(tab).await, "nothing is sent any more");
     let log = uploads(&album.server.exchanges()[before..]);
     assert!(
         !log.iter().any(|(method, ..)| method == Method::POST),
@@ -626,7 +634,7 @@ async fn an_upload_left_unfinished_can_be_discarded_and_another_session_never_se
         .await
         .expect("the cookies cleared");
     let before = album.server.exchanges().len();
-    tab.reload().await;
+    tab.reload_when_asked().await;
     assert_eq!(album.answered(Method::HEAD, before).await, StatusCode::NOT_FOUND);
     taken_over(tab).await;
     tab.wait_for(&format!("{}.length === 0", remembered("photos"))).await;
@@ -996,6 +1004,7 @@ impl Page for ContractPage {
                 photos: UploadField::new(lens!(Photos => photos))
                     .required()
                     .max_files(2)
+                    .leaving_without_asking()
                     .max_size(1000)
                     .types(&[FileType::Png, FileType::Jpeg]),
             }),
@@ -1022,7 +1031,6 @@ impl Page for SettingsPage {
                     .any_number_of_files()
                     .at_once(2)
                     .starting_when_asked()
-                    .keeping_on_page()
                     .resuming_without_asking()
                     .forgetting()
                     .not_recalling()
