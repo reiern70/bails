@@ -1262,11 +1262,12 @@ it, the browser loads the page's new version whole.
 
 ```rust
 fn view() -> Box<dyn Component<Greeting>> {
+    let hello = Handle::new();
     Box::new(HelloView {
-        greeting: Label::new(|greeting: &Greeting| greet(&greeting.name, greeting.times)).with_markup_id(),
-        more: Link::new(|greeting: &mut Greeting, cx| {
+        greeting: Label::new(|greeting: &Greeting| greet(&greeting.name, greeting.times)).handle(hello),
+        more: Link::new(move |greeting: &mut Greeting, cx| {
             greeting.times = (greeting.times + 1).min(10);
-            cx.add("greeting");
+            cx.add(&hello);
         }),
     })
 }
@@ -1274,7 +1275,8 @@ fn view() -> Box<dyn Component<Greeting>> {
 
 From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello.rs).
 
-- `setOutputMarkupId(true)` is `.with_markup_id()`, on each component a handler adds or focuses
+- `setOutputMarkupId(true)` is `.handle(handle)`, or `.with_markup_id()` for one added by its path, on each component
+  a handler adds or focuses
   ([#140](https://github.com/reiern70/bails/issues/140)): a page writes only the ids it needs. Forms and fields,
   `FeedbackPanel`s, data tables, components with `.with_placeholder()` and those that render themselves again carry
   theirs without it. A handler that adds a component without an id fails in development, with an error that names it,
