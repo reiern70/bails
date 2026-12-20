@@ -3469,6 +3469,15 @@ impl Inner {
                     });
                 }
             }
+            if matches!(exchange.parts.method, Method::GET | Method::HEAD)
+                && let Some(url) = self.routes.without_last_slash(&exchange.parts.uri)
+            {
+                let mut response = self.redirect(exchange, &exchange.prefixed(&url))?;
+                if !exchange.ajax {
+                    *response.status_mut() = StatusCode::PERMANENT_REDIRECT;
+                }
+                return Ok(response);
+            }
             let path = exchange.parts.uri.path();
             return Err(Error::new(ErrorKind::NotFound, format!("no page at `{path}`")).into());
         };
