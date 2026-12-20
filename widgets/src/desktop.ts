@@ -47,6 +47,12 @@ const THRESHOLD = 4;
 /** What in a title bar neither moves nor folds its window. */
 const CONTROLS = 'button, a[href], input, select, textarea, [contenteditable]';
 
+/** What the user writes in, or chooses from, with the keyboard. */
+const WRITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+
+/** The types of an <input> without text. */
+const TEXTLESS = ['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit'];
+
 /** The fields whose changes make a window ask before it closes. */
 const FIELDS = 'input, textarea, select';
 
@@ -1241,6 +1247,12 @@ function menuKeys(event: KeyboardEvent, open: OpenMenu): void {
 	items[next]?.focus();
 }
 
+/** Whether `target` is in a field that takes the arrow keys for its text. */
+function writing(target: Element | null): boolean {
+	const field = target?.closest(WRITABLE);
+	return !!field && !(field instanceof HTMLInputElement && TEXTLESS.includes(field.type));
+}
+
 function keydown(event: KeyboardEvent): void {
 	if ((drag || taskbarDrag) && event.key === 'Escape') {
 		event.preventDefault();
@@ -1269,7 +1281,8 @@ function keydown(event: KeyboardEvent): void {
 		return;
 	}
 	if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey &&
-		(event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+		(event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+		!writing(target) && paneButtons(desktop).length > 1) {
 		event.preventDefault();
 		nextPane(desktop, event.key === 'ArrowLeft' ? -1 : 1);
 		return;

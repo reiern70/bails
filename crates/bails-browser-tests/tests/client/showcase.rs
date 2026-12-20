@@ -2845,6 +2845,35 @@ async fn a_window_the_launcher_opens_comes_in_front_active_over_the_windows_of_i
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_keys_of_the_desktops_panes_are_the_texts_while_the_user_writes_in_a_window() {
+    let (_server, browser, tab) = page("/desktop").await;
+    let bean = desktop_window("bean");
+    tab.wait_for(&format!("!{bean}.hidden && {bean}.hasAttribute('data-active')"))
+        .await;
+    // Whether the page leaves Ctrl+Shift+Right to the browser.
+    let left_alone = |target: &str| {
+        format!(
+            "{target}.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'ArrowRight', ctrlKey: true, \
+             shiftKey: true, bubbles: true, cancelable: true }}))"
+        )
+    };
+    let pane = "document.querySelector('[data-antilia-desktop]').getAttribute('data-pane')";
+
+    let search = format!("{bean}.querySelector(\"input[name$='text']\")");
+    assert!(tab.eval::<bool>(&left_alone(&search)).await);
+    assert_eq!(tab.eval::<String>(pane).await, "0");
+
+    assert!(!tab.eval::<bool>(&left_alone(&bean)).await);
+    assert_eq!(tab.eval::<String>(pane).await, "1");
+
+    tab.run("[...document.querySelectorAll('.antilia-desktop-pane')].slice(1).forEach((button) => button.remove())")
+        .await;
+    assert!(tab.eval::<bool>(&left_alone(&bean)).await);
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn a_desktops_grid_edits_a_user_by_its_last_name_and_asks_before_its_window_closes_with_changes() {
     let (_server, browser, tab) = page("/desktop").await;
     let bean = desktop_window("bean");
