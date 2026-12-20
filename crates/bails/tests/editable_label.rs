@@ -62,7 +62,20 @@ impl Page for PersonPage {
                 |person: &Person| person.notes.clone(),
                 TextArea::new(lens!(Person => notes)).required_when(|person: &Person| person.size == 3),
             )
-            .empty_text(|_: &Person| "Add notes"),
+            .empty_text(|_: &Person| "Add notes")
+            .on_save_async(|person: &mut Person, cx| {
+                Box::pin(async move {
+                    tokio::task::yield_now().await;
+                    person.said = format!("noted {}", person.notes);
+                    cx.add("said");
+                })
+            })
+            .on_error_async(|_, cx| {
+                Box::pin(async move {
+                    tokio::task::yield_now().await;
+                    cx.add("feedback");
+                })
+            }),
             size: EditableLabel::new(
                 lens!(Person => editing_size),
                 |person: &Person| format!("size {}", person.size),
@@ -149,7 +162,8 @@ async fn a_text_area_and_a_drop_down_edit_too() {
     assert_eq!(tag(&tester, "notes"), "textarea");
     tester.fire_with("notes", "save", &[("notes", "one\r\ntwo")]).await;
     assert_eq!(tag(&tester, "notes"), "button");
-    tester.assert_contains("two</button>");
+    tester.assert_contains("two</button>").assert_updated("said");
+    tester.assert_contains("noted one");
 
     tester.click("size").await;
     assert_eq!(tag(&tester, "size"), "select");
@@ -162,6 +176,9 @@ async fn a_text_area_and_a_drop_down_edit_too() {
     tester.assert_attribute("notes", "aria-required", "true");
     tester.fire_with("notes", "save", &[("notes", "")]).await;
     assert_eq!(tag(&tester, "notes"), "textarea", "a rule of the state requires it");
+    tester
+        .assert_feedback("feedback", &["notes is required."])
+        .assert_updated("feedback");
 }
 
 #[tokio::test]
