@@ -145,7 +145,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
@@ -176,7 +176,12 @@ pub struct Texts {
     recipe: Option<Arc<Recipe>>,
     /// The files read from the recipe's directories, each with its time and size as they were just before it was read.
     files: Files,
+    /// The missing texts shown by their keys and logged (#1146), each with its language.
+    shown_missing: Mutex<BTreeSet<(String, String)>>,
 }
+
+/// How many missing texts are logged, so that keys made at run time fill neither the log nor the memory.
+const MISSING_LOGGED: usize = 1000;
 
 /// Files, each with its time and size, `None` when it could not be looked at.
 pub(crate) type Files = BTreeMap<PathBuf, Option<Stamp>>;
@@ -202,6 +207,7 @@ static NONE: Texts = Texts {
     languages: Vec::new(),
     recipe: None,
     files: BTreeMap::new(),
+    shown_missing: Mutex::new(BTreeSet::new()),
 };
 
 impl Texts {
@@ -473,8 +479,9 @@ impl Texts {
     }
 
     /// The text `key` for the component at `path`, in `language`, with `args`, its numbers and dates written in
-    /// `locale` (#244); `scope` holds the templates the component sits in. An error of kind [`Internal`](crate::ErrorKind::Internal) when there is no such text, or
-    /// it cannot be formatted with `args`.
+    /// `locale` (#244); `scope` holds the templates the component sits in. An error of kind
+    /// [`Internal`](crate::ErrorKind::Internal) when it cannot be formatted with `args`, or when there is no such text,
+    /// unless the texts [show the keys](TextsBuilder::show_missing_keys) of those.
     pub(crate) fn find(
         &self,
         language: &Language,
@@ -499,13 +506,23 @@ impl Texts {
             Some(default) if default != language => format!("{language} or {default}"),
             _ => language.to_string(),
         };
-        Err(Error::new(
-            ErrorKind::Internal,
-            format!(
-                "no text `{key}` for the component at `{path}` in {languages}; looked for {}",
-                tried.join(", ")
-            ),
-        ))
+        let problem = format!(
+            "no text `{key}` for the component at `{path}` in {languages}; looked for {}",
+            tried.join(", ")
+        );
+        if self.recipe.as_ref().is_some_and(|recipe| recipe.show_missing) {
+            if self.is_first_miss(language, key) {
+                tracing::warn!("{problem}; its key is shown in its place");
+            }
+            return Ok(key.to_owned());
+        }
+        Err(Error::new(ErrorKind::Internal, problem))
+    }
+
+    /// Whether the text `key` is missing in `language` for the first time (#1146), of those that are logged.
+    fn is_first_miss(&self, language: &Language, key: &str) -> bool {
+        let mut shown = self.shown_missing.lock().unwrap_or_else(PoisonError::into_inner);
+        shown.len() < MISSING_LOGGED && shown.insert((language.to_string(), key.to_owned()))
     }
 
     /// The text `key` for the component at `path`, as [`find`](Self::find) looks it up; `None` when there is no such
@@ -850,6 +867,8 @@ pub struct TextsBuilder {
 #[derive(Default)]
 struct Recipe {
     default: Option<String>,
+    /// Whether a missing text shows its key (#1146).
+    show_missing: bool,
     steps: Vec<Step>,
 }
 
@@ -954,6 +973,14 @@ impl TextsBuilder {
     /// in more than one language.
     pub fn default_language(mut self, language: &str) -> Self {
         self.recipe.default = Some(language.to_owned());
+        self
+    }
+
+    /// Shows the key of a missing text in its place, `order-title`, and logs the miss once for each key and language, at
+    /// `WARN` (#1146), instead of failing the render, as by default, in every mode. A text that cannot be formatted
+    /// with its arguments still fails it, and [`Texts::check`] still finds the missing texts the templates use.
+    pub fn show_missing_keys(mut self, show: bool) -> Self {
+        self.recipe.show_missing = show;
         self
     }
 
@@ -1080,6 +1107,7 @@ impl Recipe {
             languages,
             recipe: Some(self),
             files,
+            shown_missing: Mutex::default(),
         })
     }
 
@@ -1606,7 +1634,8 @@ number_args!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32
 ///   nothing does.
 /// - **A text in a text** (#364): an argument can be a `Text`, `Text::new("heard").with("what", Text::new("a-page"))`,
 ///   looked up for the same component, in the same language, and given to the outer one as text; 8 levels at most.
-/// - **A missing text** fails the render, in every mode, as `RenderContext::text` does, and so does a key that is not
+/// - **A missing text** fails the render, in every mode, as `RenderContext::text` does, unless the application
+///   [shows its key](TextsBuilder::show_missing_keys), and so does a key that is not
 ///   one, or arguments the text cannot be formatted with. [`Texts::check`] finds the texts a template uses, but not
 ///   those the code names: render each page that shows one in each language in a test.
 /// - **Only into attributes people read or hear**: a text in an attribute ([`ComponentExt::set_attribute`]) goes only
@@ -2210,6 +2239,29 @@ title = La dirección de { -brand }
         assert_eq!(items("es", 0).unwrap(), "0 artículos");
         let greeting = text(&texts, "es", "greeting", Some(&Args::new().with("name", "Ana"))).unwrap();
         assert_eq!(greeting, "¡Hola, Ana!", "placeables are not wrapped in isolation marks");
+    }
+
+    #[test]
+    fn a_missing_text_shows_its_key_when_the_texts_say_so() {
+        let built = |show| {
+            let texts = Texts::builder().add("en", "title = Orders\ncount = { $n } orders");
+            texts.show_missing_keys(show).build().unwrap()
+        };
+        assert!(text(&built(false), "en", "hint", None).is_err());
+
+        let texts = built(true);
+        assert_eq!(text(&texts, "en", "title", None).unwrap(), "Orders");
+        assert_eq!(text(&texts, "en", "hint.label", None).unwrap(), "hint.label");
+        assert!(text(&texts, "en", "<b>", None).is_err(), "it is not a key");
+        assert!(text(&texts, "en", "count", None).is_err(), "it cannot be formatted");
+        assert!(!texts.is_first_miss(&lang("en"), "hint.label"), "it was logged");
+        assert!(texts.is_first_miss(&lang("es"), "hint.label"));
+        for made in 0..2 * MISSING_LOGGED {
+            texts.is_first_miss(&lang("en"), &format!("made-{made}"));
+        }
+        assert_eq!(texts.shown_missing.lock().unwrap().len(), MISSING_LOGGED);
+        let again = Arc::clone(texts.recipe.as_ref().unwrap()).read().unwrap();
+        assert_eq!(text(&again, "en", "hint", None).unwrap(), "hint", "read again");
     }
 
     #[test]

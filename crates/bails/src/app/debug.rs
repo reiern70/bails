@@ -16,12 +16,16 @@
 //! page's `<meta name="bails-debug">`, and then in the [`debug`](crate::ajax::AjaxResponse::debug) of each event's
 //! answer.
 //!
+//! The bar shows figures of the application's own too (#1149), those of
+//! [`AppBuilder::debug_figure`](crate::AppBuilder::debug_figure), as the text they give.
+//!
 //! [`Mode::Production`] never writes nor serves them, even when asked: the build logs a warning and leaves them out.
 
 use crate::Mode;
-use crate::ajax::DebugSizes;
+use crate::ajax::{DebugFigure, DebugSizes};
 use crate::app::base::{self, BasePath};
 use crate::asset::Asset;
+use crate::current::CurrentRequest;
 use crate::html::HtmlWriter;
 
 /// The script of the development aids, built from `client/src/debug.ts`.
@@ -40,8 +44,36 @@ pub(crate) static STYLE: Asset = Asset::new(
 
 /// The name of the page's `<meta>` that tells the script which aids are on, in its `content`: `log`, `bar`, or both,
 /// separated by a space; with the bar, the sizes and the version in its `data-state`, `data-session` and
-/// `data-version`.
+/// `data-version`, and the application's figures, as JSON, in its `data-figures`.
 pub(crate) const META: &str = "bails-debug";
+
+/// The most figures of the application's own the bar shows.
+pub(crate) const MAX_FIGURES: usize = 20;
+
+/// The most characters of a figure's value.
+const MAX_VALUE: usize = 200;
+
+/// A figure of the application's own (#1149): its name, and what gives its value for a request.
+pub(crate) struct Figure {
+    pub(crate) name: String,
+    pub(crate) value: Box<dyn Fn(&CurrentRequest) -> String + Send + Sync>,
+}
+
+impl Figure {
+    /// What the bar shows of `figures` for the request being answered, each value cut to [`MAX_VALUE`].
+    pub(crate) fn shown(figures: &[Self]) -> Vec<DebugFigure> {
+        let Some(request) = crate::current::request().filter(|_| !figures.is_empty()) else {
+            return Vec::new();
+        };
+        figures
+            .iter()
+            .map(|figure| DebugFigure {
+                name: figure.name.clone(),
+                value: (figure.value)(&request).chars().take(MAX_VALUE).collect(),
+            })
+            .collect()
+    }
+}
 
 /// The development aids an application turned on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,8 +100,14 @@ impl DebugAids {
     }
 
     /// The page's `<meta>`, script and style sheet of the aids, to write after the client's script, with the page's
-    /// `sizes` and the answer's `nonce`, below the application's `base` path (#199).
-    pub(crate) fn markup(&self, sizes: DebugSizes, nonce: Option<&str>, base: Option<&BasePath>) -> String {
+    /// `sizes`, the application's `figures` and the answer's `nonce`, below the application's `base` path (#199).
+    pub(crate) fn markup(
+        &self,
+        sizes: DebugSizes,
+        figures: &[DebugFigure],
+        nonce: Option<&str>,
+        base: Option<&BasePath>,
+    ) -> String {
         let mut writer = HtmlWriter::new();
         let content = match (self.log, self.bar) {
             (true, true) => "log bar",
@@ -83,6 +121,10 @@ impl DebugAids {
             writer.attribute("data-state", &sizes.state.to_string());
             writer.attribute("data-session", &sizes.session.to_string());
             writer.attribute("data-version", &sizes.version.to_string());
+            if !figures.is_empty() {
+                let json = serde_json::to_string(figures).expect("names and values are written as JSON");
+                writer.attribute("data-figures", &json);
+            }
         }
         writer.markup(">");
         if self.bar {
@@ -164,14 +206,14 @@ mod tests {
             version: 3,
         };
 
-        let log = DebugAids { log: true, bar: false }.markup(sizes, None, None);
+        let log = DebugAids { log: true, bar: false }.markup(sizes, &[], None, None);
         assert!(
             log.starts_with("<meta name=\"bails-debug\" content=\"log\"><script src=\"/_bails/debug-"),
             "{log}"
         );
         assert!(!log.contains("data-") && !log.contains("stylesheet"), "{log}");
 
-        let bar = DebugAids { log: false, bar: true }.markup(sizes, Some("n0nce"), None);
+        let bar = DebugAids { log: false, bar: true }.markup(sizes, &[], Some("n0nce"), None);
         assert!(
             bar.starts_with(
                 "<meta name=\"bails-debug\" content=\"bar\" data-state=\"120\" data-session=\"7\" data-version=\"3\">\
@@ -187,7 +229,7 @@ mod tests {
 
         // Below the application's base path (#199).
         let shop = BasePath::new("/shop").unwrap();
-        let bar = DebugAids { log: true, bar: true }.markup(sizes, None, Some(&shop));
+        let bar = DebugAids { log: true, bar: true }.markup(sizes, &[], None, Some(&shop));
         assert!(bar.contains("href=\"/shop/_bails/debug-"), "{bar}");
         assert!(bar.contains("<script src=\"/shop/_bails/debug-"), "{bar}");
     }

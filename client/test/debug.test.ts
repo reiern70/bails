@@ -9,6 +9,7 @@ import {
 	HIDDEN,
 	cut,
 	cutTokens,
+	figuresOf,
 	formatBytes,
 	shownAnswer,
 	shownFields,
@@ -198,6 +199,24 @@ describe('the bar', () => {
 		element.querySelector('button')!.click();
 
 		expect(document.querySelector(`.${BAR_CLASS}`)).toBeNull();
+	});
+
+	test('shows the application\'s figures after the sizes, as text (#1149)', () => {
+		const { events: listened, topics } = events();
+		const sizes = { state: 1, session: 0, version: 0 };
+		startBar(document, listened, sizes, [{ name: 'queries', value: '<img src=x>' }]);
+		const shown = document.querySelector(`.${BAR_CLASS} span`)!;
+		expect(shown.textContent).toBe('state 1 B · session 0 B · version 0 · queries <img src=x>');
+		expect(shown.children).toHaveLength(0);
+		topics.publish(Topic.AJAX_CALL_SUCCESS, attrs([]), { v: 1, debug: sizes, figures: [{ name: 'queries', value: '2' }] }, 200);
+		expect(shown.textContent).toBe('state 1 B · session 0 B · version 0 · queries 2');
+		topics.publish(Topic.AJAX_CALL_SUCCESS, attrs([]), { v: 1, debug: sizes }, 200);
+		expect(shown.textContent).toBe('state 1 B · session 0 B · version 0');
+
+		expect(figuresOf('[{"name":"a","value":"1"},{"name":"b","value":2},null]')).toEqual([{ name: 'a', value: '1' }]);
+		for (const wrong of [null, '', '{', '{}', 3]) {
+			expect(figuresOf(wrong), String(wrong)).toEqual([]);
+		}
 	});
 
 	test('reads the sizes of the meta and of the answers, whole numbers only', () => {
