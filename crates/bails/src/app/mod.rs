@@ -2309,6 +2309,7 @@ impl AppBuilder {
                 detached_events: self.detached_events,
                 detached: Arc::new(AtomicUsize::new(0)),
                 leavings: leaving::Leavings::default(),
+                left_versions: leaving::LeftVersions::default(),
                 body_limit: self.body_limit,
                 body_idle_timeout: self.body_idle_timeout,
                 slowed: Arc::default(),
@@ -2493,6 +2494,8 @@ pub(crate) struct Inner {
     detached: Arc<AtomicUsize>,
     /// The events that run as their page is left (#1219).
     leavings: leaving::Leavings,
+    /// What such events saved under other tokens (#1289).
+    left_versions: leaving::LeftVersions,
     body_limit: usize,
     /// How long a request's body may stop coming (#178).
     body_idle_timeout: Duration,
@@ -3634,7 +3637,7 @@ impl Inner {
                     // The URL of a link that works without the client names a render (#176), which a page shown
                     // again does not spend: it renders anew.
                     let token = StateToken::new(security::without_render(token));
-                    self.left(exchange, &token).await;
+                    let token = self.left(exchange, &token).await;
                     let stored = self.load(exchange, &token).await?;
                     Ok(page.show(self, route, exchange, stored, token).await?)
                 }
@@ -3818,7 +3821,11 @@ impl Inner {
             let _leaving = brought
                 .as_deref()
                 .filter(|_| exchange.ajax && field(LEAVING_FIELD) == Some("1"))
-                .map(|token| self.leavings.start(session.clone(), token));
+                .map(|token| {
+                    let token = StateToken::new(security::without_render(token));
+                    let token = self.left_versions.now(&session, &token);
+                    self.leavings.start(session.clone(), token)
+                });
             if exchange.ajax && field(crate::slowdown::EXEMPT_PARAM).is_none() {
                 self.slow_down(exchange).await;
             }
@@ -3847,7 +3854,7 @@ impl Inner {
                     let render = if beside {
                         pages::EventRender::Beside(token)
                     } else if exchange.ajax && field(LEAVING_FIELD) == Some("1") {
-                        pages::EventRender::Leaving(token)
+                        pages::EventRender::Leaving(self.left_versions.now(&session, &token))
                     } else {
                         pages::EventRender::Unspent(render, token)
                     };
@@ -3944,8 +3951,10 @@ impl Inner {
             version if version.len() == token.as_str().len() => token.clone(),
             version => StateToken::new(version),
         };
+        let session = exchange.session_id();
+        let token = self.left_versions.now(&session, &token);
         self.store
-            .load(&exchange.session_id(), &token)
+            .load(&session, &token)
             .await?
             .ok_or_else(|| Error::new(ErrorKind::Expired, "the page's state is gone"))
     }

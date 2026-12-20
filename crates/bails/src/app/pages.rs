@@ -710,7 +710,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 app.completing(exchange).await?;
                 // A call beside an upload saves nothing: the browser leaves the page and its upload (#811).
                 if beside.is_none() {
-                    app.save_made(exchange, &key, sealed, Some(&url)).await?;
+                    let token = app.save_made(exchange, &key, sealed, Some(&url)).await?;
+                    if let Some(left) = leaving.as_ref().filter(|_| !exchange.is_restarted()) {
+                        app.note_left(&key.session, left, &token);
+                    }
                 }
                 tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
                     listener.saved(info)
@@ -799,6 +802,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 Some(token) => token,
                 None => {
                     let token = app.save_made(exchange, &key, sealed, None).await?;
+                    if let Some(left) = leaving.as_ref().filter(|_| !exchange.is_restarted()) {
+                        app.note_left(&key.session, left, &token);
+                    }
                     tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
                         listener.saved(info)
                     });
