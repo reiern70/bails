@@ -2115,7 +2115,12 @@ impl<'r> RenderContext<'r> {
     /// The URL of the page at `route` that writes `written`, and whether the page being rendered is at it.
     fn current_link(&self, routes: &Routes, route: &Route, written: String) -> Result<(String, bool)> {
         let url = routes.mapped(route, written.clone())?;
-        let current = crate::app::routes::is_shown(&written, &url, self.page_url());
+        let mut current = crate::app::routes::is_shown(&written, &url, self.page_url());
+        // The page shown may be at another of its paths (#1121).
+        for other in routes.written_elsewhere(route, &written) {
+            current =
+                current || crate::app::routes::is_shown(&other, &routes.mapped(route, other.clone())?, self.page_url());
+        }
         Ok((self.mounted_url(url), current))
     }
 

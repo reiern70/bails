@@ -707,6 +707,18 @@ impl AppBuilder {
         self
     }
 
+    /// Mounts page `P`, mounted already, at `path` too (#1121), as an old URL kept after a rename. The page answers there
+    /// as at its first path, which stays the one every URL Bails writes for it names.
+    ///
+    /// # Panics
+    ///
+    /// When `P` is not mounted yet, and as [`mount`](Self::mount) for `path`.
+    pub fn mount_also<P: DataPage>(mut self, path: &str) -> Self {
+        self.routes
+            .mount_also::<P>(path, Target::Page(Box::new(PageType::<P>::new())));
+        self
+    }
+
     /// Mounts page `P` at `path`, as [`mount`](Self::mount), under `name`, which templates link to it by (#159):
     /// `mount_named::<OrdersPage>("orders", "/orders")` and `<a bails:page="orders">Orders</a>`, or
     /// `<a bails:page="orders?tab=open">` with parameters. The link to the page shown has `aria-current="page"` and the
