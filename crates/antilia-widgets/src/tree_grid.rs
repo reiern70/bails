@@ -61,7 +61,9 @@ use serde_json::json;
 use crate::Icon;
 use crate::table::column::write_resizer;
 use crate::table::template::fill;
-use crate::table::{Column, MIN_WIDTH, MOST_WIDTH, RESERVED_ACTION_PREFIX, RESIZE_COLUMNS_ACTION, Resizing};
+use crate::table::{
+    BodyHeight, Column, MIN_WIDTH, MOST_WIDTH, RESERVED_ACTION_PREFIX, RESIZE_COLUMNS_ACTION, Resizing,
+};
 use crate::tree::{
     ACTION_EVENT, ACTION_FIELD, CHILDREN_RESOURCE, EXPANDED_FIELD, MOST_ACTION, NODES_ATTRIBUTE, NODES_SEGMENT,
     NodeIcon, NodeIcons, NotFoundHandler, Texts, branch_children, decode, hexadecimal, link_event, node_markup,
@@ -96,7 +98,7 @@ pub const MOST_LEVEL: usize = 64;
 /// The attribute of a grid's element, which its module finds it by.
 const GRID_ATTRIBUTE: &str = "data-antilia-tree-grid";
 
-/// The attribute of a grid's height in pixels, which its module sets.
+/// The attribute of a grid's height, `240px`, `100%` or `80vh`, which its module sets.
 const HEIGHT_ATTRIBUTE: &str = "data-antilia-height";
 
 /// The head of a grid of a height, which its vertical scroll bar runs below.
@@ -278,7 +280,7 @@ pub struct TreeGrid<S, P: TreeProvider<S>, L, C = ()> {
     select_branches: bool,
     open_on_select: bool,
     json: bool,
-    height: Option<u32>,
+    height: Option<BodyHeight>,
     resizing: Option<Resizing>,
     icons: Box<dyn Fn(&S) -> TreeIcons + Send + Sync>,
     node_icon: Option<Box<NodeIcon<S, P::Node>>>,
@@ -378,8 +380,16 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
     }
 
     /// The same grid, `pixels` high, whose rows scroll under its head, in Advanced Widgets' scroll bars.
-    pub fn height(mut self, pixels: u32) -> Self {
-        self.height = Some(pixels.min(MOST_WIDTH));
+    pub fn height(self, pixels: u32) -> Self {
+        self.height_of(BodyHeight::Pixels(
+            u16::try_from(pixels.min(MOST_WIDTH)).unwrap_or(u16::MAX),
+        ))
+    }
+
+    /// The same grid, `height` high, in pixels or hundredths of its parent's or the window's height, whose rows
+    /// scroll under its head, in Advanced Widgets' scroll bars.
+    pub fn height_of(mut self, height: BodyHeight) -> Self {
+        self.height = Some(height);
         self
     }
 
@@ -1187,7 +1197,7 @@ where
         cx.set_attribute(GRID_ATTRIBUTE, "");
         if let Some(height) = self.height {
             cx.append_attribute("class", "antilia-tree--scrolling", " ");
-            cx.set_attribute(HEIGHT_ATTRIBUTE, &height.to_string());
+            cx.set_attribute(HEIGHT_ATTRIBUTE, &height.value());
             cx.set_attribute(crate::scrollbar::SCROLLBAR_ATTRIBUTE, "");
             cx.set_attribute(crate::scrollbar::HEADER_ATTRIBUTE, HEAD_SELECTOR);
         }

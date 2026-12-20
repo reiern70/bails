@@ -272,7 +272,7 @@ async fn the_grid_writes_its_rows_a_branch_open_followed_by_its_children() {
     let html = written(&tester, "taxa");
     for part in [
         r#"class="antilia-tree-grid antilia-tree--scrolling""#,
-        r#"data-antilia-height="240""#,
+        r#"data-antilia-height="240px""#,
         r#"data-antilia-scrollbar="" data-antilia-scrollbar-header=":scope &gt; table &gt; thead""#,
         r#"data-bails-on-toggle="/trees?e=taxa.toggle""#,
         r#"<table class="antilia-tree-grid-grid antilia-resizable-columns" role="treegrid" aria-label="The taxa""#,

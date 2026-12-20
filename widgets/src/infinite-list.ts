@@ -27,6 +27,9 @@ const OWN_CLICK = 'a[href], button, input, select, textarea, label, summary, [co
 /** The class of a list that scrolls itself. */
 const SCROLLING = 'json-infinite-list--scrolling';
 
+/** A height, as the server writes them: `480px`, `100%` or `70vh`. */
+const HEIGHT_PATTERN = /^\d{1,4}(px|%|vh)$/;
+
 /** The class of the status while the next entries load. */
 const LOADING = 'json-infinite-list-loading';
 
@@ -135,9 +138,15 @@ function observer(root: HTMLElement | null): IntersectionObserver {
 	return found;
 }
 
-/** Watches the «Show more» link of each list anew. */
+/** Sizes each list of a height and watches the «Show more» link of each list anew. */
 function scan(): void {
 	scanning = false;
+	for (const list of document.querySelectorAll<HTMLElement>(`${LIST}[data-antilia-height]`)) {
+		const height = list.getAttribute('data-antilia-height') ?? '';
+		if (HEIGHT_PATTERN.test(height)) {
+			list.style.height = height;
+		}
+	}
 	if (typeof IntersectionObserver !== 'function') {
 		return;
 	}
