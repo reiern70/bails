@@ -36,7 +36,8 @@
 //! Widgets' `@antilia/rendered`, `modules/notifications.js` with Bails' adapter, moves the new notifications into the
 //! first stack, closes each after its time, when its button or Escape closes it, or when the stack has too many, waits
 //! while the pointer is over a notification or the focus is in it, moves the focus on from one that goes, and shows
-//! those a call of the page sends from the templates, with their texts set as text. It writes no markup of its own and runs under
+//! those a call of the page sends from the templates, with their texts set as text. The stacks show in the browser's
+//! top layer, over an open dialog. It writes no markup of its own and runs under
 //! the page's Content Security Policy (#183).
 //!
 //! Without JavaScript, the page shows the notifications of the render, and their buttons post the form: the page's
@@ -1072,7 +1073,7 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
             out.markup("<section");
             out.attribute("class", &stack);
             out.attribute("aria-label", &texts.label);
-            out.markup(" aria-live=\"polite\" aria-relevant=\"additions\"");
+            out.markup(" aria-live=\"polite\" aria-relevant=\"additions\" popover=\"manual\"");
             out.attribute(LIVE, place.name());
             // Updates leave it, and the notifications the module put into it, alone while it stays the same.
             out.attribute(
