@@ -35,6 +35,9 @@ const MOST_PANE_NAME = 40;
 /** The default pane. */
 const DEFAULT_PANE = '0';
 
+/** The keys that show another pane, with Ctrl and Shift, and which way they go. */
+const PANE_KEYS = new Map<string, 1 | -1>([['ArrowLeft', -1], ['ArrowUp', -1], ['ArrowRight', 1], ['ArrowDown', 1]]);
+
 /** The size a window has where the server and the style sheet say none, and the steps of a cascade. */
 const WIDTH = 420;
 const HEIGHT = 280;
@@ -1280,11 +1283,11 @@ function keydown(event: KeyboardEvent): void {
 		cycle(desktop, event.shiftKey ? -1 : 1);
 		return;
 	}
-	if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey &&
-		(event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+	const step = PANE_KEYS.get(event.key);
+	if (step && event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey &&
 		!writing(target) && paneButtons(desktop).length > 1) {
 		event.preventDefault();
-		nextPane(desktop, event.key === 'ArrowLeft' ? -1 : 1);
+		nextPane(desktop, step);
 		return;
 	}
 	const taskbar = taskbarOf(desktop);

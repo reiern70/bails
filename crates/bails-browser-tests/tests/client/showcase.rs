@@ -2851,25 +2851,34 @@ async fn the_keys_of_the_desktops_panes_are_the_texts_while_the_user_writes_in_a
     let bean = desktop_window("bean");
     tab.wait_for(&format!("!{bean}.hidden && {bean}.hasAttribute('data-active')"))
         .await;
-    // Whether the page leaves Ctrl+Shift+Right to the browser.
-    let left_alone = |target: &str| {
+    // Whether the page leaves `key` with Ctrl and Shift to the browser.
+    let left_alone = |target: &str, key: &str| {
         format!(
-            "{target}.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'ArrowRight', ctrlKey: true, \
+            "{target}.dispatchEvent(new KeyboardEvent('keydown', {{ key: '{key}', ctrlKey: true, \
              shiftKey: true, bubbles: true, cancelable: true }}))"
         )
     };
     let pane = "document.querySelector('[data-antilia-desktop]').getAttribute('data-pane')";
 
     let search = format!("{bean}.querySelector(\"input[name$='text']\")");
-    assert!(tab.eval::<bool>(&left_alone(&search)).await);
-    assert_eq!(tab.eval::<String>(pane).await, "0");
+    for key in ["ArrowRight", "ArrowDown"] {
+        assert!(tab.eval::<bool>(&left_alone(&search, key)).await, "{key}");
+        assert_eq!(tab.eval::<String>(pane).await, "0", "{key}");
+    }
 
-    assert!(!tab.eval::<bool>(&left_alone(&bean)).await);
-    assert_eq!(tab.eval::<String>(pane).await, "1");
+    for (key, shown) in [
+        ("ArrowRight", "1"),
+        ("ArrowLeft", "0"),
+        ("ArrowDown", "1"),
+        ("ArrowUp", "0"),
+    ] {
+        assert!(!tab.eval::<bool>(&left_alone(&bean, key)).await, "{key}");
+        assert_eq!(tab.eval::<String>(pane).await, shown, "{key}");
+    }
 
     tab.run("[...document.querySelectorAll('.antilia-desktop-pane')].slice(1).forEach((button) => button.remove())")
         .await;
-    assert!(tab.eval::<bool>(&left_alone(&bean)).await);
+    assert!(tab.eval::<bool>(&left_alone(&bean, "ArrowDown")).await);
     assert!(browser.take_violations().is_empty());
 }
 
