@@ -71,9 +71,12 @@ impl Page for AlbumPage {
                 photos: UploadField::new(lens!(Album => photos))
                     .required()
                     .max_files(2)
+                    .leaving_without_asking()
                     .max_size(1000)
                     .types(&[FileType::Png, FileType::Jpeg]),
-                notes: UploadField::new(lens!(Album => notes)).types(&[FileType::Text]),
+                notes: UploadField::new(lens!(Album => notes))
+                    .leaving_without_asking()
+                    .types(&[FileType::Text]),
                 save: Button::new(|album: &mut Album, cx| {
                     let uploads = cx.extension::<Uploads>().expect("the application has its uploads");
                     let kept = cx.extension::<Kept>().expect("the test says where to keep them");
@@ -110,7 +113,9 @@ impl Page for LockedPage {
             form: Form::new(album_view::Form {
                 title: TextField::new(lens!(Album => title)),
                 photos: UploadField::new(lens!(Album => photos)),
-                notes: UploadField::new(lens!(Album => notes)).enabled_when(|_: &Album| false),
+                notes: UploadField::new(lens!(Album => notes))
+                    .leaving_without_asking()
+                    .enabled_when(|_: &Album| false),
                 save: Button::new(|_: &mut Album, _| {}),
             }),
         })
@@ -238,7 +243,6 @@ impl Page for SettingsPage {
                     .any_number_of_files()
                     .at_once(2)
                     .starting_when_asked()
-                    .keeping_on_page()
                     .resuming_without_asking()
                     .forgetting()
                     .not_recalling()
@@ -272,6 +276,7 @@ impl Page for ButtonPage {
                 photos: UploadField::new(lens!(Album => photos))
                     .required()
                     .max_files(2)
+                    .leaving_without_asking()
                     .max_size(1000)
                     .types(&[FileType::Png, FileType::Jpeg])
                     .design(Design::Button),
@@ -330,6 +335,7 @@ impl Page for TripPage {
             form: Form::new(album_view::Form {
                 title: TextField::new(lens!(Album => title)),
                 photos: UploadField::new(lens!(Album => photos))
+                    .leaving_without_asking()
                     .required()
                     .max_files(2)
                     .max_size(1000)

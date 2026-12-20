@@ -13,7 +13,9 @@ use chromiumoxide::cdp::browser_protocol::emulation::{
 use chromiumoxide::cdp::browser_protocol::input::{
     DispatchKeyEventParams, DispatchKeyEventType, DispatchMouseEventParams, DispatchMouseEventType, MouseButton,
 };
-use chromiumoxide::cdp::browser_protocol::page::NavigateParams;
+use chromiumoxide::cdp::browser_protocol::page::{
+    DialogType, EventJavascriptDialogOpening, HandleJavaScriptDialogParams, NavigateParams,
+};
 use chromiumoxide::cdp::js_protocol::runtime::{AddBindingParams, EvaluateParams, EventBindingCalled};
 use chromiumoxide::keys::USKEYBOARD_LAYOUT;
 use chromiumoxide::layout::Point;
@@ -471,6 +473,32 @@ impl Tab {
         self.leave("location.reload()").await;
     }
 
+    /// Loads the page again as [`reload`](Self::reload) does, once the browser asked whether to leave it, and the user
+    /// said yes: it asks only on a page the user touched.
+    ///
+    /// # Panics
+    ///
+    /// When the browser does not ask, or the new page is not loaded, within [`PATIENCE`](crate::PATIENCE).
+    pub async fn reload_when_asked(&self) {
+        let mut dialogs = self
+            .page
+            .event_listener::<EventJavascriptDialogOpening>()
+            .await
+            .unwrap_or_else(|error| panic!("cannot listen to the tab: {error}"));
+        self.run("window.leaving = true; setTimeout(() => location.reload())")
+            .await;
+        let dialog = tokio::time::timeout(crate::PATIENCE, dialogs.next())
+            .await
+            .expect("the browser asks before the page is left")
+            .expect("the tab is open");
+        assert_eq!(dialog.r#type, DialogType::Beforeunload);
+        self.page
+            .execute(HandleJavaScriptDialogParams::new(true))
+            .await
+            .unwrap_or_else(|error| panic!("cannot answer the dialog: {error}"));
+        self.loaded().await;
+    }
+
     /// Goes to `url`, which may be the page's own, and waits until the new page is loaded, as [`reload`](Self::reload).
     ///
     /// # Panics
@@ -482,6 +510,10 @@ impl Tab {
 
     async fn leave(&self, script: &str) {
         self.run(&format!("window.leaving = true; {script}")).await;
+        self.loaded().await;
+    }
+
+    async fn loaded(&self) {
         self.wait_for(
             "window.leaving === undefined && location.href !== 'about:blank' && document.readyState === 'complete'",
         )
