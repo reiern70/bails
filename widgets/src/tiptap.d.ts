@@ -78,7 +78,7 @@ declare module 'tiptap' {
 	/** A chain of the commands the module runs, then run(). */
 	interface Chain {
 		run(): boolean;
-		focus(): Chain;
+		focus(position?: 'end'): Chain;
 		toggleBold(): Chain;
 		toggleItalic(): Chain;
 		toggleUnderline(): Chain;
@@ -144,6 +144,7 @@ declare module 'tiptap' {
 	}
 
 	class Editor {
+		readonly isEditable: boolean;
 		readonly schema: { readonly nodes: Record<string, SchemaType>; readonly marks: Record<string, SchemaType> };
 		constructor(options: {
 			element: Element;
