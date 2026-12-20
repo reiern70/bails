@@ -1245,6 +1245,8 @@ pub struct RenderContext<'r> {
     /// Whether a rule of the state requires the component being rendered (#1155).
     required: bool,
     changes: Vec<AttributeChange>,
+    /// The handles the component being rendered carries, in [`Mode::Development`], for the next element opened (#1376).
+    carried: Vec<Handle>,
     /// What goes before the body of the next element opened (#1028).
     lead: String,
     /// What the state makes of the tags of the next element opened (#1141).
@@ -1478,6 +1480,7 @@ impl<'r> RenderContext<'r> {
             enabled: true,
             required: false,
             changes: Vec::new(),
+            carried: Vec::new(),
             lead: String::new(),
             shape: None,
             shaped: Vec::new(),
@@ -2174,30 +2177,49 @@ impl<'r> RenderContext<'r> {
     /// An error of kind [`Internal`](ErrorKind::Internal) when none carries it, when several are as near, and outside a
     /// page, as for a component rendered alone.
     pub fn path_of(&self, handle: &Handle) -> Result<ComponentPath> {
-        let mut nearest = self.paths_of(handle, &self.path)?;
-        match nearest.pop() {
-            Some(path) if nearest.is_empty() => Ok(path),
-            _ => Err(Error::new(
-                ErrorKind::Internal,
-                format!(
-                    "{} components that carry a handle are as near to `{}`: only one can be named",
-                    nearest.len() + 1,
-                    self.path
-                ),
-            )),
+        handle.one(&self.page_of(&self.path)?.carriers(*handle)?, &self.path)
+    }
+
+    /// The id of the element of the component that carries `handle` (#1377), as [`path_of`](Self::path_of) finds it,
+    /// for an attribute that names the element, such as `aria-controls`: the template's, or the component's markup id.
+    pub fn id_of(&self, handle: &Handle) -> Result<String> {
+        let path = self.path_of(handle)?;
+        Ok(self.element_id(&path).unwrap_or_else(|| path.markup_id()))
+    }
+
+    /// The path of the component that carries `handle`, nearest to the one at `from` in place of the one being rendered
+    /// (#1377): for a widget whose state keeps the handle a handler named with the path of the component whose event
+    /// ran, as a popover keeps what it points at. `None` when the page has no component at `from` any more, as once the
+    /// row of a list is gone, since what is nearest then is another's. The errors are those of
+    /// [`path_of`](Self::path_of).
+    pub fn path_near(&self, handle: &Handle, from: &ComponentPath) -> Result<Option<ComponentPath>> {
+        let page = self.page_of(from)?;
+        if page.element_id(from).is_none() {
+            return Ok(None);
         }
+        handle.one(&page.carriers(*handle)?, from).map(Some)
+    }
+
+    /// The id of the element of the component at `path` (#1377): the one its template gives it, or the component's
+    /// [markup id](ComponentPath::markup_id). `None` when the page has no component there, and outside a page.
+    pub fn element_id(&self, path: &ComponentPath) -> Option<String> {
+        self.panels?.element_id(path)
     }
 
     /// The paths of the components that carry `handle`, nearest to the one at `from`: one at least, or an error, as of
     /// [`path_of`](Self::path_of).
     pub(crate) fn paths_of(&self, handle: &Handle, from: &ComponentPath) -> Result<Vec<ComponentPath>> {
-        let page = self.panels.ok_or_else(|| {
+        handle.nearest(&self.page_of(from)?.carriers(*handle)?, from)
+    }
+
+    /// The whole page, which holds what the component at `from` names by a handle.
+    fn page_of(&self, from: &ComponentPath) -> Result<&'r dyn PagePanels> {
+        self.panels.ok_or_else(|| {
             Error::new(
                 ErrorKind::Internal,
                 format!("`{from}` names a component by its handle, but renders outside a page, which would hold it"),
             )
-        })?;
-        handle.nearest(&page.carriers(*handle)?, from)
+        })
     }
 
     /// How the application runs: whether `bails:` attributes stay in the output.
@@ -2514,6 +2536,7 @@ impl<'r> RenderContext<'r> {
             .push(id)
             .map_err(|error| Error::new(ErrorKind::Internal, format!("at {}: {error}", markup.location())))?;
         self.changes.clear();
+        self.carried.clear();
         self.lead.clear();
         self.shape = None;
         let address = address(markup);
@@ -2610,6 +2633,7 @@ impl<'r> RenderContext<'r> {
         self.markup = parent;
         self.scope.pop();
         self.changes.clear();
+        self.carried.clear();
         self.lead.clear();
         self.shape = None;
         self.path.pop();
@@ -3483,6 +3507,14 @@ impl<'r> RenderContext<'r> {
         self.ajax.insert(0, (event.into(), attributes));
     }
 
+    /// The component being rendered carries `handles`: its element says so in [`Mode::Development`], for the tester to
+    /// find it by them (#1376).
+    pub(crate) fn carry(&mut self, handles: &[Handle]) {
+        if self.mode == Mode::Development {
+            self.carried.extend_from_slice(handles);
+        }
+    }
+
     /// A change of a behavior, applied after the component's own. Values are escaped here.
     pub(crate) fn change(&mut self, name: Cow<'static, str>, kind: ChangeKind, behavior: bool) {
         self.changes.push(AttributeChange {
@@ -3535,7 +3567,7 @@ impl<'r> RenderContext<'r> {
     /// rendering, and its `id`. Writes nothing for the root of a template or a `<bails:container>`.
     ///
     /// In [`Mode::Production`] the `bails:` attributes are left out; in [`Mode::Development`] they stay, and
-    /// `bails:path` is added.
+    /// `bails:path` is added, and `bails:handle` for a component that carries a [`Handle`].
     ///
     /// An enabled `<input type="file">` makes the forms around it take files ([`takes_files`](Self::takes_files)).
     pub fn open_tag(&mut self, markup: &Markup) {
@@ -3555,6 +3587,7 @@ impl<'r> RenderContext<'r> {
     /// [`write_open_tag`](Self::write_open_tag), the element named `name` in place of its own, when given.
     fn write_open_tag_as(&mut self, markup: &Markup, name: Option<&str>) -> Option<OpenTag> {
         let mut changes = std::mem::take(&mut self.changes);
+        let carried = std::mem::take(&mut self.carried);
         let lead = std::mem::take(&mut self.lead);
         changes.sort_by_key(|change| change.behavior);
         let ajax = std::mem::take(&mut self.ajax);
@@ -3671,7 +3704,9 @@ impl<'r> RenderContext<'r> {
             }
         }
         if !(ajax.is_empty() && self.listeners.is_empty()) {
-            self.write_ajax_attributes(&mut attributes, &ajax);
+            if let Err(error) = self.write_ajax_attributes(&mut attributes, &ajax) {
+                self.refused.get_or_insert(error);
+            }
         }
         if let Some(rules) = self.given::<ClassRules>()
             && let Some((_, Some(class))) = attributes.iter().find(|(name, _)| name.eq_ignore_ascii_case("class"))
@@ -3705,6 +3740,10 @@ impl<'r> RenderContext<'r> {
                 Cow::Borrowed("bails:path"),
                 Some(Cow::Owned(escape(self.path.as_str()))),
             ));
+            if !carried.is_empty() {
+                let names: Vec<String> = carried.into_iter().map(Handle::name).collect();
+                attributes.push((Cow::Borrowed("bails:handle"), Some(Cow::Owned(names.join(" ")))));
+            }
         }
 
         // The value of the attribute `wanted`, `Some(None)` for one without a value; `None` when there is none.
@@ -3799,12 +3838,13 @@ impl<'r> RenderContext<'r> {
     }
 
     /// Writes the element's [`AJAX_ATTRIBUTE`] (#186): for each event it sends, the attributes of its calls, `ajax`'s
-    /// then the listeners', when they are not the client's default.
+    /// then the listeners', when they are not the client's default. An error when they name an element by a handle the
+    /// page has no component for.
     fn write_ajax_attributes(
         &self,
         attributes: &mut Vec<(Cow<'static, str>, Option<Cow<'static, str>>)>,
         ajax: &[(Cow<'static, str>, AjaxAttributes)],
-    ) {
+    ) -> Result<()> {
         let mut json = String::new();
         for (name, _) in attributes.iter() {
             let Some(event) = name
@@ -3826,6 +3866,7 @@ impl<'r> RenderContext<'r> {
             for listener in self.listeners {
                 listener.update_ajax_attributes(&cx, &mut call);
             }
+            call.find(self)?;
             if call.is_default() {
                 continue;
             }
@@ -3839,6 +3880,7 @@ impl<'r> RenderContext<'r> {
             json.push('}');
             attributes.push((Cow::Borrowed(AJAX_ATTRIBUTE), Some(Cow::Owned(escape_owned(json)))));
         }
+        Ok(())
     }
 
     /// Writes the end tag of `markup`'s element; nothing for void elements, the root of a template or a

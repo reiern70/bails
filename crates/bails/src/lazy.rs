@@ -237,6 +237,10 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
         self.inner.is_deaf()
     }
 
+    fn carries(&self, handle: crate::Handle) -> bool {
+        self.inner.carries(handle)
+    }
+
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
         self.inner.presence(state, presence, cx);
     }
@@ -252,10 +256,6 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
     /// Its content takes its place by its id.
     fn has_markup_id(&self) -> bool {
         true
-    }
-
-    fn carries(&self, handle: crate::Handle) -> bool {
-        self.inner.carries(handle)
     }
 
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {

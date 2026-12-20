@@ -296,15 +296,14 @@ pub struct EventContext<'r> {
     destination: Option<String>,
     keep: bool,
     updates: Vec<String>,
-    /// The components added by their handles (#1373).
-    handles: Vec<Handle>,
+    /// What was asked for components by their handles (#1373).
+    by_handle: ByHandle,
+    /// The visits asked for (#1378): the components they start below, and their visitors.
     /// The visits asked for (#1378): the components they start below, and their visitors.
     visits: Vec<(Address, AnswerVisitor)>,
-    /// Where the components added the page lacks go (#409).
+    /// Where the components added the page lacks go (#409), all named by their paths.
     places: Vec<Placed>,
     focus: Option<String>,
-    /// The handle of the component to focus, in place of its path.
-    focus_handle: Option<Handle>,
     /// The calls asked for, in order, each with whether it follows the browser to the next page it shows (#63).
     calls: Vec<(Call, bool)>,
     /// The calls made before the updates, in order (#186).
@@ -382,56 +381,63 @@ pub(crate) struct Placed {
 }
 
 impl Placed {
-    /// The handles it names components by (#1374).
-    pub(crate) fn handles(&self) -> impl Iterator<Item = Handle> {
+    /// Whether it names a component by a handle (#1374).
+    fn by_handle(&self) -> bool {
         [Some(&self.component), Some(&self.into), self.before.as_ref()]
             .into_iter()
             .flatten()
-            .filter_map(|address| match address {
-                Address::Handle(handle) => Some(*handle),
-                Address::Path(_) => None,
-            })
+            .any(|address| matches!(address, Address::Handle(_)))
     }
 }
 
-/// What a handler asked the Ajax answer for by [handles](Handle) (#1373), which the tree of the page resolves.
+/// What a handler asked the Ajax answer for by [handles](Handle) (#1373), which the tree of the page, as the event
+/// leaves it, resolves.
 #[derive(Default)]
 pub(crate) struct ByHandle {
-    pub(crate) updates: Vec<Handle>,
-    pub(crate) focus: Option<Handle>,
-    /// The places at least one component of is named by a handle.
-    pub(crate) places: Vec<Placed>,
+    /// The components to render, or those at a path below them (#1377).
+    pub(crate) updates: Vec<(Sought, Option<String>)>,
+    pub(crate) focus: Option<Sought>,
+    /// The places at least one component of is named by a handle, each with the path of the component that asks.
+    pub(crate) places: Vec<(Placed, ComponentPath)>,
+    pub(crate) calls: Vec<CallOn>,
+}
+
+impl ByHandle {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.updates.is_empty() && self.focus.is_none() && self.places.is_empty() && self.calls.is_empty()
+    }
 }
 
 /// What a handler that keeps the page asked the Ajax answer for (#10): the paths of the components to render again,
 /// as the handler gave them, the component to focus and the functions to call, before the updates and after.
 pub(crate) struct Requested {
     pub(crate) updates: Vec<String>,
-    /// The components added by their handles (#1373), and the one focused so.
-    pub(crate) handles: Vec<Handle>,
-    pub(crate) focus_handle: Option<Handle>,
+    /// What was asked for components by their handles (#1373).
+    pub(crate) by_handle: ByHandle,
+    /// The visits of the new version's components (#1378).
     /// The visits of the new version's components (#1378).
     pub(crate) visits: Vec<(Address, AnswerVisitor)>,
-    /// Where the components the page lacks go (#409).
+    /// Where the components the page lacks go (#409), all named by their paths.
     pub(crate) places: Vec<Placed>,
     pub(crate) focus: Option<String>,
     pub(crate) prepended: Vec<Call>,
     pub(crate) calls: Vec<Call>,
 }
 
-impl Requested {
-    /// Takes what names a component by a handle, and leaves the rest.
-    pub(crate) fn take_by_handle(&mut self) -> ByHandle {
-        let (places, paths) = std::mem::take(&mut self.places)
-            .into_iter()
-            .partition(|place| place.handles().next().is_some());
-        self.places = paths;
-        ByHandle {
-            updates: std::mem::take(&mut self.handles),
-            focus: self.focus_handle.take(),
-            places,
-        }
-    }
+/// A handle, and the component that asks for what carries it, whose nearest are meant.
+#[derive(Clone)]
+pub(crate) struct Sought {
+    pub(crate) handle: Handle,
+    pub(crate) from: ComponentPath,
+}
+
+/// A call of [`EventContext::call_on`] for a component named by its handle.
+pub(crate) struct CallOn {
+    pub(crate) sought: Sought,
+    /// How many of the handler's other calls come before it.
+    pub(crate) at: usize,
+    pub(crate) name: String,
+    pub(crate) args: Box<dyn Fn(&str) -> Vec<serde_json::Value> + Send + Sync>,
 }
 
 impl<'r> EventContext<'r> {
@@ -464,11 +470,10 @@ impl<'r> EventContext<'r> {
             destination: None,
             keep: false,
             updates: Vec::new(),
-            handles: Vec::new(),
+            by_handle: ByHandle::default(),
             visits: Vec::new(),
             places: Vec::new(),
             focus: None,
-            focus_handle: None,
             calls: Vec::new(),
             prepended: Vec::new(),
             feedback: Feedback::new(),
@@ -987,7 +992,29 @@ impl<'r> EventContext<'r> {
         self.keep = true;
         match component.address() {
             Address::Path(path) => self.updates.push(path),
-            Address::Handle(handle) => self.handles.push(handle),
+            Address::Handle(handle) => self.by_handle.updates.push((self.sought(handle), None)),
+        }
+    }
+
+    /// [Adds](Self::add) the component at `inner` below `component`, as the row of a list of one's own:
+    /// `cx.add_inside(&orders, "rows:12")` (#1377).
+    pub fn add_inside(&mut self, component: impl Named, inner: impl AsRef<str>) {
+        self.keep = true;
+        let inner = inner.as_ref();
+        match component.address() {
+            Address::Path(path) => self.updates.push(format!("{path}{}{inner}", ComponentPath::SEPARATOR)),
+            Address::Handle(handle) => {
+                let sought = self.sought(handle);
+                self.by_handle.updates.push((sought, Some(inner.to_owned())));
+            }
+        }
+    }
+
+    /// `handle`, which the component whose event runs asks for.
+    fn sought(&self, handle: Handle) -> Sought {
+        Sought {
+            handle,
+            from: self.path.clone(),
         }
     }
 
@@ -1020,11 +1047,16 @@ impl<'r> EventContext<'r> {
 
     fn place(&mut self, component: Address, into: Address, before: Option<Address>) {
         self.add(component.clone());
-        self.places.push(Placed {
+        let placed = Placed {
             component,
             into,
             before,
-        });
+        };
+        if placed.by_handle() {
+            self.by_handle.places.push((placed, self.path.clone()));
+        } else {
+            self.places.push(placed);
+        }
     }
 
     /// Compresses the Ajax answer to the event as `compression` says (#768), in place of what the page or the
@@ -1043,8 +1075,8 @@ impl<'r> EventContext<'r> {
     pub fn focus(&mut self, component: impl Named) {
         self.keep = true;
         match component.address() {
-            Address::Path(path) => (self.focus, self.focus_handle) = (Some(path), None),
-            Address::Handle(handle) => (self.focus, self.focus_handle) = (None, Some(handle)),
+            Address::Path(path) => (self.focus, self.by_handle.focus) = (Some(path), None),
+            Address::Handle(handle) => (self.focus, self.by_handle.focus) = (None, Some(self.sought(handle))),
         }
     }
 
@@ -1093,6 +1125,42 @@ impl<'r> EventContext<'r> {
             args,
         };
         self.calls.push((call, false));
+    }
+
+    /// Calls the function the application registered with the JavaScript client under `name`, as [`call`](Self::call)
+    /// does, with the arguments `args` makes of the id of `component`'s element (#1377), as a widget's module finds the
+    /// widget by it. The component has its markup id, as one with a [`Handle`] does.
+    ///
+    /// ```
+    /// use bails::{EventContext, Handle};
+    /// use serde_json::json;
+    ///
+    /// fn redraw(chart: &Handle, cx: &mut EventContext<'_>) {
+    ///     cx.call_on(chart, "chart.redraw", |id| vec![json!({ "id": id })]);
+    /// }
+    /// ```
+    ///
+    /// Of several components that carry a handle, as near to the component whose event runs, the function is called
+    /// for each. A handle no component carries is an error, as for [`add`](Self::add).
+    pub fn call_on(
+        &mut self,
+        component: impl Named,
+        name: impl Into<String>,
+        args: impl Fn(&str) -> Vec<serde_json::Value> + Send + Sync + 'static,
+    ) {
+        match component.address() {
+            Address::Path(path) => self.call(name, args(&[ComponentPath::MARKUP_ID_PREFIX, &path].concat())),
+            Address::Handle(handle) => {
+                self.keep = true;
+                let call = CallOn {
+                    sought: self.sought(handle),
+                    at: self.calls.len(),
+                    name: name.into(),
+                    args: Box::new(args),
+                };
+                self.by_handle.calls.push(call);
+            }
+        }
     }
 
     /// Calls the function the application registered with the JavaScript client under `name` with `args` before the
@@ -1650,9 +1718,8 @@ impl<'r> EventContext<'r> {
     pub(crate) fn take_requested(&mut self) -> Option<Requested> {
         self.keep.then(|| Requested {
             updates: std::mem::take(&mut self.updates),
-            handles: std::mem::take(&mut self.handles),
+            by_handle: std::mem::take(&mut self.by_handle),
             visits: std::mem::take(&mut self.visits),
-            focus_handle: self.focus_handle.take(),
             places: std::mem::take(&mut self.places),
             focus: self.focus.take(),
             prepended: std::mem::take(&mut self.prepended),

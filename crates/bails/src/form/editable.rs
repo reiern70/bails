@@ -241,6 +241,10 @@ where
         self.editor.is_deaf()
     }
 
+    fn carries(&self, handle: crate::Handle) -> bool {
+        self.editor.carries(handle)
+    }
+
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
         self.editor.presence(state, presence, cx);
     }
@@ -255,10 +259,6 @@ where
 
     fn has_markup_id(&self) -> bool {
         true
-    }
-
-    fn carries(&self, handle: crate::Handle) -> bool {
-        self.editor.carries(handle)
     }
 
     fn on_event<'a>(

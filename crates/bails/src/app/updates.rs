@@ -165,6 +165,13 @@ impl Wanted {
         self.calls.push(call);
     }
 
+    /// Makes `calls` among the handler's own, each after as many of them as it says; they come in that order.
+    pub(crate) fn call_among(&mut self, calls: Vec<(usize, Call)>) {
+        for (before, (at, call)) in calls.into_iter().enumerate() {
+            self.calls.insert((at + before).min(self.calls.len()), call);
+        }
+    }
+
     /// Makes `call` before the updates, after the others made then (#186).
     pub(crate) fn prepend(&mut self, call: Call) {
         self.prepended.push(call);
@@ -832,8 +839,7 @@ mod tests {
     #[test]
     fn the_root_asks_for_the_whole_page() {
         let requested = Requested {
-            handles: Vec::new(),
-            focus_handle: None,
+            by_handle: Default::default(),
             visits: Vec::new(),
             updates: vec!["count".into(), String::new()],
             places: Vec::new(),
@@ -848,8 +854,7 @@ mod tests {
     #[test]
     fn a_malformed_path_is_an_internal_error() {
         let requested = Requested {
-            handles: Vec::new(),
-            focus_handle: None,
+            by_handle: Default::default(),
             visits: Vec::new(),
             updates: vec!["form::name".into()],
             places: Vec::new(),

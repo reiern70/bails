@@ -2947,6 +2947,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
             let lang = RenderContext::escape(&language.to_string());
             cx.change(Cow::Borrowed("lang"), ChangeKind::Set(Some(lang)), true);
         }
+        cx.carry(&self.handles);
         for behavior in &self.behaviors {
             if behavior.text && behavior.name.eq_ignore_ascii_case("value") {
                 caption(markup, cx)?;

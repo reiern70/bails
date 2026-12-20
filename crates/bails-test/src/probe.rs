@@ -193,16 +193,16 @@ impl<S> Component<S> for Probe {
         true
     }
 
+    fn carries(&self, handle: Handle) -> bool {
+        handle == Self::HANDLE
+    }
+
     fn control_id(&self, id: String) -> String {
         format!("{id}-control")
     }
 
     fn is_lazy(&self) -> bool {
         true
-    }
-
-    fn carries(&self, handle: Handle) -> bool {
-        handle == Self::HANDLE
     }
 
     fn resource_body(&self, _name: &str) -> ResourceBody {

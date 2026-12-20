@@ -830,6 +830,26 @@ pub(crate) trait PagePanels: Sync {
     /// The paths of the components of the whole page that carry `handle`, also when an Ajax answer renders a part of
     /// it. The page is walked once for each handle.
     fn carriers(&self, handle: Handle) -> Result<Arc<[ComponentPath]>>;
+
+    /// The id the element of the component at `path` has: the template's, or the component's markup id; `None` when the
+    /// page has no component there.
+    fn element_id(&self, path: &ComponentPath) -> Option<String>;
+}
+
+/// The id of the element of the component at `rest` from `component`, on the way to the one at `path`.
+fn id_at<S>(
+    component: &dyn Component<S>,
+    markup: &Markup,
+    path: &ComponentPath,
+    rest: &[&str],
+    state: &S,
+) -> Option<String> {
+    let here = path.prefix(path.depth() - rest.len());
+    let Some((id, rest)) = rest.split_first() else {
+        return Some(id_of(markup, here));
+    };
+    let child = configure::asking(markup, here, || component.child(markup, state, id))?;
+    id_at(child.component(), child.markup(), path, rest, state)
 }
 
 /// The form at `rest` from `component`, on the way to the one at `path`, inside the `<form>` of the id `outermost`.
@@ -1055,10 +1075,15 @@ impl<S: Sync> PagePanels for Panels<'_, S> {
         }
         // The walk runs the application's code, so the lock is not held meanwhile.
         let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
-        let found = crate::hooks::carriers(self.root, self.state, &[handle])?;
-        let found: Arc<[ComponentPath]> = found.into_iter().flatten().collect();
+        let found: Arc<[ComponentPath]> = crate::hooks::carriers_of(self.root, self.state, handle)?.into();
         known().insert(handle, found.clone());
         Ok(found)
+    }
+
+    fn element_id(&self, path: &ComponentPath) -> Option<String> {
+        let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
+        let segments: Vec<&str> = path.segments().collect();
+        id_at(self.root, Markup::empty(), path, &segments, self.state)
     }
 }
 
