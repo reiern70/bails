@@ -203,7 +203,7 @@ pub use detach::Detach;
 pub use development::{ClientAddress, PeerAddress};
 pub use document::Document;
 pub(crate) use errors::ShownError;
-pub use errors::{DefaultErrorPages, ErrorPage, ErrorPages};
+pub use errors::{AjaxErrors, DefaultErrorPages, ErrorPage, ErrorPages};
 pub use expired::ExpiredPages;
 use expired::Restarted;
 pub use host::PageHost;
@@ -216,8 +216,8 @@ use tabs::Tabs;
 
 use crate::access::{self, AccessRule, Requested, SignInPage};
 use crate::ajax::{
-    AJAX_HEADER, BESIDE_FIELD, DOWNLOAD_PATH, FORK_FIELD, LEAVING_FIELD, LINK_KEY_SEPARATOR, STATE_FIELD, TAB_FIELD,
-    TOKEN_FIELD,
+    AJAX_HEADER, BESIDE_FIELD, DOWNLOAD_PATH, ERROR_PATH, FORK_FIELD, LEAVING_FIELD, LINK_KEY_SEPARATOR, STATE_FIELD,
+    TAB_FIELD, TOKEN_FIELD,
 };
 use crate::announce::AppListener;
 use crate::asset::{Asset, Assets, Bundle, Minifier};
@@ -484,6 +484,7 @@ pub struct AppBuilder {
     error_pages: Option<Box<dyn ErrorPages>>,
     /// The mounted pages for the errors of each kind (#1029), found at build.
     mounted_error_pages: Vec<(ErrorKind, ErrorPageOf)>,
+    ajax_errors: AjaxErrors,
     expired_pages: ExpiredPages,
     /// Where the application is reached over HTTPS, and whether every request must come that way (#184).
     https: Option<Https>,
@@ -622,6 +623,7 @@ impl Default for AppBuilder {
             base_path_stripped: false,
             error_pages: None,
             mounted_error_pages: Vec::new(),
+            ajax_errors: AjaxErrors::default(),
             expired_pages: ExpiredPages::default(),
             https: None,
             public_origin: None,
@@ -1309,6 +1311,12 @@ impl AppBuilder {
             .unwrap_or_else(|error| panic!("the error page's parameters cannot be written: {error}"));
         let page = move |routes: &Routes| routes.error_page_of::<P>(&pairs);
         self.mounted_error_pages.push((kind, Box::new(page)));
+        self
+    }
+
+    /// What the client shows when an Ajax request fails (#1138): a message by default.
+    pub fn ajax_errors(mut self, errors: AjaxErrors) -> Self {
+        self.ajax_errors = errors;
         self
     }
 
@@ -2212,6 +2220,7 @@ impl AppBuilder {
                 base,
                 base_stripped: self.base_path_stripped,
                 mounted_error_pages,
+                ajax_errors: self.ajax_errors,
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
                 expired_pages: self.expired_pages,
                 https: self.https.map(|https| https::Guard::new(https, self.https_pages)),
@@ -2402,6 +2411,8 @@ pub(crate) struct Inner {
     error_pages: Box<dyn ErrorPages>,
     /// The mounted pages for the errors of each kind (#1029).
     mounted_error_pages: HashMap<ErrorKind, routes::Home>,
+    /// What the client shows when an Ajax request fails (#1138).
+    ajax_errors: AjaxErrors,
     /// What a request for a page whose version expired is answered with (#184).
     expired_pages: ExpiredPages,
     /// What sends the requests over plain HTTP to HTTPS (#184).
@@ -3077,20 +3088,27 @@ impl Inner {
             return self.download(parts, body, begun).await;
         }
         let report = parts.uri.path() == REPORT_PATH && self.security_headers.policy().is_some_and(Csp::logs_reports);
+        let error = parts.uri.path() == ERROR_PATH && self.ajax_errors == AjaxErrors::Page;
         if report || routes::is_bails_path(parts.uri.path()) {
             let Some(begun) = begun else {
                 return match report {
                     true => self.csp_reports.answer(&parts, body).await,
+                    false if error => self.asked_error(&parts).await,
                     false => self.assets.answer(&parts, self.development_poll()),
                 };
             };
-            let resolved = if report { Resolved::CspReport } else { Resolved::Asset };
+            let resolved = match (report, error) {
+                (true, _) => Resolved::CspReport,
+                (_, true) => Resolved::AjaxError,
+                _ => Resolved::Asset,
+            };
             let (tracked, begun) = begun.tracked(resolved);
             let response = match begun {
                 Ok(()) => {
                     self.resolved(&parts, &tracked);
                     match report {
                         true => self.csp_reports.answer(&parts, body).await,
+                        false if error => self.asked_error(&parts).await,
                         false => self.assets.answer(&parts, self.development_poll()),
                     }
                 }
@@ -3934,6 +3952,10 @@ impl Inner {
             let headers = response.headers_mut();
             headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
             headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            if exchange.ajax && !exchange.resource {
+                let language = exchange.parts.extensions.get::<prefix::UrlLanguage>();
+                self.with_error_page(&mut response, error.kind(), &details, language);
+            }
             response
         } else {
             let home = self.error_home();
@@ -4050,6 +4072,9 @@ impl Inner {
             let headers = response.headers_mut();
             headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
             headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            if asks.ajax {
+                self.with_error_page(&mut response, kind, details, None);
+            }
             return response;
         }
         let home = self.error_home();

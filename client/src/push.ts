@@ -43,6 +43,8 @@ export interface Reply {
 	error?: number;
 	text?: string;
 	cookie?: string;
+	/** The URL of the error's page (#1138). */
+	page?: string;
 }
 
 /** The event on its way over the socket. */
