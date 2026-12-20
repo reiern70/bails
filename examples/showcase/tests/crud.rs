@@ -576,9 +576,10 @@ async fn delete_asks_first_and_deletes_the_product() {
     act(&mut tester, DELETE_ACTION, "3").await;
 
     assert!(is_open(&tester, "tabs:products:crud:delete"));
-    tester
-        .assert_contains(">Delete product<")
-        .assert_text("tabs:products:crud:delete:confirm:question", "Delete “Chef's knife”?");
+    tester.assert_contains(">Delete product<").assert_text(
+        "tabs:products:crud:delete:confirm:question",
+        "Delete “Chef's knife”? This cannot be undone.",
+    );
 
     tester
         .form("tabs:products:crud:delete:confirm")
