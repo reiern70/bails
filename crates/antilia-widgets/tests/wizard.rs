@@ -833,6 +833,14 @@ impl Page for TripPage {
                     OwnButton::new("suggest", |trip: &mut Trip, _| "Lima".clone_into(&mut trip.city))
                         .icon(font_awesome::WAND_MAGIC_SPARKLES),
                 )
+                .button(
+                    "when",
+                    OwnButton::new("again", |trip: &mut Trip, _| trip.wizard = WizardState::new()),
+                )
+                .on_step_changed(|trip: &mut Trip, cx, from, to| {
+                    trip.said = format!("{from} to {to}");
+                    cx.add("said");
+                })
                 .on_cancel(|trip: &mut Trip, cx| {
                     trip.name.clear();
                     "Cancelled.".clone_into(&mut trip.said);
@@ -865,7 +873,7 @@ async fn trip(javascript: bool) -> Tester {
     let texts = Texts::builder()
         .add(
             "en",
-            "who = Who\nwhere = Where { $name } goes\nwhen = When\ncheck = Check\nsuggest = Suggest a city\n",
+            "who = Who\nwhere = Where { $name } goes\nwhen = When\ncheck = Check\nsuggest = Suggest a city\nagain = Start again\n",
         )
         .widget_texts(&["en"])
         .build()
@@ -1023,6 +1031,45 @@ async fn a_crumb_goes_back_to_its_step_with_and_without_the_client() {
         assert_eq!(trip_step(&tester), "where", "javascript: {javascript}");
         tester.assert_value("wizard:form:body:where:city", "Quito");
         assert!(tester.element("wizard:form:before:crumb:where").is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_change_of_step_runs_its_handler_with_and_without_the_client() {
+    for javascript in [true, false] {
+        let mut tester = trip(javascript).await;
+        // Refused: the step does not change.
+        tester.form("wizard:form").submit_with("next").await;
+        tester.assert_text("said", "");
+        tester
+            .form("wizard:form")
+            .fill("body:who:name", "Ana")
+            .submit_with("next")
+            .await;
+        tester.assert_text("said", "who to where");
+        if javascript {
+            tester.assert_updated("said").assert_updated("wizard");
+        }
+        tester.form("wizard:form").submit_with("previous").await;
+        tester.assert_text("said", "where to who");
+        tester.form("wizard:form").submit_with("next").await;
+        tester
+            .form("wizard:form")
+            .fill("body:where:city", "Quito")
+            .submit_with("next")
+            .await;
+        tester.assert_text("said", "where to when");
+        tester.form("wizard:form").submit_with("last").await;
+        tester.assert_text("said", "when to check");
+        tester.click("wizard:form:before:crumb:when:link").await;
+        tester.assert_text("said", "check to when");
+        tester.form("wizard:form").submit_with("own:again").await;
+        assert_eq!(trip_step(&tester), "who");
+        tester.assert_text("said", "when to who");
+        tester.form("wizard:form").submit_with("last").await;
+        tester.assert_text("said", "who to check");
+        tester.form("wizard:form").submit_with("first").await;
+        tester.assert_text("said", "check to who");
     }
 }
 
