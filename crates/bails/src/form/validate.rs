@@ -4,6 +4,8 @@
 use std::borrow::Cow;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
+use super::Bounds;
+use super::bounds::on_step;
 use crate::model::Lens;
 use crate::text::Scope;
 use crate::{Arg, Args, BoxFuture, ComponentPath, Language, PageContext, Result, Texts, TextsBuilder};
@@ -125,6 +127,8 @@ pub struct ValidationError {
     args: Args,
     named: Vec<(Cow<'static, str>, Named)>,
     at: Option<String>,
+    /// The error [`and`](Self::and) added, with the one added after it.
+    more: Option<Box<ValidationError>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -151,6 +155,7 @@ impl ValidationError {
             args: Args::new(),
             named: Vec::new(),
             at: None,
+            more: None,
         }
     }
 
@@ -161,6 +166,7 @@ impl ValidationError {
             args: Args::new(),
             named: Vec::new(),
             at: None,
+            more: None,
         }
     }
 
@@ -184,6 +190,59 @@ impl ValidationError {
         self
     }
 
+    /// The error, and `other` after it (#1162): a validator that finds several things wrong reports them all, as
+    /// Wicket's `IValidatable.error` called more than once. Each has its own message, in this order, and, in a form's
+    /// validator, its own [`at`](Self::at). What the other methods set or tell is of the first alone.
+    ///
+    /// ```
+    /// use bails::form::ValidationError;
+    ///
+    /// let both = ValidationError::new("too-plain").and(ValidationError::new("needs-a-digit"));
+    /// ```
+    pub fn and(mut self, other: ValidationError) -> Self {
+        let mut last = &mut self.more;
+        while let Some(error) = last {
+            last = &mut error.more;
+        }
+        *last = Some(Box::new(other));
+        self
+    }
+
+    /// What a validator that found `errors` gives: `Ok` when there are none, else the first [and](Self::and) the others
+    /// (#1162).
+    ///
+    /// ```
+    /// use bails::form::{Length, ValidationError, Validator};
+    ///
+    /// fn strong(password: &String) -> Result<(), ValidationError> {
+    ///     let digit = password.chars().any(|c| c.is_ascii_digit());
+    ///     ValidationError::all(
+    ///         Length::min(12)
+    ///             .validate(password)
+    ///             .err()
+    ///             .into_iter()
+    ///             .chain((!digit).then(|| ValidationError::new("needs-a-digit"))),
+    ///     )
+    /// }
+    /// # assert!(strong(&"short".to_owned()).is_err());
+    /// # assert!(strong(&"long enough 1".to_owned()).is_ok());
+    /// ```
+    pub fn all(errors: impl IntoIterator<Item = ValidationError>) -> Result<(), ValidationError> {
+        errors.into_iter().reduce(Self::and).map_or(Ok(()), Err)
+    }
+
+    /// The error alone, then each of those [`and`](Self::and) added.
+    pub(crate) fn split(mut self) -> Vec<ValidationError> {
+        let mut errors = Vec::new();
+        let mut more = self.more.take();
+        errors.push(self);
+        while let Some(mut error) = more {
+            more = error.more.take();
+            errors.push(*error);
+        }
+        errors
+    }
+
     /// The same error, of a validator whose paths are from the component at `prefix`: those of [`at`](Self::at) and
     /// [`with_label`](Self::with_label) are from the form then.
     pub fn within(mut self, prefix: &str) -> Self {
@@ -194,6 +253,7 @@ impl ValidationError {
         for path in labels.chain(&mut self.at) {
             *path = format!("{prefix}{}{path}", ComponentPath::SEPARATOR);
         }
+        self.more = self.more.map(|error| Box::new(error.within(prefix)));
         self
     }
 
@@ -248,7 +308,7 @@ impl ValidationError {
 /// Any `Fn(&T) -> Result<(), ValidationError>` is a validator; Bails brings [`Length`], [`Range`], [`Email`], [`Url`],
 /// the form's [`Equal`] and, with the `regex` feature, [`Pattern`].
 pub trait Validator<T: ?Sized>: Send + Sync {
-    /// `Ok` when `value` passes; else why not.
+    /// `Ok` when `value` passes; else why not, for [several](ValidationError::all) reasons at times.
     fn validate(&self, value: &T) -> Result<(), ValidationError>;
 
     /// As [`validate`](Self::validate), which it calls by default, for a field whose input is being read with `cx`: a
@@ -279,6 +339,15 @@ pub trait Validator<T: ?Sized>: Send + Sync {
     fn validate_in(&self, value: &T, cx: &PageContext<'_>) -> Result<(), ValidationError> {
         let _ = cx;
         self.validate(value)
+    }
+
+    /// The bounds it keeps the value between, which a [`TextField`](crate::TextField) writes into its element (#1159),
+    /// so the browser keeps them too: those of a [`Range`] and a [`StepRange`]; none by default.
+    fn bounds(&self) -> Bounds<T>
+    where
+        T: Sized,
+    {
+        Bounds::default()
     }
 }
 
@@ -585,6 +654,9 @@ where
 /// `out-of-range` with both. The bounds belong to the range, and are the message's arguments as they are any text's
 /// (#244): an integer as it is, a decimal or a date in the request's locale, `0,01` and `31/12/2026` in Spain. A type
 /// of an application's own is a bound once it converts into an [`Arg`].
+///
+/// A [`TextField`](crate::TextField) writes them as its element's `min` and `max` when the template's `type` is
+/// `number`, `range`, `date`, `time` or `datetime-local` (#1159); a stricter one in the template stays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Range<T> {
     min: Option<T>,
@@ -615,9 +687,34 @@ impl<T> Range<T> {
             max: Some(max),
         }
     }
+
+    /// The same range, of the values `step` apart alone, counted from its smallest, or from [`Steps::origin`] without
+    /// one (#1159): see [`StepRange`].
+    ///
+    /// ```
+    /// use bails::form::{Range, Validator};
+    ///
+    /// let boxes = Range::between(6, 60).step(6);
+    /// assert!(boxes.validate(&12).is_ok());
+    /// assert!(boxes.validate(&13).is_err());
+    /// ```
+    pub fn step(self, step: T::Step) -> StepRange<T>
+    where
+        T: Steps,
+    {
+        StepRange { range: self, step }
+    }
 }
 
 impl<T: PartialOrd + Clone + Into<Arg> + Send + Sync> Validator<T> for Range<T> {
+    fn bounds(&self) -> Bounds<T> {
+        Bounds {
+            min: self.min.clone(),
+            max: self.max.clone(),
+            step: None,
+        }
+    }
+
     fn validate(&self, value: &T) -> Result<(), ValidationError> {
         let small = self.min.as_ref().is_some_and(|min| value < min);
         let large = self.max.as_ref().is_some_and(|max| value > max);
@@ -639,10 +736,256 @@ impl<T: PartialOrd + Clone + Into<Arg> + Send + Sync> Validator<T> for Range<T> 
 
 /// An empty optional value is not checked.
 impl<T: PartialOrd + Clone + Into<Arg> + Send + Sync> Validator<Option<T>> for Range<T> {
+    fn bounds(&self) -> Bounds<Option<T>> {
+        let bounds = Validator::<T>::bounds(self);
+        Bounds {
+            min: bounds.min.map(Some),
+            max: bounds.max.map(Some),
+            step: bounds.step,
+        }
+    }
+
     fn validate(&self, value: &Option<T>) -> Result<(), ValidationError> {
         value
             .as_ref()
             .map_or(Ok(()), |value| Validator::<T>::validate(self, value))
+    }
+}
+
+/// A value a [`StepRange`] takes in steps (#1159): the numbers, whose step is a number; a `NaiveDate`, whose step is of
+/// days; and a `NaiveTime` and a `NaiveDateTime`, whose step is of seconds.
+pub trait Steps: Sized {
+    /// How far one value is from the next.
+    type Step: Clone + Send + Sync;
+
+    /// Where the steps are counted from without a smallest value, as HTML counts them: `0`, `1970-01-01`, `00:00`.
+    fn origin() -> Self;
+
+    /// Whether the value is a whole number of steps from `from`; any is when `step` is not more than nothing.
+    fn on_step(&self, from: &Self, step: &Self::Step) -> bool;
+
+    /// The step as HTML writes it, `0.01`.
+    fn step_input(step: &Self::Step) -> String;
+
+    /// The step in a message.
+    fn step_arg(step: &Self::Step) -> Arg;
+}
+
+macro_rules! integer_steps {
+    ($($integer:ty),*) => {
+        $(
+            impl Steps for $integer {
+                type Step = $integer;
+
+                fn origin() -> Self {
+                    0
+                }
+
+                fn on_step(&self, from: &Self, step: &Self) -> bool {
+                    *step < 1 || self.rem_euclid(*step) == from.rem_euclid(*step)
+                }
+
+                fn step_input(step: &Self) -> String {
+                    step.to_string()
+                }
+
+                fn step_arg(step: &Self) -> Arg {
+                    Arg::from(*step)
+                }
+            }
+        )*
+    };
+}
+
+integer_steps!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
+
+impl Steps for f64 {
+    type Step = f64;
+
+    fn origin() -> Self {
+        0.0
+    }
+
+    fn on_step(&self, from: &Self, step: &Self) -> bool {
+        // A step that is no number is none.
+        step.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) || on_step((self - from) / step)
+    }
+
+    fn step_input(step: &Self) -> String {
+        step.to_string()
+    }
+
+    fn step_arg(step: &Self) -> Arg {
+        Arg::from(*step)
+    }
+}
+
+#[cfg(feature = "decimal")]
+impl Steps for rust_decimal::Decimal {
+    type Step = rust_decimal::Decimal;
+
+    fn origin() -> Self {
+        Self::ZERO
+    }
+
+    fn on_step(&self, from: &Self, step: &Self) -> bool {
+        *step <= Self::ZERO
+            || self
+                .checked_sub(*from)
+                .and_then(|apart| apart.checked_rem(*step))
+                .is_some_and(|rest| rest.is_zero())
+    }
+
+    fn step_input(step: &Self) -> String {
+        step.to_string()
+    }
+
+    fn step_arg(step: &Self) -> Arg {
+        Arg::from(*step)
+    }
+}
+
+#[cfg(feature = "chrono")]
+impl Steps for chrono::NaiveDate {
+    type Step = u32;
+
+    fn origin() -> Self {
+        chrono::DateTime::UNIX_EPOCH.date_naive()
+    }
+
+    fn on_step(&self, from: &Self, days: &u32) -> bool {
+        *days == 0 || (*self - *from).num_days() % i64::from(*days) == 0
+    }
+
+    fn step_input(days: &u32) -> String {
+        days.to_string()
+    }
+
+    fn step_arg(days: &u32) -> Arg {
+        Arg::from(*days)
+    }
+}
+
+/// Whether `apart` is a whole number of steps of `seconds`.
+#[cfg(feature = "chrono")]
+fn seconds_apart(apart: chrono::TimeDelta, seconds: u32) -> bool {
+    seconds == 0 || (apart.subsec_nanos() == 0 && apart.num_seconds() % i64::from(seconds) == 0)
+}
+
+/// A step of `seconds` in a message: `00:15`, or the seconds from a day on.
+#[cfg(feature = "chrono")]
+fn seconds_arg(seconds: u32) -> Arg {
+    chrono::NaiveTime::from_num_seconds_from_midnight_opt(seconds, 0).map_or_else(|| Arg::from(seconds), Arg::from)
+}
+
+#[cfg(feature = "chrono")]
+impl Steps for chrono::NaiveTime {
+    type Step = u32;
+
+    fn origin() -> Self {
+        Self::MIN
+    }
+
+    fn on_step(&self, from: &Self, seconds: &u32) -> bool {
+        seconds_apart(*self - *from, *seconds)
+    }
+
+    fn step_input(seconds: &u32) -> String {
+        seconds.to_string()
+    }
+
+    fn step_arg(seconds: &u32) -> Arg {
+        seconds_arg(*seconds)
+    }
+}
+
+#[cfg(feature = "chrono")]
+impl Steps for chrono::NaiveDateTime {
+    type Step = u32;
+
+    fn origin() -> Self {
+        chrono::DateTime::UNIX_EPOCH.naive_utc()
+    }
+
+    fn on_step(&self, from: &Self, seconds: &u32) -> bool {
+        seconds_apart(*self - *from, *seconds)
+    }
+
+    fn step_input(seconds: &u32) -> String {
+        seconds.to_string()
+    }
+
+    fn step_arg(seconds: &u32) -> Arg {
+        seconds_arg(*seconds)
+    }
+}
+
+/// Checks that a value lies in a [`Range`] and is one of its steps (#1159): what a range gives, or `off-step`, with
+/// `$step` and `$min`, where the steps are counted from. A [`TextField`](crate::TextField) writes the step as its
+/// element's `step`, where it writes the bounds.
+///
+/// ```
+/// use bails::form::StepRange;
+/// use bails::{TextField, lens};
+///
+/// struct Product {
+///     price: f64,
+/// }
+///
+/// let price = TextField::new(lens!(Product => price)).validator(StepRange::new(0.05));
+/// # fn of<C: bails::Component<Product>>(_: C) {}
+/// # of(price);
+/// ```
+pub struct StepRange<T: Steps> {
+    range: Range<T>,
+    step: T::Step,
+}
+
+impl<T: Steps> StepRange<T> {
+    /// Any value `step` apart from the next, counted from [`Steps::origin`]. [`Range::step`] gives one its bounds.
+    pub fn new(step: T::Step) -> Self {
+        Self {
+            range: Range { min: None, max: None },
+            step,
+        }
+    }
+}
+
+impl<T: Steps + PartialOrd + Clone + Into<Arg> + Send + Sync> Validator<T> for StepRange<T> {
+    fn validate(&self, value: &T) -> Result<(), ValidationError> {
+        Validator::<T>::validate(&self.range, value)?;
+        let from = self.range.min.clone().unwrap_or_else(T::origin);
+        if value.on_step(&from, &self.step) {
+            return Ok(());
+        }
+        Err(ValidationError::new("off-step")
+            .with("step", T::step_arg(&self.step))
+            .with("min", from))
+    }
+
+    fn bounds(&self) -> Bounds<T> {
+        Bounds {
+            step: Some(T::step_input(&self.step)),
+            ..Validator::<T>::bounds(&self.range)
+        }
+    }
+}
+
+/// An empty optional value is not checked.
+impl<T: Steps + PartialOrd + Clone + Into<Arg> + Send + Sync> Validator<Option<T>> for StepRange<T> {
+    fn validate(&self, value: &Option<T>) -> Result<(), ValidationError> {
+        value
+            .as_ref()
+            .map_or(Ok(()), |value| Validator::<T>::validate(self, value))
+    }
+
+    fn bounds(&self) -> Bounds<Option<T>> {
+        let bounds = Validator::<T>::bounds(self);
+        Bounds {
+            min: bounds.min.map(Some),
+            max: bounds.max.map(Some),
+            step: bounds.step,
+        }
     }
 }
 
@@ -809,6 +1152,148 @@ impl Validator<String> for Url {
 
 /// An empty optional text is not checked.
 impl Validator<Option<String>> for Url {
+    fn validate(&self, value: &Option<String>) -> Result<(), ValidationError> {
+        value
+            .as_deref()
+            .map_or(Ok(()), |value| Validator::<str>::validate(self, value))
+    }
+}
+
+/// A network of payment cards, which a [`CreditCard`] validator may ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CardNetwork {
+    /// American Express.
+    AmericanExpress,
+    /// Diners Club.
+    DinersClub,
+    /// Discover.
+    Discover,
+    /// JCB.
+    Jcb,
+    /// Maestro.
+    Maestro,
+    /// Mastercard.
+    Mastercard,
+    /// UnionPay.
+    UnionPay,
+    /// Visa.
+    Visa,
+}
+
+impl CardNetwork {
+    /// Whether `digits`, at least 12 of them, start and end as a number of the network does.
+    fn issues(self, digits: &[u8]) -> bool {
+        let start = digits[..4]
+            .iter()
+            .fold(0, |start, digit| start * 10 + u32::from(*digit));
+        let length = digits.len();
+        match self {
+            Self::AmericanExpress => matches!(start, 3400..=3499 | 3700..=3799) && length == 15,
+            Self::DinersClub => {
+                matches!(start, 3000..=3059 | 3095 | 3600..=3699 | 3800..=3999) && (14..=19).contains(&length)
+            }
+            Self::Discover => matches!(start, 6011 | 6440..=6599) && (16..=19).contains(&length),
+            Self::Jcb => matches!(start, 3528..=3589) && (16..=19).contains(&length),
+            Self::Maestro => matches!(start, 5000..=5099 | 5600..=5899 | 6300..=6399 | 6700..=6799),
+            Self::Mastercard => matches!(start, 2221..=2720 | 5100..=5599) && length == 16,
+            Self::UnionPay => matches!(start, 6200..=6299) && (16..=19).contains(&length),
+            Self::Visa => matches!(start, 4000..=4999) && matches!(length, 13 | 16 | 19),
+        }
+    }
+}
+
+/// Checks that a text is the number of a payment card: `not-a-card-number`. 12 to 19 digits whose last one is the
+/// check digit of the others, with at most one space or hyphen between two digits; of any network, unless
+/// [`of`](Self::of) names those taken. It does not tell whether the card exists.
+///
+/// ```
+/// use bails::form::{CardNetwork, CreditCard, Validator};
+///
+/// assert!(CreditCard::new().validate("4111 1111 1111 1111").is_ok());
+/// assert!(CreditCard::of([CardNetwork::Mastercard]).validate("4111 1111 1111 1111").is_err());
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CreditCard {
+    networks: Option<Vec<CardNetwork>>,
+}
+
+impl CreditCard {
+    /// A card of any network.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A card of one of `networks`.
+    pub fn of(networks: impl IntoIterator<Item = CardNetwork>) -> Self {
+        Self {
+            networks: Some(networks.into_iter().collect()),
+        }
+    }
+
+    /// The digits of `value`, when nothing else is there but a space or a hyphen between two of them.
+    fn digits(value: &str) -> Option<Vec<u8>> {
+        // 19 digits with a separator between every two.
+        if value.len() > 37 {
+            return None;
+        }
+        let mut digits = Vec::with_capacity(19);
+        let mut after_digit = false;
+        for byte in value.bytes() {
+            match byte {
+                b'0'..=b'9' => digits.push(byte - b'0'),
+                b' ' | b'-' if after_digit => {}
+                _ => return None,
+            }
+            after_digit = byte.is_ascii_digit();
+        }
+        (after_digit && (12..=19).contains(&digits.len())).then_some(digits)
+    }
+
+    /// Whether the last digit checks the others, by the Luhn algorithm.
+    fn checks_out(digits: &[u8]) -> bool {
+        let sum: u32 = digits
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(place, digit)| match (place % 2, u32::from(*digit)) {
+                (0, digit) => digit,
+                (_, digit) if digit > 4 => digit * 2 - 9,
+                (_, digit) => digit * 2,
+            })
+            .sum();
+        sum.is_multiple_of(10)
+    }
+
+    fn is_card(&self, value: &str) -> bool {
+        Self::digits(value).is_some_and(|digits| {
+            Self::checks_out(&digits)
+                && self
+                    .networks
+                    .as_ref()
+                    .is_none_or(|networks| networks.iter().any(|network| network.issues(&digits)))
+        })
+    }
+}
+
+impl Validator<str> for CreditCard {
+    fn validate(&self, value: &str) -> Result<(), ValidationError> {
+        if self.is_card(value) {
+            Ok(())
+        } else {
+            Err(ValidationError::new("not-a-card-number"))
+        }
+    }
+}
+
+impl Validator<String> for CreditCard {
+    fn validate(&self, value: &String) -> Result<(), ValidationError> {
+        Validator::<str>::validate(self, value)
+    }
+}
+
+/// An empty optional text is not checked.
+impl Validator<Option<String>> for CreditCard {
     fn validate(&self, value: &Option<String>) -> Result<(), ValidationError> {
         value
             .as_deref()
@@ -1042,6 +1527,49 @@ mod tests {
     }
 
     #[test]
+    fn card_numbers_need_their_length_their_check_digit_and_their_network() {
+        use CardNetwork::{
+            AmericanExpress, DinersClub, Discover, Jcb, Maestro, Mastercard, UnionPay, Visa as VisaCard,
+        };
+        for (network, number) in [
+            (VisaCard, "4111 1111 1111 1111"),
+            (VisaCard, "4222222222222"),
+            (Mastercard, "5555-5555-5555-4444"),
+            (Mastercard, "2223003122003222"),
+            (AmericanExpress, "3782 822463 10005"),
+            (DinersClub, "30569309025904"),
+            (Discover, "6011111111111117"),
+            (Jcb, "3530111333300000"),
+            (Maestro, "6759649826438453"),
+            (UnionPay, "6200000000000005"),
+        ] {
+            assert_eq!(CreditCard::new().validate(number), Ok(()), "{number}");
+            assert_eq!(CreditCard::of([network]).validate(number), Ok(()), "{number}");
+            let other = if network == VisaCard { Mastercard } else { VisaCard };
+            assert!(CreditCard::of([other]).validate(number).is_err(), "{number}");
+        }
+        for number in [
+            "",
+            "4111 1111 1111 1112",
+            "4111  1111 1111 1111",
+            " 4111111111111111",
+            "4111111111111111-",
+            "4111.1111.1111.1111",
+            "٤111111111111111",
+            "0000 0000 000",
+            "00000000000000000000",
+        ] {
+            assert_eq!(
+                CreditCard::new().validate(number),
+                Err(ValidationError::new("not-a-card-number")),
+                "{number}"
+            );
+        }
+        assert!(CreditCard::of([]).validate("4111111111111111").is_err());
+        assert_eq!(CreditCard::new().validate(&None::<String>), Ok(()));
+    }
+
+    #[test]
     fn urls_need_one_of_their_schemes_and_a_host() {
         let web = Url::new();
         for good in [
@@ -1176,6 +1704,7 @@ mod tests {
                         }
                         "not-json" => args.with("line", "2").with("column", "8"),
                         "not-equal" => args.with("other", "Email"),
+                        "off-step" => args.with("step", bound).with("min", bound),
                         "file-too-large" => args.with("file", "a.png").with("size", "2 MB"),
                         "files-too-large" => args.with("size", "2 MB"),
                         "too-many-files" => args.with("count", bound),
@@ -1265,7 +1794,8 @@ mod tests {
             .with("schemes", "http")
             .with("other", "Email")
             .with("line", "2")
-            .with("column", "8");
+            .with("column", "8")
+            .with("step", 5);
         for key in keys("en") {
             let text = default_message(key, &args).unwrap().unwrap();
             // The one message of a form, which names no field, and the one that is no message.

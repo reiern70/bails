@@ -24,9 +24,10 @@ use std::sync::{Mutex, PoisonError};
 use bails_template::template::CAPTION_TYPES;
 
 use crate::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
+use crate::app::document::Outside;
 use crate::app::panics;
 use crate::app::routes::{Route, Routes};
-use crate::form::{Feedback, FeedbackPanel, FormPart, PagePanels};
+use crate::form::{Feedback, FeedbackPanel, FormPart, PagePanels, no_panel_shows};
 use crate::given::{self, Gifts, Given};
 use crate::html::{escape, escape_owned};
 use crate::html_attributes::{self, HtmlAttributes};
@@ -1146,6 +1147,8 @@ pub struct RenderContext<'r> {
     markup: usize,
     /// Where the application's pages and resources are mounted; none outside an application.
     routes: Option<&'r Routes>,
+    /// How a document outside a page writes its URLs (#1124); none in a page.
+    outside: Option<&'r Outside<'r>>,
     /// The depth of the first element written, or placeholder, and its `id`, when it has one (#140): an Ajax update
     /// (#10) checks that it is the updated component's own, and that the page can find it.
     first: Option<(usize, Option<String>)>,
@@ -1290,6 +1293,7 @@ impl<'r> RenderContext<'r> {
             scope,
             markup: 0,
             routes: None,
+            outside: None,
             first: None,
             id_wanted: Cell::new(true),
             tag_written: false,
@@ -1460,6 +1464,29 @@ impl<'r> RenderContext<'r> {
         self
     }
 
+    /// Renders a document outside a page (#1124), in `style`.
+    pub(crate) fn with_outside(mut self, outside: &'r Outside<'r>, style: Option<crate::Style>) -> Self {
+        self.outside = Some(outside);
+        self.style = style;
+        self
+    }
+
+    /// `url`, a page's or a mounted resource's, as it is written where this renders.
+    fn mounted_url(&self, url: String) -> String {
+        match self.outside {
+            Some(outside) => outside.mounted(url),
+            None => url,
+        }
+    }
+
+    /// `url`, an asset's or a path written by hand, as it is written where this renders.
+    fn own_url(&self, url: String) -> String {
+        match self.outside {
+            Some(outside) => outside.full(url),
+            None => url,
+        }
+    }
+
     /// Writes the URLs of the pages and resources mounted in `routes`, as the application does.
     pub(crate) fn with_routes(mut self, routes: &'r Routes) -> Self {
         self.routes = Some(routes);
@@ -1613,8 +1640,12 @@ impl<'r> RenderContext<'r> {
         if !messages.is_empty()
             && let Some(panels) = self.panels
         {
-            let panels = panels.all()?;
-            messages.retain(|message| !panels.iter().any(|panel| panel.holds(message)));
+            let kept: Vec<_> = self
+                .kept_messages()
+                .into_iter()
+                .filter_map(|(_, message)| message)
+                .collect();
+            messages = no_panel_shows(panels.all()?, messages, self.feedback, &kept);
         }
         Ok(messages)
     }
@@ -1625,6 +1656,26 @@ impl<'r> RenderContext<'r> {
     /// renders reads them all. None outside a request.
     pub fn next_page_messages(&self) -> Vec<crate::form::Message> {
         crate::form::Message::of_next_page(self.left_for_next_page(crate::form::NEXT_PAGE_MESSAGES))
+    }
+
+    /// The messages kept for the next page the browser shows, each with its place among them, `None` for one that does
+    /// not read. They stay kept.
+    pub(crate) fn kept_messages(&self) -> Vec<(usize, Option<crate::form::Message>)> {
+        self.page
+            .as_ref()
+            .map(|page| page.peek_next_page(crate::form::NEXT_PAGE_MESSAGES))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|kept| crate::form::Message::of_next_page(vec![kept]).pop())
+            .enumerate()
+            .collect()
+    }
+
+    /// Takes the messages at `places` among those kept for the next page.
+    pub(crate) fn take_kept_messages(&self, places: &[usize]) {
+        if let Some(page) = self.page.as_ref().filter(|_| !places.is_empty()) {
+            page.take_next_page(crate::form::NEXT_PAGE_MESSAGES, places);
+        }
     }
 
     /// The values a handler left under `key` for the next page the browser shows, with
@@ -1845,8 +1896,9 @@ impl<'r> RenderContext<'r> {
         if let Some(own) = self.given::<crate::text::ComponentLanguage>() {
             return &own.0;
         }
-        match &self.page {
-            Some(page) if page.language() == &self.language => page.locale(),
+        match (&self.page, self.outside) {
+            (Some(page), _) if page.language() == &self.language => page.locale(),
+            (None, Some(outside)) => &outside.locale,
             _ => &self.language,
         }
     }
@@ -1869,6 +1921,7 @@ impl<'r> RenderContext<'r> {
     /// added it. A missing text is an error, as for [`text`](Self::text).
     pub fn message_text(&self, message: &crate::form::Message) -> Result<String> {
         let (language, locale) = self.texts.of_component(self.given(), &self.language, self.locale());
+        crate::form::note_shown(message);
         message.text_in(self.texts, &language, locale)
     }
 
@@ -1955,7 +2008,7 @@ impl<'r> RenderContext<'r> {
     pub fn full_url(&self, url: &str) -> String {
         match &self.page {
             Some(page) => page.full_url(url),
-            None => url.to_owned(),
+            None => self.own_url(url.to_owned()),
         }
     }
 
@@ -2018,7 +2071,7 @@ impl<'r> RenderContext<'r> {
     /// An error of kind [`Internal`](ErrorKind::Internal) when `P` is not mounted, when `params` do not fit its path,
     /// or when the component is rendered outside an application, as by a test of the component alone.
     pub fn url_of<P: DataPage>(&self, params: &P::Params) -> Result<String> {
-        self.page_routes()?.url_of::<P>(params)
+        self.page_routes()?.url_of::<P>(params).map(|url| self.mounted_url(url))
     }
 
     /// Whether the page being rendered is `P` with `params` (#159), so a link to it is the current one of its menu: its
@@ -2063,7 +2116,7 @@ impl<'r> RenderContext<'r> {
     fn current_link(&self, routes: &Routes, route: &Route, written: String) -> Result<(String, bool)> {
         let url = routes.mapped(route, written.clone())?;
         let current = crate::app::routes::is_shown(&written, &url, self.page_url());
-        Ok((url, current))
+        Ok((self.mounted_url(url), current))
     }
 
     fn page_routes(&self) -> Result<&'r Routes> {
@@ -2087,7 +2140,7 @@ impl<'r> RenderContext<'r> {
                 "the URLs of resources are known only in an application's pages",
             )
         })?;
-        routes.url_of_resource::<R>(params)
+        routes.url_of_resource::<R>(params).map(|url| self.mounted_url(url))
     }
 
     /// The URL of `asset` (#61), for the component to write into its markup, `<img src="…">`: its form's (#245)
@@ -2097,7 +2150,7 @@ impl<'r> RenderContext<'r> {
     /// path.
     pub fn url_of_asset(&self, asset: &crate::asset::Asset) -> String {
         let asset = asset.in_form(self.style(), self.locale());
-        crate::app::base::join(self.routes.and_then(Routes::base), asset.url())
+        self.own_url(crate::app::base::join(self.routes.and_then(Routes::base), asset.url()))
     }
 
     /// The URL of `path`, a path within the application the code writes by hand (#331), as a static file's,
@@ -2109,6 +2162,7 @@ impl<'r> RenderContext<'r> {
     /// segment, or holds a space, a control character or a backslash.
     pub fn url_of_path(&self, path: &str) -> Result<String> {
         crate::app::base::join_path(self.routes.and_then(Routes::base), path)
+            .map(|url| self.own_url(url))
             .map_err(|problem| Error::new(ErrorKind::Internal, problem))
     }
 
@@ -2116,7 +2170,8 @@ impl<'r> RenderContext<'r> {
     /// for a link a component writes, as a site's logo is: `None` when the application has none, or outside a page, as
     /// in tests of components. An error when a URL listener fails.
     pub fn home_url(&self) -> Result<Option<String>> {
-        self.routes.map_or(Ok(None), Routes::home_url)
+        let home = self.routes.map_or(Ok(None), Routes::home_url)?;
+        Ok(home.map(|url| self.mounted_url(url)))
     }
 
     /// Whether the component being rendered and all its ancestors are enabled, so its events may be sent.

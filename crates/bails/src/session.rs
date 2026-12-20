@@ -1282,6 +1282,14 @@ impl RequestSession {
             .collect()
     }
 
+    /// Keeps the values at `places` among those under `key` no longer than this request, which shows them.
+    pub(crate) fn take_next_page(&mut self, key: &str, places: &[usize]) {
+        let kept = self.next.iter_mut().filter(|value| value.key == key);
+        for (_, value) in kept.enumerate().filter(|(place, _)| places.contains(place)) {
+            value.shown = true;
+        }
+    }
+
     /// The values kept under `key` for the next page the browser shows (#278), oldest first, those this request showed
     /// already as well; they stay kept.
     pub(crate) fn peek_next_page(&self, key: &str) -> Vec<serde_json::Value> {
