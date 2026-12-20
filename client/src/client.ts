@@ -40,6 +40,8 @@ import {
 	FORK_META,
 	WARNING_META,
 	HEAD_ATTRIBUTE,
+	LEAVING_FIELD,
+	LEAVING_LIMIT,
 	LINK_KEY_SEPARATOR,
 	MARK_META,
 	PAGE_META,
@@ -200,6 +202,8 @@ export type Parameters = (attrs: Attributes) => Record<string, string | string[]
 export interface Api {
 	/** With `veil`, the call veils that element (#601), as a call from inside an element with `data-bails-veil`. */
 	fire(element: Element, event: string, fields?: Fields, veil?: Element): boolean;
+	/** Sends the event as the page is left (#1219), in `beforeunload` or `pagehide`: nothing hears its answer. */
+	leave(element: Element, event: string, fields?: Fields): boolean;
 	register(name: string, fn: (...args: never[]) => unknown): void;
 	ajaxCallListener(name: string, listener: AjaxCallListener): void;
 	parameters(name: string, fn: Parameters): void;
@@ -453,6 +457,8 @@ export class Client {
 	/** The ids of the updates whose control matched by place and renamed was warned of (#857). */
 	readonly #renamedWarned = new Set<string>();
 	#editCount = 0;
+	/** The bytes of the events sent as the page is left that are on their way (#1219). */
+	#leavingBytes = 0;
 	/** The connection for what the server pushes (#13). */
 	readonly #push: PushConnection | null;
 	/** Aborts the request that asks why the connection failed (#139). */
@@ -812,6 +818,7 @@ export class Client {
 		const base = (): string => this.#base() ?? '';
 		return Object.freeze({
 			fire: (element: Element, event: string, fields?: Fields, veil?: Element) => this.fire(element, event, fields, veil),
+			leave: (element: Element, event: string, fields?: Fields) => this.leave(element, event, fields),
 			register: (name: string, fn: (...args: never[]) => unknown) => this.register(name, fn),
 			ajaxCallListener: (name: string, listener: AjaxCallListener) => this.ajaxCallListener(name, listener),
 			parameters: (name: string, fn: Parameters) => this.parameters(name, fn),
@@ -881,6 +888,55 @@ export class Client {
 			request.region = veil;
 		}
 		this.#take(request);
+		return true;
+	}
+
+	/**
+	 * Sends `event` as {@link fire}, but at once, as the page is left (#1219): out of the queue, in a request that outlives
+	 * the page, whose answer nothing hears. It spends no render, so a page that stays after all goes on as it was.
+	 *
+	 * @returns whether it was sent
+	 */
+	leave(element: Element, event: string, fields?: Fields): boolean {
+		if (!isElement(element) || typeof event !== 'string' || !/^[A-Za-z0-9-]+$/.test(event)) {
+			throw new TypeError('Bails: leave with an event, named with ASCII letters, digits and -, at an element');
+		}
+		const attribute = EVENT_ATTRIBUTE_PREFIX + event;
+		const source = element.closest(`[${attribute}]`);
+		const url = source && eventUrlOf(source, attribute);
+		if (!source || !url || this.#stopped || this.#duplicated || this.#checking) {
+			return false;
+		}
+		const request = requestOf(url, source, event, fieldsOf(fields));
+		this.#addParameters(request);
+		const sent = sentFields(request.attrs.ep);
+		if (sent.some(([, value]) => typeof value !== 'string')) {
+			return false;
+		}
+		const form = bodyOf(this.#document, sent, [meta(this.#document, STATE_FIELD), meta(this.#document, TOKEN_FIELD), this.#tabId()]);
+		form.append(LEAVING_FIELD, '1');
+		// URL-encoded, so a character is a byte.
+		const body = form.toString();
+		// Past the browser's limit a request that outlives the page is refused: a plain one may still get there.
+		const keepalive = this.#leavingBytes + body.length <= LEAVING_LIMIT;
+		const counted = keepalive ? body.length : 0;
+		this.#leavingBytes += counted;
+		const ended = (): void => {
+			this.#leavingBytes -= counted;
+		};
+		this.#environment
+			.fetch(url, {
+				method: 'POST',
+				headers: {
+					[AJAX_HEADER]: '1',
+					'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+					Accept: 'application/json'
+				},
+				body,
+				credentials: 'same-origin',
+				keepalive
+			})
+			.then(ended, ended);
 		return true;
 	}
 

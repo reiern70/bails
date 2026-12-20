@@ -334,6 +334,10 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Component<S> for Inside<'_, S, P
         self.child.component().is_enabled(&self.parts)
     }
 
+    fn is_required(&self, _state: &S) -> bool {
+        self.child.component().is_required(&self.parts)
+    }
+
     fn configure(&self, _state: &S, configure: &mut crate::configure::Configure) {
         self.child.component().configure(&self.parts, configure);
     }

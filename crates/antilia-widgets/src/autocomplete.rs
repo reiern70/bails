@@ -649,7 +649,7 @@ impl<P> Choices<P> {
         let drawing = Drawing {
             name,
             value,
-            required: self.required,
+            required: self.required || cx.is_required(),
             multiple,
             pick: kind == Kind::Pick,
             search: matches!(kind, Kind::Search(_)),
@@ -824,7 +824,7 @@ impl<P> Choices<P> {
         P: ChoiceProvider<S>,
     {
         let keys = input::values_of(input, several)?;
-        if keys.is_empty() && self.required {
+        if keys.is_empty() && (self.required || cx.is_required()) {
             return Err(input::required());
         }
         if !several && keys.len() > 1 {
@@ -1970,7 +1970,7 @@ where
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
         let text = input.first().map_or("", |sent| sent.trim()).to_owned();
-        let result = if text.is_empty() && self.choices.required {
+        let result = if text.is_empty() && (self.choices.required || cx.is_required()) {
             Err(input::required())
         } else if text.is_empty() {
             Ok(())

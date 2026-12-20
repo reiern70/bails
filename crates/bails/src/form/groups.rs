@@ -154,7 +154,7 @@ where
     holds_children!();
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        mark_group(markup, cx, "radio", "radiogroup", self.required)?;
+        mark_group(markup, cx, "radio", "radiogroup", self.required || cx.is_required())?;
         cx.render_element(markup, &self.children, state)
     }
 
@@ -196,7 +196,7 @@ impl<L, C, K, W> RadioGroup<L, C, K, W> {
         W: Checks<T>,
     {
         let sent = input.first();
-        if sent.is_none() && !self.required {
+        if sent.is_none() && !(self.required || cx.is_required()) {
             return Ok(());
         }
         let held = self.lens.read(state, T::clone);
@@ -381,7 +381,7 @@ impl<L, C, K, W> CheckGroup<L, C, K, W> {
         if !sent.is_empty() {
             return Err(ValidationError::new("not-a-choice"));
         }
-        if taken.is_empty() && self.required {
+        if taken.is_empty() && (self.required || cx.is_required()) {
             return Err(ValidationError::required());
         }
         let none = taken.is_empty();

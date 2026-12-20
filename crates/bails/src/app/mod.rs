@@ -155,13 +155,14 @@ mod development;
 pub(crate) mod document;
 mod downloads;
 mod errors;
-mod expired;
+pub(crate) mod expired;
 mod hooks;
 mod host;
+mod leaving;
 pub(crate) mod live_reload;
 mod multipart;
 mod noscript;
-mod pages;
+pub(crate) mod pages;
 pub(crate) mod panics;
 pub(crate) mod prefix;
 pub(crate) mod push;
@@ -214,7 +215,8 @@ use tabs::Tabs;
 
 use crate::access::{self, AccessRule, Requested, SignInPage};
 use crate::ajax::{
-    AJAX_HEADER, BESIDE_FIELD, DOWNLOAD_PATH, FORK_FIELD, LINK_KEY_SEPARATOR, STATE_FIELD, TAB_FIELD, TOKEN_FIELD,
+    AJAX_HEADER, BESIDE_FIELD, DOWNLOAD_PATH, FORK_FIELD, LEAVING_FIELD, LINK_KEY_SEPARATOR, STATE_FIELD, TAB_FIELD,
+    TOKEN_FIELD,
 };
 use crate::announce::AppListener;
 use crate::asset::{Asset, Assets, Bundle, Minifier};
@@ -2119,6 +2121,7 @@ impl AppBuilder {
                 stale_wait: self.stale_wait,
                 detached_events: self.detached_events,
                 detached: Arc::new(AtomicUsize::new(0)),
+                leavings: leaving::Leavings::default(),
                 body_limit: self.body_limit,
                 body_idle_timeout: self.body_idle_timeout,
                 slowed: Arc::default(),
@@ -2292,6 +2295,8 @@ pub(crate) struct Inner {
     detached_events: usize,
     /// How many run so.
     detached: Arc<AtomicUsize>,
+    /// The events that run as their page is left (#1219).
+    leavings: leaving::Leavings,
     body_limit: usize,
     /// How long a request's body may stop coming (#178).
     body_idle_timeout: Duration,
@@ -3360,6 +3365,7 @@ impl Inner {
                     // The URL of a link that works without the client names a render (#176), which a page shown
                     // again does not spend: it renders anew.
                     let token = StateToken::new(security::without_render(token));
+                    self.left(exchange, &token).await;
                     let stored = self.load(exchange, &token).await?;
                     Ok(page.show(self, route, exchange, stored, token).await?)
                 }
@@ -3540,6 +3546,10 @@ impl Inner {
             if !field(TOKEN_FIELD).is_some_and(|token| security::is_request_token(&self.secret, &session, token)) {
                 return Err(Error::new(ErrorKind::Forbidden, "the request token is missing or wrong").into());
             }
+            let _leaving = brought
+                .as_deref()
+                .filter(|_| exchange.ajax && field(LEAVING_FIELD) == Some("1"))
+                .map(|token| self.leavings.start(session.clone(), token));
             if exchange.ajax && field(crate::slowdown::EXEMPT_PARAM).is_none() {
                 self.slow_down(exchange).await;
             }
@@ -3567,6 +3577,8 @@ impl Inner {
                     };
                     let render = if beside {
                         pages::EventRender::Beside(token)
+                    } else if exchange.ajax && field(LEAVING_FIELD) == Some("1") {
+                        pages::EventRender::Leaving(token)
                     } else {
                         pages::EventRender::Unspent(render, token)
                     };

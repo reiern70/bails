@@ -2994,6 +2994,12 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
                 .is_some_and(|record| self.inner().is_enabled(record))
     }
 
+    fn is_required(&self, state: &T) -> bool {
+        self.draft
+            .get(state)
+            .is_some_and(|record| self.inner().is_required(record))
+    }
+
     fn placeholder(&self) -> bool {
         self.inner().placeholder()
     }
