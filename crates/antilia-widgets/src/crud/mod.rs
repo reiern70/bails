@@ -3235,6 +3235,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for Subm
         self.0.form()
     }
 
+    fn form_handle(&self) -> Option<bails::Handle> {
+        self.0.form_handle()
+    }
+
     fn submit<'a>(&'a self, state: &'a mut T, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         match self.1.get_mut(state) {
             Some(record) => self.0.submit(record, cx),
@@ -3261,6 +3265,13 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for OnDr
     fn form(&self) -> Option<String> {
         match self.inner().form_part() {
             Some(FormPart::Button(button)) => button.form(),
+            _ => None,
+        }
+    }
+
+    fn form_handle(&self) -> Option<bails::Handle> {
+        match self.inner().form_part() {
+            Some(FormPart::Button(button)) => button.form_handle(),
             _ => None,
         }
     }

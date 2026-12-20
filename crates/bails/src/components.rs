@@ -24,6 +24,7 @@ use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::configure::Configure;
 use crate::form::{FeedbackPanel, FormPart};
 use crate::format::{Date, DateTime, Number};
+use crate::handle::{Address, Named};
 use crate::handler::{Awaited, EventHandler, KeepsClientInfo};
 use crate::hooks::{HookContext, Presence, Stage};
 use crate::html::escape_owned;
@@ -1316,17 +1317,14 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).submit_on_async(event, handler)
     }
 
-    /// [`submit_on`](Self::submit_on) for the form at `form`, a path from the page's root, wherever the component is.
+    /// [`submit_on`](Self::submit_on) for the form at `form`, a path from the page's root, wherever the component is. A
+    /// [`Handle`](crate::Handle) in place of the path names the form that carries it (#1375), as for
+    /// [`Button::submits`](crate::Button::submits).
     ///
     /// # Panics
     ///
     /// As [`on`](Self::on).
-    fn submit_form_on<F>(
-        self,
-        form: impl Into<String>,
-        event: impl Into<Cow<'static, str>>,
-        handler: F,
-    ) -> Decorated<S, Self>
+    fn submit_form_on<F>(self, form: impl Named, event: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
     where
         S: 'static,
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
@@ -1341,7 +1339,7 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// As [`submit_form_on`](Self::submit_form_on).
     fn submit_form_on_async<F>(
         self,
-        form: impl Into<String>,
+        form: impl Named,
         event: impl Into<Cow<'static, str>>,
         handler: F,
     ) -> Decorated<S, Self>
@@ -1885,20 +1883,24 @@ struct Handler<S> {
     updates: bool,
     /// Whether the client waits for the user to stop typing into the element before it sends its `input` (#186).
     debounced: bool,
-    /// The form the events submit (#1154), by its path, or `None` for the one around the component.
-    submits: Option<Option<String>>,
+    /// The form the events submit (#1154), by its path or its handle (#1375), or `None` for the one around the component.
+    submits: Option<Option<Address>>,
 }
 
 /// A behavior that submits a form (#1154), as a button of it.
 struct Submitting<'a, S> {
-    form: Option<&'a str>,
+    form: Option<&'a Address>,
     run: &'a HandlerFn<S>,
     refused: Option<&'a HandlerFn<S>>,
 }
 
 impl<S> crate::form::Submitter<S> for Submitting<'_, S> {
     fn form(&self) -> Option<String> {
-        self.form.map(str::to_owned)
+        self.form?.path().map(str::to_owned)
+    }
+
+    fn form_handle(&self) -> Option<crate::Handle> {
+        self.form?.handle()
     }
 
     fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
@@ -2353,12 +2355,12 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     /// # Panics
     ///
     /// When `event` names no event, or one with characters other than ASCII letters, digits and `-`.
-    pub fn submit_form_on<F>(self, form: impl Into<String>, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    pub fn submit_form_on<F>(self, form: impl Named, event: impl Into<Cow<'static, str>>, handler: F) -> Self
     where
         S: 'static,
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
-        self.submitting(event.into(), Some(form.into()), Box::new(handler))
+        self.submitting(event.into(), Some(form.address()), Box::new(handler))
     }
 
     /// [`submit_form_on`](Self::submit_form_on) with a handler that gives a future (#1150): see [`handler`](crate::handler).
@@ -2366,17 +2368,12 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     /// # Panics
     ///
     /// As [`submit_form_on`](Self::submit_form_on).
-    pub fn submit_form_on_async<F>(
-        self,
-        form: impl Into<String>,
-        event: impl Into<Cow<'static, str>>,
-        handler: F,
-    ) -> Self
+    pub fn submit_form_on_async<F>(self, form: impl Named, event: impl Into<Cow<'static, str>>, handler: F) -> Self
     where
         S: 'static,
         F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
     {
-        self.submitting(event.into(), Some(form.into()), Box::new(Awaited(handler)))
+        self.submitting(event.into(), Some(form.address()), Box::new(Awaited(handler)))
     }
 
     /// Runs `handler` when the form refused its input: see [`ComponentExt::on_submit_error`].
@@ -2496,7 +2493,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         self
     }
 
-    fn submitting(self, event: Cow<'static, str>, form: Option<String>, run: Box<HandlerFn<S>>) -> Self {
+    fn submitting(self, event: Cow<'static, str>, form: Option<Address>, run: Box<HandlerFn<S>>) -> Self {
         let mut decorated = self.handler(event, run, false);
         if let Some(handler) = decorated.handlers.last_mut() {
             handler.submits = Some(form);
@@ -2931,7 +2928,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
             for handler in &self.handlers {
                 if let Some(form) = &handler.submits {
                     let own = matches!(self.inner.form_part(), Some(FormPart::Form(_)));
-                    crate::form::write_submits(form.as_deref(), own, &handler.events, markup, cx)?;
+                    crate::form::write_submits(form.as_ref(), own, &handler.events, markup, cx)?;
                 }
             }
             let own = self.handlers.iter().filter(|handler| handler.submits.is_none());
@@ -3013,7 +3010,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         match own {
             Some(handler) => handler.submits.as_ref().map(|form| {
                 crate::form::FormSubmitter::new(Submitting {
-                    form: form.as_deref(),
+                    form: form.as_ref(),
                     run: &*handler.run,
                     refused: self.submit_error.as_deref(),
                 })

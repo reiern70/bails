@@ -2,10 +2,12 @@
 
 use std::borrow::Cow;
 
-use super::FormPart;
+use super::{FormPart, Submitter};
 use crate::ajax::{AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
 use crate::component::shown;
 use crate::given::{Gifts, Given};
+use crate::handle::{Address, Handle};
+use crate::hooks::carriers_of;
 use crate::text::Scope;
 use crate::{Component, ComponentPath, Error, ErrorKind, Event, Markup, RenderContext, Result};
 
@@ -21,15 +23,19 @@ pub(crate) struct FormPlace {
     pub(crate) inner: bool,
 }
 
-/// The form at `form`, which the component being rendered submits, and where it is.
-fn place_of(form: &str, markup: &Markup, cx: &RenderContext<'_>) -> Result<(ComponentPath, FormPlace)> {
+/// The path of the form that `form` names, which the component being rendered submits, and where it is.
+fn place_of(form: &Address, markup: &Markup, cx: &RenderContext<'_>) -> Result<(ComponentPath, FormPlace)> {
+    let form = match form {
+        Address::Path(form) => form.clone(),
+        Address::Handle(handle) => cx.path_of(handle)?.to_string(),
+    };
     let refuse = |problem: String| {
         Error::new(
             ErrorKind::Internal,
             format!("the component at {} submits `{form}`, {problem}", markup.location()),
         )
     };
-    let path = ComponentPath::parse(form).map_err(|error| refuse(format!("which is no path: {error}")))?;
+    let path = ComponentPath::parse(&form).map_err(|error| refuse(format!("which is no path: {error}")))?;
     let place = match cx.panels() {
         Some(page) => page
             .form(&path)
@@ -42,20 +48,20 @@ fn place_of(form: &str, markup: &Markup, cx: &RenderContext<'_>) -> Result<(Comp
     Ok((path, place))
 }
 
-/// Has `events` of the component being rendered submit the form at `form`, or without one the form around it, or
+/// Has `events` of the component being rendered submit the form that `form` names, or without one the form around it, or
 /// itself when it is one, `own` (#1154).
 pub(crate) fn write_submits(
-    form: Option<&str>,
+    form: Option<&Address>,
     own: bool,
     events: &[Cow<'static, str>],
     markup: &Markup,
     cx: &mut RenderContext<'_>,
 ) -> Result<()> {
     let around = match form {
-        Some(form) => form.to_owned(),
-        None if own => cx.path().to_string(),
+        Some(form) => form.clone(),
+        None if own => Address::Path(cx.path().to_string()),
         None => match cx.around_form() {
-            Some(form) => form.to_string(),
+            Some(form) => Address::Path(form.to_string()),
             None => {
                 return Err(Error::new(
                     ErrorKind::Internal,
@@ -80,8 +86,8 @@ pub(crate) fn write_submits(
     Ok(())
 }
 
-/// Writes the name of the button being rendered, which submits the form at `form`, and what ties it to that form.
-pub(super) fn write(form: &str, markup: &Markup, cx: &mut RenderContext<'_>) -> Result<()> {
+/// Writes the name of the button being rendered, which submits the form that `form` names, and what ties it to that form.
+pub(super) fn write(form: &Address, markup: &Markup, cx: &mut RenderContext<'_>) -> Result<()> {
     let (path, place) = place_of(form, markup, cx)?;
     let name = format!("{PREFIX}{}", cx.path());
     cx.set_bails_attribute("name", &name);
@@ -137,9 +143,14 @@ pub(crate) fn find<'a, S>(
     let forbidden = |problem: &str| Error::new(ErrorKind::Forbidden, format!("the button at `{button}` {problem}"));
     let path = ComponentPath::parse(button).map_err(|_| forbidden("has no path of a component"))?;
     let segments: Vec<&str> = path.segments().collect();
+    let nearest = |handle: Handle| {
+        let carriers = carriers_of(root, state, handle).ok()?;
+        handle.one(&carriers, &path).ok()
+    };
     let mut walk = Walk {
         path: &path,
         form: form.as_str(),
+        nearest: &nearest,
         fired,
         around: None,
         scope: Scope::default(),
@@ -163,6 +174,8 @@ pub(crate) fn find<'a, S>(
 struct Walk<'w> {
     path: &'w ComponentPath,
     form: &'w str,
+    /// The component that carries a handle nearest to the button.
+    nearest: &'w dyn Fn(Handle) -> Option<ComponentPath>,
     /// The event the component fired, should it be no button.
     fired: &'w str,
     /// The depth of the innermost form passed.
@@ -194,13 +207,10 @@ impl Walk<'_> {
         let Some((id, rest)) = rest.split_first() else {
             if let Some(behavior) = component.form_submitter(self.fired) {
                 let around = self.around.map(|depth| self.path.prefix(depth));
-                return (behavior.form().as_deref().or(around) == Some(self.form))
-                    .then(|| (behavior.validates(), true));
+                return self.submits(&*behavior, around).then(|| (behavior.validates(), true));
             }
             return match part {
-                Some(FormPart::Button(button)) if button.form().as_deref() == Some(self.form) => {
-                    Some((button.validates(), false))
-                }
+                Some(FormPart::Button(button)) if self.submits(button, None) => Some((button.validates(), false)),
                 _ => None,
             };
         };
@@ -210,5 +220,13 @@ impl Walk<'_> {
         }
         self.scope.down(markup, child.markup());
         self.down(child.component(), child.markup(), rest, state)
+    }
+
+    /// Whether `button` submits the form, or, when it names none, whether the form is the one `around` it.
+    fn submits<S>(&self, button: &dyn Submitter<S>, around: Option<&str>) -> bool {
+        match button.form_handle() {
+            Some(handle) => (self.nearest)(handle).is_some_and(|form| form.as_str() == self.form),
+            None => button.form().as_deref().or(around) == Some(self.form),
+        }
     }
 }

@@ -1123,9 +1123,11 @@ a `DataPage`'s `Loaded`.
   can name the field it is about:
 
   ```rust
-  Form::new(children).validator(|trip: &Trip| {
+  let to = Handle::new();
+  // Among the children: to: TextField::new(lens!(Trip => to)).handle(to)
+  Form::new(children).validator(move |trip: &Trip| {
       if trip.to < trip.from {
-          Err(ValidationError::new("before-the-start").at("to"))
+          Err(ValidationError::new("before-the-start").at(&to))
       } else {
           Ok(())
       }
@@ -1133,6 +1135,9 @@ a `DataPage`'s `Loaded`.
   ```
 
   From the documentation of `Form::validator`, [`crates/bails/src/form/mod.rs`](../crates/bails/src/form/mod.rs).
+  The handle stands for the `FormComponent` an `IFormValidator` holds (#1375); the field's path from the form,
+  `at("to")`, names it too. `EqualInputValidator(email, repeat)` is
+  `Equal::new(lens!(Signup => email), lens!(Signup => repeat), &repeat).other(&email)`.
 - `onError(AjaxRequestTarget)` is `Form::on_error`, whose handler adds what shows the errors. Without one, a refused
   Ajax submit loads the page's new version whole, with the messages.
 - `Button.setDefaultFormProcessing(false)`, for Cancel, is `Button::skip_validation()`.
@@ -1180,8 +1185,15 @@ a `DataPage`'s `Loaded`.
   own, `split` makes the parts of the value, as `onBeforeRender` fills the inner fields, and `join` makes the value of
   the parts, as `convertInput`, or says why not. `required`, validators, labels, `on_update` and `on_change` are the
   panel's, as of any field (#948).
-- `Form#setDefaultButton` is `Form::default_button("save")`, the button's path from the form. Rendering fails when the
-  form has no such button, or it is hidden, disabled or a button of a form inside it (#947).
+- `Form#setDefaultButton(save)` is `Form::default_button(&save)`, with the button's handle (#1375), or
+  `Form::default_button("save")`, its path from the form. Rendering fails when the form has no such button, or it is
+  hidden, disabled or a button of a form inside it (#947).
+- `new SubmitLink("save", form)`, a button outside its form, is `Button::new(…).submits(&form)`, with the form's handle
+  (#1375) or its path from the page's root, and `AjaxFormSubmitBehavior(form, "change")` is
+  `.submit_form_on(&form, "change", …)`.
+- `ComponentFeedbackPanel(id, field)` is `FeedbackPanel::of(&field)`, and a `ContainerFeedbackMessageFilter(form)`
+  `FeedbackPanel::within(&form)`, with the handle of the component, wherever it is, or its path from the panel's parent,
+  `of("field")` (#1375).
 - `IFeedbackMessageFilter` is `FeedbackPanel`'s `at_least(Level::Warning)`, `only(Level::Error)` and
   `matching(|message| …)`, which combine with the panel's scope, `of` or `within`; `bails::form::MessageFilter` is the
   same choice for `antilia-widgets`' notifications (#942). `FencedFeedbackPanel` is

@@ -31,6 +31,7 @@ use crate::app::routes::{Route, Routes};
 use crate::class_rules::ClassRules;
 use crate::form::{Feedback, FeedbackPanel, FormPart, PagePanels, no_panel_shows};
 use crate::given::{self, Gifts, Given};
+use crate::handle::Address;
 use crate::html::{escape, escape_owned};
 use crate::html_attributes::{self, HtmlAttributes};
 use crate::lifecycle::{ComponentInfo, ComponentListener, ComponentTag, Named, tell_components};
@@ -1961,18 +1962,24 @@ impl<'r> RenderContext<'r> {
         }
     }
 
-    /// The form being rendered, whose element is `markup`, takes the button at `button`, a path from it, as its default
-    /// one, and writes the hidden one here once it found it (#947).
-    pub(crate) fn await_default_button(&mut self, button: &str, markup: &Markup) -> Result<()> {
-        let mut path = self.path.clone();
-        for id in button.split(ComponentPath::SEPARATOR) {
-            path.push(id).map_err(|error| {
-                Error::new(
-                    ErrorKind::Internal,
-                    format!("the default button of the form at {}: {error}", markup.location()),
-                )
-            })?;
-        }
+    /// The form being rendered, whose element is `markup`, takes `button`, named by its path from the form or by its
+    /// handle (#1375), as its default one, and writes the hidden one here once it found it (#947).
+    pub(crate) fn await_default_button(&mut self, button: &Address, markup: &Markup) -> Result<()> {
+        let path = match button {
+            Address::Path(button) => {
+                let mut path = self.path.clone();
+                for id in button.split(ComponentPath::SEPARATOR) {
+                    path.push(id).map_err(|error| {
+                        Error::new(
+                            ErrorKind::Internal,
+                            format!("the default button of the form at {}: {error}", markup.location()),
+                        )
+                    })?;
+                }
+                path
+            }
+            Address::Handle(handle) => self.path_of(handle)?,
+        };
         self.default_buttons.push(DefaultButton {
             path,
             form: self.path.depth(),

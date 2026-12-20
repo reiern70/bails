@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{FormPart, outside::FormPlace};
 use crate::component::{Child, shown};
-use crate::path::PathError;
+use crate::handle::{Address, Named};
 use crate::text::Scope as TextScope;
 use crate::{
     Component, ComponentPath, Error, ErrorKind, Handle, Language, Markup, RenderContext, Result, Style, Text, Texts,
@@ -457,13 +457,19 @@ impl Feedback {
 ///
 /// The paths it filters by go from the panel's parent: `of("name")` shows the messages of the panel's sibling
 /// `name`, and `within("form")` those of its sibling `form` and of everything in it; `within_parent()`, in a form,
-/// those of the form and of everything in it.
+/// those of the form and of everything in it. A [`Handle`] in place of the path, `of(&email)`, names the component that
+/// carries it (#1375), wherever the page has it: of several, the one nearest to the panel. Rendering fails when none
+/// does, or two are as near.
 ///
 /// ```
+/// use bails::Handle;
 /// use bails::form::FeedbackPanel;
 ///
 /// let all = FeedbackPanel::new();
 /// let next_to_the_field = FeedbackPanel::of("email");
+/// // Given to the field with `.handle(email)`.
+/// let email = Handle::new();
+/// let wherever_the_field_is = FeedbackPanel::of(&email);
 /// let of_the_form = FeedbackPanel::within("form");
 /// let in_the_form = FeedbackPanel::within_parent();
 /// let after_a_redirect = FeedbackPanel::next_page();
@@ -496,8 +502,8 @@ enum Filter {
     All,
     Page,
     NextPage,
-    Of(String),
-    Within(String),
+    Of(Address),
+    Within(Address),
 }
 
 impl FeedbackPanel {
@@ -507,19 +513,19 @@ impl FeedbackPanel {
     }
 
     /// A panel that shows the messages of the component at `path`, from the panel's parent: a sibling, `name`, or a
-    /// component in one, `address:street`.
-    pub fn of(path: impl Into<String>) -> Self {
+    /// component in one, `address:street`; or those of the component that carries a [`Handle`] (#1375).
+    pub fn of(path: impl Named) -> Self {
         Self {
-            filter: Filter::Of(path.into()),
+            filter: Filter::Of(path.address()),
             ..Self::default()
         }
     }
 
     /// A panel that shows the messages of the component at `path`, from the panel's parent, and of every component
-    /// in it: `within("form")` for a form's.
-    pub fn within(path: impl Into<String>) -> Self {
+    /// in it: `within("form")` for a form's; or of the component that carries a [`Handle`] (#1375), and those in it.
+    pub fn within(path: impl Named) -> Self {
         Self {
-            filter: Filter::Within(path.into()),
+            filter: Filter::Within(path.address()),
             ..Self::default()
         }
     }
@@ -527,7 +533,7 @@ impl FeedbackPanel {
     /// A panel that shows the messages of its parent and of every component in it: in a form, the form's.
     pub fn within_parent() -> Self {
         Self {
-            filter: Filter::Within(String::new()),
+            filter: Filter::Within(Address::Path(String::new())),
             ..Self::default()
         }
     }
@@ -619,33 +625,60 @@ impl FeedbackPanel {
         self.ordered_by(|one, other| other.level.cmp(&one.level))
     }
 
-    /// The components whose messages the panel shows, when its parent is at `parent`; `None` for one that shows only
-    /// those kept for the next page.
-    fn scope(&self, parent: &ComponentPath) -> std::result::Result<Option<Scope>, PathError> {
-        let (relative, deep) = match &self.filter {
+    /// The components whose messages the panel shows, when it is at `path`, its element at `location`; `None` for one that
+    /// shows only those kept for the next page. `find` gives the path of the component that carries a handle.
+    fn scope(
+        &self,
+        path: &ComponentPath,
+        location: &str,
+        find: &dyn Fn(&Handle) -> Result<ComponentPath>,
+    ) -> Result<Option<Scope>> {
+        let (component, deep) = match &self.filter {
             Filter::All | Filter::Page => return Ok(Some(Scope::page())),
             Filter::NextPage => return Ok(None),
-            Filter::Of(relative) => (relative, false),
-            Filter::Within(relative) => (relative, true),
+            Filter::Of(component) => (component, false),
+            Filter::Within(component) => (component, true),
         };
-        let mut target = parent.clone();
-        for segment in relative
-            .split(ComponentPath::SEPARATOR)
-            .filter(|_| !relative.is_empty())
-        {
-            target.push(segment)?;
-        }
+        let target = match component {
+            Address::Handle(handle) => find(handle)?,
+            Address::Path(relative) => {
+                let mut target = path.parent().unwrap_or_default();
+                for segment in relative
+                    .split(ComponentPath::SEPARATOR)
+                    .filter(|_| !relative.is_empty())
+                {
+                    target.push(segment).map_err(|error| {
+                        Error::new(
+                            ErrorKind::Internal,
+                            format!(
+                                "the FeedbackPanel at {location} filters by `{relative}`, which is no path: {error}"
+                            ),
+                        )
+                    })?;
+                }
+                target
+            }
+        };
         Ok(Some(Scope { target, deep }))
     }
 
-    /// What the panel shows when its parent is at `parent`; `None` also for a path that is none, the panel's own error
-    /// when it renders.
-    fn shown_in(&self, parent: &ComponentPath) -> Option<Shown> {
-        let scope = self.scope(parent).ok().flatten()?;
+    /// What the panel shows when it is at `path` in `page`; `None` also for one that names no component, the panel's own
+    /// error when it renders.
+    fn shown_at(&self, path: &ComponentPath, page: &dyn PagePanels) -> Option<Shown> {
+        let find = |handle: &Handle| handle.one(&page.carriers(*handle)?, path);
+        let scope = self.scope(path, "", &find).ok().flatten()?;
         Some(Shown {
             scope,
             panel: self.clone(),
         })
+    }
+
+    /// Whether the panel names its component by a handle, which may be anywhere in the page.
+    fn is_by_handle(&self) -> bool {
+        matches!(
+            self.filter,
+            Filter::Of(Address::Handle(_)) | Filter::Within(Address::Handle(_))
+        )
     }
 
     /// Puts `messages` in the panel's order, and leaves out those past its most.
@@ -658,20 +691,7 @@ impl FeedbackPanel {
 
     /// The messages of the page's feedback the panel shows, before its order and its most.
     fn messages(&self, cx: &RenderContext<'_>, markup: &Markup) -> Result<Vec<Message>> {
-        let parent = cx.path().parent().unwrap_or_default();
-        let scope = self.scope(&parent).map_err(|error| {
-            let (Filter::Of(relative) | Filter::Within(relative)) = &self.filter else {
-                return Error::internal("a FeedbackPanel's path", error);
-            };
-            Error::new(
-                ErrorKind::Internal,
-                format!(
-                    "the FeedbackPanel at {} filters by `{relative}`, which is no path: {error}",
-                    markup.location()
-                ),
-            )
-        })?;
-        let Some(scope) = scope else {
+        let Some(scope) = self.scope(cx.path(), markup.location(), &|handle| cx.path_of(handle))? else {
             return Ok(Vec::new());
         };
         let held: Vec<&Message> = cx
@@ -855,7 +875,7 @@ pub(crate) struct Panels<'a, S> {
     carriers: Mutex<HashMap<Handle, Arc<[ComponentPath]>>>,
 }
 
-impl<'a, S> Panels<'a, S> {
+impl<'a, S: Sync> Panels<'a, S> {
     pub(crate) fn of_page(root: &'a dyn Component<S>, state: &'a S, look: (Language, Option<Style>)) -> Self {
         Self {
             root,
@@ -873,7 +893,8 @@ impl<'a, S> Panels<'a, S> {
     }
 
     /// Adds to `panels` those of the panels that are children of `component`, at `path`, then of the components on the
-    /// way to the messages `about`: a panel's scope is its parent or below it, so no other panel holds them.
+    /// way to the messages `about`: the scope of a panel that names no handle is its parent or below it, so no other one
+    /// holds them. Those that name one are left to [`walk_all`](Self::walk_all).
     fn walk(
         &self,
         component: &dyn Component<S>,
@@ -909,11 +930,12 @@ impl<'a, S> Panels<'a, S> {
         }
         let mut add = |id: &str, child: &Child<'_, S>| {
             if let Some(panel) = child.component().feedback_panel()
+                && !panel.is_by_handle()
                 && let Ok(at) = path.child(id)
                 && configure::visible(child.component(), at.as_str(), state)
                 && shown(component, path.as_str(), markup, child.markup(), state)
             {
-                panels.extend(panel.shown_in(path));
+                panels.extend(panel.shown_at(&at, self));
             }
         };
         configure::asking(markup, path.as_str(), || match self.rendered {
@@ -934,12 +956,14 @@ impl<'a, S> Panels<'a, S> {
         })
     }
 
-    /// Adds to `panels` every visible panel in `component`, at `path`; in an Ajax answer, only those it renders.
+    /// Adds to `panels` every visible panel in `component`, at `path`, that `counts`; in an Ajax answer, only those it
+    /// renders.
     fn walk_all(
         &self,
         component: &dyn Component<S>,
         markup: &Markup,
         path: &ComponentPath,
+        counts: fn(&FeedbackPanel) -> bool,
         panels: &mut Vec<Shown>,
     ) -> Result<()> {
         let state = self.state;
@@ -952,12 +976,12 @@ impl<'a, S> Panels<'a, S> {
             }
             match child.component().feedback_panel() {
                 Some(panel) => {
-                    if self.renders(&at) {
-                        panels.extend(panel.shown_in(path));
+                    if counts(panel) && self.renders(&at) {
+                        panels.extend(panel.shown_at(&at, self));
                     }
                     Ok(())
                 }
-                None => self.walk_all(child.component(), child.markup(), &at, panels),
+                None => self.walk_all(child.component(), child.markup(), &at, counts, panels),
             }
         };
         configure::asking(markup, path.as_str(), || match self.rendered {
@@ -993,14 +1017,28 @@ impl<S: Sync> PagePanels for Panels<'_, S> {
         let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
         let about: Vec<&ComponentPath> = messages.iter().map(|message| message.path()).collect();
         let mut panels = Vec::new();
-        self.walk(self.root, Markup::empty(), &ComponentPath::root(), &about, &mut panels)?;
+        let root = ComponentPath::root();
+        self.walk(self.root, Markup::empty(), &root, &about, &mut panels)?;
+        self.walk_all(
+            self.root,
+            Markup::empty(),
+            &root,
+            FeedbackPanel::is_by_handle,
+            &mut panels,
+        )?;
         Ok(panels)
     }
 
     fn all(&self) -> Result<Vec<Shown>> {
         let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
         let mut panels = Vec::new();
-        self.walk_all(self.root, Markup::empty(), &ComponentPath::root(), &mut panels)?;
+        self.walk_all(
+            self.root,
+            Markup::empty(),
+            &ComponentPath::root(),
+            |_| true,
+            &mut panels,
+        )?;
         Ok(panels)
     }
 

@@ -6,6 +6,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 use super::Bounds;
 use super::bounds::on_step;
+use crate::handle::{self, Address, Handle};
 use crate::model::Lens;
 use crate::text::Scope;
 use crate::{Arg, Args, BoxFuture, ComponentPath, Language, PageContext, Result, Texts, TextsBuilder};
@@ -126,7 +127,7 @@ pub struct ValidationError {
     text: Text,
     args: Args,
     named: Vec<(Cow<'static, str>, Named)>,
-    at: Option<String>,
+    at: Option<Spot>,
     /// The error [`and`](Self::and) added, with the one added after it.
     more: Option<Box<ValidationError>>,
 }
@@ -142,8 +143,38 @@ enum Text {
 pub(crate) enum Named {
     /// The text of the key.
     Text(Cow<'static, str>),
-    /// The label of the component at the path from the form.
-    Label(String),
+    /// The label of a component of the form.
+    Label(Spot),
+}
+
+/// A component of a form that its validator names. The form finds it when it processes the error, as the validator sees
+/// no tree.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Spot {
+    /// The one at the path from the form.
+    Path(String),
+    /// The one that carries the handle (#1375), of several the one nearest to the component at the path `near` from the
+    /// form, the form itself when there is none.
+    Handle { handle: Handle, near: Option<String> },
+}
+
+impl Spot {
+    fn of(component: impl handle::Named) -> Self {
+        match component.address() {
+            Address::Path(path) => Self::Path(path),
+            Address::Handle(handle) => Self::Handle { handle, near: None },
+        }
+    }
+
+    /// The same component, of a validator whose paths are from the component at `prefix`.
+    fn within(&mut self, prefix: &str) {
+        let separator = ComponentPath::SEPARATOR;
+        match self {
+            Self::Path(path) => *path = format!("{prefix}{separator}{path}"),
+            Self::Handle { near: Some(near), .. } => *near = format!("{prefix}{separator}{near}"),
+            Self::Handle { near, .. } => *near = Some(prefix.to_owned()),
+        }
+    }
 }
 
 impl ValidationError {
@@ -184,9 +215,10 @@ impl ValidationError {
     }
 
     /// The same error, of a form's validator, with the argument `name` of its text set to the label of the component at
-    /// `path` from the form, in the page's language: its text `label`, or its id when it has none.
-    pub fn with_label(mut self, name: impl Into<Cow<'static, str>>, path: impl Into<String>) -> Self {
-        self.named.push((name.into(), Named::Label(path.into())));
+    /// `path` from the form, in the page's language: its text `label`, or its id when it has none. A [`Handle`] in place
+    /// of the path names the component that carries it (#1375), as for [`at`](Self::at).
+    pub fn with_label(mut self, name: impl Into<Cow<'static, str>>, path: impl handle::Named) -> Self {
+        self.named.push((name.into(), Named::Label(Spot::of(path))));
         self
     }
 
@@ -244,14 +276,14 @@ impl ValidationError {
     }
 
     /// The same error, of a validator whose paths are from the component at `prefix`: those of [`at`](Self::at) and
-    /// [`with_label`](Self::with_label) are from the form then.
+    /// [`with_label`](Self::with_label) are from the form then, and a handle names the component nearest to `prefix`.
     pub fn within(mut self, prefix: &str) -> Self {
         let labels = self.named.iter_mut().filter_map(|(_, named)| match named {
-            Named::Label(path) => Some(path),
+            Named::Label(spot) => Some(spot),
             Named::Text(_) => None,
         });
-        for path in labels.chain(&mut self.at) {
-            *path = format!("{prefix}{}{path}", ComponentPath::SEPARATOR);
+        for spot in labels.chain(&mut self.at) {
+            spot.within(prefix);
         }
         self.more = self.more.map(|error| Box::new(error.within(prefix)));
         self
@@ -260,8 +292,13 @@ impl ValidationError {
     /// The same error, about the component at `path` from the form: what a form's validator, which checks several
     /// fields, says of one of them, `to` or `dates:to`. Without it, a form's error is about the form itself. A field's
     /// own error is always about the field.
-    pub fn at(mut self, path: impl Into<String>) -> Self {
-        self.at = Some(path.into());
+    ///
+    /// A [`Handle`] in place of the path, `at(&to)`, names the component inside the form that carries it (#1375), wherever
+    /// it is: of several, the one nearest to the form the validator is of, where two as near are an error. The form looks
+    /// for it when it refuses the input; none inside the form fails the submit with an error of kind
+    /// [`Internal`](crate::ErrorKind::Internal).
+    pub fn at(mut self, path: impl handle::Named) -> Self {
+        self.at = Some(Spot::of(path));
         self
     }
 
@@ -278,9 +315,26 @@ impl ValidationError {
         &self.args
     }
 
-    /// The path from the form of the component the error is about, as [`at`](Self::at) set it.
+    /// The path from the form of the component the error is about, as [`at`](Self::at) set it; `None` for one named by
+    /// its [`handle`](Self::handle).
     pub fn path(&self) -> Option<&str> {
-        self.at.as_deref()
+        match &self.at {
+            Some(Spot::Path(path)) => Some(path),
+            Some(Spot::Handle { .. }) | None => None,
+        }
+    }
+
+    /// The handle of the component the error is about, as [`at`](Self::at) set it (#1375).
+    pub fn handle(&self) -> Option<Handle> {
+        match &self.at {
+            Some(Spot::Handle { handle, .. }) => Some(*handle),
+            Some(Spot::Path(_)) | None => None,
+        }
+    }
+
+    /// The component the error is about, when it names one.
+    pub(crate) fn spot(&self) -> Option<&Spot> {
+        self.at.as_ref()
     }
 
     /// The arguments found in the page's language.
@@ -1319,26 +1373,28 @@ impl Validator<Option<String>> for CreditCard {
 pub struct Equal<A, B> {
     first: A,
     second: B,
-    at: String,
+    at: Address,
     other: Option<Named>,
     ignoring_case: bool,
 }
 
 impl<A, B> Equal<A, B> {
-    /// The value at `second`, of the field at the path `at`, must equal the value at `first`.
-    pub fn new(first: A, second: B, at: impl Into<String>) -> Self {
+    /// The value at `second`, of the field at the path `at` or that carries that [`Handle`] (#1375), must equal the value
+    /// at `first`.
+    pub fn new(first: A, second: B, at: impl handle::Named) -> Self {
         Self {
             first,
             second,
-            at: at.into(),
+            at: at.address(),
             other: None,
             ignoring_case: false,
         }
     }
 
-    /// `$other` of the message is the label of the first field, at `path` from the form, in the page's language.
-    pub fn other(mut self, path: impl Into<String>) -> Self {
-        self.other = Some(Named::Label(path.into()));
+    /// `$other` of the message is the label of the first field, at `path` from the form or that carries that [`Handle`]
+    /// (#1375), in the page's language.
+    pub fn other(mut self, path: impl handle::Named) -> Self {
+        self.other = Some(Named::Label(Spot::of(path)));
         self
     }
 
@@ -1371,8 +1427,11 @@ where
             return Ok(());
         }
         let error = match &self.other {
-            Some(Named::Label(path)) => ValidationError::new("not-equal").with_label("other", path.clone()),
-            Some(Named::Text(key)) => ValidationError::new("not-equal").with_text("other", key.clone()),
+            Some(other) => {
+                let mut error = ValidationError::new("not-equal");
+                error.named.push((Cow::Borrowed("other"), other.clone()));
+                error
+            }
             None => ValidationError::new("not-the-same"),
         };
         Err(error.at(self.at.clone()))
@@ -1627,7 +1686,24 @@ mod tests {
             .within("fields");
         assert_eq!(error.key(), Some("not-equal"));
         assert_eq!(error.path(), Some("fields:repeat"));
-        assert_eq!(error.named(), [("other".into(), Named::Label("fields:email".into()))]);
+        let email = Spot::Path("fields:email".into());
+        assert_eq!(error.named(), [("other".into(), Named::Label(email))]);
+
+        // By handles, which are looked for within the prefix.
+        let (email, repeat) = (Handle::new(), Handle::new());
+        let error = Equal::new(crate::lens!(Signup => email), crate::lens!(Signup => repeat), &repeat)
+            .other(&email)
+            .validate(&state)
+            .unwrap_err()
+            .within("trip")
+            .within("fields");
+        assert_eq!((error.path(), error.handle()), (None, Some(repeat)));
+        let near = |handle| Spot::Handle {
+            handle,
+            near: Some("fields:trip".into()),
+        };
+        assert_eq!(error.spot(), Some(&near(repeat)));
+        assert_eq!(error.named(), [("other".into(), Named::Label(near(email)))]);
         let ignoring =
             Equal::new(crate::lens!(Signup => email), crate::lens!(Signup => repeat), "repeat").ignoring_case();
         assert_eq!(ignoring.validate(&state), Ok(()));

@@ -2,8 +2,8 @@
 //! that carry one, those nearest to the component whose event runs.
 
 use bails::{
-    App, Component, ComponentExt, Handle, Label, Link, ListView, Markup, Mode, Page, PageContext, RenderContext,
-    Result, template,
+    App, Component, ComponentExt, EditableLabel, Handle, Label, LazyPanel, Link, ListView, Markup, Mode, Page,
+    PageContext, RenderContext, Result, TextField, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
@@ -200,4 +200,22 @@ async fn a_component_finds_the_path_of_a_handle_while_it_renders() {
     tester.click("top").await;
     tester.assert_updated("names").assert_not_updated("top");
     assert_eq!(tester.element("names").expect("the names").text(), names);
+}
+
+#[test]
+fn a_component_that_wraps_another_carries_its_handles() {
+    let (inner, other) = (Handle::new(), Handle::new());
+    let name = || Label::new(|counts: &Counts| counts.total.to_string()).handle(inner);
+    let lazy = LazyPanel::new(name());
+    let editable = EditableLabel::new(lens!(Editing => open), |_: &Editing| "Ana", {
+        TextField::new(lens!(Editing => name)).handle(inner)
+    });
+
+    assert!(Component::<Counts>::carries(&lazy, inner) && !Component::<Counts>::carries(&lazy, other));
+    assert!(Component::<Editing>::carries(&editable, inner) && !Component::<Editing>::carries(&editable, other));
+}
+
+struct Editing {
+    open: bool,
+    name: String,
 }

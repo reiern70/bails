@@ -482,6 +482,10 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Submitter<S> for SubmitterInside
         self.0.form()
     }
 
+    fn form_handle(&self) -> Option<crate::Handle> {
+        self.0.form_handle()
+    }
+
     fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let mut parts = P::clone(&self.1.parts);

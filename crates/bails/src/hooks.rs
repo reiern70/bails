@@ -248,44 +248,54 @@ fn row_path(widget: &ComponentPath, key: &str) -> Result<ComponentPath> {
 /// The paths of the components of `root`, built with `state`, that carry each of `handles` (#1373), in their order.
 /// The whole tree is walked, [deaf](Component::is_deaf) components too.
 pub(crate) fn carriers<S>(root: &dyn Component<S>, state: &S, handles: &[Handle]) -> Result<Vec<Vec<ComponentPath>>> {
-    fn down<S>(
-        component: &dyn Component<S>,
-        markup: &Markup,
-        state: &S,
-        path: &mut ComponentPath,
-        handles: &[Handle],
-        found: &mut [Vec<ComponentPath>],
-    ) -> Result<()> {
-        for (handle, paths) in handles.iter().zip(found.iter_mut()) {
-            if component.carries(*handle) {
-                paths.push(path.clone());
-            }
-        }
-        let _asked = crate::configure::mark(markup, path.as_str());
-        component.for_each_child(markup, state, &mut |id, child| {
-            let len = path.as_str().len();
-            path.push(id)
-                .map_err(|error| crate::Error::internal("a child's id makes no path", error))?;
-            let walked = down(child.component(), child.markup(), state, path, handles, found);
-            path.truncate(len);
-            walked
-        })
-    }
     let mut found = vec![Vec::new(); handles.len()];
-    down(
-        root,
-        Markup::empty(),
-        state,
-        &mut ComponentPath::root(),
-        handles,
-        &mut found,
-    )?;
+    let mut path = ComponentPath::root();
+    find_carriers(root, Markup::empty(), state, &mut path, handles, &mut found)?;
     Ok(found)
 }
 
 /// The paths of the components of `root`, built with `state`, that carry `handle` (#1373): see [`carriers`].
 pub(crate) fn carriers_of<S>(root: &dyn Component<S>, state: &S, handle: Handle) -> Result<Vec<ComponentPath>> {
-    Ok(carriers(root, state, &[handle])?.pop().unwrap_or_default())
+    carriers_within(root, Markup::empty(), &ComponentPath::root(), state, handle)
+}
+
+/// The paths of `component`, at `path` with the element `markup`, and of those inside it, that carry `handle` (#1375).
+pub(crate) fn carriers_within<S>(
+    component: &dyn Component<S>,
+    markup: &Markup,
+    path: &ComponentPath,
+    state: &S,
+    handle: Handle,
+) -> Result<Vec<ComponentPath>> {
+    let mut found = [Vec::new()];
+    find_carriers(component, markup, state, &mut path.clone(), &[handle], &mut found)?;
+    let [found] = found;
+    Ok(found)
+}
+
+/// Adds to `found`, for each of `handles`, the paths of `component`, at `path`, and of those inside it, that carry it.
+fn find_carriers<S>(
+    component: &dyn Component<S>,
+    markup: &Markup,
+    state: &S,
+    path: &mut ComponentPath,
+    handles: &[Handle],
+    found: &mut [Vec<ComponentPath>],
+) -> Result<()> {
+    for (handle, paths) in handles.iter().zip(found.iter_mut()) {
+        if component.carries(*handle) {
+            paths.push(path.clone());
+        }
+    }
+    let _asked = crate::configure::mark(markup, path.as_str());
+    component.for_each_child(markup, state, &mut |id, child| {
+        let len = path.as_str().len();
+        path.push(id)
+            .map_err(|error| crate::Error::internal("a child's id makes no path", error))?;
+        let walked = find_carriers(child.component(), child.markup(), state, path, handles, found);
+        path.truncate(len);
+        walked
+    })
 }
 
 /// Calls `f` with `component`, the root, then with each component below it, outer ones first, each at its path, but

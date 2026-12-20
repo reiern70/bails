@@ -55,7 +55,10 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `cx.add(&handle)` and `cx.focus(&handle)` find it wherever it is, the one nearest to the component whose event runs;
   `cx.add_self()` adds that component itself. The partial page answer code without a context reaches
   (`current::target()`), the application's Ajax listeners, the places `cx.insert` and `cx.insert_before` put a new
-  component in, and announcements, to `Reach::Handle` and `Reach::WithinHandle`, take one too (#1374).
+  component in, and announcements, to `Reach::Handle` and `Reach::WithinHandle`, take one too (#1374). So do the forms:
+  `Form::default_button`, `Button::submits`, `submit_form_on`, `FeedbackPanel::of` and `within`, and the errors of a
+  form's validators, `ValidationError::at` and `with_label` and the fields `Equal` compares (#1375). A component that
+  wraps a button of a form forwards `Submitter::form_handle`, which the tester's `Probe` checks.
 - **Values given to the components inside** (#287): `Component::provide` gives values, each of a type of its own, to
   the component and to every component inside it, and `RenderContext::given::<T>()` reads the nearest one while a
   component renders: a value given nearer hides one given farther out, and a sibling's or a cousin's values are never

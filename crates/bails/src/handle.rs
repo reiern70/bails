@@ -103,6 +103,24 @@ pub enum Address {
     Handle(Handle),
 }
 
+impl Address {
+    /// The path, when it is one.
+    pub(crate) fn path(&self) -> Option<&str> {
+        match self {
+            Self::Path(path) => Some(path),
+            Self::Handle(_) => None,
+        }
+    }
+
+    /// The handle, when it is one.
+    pub(crate) fn handle(&self) -> Option<Handle> {
+        match self {
+            Self::Path(_) => None,
+            Self::Handle(handle) => Some(*handle),
+        }
+    }
+}
+
 impl<T: AsRef<str>> sealed::Sealed for T {}
 
 impl<T: AsRef<str>> Named for T {
