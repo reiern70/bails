@@ -27,7 +27,8 @@ use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderConte
 /// - [`Probe::Form`]: `true` for [`independent`](FormHandler::independent) and
 ///   [`validates_as_typed`](FormHandler::validates_as_typed), and [`SentTwice::Runs`] for
 ///   [`sent_twice`](FormHandler::sent_twice);
-/// - [`Probe::Field`]: `true` for [`takes_files`](Field::takes_files), [`Probe::MAX_LENGTH`] for
+/// - [`Probe::Field`]: `true` for [`takes_files`](Field::takes_files) and [`always_required`](Field::always_required),
+///   [`Probe::MAX_LENGTH`] for
 ///   [`max_length`](Field::max_length), and `false` for [`keeps_input`](Field::keeps_input);
 /// - [`Probe::Button`]: `false` for [`validates`](Submitter::validates);
 ///
@@ -85,6 +86,7 @@ impl Probe {
             }
             (Probe::Field, Some(FormPart::Field(field))) => {
                 self.check("Field::takes_files", field.takes_files(), true);
+                self.check("Field::always_required", field.always_required(), true);
                 self.check("Field::max_length", field.max_length(), Some(Self::MAX_LENGTH));
                 self.check("Field::keeps_input", field.keeps_input(), false);
             }
@@ -103,6 +105,7 @@ impl Probe {
         }
         self.check("Component::is_visible", wrapper.is_visible(state), false);
         self.check("Component::is_enabled", wrapper.is_enabled(state), false);
+        self.check("Component::is_required", wrapper.is_required(state), true);
         self.check("Component::placeholder", wrapper.placeholder(), true);
         self.check("Component::is_lazy", wrapper.is_lazy(), true);
         self.check("Component::has_markup_id", wrapper.has_markup_id(), true);
@@ -145,6 +148,10 @@ impl<S> Component<S> for Probe {
 
     fn is_enabled(&self, _state: &S) -> bool {
         false
+    }
+
+    fn is_required(&self, _state: &S) -> bool {
+        true
     }
 
     fn placeholder(&self) -> bool {
@@ -202,6 +209,10 @@ impl<S> FormHandler<S> for Probe {
 }
 
 impl<S> Field<S> for Probe {
+    fn always_required(&self) -> bool {
+        true
+    }
+
     fn update<'a>(
         &'a self,
         _input: &'a [String],

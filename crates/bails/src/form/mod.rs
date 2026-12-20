@@ -226,6 +226,7 @@
 //! | `not-a-uuid` | `$example` | Name must be a UUID, such as 67e55044-10b1-426f-9247-bb680e5fe0c8. |
 //! | `not-json` | `$line`, `$column` | Name must be JSON, which it stops being at line 2, column 8. |
 //! | `not-a-choice` | | Name must be one of the choices. |
+//! | `empty-choice` | | Choose one: no message, but the label of an [`OptionalChoice`]'s empty option. |
 //! | `too-short`, `too-long` | `$min`, `$max` | Name must be at least 2 characters long. |
 //! | `already-sent` | | This form was already sent. Check it before you send it again. |
 //! | `input-not-kept` | | Name could not be kept, as the form held too much: type it again. |
@@ -234,9 +235,11 @@
 //! | `count-out-of-range` | `$min`, `$max` | Topics takes between 2 and 4 choices. |
 //! | `too-small`, `too-large` | `$min`, `$max` | Name must be at least 18. |
 //! | `out-of-range` | `$min`, `$max` | Name must be between 1 and 9. |
+//! | `off-step` | `$step`, `$min` | Name must go in steps of 5 from 1. |
 //! | `no-match` | `$pattern` | Name is not in the expected form. |
 //! | `not-an-email` | | Name must be an email address, such as `name@example.com`. |
 //! | `not-a-url` | `$schemes` | Name must be a web address, such as `https://example.com`. |
+//! | `not-a-card-number` | | Name must be a valid card number. |
 //! | `not-equal` | `$other` | Repeat must be the same as Email. |
 //! | `not-the-same` | | Repeat must match the field it repeats. |
 //! | `file-too-large` | `$file`, `$size` | Photo takes files of at most 2 MB: beach.png is larger. |
@@ -280,6 +283,7 @@
 //! messages, by Ajax and without JavaScript, whatever it was sent: only a page whose state, without the input, takes
 //! more than the limit is an error.
 
+mod bounds;
 mod choices;
 mod convert;
 mod disabled;
@@ -290,10 +294,13 @@ mod file_type;
 mod files;
 mod groups;
 mod lists;
+mod option_groups;
+mod optional_choice;
 mod panel;
 mod process;
 pub(crate) mod room;
 mod text_choices;
+mod unshown;
 mod uploaded;
 mod validate;
 
@@ -308,13 +315,14 @@ use crate::{
     WithChildren,
 };
 
+pub use bounds::Bounds;
 pub use choices::{CHOICE_CLASS, CheckBoxMultipleChoice, LabelPosition, RadioChoice};
 pub use convert::{Convert, Converter, TypeConverter};
 #[doc(hidden)]
 pub use disabled::DisabledValues;
 pub use disabled::{DisabledWhen, NeverDisabled};
 pub use feedback::{Feedback, FeedbackPanel, Level, Message, MessageFilter, MessageText};
-pub(crate) use feedback::{NEXT_PAGE_MESSAGES, PagePanels, Panels, PlainFeedback};
+pub(crate) use feedback::{NEXT_PAGE_MESSAGES, PagePanels, Panels, PlainFeedback, no_panel_shows};
 pub use fields::{
     CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, PasswordField, TEXT_AREA_MAX_LENGTH,
     TEXT_FIELD_MAX_LENGTH, TextArea, TextField,
@@ -324,16 +332,19 @@ pub use file_type::FileType;
 pub use files::{FilePart, FileParts, FileSink};
 pub use groups::{Check, CheckGroup, CheckGroupSelector, Radio, RadioGroup};
 pub use lists::{ListChoice, ListMultipleChoice};
+pub use option_groups::{ChoiceGroup, ChoiceGroups, Ungrouped};
+pub use optional_choice::OptionalChoice;
 pub use panel::FieldPanel;
 pub(crate) use panel::{AroundParts, Reading};
 pub use text_choices::{ChoiceKey, TextChoices};
+pub(crate) use unshown::{Told, note_shown, warn_unshown};
 pub use uploaded::UploadedFile;
 pub(crate) use validate::Later;
 #[cfg(feature = "regex")]
 pub use validate::Pattern;
 pub use validate::{
-    Awaiting, Checked, Checks, Count, Email, Equal, EqualValue, FormTextsExt, Length, Range, Unchecked, Url,
-    ValidationError, Validator, form_text_languages, validate_within,
+    Awaiting, CardNetwork, Checked, Checks, Count, CreditCard, Email, Equal, EqualValue, FormTextsExt, Length, Range,
+    StepRange, Steps, Unchecked, Url, ValidationError, Validator, form_text_languages, validate_within,
 };
 
 pub(crate) use file_fields::GRANT_SEPARATOR;
@@ -345,6 +356,12 @@ use validate::default_message;
 
 /// The class a field with an error message gets, besides `aria-invalid="true"`.
 pub const INVALID_CLASS: &str = "bails-invalid";
+
+/// The class of the label of a field that must be filled (#1158), one with a `bails:for` that names it.
+pub const REQUIRED_CLASS: &str = "bails-required";
+
+/// The class of the label of a disabled field (#1158), one with a `bails:for` that names it.
+pub const DISABLED_CLASS: &str = "bails-disabled";
 
 /// The class of the hidden button Enter presses in a form with a [default button](Form::default_button).
 pub const DEFAULT_BUTTON_CLASS: &str = "bails-default-button";
@@ -463,6 +480,13 @@ pub trait Field<S>: Send + Sync {
     /// it, and is not kept: the field shows empty. See [Input size](self#input-size).
     fn max_length(&self) -> Option<usize> {
         None
+    }
+
+    /// Whether the field always refuses to be left empty, as its `required()` says: the label a `bails:for` points at
+    /// it with gets the class [`REQUIRED_CLASS`] (#1158). `false` by default; a rule of the state is
+    /// [`Component::is_required`].
+    fn always_required(&self) -> bool {
+        false
     }
 
     /// Whether the form keeps what the field was sent when it refuses the submit, so the field shows it again, and

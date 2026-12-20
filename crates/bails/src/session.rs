@@ -1282,6 +1282,14 @@ impl RequestSession {
             .collect()
     }
 
+    /// Keeps the values at `places` among those under `key` no longer than this request, which shows them.
+    pub(crate) fn take_next_page(&mut self, key: &str, places: &[usize]) {
+        let kept = self.next.iter_mut().filter(|value| value.key == key);
+        for (_, value) in kept.enumerate().filter(|(place, _)| places.contains(place)) {
+            value.shown = true;
+        }
+    }
+
     /// The values kept under `key` for the next page the browser shows (#278), oldest first, those this request showed
     /// already as well; they stay kept.
     pub(crate) fn peek_next_page(&self, key: &str) -> Vec<serde_json::Value> {
@@ -1426,6 +1434,8 @@ pub(crate) struct SessionCell {
     keeps_new: bool,
     /// The cookies the request's handlers set, which its answer gets (#239).
     cookies: crate::cookie::AnswerCookies,
+    /// The status and the headers the request's page gives its answer (#1122).
+    page_answer: crate::page_answer::PageAnswer,
 }
 
 impl SessionCell {
@@ -1435,6 +1445,7 @@ impl SessionCell {
             secret: [0; 32],
             keeps_new: false,
             cookies: crate::cookie::AnswerCookies::default(),
+            page_answer: Default::default(),
         }
     }
 
@@ -1447,6 +1458,11 @@ impl SessionCell {
     /// The cookies the request's handlers set, which its answer gets (#239).
     pub(crate) fn cookies(&self) -> &crate::cookie::AnswerCookies {
         &self.cookies
+    }
+
+    /// The status and the headers the request's page gives its answer (#1122).
+    pub(crate) fn page_answer(&self) -> &crate::page_answer::PageAnswer {
+        &self.page_answer
     }
 
     /// The same cell, whose session's key is made with `secret`; `keeps_new` when the request keeps the session it

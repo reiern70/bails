@@ -5,8 +5,9 @@ use std::future::ready;
 
 use super::fields::{expect_element, render_select};
 use super::{
-    CheckBoxMultipleChoice, Checked, Checks, ChoiceRenderer, DisabledValues, DisabledWhen, DisplayChoices,
-    DropDownChoice, Field, FormPart, NeverDisabled, Unchecked, ValidationError,
+    CheckBoxMultipleChoice, Checked, Checks, ChoiceGroups, ChoiceRenderer, DisabledValues, DisabledWhen,
+    DisplayChoices, DropDownChoice, Field, FormPart, NeverDisabled, Unchecked, Ungrouped, ValidationError,
+    option_groups::DisabledOrGrouped,
 };
 use crate::{Binding, BoxFuture, Component, Markup, Model, PageContext, Place, RenderContext, Result};
 
@@ -35,8 +36,8 @@ const ROWS: usize = 8;
 /// # fn of<C: bails::Component<Order>>(_: C) {}
 /// # of(size);
 /// ```
-pub struct ListChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place, W = Unchecked> {
-    choice: DropDownChoice<L, M, R, D, K, W>,
+pub struct ListChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place, W = Unchecked, G = Ungrouped> {
+    choice: DropDownChoice<L, M, R, D, K, W, G>,
     rows: Option<usize>,
 }
 
@@ -50,9 +51,9 @@ impl<L, M, K> ListChoice<L, M, DisplayChoices, NeverDisabled, K> {
     }
 }
 
-impl<L, M, R, D, K, W> ListChoice<L, M, R, D, K, W> {
+impl<L, M, R, D, K, W, G> ListChoice<L, M, R, D, K, W, G> {
     /// The same list, its choices shown by `renderer`.
-    pub fn renderer<R2>(self, renderer: R2) -> ListChoice<L, M, R2, D, K, W> {
+    pub fn renderer<R2>(self, renderer: R2) -> ListChoice<L, M, R2, D, K, W, G> {
         ListChoice {
             choice: self.choice.renderer(renderer),
             rows: self.rows,
@@ -60,9 +61,18 @@ impl<L, M, R, D, K, W> ListChoice<L, M, R, D, K, W> {
     }
 
     /// The same list, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
-    pub fn disabled_when<D2>(self, disabled: D2) -> ListChoice<L, M, R, D2, K, W> {
+    pub fn disabled_when<D2>(self, disabled: D2) -> ListChoice<L, M, R, D2, K, W, G> {
         ListChoice {
             choice: self.choice.disabled_when(disabled),
+            rows: self.rows,
+        }
+    }
+
+    /// The same list, its choices in the `<optgroup>`s `groups` gives them, in place of those given before (#1156): see
+    /// [`ChoiceGroups`].
+    pub fn groups<G2>(self, groups: G2) -> ListChoice<L, M, R, D, K, W, G2> {
+        ListChoice {
+            choice: self.choice.groups(groups),
             rows: self.rows,
         }
     }
@@ -82,7 +92,7 @@ impl<L, M, R, D, K, W> ListChoice<L, M, R, D, K, W> {
     /// The same list box, which also checks the choice with `validator` (#1148), after those it has. The first that fails
     /// gives the field's error. An empty choice is not checked: whether it may be is what
     /// [`required`](Self::required) says.
-    pub fn validator<V>(self, validator: V) -> ListChoice<L, M, R, D, K, Checked<W, V>> {
+    pub fn validator<V>(self, validator: V) -> ListChoice<L, M, R, D, K, Checked<W, V>, G> {
         ListChoice {
             choice: self.choice.validator(validator),
             rows: self.rows,
@@ -90,13 +100,14 @@ impl<L, M, R, D, K, W> ListChoice<L, M, R, D, K, W> {
     }
 }
 
-impl<S, L, M, R, D, T, K, W> Component<S> for ListChoice<L, M, R, D, K, W>
+impl<S, L, M, R, D, T, K, W, G> Component<S> for ListChoice<L, M, R, D, K, W, G>
 where
     L: Binding<S, K, Value = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     D: DisabledWhen<S, T>,
     W: Checks<T>,
+    G: ChoiceGroups<T>,
 {
     fn deaf() -> bool {
         true
@@ -122,14 +133,19 @@ where
     }
 }
 
-impl<S, L, M, R, D, T, K, W> Field<S> for ListChoice<L, M, R, D, K, W>
+impl<S, L, M, R, D, T, K, W, G> Field<S> for ListChoice<L, M, R, D, K, W, G>
 where
     L: Binding<S, K, Value = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     D: DisabledWhen<S, T>,
     W: Checks<T>,
+    G: ChoiceGroups<T>,
 {
+    fn always_required(&self) -> bool {
+        self.choice.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -165,9 +181,10 @@ where
 /// # fn of<C: bails::Component<Order>>(_: C) {}
 /// # of(toppings);
 /// ```
-pub struct ListMultipleChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place, W = Unchecked> {
+pub struct ListMultipleChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place, W = Unchecked, G = Ungrouped> {
     choice: CheckBoxMultipleChoice<L, M, R, D, K, W>,
     rows: Option<usize>,
+    groups: G,
 }
 
 impl<L, M, K> ListMultipleChoice<L, M, DisplayChoices, NeverDisabled, K> {
@@ -176,24 +193,37 @@ impl<L, M, K> ListMultipleChoice<L, M, DisplayChoices, NeverDisabled, K> {
         Self {
             choice: CheckBoxMultipleChoice::new(lens, choices),
             rows: None,
+            groups: Ungrouped,
         }
     }
 }
 
-impl<L, M, R, D, K, W> ListMultipleChoice<L, M, R, D, K, W> {
+impl<L, M, R, D, K, W, G> ListMultipleChoice<L, M, R, D, K, W, G> {
     /// The same list, its choices shown by `renderer`.
-    pub fn renderer<R2>(self, renderer: R2) -> ListMultipleChoice<L, M, R2, D, K, W> {
+    pub fn renderer<R2>(self, renderer: R2) -> ListMultipleChoice<L, M, R2, D, K, W, G> {
         ListMultipleChoice {
             choice: self.choice.renderer(renderer),
             rows: self.rows,
+            groups: self.groups,
         }
     }
 
     /// The same list, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
-    pub fn disabled_when<D2>(self, disabled: D2) -> ListMultipleChoice<L, M, R, D2, K, W> {
+    pub fn disabled_when<D2>(self, disabled: D2) -> ListMultipleChoice<L, M, R, D2, K, W, G> {
         ListMultipleChoice {
             choice: self.choice.disabled_when(disabled),
             rows: self.rows,
+            groups: self.groups,
+        }
+    }
+
+    /// The same list, its choices in the `<optgroup>`s `groups` gives them, in place of those given before (#1156): see
+    /// [`ChoiceGroups`].
+    pub fn groups<G2>(self, groups: G2) -> ListMultipleChoice<L, M, R, D, K, W, G2> {
+        ListMultipleChoice {
+            choice: self.choice,
+            rows: self.rows,
+            groups,
         }
     }
 
@@ -212,15 +242,16 @@ impl<L, M, R, D, K, W> ListMultipleChoice<L, M, R, D, K, W> {
     /// The same list, which also checks the choices with `validator` (#1148), after those it has. The first that fails
     /// gives the field's error. No choice at all is not checked: whether it may be is
     /// what [`required`](Self::required) says; [`Count`](super::Count) checks how many there are.
-    pub fn validator<V>(self, validator: V) -> ListMultipleChoice<L, M, R, D, K, Checked<W, V>> {
+    pub fn validator<V>(self, validator: V) -> ListMultipleChoice<L, M, R, D, K, Checked<W, V>, G> {
         ListMultipleChoice {
             choice: self.choice.validator(validator),
             rows: self.rows,
+            groups: self.groups,
         }
     }
 }
 
-impl<S, L, M, R, D, T, C, K, W> Component<S> for ListMultipleChoice<L, M, R, D, K, W>
+impl<S, L, M, R, D, T, C, K, W, G> Component<S> for ListMultipleChoice<L, M, R, D, K, W, G>
 where
     L: Binding<S, K, Value = C>,
     M: Model<S, Value = Vec<T>>,
@@ -229,6 +260,7 @@ where
     C: FromIterator<T>,
     for<'c> &'c C: IntoIterator<Item = &'c T>,
     W: Checks<C>,
+    G: ChoiceGroups<T>,
 {
     fn deaf() -> bool {
         true
@@ -241,7 +273,8 @@ where
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         expect_element(markup, &["select"], "a ListMultipleChoice")?;
         let choices = self.choice.choices.get(state);
-        let disabled = DisabledValues::of(&choices, state, &self.choice.renderer, &self.choice.disabled);
+        let disabled = DisabledOrGrouped(&self.choice.disabled, &self.groups);
+        let disabled = DisabledValues::of(&choices, state, &self.choice.renderer, &disabled);
         let chosen = disabled.shown_several(cx.input(), self.choice.held(state));
         cx.set_flag("multiple");
         if let Some(rows) = self.rows {
@@ -254,7 +287,9 @@ where
             &chosen,
             &disabled,
             &self.choice.renderer,
+            &self.groups,
             self.choice.required,
+            None,
         )
     }
 
@@ -263,7 +298,7 @@ where
     }
 }
 
-impl<S, L, M, R, D, T, C, K, W> Field<S> for ListMultipleChoice<L, M, R, D, K, W>
+impl<S, L, M, R, D, T, C, K, W, G> Field<S> for ListMultipleChoice<L, M, R, D, K, W, G>
 where
     L: Binding<S, K, Value = C>,
     M: Model<S, Value = Vec<T>>,
@@ -272,13 +307,19 @@ where
     C: FromIterator<T>,
     for<'c> &'c C: IntoIterator<Item = &'c T>,
     W: Checks<C>,
+    G: ChoiceGroups<T>,
 {
+    fn always_required(&self) -> bool {
+        self.choice.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
         state: &'a mut S,
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.choice.choose(input, state, cx)))
+        let disabled = DisabledOrGrouped(&self.choice.disabled, &self.groups);
+        Box::pin(ready(self.choice.choose(input, state, &disabled, cx)))
     }
 }

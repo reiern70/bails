@@ -5,7 +5,8 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use super::{
-    MemoryStore, MemoryStoreLimits, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState,
+    InstanceId, MemoryStore, MemoryStoreLimits, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken,
+    StoredState,
 };
 use crate::{BoxFuture, Result};
 
@@ -80,6 +81,10 @@ impl<S: StateStore> CachedStore<S> {
 }
 
 impl<S: StateStore> StateStore for CachedStore<S> {
+    fn instance_of(&self, session: &SessionId, token: &StateToken) -> Option<InstanceId> {
+        self.store.instance_of(session, token)
+    }
+
     fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, Result<StateToken>> {
         Box::pin(async move {
             let token = self.store.save(key, state.clone(), ttl).await?;

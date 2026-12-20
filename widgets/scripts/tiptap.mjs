@@ -37,6 +37,7 @@ const ESBUILD = '0.28.2';
 /** What the bundle exports, by package: the names of the browser's own, which the bundle uses, renamed. */
 const ENTRY = `
 export { Editor, Extension, Mark, Node as TiptapNode, mergeAttributes } from '@tiptap/core';
+export { DOMParser as SchemaParser } from '@tiptap/pm/model';
 export { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 export { Decoration, DecorationSet } from '@tiptap/pm/view';
 export { Blockquote } from '@tiptap/extension-blockquote';

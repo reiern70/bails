@@ -1096,7 +1096,7 @@ where
         ] {
             cx.set_attribute(name, &look.classes(&[part]));
         }
-        if self.required {
+        if self.required || cx.is_required() {
             cx.set_attribute("aria-required", "true");
         }
         if cx.is_invalid() {
@@ -1254,6 +1254,10 @@ impl<S, L, K> Field<S> for UploadField<S, L, K>
 where
     L: Binding<S, K, Value = Vec<Upload>>,
 {
+    fn always_required(&self) -> bool {
+        self.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -1262,7 +1266,7 @@ where
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
         let ids = ids(input);
         let result = if ids.is_empty() {
-            if self.required {
+            if self.required || cx.is_required() {
                 Err(crate::input::required())
             } else {
                 self.lens.write(state, Vec::new());
