@@ -40,6 +40,10 @@ impl<C: Component<Note>> Component<Note> for Around<C> {
         self.0.is_enabled(state)
     }
 
+    fn is_required(&self, state: &Note) -> bool {
+        self.0.is_required(state)
+    }
+
     fn configure(&self, state: &Note, configure: &mut bails::configure::Configure) {
         self.0.configure(state, configure);
     }
