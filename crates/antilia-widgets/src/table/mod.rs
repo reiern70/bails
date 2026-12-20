@@ -2042,6 +2042,7 @@ where
                     .ok_or_else(|| {
                         Error::new(ErrorKind::BadRequest, "the table offers no such number of rows a page")
                     })?;
+                let first = (self.rows)(state).first();
                 let table = self.table_mut(state)?.selection_mut().ok_or_else(|| {
                     Error::new(
                         ErrorKind::Internal,
@@ -2051,6 +2052,7 @@ where
                     )
                 })?;
                 table.set_per_page(rows);
+                table.set_page(first / rows.max(1));
                 self.turned(state, cx)?;
                 self.tell(&self.navigating.on_navigation, state, cx);
                 reload(cx, &path);

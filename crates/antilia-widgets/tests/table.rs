@@ -2988,6 +2988,28 @@ async fn the_grids_navigation_chooses_the_rows_a_page_shows_and_turns_to_a_page(
 }
 
 #[tokio::test]
+async fn choosing_the_rows_a_page_shows_stays_at_the_rows_being_read() {
+    let mut tester = tester();
+    tester.start::<GridPage<false>>(()).await;
+    act(&mut tester, "_antilia-page:7", "").await;
+    tester.assert_contains(">Showing 141 to 160 of 900</div>");
+
+    choose_rows(&mut tester, "50").await;
+    tester.assert_status(StatusCode::OK).assert_text("greeted", "at page 2");
+    tester.assert_contains(">Showing 101 to 150 of 900</div>");
+
+    choose_rows(&mut tester, "20").await;
+    tester.assert_text("greeted", "at page 5");
+    tester.assert_contains(">Showing 101 to 120 of 900</div>");
+
+    act(&mut tester, "_antilia-page:44", "").await;
+    tester.assert_contains(">Showing 881 to 900 of 900</div>");
+    choose_rows(&mut tester, "50").await;
+    tester.assert_text("greeted", "at page 17");
+    tester.assert_contains(">Showing 851 to 900 of 900</div>");
+}
+
+#[tokio::test]
 async fn every_row_the_filter_keeps_is_selected_from_the_bar_counted_and_cleared() {
     let mut tester = tester();
     tester.start::<GridPage<false>>(()).await;
