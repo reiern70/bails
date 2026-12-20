@@ -3298,6 +3298,45 @@ async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_serv
     assert!(violations.is_empty(), "{violations:?}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_code_editors_search_and_the_message_over_a_mistake_take_the_colors_of_a_dark_theme() {
+    let (_server, browser, tab) = page("/code-editor").await;
+    choose(&tab, "theme", "Dark").await;
+    tab.wait_for("document.documentElement.classList.contains('antilia-theme-dark')")
+        .await;
+    started(&tab).await;
+    show_case(&tab, "json_case").await;
+    tab.wait_for(&format!(
+        "{SETTINGS}?.classList.contains('antilia-code-editor') && {SETTINGS}.offsetHeight > 0"
+    ))
+    .await;
+    let in_editor_colors = |part: &str| {
+        format!(
+            "((part, editor) => part !== null && \
+             getComputedStyle(part).color === getComputedStyle(editor).color && \
+             getComputedStyle(part).backgroundColor === getComputedStyle(editor).backgroundColor)\
+             ({SETTINGS}.querySelector('{part}'), {SETTINGS}.querySelector('.cm-editor'))"
+        )
+    };
+
+    let editor = by_id("code-editor-settings");
+    tab.click(&format!("{editor} .cm-line")).await;
+    tab.press_ctrl("f").await;
+    tab.wait_for(&in_editor_colors(".cm-search .cm-textfield")).await;
+    tab.press("Escape").await;
+
+    tab.press_ctrl("Home").await;
+    tab.press("End").await;
+    tab.type_text(",").await;
+    tab.run("document.activeElement.blur()").await;
+    tab.wait_for(&format!("{SETTINGS}.querySelector('.cm-lintRange-error') !== null"))
+        .await;
+    tab.hover(&format!("{editor} .cm-lintRange-error")).await;
+    tab.wait_for(&in_editor_colors(".cm-tooltip")).await;
+    assert!(browser.take_violations().is_empty());
+}
+
 /// The JavaScript expression of the article's editor.
 const ARTICLE: &str = "byPath('cases:article_case:editor_form:editor')";
 

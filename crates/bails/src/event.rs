@@ -753,6 +753,13 @@ impl<'r> EventContext<'r> {
         self.session.lock().renew_for(user);
     }
 
+    /// Keeps `user`, the application's id of who logged in, signed in after the session ends (#1127): the browser gets a
+    /// cookie with which the application's [`SignInStore`](crate::SignInStore) signs them in again. The event fails
+    /// when the application has none. [`end_session`](Self::end_session) forgets it.
+    pub fn stay_signed_in(&mut self, user: &str) {
+        self.session.lock().stay_signed_in(user);
+    }
+
     /// Ends the session: at logout (#28). Its data, the language the user chose and its pages' states go, and the
     /// browser gets a new id, with which it goes on to a page, as after [`renew_session`](Self::renew_session). What
     /// the handler puts into the session after this is kept under the new id.

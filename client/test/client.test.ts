@@ -572,6 +572,26 @@ describe('answers', () => {
 		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
 	});
 
+	test('the labels of an updated control get the classes of its state and keep their own (#1158)', async () => {
+		page(
+			COUNTER +
+				'<label class="wide bails-required" for="bails-a">A</label><label for="bails-b" class="bails-invalid">B</label>' +
+				'<label for="bails-c" class="bails-invalid">C</label>',
+		);
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({ v: 1, labels: { 'bails-a': 'bails-invalid bails-disabled other', 'bails-b': '', toString: 'x' } }),
+		);
+		await settle();
+
+		expect(Array.from(document.querySelectorAll('label'), (label) => label.className)).toEqual([
+			'wide bails-invalid bails-disabled',
+			'',
+			'bails-invalid',
+		]);
+	});
+
 	test('the calls of prepend come before the updates, which they see to come, and before the calls (#186)', async () => {
 		page(COUNTER);
 		const made: string[] = [];
