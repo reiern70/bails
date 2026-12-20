@@ -285,7 +285,13 @@ impl Page for OptionsPage {
                 )),
                 query: SearchAutocomplete::new(lens!(Order => query), Customers)
                     .validator(Length::min(2))
-                    .configure(|options| options.max_length = Some(10)),
+                    .configure(|options| options.max_length = Some(10))
+                    .on_choose(|order: &mut Order, customer, cx: &mut EventContext<'_>| {
+                        let name = format!("{} as {}", customer.name, order.query);
+                        order.picked.push(Customer { name, ..customer });
+                        cx.add("picked");
+                    })
+                    .on_update_error(|_: &mut Order, cx| cx.add("messages")),
                 save: Button::new(|_: &mut Order, _| {}),
             }),
         })
@@ -741,6 +747,42 @@ async fn a_find_bar_hands_the_choice_picked_to_its_handler_and_keeps_none() {
 }
 
 #[tokio::test]
+async fn a_choice_taken_goes_to_its_handler_once_the_field_took_its_input() {
+    let mut tester = options().await;
+    tester.assert_event_url("form:query", "choose", "/options?e=form:query.choose");
+    assert!(!written(&tester, "form:short").contains("data-bails-on-choose"));
+
+    tester
+        .fire_with(
+            "form:query",
+            "choose",
+            &[("query", "Ana Pérez"), ("antilia-chosen", "1")],
+        )
+        .await;
+    tester
+        .assert_updated("picked")
+        .assert_text("picked", "Ana Pérez as Ana Pérez");
+}
+
+#[tokio::test]
+async fn a_choice_whose_input_the_field_refuses_runs_the_error_handler_alone() {
+    let mut tester = options().await;
+    tester
+        .fire_with("form:query", "choose", &[("query", "A"), ("antilia-chosen", "1")])
+        .await;
+    tester.assert_updated("messages").assert_text("picked", "");
+}
+
+#[tokio::test]
+async fn a_choice_taken_of_no_key_or_a_key_of_no_choice_is_refused() {
+    for sent in [&[("query", "Ana"), ("antilia-chosen", "99")][..], &[("query", "Ana")]] {
+        let mut tester = options().await;
+        tester.fire_with("form:query", "choose", sent).await;
+        tester.assert_status(StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
 async fn a_find_bar_refuses_a_key_of_no_choice_none_and_two() {
     for sent in [r#"[{"id":"99","label":"Juana Ríos"}]"#, "", "1, 2", r#"["<b>"]"#] {
         let mut tester = options().await;
@@ -925,7 +967,10 @@ async fn a_search_box_shows_its_text_in_its_box_and_its_input() {
         query.starts_with(r#"<div class="antilia-autocomplete antilia-autocomplete-free-text" "#),
         "{query}"
     );
-    assert!(query.contains(r#" data-highlight="" data-text="">"#), "{query}");
+    assert!(
+        query.contains(r#" data-highlight="" data-text="" data-bails-on-choose="/options?e=form:query.choose">"#),
+        "{query}"
+    );
     assert!(
         query.contains(r#" name="query" value="" class="antilia-autocomplete-native">"#),
         "{query}"

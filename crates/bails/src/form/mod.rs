@@ -355,7 +355,8 @@ pub use validate::{
 };
 
 pub(crate) use file_fields::GRANT_SEPARATOR;
-pub(crate) use process::{submit, update_field, validate};
+pub use process::update_field;
+pub(crate) use process::{submit, validate};
 pub(crate) use uploaded::{
     FileLimits, Spool, Stop, TempStore, UploadedFiles, human_size as uploaded_human_size, keys as file_keys,
 };

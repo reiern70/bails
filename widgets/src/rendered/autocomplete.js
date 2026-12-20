@@ -352,6 +352,8 @@ var TOOLTIP_GAP = 6;
 var ACTION_EVENT = "action";
 var ACTION_DOM_EVENT = "antilia-autocomplete-action";
 var CHOOSE_EVENT = "antilia-autocomplete-choose";
+var TELL_EVENT = "choose";
+var CHOSEN = "antilia-chosen";
 var OPEN = "antilia-autocomplete-open";
 var NATIVE = "antilia-autocomplete-native";
 var FIELD = "antilia-autocomplete-field";
@@ -1115,6 +1117,10 @@ function chose(host, parts, choice) {
     bubbles: true,
     detail: { id: choice.id, label: choice.label }
   }));
+  const { adapter } = stateOf(host);
+  if (adapter.takes(host, TELL_EVENT)) {
+    adapter.fire(host, TELL_EVENT, { [parts.input.name]: parts.input.value, [CHOSEN]: choice.id });
+  }
   if (host.hasAttribute(SUBMIT)) {
     submit(parts.input);
   }

@@ -3184,7 +3184,18 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                     .acting(state)
                     .find(|attached| attached.events.iter().any(|own| own == event.name()));
                 let Some(attached) = answers else {
-                    return self.inner.on_event(event, state, cx);
+                    let Some(refused) = &self.update_error else {
+                        return self.inner.on_event(event, state, cx);
+                    };
+                    // An event of the field's own that it refused, as one of a widget that updates it (#1171).
+                    return Box::pin(async move {
+                        self.inner.on_event(event, state, cx).await?;
+                        if cx.is_rejected() && !cx.keeps_page() {
+                            cx.keep_page();
+                            refused.handle(state, cx).await;
+                        }
+                        Ok(())
+                    });
                 };
                 cx.keep_page();
                 attached.behavior.on_event(event, state, cx);

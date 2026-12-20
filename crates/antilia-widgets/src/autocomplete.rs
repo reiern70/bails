@@ -63,7 +63,7 @@
 //! name, `{"id":"7","label":"Ana","fields":{"city":"Panamá"}}`, at most [`MAX_FIELDS`] of [`MAX_FIELD`] characters.
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
-use bails::form::{Field, FormPart, ValidationError, Validator};
+use bails::form::{Field, FormPart, ValidationError, Validator, update_field};
 use bails::resource::Answer;
 use bails::{
     Binding, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Markup, PageContext,
@@ -128,6 +128,12 @@ const INFO_CLASS: &str = "antilia-autocomplete-info";
 
 /// The event the module sends as an action without a tooltip is clicked, with the params `action` and `id`.
 const ACTION_EVENT: &str = "action";
+
+/// The event the module sends as a choice is taken, with the field's input and the choice's key as [`CHOSEN`].
+const CHOOSE_EVENT: &str = "choose";
+
+/// The parameter of [`CHOOSE_EVENT`] that holds the key of the choice taken.
+const CHOSEN: &str = "antilia-chosen";
 
 /// The most fields the resource answers for each choice, as the module takes them.
 pub const MAX_FIELDS: usize = 32;
@@ -368,6 +374,30 @@ where
     }
 }
 
+/// What an auto-complete does on the server as the user takes a choice: nothing for [`NoChoose`], else what the function
+/// [`on_choose`](Autocomplete::on_choose) gives does.
+pub trait OnChoose<S, C>: Send + Sync {
+    /// Runs for `choice`, once the field took its input.
+    fn choose(&self, state: &mut S, choice: C, cx: &mut EventContext<'_>);
+}
+
+/// No handler of the choices: one only tells the page, by the `<input>`'s `antilia-autocomplete-choose`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoChoose;
+
+impl<S, C> OnChoose<S, C> for NoChoose {
+    fn choose(&self, _state: &mut S, _choice: C, _cx: &mut EventContext<'_>) {}
+}
+
+impl<S, C, F> OnChoose<S, C> for F
+where
+    F: Fn(&mut S, C, &mut EventContext<'_>) + Send + Sync,
+{
+    fn choose(&self, state: &mut S, choice: C, cx: &mut EventContext<'_>) {
+        self(state, choice, cx);
+    }
+}
+
 /// Asks for the auto-complete's module, that of the scroll bars of its list, and its style sheets: Advanced Widgets',
 /// the server's among them, which keeps the `<input>` out of sight, and shows it in a browser without script.
 pub(crate) fn styles(head: &mut Head<'_>) {
@@ -566,6 +596,8 @@ struct Choices<P> {
     required: bool,
     /// Whether a choice sends the form.
     submit: bool,
+    /// Whether a choice tells the server, by [`CHOOSE_EVENT`].
+    tells: bool,
     configure: Configure<AutocompleteOptions>,
     rows: Rows,
 }
@@ -578,6 +610,7 @@ impl<P> Choices<P> {
             max_values: DEFAULT_MAX_VALUES,
             required: false,
             submit: false,
+            tells: false,
             configure: None,
             rows: Rows::default(),
         }
@@ -637,6 +670,7 @@ impl<P> Choices<P> {
             max_length: max_length(&options),
             source: Source::Resource(options.url),
             submit: self.submit,
+            tells: self.tells,
             max: self.max,
             max_values: multiple.then_some(self.max_values),
             highlight: options.highlight_match,
@@ -783,6 +817,40 @@ impl<P> Choices<P> {
         Ok(())
     }
 
+    /// Handles the events of `field`, whose choices these are: [`CHOOSE_EVENT`], when a choice tells the server, has the
+    /// field take its input, then gives `on_choose` the provider's choice of the key sent; a key of no choice is a bad
+    /// request, and input the field refuses runs no handler. Another event is [`act`](Self::act)'s.
+    async fn hear<S, F, A, C>(
+        &self,
+        field: &F,
+        event: &Event,
+        (on_action, on_choose): (&A, &C),
+        state: &mut S,
+        cx: &mut EventContext<'_>,
+    ) -> Result<()>
+    where
+        S: Send + Sync,
+        F: Component<S> + Field<S>,
+        P: ChoiceProvider<S>,
+        A: OnAction<S, P::Choice>,
+        C: OnChoose<S, P::Choice>,
+    {
+        if !self.tells || event.name() != CHOOSE_EVENT {
+            return self.act(event, on_action, state, cx).await;
+        }
+        let key: String = cx.param(CHOSEN)?.unwrap_or_default();
+        let choice = {
+            let page = cx.page_context();
+            self.provider.choice(&key, &*state, &page).await
+        };
+        let choice = choice.ok_or_else(|| Error::new(ErrorKind::BadRequest, "not-a-choice: the key chosen is none"))?;
+        if update_field(field, field, event, state, cx).await? {
+            cx.keep_page();
+            on_choose.choose(state, choice, cx);
+        }
+        Ok(())
+    }
+
     /// The options as [`configure`](Autocomplete::configure) changes the defaults: those of the resource's search.
     fn options(&self) -> AutocompleteOptions {
         let mut options = AutocompleteOptions::default();
@@ -862,6 +930,8 @@ pub(crate) struct Drawing<'a> {
     pub(crate) max_length: usize,
     /// Whether a choice sends the form.
     pub(crate) submit: bool,
+    /// Whether a choice tells the server, by [`CHOOSE_EVENT`].
+    pub(crate) tells: bool,
     /// The most choices the list shows.
     pub(crate) max: usize,
     /// The most choices the field takes, if the server refuses more.
@@ -948,6 +1018,10 @@ pub(crate) fn draw(markup: &Markup, drawing: &Drawing<'_>, cx: &mut RenderContex
             let url = cx.event_url(PICK_EVENT);
             cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{PICK_EVENT}"), &url);
         }
+    }
+    if enabled && drawing.tells {
+        let url = cx.event_url(CHOOSE_EVENT);
+        cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{CHOOSE_EVENT}"), &url);
     }
     if enabled && drawing.rows.reported().next().is_some() {
         let url = cx.event_url(ACTION_EVENT);
@@ -1210,10 +1284,11 @@ impl Drawn<'_> {
 /// # fn of<C: bails::Component<Invoice>>(_: C) {}
 /// # of(customer);
 /// ```
-pub struct Autocomplete<L, P, A = NoAction, K = Place> {
+pub struct Autocomplete<L, P, A = NoAction, K = Place, C = NoChoose> {
     lens: L,
     choices: Choices<P>,
     on_action: A,
+    on_choose: C,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -1225,11 +1300,12 @@ impl<L, P, K> Autocomplete<L, P, NoAction, K> {
             _kind: PhantomData,
             choices: Choices::new(provider),
             on_action: NoAction,
+            on_choose: NoChoose,
         }
     }
 }
 
-impl<L, P, A, K> Autocomplete<L, P, A, K> {
+impl<L, P, A, K, C> Autocomplete<L, P, A, K, C> {
     /// The same auto-complete, which refuses no choice.
     pub fn required(mut self) -> Self {
         self.choices.required = true;
@@ -1313,7 +1389,7 @@ impl<L, P, A, K> Autocomplete<L, P, A, K> {
     /// # fn of<C: bails::Component<Invoice>>(_: C) {}
     /// # of(customer);
     /// ```
-    pub fn on_action<S, H>(self, handler: H) -> Autocomplete<L, P, H, K>
+    pub fn on_action<S, H>(self, handler: H) -> Autocomplete<L, P, H, K, C>
     where
         P: ChoiceProvider<S>,
         H: Fn(&mut S, &str, P::Choice, &mut EventContext<'_>) + Send + Sync,
@@ -1323,16 +1399,37 @@ impl<L, P, A, K> Autocomplete<L, P, A, K> {
             _kind: PhantomData,
             choices: self.choices,
             on_action: handler,
+            on_choose: self.on_choose,
+        }
+    }
+
+    /// The same auto-complete, whose choice `handler` gets on the server as the user takes it, once the field took its
+    /// input, as [`on_update`](bails::ComponentExt::on_update) has it: the provider's choice of the key taken. Input
+    /// the field refuses runs [`on_update_error`](bails::ComponentExt::on_update_error)'s handler instead, and a key of
+    /// no choice is refused as a bad request.
+    pub fn on_choose<S, H>(mut self, handler: H) -> Autocomplete<L, P, A, K, H>
+    where
+        P: ChoiceProvider<S>,
+        H: Fn(&mut S, P::Choice, &mut EventContext<'_>) + Send + Sync,
+    {
+        self.choices.tells = true;
+        Autocomplete {
+            lens: self.lens,
+            _kind: PhantomData,
+            choices: self.choices,
+            on_action: self.on_action,
+            on_choose: handler,
         }
     }
 }
 
-impl<S, L, P, A, K> Component<S> for Autocomplete<L, P, A, K>
+impl<S, L, P, A, K, C> Component<S> for Autocomplete<L, P, A, K, C>
 where
     S: Send + Sync,
     L: Binding<S, K, Value = Option<P::Choice>>,
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
+    C: OnChoose<S, P::Choice>,
 {
     fn deaf() -> bool {
         true
@@ -1377,7 +1474,10 @@ where
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(self.choices.act(event, &self.on_action, state, cx))
+        Box::pin(
+            self.choices
+                .hear(self, event, (&self.on_action, &self.on_choose), state, cx),
+        )
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
@@ -1385,12 +1485,13 @@ where
     }
 }
 
-impl<S, L, P, A, K> Field<S> for Autocomplete<L, P, A, K>
+impl<S, L, P, A, K, C> Field<S> for Autocomplete<L, P, A, K, C>
 where
     S: Send + Sync,
     L: Binding<S, K, Value = Option<P::Choice>>,
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
+    C: OnChoose<S, P::Choice>,
 {
     fn always_required(&self) -> bool {
         self.choices.required
@@ -1415,10 +1516,11 @@ where
 /// that takes it out.
 ///
 /// [Required](Self::required), it refuses no choice at all.
-pub struct MultiAutocomplete<L, P, A = NoAction, K = Place> {
+pub struct MultiAutocomplete<L, P, A = NoAction, K = Place, C = NoChoose> {
     lens: L,
     choices: Choices<P>,
     on_action: A,
+    on_choose: C,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -1430,11 +1532,12 @@ impl<L, P, K> MultiAutocomplete<L, P, NoAction, K> {
             _kind: PhantomData,
             choices: Choices::new(provider),
             on_action: NoAction,
+            on_choose: NoChoose,
         }
     }
 }
 
-impl<L, P, A, K> MultiAutocomplete<L, P, A, K> {
+impl<L, P, A, K, C> MultiAutocomplete<L, P, A, K, C> {
     /// The same auto-complete, which refuses no choice at all.
     pub fn required(mut self) -> Self {
         self.choices.required = true;
@@ -1491,7 +1594,7 @@ impl<L, P, A, K> MultiAutocomplete<L, P, A, K> {
 
     /// The same auto-complete, whose clicks on an action without a tooltip `handler` gets, as
     /// [`Autocomplete::on_action`]'s.
-    pub fn on_action<S, H>(self, handler: H) -> MultiAutocomplete<L, P, H, K>
+    pub fn on_action<S, H>(self, handler: H) -> MultiAutocomplete<L, P, H, K, C>
     where
         P: ChoiceProvider<S>,
         H: Fn(&mut S, &str, P::Choice, &mut EventContext<'_>) + Send + Sync,
@@ -1501,16 +1604,34 @@ impl<L, P, A, K> MultiAutocomplete<L, P, A, K> {
             _kind: PhantomData,
             choices: self.choices,
             on_action: handler,
+            on_choose: self.on_choose,
+        }
+    }
+
+    /// The same auto-complete, whose choice added `handler` gets, as [`Autocomplete::on_choose`]'s.
+    pub fn on_choose<S, H>(mut self, handler: H) -> MultiAutocomplete<L, P, A, K, H>
+    where
+        P: ChoiceProvider<S>,
+        H: Fn(&mut S, P::Choice, &mut EventContext<'_>) + Send + Sync,
+    {
+        self.choices.tells = true;
+        MultiAutocomplete {
+            lens: self.lens,
+            _kind: PhantomData,
+            choices: self.choices,
+            on_action: self.on_action,
+            on_choose: handler,
         }
     }
 }
 
-impl<S, L, P, A, K> Component<S> for MultiAutocomplete<L, P, A, K>
+impl<S, L, P, A, K, C> Component<S> for MultiAutocomplete<L, P, A, K, C>
 where
     S: Send + Sync,
     L: Binding<S, K, Value = Vec<P::Choice>>,
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
+    C: OnChoose<S, P::Choice>,
 {
     fn deaf() -> bool {
         true
@@ -1555,7 +1676,10 @@ where
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(self.choices.act(event, &self.on_action, state, cx))
+        Box::pin(
+            self.choices
+                .hear(self, event, (&self.on_action, &self.on_choose), state, cx),
+        )
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
@@ -1563,12 +1687,13 @@ where
     }
 }
 
-impl<S, L, P, A, K> Field<S> for MultiAutocomplete<L, P, A, K>
+impl<S, L, P, A, K, C> Field<S> for MultiAutocomplete<L, P, A, K, C>
 where
     S: Send + Sync,
     L: Binding<S, K, Value = Vec<P::Choice>>,
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
+    C: OnChoose<S, P::Choice>,
 {
     fn always_required(&self) -> bool {
         self.choices.required
@@ -1797,11 +1922,12 @@ where
 /// # fn of<C: bails::Component<Search>>(_: C) {}
 /// # of(query);
 /// ```
-pub struct SearchAutocomplete<L, P, A = NoAction, K = Place> {
+pub struct SearchAutocomplete<L, P, A = NoAction, K = Place, C = NoChoose> {
     lens: L,
     validators: Vec<Box<dyn Validator<String>>>,
     choices: Choices<P>,
     on_action: A,
+    on_choose: C,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -1814,11 +1940,12 @@ impl<L, P, K> SearchAutocomplete<L, P, NoAction, K> {
             validators: Vec::new(),
             choices: Choices::new(provider),
             on_action: NoAction,
+            on_choose: NoChoose,
         }
     }
 }
 
-impl<L, P, A, K> SearchAutocomplete<L, P, A, K> {
+impl<L, P, A, K, C> SearchAutocomplete<L, P, A, K, C> {
     /// The same search box, which must not be left empty: `required`.
     pub fn required(mut self) -> Self {
         self.choices.required = true;
@@ -1873,7 +2000,7 @@ impl<L, P, A, K> SearchAutocomplete<L, P, A, K> {
 
     /// The same search box, whose clicks on an action without a tooltip `handler` gets, as
     /// [`Autocomplete::on_action`]'s.
-    pub fn on_action<S, H>(self, handler: H) -> SearchAutocomplete<L, P, H, K>
+    pub fn on_action<S, H>(self, handler: H) -> SearchAutocomplete<L, P, H, K, C>
     where
         P: ChoiceProvider<S>,
         H: Fn(&mut S, &str, P::Choice, &mut EventContext<'_>) + Send + Sync,
@@ -1884,16 +2011,36 @@ impl<L, P, A, K> SearchAutocomplete<L, P, A, K> {
             validators: self.validators,
             choices: self.choices,
             on_action: handler,
+            on_choose: self.on_choose,
+        }
+    }
+
+    /// The same search box, whose choice `handler` gets, as [`Autocomplete::on_choose`]'s: the choice itself, whose
+    /// label alone the field holds, so a page opens the record picked.
+    pub fn on_choose<S, H>(mut self, handler: H) -> SearchAutocomplete<L, P, A, K, H>
+    where
+        P: ChoiceProvider<S>,
+        H: Fn(&mut S, P::Choice, &mut EventContext<'_>) + Send + Sync,
+    {
+        self.choices.tells = true;
+        SearchAutocomplete {
+            lens: self.lens,
+            _kind: PhantomData,
+            validators: self.validators,
+            choices: self.choices,
+            on_action: self.on_action,
+            on_choose: handler,
         }
     }
 }
 
-impl<S, L, P, A, K> Component<S> for SearchAutocomplete<L, P, A, K>
+impl<S, L, P, A, K, C> Component<S> for SearchAutocomplete<L, P, A, K, C>
 where
     S: Send + Sync,
     L: Binding<S, K, Value = String>,
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
+    C: OnChoose<S, P::Choice>,
 {
     fn deaf() -> bool {
         true
@@ -1936,7 +2083,10 @@ where
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(self.choices.act(event, &self.on_action, state, cx))
+        Box::pin(
+            self.choices
+                .hear(self, event, (&self.on_action, &self.on_choose), state, cx),
+        )
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
@@ -1944,12 +2094,13 @@ where
     }
 }
 
-impl<S, L, P, A, K> Field<S> for SearchAutocomplete<L, P, A, K>
+impl<S, L, P, A, K, C> Field<S> for SearchAutocomplete<L, P, A, K, C>
 where
     S: Send + Sync,
     L: Binding<S, K, Value = String>,
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
+    C: OnChoose<S, P::Choice>,
 {
     fn update<'a>(
         &'a self,

@@ -644,9 +644,9 @@ impl<S> FormHandler<S> for NoForm {
 
 /// Has `field`, the component the event acts for, take the input `event` brings under its name, as an Ajax behavior
 /// that updates the field does (#64): it converts, checks and writes it, as on a submit, after the fields inside it when
-/// it is a [panel](super::FieldPanel) (#948). Whether it took it; when not, the error messages are added, and `cx` is
-/// [rejected](EventContext::reject) with the input, which the fields show again. `component` is the field's.
-pub(crate) async fn update_field<S: Send>(
+/// it is a [panel](super::FieldPanel) (#948). Whether it took it; when not, the error messages are added, the state goes
+/// back to what it was, and the fields show the input again. `component` is the field's.
+pub async fn update_field<S: Send>(
     component: &dyn Component<S>,
     field: &dyn Field<S>,
     event: &Event,
