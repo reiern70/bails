@@ -501,6 +501,9 @@ pub(crate) fn render_picker(
         value,
         shown,
         required: picked.required,
+        read_only: markup
+            .element()
+            .is_some_and(|element| element.attribute("readonly").is_some()),
         time,
         set_type: picked.set_type,
         min,
@@ -621,6 +624,8 @@ struct Drawing<'a> {
     /// The text of the box: the date as the language writes it, or what was sent.
     shown: String,
     required: bool,
+    /// Whether the template's `<input>` is `readonly`.
+    read_only: bool,
     /// Whether it picks a time too.
     time: bool,
     /// The type the server writes on a template's `<input>` that has none.
@@ -805,6 +810,9 @@ impl Drawn<'_> {
         if !self.enabled {
             out.markup(" disabled");
         }
+        if drawing.read_only {
+            out.markup(" readonly");
+        }
         out.markup(">");
         self.open(out, "button", &[Part::DATEPICKER_TOGGLE]);
         out.markup(" type=\"button\" aria-haspopup=\"dialog\" aria-expanded=\"false\"");
@@ -812,7 +820,7 @@ impl Drawn<'_> {
         let open = options.open.as_deref().unwrap_or_default();
         out.attribute("aria-label", open);
         out.attribute("title", open);
-        if !self.enabled {
+        if !self.enabled || drawing.read_only {
             out.markup(" disabled");
         }
         out.markup(">");
