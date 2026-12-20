@@ -3,7 +3,7 @@
  * Bails' own module. The server draws each picker in Advanced Widgets' look after its file input, which stays in the
  * page and holds the files: the module opens the browser's dialog, puts dropped files into the input, keeps the files
  * chosen before in an input of several, lists them, checks them against the field's limits and tells the server of
- * them. A bar follows the uploads of its form, sent by Ajax, or of a field. A field that uploads to its resource posts
+ * them. A bar follows the uploads of its form, or of a field. A field that uploads to its resource posts
  * its files there, and tells the server how the upload ended; while it runs, a guard asks before the page is left and
  * stops the page's other Ajax requests.
  */
@@ -64,6 +64,8 @@ const pickers = new WeakMap<HTMLElement, Picker>();
 const uploads = new Map<string, Upload>();
 const guards = new Set<Guard>();
 const formUploads = new WeakSet<object>();
+/** The forms the browser is posting whole, with files. */
+const posted = new Set<string>();
 
 /** The text `name` of the template of `host`, `{0}`, `{1}` replaced by `values`. */
 function text(host: Element, name: string, ...values: unknown[]): string {
@@ -782,8 +784,44 @@ document.addEventListener('drop', (event) => {
 	drop(host, Array.from(event.dataTransfer?.files ?? []));
 });
 
+/** The bytes of the files a form posts, `null` when it posts none. */
+function postedBytes(form: HTMLFormElement): number | null {
+	const files = Array.from(form.elements).flatMap((control) =>
+		control instanceof HTMLInputElement && control.type === 'file' && control.name && !control.matches(':disabled')
+			? Array.from(control.files ?? []) : []);
+	return files.length ? files.reduce((sum, file) => sum + file.size, 0) : null;
+}
+
+// A form the browser posts whole: on the window, after the client and the page's listeners, unless one stopped it.
+window.addEventListener('submit', (event) => {
+	const form = event.target;
+	if (event.defaultPrevented || !(form instanceof HTMLFormElement) || form.enctype !== 'multipart/form-data') {
+		return;
+	}
+	const total = postedBytes(form);
+	if (total === null) {
+		return;
+	}
+	const found = Array.from(form.querySelectorAll<HTMLElement>(PICKER)).flatMap(problems);
+	if (found.length) {
+		event.preventDefault();
+		fire(form.id, REFUSED, { message: found.map((problem) => problem.message).join(' · ') });
+	} else {
+		posted.add(form.id);
+		fire(form.id, START, { total });
+	}
+});
+
 window.addEventListener('pageshow', (event) => {
 	if (event.persisted) {
+		for (const source of posted) {
+			setBusy(source, false);
+			bindBars(source, (element, bar) => {
+				bar.running = false;
+				element.hidden = true;
+			});
+		}
+		posted.clear();
 		document.querySelectorAll<HTMLElement>(PICKER).forEach(render);
 	}
 });
