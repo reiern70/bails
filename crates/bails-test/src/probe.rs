@@ -5,7 +5,7 @@ use std::future::ready;
 use std::sync::LazyLock;
 
 use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError};
-use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, ResourceBody, Result};
+use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, RenderContext, ResourceBody, Result};
 
 /// A form part whose every answer that needs no context differs from the trait's default: a component that wraps it
 /// gives it back, or does not forward some method.
@@ -21,7 +21,7 @@ use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderConte
 ///
 /// Its answers, as a component, whatever the state: `false` for [`is_visible`](Component::is_visible) and
 /// [`is_enabled`](Component::is_enabled), `true` for [`placeholder`](Component::placeholder), [`is_lazy`](Component::is_lazy) and so for
-/// [`has_markup_id`](Component::has_markup_id), a panel for [`feedback_panel`](Component::feedback_panel), and [`Probe::BODY`] for the [`resource_body`](Component::resource_body)
+/// [`has_markup_id`](Component::has_markup_id), `true` for [`carries`](Component::carries) of [`Probe::HANDLE`], a panel for [`feedback_panel`](Component::feedback_panel), and [`Probe::BODY`] for the [`resource_body`](Component::resource_body)
 /// of every name; as a form part:
 ///
 /// - [`Probe::Form`]: `true` for [`independent`](FormHandler::independent) and
@@ -72,6 +72,9 @@ impl Probe {
     /// The most characters each value of [`Probe::Field`] may have.
     pub const MAX_LENGTH: usize = 7;
 
+    /// The handle every probe [carries](Component::carries).
+    pub const HANDLE: Handle = Handle::new();
+
     /// How a probe takes the body of each of its resources.
     pub const BODY: ResourceBody = ResourceBody::streamed().limit(7 * 1024);
 
@@ -119,6 +122,7 @@ impl Probe {
         self.check("Component::placeholder", wrapper.placeholder(), true);
         self.check("Component::is_lazy", wrapper.is_lazy(), true);
         self.check("Component::has_markup_id", wrapper.has_markup_id(), true);
+        self.check("Component::carries", wrapper.carries(Self::HANDLE), true);
         self.check(
             "Component::control_id",
             wrapper.control_id("bails-probe".into()).as_str(),
@@ -170,6 +174,10 @@ impl<S> Component<S> for Probe {
 
     fn placeholder(&self) -> bool {
         true
+    }
+
+    fn carries(&self, handle: Handle) -> bool {
+        handle == Self::HANDLE
     }
 
     fn control_id(&self, id: String) -> String {

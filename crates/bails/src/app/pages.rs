@@ -37,10 +37,11 @@ use crate::ajax::{
     REPLACE_META, STATE_FIELD, TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, VEIL_META, Veil, client_url,
 };
 use crate::component::shown;
-use crate::event::{ByHandle, Placed};
+use crate::download::Ordered;
+use crate::event::{ByHandle, Sought};
 use crate::form::{
-    Feedback, FormPart, Level, Message, Outside, Panels, PlainFeedback, SentTwice, outside_button, outside_path,
-    warn_unshown,
+    Feedback, FormPart, Level, Message, Outside, PagePanels, Panels, PlainFeedback, SentTwice, outside_button,
+    outside_path, warn_unshown,
 };
 use crate::given::Given;
 use crate::handle::Handle;
@@ -731,7 +732,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let mut requested = requested.filter(|_| !anew);
             let by_handle = requested
                 .as_mut()
-                .map(|requested| requested.take_by_handle())
+                .map(|requested| std::mem::take(&mut requested.by_handle))
                 .unwrap_or_default();
             let wanted = requested.map(Wanted::read).transpose()?.flatten();
             if rejected {
@@ -823,14 +824,19 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let base = base_url::<P>(app, route, exchange, &page.state)?;
             let url = version_url(exchange.ajax, &base, token.as_str());
             // A redirect, a login, a logout or a change of the language drops the download the handler ordered (#179).
-            let download = download.filter(|_| !renewed);
+            let mut download = download.filter(|_| !renewed);
             let Some(wanted) = wanted else {
                 // The page's new version, which the browser loads, makes the calls that follow it (#63).
                 exchange.session.lock().keep_calls(kept_calls);
                 let mut response = app.redirect(exchange, &url)?;
-                if let Some(download) = download.filter(|_| !exchange.ajax) {
+                if let Some(mut download) = download.filter(|_| !exchange.ajax) {
                     // Without the client, the answer is the file, read from the new version, and the browser stays on
                     // the page.
+                    if download.unfound().is_some() {
+                        let cx = PageContext::new(exchange, &app.routes, P::template());
+                        let page = load::<P>(page.state, &cx).await?;
+                        by_handles::<P>(Wanted::default(), &ByHandle::default(), Some(&mut download), &page, &cx)?;
+                    }
                     let download = ScriptlessDownload::new(download.url(&base, token.as_str()), key.instance);
                     response.extensions_mut().insert(download);
                 }
@@ -848,12 +854,13 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     )
                 }
             };
-            let Some(wanted) = by_handles::<P>(wanted, &by_handle, &page, &target)? else {
+            let cx = PageContext::new(exchange, &app.routes, P::template());
+            let Some(wanted) = by_handles::<P>(wanted, &by_handle, download.as_mut(), &page, &cx)? else {
                 // A handle named the page's root: the page renders anew, as when its path does.
                 exchange.session.lock().keep_calls(kept_calls);
                 return app.redirect(exchange, &url);
             };
-            let carriers = |handle| carriers_of::<P>(&page, &[handle]).map(|mut found| found.pop().unwrap_or_default());
+            let carriers = |handle| carriers_of::<P>(&page, handle);
             // The application's Ajax listeners see what the handler asked for, and add to it (#152).
             let mut listened = AjaxAnswerContext::new::<P>(
                 PageContext::new(exchange, &app.routes, P::template()),
@@ -1758,50 +1765,67 @@ fn changed(
     state_part(before, before_rest) != state_part(after, after_rest)
 }
 
-/// Adds to `wanted` what the handler `asked` for by [handles](crate::Handle) (#1373), found in the tree of `page`: the
-/// components that carry them nearest to `sender`. `None` when one of those to render is the page's root: the whole page.
+/// Adds to `wanted` what the handler `asked` for by [handles](crate::Handle) (#1373), and gives `download` the path of
+/// the component whose resource it is (#1376): found in the tree of `page`, the page as the event leaves it, those that
+/// carry them nearest to the component that asked. `None` when one of those to render is the page's root: the whole page.
 fn by_handles<P: DataPage>(
     mut wanted: Wanted,
     asked: &ByHandle,
+    download: Option<&mut Ordered>,
     page: &Loaded<P::State, P::Data>,
-    sender: &ComponentPath,
+    cx: &PageContext<'_>,
 ) -> Result<Option<Wanted>> {
-    let mut handles: Vec<Handle> = Vec::new();
-    let placed = asked.places.iter().flat_map(Placed::handles);
-    for handle in asked.updates.iter().copied().chain(asked.focus).chain(placed) {
-        if !handles.contains(&handle) {
-            handles.push(handle);
-        }
-    }
-    if handles.is_empty() {
+    let download = download.and_then(Ordered::unfound);
+    if asked.is_empty() && download.is_none() {
         return Ok(Some(wanted));
     }
-    let found = carriers_of::<P>(page, &handles)?;
-    let carriers = |handle: Handle| {
-        let at = handles.iter().position(|asked| *asked == handle);
-        at.map_or(&[][..], |at| &found[at])
-    };
-    for handle in &asked.updates {
-        for path in handle.nearest(carriers(*handle), sender)? {
-            if path.is_root() {
+    crate::configure::forget();
+    let root = P::build(page);
+    // It looks each handle up once, and the ids of their elements.
+    let panels = Panels::of_page(root.as_ref(), page, (cx.locale().clone(), cx.style()));
+    let nearest = |sought: &Sought| sought.handle.nearest(&panels.carriers(sought.handle)?, &sought.from);
+    let one = |sought: &Sought| sought.handle.one(&panels.carriers(sought.handle)?, &sought.from);
+    for (sought, inner) in &asked.updates {
+        for mut path in nearest(sought)? {
+            if let Some(inner) = inner {
+                for id in inner.split(ComponentPath::SEPARATOR) {
+                    path.push(id)
+                        .map_err(|error| Error::internal("a component added inside another has no path", error))?;
+                }
+            } else if path.is_root() {
+                crate::configure::forget();
                 return Ok(None);
             }
             wanted.add(path, false);
         }
     }
-    if let Some(handle) = asked.focus {
-        wanted.focus(handle.one(carriers(handle), sender)?, false);
+    if let Some(sought) = &asked.focus {
+        wanted.focus(one(sought)?, false);
     }
-    for placed in &asked.places {
-        wanted.place(placed, &|handle| handle.one(carriers(handle), sender))?;
+    for (placed, from) in &asked.places {
+        wanted.place(placed, &|handle| handle.one(&panels.carriers(handle)?, from))?;
     }
+    let mut calls = Vec::with_capacity(asked.calls.len());
+    for call in &asked.calls {
+        for path in nearest(&call.sought)? {
+            let id = panels.element_id(&path).unwrap_or_else(|| path.markup_id());
+            let name = call.name.clone();
+            let args = (call.args)(&id);
+            calls.push((call.at, Call { name, args }));
+        }
+    }
+    wanted.call_among(calls);
+    if let Some((sought, found)) = download {
+        *found = Some(one(&sought)?);
+    }
+    crate::configure::forget();
     Ok(Some(wanted))
 }
 
-/// The paths of the components of `page` that carry each of `handles` (#1373), in their order.
-fn carriers_of<P: DataPage>(page: &Loaded<P::State, P::Data>, handles: &[Handle]) -> Result<Vec<Vec<ComponentPath>>> {
+/// The paths of the components of `page` that carry `handle` (#1373).
+fn carriers_of<P: DataPage>(page: &Loaded<P::State, P::Data>, handle: Handle) -> Result<Vec<ComponentPath>> {
     crate::configure::forget();
-    let found = crate::hooks::carriers(P::build(page).as_ref(), page, handles);
+    let found = crate::hooks::carriers_of(P::build(page).as_ref(), page, handle);
     crate::configure::forget();
     found
 }

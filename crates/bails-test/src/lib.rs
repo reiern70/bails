@@ -51,6 +51,12 @@
 //! # }
 //! ```
 //!
+//! Wherever a step or an assertion takes a path, it takes a [`Handle`] as well (#1376), `tester.click(&SAVE)`, which finds
+//! the component that carries it wherever the page has it, so a test goes on when a component that no user sees move
+//! does. The page declares the handle as a constant for the test to share it, `pub const SAVE: Handle = Handle::new();`,
+//! and gives it to the component with [`handle`](bails::ComponentExt::handle). The page must show one component alone
+//! that carries it, and a [`FormTester`] its form: the rows of a list are named by their paths.
+//!
 //! A resource (#26), such as a download, an image or JSON, is fetched with [`fetch`](Tester::fetch), as a link or an
 //! `<img>` fetches it: its answer, a [`Fetched`], is returned, and the current page stays.
 //!
@@ -185,10 +191,11 @@ use bails::ajax::{
     link_event_url,
 };
 use bails::form::{DEFAULT_BUTTON_CLASS, Level};
+use bails::handle::Address;
 use bails::head::{CrossOrigin, LinkRel, Preload};
 use bails::push::MARK_META;
 use bails::state::SessionId;
-use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, HeadKind, Mode, Resource};
+use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, Handle, HeadItem, HeadKind, Mode, Named, Resource};
 use bytes::Bytes;
 use http::header::HeaderName;
 use http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
@@ -324,6 +331,17 @@ const CONTROLS_OF_FORMS: [&str; 4] = ["input", "select", "textarea", "button"];
 
 /// The attribute that [`Mode::Development`] writes with each component's path.
 const PATH_ATTRIBUTE: &str = "bails:path";
+
+/// The attribute that [`Mode::Development`] writes with the names of the handles a component carries (#1376).
+const HANDLE_ATTRIBUTE: &str = "bails:handle";
+
+/// `address` as a failure tells it.
+fn shown_as(address: &Address) -> String {
+    match address {
+        Address::Path(path) => format!("`{path}`"),
+        Address::Handle(handle) => format!("{handle:?}"),
+    }
+}
 
 /// Drives an application the way a browser does, in memory.
 ///
@@ -574,7 +592,7 @@ impl Tester {
     ///
     /// When the current page shows no such component, or does not let it be clicked, as a disabled link.
     #[track_caller]
-    pub fn click(&mut self, path: &str) -> impl Future<Output = &mut Self> {
+    pub fn click(&mut self, path: impl Named) -> impl Future<Output = &mut Self> {
         self.fire(path, "click")
     }
 
@@ -596,7 +614,7 @@ impl Tester {
     /// takes no such events, or it is disabled. Without JavaScript, when the event is no click, or the element is no
     /// `<a href>`: a browser without the client sends nothing.
     #[track_caller]
-    pub fn fire(&mut self, path: &str, event: &str) -> impl Future<Output = &mut Self> {
+    pub fn fire(&mut self, path: impl Named, event: &str) -> impl Future<Output = &mut Self> {
         self.fire_with(path, event, &[])
     }
 
@@ -608,7 +626,13 @@ impl Tester {
     ///
     /// As [`fire`](Self::fire).
     #[track_caller]
-    pub fn fire_with(&mut self, path: &str, event: &str, fields: &[(&str, &str)]) -> impl Future<Output = &mut Self> {
+    pub fn fire_with(
+        &mut self,
+        path: impl Named,
+        event: &str,
+        fields: &[(&str, &str)],
+    ) -> impl Future<Output = &mut Self> {
+        let path = &self.named(path);
         let mut sent = match self.tokens() {
             Ok(tokens) => tokens,
             Err(why) => self.fail(format_args!("cannot send `{event}` to `{path}`: {why}")),
@@ -746,7 +770,8 @@ impl Tester {
     ///
     /// When there is no current page, or it is no page of the application.
     #[track_caller]
-    pub fn post_component_resource(&mut self, path: &str, name: &str) -> ResourcePost<'_> {
+    pub fn post_component_resource(&mut self, path: impl Named, name: &str) -> ResourcePost<'_> {
+        let path = &self.named(path);
         let state = self.meta(STATE_FIELD).unwrap_or_else(|| {
             panic!("the current page has no <meta name=\"{STATE_FIELD}\">, so it is no page of the application")
         });
@@ -796,7 +821,8 @@ impl Tester {
     ///
     /// When the current page shows no such form, or the form is disabled: it takes no submit.
     #[track_caller]
-    pub fn form(&mut self, path: &str) -> FormTester<'_> {
+    pub fn form(&mut self, path: impl Named) -> FormTester<'_> {
+        let path = &self.named(path);
         let url = match self.try_event_url(path, "submit") {
             Ok(url) => url,
             Err(why) => self.fail(format_args!("cannot fill the form `{path}`: {why}")),
@@ -1035,7 +1061,8 @@ impl Tester {
     /// When there is no current page, `path` is not a component's path, or the application does not run in
     /// [`Mode::Development`].
     #[track_caller]
-    pub fn element(&self, path: &str) -> Option<Element> {
+    pub fn element(&self, path: impl Named) -> Option<Element> {
+        let path = &self.try_named(path)?;
         match self.find(path) {
             Found::Element(element) => Some(element),
             Found::Placeholder | Found::Missing => None,
@@ -1064,7 +1091,8 @@ impl Tester {
     /// Asserts that the component at `path` shows `text`: its element's text, with each run of white space made one
     /// space and none at the ends, as [`Element::text`] gives it.
     #[track_caller]
-    pub fn assert_text(&self, path: &str, text: &str) -> &Self {
+    pub fn assert_text(&self, path: impl Named, text: &str) -> &Self {
+        let path = &self.named(path);
         let element = self.shown(path);
         if element.text() != text {
             self.fail(format_args!(
@@ -1077,7 +1105,8 @@ impl Tester {
 
     /// Asserts that the current page shows the component at `path`.
     #[track_caller]
-    pub fn assert_visible(&self, path: &str) -> &Self {
+    pub fn assert_visible(&self, path: impl Named) -> &Self {
+        let path = &self.named(path);
         self.shown(path);
         self
     }
@@ -1085,8 +1114,10 @@ impl Tester {
     /// Asserts that the current page does not show the component at `path`: it has no element there, or only the
     /// placeholder of a hidden component.
     #[track_caller]
-    pub fn assert_invisible(&self, path: &str) -> &Self {
-        if let Found::Element(_) = self.find(path) {
+    pub fn assert_invisible(&self, path: impl Named) -> &Self {
+        if let Some(path) = &self.try_named(path)
+            && let Found::Element(_) = self.find(path)
+        {
             self.fail(format_args!("expected `{path}` to be hidden, but the page shows it"));
         }
         self
@@ -1095,7 +1126,8 @@ impl Tester {
     /// Asserts that the element of the component at `path` has the attribute `name` with `value`. A flag without a
     /// value, as `disabled`, has the empty value.
     #[track_caller]
-    pub fn assert_attribute(&self, path: &str, name: &str, value: &str) -> &Self {
+    pub fn assert_attribute(&self, path: impl Named, name: &str, value: &str) -> &Self {
+        let path = &self.named(path);
         match self.shown(path).attribute(name) {
             Some(actual) if actual == value => {}
             Some(actual) => self.fail(format_args!(
@@ -1110,7 +1142,8 @@ impl Tester {
 
     /// Asserts that the element of the component at `path` has no attribute `name`.
     #[track_caller]
-    pub fn assert_no_attribute(&self, path: &str, name: &str) -> &Self {
+    pub fn assert_no_attribute(&self, path: impl Named, name: &str) -> &Self {
+        let path = &self.named(path);
         if let Some(actual) = self.shown(path).attribute(name) {
             self.fail(format_args!(
                 "expected `{path}` to have no {name}, but it has {name}={actual:?}"
@@ -1122,7 +1155,8 @@ impl Tester {
     /// Asserts that the user can use the component at `path` (#1142): that it is not disabled, as
     /// [`assert_disabled`](Self::assert_disabled) tells.
     #[track_caller]
-    pub fn assert_enabled(&self, path: &str) -> &Self {
+    pub fn assert_enabled(&self, path: impl Named) -> &Self {
+        let path = &self.named(path);
         if self.is_disabled(path) {
             self.fail(format_args!("expected `{path}` to be enabled, but it is disabled"));
         }
@@ -1133,7 +1167,8 @@ impl Tester {
     /// `aria-disabled="true"` as a link, or stands in a disabled `<fieldset>`; or it is a group whose every control
     /// is disabled.
     #[track_caller]
-    pub fn assert_disabled(&self, path: &str) -> &Self {
+    pub fn assert_disabled(&self, path: impl Named) -> &Self {
+        let path = &self.named(path);
         if !self.is_disabled(path) {
             self.fail(format_args!("expected `{path}` to be disabled, but it is enabled"));
         }
@@ -1143,7 +1178,8 @@ impl Tester {
     /// Asserts that the field at `path` is marked required (#1142): its element has `aria-required="true"` or
     /// `required`.
     #[track_caller]
-    pub fn assert_required(&self, path: &str) -> &Self {
+    pub fn assert_required(&self, path: impl Named) -> &Self {
+        let path = &self.named(path);
         let element = self.shown(path);
         if element.attribute("required").is_none() && element.attribute("aria-required") != Some("true") {
             self.fail(format_args!(
@@ -1161,7 +1197,8 @@ impl Tester {
     ///
     /// When the page does not show the component, or its element sends no such event, as when it is disabled.
     #[track_caller]
-    pub fn event_url(&self, path: &str, event: &str) -> String {
+    pub fn event_url(&self, path: impl Named, event: &str) -> String {
+        let path = &self.named(path);
         self.try_event_url(path, event)
             .unwrap_or_else(|why| self.fail(format_args!("`{path}` sends no `{event}`: {why}")))
     }
@@ -1170,7 +1207,8 @@ impl Tester {
     /// `data-bails-on-<event>`, or, for a link of a page, whose attribute has no value, the event's URL its `href`
     /// holds (#140).
     #[track_caller]
-    pub fn assert_event_url(&self, path: &str, event: &str, url: &str) -> &Self {
+    pub fn assert_event_url(&self, path: impl Named, event: &str, url: &str) -> &Self {
+        let path = &self.named(path);
         match self.try_event_url(path, event) {
             Ok(actual) if actual == url => {}
             Ok(actual) => self.fail(format_args!(
@@ -1192,7 +1230,8 @@ impl Tester {
     /// without JavaScript, or an answer that loaded the page whole; and when the update that renders it has the id
     /// of no element of the page, which a browser leaves out (#140).
     #[track_caller]
-    pub fn assert_updated(&self, path: &str) -> &Self {
+    pub fn assert_updated(&self, path: impl Named) -> &Self {
+        let path = &self.named(path);
         let answer = self.kept_page();
         let Some(update) = answer
             .updates
@@ -1225,7 +1264,8 @@ impl Tester {
     ///
     /// When the page does not show the component, or it has no `<input>`, `<textarea>` or `<select>`.
     #[track_caller]
-    pub fn assert_value(&self, path: &str, value: &str) -> &Self {
+    pub fn assert_value(&self, path: impl Named, value: &str) -> &Self {
+        let path = &self.named(path);
         let actual = self.values(path).into_iter().next().unwrap_or_default();
         if actual != value {
             self.fail(format_args!(
@@ -1243,7 +1283,8 @@ impl Tester {
     ///
     /// Besides when it holds other values: as [`assert_value`](Self::assert_value).
     #[track_caller]
-    pub fn assert_values(&self, path: &str, values: &[&str]) -> &Self {
+    pub fn assert_values(&self, path: impl Named, values: &[&str]) -> &Self {
+        let path = &self.named(path);
         let actual = self.values(path);
         if actual != values {
             self.fail(format_args!(
@@ -1283,8 +1324,11 @@ impl Tester {
     ///
     /// Besides when it was updated: as [`assert_updated`](Self::assert_updated).
     #[track_caller]
-    pub fn assert_not_updated(&self, path: &str) -> &Self {
+    pub fn assert_not_updated(&self, path: impl Named) -> &Self {
         let answer = self.kept_page();
+        let Some(path) = &self.try_named(path) else {
+            return self;
+        };
         if let Some(update) = answer
             .updates
             .iter()
@@ -1300,7 +1344,8 @@ impl Tester {
 
     /// Asserts that the last step's Ajax answer moves the focus to the element of the component at `path` (#10).
     #[track_caller]
-    pub fn assert_focus(&self, path: &str) -> &Self {
+    pub fn assert_focus(&self, path: impl Named) -> &Self {
+        let path = &self.named(path);
         let focus = self.kept_page().focus.clone();
         let element = self.shown(path);
         let id = element.attribute("id");
@@ -1316,7 +1361,8 @@ impl Tester {
     /// [`Element::text`] gives them. `&[]` asserts that it shows none. [`assert_messages`](Self::assert_messages) checks
     /// their level too.
     #[track_caller]
-    pub fn assert_feedback(&self, path: &str, texts: &[&str]) -> &Self {
+    pub fn assert_feedback(&self, path: impl Named, texts: &[&str]) -> &Self {
+        let path = &self.named(path);
         let shown: Vec<String> = self.messages(path).into_iter().map(|(_, text)| text).collect();
         if shown != texts {
             self.fail(format_args!(
@@ -1329,7 +1375,8 @@ impl Tester {
     /// Asserts that the messages of `level` the feedback panel at `path` shows are `texts`, in order (#1142), whatever
     /// it shows of other levels. `&[]` asserts that it shows none of `level`.
     #[track_caller]
-    pub fn assert_messages(&self, path: &str, level: Level, texts: &[&str]) -> &Self {
+    pub fn assert_messages(&self, path: impl Named, level: Level, texts: &[&str]) -> &Self {
+        let path = &self.named(path);
         let shown = self.messages(path);
         let of_level = shown
             .iter()
@@ -1363,6 +1410,56 @@ impl Tester {
     }
 
     // How it works.
+
+    /// The path `component` names, its own or that of the component of the page that carries the handle (#1376).
+    #[track_caller]
+    fn named(&self, component: impl Named) -> String {
+        let address = component.address();
+        self.try_named(address.clone()).unwrap_or_else(|| {
+            self.fail(format_args!(
+                "the page shows no component that carries {}",
+                shown_as(&address)
+            ))
+        })
+    }
+
+    /// [`named`](Self::named); `None` when the page shows no component that carries the handle.
+    #[track_caller]
+    fn try_named(&self, component: impl Named) -> Option<String> {
+        match component.address() {
+            Address::Path(path) => Some(path),
+            Address::Handle(handle) => {
+                let mut paths = self.carriers(handle);
+                let last = paths.pop()?;
+                if !paths.is_empty() {
+                    paths.push(last);
+                    self.fail(format_args!(
+                        "{} components of the page carry {handle:?}, at {paths:?}: name one by its path",
+                        paths.len()
+                    ));
+                }
+                Some(last)
+            }
+        }
+    }
+
+    /// The paths of the components of the current page whose elements say they carry `handle`.
+    #[track_caller]
+    fn carriers(&self, handle: Handle) -> Vec<String> {
+        self.mode_with_paths();
+        let (name, document) = (handle.name(), Html::parse_document(&self.current().body));
+        let mut paths: Vec<String> = Vec::new();
+        for element in document.tree.nodes().filter_map(ElementRef::wrap) {
+            let carried = element.value().attr(HANDLE_ATTRIBUTE).unwrap_or_default();
+            if carried.split(' ').any(|carried| carried == name)
+                && let Some(path) = element.value().attr(PATH_ATTRIBUTE)
+                && !paths.iter().any(|known| known == path)
+            {
+                paths.push(path.to_owned());
+            }
+        }
+        paths
+    }
 
     /// The messages of the feedback panel at `path`, each with the name of its level, empty when its class has none.
     #[track_caller]
@@ -2332,7 +2429,8 @@ impl<'t> FormTester<'t> {
     ///
     /// When the form has no such field, it is disabled, or it is no text field or text area.
     #[track_caller]
-    pub fn fill(mut self, field: &str, value: &str) -> Self {
+    pub fn fill(mut self, field: impl Named, value: &str) -> Self {
+        let field = &self.field(field);
         let control = self.control(field, "fill");
         match control.kind {
             ControlKind::Text => control.values = vec![value.to_owned()],
@@ -2347,7 +2445,8 @@ impl<'t> FormTester<'t> {
     ///
     /// When the form has no such field, it is disabled, or it is no check box.
     #[track_caller]
-    pub fn check(mut self, field: &str, checked: bool) -> Self {
+    pub fn check(mut self, field: impl Named, checked: bool) -> Self {
+        let field = &self.field(field);
         let control = self.control(field, "check");
         let mut chosen = None;
         match &control.kind {
@@ -2382,7 +2481,8 @@ impl<'t> FormTester<'t> {
     /// When the form has no such field, it is disabled, it is no drop-down choice or group, or it has no such option, or
     /// only a disabled one.
     #[track_caller]
-    pub fn select(mut self, field: &str, value: &str) -> Self {
+    pub fn select(mut self, field: impl Named, value: &str) -> Self {
+        let field = &self.field(field);
         if self.choose_in_group(field, &[value], true) {
             return self;
         }
@@ -2412,7 +2512,8 @@ impl<'t> FormTester<'t> {
     /// When the form has no such field, it is disabled, it is no `<select multiple>` or group of check boxes, or it
     /// lacks one of the options.
     #[track_caller]
-    pub fn select_many(mut self, field: &str, values: &[&str]) -> Self {
+    pub fn select_many(mut self, field: impl Named, values: &[&str]) -> Self {
+        let field = &self.field(field);
         if self.choose_in_group(field, values, false) {
             return self;
         }
@@ -2455,7 +2556,8 @@ impl<'t> FormTester<'t> {
     /// When the form has no such file input, it is disabled, it holds a file already and takes only one,
     /// `file_name` is empty, as a chosen file has a name, or `content_type` holds a control character.
     #[track_caller]
-    pub fn attach(mut self, field: &str, file_name: &str, content_type: &str, bytes: impl AsRef<[u8]>) -> Self {
+    pub fn attach(mut self, field: impl Named, file_name: &str, content_type: &str, bytes: impl AsRef<[u8]>) -> Self {
+        let field = &self.field(field);
         if file_name.is_empty() {
             self.fail(format_args!("cannot attach a file without a name to `{field}`"));
         }
@@ -2516,7 +2618,8 @@ impl<'t> FormTester<'t> {
     ///
     /// When the form has no such button, or it is disabled.
     #[track_caller]
-    pub fn submit_with(mut self, button: &str) -> impl Future<Output = &'t mut Tester> {
+    pub fn submit_with(mut self, button: impl Named) -> impl Future<Output = &'t mut Tester> {
+        let button = &self.field(button);
         let control = self.control(button, "submit with");
         if !matches!(control.kind, ControlKind::Button { .. }) {
             self.fail(format_args!("cannot submit with `{button}`: it is no button"));
@@ -2536,7 +2639,8 @@ impl<'t> FormTester<'t> {
     ///
     /// When the page has no such button, it is disabled, or it submits another form.
     #[track_caller]
-    pub fn submit_from(mut self, button: &str) -> impl Future<Output = &'t mut Tester> {
+    pub fn submit_from(mut self, button: impl Named) -> impl Future<Output = &'t mut Tester> {
+        let button = &self.tester.named(button);
         let control = {
             let document = Html::parse_document(self.tester.html());
             let at = |path: &str| {
@@ -2579,7 +2683,8 @@ impl<'t> FormTester<'t> {
     ///
     /// When the page has no such component, or its `event` submits another form.
     #[track_caller]
-    pub fn submit_by(self, path: &str, event: &str) -> impl Future<Output = &'t mut Tester> {
+    pub fn submit_by(self, path: impl Named, event: &str) -> impl Future<Output = &'t mut Tester> {
+        let path = &self.tester.named(path);
         match self.tester.try_event_url(path, event) {
             Ok(url) if url == self.url => {}
             Ok(_) => self.fail(format_args!("`{event}` of `{path}` submits another form")),
@@ -2817,6 +2922,38 @@ impl<'t> FormTester<'t> {
         async move {
             tester.post_event(url, Posted::form(&sent)).await;
             tester
+        }
+    }
+
+    /// The path from the form that `field` names: its own, or that of the component in the form that carries the
+    /// handle (#1376).
+    #[track_caller]
+    fn field(&self, field: impl Named) -> String {
+        let handle = match field.address() {
+            Address::Path(path) => return path,
+            Address::Handle(handle) => handle,
+        };
+        let mut fields: Vec<String> = self
+            .tester
+            .carriers(handle)
+            .iter()
+            .filter_map(|path| path.strip_prefix(self.path.as_str())?.strip_prefix(':'))
+            .map(str::to_owned)
+            .collect();
+        match fields.pop() {
+            Some(field) if fields.is_empty() => field,
+            Some(field) => {
+                fields.push(field);
+                self.fail(format_args!(
+                    "{} components in the form `{}` carry {handle:?}, at {fields:?}: name one by its path",
+                    fields.len(),
+                    self.path
+                ))
+            }
+            None => self.fail(format_args!(
+                "the form `{}` shows no component that carries {handle:?}",
+                self.path
+            )),
         }
     }
 

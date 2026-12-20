@@ -235,7 +235,7 @@ pub use components::{
     ComponentExt, Container, Decorated, Label, Link, ListView, PageLink, RepeatingView, TrustedLabel,
 };
 pub use compression::{Compression, Level as CompressionLevel};
-pub use download::{Download, DownloadFailure, DownloadMode};
+pub use download::{Download, DownloadFailure, DownloadMode, ResourceName};
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Event, EventContext, PageReference, Params};
 pub use form::{
