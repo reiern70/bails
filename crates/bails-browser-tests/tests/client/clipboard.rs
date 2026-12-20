@@ -43,6 +43,7 @@ impl Page for CopyPage {
                 codes.order = "A-2".into();
                 cx.add("copy");
             }),
+            share: Link::new(|codes: &mut Codes, cx| Clipboard::copy(cx, format!("{} shared", codes.cell))),
         })
     }
 }
@@ -166,6 +167,21 @@ async fn the_text_is_read_as_the_button_is_clicked_so_an_update_copies_the_new_o
     assert_eq!(copied(&tab, 1).await, ["A-2"]);
     tab.wait_for("byPath('copy').querySelector(':scope > .antilia-clipboard-copied') !== null")
         .await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_answer_copies_a_text_the_server_makes_without_a_check_mark() {
+    let (_server, browser, tab) = page().await;
+
+    tab.click(&by_path("share")).await;
+    assert_eq!(copied(&tab, 1).await, ["B-2 \"<&>' shared"]);
+    assert_eq!(
+        tab.eval::<usize>("document.querySelectorAll('body .antilia-clipboard-copied').length")
+            .await,
+        0
+    );
     browser.close().await;
 }
 
