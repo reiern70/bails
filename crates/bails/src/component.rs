@@ -43,7 +43,7 @@ use crate::push::Topic;
 use crate::text::Scope;
 use crate::{
     AjaxAttributesContext, AjaxRequestListener, Announcement, Answer, Args, BoxFuture, ComponentPath, DataPage, Error,
-    ErrorKind, Event, EventContext, Head, HeadItem, HtmlWriter, Language, Mode, PageContext, Params, Resource,
+    ErrorKind, Event, EventContext, Handle, Head, HeadItem, HtmlWriter, Language, Mode, PageContext, Params, Resource,
     ResourceBody, ResourceContext, Result, Texts,
 };
 
@@ -2124,6 +2124,39 @@ impl<'r> RenderContext<'r> {
     /// The path of the component being rendered.
     pub fn path(&self) -> &ComponentPath {
         &self.path
+    }
+
+    /// The path of the component that carries `handle` (#1376): of several, the one nearest to the component being
+    /// rendered, as [`EventContext::add`](crate::EventContext::add) finds it from the component whose event runs. The
+    /// whole page is looked through, also when an Ajax answer renders a part of it.
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal) when none carries it, when several are as near, and outside a
+    /// page, as for a component rendered alone.
+    pub fn path_of(&self, handle: &Handle) -> Result<ComponentPath> {
+        let mut nearest = self.paths_of(handle, &self.path)?;
+        match nearest.pop() {
+            Some(path) if nearest.is_empty() => Ok(path),
+            _ => Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "{} components that carry a handle are as near to `{}`: only one can be named",
+                    nearest.len() + 1,
+                    self.path
+                ),
+            )),
+        }
+    }
+
+    /// The paths of the components that carry `handle`, nearest to the one at `from`: one at least, or an error, as of
+    /// [`path_of`](Self::path_of).
+    pub(crate) fn paths_of(&self, handle: &Handle, from: &ComponentPath) -> Result<Vec<ComponentPath>> {
+        let page = self.panels.ok_or_else(|| {
+            Error::new(
+                ErrorKind::Internal,
+                format!("`{from}` names a component by its handle, but renders outside a page, which would hold it"),
+            )
+        })?;
+        handle.nearest(&page.carriers(*handle)?, from)
     }
 
     /// How the application runs: whether `bails:` attributes stay in the output.

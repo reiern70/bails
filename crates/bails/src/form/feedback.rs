@@ -2,8 +2,9 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +13,8 @@ use crate::component::{Child, shown};
 use crate::path::PathError;
 use crate::text::Scope as TextScope;
 use crate::{
-    Component, ComponentPath, Error, ErrorKind, Language, Markup, RenderContext, Result, Style, Text, Texts, configure,
+    Component, ComponentPath, Error, ErrorKind, Handle, Language, Markup, RenderContext, Result, Style, Text, Texts,
+    configure,
 };
 
 /// How much a [`Message`] matters; a [`FeedbackPanel`] gives its item the class `bails-feedback-<level>`.
@@ -794,7 +796,7 @@ pub(crate) fn no_panel_shows(
 }
 
 /// Finds the feedback panels a page shows, for a [fenced](FeedbackPanel::fenced) one (#949) and for what shows the
-/// messages no panel does (#1211).
+/// messages no panel does (#1211), and the components a [handle](crate::Handle) names while the page renders (#1376).
 pub(crate) trait PagePanels: Sync {
     /// What the visible panels show whose scopes may hold one of `messages`.
     fn shown(&self, messages: &[&Message]) -> Result<Vec<Shown>>;
@@ -804,6 +806,10 @@ pub(crate) trait PagePanels: Sync {
 
     /// Where the form at `path` is (#1153); `None` when the page has no form there.
     fn form(&self, path: &ComponentPath) -> Option<FormPlace>;
+
+    /// The paths of the components of the whole page that carry `handle`, also when an Ajax answer renders a part of
+    /// it. The page is walked once for each handle.
+    fn carriers(&self, handle: Handle) -> Result<Arc<[ComponentPath]>>;
 }
 
 /// The form at `rest` from `component`, on the way to the one at `path`, inside the `<form>` of the id `outermost`.
@@ -845,6 +851,8 @@ pub(crate) struct Panels<'a, S> {
     look: (Language, Option<Style>),
     /// The components the Ajax answer renders; `None` when the whole page shows the messages.
     rendered: Option<&'a [ComponentPath]>,
+    /// The components that carry the handles asked for so far.
+    carriers: Mutex<HashMap<Handle, Arc<[ComponentPath]>>>,
 }
 
 impl<'a, S> Panels<'a, S> {
@@ -854,6 +862,7 @@ impl<'a, S> Panels<'a, S> {
             state,
             look,
             rendered: None,
+            carriers: Mutex::default(),
         }
     }
 
@@ -999,6 +1008,19 @@ impl<S: Sync> PagePanels for Panels<'_, S> {
         let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
         let segments: Vec<&str> = path.segments().collect();
         form_at(self.root, Markup::empty(), path, &segments, self.state, None)
+    }
+
+    fn carriers(&self, handle: Handle) -> Result<Arc<[ComponentPath]>> {
+        let known = || self.carriers.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(found) = known().get(&handle) {
+            return Ok(found.clone());
+        }
+        // The walk runs the application's code, so the lock is not held meanwhile.
+        let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
+        let found = crate::hooks::carriers(self.root, self.state, &[handle])?;
+        let found: Arc<[ComponentPath]> = found.into_iter().flatten().collect();
+        known().insert(handle, found.clone());
+        Ok(found)
     }
 }
 
