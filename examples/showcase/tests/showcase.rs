@@ -10,6 +10,7 @@ use antilia_widgets::table::{
     ACTION_EVENT, DESELECT_ACTION, MORE_ACTION, NEXT_PAGE_ACTION, RESIZE_COLUMNS_ACTION, ROWS_PER_PAGE_ACTION,
     SELECT_ACTION,
 };
+use bails::session::{EXPIRY_META, WARNING_META};
 use bails::{App, Body, Component, Error, ErrorKind, Mode, Page, PageContext};
 use bails_test::{StatusCode, Tester};
 use http::header::{ACCEPT_LANGUAGE, CONTENT_DISPOSITION};
@@ -20,11 +21,11 @@ use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
     AddressBookPage, AutocompletePage, BeanGridPage, ButtonsPage, CodeEditorPage, DatePickerPage, DesktopPage,
     DoubleSubmitPage, DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage, LANGUAGES,
-    LabelsPage, LazyPanelPage, LinksPage, ListsPage, LooksPage, LooksParams, MasterDetailPage, MenusPage,
-    ModalDialogPage, NotificationsPage, NotificationsParams, PalettePage, PanelsPage, PartialUpdatesPage, Place,
-    PopoversPage, ProgressBarPage, Protections, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage,
-    SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, TreePage, UploadPage, ValidationPage, WizardPage, app,
-    app_keeping_uploads, texts,
+    LabelsPage, LazyPanelPage, LinksPage, ListsPage, LoggedOutPage, LooksPage, LooksParams, MasterDetailPage,
+    MenusPage, ModalDialogPage, NotificationsPage, NotificationsParams, PalettePage, PanelsPage, PartialUpdatesPage,
+    Place, PopoversPage, ProgressBarPage, Protections, ResizablePage, ResumableUploadPage, RichTextEditorPage,
+    ScrollbarPage, SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, TreePage, UploadPage, ValidationPage,
+    WizardPage, app, app_keeping_uploads, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -507,6 +508,31 @@ async fn every_page_speaks_the_language_asked() {
             .assert_contains(&format!("{back}</a>"));
     }
     assert_eq!(LANGUAGES, ["en", "de", "es", "fr"]);
+}
+
+#[tokio::test]
+async fn every_page_warns_before_its_session_ends_in_its_language_but_the_one_it_then_goes_to() {
+    for (language, warning, title) in [
+        ("en", "Your session is about to end", "Signed out"),
+        ("de", "Ihre Sitzung läuft gleich ab", "Abgemeldet"),
+        ("es", "Su sesión está a punto de terminar", "Sesión cerrada"),
+        ("fr", "Votre session va bientôt prendre fin", "Déconnecté"),
+    ] {
+        let mut tester = showcase();
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        for page in ["/", "/dropdown"] {
+            tester.get(page).await;
+            tester.assert_status(StatusCode::OK).assert_contains(WARNING_META);
+            tester.assert_contains(warning);
+        }
+        tester.start::<LoggedOutPage>(()).await;
+        tester
+            .assert_status(StatusCode::OK)
+            .assert_contains(&format!("<title>{title} · Bails Widgets (BW)</title>"))
+            .assert_contains(&format!("<h1>{title}</h1>"));
+        assert!(!tester.html().contains(WARNING_META), "{language}");
+        assert!(!tester.html().contains(EXPIRY_META), "{language}");
+    }
 }
 
 #[tokio::test]

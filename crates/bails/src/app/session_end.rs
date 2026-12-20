@@ -20,18 +20,22 @@ use crate::{Body, ComponentPath, Language, Texts};
 /// The longest text of the warning, in characters; a longer one is cut.
 const MAX_TEXT: usize = 500;
 
-/// Bails' own texts of the warning, in English, which the application's texts of the same keys replace.
-const DEFAULT_TEXTS: &str = "\
-bails-session-warning-title = Your session is about to end
-bails-session-warning-message = You will be signed out when the time runs out. Keep your session to go on working.
-bails-session-warning-keep = Keep my session
-";
+/// Bails' own texts of the warning in each language they are written in, English first, which the application's texts
+/// of the same keys replace.
+const TEXTS: &[(&str, &str)] = &[
+    ("en", include_str!("../../texts/session/en.ftl")),
+    ("de", include_str!("../../texts/session/de.ftl")),
+    ("es", include_str!("../../texts/session/es.ftl")),
+    ("fr", include_str!("../../texts/session/fr.ftl")),
+];
 
 static DEFAULTS: LazyLock<Texts> = LazyLock::new(|| {
-    Texts::builder()
-        .add("en", DEFAULT_TEXTS)
+    TEXTS
+        .iter()
+        .fold(Texts::builder(), |builder, (language, ftl)| builder.add(language, *ftl))
+        .default_language("en")
         .build()
-        .expect("the default texts are valid Fluent")
+        .expect("the warning's texts are valid Fluent")
 });
 
 /// The session guard of an application (#793), given to
@@ -45,7 +49,7 @@ static DEFAULTS: LazyLock<Texts> = LazyLock::new(|| {
 /// page with a parameter it shows a message for, such as `/login?ended`.
 ///
 /// The warning's texts are the application's texts `bails-session-warning-title`, `bails-session-warning-message` and
-/// `bails-session-warning-keep`, in the page's language, or else Bails' own, in English.
+/// `bails-session-warning-keep`, in the page's language, or else Bails' own, in English, German, Spanish or French.
 ///
 /// ```
 /// use std::time::Duration;
@@ -115,24 +119,16 @@ impl SessionEndPage {
         if self.warning == 0 {
             return None;
         }
-        let text = |key: &str| {
-            let found = texts
+        let find = |texts: &Texts, language: &Language, key: &str| {
+            texts
                 .try_find(language, language, &Scope::default(), &ComponentPath::root(), key, None)
                 .ok()
                 .flatten()
-                .or_else(|| {
-                    DEFAULTS
-                        .try_find(
-                            &Language::default(),
-                            &Language::default(),
-                            &Scope::default(),
-                            &ComponentPath::root(),
-                            key,
-                            None,
-                        )
-                        .ok()
-                        .flatten()
-                })
+        };
+        let own = DEFAULTS.speaks(language).unwrap_or_default();
+        let text = |key: &str| {
+            let found = find(texts, language, key)
+                .or_else(|| find(&DEFAULTS, &own, key))
                 .unwrap_or_default();
             found.chars().take(MAX_TEXT).collect::<String>()
         };

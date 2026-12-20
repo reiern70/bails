@@ -397,3 +397,31 @@ async fn a_guarded_page_carries_the_warning_in_its_language_and_a_page_switches_
     );
     assert!(!tester.html().contains("<signed in>"), "written escaped");
 }
+
+#[tokio::test]
+async fn the_warning_speaks_the_language_of_the_page() {
+    for (language, keep) in [
+        ("en", "Keep my session"),
+        ("de-AT", "Sitzung behalten"),
+        ("es", "Mantener mi sesión"),
+        ("fr", "Garder ma session"),
+        ("ja", "Keep my session"),
+    ] {
+        let texts = Texts::builder()
+            .add(language, "desk = Desk\n")
+            .default_language(language)
+            .build()
+            .unwrap();
+        let app = App::builder()
+            .mount::<DeskPage>("/desk")
+            .mode(Mode::Development)
+            .secret([7; 32])
+            .session::<Visit>()
+            .texts(texts)
+            .session_guard(SessionEndGuard::new("/logged-out"))
+            .build();
+        let mut tester = Tester::new(app);
+        tester.start::<DeskPage>(()).await;
+        assert_eq!(warning(tester.html()).unwrap()["keep"], keep, "{language}");
+    }
+}
