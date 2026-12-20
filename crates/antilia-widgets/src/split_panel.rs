@@ -366,6 +366,7 @@ where
             }
         }
         if resizable || (self.collapsible && cx.is_enabled()) {
+            cx.default_ajax_attributes(SPLIT_EVENT, bails::ajax::AjaxAttributes::new().no_veil());
             let url = cx.event_url(SPLIT_EVENT);
             cx.set_attribute(format!("{}{SPLIT_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
         }
