@@ -26,6 +26,7 @@
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
 
+mod arranged_columns;
 mod attributes;
 mod authorization;
 mod autocomplete;
