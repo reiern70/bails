@@ -95,11 +95,13 @@ impl DataPage for BeanGridPage {
     type Data = Shown;
 
     async fn init(_params: (), cx: &PageContext<'_>) -> Result<BeanGrid> {
-        Ok(BeanGrid {
+        let mut grid = BeanGrid {
             frame: Frame::of(cx),
             placement: Placement::Page,
             ..BeanGrid::default()
-        })
+        };
+        grid_options::restore(&mut grid, cx);
+        Ok(grid)
     }
 
     async fn load(grid: &BeanGrid, cx: &PageContext<'_>) -> Result<Shown> {

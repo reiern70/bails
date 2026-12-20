@@ -3,10 +3,12 @@
 use antilia_widgets::table::{Place, Resizing, Selection, TableState};
 use antilia_widgets::{Button, ButtonOptions, ButtonSize, Dropdown, Icon, Placement};
 use bails::form::Range;
-use bails::{Component, ComponentExt, Container, EventContext, InState, Lens, Loaded, TextField, lens, template};
+use bails::{
+    Component, ComponentExt, Container, EventContext, InState, Lens, Loaded, PageContext, TextField, lens, template,
+};
 
 use crate::frame::text;
-use crate::json_grid::{ActionIcons, GridOptions, HeightUnit, KeptIn, MOST_HEIGHT, RowsFrom};
+use crate::json_grid::{ActionIcons, GridOptions, HeightUnit, KeptIn, MOST_HEIGHT, ROWS_PER_PAGE, RowsFrom};
 
 #[template("grid_options.html")]
 struct GridOptionsPanel;
@@ -35,6 +37,13 @@ pub trait Settings: Send + Sync + 'static {
     fn placement_mut(&mut self) -> Option<&mut Placement> {
         None
     }
+}
+
+/// Gives the page's grid the columns, the rows a page and the sort kept where its options say.
+pub fn restore<S: Settings>(page: &mut S, cx: &PageContext<'_>) {
+    let options = *page.options();
+    let kept = options.kept.columns_under(S::COLUMNS_KEY);
+    kept.restore(page.table_mut(), &options.reading(), &ROWS_PER_PAGE, cx);
 }
 
 /// The page's options.
@@ -212,6 +221,7 @@ where
         )
         .on_update("change", |page: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
             page.table_mut().set_columns(None);
+            restore::<S>(page, &cx.page_context());
             cx.add(S::GRID);
         }),
     }

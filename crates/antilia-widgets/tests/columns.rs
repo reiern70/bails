@@ -6,8 +6,8 @@ use std::sync::{Arc, LazyLock};
 use antilia_widgets::WidgetTextsExt;
 use antilia_widgets::fields;
 use antilia_widgets::table::{
-    ACTION_EVENT, AntiliaTable, Column, KeptColumns, MOVE_COLUMN_ACTION, RESIZE_COLUMNS_ACTION, Reading, Resizing,
-    SHOW_COLUMNS_ACTION, Selection, SessionColumnStore, TableData, TableState,
+    ACTION_EVENT, AntiliaTable, Column, KeptColumns, MOVE_COLUMN_ACTION, RESIZE_COLUMNS_ACTION, ROWS_PER_PAGE_ACTION,
+    Reading, Resizing, SHOW_COLUMNS_ACTION, SORT_ACTION_PREFIX, Selection, SessionColumnStore, TableData, TableState,
 };
 use bails::data::MemoryCrud;
 use bails::{
@@ -42,6 +42,7 @@ static PEOPLE: LazyLock<MemoryCrud<Person>> = LazyLock::new(|| {
         ..Person::default()
     };
     MemoryCrud::builder(|person: &mut Person, id| person.id = id)
+        .sort("name", |a, b| a.name.cmp(&b.name))
         .record(person("Ana", "Lima"))
         .record(person("Ben", "Oslo"))
         .build()
@@ -49,6 +50,13 @@ static PEOPLE: LazyLock<MemoryCrud<Person>> = LazyLock::new(|| {
 
 /// The columns of every page, kept in the session.
 static STORE: LazyLock<Arc<SessionColumnStore>> = LazyLock::new(|| Arc::new(SessionColumnStore::new()));
+
+/// The rows a page the tables offer.
+const ROWS: [u64; 2] = [1, 20];
+
+fn reading() -> Reading {
+    Reading::new().sortable(["name"])
+}
 
 fn kept() -> KeptColumns {
     KeptColumns::new(STORE.clone(), "people")
@@ -78,16 +86,18 @@ impl<const FIT: bool> DataPage for ArrangedPage<FIT> {
     type State = Shown;
     type Data = Data;
 
-    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+    async fn init(_params: (), cx: &PageContext<'_>) -> Result<Shown> {
+        let mut people = TableState::default();
+        kept().restore(&mut people, &reading(), &ROWS, cx);
         Ok(Shown {
-            people: TableState::default(),
+            people,
             heard: String::new(),
         })
     }
 
     async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
         Ok(Data {
-            people: Reading::new().load(&*PEOPLE, &shown.people, cx).await?,
+            people: reading().load(&*PEOPLE, &shown.people, cx).await?,
         })
     }
 
@@ -101,6 +111,7 @@ impl<const FIT: bool> DataPage for ArrangedPage<FIT> {
                     .proportion(share(1.0)),
                 name: Column::new(fields!(Person: name))
                     .header("name")
+                    .sortable("name")
                     .hideable()
                     .movable()
                     .proportion(share(2.0)),
@@ -121,6 +132,7 @@ impl<const FIT: bool> DataPage for ArrangedPage<FIT> {
             .resizable_columns(Some(if FIT { Resizing::Fit } else { Resizing::Stretch }))
             .full_width(FIT)
             .keep_columns(kept())
+            .rows_per_page(ROWS)
             .on_columns(|page: &mut View, cx| {
                 let columns = page.people.columns().cloned().unwrap_or_default();
                 page.heard = format!("chosen {:?} {:?}", columns.hidden.unwrap_or_default(), columns.order);
@@ -142,6 +154,30 @@ impl<const FIT: bool> DataPage for ArrangedPage<FIT> {
     }
 }
 
+/// What a page that offers other rows a page and sorts takes of what the store keeps.
+struct NarrowedPage;
+
+impl DataPage for NarrowedPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), cx: &PageContext<'_>) -> Result<Shown> {
+        let mut people = TableState::default();
+        kept().restore(&mut people, &Reading::new().sortable(["city"]), &[20], cx);
+        let heard = format!("{:?} {:?}", people.per_page(), people.sort());
+        Ok(Shown { people, heard })
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        ArrangedPage::<false>::load(shown, cx).await
+    }
+
+    fn build(page: &View) -> Box<dyn Component<View>> {
+        ArrangedPage::<false>::build(page)
+    }
+}
+
 const TEXTS: &str = "
 name = Name
 number = Number
@@ -158,6 +194,7 @@ fn tester() -> Tester {
     let app = App::builder()
         .mount::<ArrangedPage<false>>("/arranged")
         .mount::<ArrangedPage<true>>("/fitted")
+        .mount::<NarrowedPage>("/narrowed")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -228,6 +265,15 @@ fn chooser(tester: &Tester) -> Vec<(String, bool)> {
         )
     })
     .collect()
+}
+
+/// The keys of the rows shown.
+fn keys(tester: &Tester) -> Vec<String> {
+    let html = Html::parse_document(tester.html());
+    select(&html, "#bails-people tr[data-key]")
+        .iter()
+        .map(|row| row.attr("data-key").unwrap_or("?").to_owned())
+        .collect()
 }
 
 async fn act(tester: &mut Tester, action: &str, value: &str) -> StatusCode {
@@ -435,4 +481,43 @@ async fn the_columns_come_back_in_the_same_session_never_in_another_and_are_rese
     assert_eq!(headers(&tester), ["_selection", "id", "name", "email"]);
     tester.start::<ArrangedPage<false>>(()).await;
     assert_eq!(headers(&tester), ["_selection", "id", "name", "email"]);
+}
+
+#[tokio::test]
+async fn the_rows_a_page_and_the_sort_come_back_with_the_columns_until_they_are_reset() {
+    let sort = format!("{SORT_ACTION_PREFIX}name");
+    let mut tester = tester();
+    tester.start::<ArrangedPage<false>>(()).await;
+    assert_eq!(act(&mut tester, &sort, "").await, StatusCode::OK);
+    assert_eq!(act(&mut tester, &sort, "").await, StatusCode::OK);
+    assert_eq!(act(&mut tester, ROWS_PER_PAGE_ACTION, "1").await, StatusCode::OK);
+    assert_eq!(act(&mut tester, MOVE_COLUMN_ACTION, "2,1").await, StatusCode::OK);
+
+    tester.start::<ArrangedPage<false>>(()).await;
+    assert_eq!(keys(&tester), ["2"], "one row a page, from the last name down");
+    assert_eq!(act(&mut tester, &sort, "").await, StatusCode::OK);
+    assert_eq!(keys(&tester), ["1"], "the header turns the sort it shows");
+
+    let mut other = self::tester();
+    other.start::<ArrangedPage<false>>(()).await;
+    assert_eq!(keys(&other), ["1", "2"]);
+
+    tester.click("reset").await;
+    tester.start::<ArrangedPage<false>>(()).await;
+    assert_eq!(keys(&tester), ["1", "2"]);
+}
+
+#[tokio::test]
+async fn a_page_takes_no_rows_or_sort_it_no_longer_offers() {
+    let mut tester = tester();
+    tester.start::<ArrangedPage<false>>(()).await;
+    assert_eq!(act(&mut tester, ROWS_PER_PAGE_ACTION, "1").await, StatusCode::OK);
+    assert_eq!(
+        act(&mut tester, &format!("{SORT_ACTION_PREFIX}name"), "").await,
+        StatusCode::OK
+    );
+    tester.start::<NarrowedPage>(()).await;
+    let html = Html::parse_document(tester.html());
+    let heard = select(&html, "#bails-heard")[0].text().collect::<String>();
+    assert_eq!(heard, "None None");
 }

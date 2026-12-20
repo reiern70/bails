@@ -7,10 +7,12 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use bails::{EventContext, SessionKey};
+use bails::data::Sort;
+use bails::{EventContext, PageContext, SessionKey};
 use serde::{Deserialize, Serialize};
 
 use super::state::TableState;
+use super::{MOST_PER_PAGE, Reading};
 
 /// The id of the selection's column, among those whose widths a table keeps.
 pub const SELECTION_COLUMN: &str = "_selection";
@@ -27,7 +29,7 @@ pub const MIN_WIDTH: u16 = 80;
 /// The most columns a state keeps.
 const MOST_COLUMNS: usize = 100;
 
-/// The longest id of a column a state keeps.
+/// The longest id of a column, or key of a sort, a state keeps.
 const MOST_ID: usize = 100;
 
 /// The most states a [`SessionColumnStore`] keeps.
@@ -61,7 +63,7 @@ impl Resizing {
 }
 
 /// The columns of a table as the user arranged them, by their ids, the `bails:id`s of the table's HTML: their order,
-/// those hidden and their widths. A table keeps it in its [`TableState`] and in its store, when it has one
+/// those hidden and their widths; with the rows a page and the sort the user chose. A table keeps it in its [`TableState`] and in its store, when it has one
 /// ([`KeptColumns`]); the columns it does not know take their places after those it does.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ColumnsState {
@@ -77,11 +79,17 @@ pub struct ColumnsState {
     /// of the CRUD panel's actions, [`EXTRAS_COLUMN`], among them.
     #[serde(default)]
     pub widths: BTreeMap<String, u32>,
+    /// The rows a page the user chose, when the table has a store; `None` until they do.
+    #[serde(default)]
+    pub rows_per_page: Option<u64>,
+    /// The sort the user chose, when the table has a store; `None` until they do.
+    #[serde(default)]
+    pub sort: Option<Sort>,
 }
 
 impl ColumnsState {
     /// The same state without what no table keeps: ids too long, too many, and widths of no pixels or wider than
-    /// [`MOST_WIDTH`]. A store reads its states through it.
+    /// [`MOST_WIDTH`], and more rows a page than a table shows. A store reads its states through it.
     pub fn checked(mut self) -> Self {
         let fits = |id: &String| !id.is_empty() && id.len() <= MOST_ID;
         self.order.retain(fits);
@@ -95,6 +103,8 @@ impl ColumnsState {
         while self.widths.len() > MOST_COLUMNS {
             self.widths.pop_last();
         }
+        self.rows_per_page = self.rows_per_page.filter(|rows| (1..=MOST_PER_PAGE).contains(rows));
+        self.sort = self.sort.filter(|sort| fits(&sort.key));
         self
     }
 }
@@ -102,7 +112,7 @@ impl ColumnsState {
 /// Where tables keep their columns as the user arranged them beyond the page's state, so that they come back when the
 /// page is shown again: [`SessionColumnStore`] in the session, [`FileColumnStore`] in files, or a database of the
 /// application's. A table reads its state once, when its page's state has none, and saves it whenever the user
-/// chooses, moves or resizes its columns.
+/// chooses, moves or resizes its columns, sorts its rows or chooses how many a page shows.
 pub trait ColumnStore: Send + Sync {
     /// The state kept for the table `table` in the session `session`, if any.
     fn load(&self, table: &str, session: Option<&SessionKey>) -> Option<ColumnsState>;
@@ -244,9 +254,27 @@ impl KeptColumns {
         self.store.save(&self.key, session, columns);
     }
 
+    /// Gives the table of `table` what the session of `cx` keeps: its columns, the rows a page when `rows` offers them,
+    /// the choices of [`AntiliaTable::rows_per_page`], and the sort when `reading` takes it ([`Reading::sortable`]).
+    /// Call it from the page's [`init`](bails::DataPage::init), as the rows are read before the table renders.
+    ///
+    /// [`AntiliaTable::rows_per_page`]: super::AntiliaTable::rows_per_page
+    pub fn restore<F>(&self, table: &mut TableState<F>, reading: &Reading, rows: &[u64], cx: &PageContext<'_>) {
+        let Some(columns) = self.load(cx.session_key().as_ref()) else {
+            return;
+        };
+        if let Some(chosen) = columns.rows_per_page.filter(|chosen| rows.contains(chosen)) {
+            table.set_per_page(chosen);
+        }
+        if let Some(sort) = columns.sort.clone().filter(|sort| reading.sorts_by(&sort.key)) {
+            table.set_sort(Some(sort));
+        }
+        table.set_columns(Some(columns));
+    }
+
     /// Gives the table of `table` its columns as they are at first, their order, the columns it hides at first and
     /// the widths of their content, in the page's state and in the store, for the session of `cx`. Render the table
-    /// again for the change to show.
+    /// again for the change to show. The store forgets the rows a page and the sort; the page shown keeps them.
     pub fn reset<F>(&self, table: &mut TableState<F>, cx: &EventContext<'_>) {
         table.reset_columns();
         self.save(cx.page_context().session_key().as_ref(), &ColumnsState::default());
@@ -390,10 +418,20 @@ mod tests {
             order: vec![String::new(), "x".repeat(101), "a".into()],
             hidden: None,
             widths: BTreeMap::from([("a".into(), 0), ("b".into(), 120), ("c".into(), MOST_WIDTH + 1)]),
+            rows_per_page: Some(MOST_PER_PAGE + 1),
+            sort: Some(Sort::ascending("x".repeat(101))),
         }
         .checked();
         assert_eq!(state.order, ["a"]);
         assert_eq!(state.widths, BTreeMap::from([("b".into(), 120)]));
+        assert_eq!((state.rows_per_page, state.sort), (None, None));
+    }
+
+    #[test]
+    fn a_state_written_before_the_rows_and_the_sort_were_kept_has_neither() {
+        let state: ColumnsState =
+            serde_json::from_str(r#"{"order":["a"],"hidden":null,"widths":{}}"#).expect("a state");
+        assert_eq!((state.rows_per_page, state.sort), (None, None));
     }
 
     #[test]
@@ -404,6 +442,8 @@ mod tests {
             order: vec!["b".into(), "a".into()],
             hidden: Some(vec!["c".into()]),
             widths: BTreeMap::from([("a".into(), 90)]),
+            rows_per_page: Some(50),
+            sort: Some(Sort::descending("name")),
         };
         assert_eq!(store.load("grid", None), None);
         store.save("grid", None, &state);
