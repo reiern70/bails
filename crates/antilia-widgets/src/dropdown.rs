@@ -549,8 +549,8 @@ impl Drawn<'_> {
         out.markup("></span></button>");
     }
 
-    /// A chip of a chosen option, at its index with its label, without the x when it is disabled; an empty one for the
-    /// module to copy without them.
+    /// A chip of a chosen option, at its index with its label, without the x when it or the component is disabled; an
+    /// empty one for the module to copy without them.
     fn chip(&self, out: &mut HtmlWriter, choice: Option<(usize, &str)>) {
         out.markup("<span");
         out.attribute("class", &self.classes(&[Part::CHIP]));
@@ -562,7 +562,7 @@ impl Drawn<'_> {
             out.text(label);
         }
         out.markup("</span>");
-        if choice.is_some_and(|(at, _)| self.entries[at].disabled) {
+        if !self.enabled || choice.is_some_and(|(at, _)| self.entries[at].disabled) {
             out.markup("</span>");
             return;
         }

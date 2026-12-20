@@ -77,6 +77,7 @@ impl Page for OrderPage {
             lock: Link::new(|order: &mut Order, cx| {
                 order.locked = true;
                 cx.add("form:size");
+                cx.add("form:toppings");
             }),
             form: Form::new(order_view::Form {
                 size: Dropdown::new(lens!(Order => size), sizes)
@@ -88,7 +89,8 @@ impl Page for OrderPage {
                     })
                     .enabled_when(|order: &Order| !order.locked),
                 sauce: Dropdown::new(lens!(Order => sauce), sauces),
-                toppings: MultiDropdown::new(lens!(Order => toppings), toppings),
+                toppings: MultiDropdown::new(lens!(Order => toppings), toppings)
+                    .enabled_when(|order: &Order| !order.locked),
                 bootstrap: Dropdown::new(lens!(Order => bootstrap), sauces).look(|_: &Order| Look::BOOTSTRAP),
                 daisy: MultiDropdown::new(lens!(Order => daisy), toppings).look(|_: &Order| Look::DAISYUI),
                 order: Button::new(|_: &mut Order, cx| cx.success("Ordered.")),
@@ -466,6 +468,20 @@ async fn a_disabled_drop_down_disables_its_select_and_its_button_and_takes_no_ev
     // The form leaves it out, as the browser does a disabled field.
     tester.form("form").select("sauce", "Pesto").submit_with("order").await;
     tester.assert_text("size-shown", "").assert_text("changes", "0");
+}
+
+#[tokio::test]
+async fn the_chips_of_a_disabled_drop_down_have_no_x() {
+    let mut tester = order().await;
+    let toppings = written(&tester, "form:toppings");
+    assert_eq!(toppings.matches("antilia-chip-text").count(), 6, "{toppings}");
+    assert_eq!(toppings.matches("antilia-chip-remove").count(), 4, "{toppings}");
+
+    tester.click("lock").await;
+    tester.assert_updated("form:toppings");
+    let toppings = written(&tester, "form:toppings");
+    assert_eq!(toppings.matches("antilia-chip-text").count(), 6, "{toppings}");
+    assert!(!toppings.contains("antilia-chip-remove"), "{toppings}");
 }
 
 #[tokio::test]
