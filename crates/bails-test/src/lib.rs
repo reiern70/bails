@@ -202,6 +202,7 @@ pub use http::StatusCode;
 pub use probe::Probe;
 
 pub mod backings;
+mod component;
 mod csp;
 mod markup;
 mod probe;
