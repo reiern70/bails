@@ -3,7 +3,7 @@
 
 use std::future::ready;
 
-use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, SentTwice, Submitter, ValidationError};
+use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError};
 use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, ResourceBody, Result};
 use bails_test::Probe;
 
@@ -29,6 +29,10 @@ impl Component<()> for Wrapper {
 
     fn is_visible(&self, state: &()) -> bool {
         !self.shows || self.inner.is_visible(state)
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, ()>> {
+        self.inner.form_submitter(event).filter(|_| self.shows)
     }
 
     fn is_enabled(&self, state: &()) -> bool {
@@ -117,6 +121,10 @@ impl Field<()> for Wrapper {
         Box::pin(ready(Ok(())))
     }
 
+    fn always_required(&self) -> bool {
+        matches!(self.part(), FormPart::Field(field) if self.forwards && field.always_required())
+    }
+
     fn takes_files(&self) -> bool {
         matches!(self.part(), FormPart::Field(field) if self.forwards && field.takes_files())
     }
@@ -134,6 +142,13 @@ impl Field<()> for Wrapper {
 }
 
 impl Submitter<()> for Wrapper {
+    fn form(&self) -> Option<String> {
+        match self.part() {
+            FormPart::Button(button) if self.forwards => button.form(),
+            _ => None,
+        }
+    }
+
     fn validates(&self) -> bool {
         match self.part() {
             FormPart::Button(button) if self.forwards => button.validates(),

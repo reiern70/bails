@@ -73,7 +73,10 @@ const QUERY_VALUE: &AsciiSet = &CONTROLS
 #[derive(Default)]
 pub(crate) struct Routes {
     routes: Vec<Route>,
+    /// Where each type is mounted first, which the URLs written for it name.
     by_type: HashMap<TypeId, usize>,
+    /// Whether a page is mounted at more paths than one (#1121).
+    has_more_paths: bool,
     /// The pages, by the id their push tokens name them by (#297).
     by_mount: HashMap<MountId, usize>,
     /// The pages mounted under a name, which templates link to them by (#159).
@@ -209,6 +212,26 @@ impl Routes {
     /// [`AppBuilder::mount`](super::AppBuilder::mount) documents. Pages and resources share the paths: a path is a
     /// page's or a resource's, never both.
     pub(crate) fn mount<T: 'static>(&mut self, pattern: &str, target: Target) {
+        if self.by_type.contains_key(&TypeId::of::<T>()) {
+            panic!("cannot mount at `{pattern}`: {} is mounted already", type_name::<T>());
+        }
+        let index = self.add::<T>(pattern, target);
+        self.by_type.insert(TypeId::of::<T>(), index);
+    }
+
+    /// Mounts page `P`, mounted already, at `pattern` too (#1121): its URLs stay those of the first path.
+    pub(crate) fn mount_also<P: DataPage>(&mut self, pattern: &str, target: Target) {
+        if !self.mounts_page(TypeId::of::<P>()) {
+            panic!(
+                "cannot mount at `{pattern}` too: {} is not mounted as a page yet",
+                type_name::<P>()
+            );
+        }
+        self.add::<P>(pattern, target);
+        self.has_more_paths = true;
+    }
+
+    fn add<T: 'static>(&mut self, pattern: &str, target: Target) -> usize {
         let segments =
             parse_pattern(pattern).unwrap_or_else(|problem| panic!("cannot mount at `{pattern}`: {problem}"));
         if let Some(other) = self.routes.iter().find(|route| route.same_shape(&segments)) {
@@ -218,11 +241,9 @@ impl Routes {
                 other.pattern
             );
         }
-        if self.by_type.insert(TypeId::of::<T>(), self.routes.len()).is_some() {
-            panic!("cannot mount at `{pattern}`: {} is mounted already", type_name::<T>());
-        }
+        let index = self.routes.len();
         let mount = MountId::of(type_name::<T>(), pattern);
-        if matches!(target, Target::Page(_)) && self.by_mount.insert(mount, self.routes.len()).is_some() {
+        if matches!(target, Target::Page(_)) && self.by_mount.insert(mount, index).is_some() {
             // 64 bits of SHA-256 of two different inputs: never, in practice.
             panic!("cannot mount at `{pattern}`: its id is another page's");
         }
@@ -235,6 +256,28 @@ impl Routes {
             target,
             rendered: AtomicUsize::new(0),
         });
+        index
+    }
+
+    /// The URLs the page at `route` writes at its other paths (#1121) with the parameters of `written`, the URL it
+    /// writes at `route`: those they fit.
+    pub(crate) fn written_elsewhere<'r>(
+        &'r self,
+        route: &'r Route,
+        written: &str,
+    ) -> impl Iterator<Item = String> + 'r {
+        let pairs = self.has_more_paths.then(|| {
+            let (path, query) = written.split_once('?').unwrap_or((written, ""));
+            let mut pairs = route.path_params(&decoded_segments(path).unwrap_or_default());
+            pairs.extend(form_urlencoded::parse(query.as_bytes()).into_owned());
+            pairs
+        });
+        pairs.into_iter().flat_map(move |pairs| {
+            self.routes
+                .iter()
+                .filter(move |other| other.type_id == route.type_id && !std::ptr::eq(*other, route))
+                .filter_map(move |other| other.url(&pairs).ok())
+        })
     }
 
     /// Names page `P`, mounted already, `name` (#159); panics when the name is malformed or another page's.
@@ -306,31 +349,13 @@ impl Routes {
         if is_bails_path(path) {
             return None;
         }
-        let parts = split_path(path)
-            .map(|segment| {
-                percent_decode_str(segment)
-                    .decode_utf8()
-                    .ok()
-                    .map(|segment| segment.into_owned())
-            })
-            .collect::<Option<Vec<String>>>()?;
+        let parts = decoded_segments(path)?;
         let route = self
             .routes
             .iter()
             .filter(|route| route.matches(&parts))
             .max_by_key(|route| route.specificity())?;
-        let mut parts = parts.into_iter();
-        let mut params = Vec::new();
-        for segment in &route.segments {
-            let value = match segment {
-                Segment::Rest(_) => Some(parts.by_ref().collect::<Vec<_>>().join("/")).filter(|rest| !rest.is_empty()),
-                _ => parts.next(),
-            };
-            if let (Some(name), Some(value)) = (segment.param(), value) {
-                params.push((name.to_owned(), value));
-            }
-        }
-        Some((route, params))
+        Some((route, route.path_params(&parts)))
     }
 
     /// The URL `uri` asks for without the `/` at the end of its path, its query kept, when a page or resource is mounted
@@ -546,9 +571,8 @@ impl Routes {
         let uri: Uri = url
             .parse()
             .map_err(|_| Error::new(ErrorKind::BadRequest, format!("`{url}` is not a URL")))?;
-        let index = self.by_type.get(&TypeId::of::<P>()).ok_or_else(other)?;
         let (route, path) = self.find(uri.path()).ok_or_else(other)?;
-        if !std::ptr::eq(route, &self.routes[*index]) || route.is_resource() {
+        if route.type_id != TypeId::of::<P>() || route.is_resource() {
             return Err(other());
         }
         let query: Vec<(String, String)> = form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
@@ -726,6 +750,23 @@ impl Route {
     }
 
     /// The names of the `{…}` segments.
+    /// The values of its parameters in `parts`, the decoded segments of a path it matches.
+    fn path_params(&self, parts: &[String]) -> Vec<(String, String)> {
+        let mut parts = parts.iter();
+        let mut params = Vec::new();
+        for segment in &self.segments {
+            let value = match segment {
+                Segment::Rest(_) => Some(parts.by_ref().map(String::as_str).collect::<Vec<_>>().join("/"))
+                    .filter(|rest| !rest.is_empty()),
+                _ => parts.next().cloned(),
+            };
+            if let (Some(name), Some(value)) = (segment.param(), value) {
+                params.push((name.to_owned(), value));
+            }
+        }
+        params
+    }
+
     fn param_names(&self) -> impl Iterator<Item = &str> {
         self.segments.iter().filter_map(Segment::param)
     }
@@ -803,6 +844,18 @@ pub(crate) fn is_shown(written: &str, mapped: &str, shown: &str) -> bool {
     let shown: Vec<_> = form_urlencoded::parse(shown_query.as_bytes()).collect();
     let holds = |query: &str| form_urlencoded::parse(query.as_bytes()).all(|pair| shown.contains(&pair));
     holds(parts(written).1) || holds(query)
+}
+
+/// The segments of `path`, decoded; `None` when one is no UTF-8.
+fn decoded_segments(path: &str) -> Option<Vec<String>> {
+    split_path(path)
+        .map(|segment| {
+            percent_decode_str(segment)
+                .decode_utf8()
+                .ok()
+                .map(|segment| segment.into_owned())
+        })
+        .collect()
 }
 
 /// Whether `name` is one of Bails' own query parameters of a page's URL: `s`, `e`, `r` and `bails-links`.
@@ -1161,6 +1214,7 @@ mod tests {
     #[test]
     fn literal_segments_win_over_parameters() {
         let routes = Routes {
+            has_more_paths: false,
             routes: vec![
                 route("/customers/{id}"),
                 route("/customers/new"),
@@ -1296,6 +1350,7 @@ mod tests {
     #[test]
     fn no_page_answers_under_bails_own_path() {
         let routes = Routes {
+            has_more_paths: false,
             routes: vec![route("/{page}"), route("/{kind}/{name}")],
             by_type: HashMap::new(),
             by_mount: HashMap::new(),

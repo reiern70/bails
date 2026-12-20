@@ -4,7 +4,7 @@
 use std::future::ready;
 use std::sync::LazyLock;
 
-use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, SentTwice, Submitter, ValidationError};
+use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError};
 use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, ResourceBody, Result};
 
 /// A form part whose every answer that needs no context differs from the trait's default: a component that wraps it
@@ -27,9 +27,10 @@ use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderConte
 /// - [`Probe::Form`]: `true` for [`independent`](FormHandler::independent) and
 ///   [`validates_as_typed`](FormHandler::validates_as_typed), and [`SentTwice::Runs`] for
 ///   [`sent_twice`](FormHandler::sent_twice);
-/// - [`Probe::Field`]: `true` for [`takes_files`](Field::takes_files), [`Probe::MAX_LENGTH`] for
+/// - [`Probe::Field`]: `true` for [`takes_files`](Field::takes_files) and [`always_required`](Field::always_required),
+///   [`Probe::MAX_LENGTH`] for
 ///   [`max_length`](Field::max_length), and `false` for [`keeps_input`](Field::keeps_input);
-/// - [`Probe::Button`]: `false` for [`validates`](Submitter::validates);
+/// - [`Probe::Button`]: `false` for [`validates`](Submitter::validates), and [`Probe::FORM`] for [`form`](Submitter::form);
 ///
 /// and each a [`type_name`](Component::type_name) of its own. A method added to one of these traits, with a default,
 /// gets an answer here that is not the default, so every wrapper's test checks it. The methods that need a context,
@@ -62,6 +63,12 @@ impl Probe {
     /// Every probe.
     pub const ALL: [Probe; 3] = [Probe::Form, Probe::Field, Probe::Button];
 
+    /// The event of every probe that submits [`Probe::FORM`].
+    pub const EVENT: &str = "probe";
+
+    /// The form [`Probe::Button`] submits, and every probe on [`Probe::EVENT`].
+    pub const FORM: &str = "probe:form";
+
     /// The most characters each value of [`Probe::Field`] may have.
     pub const MAX_LENGTH: usize = 7;
 
@@ -85,11 +92,13 @@ impl Probe {
             }
             (Probe::Field, Some(FormPart::Field(field))) => {
                 self.check("Field::takes_files", field.takes_files(), true);
+                self.check("Field::always_required", field.always_required(), true);
                 self.check("Field::max_length", field.max_length(), Some(Self::MAX_LENGTH));
                 self.check("Field::keeps_input", field.keeps_input(), false);
             }
             (Probe::Button, Some(FormPart::Button(button))) => {
                 self.check("Submitter::validates", button.validates(), false);
+                self.check("Submitter::form", button.form().as_deref(), Some(Self::FORM));
             }
             (_, part) => panic!(
                 "the wrapper of the probe {self:?} is {} to a form, not what the probe is",
@@ -104,6 +113,9 @@ impl Probe {
         self.check("Component::is_visible", wrapper.is_visible(state), false);
         self.check("Component::is_enabled", wrapper.is_enabled(state), false);
         self.check("Component::is_required", wrapper.is_required(state), true);
+        let submitter = wrapper.form_submitter(Self::EVENT);
+        let form = submitter.as_ref().and_then(|submitter| submitter.form());
+        self.check("Component::form_submitter", form.as_deref(), Some(Self::FORM));
         self.check("Component::placeholder", wrapper.placeholder(), true);
         self.check("Component::is_lazy", wrapper.is_lazy(), true);
         self.check("Component::has_markup_id", wrapper.has_markup_id(), true);
@@ -150,6 +162,10 @@ impl<S> Component<S> for Probe {
 
     fn is_required(&self, _state: &S) -> bool {
         true
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, S>> {
+        (event == Self::EVENT).then(|| FormSubmitter::new(*self))
     }
 
     fn placeholder(&self) -> bool {
@@ -207,6 +223,10 @@ impl<S> FormHandler<S> for Probe {
 }
 
 impl<S> Field<S> for Probe {
+    fn always_required(&self) -> bool {
+        true
+    }
+
     fn update<'a>(
         &'a self,
         _input: &'a [String],
@@ -230,6 +250,10 @@ impl<S> Field<S> for Probe {
 }
 
 impl<S> Submitter<S> for Probe {
+    fn form(&self) -> Option<String> {
+        Some(Self::FORM.to_owned())
+    }
+
     fn validates(&self) -> bool {
         false
     }

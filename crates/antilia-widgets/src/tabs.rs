@@ -1520,6 +1520,10 @@ impl<S> Component<S> for Panel<'_, S> {
         self.inner.component().is_required(state)
     }
 
+    fn form_submitter(&self, event: &str) -> Option<bails::form::FormSubmitter<'_, S>> {
+        self.inner.component().form_submitter(event)
+    }
+
     fn loaders(&self, state: &S, loads: &mut bails::load::Loads<'_>) {
         self.inner.component().loaders(state, loads);
     }

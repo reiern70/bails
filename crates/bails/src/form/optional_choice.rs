@@ -205,6 +205,10 @@ where
     G: ChoiceGroups<T>,
     W: Checks<T>,
 {
+    fn always_required(&self) -> bool {
+        self.choice.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],

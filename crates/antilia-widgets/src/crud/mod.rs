@@ -233,8 +233,8 @@ use bails::data::{
     DataProvider, Faceted, Filters, Identifiable, Master, Reference, Saved, Searched, Versioned, Written,
 };
 use bails::form::{
-    FeedbackPanel, Field, FormHandler, FormPart, Level, SentTwice, Submitter, TEXT_FIELD_MAX_LENGTH, ValidationError,
-    Validator, validate_within,
+    FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, Level, SentTwice, Submitter, TEXT_FIELD_MAX_LENGTH,
+    ValidationError, Validator, validate_within,
 };
 
 use bails::{
@@ -3000,6 +3000,11 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
             .is_some_and(|record| self.inner().is_required(record))
     }
 
+    fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, T>> {
+        let submitter = self.inner().form_submitter(event)?;
+        Some(FormSubmitter::new(SubmitterOnDraft(submitter, self.draft)))
+    }
+
     fn placeholder(&self) -> bool {
         self.inner().placeholder()
     }
@@ -3168,6 +3173,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for On
 /// A field of the record: it writes into the record, and the forms around it see what it is, one that takes files or
 /// that takes at most so many characters (#384).
 impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Field<T> for OnDraft<'_, T, R, F> {
+    fn always_required(&self) -> bool {
+        matches!(self.inner().form_part(), Some(FormPart::Field(field)) if field.always_required())
+    }
+
     fn update<'b>(
         &'b self,
         input: &'b [String],
@@ -3196,6 +3205,31 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Field<T> for OnDraft<
     }
 }
 
+/// What a component of the record submits a form with, its state the record (#1154).
+struct SubmitterOnDraft<'a, T, R, F>(FormSubmitter<'a, R>, &'a Within<T, R, F, R>);
+
+impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for SubmitterOnDraft<'_, T, R, F> {
+    fn validates(&self) -> bool {
+        self.0.validates()
+    }
+
+    fn form(&self) -> Option<String> {
+        self.0.form()
+    }
+
+    fn submit(&self, state: &mut T, cx: &mut EventContext<'_>) {
+        if let Some(record) = self.1.get_mut(state) {
+            self.0.submit(record, cx);
+        }
+    }
+
+    fn refuse(&self, state: &mut T, cx: &mut EventContext<'_>) {
+        if let Some(record) = self.1.get_mut(state) {
+            self.0.refuse(record, cx);
+        }
+    }
+}
+
 impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for OnDraft<'_, T, R, F> {
     fn validates(&self) -> bool {
         match self.inner().form_part() {
@@ -3204,9 +3238,22 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for OnDr
         }
     }
 
+    fn form(&self) -> Option<String> {
+        match self.inner().form_part() {
+            Some(FormPart::Button(button)) => button.form(),
+            _ => None,
+        }
+    }
+
     fn submit(&self, state: &mut T, cx: &mut EventContext<'_>) {
         if let (Some(FormPart::Button(button)), Some(record)) = (self.inner().form_part(), self.draft.get_mut(state)) {
             button.submit(record, cx);
+        }
+    }
+
+    fn refuse(&self, state: &mut T, cx: &mut EventContext<'_>) {
+        if let (Some(FormPart::Button(button)), Some(record)) = (self.inner().form_part(), self.draft.get_mut(state)) {
+            button.refuse(record, cx);
         }
     }
 }
