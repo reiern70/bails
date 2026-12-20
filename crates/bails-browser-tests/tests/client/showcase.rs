@@ -2555,6 +2555,14 @@ async fn the_resizables_are_dragged_keyed_reset_and_their_sizes_kept_by_the_serv
         known("the card 400 px × 220 px")
     ))
     .await;
+    tab.double_click(&handle("place:card")).await;
+    tab.wait_for(&format!(
+        "{card}[0] === 320 && {card}[1] === 180 && {}",
+        known("the card 320 px × 180 px")
+    ))
+    .await;
+    tab.drag(&handle("place:card"), 80.0, 40.0).await;
+    tab.wait_for(&known("the card 400 px × 220 px")).await;
     tab.click(&by_path("toggle")).await;
     tab.wait_for(&format!(
         "byPath('place:card') === null && {}",

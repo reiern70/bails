@@ -16,6 +16,8 @@ struct Desk {
     side: ResizableSize,
     card: ResizableSize,
     locked: ResizableSize,
+    fixed: ResizableSize,
+    is_fixed: bool,
     hidden: bool,
     heard: u32,
 }
@@ -67,6 +69,16 @@ impl Page for ResizablesPage {
                 ResizeAxis::Vertical,
                 lens!(Desk => locked),
             ),
+            fixed: Resizable::new(
+                Container::new(resizables_view::Fixed {
+                    press: Container::empty().on("click", |desk: &mut Desk, _cx| desk.heard += 1),
+                }),
+                ResizeAxis::Vertical,
+                lens!(Desk => fixed),
+            )
+            .step(25)
+            .resizable_when(|desk: &Desk| !desk.is_fixed),
+            fix: Container::empty().on("click", |desk: &mut Desk, _cx| desk.is_fixed = true),
             toggle: Container::empty().on("click", |desk: &mut Desk, cx| {
                 desk.hidden = !desk.hidden;
                 cx.add("place");
@@ -228,6 +240,51 @@ async fn an_element_taken_away_comes_back_in_its_size() {
         card.contains(r#"data-antilia-width="400""#) && card.contains(r#"data-antilia-height="200""#),
         "{card}"
     );
+}
+
+#[tokio::test]
+async fn an_element_without_a_smallest_size_goes_down_to_32_pixels() {
+    let mut tester = page().await;
+    tester.fire_with("side", "resize", &[("width", "5")]).await;
+    tester.fire_with("fixed", "resize", &[("height", "5")]).await;
+    tester.reload().await;
+    assert!(written(&tester, "side").contains(r#"data-antilia-width="140""#));
+    assert!(written(&tester, "fixed").contains(r#"data-antilia-height="32""#));
+}
+
+#[tokio::test]
+async fn an_element_switched_off_keeps_its_size_and_its_content_usable() {
+    let mut tester = page().await;
+    let fixed = written(&tester, "fixed");
+    assert!(
+        fixed.contains(r#"data-antilia-step="25""#) && !fixed.contains("antilia-resizable-disabled"),
+        "{fixed}"
+    );
+    assert!(!written(&tester, "note").contains("data-antilia-step"));
+    tester.fire_with("fixed", "resize", &[("height", "90")]).await;
+    tester.fire("fix", "click").await;
+    tester.reload().await;
+    let fixed = written(&tester, "fixed");
+    for part in [
+        "antilia-resizable-disabled",
+        r#"data-antilia-height="90""#,
+        "data-bails-on-click",
+    ] {
+        assert!(fixed.contains(part), "{part} in {fixed}");
+    }
+    assert!(!fixed.contains("data-bails-on-resize"), "{fixed}");
+    tester.fire("fixed:press", "click").await;
+    tester.assert_status(StatusCode::OK);
+    tester.reload().await;
+    assert!(sizes(&tester).ends_with("heard 1"));
+}
+
+#[tokio::test]
+async fn a_size_sent_to_an_element_switched_off_is_refused() {
+    let mut tester = page().await;
+    tester.fire("fix", "click").await;
+    tester.fire_with("fixed", "resize", &[("height", "200")]).await;
+    tester.assert_status(StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

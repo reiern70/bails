@@ -9,7 +9,7 @@ use bails::form::FormPart;
 use bails::markup::ElementKind;
 use bails::{
     Announcement, Answer, BoxFuture, Child, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup,
-    Params, RenderContext, ResourceContext, Result, WithChildren,
+    Model, Params, RenderContext, ResourceContext, Result, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +20,9 @@ pub const RESIZE_EVENT: &str = "resize";
 
 /// The most pixels a size the browser sends holds.
 pub const MOST_PIXELS: u32 = 10_000;
+
+/// The smallest size of a dimension without one of its own, in pixels.
+const LEAST_PIXELS: u32 = 32;
 
 /// The attribute a resizable element's module finds it by, of its [`ResizeAxis`].
 const AXIS_ATTRIBUTE: &str = "data-antilia-resizable";
@@ -100,9 +103,11 @@ pub(crate) struct Bounds {
 impl Bounds {
     fn clamp(self, pixels: u32) -> u32 {
         let pixels = self.max.map_or(pixels, |max| pixels.min(max));
-        self.min.map_or(pixels, |min| pixels.max(min))
+        pixels.max(self.min.unwrap_or(LEAST_PIXELS))
     }
 }
+
+type Flag<S> = Box<dyn Model<S, Value = bool>>;
 
 type ResizeHandler<S> = Arc<dyn Fn(&mut S, ResizableSize, &mut EventContext<'_>) + Send + Sync>;
 
@@ -128,7 +133,9 @@ pub struct Resizable<S, C, L> {
     axis: ResizeAxis,
     width: Bounds,
     height: Bounds,
+    step: Option<u32>,
     label: Cow<'static, str>,
+    resizable: Option<Flag<S>>,
     on_resize: Option<ResizeHandler<S>>,
 }
 
@@ -141,14 +148,16 @@ impl<S, C: Component<S>, L: Lens<S, Target = ResizableSize>> Resizable<S, C, L> 
             axis,
             width: Bounds::default(),
             height: Bounds::default(),
+            step: None,
             label: Cow::Borrowed("antilia-resizable-handle"),
+            resizable: None,
             on_resize: None,
         }
     }
 }
 
 impl<S, C, L> Resizable<S, C, L> {
-    /// The smallest width.
+    /// The smallest width, 32 pixels by default.
     pub fn min_width(mut self, pixels: u32) -> Self {
         self.width.min = Some(pixels.min(MOST_PIXELS));
         self
@@ -160,7 +169,7 @@ impl<S, C, L> Resizable<S, C, L> {
         self
     }
 
-    /// The smallest height.
+    /// The smallest height, 32 pixels by default.
     pub fn min_height(mut self, pixels: u32) -> Self {
         self.height.min = Some(pixels.min(MOST_PIXELS));
         self
@@ -170,6 +179,23 @@ impl<S, C, L> Resizable<S, C, L> {
     pub fn max_height(mut self, pixels: u32) -> Self {
         self.height.max = Some(pixels.min(MOST_PIXELS));
         self
+    }
+
+    /// The pixels an arrow key resizes by, 10 by default; five times as many with Shift.
+    pub fn step(mut self, pixels: u32) -> Self {
+        self.step = Some(pixels.clamp(1, MOST_PIXELS));
+        self
+    }
+
+    /// Lets the user resize the element only while `resizable` gives `true`: else it keeps its size and has no handle,
+    /// and its content stays enabled.
+    pub fn resizable_when(mut self, resizable: impl Model<S, Value = bool> + 'static) -> Self {
+        self.resizable = Some(Box::new(resizable));
+        self
+    }
+
+    fn is_resizable(&self, state: &S) -> bool {
+        self.resizable.as_ref().is_none_or(|resizable| resizable.get(state))
     }
 
     /// The key of the handle's label among the page's texts, `antilia-resizable-handle` by default.
@@ -191,6 +217,9 @@ impl<S, C, L> Resizable<S, C, L> {
     where
         L: Lens<S, Target = ResizableSize>,
     {
+        if !self.is_resizable(state) {
+            return Err(Error::new(ErrorKind::Forbidden, "the element is not resizable now"));
+        }
         let size = sent(cx, self.axis, self.width, self.height)?;
         let kept = self
             .size
@@ -232,7 +261,7 @@ pub(crate) fn sent(cx: &EventContext<'_>, axis: ResizeAxis, width: Bounds, heigh
 }
 
 /// Writes what makes the next element resizable along `axis`: its classes, its bounds, its size and its handle's
-/// label, and the URL its size goes to while `cx` is enabled.
+/// label, and the URL its size goes to while it is `resizable` and `cx` is enabled.
 pub(crate) fn mark_resizable(
     cx: &mut RenderContext<'_>,
     axis: ResizeAxis,
@@ -240,6 +269,7 @@ pub(crate) fn mark_resizable(
     height: Bounds,
     size: ResizableSize,
     label: &str,
+    resizable: bool,
 ) {
     cx.append_attribute(
         "class",
@@ -258,7 +288,7 @@ pub(crate) fn mark_resizable(
         pixels(cx, "data-antilia-max-height", height.max);
         pixels(cx, "data-antilia-height", size.height);
     }
-    if cx.is_enabled() {
+    if resizable && cx.is_enabled() {
         cx.default_ajax_attributes(RESIZE_EVENT, bails::ajax::AjaxAttributes::new().no_veil());
         let url = cx.event_url(RESIZE_EVENT);
         cx.set_attribute(format!("{}{RESIZE_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
@@ -306,7 +336,9 @@ where
         }
         let size = self.size.get(state).copied().unwrap_or_default();
         let label = cx.text(&self.label)?;
-        mark_resizable(cx, self.axis, self.width, self.height, size, &label);
+        let resizable = self.is_resizable(state);
+        mark_resizable(cx, self.axis, self.width, self.height, size, &label, resizable);
+        pixels(cx, "data-antilia-step", self.step);
         self.inner.render(markup, state, cx)
     }
 
@@ -441,6 +473,7 @@ impl<S, C, L> fmt::Debug for Resizable<S, C, L> {
             .field("axis", &self.axis)
             .field("width", &self.width)
             .field("height", &self.height)
+            .field("step", &self.step)
             .field("label", &self.label)
             .finish_non_exhaustive()
     }

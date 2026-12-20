@@ -2868,7 +2868,7 @@ where
             cx.append_attribute("class", "antilia-rich-text-editor-disabled", " ");
         }
         if let (Some(axis), Some(label)) = (options.resize, &resize_label) {
-            resizable::mark_resizable(cx, axis, self.width, self.height, editor.size, label);
+            resizable::mark_resizable(cx, axis, self.width, self.height, editor.size, label, true);
         }
         if enabled {
             // What the editor tells the server of itself goes while the user goes on, so the page's veil does not

@@ -14,18 +14,18 @@ const HANDLE = 'antilia-resizable-handle';
 /** The class an element takes while the user drags its handle. */
 const RESIZING = 'antilia-resizable-resizing';
 
-/** The class of an element whose handle does nothing. */
+/** The class of an element the user cannot resize, whose handle is hidden. */
 const DISABLED = 'antilia-resizable-disabled';
 
 /** A size in whole pixels, as the server writes them. */
 const PIXELS_PATTERN = /^\d{1,5}$/;
 
 /** The smallest size where the server sets none. */
-const SMALLEST = 20;
+const SMALLEST = 32;
 
-/** The pixels an arrow key resizes by, and with Shift. */
+/** The pixels an arrow key resizes by where the server sets none, and how many times as many with Shift. */
 const STEP = 10;
-const BIG_STEP = 50;
+const BIG_STEP = 5;
 
 type Dimension = 'width' | 'height';
 
@@ -39,6 +39,9 @@ interface Drag {
 	from: Record<Dimension, number>;
 	before: Size;
 }
+
+/** The size each element started with, which a double click goes back to. */
+const first = new WeakMap<HTMLElement, Size>();
 
 let drag: Drag | null = null;
 /** The element a key held resizes: its size is not sent yet, so no scan puts the kept one back. */
@@ -160,7 +163,11 @@ function setUp(element: HTMLElement): void {
 		handle.className = HANDLE;
 		element.append(handle);
 	}
+	if (!first.has(element)) {
+		first.set(element, kept(element));
+	}
 	const disabled = element.classList.contains(DISABLED);
+	handle.hidden = disabled;
 	handle.setAttribute('role', 'separator');
 	if (element.id) {
 		handle.setAttribute('aria-controls', element.id);
@@ -175,6 +182,12 @@ function setUp(element: HTMLElement): void {
 	if (disabled) {
 		handle.removeAttribute('tabindex');
 		handle.setAttribute('aria-disabled', 'true');
+		if (drag?.element === element) {
+			end(true);
+		}
+		if (held === element) {
+			held = null;
+		}
 	} else {
 		handle.setAttribute('tabindex', '0');
 		handle.removeAttribute('aria-disabled');
@@ -253,7 +266,7 @@ function keyed(element: HTMLElement, event: KeyboardEvent): Size | null {
 	const own = dimensions(element);
 	const size = given(element);
 	const shown = measured(element);
-	const step = event.shiftKey ? BIG_STEP : STEP;
+	const step = Math.max(pixels(element, 'data-antilia-step') ?? STEP, 1) * (event.shiftKey ? BIG_STEP : 1);
 	const by = (dimension: Dimension, delta: number): void => {
 		if (own.includes(dimension)) {
 			size[dimension] = clamp(element, dimension, (size[dimension] ?? shown[dimension]) + delta);
@@ -327,7 +340,7 @@ function dblclick(event: MouseEvent): void {
 	const element = ownerOf(event.target);
 	if (element) {
 		event.preventDefault();
-		apply(element, { width: null, height: null });
+		apply(element, first.get(element) ?? kept(element));
 		send(element);
 	}
 }

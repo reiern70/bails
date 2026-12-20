@@ -92,6 +92,7 @@ mod push;
 mod queue;
 mod redirect_to_site;
 mod renders;
+mod resizable;
 mod row_ids;
 mod scrollbar;
 mod session_end;
