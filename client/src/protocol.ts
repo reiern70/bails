@@ -232,6 +232,9 @@ export const SENT_TWICE_FIELD = 'bails-sent-twice';
 /** The attribute of a form's button whose submit the client leaves to the browser, which posts the page whole (#471). */
 export const PAGE_SUBMIT_ATTRIBUTE = 'data-bails-page-submit';
 
+/** The attribute of an `<a>` that opens a popup window, with the window's features (#1143). */
+export const POPUP_ATTRIBUTE = 'data-bails-popup';
+
 /**
  * The attribute of the control of an open editable label (#1133), which sends {@link SAVE_EVENT} with its value once it
  * is left or Enter is pressed, and {@link CANCEL_EVENT} at Escape.

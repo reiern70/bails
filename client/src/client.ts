@@ -15,6 +15,7 @@ import {
 	CANCEL_EVENT,
 	EDITOR_ATTRIBUTE,
 	PAGE_SUBMIT_ATTRIBUTE,
+	POPUP_ATTRIBUTE,
 	SAVE_EVENT,
 	SENT_TWICE_ATTRIBUTE,
 	SENT_TWICE_FIELD,
@@ -599,6 +600,8 @@ export class Client {
 		for (const type of EVENTS) {
 			this.#document.addEventListener(type, handle);
 		}
+		const popup = (event: Event): void => openPopup(this.#environment.window, event as MouseEvent);
+		this.#document.addEventListener('click', popup);
 		for (const type of TARGET_EVENTS) {
 			this.#document.addEventListener(type, handle, true);
 		}
@@ -644,6 +647,7 @@ export class Client {
 			for (const type of EVENTS) {
 				this.#document.removeEventListener(type, handle);
 			}
+			this.#document.removeEventListener('click', popup);
 			for (const type of TARGET_EVENTS) {
 				this.#document.removeEventListener(type, handle, true);
 			}
@@ -2798,6 +2802,32 @@ function sourceOf(event: Event, target: Element, attribute: string): Element | n
 function postsPage(event: Event): boolean {
 	const submitter = event.type === 'submit' ? (event as SubmitEvent).submitter : null;
 	return !!submitter?.hasAttribute(PAGE_SUBMIT_ATTRIBUTE);
+}
+
+/** The features a popup's attribute may hold: what `Popup` writes, and nothing else. */
+const POPUP_FEATURES =
+	/^popup(?:,(?:width|height|left|top)=-?\d{1,5}|,(?:location|menubar|resizable|scrollbars|status|toolbar))*$/;
+
+/**
+ * Opens the page of a clicked link with the attribute of a popup in the window its `target` names, and brings that to the
+ * front (#1143). The browser follows the link itself, to a tab, when its URL is of another origin, a key says where it
+ * opens, or it blocked the popup.
+ */
+function openPopup(window: Window, event: MouseEvent): void {
+	const link = isElement(event.target) ? event.target.closest<HTMLAnchorElement>(`a[href][${POPUP_ATTRIBUTE}]`) : null;
+	const modified = event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
+	if (!link || modified || event.defaultPrevented) {
+		return;
+	}
+	const features = link.getAttribute(POPUP_ATTRIBUTE)!;
+	if (!/^[A-Za-z0-9][\w-]*$/.test(link.target) || !POPUP_FEATURES.test(features) || !isSameOrigin(link.ownerDocument, link.href)) {
+		return;
+	}
+	const opened = window.open(link.href, link.target, features);
+	if (opened) {
+		event.preventDefault();
+		opened.focus();
+	}
 }
 
 /** Whether the element submits its form. */

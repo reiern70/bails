@@ -29,6 +29,7 @@ use crate::hooks::{HookContext, Presence, Stage};
 use crate::html::escape_owned;
 use crate::load::{Loader, Loads};
 use crate::path::{find_each, key_search};
+use crate::popup::{POPUP_ATTRIBUTE, Popup};
 use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
 use crate::{
     Announcement, Answer, Args, BoxFuture, Child, Children, Component, ComponentPath, Constant, DataPage,
@@ -1085,6 +1086,25 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).append_attribute(name, value, separator)
     }
 
+    /// Opens the page of the component's `<a>`, as a [`PageLink`]'s, in the window `popup`, as Wicket's
+    /// `PopupSettings` (#1143). A second click shows it in the same window, in front of the others.
+    ///
+    /// The client opens only a page of the application's own origin so. Any other URL, a click without the client, one
+    /// with Ctrl, Shift or Cmd, and a popup the browser blocks are the browser's, which opens the link in a tab: the
+    /// link's `target` is the window's name. A disabled link opens nothing, and rendering fails on an element other than
+    /// `<a>`.
+    ///
+    /// ```
+    /// # use bails::{ComponentExt, Container, popup::Popup};
+    /// # fn of<C: bails::Component<()>>(_: C) {}
+    /// // <a bails:id="terms" href="/terms">Terms</a>
+    /// let terms = Container::empty().opens_popup(Popup::new("terms").size(640, 480));
+    /// # of(terms);
+    /// ```
+    fn opens_popup(self, popup: Popup) -> Decorated<S, Self> {
+        Decorated::new(self).opens_popup(popup)
+    }
+
     /// Names the component's element `name`'s value in place of the template's name, which `None` keeps, as Wicket's
     /// `ComponentTag.setName` (#1141): a heading's level, or a `<span>` in place of an `<a>` with nowhere to go, which
     /// loses its link's attributes, as `href`. Its other attributes and its body stay.
@@ -1795,6 +1815,8 @@ pub struct Decorated<S, C, const PRESENCE: bool = false> {
     stages: Vec<(Stage, Box<StageFn<S>>)>,
     /// What it needs of the access rule (#160).
     needs: Vec<Box<dyn Needed>>,
+    /// The window its link opens (#1143).
+    popup: Option<Popup>,
     placeholder: bool,
     /// Whether its element writes its markup id (#140).
     markup_id: bool,
@@ -1944,6 +1966,7 @@ impl<S, C> Decorated<S, C> {
             presences: Vec::new(),
             stages: Vec::new(),
             needs: Vec::new(),
+            popup: None,
             placeholder: false,
             markup_id: false,
             language: None,
@@ -1978,6 +2001,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             presences,
             stages,
             needs,
+            popup,
             placeholder,
             markup_id,
             language,
@@ -2006,6 +2030,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             presences,
             stages,
             needs,
+            popup,
             placeholder,
             markup_id,
             language,
@@ -2174,6 +2199,12 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         M::Value: AttributeValue,
     {
         self.attribute(name, BehaviorKind::Append(separator), Some(value))
+    }
+
+    /// Opens the page of the `<a>` in the window `popup`: see [`ComponentExt::opens_popup`].
+    pub fn opens_popup(mut self, popup: Popup) -> Self {
+        self.popup = Some(popup);
+        self
     }
 
     /// Names the element `name`'s value in place of the template's name: see [`ComponentExt::element_name`].
@@ -2698,6 +2729,39 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     }
 }
 
+/// Has the next element opened, `markup`'s, open its page in the window `popup` (#1143).
+fn write_popup(popup: &Popup, markup: &Markup, cx: &mut RenderContext<'_>) -> Result<()> {
+    let Some(link) = markup.element().filter(|element| element.is("a")) else {
+        return Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "`{}` at {} opens a popup, which needs an <a>",
+                cx.path(),
+                markup.location()
+            ),
+        ));
+    };
+    if !cx.is_enabled() {
+        return Ok(());
+    }
+    let set = |value: &str| ChangeKind::Set(Some(RenderContext::escape(value)));
+    cx.change(Cow::Borrowed(POPUP_ATTRIBUTE), set(popup.features()), true);
+    cx.change(Cow::Borrowed("target"), set(popup.name()), true);
+    // A tab the browser opens itself, which may show another site, cannot reach the page.
+    let rel = link.attribute("rel").unwrap_or_default();
+    if !rel
+        .split_ascii_whitespace()
+        .any(|word| word.eq_ignore_ascii_case("noopener"))
+    {
+        cx.change(
+            Cow::Borrowed("rel"),
+            ChangeKind::Append("noopener".to_owned(), " "),
+            true,
+        );
+    }
+    Ok(())
+}
+
 /// Whether the attribute `name` says yes or no with a word, so it means nothing without a value.
 fn is_worded(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
@@ -2894,6 +2958,9 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{PUSH_EVENT}");
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
             }
+        }
+        if let Some(popup) = &self.popup {
+            write_popup(popup, markup, cx)?;
         }
         if let Some(name) = self.element_name.as_ref().and_then(|name| name(state)) {
             cx.name_element(name);
