@@ -202,6 +202,12 @@ export const TAB_STATE_META = 'bails-tab-state';
 /** The field of an event that holds the id of the tab it comes from (#576), the one the tab's storage keeps (#180). */
 export const TAB_FIELD = 'bails-tab';
 
+/** The field of a call that holds the id of the element that has the focus as it goes (#1164); none when that has no id. */
+export const FOCUS_FIELD = 'bails-focus';
+
+/** The most characters of an id sent in {@link FOCUS_FIELD}: a longer one is not sent. */
+export const FOCUS_ID_LIMIT = 1024;
+
 /** The field, with the value `1`, of a call sent beside an upload on its way (#811): it spends no render, makes no version. */
 export const BESIDE_FIELD = 'bails-beside';
 

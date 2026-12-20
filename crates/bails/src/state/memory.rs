@@ -710,6 +710,10 @@ impl Inner {
 }
 
 impl StateStore for MemoryStore {
+    fn instance_of(&self, _session: &SessionId, token: &StateToken) -> Option<InstanceId> {
+        parse(token).map(|(instance, _)| instance)
+    }
+
     fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, Result<StateToken>> {
         Box::pin(ready(Ok(self.save_now(key, state, ttl))))
     }

@@ -113,6 +113,13 @@ pub const TAB_STATE_META: &str = "bails-tab-state";
 /// tab's `sessionStorage` (#180), on a page with [`TAB_STATE_META`].
 pub const TAB_FIELD: &str = "bails-tab";
 
+/// The field of an Ajax call that holds the id of the element that had the focus as it went (#1164): the client's own,
+/// read by [`EventContext::focused`](crate::EventContext::focused).
+pub const FOCUS_FIELD: &str = "bails-focus";
+
+/// The most bytes of an id in [`FOCUS_FIELD`]: the client sends no longer one, and the server reads none.
+pub const FOCUS_ID_LIMIT: usize = 1024;
+
 /// The field, with the value `1`, of a call the client sends beside an Ajax submit's upload on its way (#811), as
 /// [`AjaxAttributes::beside_upload`](crate::ajax::AjaxAttributes::beside_upload) asks: it spends no render and makes no
 /// version, so the upload's answer, which does, keeps all of the page's state.

@@ -54,6 +54,8 @@ import {
 	STATE_PARAM,
 	STATUS_FIELD,
 	TAB_FIELD,
+	FOCUS_FIELD,
+	FOCUS_ID_LIMIT,
 	TAB_STATE_META,
 	VEIL_META,
 	REPLACE_META,
@@ -3071,7 +3073,7 @@ function hideBars(bars: HTMLProgressElement[]): void {
 
 /**
  * The body of a call that sends `fields` after the page's `tokens`, its state, its token and its tab's id when it has
- * one. One with a file goes as multipart/form-data (#66), the tokens first, so the server knows where it comes from
+ * one, and the id of the focused element, when that has one (#1164). One with a file goes as multipart/form-data (#66), the tokens first, so the server knows where it comes from
  * before the files' bytes; the browser writes its Content-Type, with the boundary.
  */
 function bodyOf(
@@ -3086,6 +3088,10 @@ function bodyOf(
 	body.append(TOKEN_FIELD, token);
 	if (tab !== '') {
 		body.append(TAB_FIELD, tab);
+	}
+	const focused = saveFocus(document)?.element.id ?? '';
+	if (focused !== '' && focused.length <= FOCUS_ID_LIMIT) {
+		body.append(FOCUS_FIELD, focused);
 	}
 	for (const [name, value] of fields) {
 		if (body instanceof URLSearchParams) {
