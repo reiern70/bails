@@ -79,7 +79,11 @@ impl EventRender {
     /// The token of the version the render is of.
     fn token(&self) -> &StateToken {
         match self {
-            Self::Unspent(_, token) | Self::Spent(_, token) | Self::Beside(token) | Self::Next(_, token) => token,
+            Self::Unspent(_, token)
+            | Self::Spent(_, token)
+            | Self::Beside(token)
+            | Self::Leaving(token)
+            | Self::Next(_, token) => token,
         }
     }
 }
