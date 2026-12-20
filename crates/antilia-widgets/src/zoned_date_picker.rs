@@ -261,6 +261,10 @@ where
     F: Fn(&S) -> Z + Send + Sync,
     Z: TimeZone + Display,
 {
+    fn always_required(&self) -> bool {
+        self.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],

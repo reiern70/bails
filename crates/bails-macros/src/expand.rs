@@ -859,7 +859,8 @@ fn page_attribute(attribute: &template::PageAttribute) -> TokenStream {
 fn label_for(label: &template::LabelFor) -> TokenStream {
     let target = &label.target;
     let location = format!("{}:{}:{}", label.label, label.line, label.column);
-    quote!(::bails::markup::LabelFor::new(&[#(#target),*], #location))
+    let class = label.class.as_ref().map(|class| quote!(.with_class(#class)));
+    quote!(::bails::markup::LabelFor::new(&[#(#target),*], #location) #class)
 }
 
 /// The `static` items of the markup.

@@ -627,6 +627,10 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
 
 /// A field written for the state, in the tree of a [`DataPage`]: it writes into the state.
 impl<S, D, C: Component<S>> Field<Loaded<S, D>> for InState<C> {
+    fn always_required(&self) -> bool {
+        matches!(self.0.form_part(), Some(FormPart::Field(field)) if field.always_required())
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
