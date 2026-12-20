@@ -475,6 +475,7 @@ pub(crate) fn render_picker(
     value: impl FnOnce() -> String,
 ) -> Result<()> {
     let name = input::control_name(cx, markup)?;
+    let read_only = cx.take_presence(markup, "readonly");
     let time = picked.time;
     let (min, max) = bounds(options, time)
         .map_err(|problem| Error::new(ErrorKind::Internal, format!("{}: {problem}", markup.location())))?;
@@ -501,9 +502,7 @@ pub(crate) fn render_picker(
         value,
         shown,
         required: picked.required,
-        read_only: markup
-            .element()
-            .is_some_and(|element| element.attribute("readonly").is_some()),
+        read_only,
         time,
         set_type: picked.set_type,
         min,
@@ -624,7 +623,7 @@ struct Drawing<'a> {
     /// The text of the box: the date as the language writes it, or what was sent.
     shown: String,
     required: bool,
-    /// Whether the template's `<input>` is `readonly`.
+    /// Whether the `<input>` is `readonly`, by the template or an attribute the component is given.
     read_only: bool,
     /// Whether it picks a time too.
     time: bool,
@@ -708,6 +707,11 @@ fn draw(markup: &Markup, drawing: &Drawing<'_>, cx: &mut RenderContext<'_>) -> R
     }
     if let Some(max) = &drawing.max {
         cx.set_attribute("max", &max.iso(drawing.time));
+    }
+    if drawing.read_only {
+        cx.set_flag("readonly");
+    } else {
+        cx.remove_attribute("readonly");
     }
     let control = Control {
         name: drawing.name.clone(),

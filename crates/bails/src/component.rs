@@ -3176,6 +3176,28 @@ impl<'r> RenderContext<'r> {
         self.change(name.into(), ChangeKind::Remove, false);
     }
 
+    /// Whether `markup`'s element has the attribute `name` once the changes waiting for the next element opened apply,
+    /// those of [`ComponentExt::set_attribute`](crate::ComponentExt::set_attribute) too, and takes those changes away
+    /// (#1319): for a component that opens a wrapper first, whose template's element is a control inside it.
+    pub fn take_presence(&mut self, markup: &Markup, name: &str) -> bool {
+        let mut present = markup
+            .element()
+            .is_some_and(|element| element.attribute(name).is_some());
+        let (mut taken, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.changes)
+            .into_iter()
+            .partition(|change| change.name.eq_ignore_ascii_case(name));
+        self.changes = kept;
+        taken.sort_by_key(|change| change.behavior);
+        for change in taken {
+            match change.kind {
+                ChangeKind::Set(_) | ChangeKind::Append(..) => present = true,
+                ChangeKind::Remove => present = false,
+                ChangeKind::Class(..) => {}
+            }
+        }
+        present
+    }
+
     /// Names the next element opened `name` in place of its template's name, as
     /// [`ComponentExt::element_name`](crate::ComponentExt::element_name) does (#1141). Set it before the element opens;
     /// [`close_tag`](Self::close_tag) of the same markup writes the same name.
