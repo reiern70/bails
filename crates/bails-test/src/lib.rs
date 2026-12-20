@@ -202,6 +202,7 @@ pub use http::StatusCode;
 pub use probe::Probe;
 
 pub mod backings;
+mod component;
 mod csp;
 mod markup;
 mod probe;
@@ -1800,6 +1801,7 @@ impl Tester {
                 self.unmatched.push(update.id.clone());
             }
         }
+        markup::sync_labels(&mut page.body, &ajax.labels);
         if !ajax.updates.is_empty() {
             references::check(&page.body, &format!("the page at `{}`, updated by Ajax,", page.url));
         }

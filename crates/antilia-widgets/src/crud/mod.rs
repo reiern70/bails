@@ -3168,6 +3168,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for On
 /// A field of the record: it writes into the record, and the forms around it see what it is, one that takes files or
 /// that takes at most so many characters (#384).
 impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Field<T> for OnDraft<'_, T, R, F> {
+    fn always_required(&self) -> bool {
+        matches!(self.inner().form_part(), Some(FormPart::Field(field)) if field.always_required())
+    }
+
     fn update<'b>(
         &'b self,
         input: &'b [String],
@@ -3207,6 +3211,12 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for OnDr
     fn submit(&self, state: &mut T, cx: &mut EventContext<'_>) {
         if let (Some(FormPart::Button(button)), Some(record)) = (self.inner().form_part(), self.draft.get_mut(state)) {
             button.submit(record, cx);
+        }
+    }
+
+    fn refuse(&self, state: &mut T, cx: &mut EventContext<'_>) {
+        if let (Some(FormPart::Button(button)), Some(record)) = (self.inner().form_part(), self.draft.get_mut(state)) {
+            button.refuse(record, cx);
         }
     }
 }
