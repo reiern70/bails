@@ -260,6 +260,7 @@ var WATCHED = [
   "value",
   "tabindex",
   "disabled",
+  "readonly",
   "aria-hidden",
   "aria-label",
   "aria-labelledby",
@@ -660,7 +661,7 @@ function restore(host) {
     host.classList.toggle(INVALID, invalid);
   }
   set(text, "aria-invalid", invalid ? "true" : null);
-  const open2 = memory.open && !text.disabled && host.isConnected;
+  const open2 = memory.open && !text.disabled && !text.readOnly && host.isConnected;
   if (!open2 && memory.open) {
     memory.open = false;
     const state = stateOf(host);
@@ -956,7 +957,7 @@ function focusActive(parts) {
 }
 function open(host) {
   const parts = partsOf(host);
-  if (!parts || parts.text.disabled) {
+  if (!parts || parts.text.disabled || parts.text.readOnly) {
     return;
   }
   const state = stateOf(host);
@@ -1129,7 +1130,7 @@ function onKeydown(event) {
   const target = event.target instanceof HTMLElement ? event.target : null;
   const host = hostOf(target);
   const parts = host && partsOf(host);
-  if (!host || !parts || !target || parts.text.disabled) {
+  if (!host || !parts || !target || parts.text.disabled || parts.text.readOnly) {
     return;
   }
   const memory = memoryOf(host);
@@ -1200,7 +1201,7 @@ function onClick(event) {
   const target = event.target instanceof Element ? event.target : null;
   const host = hostOf(target);
   const parts = host && partsOf(host);
-  if (!host || !parts || !target || parts.text.disabled) {
+  if (!host || !parts || !target || parts.text.disabled || parts.text.readOnly) {
     return;
   }
   const memory = memoryOf(host);

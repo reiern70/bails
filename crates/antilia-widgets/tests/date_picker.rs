@@ -155,6 +155,32 @@ impl Page for NoLocalePage {
     }
 }
 
+#[template("templates/date_picker_readonly.html")]
+struct ReadOnlyView;
+
+/// A page whose date picker's `<input>` is `readonly`.
+struct ReadOnlyPage;
+
+impl Page for ReadOnlyPage {
+    type Params = ();
+    type State = Stay;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Stay> {
+        Ok(Stay {
+            arrival: NaiveDate::from_ymd_opt(2027, 1, 5),
+            ..Stay::default()
+        })
+    }
+
+    fn build(_stay: &Stay) -> Box<dyn Component<Stay>> {
+        Box::new(ReadOnlyView {
+            form: Form::new(read_only_view::Form {
+                day: DatePicker::new(lens!(Stay => arrival)),
+            }),
+        })
+    }
+}
+
 #[template("templates/date_picker_contract.html")]
 struct ContractView;
 
@@ -222,6 +248,7 @@ fn app() -> App {
         .mount::<StayPage>("/stay")
         .mount::<BrokenPage>("/broken")
         .mount::<JapanPage>("/japan")
+        .mount::<ReadOnlyPage>("/read-only")
         .mount::<NoLocalePage>("/no-locale")
         .mount::<ContractPage>("/date-pickers")
         .texts(texts)
@@ -578,6 +605,21 @@ async fn a_disabled_date_picker_disables_its_input_its_box_and_its_button() {
     tester
         .assert_feedback("messages", &["Saved."])
         .assert_text("birthday-shown", "");
+}
+
+#[tokio::test]
+async fn a_readonly_date_picker_has_a_readonly_box_and_a_disabled_button() {
+    let mut tester = Tester::new(app());
+    tester.set_header(ACCEPT_LANGUAGE, "en");
+    tester.start::<ReadOnlyPage>(()).await;
+    let day = written(&tester, "form:day");
+    for part in [
+        r#"lang="en" value="01/05/2027" readonly="">"#,
+        r#"title="Choose date" disabled=""><span class="antilia-datepicker-icon">"#,
+    ] {
+        assert!(day.contains(part), "{part} in {day}");
+    }
+    assert!(!day.contains("antilia-datepicker-disabled"), "{day}");
 }
 
 #[tokio::test]

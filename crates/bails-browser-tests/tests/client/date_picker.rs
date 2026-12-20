@@ -27,6 +27,7 @@ struct DatesView;
 struct Dates {
     day: Option<NaiveDate>,
     meeting: Option<NaiveDateTime>,
+    fixed: Option<NaiveDate>,
     /// Whether the day is disabled: the server refuses its change, though the page still sends it.
     locked: bool,
     /// What happened last.
@@ -46,6 +47,7 @@ impl Page for DatesPage {
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Dates> {
         Ok(Dates {
             day: NaiveDate::from_ymd_opt(2027, 2, 14),
+            fixed: NaiveDate::from_ymd_opt(2027, 2, 14),
             ..Dates::default()
         })
     }
@@ -74,6 +76,7 @@ impl Page for DatesPage {
                         dates.said = format!("meeting {}", shown(dates.meeting));
                         cx.add("said");
                     }),
+                fixed: DatePicker::new(lens!(Dates => fixed)),
                 send: Button::new(|dates: &mut Dates, _| {
                     dates.said = format!("sent {} / {}", shown(dates.day), shown(dates.meeting));
                 }),
@@ -754,6 +757,22 @@ async fn a_change_the_server_refuses_shows_the_date_it_had() {
     assert_eq!(exchanges[before + 1].status, Some(StatusCode::FORBIDDEN));
     holding(&tab, day, "2027-02-14", "02/14/2027").await;
     assert_eq!(tab.text(&by_path("said")).await, "");
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_readonly_date_is_not_changed_by_mouse_or_keyboard() {
+    let (_server, browser, tab) = page("en").await;
+    let fixed = "form:fixed";
+
+    tab.click(&toggle(fixed)).await;
+    assert!(tab.eval::<bool>(&closed(fixed)).await, "the button opens nothing");
+    tab.run(&format!("{}.focus()", element(&text(fixed)))).await;
+    tab.type_text("01/05/2027").await;
+    tab.press_alt("ArrowDown").await;
+    assert!(tab.eval::<bool>(&closed(fixed)).await, "Alt+ArrowDown opens nothing");
+    holding(&tab, fixed, "2027-02-14", "02/14/2027").await;
     browser.close().await;
 }
 
