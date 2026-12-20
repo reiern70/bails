@@ -85,6 +85,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `WicketTester`, `FormTester` | `bails_test::Tester`, `tester.form(…)` |
 | `WebSocketBehavior`, `WebSocketPushBroadcaster` | `ComponentExt::on_push`, `EventContext::push`, over server-sent events or WebSockets |
 | Security headers in the container or a filter (Tomcat's `HttpHeaderSecurityFilter`) | Sent by Bails, `AppBuilder::security_headers` |
+| `visitChildren`, `IVisitor` | Not yet, [#1378](https://github.com/reiern70/bails/issues/1378); [announcements](#events-between-components-send-and-onevent) tell many components at once |
 | Serialized pages, `detach()`, the page store | None: the state is a small `serde` struct, the tree lives for one request |
 | The page lock, the render count, `StalePageException` | A render's id in its events' state token, spent once by the server (#176) |
 
@@ -1280,6 +1281,10 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   as Wicket's `AjaxRequestTarget` refuses one in every mode; in production, the component around it that has one is
   updated in its place, and the server logs a warning.
 - `setOutputMarkupPlaceholderTag(true)`, for a component an Ajax answer may show, is `.with_placeholder()`.
+- `target.add(component)`, with the component's object, is `cx.add(&handle)` (#1373): `let count = Handle::new();`,
+  `.handle(count)` on the component, which also writes its markup id. Moving or renaming the component breaks nothing,
+  where a path, `cx.add("panel:count")`, fails when the event runs. Of several components that carry a handle, as a
+  panel used twice, those nearest to the one whose event runs are updated. `target.add(this)` is `cx.add_self()`.
 - `target.add(component)` sends the component's whole element, as in Wicket, but the client does not replace the
   element as `Wicket.DOM.replace` does: it morphs it, keeping the nodes that stay, so the focus, the caret, what the
   user typed, the scroll positions and the listeners of the page's scripts survive, and the update's scripts never run.

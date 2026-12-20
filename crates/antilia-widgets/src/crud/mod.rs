@@ -3021,6 +3021,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
         self.inner().has_markup_id()
     }
 
+    fn carries(&self, handle: bails::Handle) -> bool {
+        self.inner().carries(handle)
+    }
+
     fn control_id(&self, id: String) -> String {
         self.inner().control_id(id)
     }

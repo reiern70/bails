@@ -807,6 +807,8 @@ mod tests {
     #[test]
     fn the_root_asks_for_the_whole_page() {
         let requested = Requested {
+            handles: Vec::new(),
+            focus_handle: None,
             updates: vec!["count".into(), String::new()],
             places: Vec::new(),
             focus: None,
@@ -820,6 +822,8 @@ mod tests {
     #[test]
     fn a_malformed_path_is_an_internal_error() {
         let requested = Requested {
+            handles: Vec::new(),
+            focus_handle: None,
             updates: vec!["form::name".into()],
             places: Vec::new(),
             focus: None,

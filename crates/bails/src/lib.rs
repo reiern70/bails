@@ -173,6 +173,7 @@ pub mod folder;
 pub mod form;
 pub mod format;
 pub mod given;
+pub mod handle;
 pub mod handler;
 pub mod head;
 pub mod headers;
@@ -243,6 +244,7 @@ pub use form::{
     RadioChoice, RadioGroup, TextArea, TextField, UploadProgress, UploadedFile,
 };
 pub use given::Given;
+pub use handle::{Handle, Named};
 pub use head::{Head, HeadItem, HeadKind};
 pub use headers::SecurityHeaders;
 pub use html::{HtmlWriter, TrustedHtml};

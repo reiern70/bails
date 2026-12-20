@@ -164,6 +164,13 @@ pub trait Component<S>: Send + Sync {
         self.placeholder()
     }
 
+    /// Whether the component carries `handle` (#1373): see [`ComponentExt::handle`](crate::ComponentExt::handle).
+    /// Components that wrap another give what the wrapped one gives, or more.
+    fn carries(&self, handle: crate::Handle) -> bool {
+        let _ = handle;
+        false
+    }
+
     /// The id a `bails:for` that names the component writes (#316), `id` being that of its element: `id` itself by
     /// default; that of the control, for a component that draws one inside its element. Components that wrap another
     /// give what the wrapped one gives.
@@ -605,6 +612,10 @@ where
         self.inner.has_markup_id()
     }
 
+    fn carries(&self, handle: crate::Handle) -> bool {
+        self.inner.carries(handle)
+    }
+
     fn control_id(&self, id: String) -> String {
         self.inner.control_id(id)
     }
@@ -756,6 +767,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn has_markup_id(&self) -> bool {
         (**self).has_markup_id()
+    }
+
+    fn carries(&self, handle: crate::Handle) -> bool {
+        (**self).carries(handle)
     }
 
     fn control_id(&self, id: String) -> String {

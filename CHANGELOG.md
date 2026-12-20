@@ -51,6 +51,9 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   (#60), and assets served at hashed URLs (#61). A list or a data table finds an event's row by the text its key shows
   as, without formatting the keys (#237, #294): integer keys are compared as numbers with the segment, read once and
   only as an integer writes it (no `+`, no leading zero, no `-0`), and `String` or `&str` keys as text.
+- **Handles** (#1373): `component.handle(handle)` names a component by a `Handle` rather than its path, and
+  `cx.add(&handle)` and `cx.focus(&handle)` find it wherever it is, the one nearest to the component whose event runs;
+  `cx.add_self()` adds that component itself.
 - **Values given to the components inside** (#287): `Component::provide` gives values, each of a type of its own, to
   the component and to every component inside it, and `RenderContext::given::<T>()` reads the nearest one while a
   component renders: a value given nearer hides one given farther out, and a sibling's or a cousin's values are never

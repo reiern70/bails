@@ -387,6 +387,10 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Component<S> for Inside<'_, S, P
         self.child.component().has_markup_id()
     }
 
+    fn carries(&self, handle: crate::Handle) -> bool {
+        self.child.component().carries(handle)
+    }
+
     fn control_id(&self, id: String) -> String {
         self.child.component().control_id(id)
     }

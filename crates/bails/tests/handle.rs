@@ -1,0 +1,121 @@
+//! Handles (#1373): a handler adds and focuses components by the handle they carry, not by their paths; of several
+//! that carry one, those nearest to the component whose event runs.
+
+use bails::{App, Component, ComponentExt, Handle, Label, Link, ListView, Mode, Page, PageContext, Result, template};
+use bails_test::Tester;
+use serde::{Deserialize, Serialize};
+
+#[template("templates/handled.html")]
+struct HandledView;
+
+#[template("templates/handled_panel.html")]
+struct CounterPanel;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Counts {
+    total: u32,
+}
+
+/// A panel used twice: its handle is made at one place, so each link reaches the count beside it.
+fn counter(count: Handle) -> impl Component<Counts> {
+    CounterPanel {
+        count: Label::new(|counts: &Counts| counts.total.to_string()).handle(count),
+        more: Link::new(move |counts: &mut Counts, cx| {
+            counts.total += 1;
+            cx.add(&count);
+        }),
+    }
+}
+
+struct HandledPage;
+
+impl Page for HandledPage {
+    type Params = ();
+    type State = Counts;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Counts> {
+        Ok(Counts::default())
+    }
+
+    fn build(_counts: &Counts) -> Box<dyn Component<Counts>> {
+        let total = Handle::new();
+        let panel = Handle::new();
+        let nowhere = Handle::new();
+        Box::new(HandledView {
+            total: Label::new(|counts: &Counts| counts.total.to_string()).handle(total),
+            more: Link::new(move |counts: &mut Counts, cx| {
+                counts.total += 1;
+                cx.add(&total);
+            }),
+            left: counter(panel),
+            right: counter(panel),
+            rows: ListView::new(
+                |_: &Counts| vec![1_u64, 2],
+                |_key: u64| {
+                    let clicks = Handle::new();
+                    handled_view::Rows {
+                        clicks: Label::new(|counts: &Counts| counts.total.to_string()).handle(clicks),
+                        click: Link::new(move |counts: &mut Counts, cx| {
+                            counts.total += 1;
+                            cx.add(&clicks);
+                        }),
+                    }
+                },
+            ),
+            focus_left: Link::new(move |_: &mut Counts, cx| cx.focus("left:count")),
+            focus_both: Link::new(move |_: &mut Counts, cx| cx.focus(&panel)),
+            own: Link::new(|_: &mut Counts, cx| cx.add_self()).with_markup_id(),
+            lost: Link::new(move |_: &mut Counts, cx| cx.add(&nowhere)),
+        })
+    }
+}
+
+async fn page() -> Tester {
+    let app = App::builder().mount::<HandledPage>("/").mode(Mode::Development).build();
+    let mut tester = Tester::new(app);
+    tester.get("/").await;
+    tester
+}
+
+/// The ids of the elements the answer to a click on `link` updates.
+async fn updated(link: &str) -> Vec<String> {
+    let mut tester = page().await;
+    tester.click(link).await;
+    tester
+        .ajax_answer()
+        .expect("an Ajax answer")
+        .updates
+        .iter()
+        .map(|update| update.id.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_handle_names_the_component_that_carries_it() {
+    assert_eq!(updated("more").await, ["bails-total"]);
+}
+
+#[tokio::test]
+async fn of_a_panel_used_twice_the_nearest_is_updated() {
+    assert_eq!(updated("left:more").await, ["bails-left:count"]);
+    assert_eq!(updated("right:more").await, ["bails-right:count"]);
+}
+
+#[tokio::test]
+async fn a_row_reaches_its_own_row() {
+    assert_eq!(updated("rows:2:click").await, ["bails-rows:2:clicks"]);
+}
+
+#[tokio::test]
+async fn a_component_adds_itself_without_its_path() {
+    assert_eq!(updated("own").await, ["bails-own"]);
+}
+
+#[tokio::test]
+async fn a_handle_nothing_carries_and_a_focus_of_two_are_errors() {
+    for link in ["lost", "focus_both"] {
+        let mut tester = page().await;
+        tester.click(link).await;
+        assert_eq!(tester.status(), 500, "{link}");
+    }
+}

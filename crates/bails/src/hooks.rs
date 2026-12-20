@@ -46,6 +46,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::ajax::Call;
+use crate::handle::Handle;
 use crate::markup::Markup;
 use crate::path::ComponentPath;
 use crate::{Component, Keyed, Result};
@@ -242,6 +243,44 @@ fn row_path(widget: &ComponentPath, key: &str) -> Result<ComponentPath> {
                 error,
             )
         })
+}
+
+/// The paths of the components of `root`, built with `state`, that carry each of `handles` (#1373), in their order.
+/// The whole tree is walked, [deaf](Component::is_deaf) components too.
+pub(crate) fn carriers<S>(root: &dyn Component<S>, state: &S, handles: &[Handle]) -> Result<Vec<Vec<ComponentPath>>> {
+    fn down<S>(
+        component: &dyn Component<S>,
+        markup: &Markup,
+        state: &S,
+        path: &mut ComponentPath,
+        handles: &[Handle],
+        found: &mut [Vec<ComponentPath>],
+    ) -> Result<()> {
+        for (handle, paths) in handles.iter().zip(found.iter_mut()) {
+            if component.carries(*handle) {
+                paths.push(path.clone());
+            }
+        }
+        let _asked = crate::configure::mark(markup, path.as_str());
+        component.for_each_child(markup, state, &mut |id, child| {
+            let len = path.as_str().len();
+            path.push(id)
+                .map_err(|error| crate::Error::internal("a child's id makes no path", error))?;
+            let walked = down(child.component(), child.markup(), state, path, handles, found);
+            path.truncate(len);
+            walked
+        })
+    }
+    let mut found = vec![Vec::new(); handles.len()];
+    down(
+        root,
+        Markup::empty(),
+        state,
+        &mut ComponentPath::root(),
+        handles,
+        &mut found,
+    )?;
+    Ok(found)
 }
 
 /// Calls `f` with `component`, the root, then with each component below it, outer ones first, each at its path, but
