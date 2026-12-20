@@ -162,7 +162,7 @@ where
                 what: "a RadioChoice",
                 kind: "radio",
                 role: "radiogroup",
-                required: self.required,
+                required: self.required || cx.is_required(),
                 position: self.position,
             },
             choices.iter().map(|choice| (self.renderer.value(choice), choice)),
@@ -213,7 +213,7 @@ impl<L, M, R, D, K, W> RadioChoice<L, M, R, D, K, W> {
         let choices = self.choices.get(state);
         let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
         let held = self.lens.read(state, |value| self.renderer.value(value));
-        let Some(sent) = disabled.take_one(input, held.as_deref(), self.required)? else {
+        let Some(sent) = disabled.take_one(input, held.as_deref(), self.required || cx.is_required())? else {
             return Ok(());
         };
         let choice = choices
@@ -398,7 +398,7 @@ where
         state: &'a mut S,
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.choose(input, state, cx)))
+        Box::pin(ready(self.choose(input, state, &self.disabled, cx)))
     }
 }
 
@@ -417,27 +417,28 @@ impl<L, M, R, D, K, W> CheckBoxMultipleChoice<L, M, R, D, K, W> {
             .unwrap_or_default()
     }
 
-    /// Writes the choices whose values `input` holds into `state`, in the order of the choices.
+    /// Writes the choices whose values `input` holds into `state`, in the order of the choices, those `disabled` says
+    /// refused.
     pub(super) fn choose<S, T, C>(
         &self,
         input: &[String],
         state: &mut S,
+        disabled: &impl DisabledWhen<S, T>,
         cx: &PageContext<'_>,
     ) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = C>,
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
-        D: DisabledWhen<S, T>,
         W: Checks<C>,
         C: FromIterator<T>,
         for<'c> &'c C: IntoIterator<Item = &'c T>,
     {
         let choices = self.choices.get(state);
-        let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
+        let disabled = DisabledValues::of(&choices, state, &self.renderer, disabled);
         let held = self.held(state);
         let taken = disabled.take_several(input.iter().map(String::as_str).collect(), &held)?;
-        if taken.is_empty() && self.required {
+        if taken.is_empty() && (self.required || cx.is_required()) {
             return Err(ValidationError::required());
         }
         let choices: Vec<(String, T)> = choices

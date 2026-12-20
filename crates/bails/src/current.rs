@@ -107,6 +107,8 @@ pub(crate) struct Scope {
     answers: Answers,
     configured: crate::configure::Configured,
     loaded: crate::load::Loaded,
+    /// The messages it showed (#1160).
+    told: crate::form::Told,
     /// The style of the session's pages when the request started (#245).
     style: Option<crate::Style>,
     /// What [`target`] queued for the Ajax answer (#781): none outside an Ajax event, and once the answer is written.
@@ -144,6 +146,7 @@ impl Scope {
             answers: Answers::default(),
             configured: crate::configure::Configured::default(),
             loaded: crate::load::Loaded::default(),
+            told: crate::form::Told::default(),
             style,
             target: Mutex::new(None),
         })
@@ -185,6 +188,15 @@ impl Scope {
 
     pub(crate) fn configured(&self) -> &crate::configure::Configured {
         &self.configured
+    }
+
+    pub(crate) fn told(&self) -> &crate::form::Told {
+        &self.told
+    }
+
+    /// How the application runs.
+    pub(crate) fn mode(&self) -> Mode {
+        self.app.mode
     }
 
     pub(crate) fn loaded(&self) -> &crate::load::Loaded {

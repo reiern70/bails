@@ -1712,7 +1712,10 @@ mod tests {
                         _ => args,
                     };
                     let text = text(&texts, language, key, &args);
-                    assert!(text.contains("X1") || key == "already-sent", "{language}: {key}");
+                    assert!(
+                        text.contains("X1") || matches!(key, "already-sent" | "empty-choice"),
+                        "{language}: {key}"
+                    );
                 }
             }
         }
@@ -1795,8 +1798,12 @@ mod tests {
             .with("step", 5);
         for key in keys("en") {
             let text = default_message(key, &args).unwrap().unwrap();
-            // The one message of a form, which names no field.
-            let start = if key == "already-sent" { "This form " } else { "Name " };
+            // The one message of a form, which names no field, and the one that is no message.
+            let start = match key {
+                "already-sent" => "This form ",
+                "empty-choice" => "Choose one",
+                _ => "Name ",
+            };
             assert!(text.starts_with(start), "{key}: {text}");
         }
         assert_eq!(default_message("unknown", &args).unwrap(), None);

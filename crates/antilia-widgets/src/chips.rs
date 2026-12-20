@@ -255,7 +255,7 @@ where
         let drawing = Drawing {
             name,
             value: options.chosen.join(", "),
-            required: self.required,
+            required: self.required || cx.is_required(),
             multiple: true,
             pick: false,
             search: false,
@@ -334,7 +334,7 @@ impl<L, T, M, K> Chips<L, T, M, K> {
         if texts.iter().any(|text| text.chars().count() > MAX_VALUE) {
             return Err(ValidationError::new("too-long").with("max", MAX_VALUE));
         }
-        if texts.is_empty() && self.required {
+        if texts.is_empty() && (self.required || cx.is_required()) {
             return Err(input::required());
         }
         if self.only_suggestions {

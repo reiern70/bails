@@ -231,7 +231,7 @@ pub use components::{
 pub use compression::{Compression, Level as CompressionLevel};
 pub use download::{Download, DownloadFailure, DownloadMode};
 pub use error::{Error, ErrorKind, Result};
-pub use event::{Event, EventContext, Params};
+pub use event::{Event, EventContext, PageReference, Params};
 pub use form::{
     Button, Check, CheckBox, CheckBoxMultipleChoice, CheckGroup, CheckGroupSelector, DropDownChoice, EditableLabel,
     FeedbackPanel, FieldPanel, FileField, FilesField, Form, ListChoice, ListMultipleChoice, PasswordField, Radio,
