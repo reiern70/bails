@@ -3242,7 +3242,8 @@ where
         let enabled = cx.is_enabled();
         let mut labels = Vec::with_capacity(self.navigating.toolbar.len());
         for (action, _) in &self.navigating.toolbar {
-            labels.push(cx.text(action.label())?);
+            let url = enabled.then(|| cx.link_url(&link_event(action.name(), None)));
+            labels.push((cx.text(action.label())?, url));
         }
         let mut exports = Vec::with_capacity(self.exports.len());
         for export in &self.exports {
@@ -3267,20 +3268,21 @@ where
         let out = cx.out();
         out.markup("<div class=\"ant-data-table-actions\">");
         let write_actions = |out: &mut HtmlWriter, last: bool| {
-            for ((action, _), label) in self.navigating.toolbar.iter().zip(&labels) {
+            for ((action, _), (label, url)) in self.navigating.toolbar.iter().zip(&labels) {
                 if action.is_last() != last {
                     continue;
                 }
-                out.markup("<span><button type=\"button\" class=\"ant-data-table-action ant-data-table-icon-action\"");
+                out.markup("<span><a role=\"button\" class=\"ant-data-table-action ant-data-table-icon-action\"");
                 out.attribute("data-dt-action", action.name());
                 out.attribute("title", label);
                 out.attribute("aria-label", label);
-                if !enabled {
-                    out.markup(" aria-disabled=\"true\"");
+                match url {
+                    Some(url) => out.attribute("href", url),
+                    None => out.markup(" aria-disabled=\"true\""),
                 }
                 out.markup(">");
                 action.icon().write(out);
-                out.markup("</button></span>");
+                out.markup("</a></span>");
             }
         };
         write_actions(out, false);

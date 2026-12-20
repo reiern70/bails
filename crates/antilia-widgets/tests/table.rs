@@ -477,6 +477,7 @@ fn tester_with(db: &Db) -> Tester {
         .mount::<MissedPage>("/missed")
         .mount::<GridPage<false>>("/grid")
         .mount::<GridPage<true>>("/grid-clear")
+        .mount::<DisabledPage>("/disabled")
         .mount::<OnePage>("/person")
         .mount::<InfinitePage>("/scroll")
         .mount::<StalePage>("/stale")
@@ -2867,6 +2868,28 @@ impl<const CLEAR: bool> DataPage for GridPage<CLEAR> {
     }
 }
 
+/// The table with an action of the whole table, disabled.
+struct DisabledPage;
+
+impl DataPage for DisabledPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        paged(shown, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let table = table().toolbar_action(ToolbarAction::new("add", "add", PLUS), |_: &mut View, _| {});
+        Box::new(view(table).enabled_when(|_: &View| false))
+    }
+}
+
 /// What in the tester's table breaks the contract's optional `parts`.
 fn parts_check(tester: &Tester, parts: &[&str]) -> Vec<String> {
     let contract = markup_contract::contract("data-table");
@@ -3115,8 +3138,8 @@ async fn an_action_of_the_grid_runs_its_handler_and_no_row_takes_it() {
     let mut tester = tester();
     tester.start::<GridPage<false>>(()).await;
     tester.assert_contains(
-        "<span><button type=\"button\" class=\"ant-data-table-action ant-data-table-icon-action\" \
-         data-dt-action=\"add\" title=\"Add a person\" aria-label=\"Add a person\"><svg",
+        "<span><a role=\"button\" class=\"ant-data-table-action ant-data-table-icon-action\" \
+         data-dt-action=\"add\" title=\"Add a person\" aria-label=\"Add a person\" href=\"",
     );
     act(&mut tester, "add", "").await;
     tester.assert_status(StatusCode::OK);
@@ -3125,6 +3148,28 @@ async fn an_action_of_the_grid_runs_its_handler_and_no_row_takes_it() {
     let first = rows(&tester)[0].key.to_string();
     act(&mut tester, "add", &first).await;
     tester.assert_updated("people").assert_not_updated("greeted");
+}
+
+#[tokio::test]
+async fn without_javascript_the_link_of_an_action_of_the_grid_runs_its_handler() {
+    let mut tester = tester();
+    tester.set_javascript(false);
+    tester.start::<GridPage<false>>(()).await;
+    for (action, greeted) in [("add", "a new one"), ("wait", "waited")] {
+        let url = link(&tester, "people", action, None);
+        tester.get(&url).await;
+        tester.assert_status(StatusCode::OK).assert_text("greeted", greeted);
+    }
+}
+
+#[tokio::test]
+async fn an_action_of_a_disabled_grid_is_no_link() {
+    let mut tester = tester();
+    tester.start::<DisabledPage>(()).await;
+    tester.assert_contains(
+        "data-dt-action=\"add\" title=\"Add a person\" aria-label=\"Add a person\" aria-disabled=\"true\"><svg",
+    );
+    assert_eq!(try_link(&tester, "people", "add", None), None);
 }
 
 #[tokio::test]

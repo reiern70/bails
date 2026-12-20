@@ -829,9 +829,10 @@ async fn the_panels_actions_drawn_as_icons_are_named_by_their_texts_in_its_rows_
         header("antilia-crud-actions") < header("number"),
         "and so does their header"
     );
+    let new = link_of(&tester, "products", NEW_ACTION, None).replace('&', "&amp;");
     tester.assert_contains(&format!(
-        "data-dt-action=\"{NEW_ACTION}\" title=\"New record\" aria-label=\"New record\">\
-         <i class=\"fa-solid fa-star\" aria-hidden=\"true\"></i></button>"
+        "data-dt-action=\"{NEW_ACTION}\" title=\"New record\" aria-label=\"New record\" href=\"{new}\">\
+         <i class=\"fa-solid fa-star\" aria-hidden=\"true\"></i></a>"
     ));
     assert_eq!(html.matches(&format!("data-dt-action=\"{NEW_ACTION}\"")).count(), 1);
 

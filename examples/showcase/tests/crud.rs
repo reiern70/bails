@@ -809,10 +809,9 @@ async fn without_javascript_the_links_of_the_rows_edit_and_delete_and_the_dialog
     assert!(stored(&pool, 3).await.is_none());
     assert_eq!(keys(&tester)[..3], [1, 2, 4]);
 
-    // «New» in the navigation is no link yet (#1286): its event is sent as the client does.
-    tester.set_javascript(true);
-    open_new(&mut tester, "products").await;
-    tester.set_javascript(false);
+    tester.get(&link_of(&tester, NEW_ACTION, None)).await;
+    tester.assert_status(StatusCode::OK);
+    assert!(is_open(&tester, "tabs:products:crud:edit"));
     tester
         .form("tabs:products:crud:edit:form")
         .fill("fields:name", "Flower pot")
