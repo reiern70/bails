@@ -75,8 +75,8 @@ pub struct AjaxAttributes {
     /// The ids of the elements the calls veil in place of the page, at most [`VEILS_LIMIT`]. See
     /// [`veil`](Self::veil).
     pub veils: Vec<String>,
-    /// The handle of the component whose element is the [`indicator`](Self::indicator), in place of its id, and those of
-    /// the components whose elements the calls [`veil`](Self::veil) besides the others (#1377).
+    /// The handle of the component whose element is the [`indicator`](Self::indicator), in place of its id, and those
+    /// of the components whose elements the calls [`veil`](Self::veil) besides the others (#1377).
     pub(crate) by_handle: (Option<Handle>, Vec<Handle>),
     /// Whether a call aborts the form's upload on its way before it goes. See [`cancels_upload`](Self::cancels_upload).
     pub cancels_upload: bool,
@@ -249,8 +249,8 @@ impl AjaxAttributes {
     /// Without the JavaScript client, the browser loads a page, and shows it is busy as it does.
     ///
     /// A [`Handle`] in place of the id, `.indicator(&saving)`, names the component whose element it is (#1377), found
-    /// as the element of the calls renders: of several that carry it, the nearest. None, or several as near, is an error
-    /// of kind [`Internal`](crate::ErrorKind::Internal).
+    /// as the element of the calls renders: of several that carry it, the nearest. None, or several as near, is an
+    /// error of kind [`Internal`](crate::ErrorKind::Internal).
     ///
     /// # Panics
     ///

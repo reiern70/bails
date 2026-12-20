@@ -52,7 +52,7 @@ use bails::markup::Node;
 use bails::resource::Answer;
 use bails::{
     BoxFuture, Child, Component, ComponentPath, EachChild, Error, ErrorKind, Event, EventContext, Head, HtmlWriter,
-    Lens, Markup, Params, RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
+    Lens, Markup, NamedRef, Params, RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -262,10 +262,11 @@ type SelectHandler<S, N> = Arc<dyn Fn(&mut S, &N, &mut EventContext<'_>) + Send 
 /// Compares two nodes by a key.
 type Compare<N> = Box<dyn Fn(&N, &N, &str) -> Ordering + Send + Sync>;
 
-/// Renders the row of `key` of the [`TreeGrid`] at `path` again, alone, as its provider gives it now: after its fields
-/// changed. When its children changed, add the grid itself.
-pub fn update_node(cx: &mut EventContext<'_>, path: &str, key: &str) {
-    crate::tree::update_row(cx, path, key);
+/// Renders the row of `key` of the [`TreeGrid`] `grid`, named by its path or its [`Handle`](bails::Handle) (#1377),
+/// again, alone, as its provider gives it now: after its fields changed. When its children changed, add the grid
+/// itself.
+pub fn update_node(cx: &mut EventContext<'_>, grid: &(impl NamedRef + ?Sized), key: &str) {
+    crate::tree::update_row(cx, grid, key);
 }
 
 /// The tree grid: see the [module](self).

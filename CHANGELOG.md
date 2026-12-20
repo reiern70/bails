@@ -55,7 +55,16 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `cx.add(&handle)` and `cx.focus(&handle)` find it wherever it is, the one nearest to the component whose event runs;
   `cx.add_self()` adds that component itself. The partial page answer code without a context reaches
   (`current::target()`), the application's Ajax listeners, the places `cx.insert` and `cx.insert_before` put a new
-  component in, and announcements, to `Reach::Handle` and `Reach::WithinHandle`, take one too (#1374).
+  component in, and announcements, to `Reach::Handle` and `Reach::WithinHandle`, take one too (#1374). So do
+  `Download::resource`, whose resource's name can be a `ResourceName` declared once, and every step and assertion of the
+  tester, `tester.click(&SAVE)` (#1376); the indicator, the veils and the throttle's id of `AjaxAttributes`; and the
+  functions of `antilia-widgets` that name a component: `open` and `close` of dialogs and popovers, what a popover
+  points at, `reload`, `row_again`, `rows_again`, `update_node` and `repaint_entry` of tables, trees and lists,
+  `scroll`, the uploads', the feedback a `Notifications` shows or leaves out, `notify_in`, `MarkdownPreview::following`
+  and the target of `ThemeChoice` and `LookChoice` (#1377). `cx.add_inside`, `cx.call_on` and `cx.call_on_inside` add a
+  component inside another and call a function of the page's script with the id of a component's element;
+  `RenderContext::path_of`, `path_near`, `id_of` and `element_id` find them while a component renders. Paths and ids
+  work everywhere as before.
 - **Values given to the components inside** (#287): `Component::provide` gives values, each of a type of its own, to
   the component and to every component inside it, and `RenderContext::given::<T>()` reads the nearest one while a
   component renders: a value given nearer hides one given farther out, and a sibling's or a cousin's values are never

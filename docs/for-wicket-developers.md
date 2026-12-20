@@ -470,7 +470,8 @@ one space. A run is never removed, since the space between two inline elements s
 `<textarea>`, `<script>`, `<style>`, `<listing>` and `<xmp>` stays as written, as do comments and attributes. Where a
 style makes white space show, as `white-space: pre` on a `<div>`, the element takes `bails:keep-whitespace`, which is
 never written; `#[template("poem.html", whitespace = "keep")]` keeps all of a template's. The `bails:` markup is never
-written in production; development keeps the `bails:id`s and adds each component's `bails:path`.
+written in production; development keeps the `bails:id`s and adds each component's `bails:path`, and its handles'
+names in `bails:handle`.
 
 Wicket strips a template's comments when `MarkupSettings.setStripComments(true)` asks, off by default, and keeps the
 conditional ones. Bails strips them, in every build and mode, when the template asks with `#[template("page.html",
@@ -1289,6 +1290,11 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   panel used twice, those nearest to the one whose event runs are updated. `target.add(this)` is `cx.add_self()`.
   `current::target()`, the `RequestCycle`'s `AjaxRequestTarget` in a service, updates and focuses by a handle too, and
   `cx.insert(path, &list, None)` puts a new row into the list that carries one (#1374).
+  Whatever else takes a component in Wicket takes a handle in place of a path or an element's id: the functions of
+  `antilia-widgets`, `state.edit.open(cx, &dialog)`, `table::reload(cx, &people)`, `tree::update_node(cx, &files, key)`
+  (#1377), and a call of the page's script for the component's element, `cx.call_on(&chart, "redraw", |id| …)`, as
+  `target.appendJavaScript` with `component.getMarkupId()` in it. A component that renders finds another's path and id
+  with `cx.path_of(&handle)` and `cx.id_of(&handle)`, as `getPageRelativePath()` and `getMarkupId()`.
 - `target.add(component)` sends the component's whole element, as in Wicket, but the client does not replace the
   element as `Wicket.DOM.replace` does: it morphs it, keeping the nodes that stay, so the focus, the caret, what the
   user typed, the scroll positions and the listeners of the page's scripts survive, and the update's scripts never run.
@@ -1305,7 +1311,8 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   `Bails.parameters("zone", fn)`, never script in the attribute; the handler reads them typed, `cx.param::<u32>("row")`,
   and a value that is no `u32` is a bad request it passes to `cx.fail(error)`, as Wicket's
   `AbortWithHttpErrorCodeException`. An `AjaxIndicatorAppender` is `.indicator("saving")`, the id of an element
-  rendered `hidden`, shown in place of the veil while the call is on its way. The application's
+  rendered `hidden`, or `.indicator(&saving)`, the handle of its component (#1377), shown in place of the veil while the
+  call is on its way. The application's
   `AjaxRequestTarget.IListener.updateAjaxAttributes` is `AjaxRequestListener::update_ajax_attributes`. Unlike Wicket's,
   a page's channels share one queue, so no two calls of a page go at once; there is no `GET` for events, nor
   synchronous calls, nor a data type: [the protocol's table](ajax-protocol.md#wicket--bails) says why.
@@ -1588,11 +1595,16 @@ component how it went. In Bails the handler orders it with `cx.download`, of a c
 and the component hears the outcome by Ajax (#179):
 
 ```rust
-export: Link::new(|_directory: &mut Directory, cx| {
-    cx.download(Download::resource("export", "csv"))
+const CSV: ResourceName = ResourceName::new("csv");
+
+let export = Handle::new();
+// …
+export: Link::new(move |_directory: &mut Directory, cx| {
+    cx.download(Download::resource(&export, CSV))
         .expect("the export has its resource");
 })
-.with_resource("csv", |_params, directory: &mut Directory, _cx| {
+.handle(export)
+.with_resource(CSV, |_params, directory: &mut Directory, _cx| {
     let people = found(directory.people.filter());
     Ok(Answer::bytes("text/csv; charset=utf-8", csv(&people)).download("people.csv"))
 })
@@ -1607,11 +1619,13 @@ export: Link::new(|_directory: &mut Directory, cx| {
 }),
 ```
 
-From [`examples/people/src/lib.rs`](../examples/people/src/lib.rs). The modes are Wicket's: `DownloadMode::Blob`, the
-default, read whole and saved, never saved when it failed; `Frame`, for large files, since a blob holds the veil and the
-Ajax queue until its last byte came; `NewWindow` and `SameWindow`, for a file the browser shows. The URL the client fetches is good for one use, by the same session and page, for a minute,
-and never reaches the history. Without the client, the event's answer is the file itself, saved as an attachment, and
-the browser stays on the page; the component then hears nothing. The tester follows a download as the client does
+From [`examples/people/src/lib.rs`](../examples/people/src/lib.rs). `Download::resource` names the component by its
+handle, or by its path, `"export"`, and the resource by a `ResourceName` declared once, or a string (#1376). The modes
+are Wicket's: `DownloadMode::Blob`, the default, read whole and saved, never saved when it failed; `Frame`, for large
+files, since a blob holds the veil and the Ajax queue until its last byte came; `NewWindow` and `SameWindow`, for a file
+the browser shows. The URL the client fetches is good for one use, by the same session and page, for a minute, and never
+reaches the history. Without the client, the event's answer is the file itself, saved as an attachment, and the browser
+stays on the page; the component then hears nothing. The tester follows a download as the client does
 (`tester.downloaded()`). The [protocol](ajax-protocol.md) has the details.
 
 ## `ListView` and `RepeatingView`
@@ -1969,6 +1983,12 @@ follows redirects, and finds components by path:
 
 From [`examples/guestbook/tests/guestbook.rs`](../examples/guestbook/tests/guestbook.rs).
 
+Wicket's tester takes a component by its path alone. Bails' takes a handle as well (#1376), so moving or renaming a
+component breaks no test: the page declares it as a constant, `pub const SIGN: Handle = Handle::new();`, gives it to the
+component, `.handle(SIGN)`, and the test says `tester.click(&SIGN)`, `.submit_with(&SIGN)` or
+`.assert_text(&COUNT, "7 entries")`. The page must show one component that carries it, and a form tester its form: a
+row of a list is named by its path.
+
 It sends an event only to a component the page shows and lets take it, as a user could. `tester.set_javascript(false)`
 drives the page as a browser without JavaScript does: it follows `href`s and posts forms with what they carry, so a
 test passes without JavaScript only when a real browser would. A form's `select` and `select_many` check the boxes of
@@ -2158,7 +2178,7 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
 | `addComponentResolver` | None: each `bails:id` is a field of the template's struct, filled by the code |
 | **Markup settings** | |
 | `setCompressWhitespace` | On in every build: `#[template("…", whitespace = "keep")]` or `bails:keep-whitespace` to keep it (#184) |
-| `setStripWicketTags` | Always in production; development keeps `bails:id` and adds `bails:path` |
+| `setStripWicketTags` | Always in production; development keeps `bails:id` and adds `bails:path` and `bails:handle` |
 | `setStripComments` | Off by default, as Wicket's: `#[template("…", comments = "strip")]`, or the `strip-comments` feature of `bails` for every template of the build, which a template's `comments = "keep"` overrides; conditional comments, those in `<script>`, `<style>`, `<pre>` and the like, and those inside an element with `bails:keep-comments` stay (#322) |
 | `setAutomaticLinking` | Not yet, [#159](https://github.com/reiern70/bails/issues/159) |
 | `setDefaultMarkupEncoding` | None: templates are UTF-8, as Rust's sources are |

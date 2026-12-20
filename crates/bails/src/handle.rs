@@ -191,7 +191,7 @@ pub enum Address {
     Handle(Handle),
 }
 
-impl<T: AsRef<str>> sealed::Sealed for T {}
+impl<T: AsRef<str> + ?Sized> sealed::Sealed for T {}
 
 impl<T: AsRef<str>> Named for T {
     fn address(self) -> Address {
@@ -211,6 +211,33 @@ impl sealed::Sealed for &Handle {}
 
 impl Named for &Handle {
     fn address(self) -> Address {
+        Address::Handle(*self)
+    }
+}
+
+impl sealed::Sealed for Handle {}
+
+/// What a reference names a component by, where a function took a `&str` before it took a [`Handle`] (#1376): a path,
+/// `"form:name"`, or a handle, `&SAVE`. Implemented for every `AsRef<str>`, and for [`Handle`].
+pub trait NamedRef: sealed::Sealed {
+    #[doc(hidden)]
+    fn to_address(&self) -> Address;
+}
+
+impl<T: AsRef<str> + ?Sized> NamedRef for T {
+    fn to_address(&self) -> Address {
+        Address::Path(self.as_ref().to_owned())
+    }
+}
+
+impl NamedRef for Address {
+    fn to_address(&self) -> Address {
+        self.clone()
+    }
+}
+
+impl NamedRef for Handle {
+    fn to_address(&self) -> Address {
         Address::Handle(*self)
     }
 }

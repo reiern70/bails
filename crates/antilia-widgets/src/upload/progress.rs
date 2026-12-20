@@ -1,8 +1,9 @@
 //! The bar of an upload (#407), Advanced Widgets' `UploadProgressBar`: the bytes sent, how fast and how long it still
 //! takes, then that the upload ended, or why it failed.
 
+use bails::handle::Address;
 use bails::{
-    Component, ComponentPath, Error, ErrorKind, EventContext, Head, HtmlWriter, Markup, RenderContext, Result,
+    Component, Error, ErrorKind, EventContext, Head, HtmlWriter, Markup, Named, NamedRef, RenderContext, Result,
 };
 
 use super::picker::write_texts;
@@ -31,7 +32,8 @@ const TEXTS: &[(&str, &str, &[&str])] = &[
 /// [`UploadToResourceField`](super::UploadToResourceField): on a `<div>`, hidden until an upload starts.
 #[derive(Clone, Debug, Default)]
 pub struct UploadProgressBar {
-    source: Option<String>,
+    /// The id of the element whose uploads it follows, or the handle of its component.
+    source: Option<Address>,
 }
 
 impl UploadProgressBar {
@@ -40,10 +42,11 @@ impl UploadProgressBar {
         Self::default()
     }
 
-    /// The bar of the uploads of the element of `id`: an upload field's or a form's.
-    pub fn of(id: impl Into<String>) -> Self {
+    /// The bar of the uploads of `source`, an upload field or a form, named by the id of its element or by its
+    /// [`Handle`](bails::Handle) (#1377).
+    pub fn of(source: impl Named) -> Self {
         Self {
-            source: Some(id.into()),
+            source: Some(source.address()),
         }
     }
 }
@@ -51,16 +54,15 @@ impl UploadProgressBar {
 /// The most characters of a failure's message a bar is sent.
 const MOST_MESSAGE: usize = 500;
 
-/// Shows in the [`UploadProgressBar`] at `path` that the upload failed, as when the server refused the files of a form,
-/// whose Ajax call ended well all the same: in the form's `on_error`, say. It shows `message` as text, its first 500
-/// characters, or the bar's own text when it is empty.
-pub fn fail_upload(cx: &mut EventContext<'_>, path: &str, message: &str) {
+/// Shows in the [`UploadProgressBar`] `bar`, named by its path or its [`Handle`](bails::Handle) (#1377), that the
+/// upload failed, as when the server refused the files of a form, whose Ajax call ended well all the same: in the
+/// form's `on_error`, say. It shows `message` as text, its first 500 characters, or the bar's own text when it is
+/// empty.
+pub fn fail_upload(cx: &mut EventContext<'_>, bar: &(impl NamedRef + ?Sized), message: &str) {
     let message: String = message.chars().take(MOST_MESSAGE).collect();
-    let id = format!("{}{path}", ComponentPath::MARKUP_ID_PREFIX);
-    cx.call(
-        "antilia.upload.fail",
-        vec![serde_json::json!({ "id": id, "message": message })],
-    );
+    cx.call_on(bar.to_address(), "antilia.upload.fail", move |id| {
+        vec![serde_json::json!({ "id": id, "message": message })]
+    });
 }
 
 impl<S> Component<S> for UploadProgressBar {
@@ -82,7 +84,12 @@ impl<S> Component<S> for UploadProgressBar {
         }
         let look = Look::around(cx);
         cx.append_attribute("class", &look.classes(&[Part::UPLOAD_PROGRESS]), " ");
-        cx.set_attribute(PROGRESS_ATTRIBUTE, self.source.as_deref().unwrap_or_default());
+        let source = match &self.source {
+            None => String::new(),
+            Some(Address::Path(id)) => id.clone(),
+            Some(Address::Handle(handle)) => cx.id_of(handle)?,
+        };
+        cx.set_attribute(PROGRESS_ATTRIBUTE, &source);
         cx.set_attribute("data-locale", &cx.language().to_string());
         for (name, part) in [
             ("data-status-done", Part::UPLOAD_STATUS_DONE),

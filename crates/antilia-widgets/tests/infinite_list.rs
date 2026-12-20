@@ -10,8 +10,8 @@ use bails::data::{DataProvider, Query, SortOrder};
 use bails::push::PUSH_EVENT;
 use bails::text::Texts;
 use bails::{
-    App, Component, ComponentExt, Container, DataPage, InState, Keyed, Label, Loaded, Mode, PageContext, Result, lens,
-    template,
+    App, Component, ComponentExt, Container, DataPage, Handle, InState, Keyed, Label, Loaded, Mode, PageContext,
+    Result, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,9 @@ use serde_json::json;
 
 #[template("templates/infinite_list.html")]
 struct ListsView;
+
+/// The list of users, which a handler names by its handle too (#1377).
+const USERS: Handle = Handle::new();
 
 #[derive(Clone, Serialize)]
 struct User {
@@ -175,7 +178,8 @@ impl DataPage for ListsPage {
                 .on_not_found(|page: &mut View, action, key, cx| {
                     page.chosen = format!("gone {action} {key}");
                     cx.add("chosen");
-                }),
+                })
+                .handle(USERS),
             few: InfiniteList::new(InState(lens!(Shown => few)), |page: &View| &page.data().few)
                 .poll(Duration::from_secs(5)),
             named: InfiniteList::new(InState(lens!(Shown => named)), |page: &View| &page.data().named)
@@ -191,7 +195,7 @@ impl DataPage for ListsPage {
             }),
             rename: Container::empty().on("click", |page: &mut View, cx| {
                 page.renamed = Some(5);
-                repaint_entry(cx, "users", &5);
+                repaint_entry(cx, &USERS, &5);
             }),
             gone: Container::empty().on("click", |_: &mut View, cx| repaint_entry(cx, "users", &40)),
         })

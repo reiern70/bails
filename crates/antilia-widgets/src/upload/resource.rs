@@ -14,8 +14,8 @@ use std::sync::OnceLock;
 
 use bails::multipart::{Files, MultipartLimits};
 use bails::{
-    Answer, Args, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, Markup, Params, RenderContext,
-    ResourceBody, ResourceContext, Result, UploadedFile,
+    Answer, Args, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, Markup, NamedRef, Params,
+    RenderContext, ResourceBody, ResourceContext, Result, UploadedFile,
 };
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -595,17 +595,25 @@ impl<S> fmt::Debug for UploadToResourceField<S> {
     }
 }
 
-/// Starts the upload of the field whose element has `id`, unless one runs or its files break its limits: while it
-/// runs, the user is asked before leaving the page when `keeping_on_page`, and the page's other Ajax requests are
-/// stopped when `blocking_requests`, but those of an element in one marked `data-antilia-upload-bypass`.
-pub fn start_upload(cx: &mut EventContext<'_>, id: &str, keeping_on_page: bool, blocking_requests: bool) {
-    cx.call(
+/// Starts the upload of `field`, named by the id of its element or by its [`Handle`](bails::Handle) (#1377), unless one
+/// runs or its files break its limits: while it runs, the user is asked before leaving the page when `keeping_on_page`,
+/// and the page's other Ajax requests are stopped when `blocking_requests`, but those of an element in one marked
+/// `data-antilia-upload-bypass`.
+pub fn start_upload(
+    cx: &mut EventContext<'_>,
+    field: &(impl NamedRef + ?Sized),
+    keeping_on_page: bool,
+    blocking_requests: bool,
+) {
+    super::call(
+        cx,
+        field,
         "antilia.upload.start",
-        vec![serde_json::json!({ "id": id, "leaving": keeping_on_page, "requests": blocking_requests })],
+        move |id| serde_json::json!({ "id": id, "leaving": keeping_on_page, "requests": blocking_requests }),
     );
 }
 
-/// Cancels the upload of the field whose element has `id`, if one runs.
-pub fn cancel_upload(cx: &mut EventContext<'_>, id: &str) {
-    cx.call("antilia.upload.cancel", vec![serde_json::json!({ "id": id })]);
+/// Cancels the upload of `field`, named as for [`start_upload`], if one runs.
+pub fn cancel_upload(cx: &mut EventContext<'_>, field: &(impl NamedRef + ?Sized)) {
+    super::call(cx, field, "antilia.upload.cancel", |id| serde_json::json!({ "id": id }));
 }

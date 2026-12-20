@@ -7,13 +7,16 @@ use antilia_widgets::table::{Column, RESIZE_COLUMNS_ACTION};
 use antilia_widgets::tree_grid::update_node;
 use antilia_widgets::{Icon, TreeGrid, TreeGridState, TreeProvider, WidgetTextsExt, fields};
 use bails::text::Texts;
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 #[template("templates/tree_grid.html")]
 struct TreeGridsView;
+
+/// The grid read as JSON, which a handler names by its handle (#1377).
+const JSON: Handle = Handle::new();
 
 /// A taxon of the tree: its key, its parent's, its name and its rank.
 #[derive(Clone, Serialize)]
@@ -171,7 +174,8 @@ impl Page for TreeGridsPage {
                 .json()
                 .node_icon(own_icon)
                 .select_branches()
-                .open_on_select(),
+                .open_on_select()
+                .handle(JSON),
             sorted: TreeGrid::new(lens!(Garden => sorted), Taxa { empty: false })
                 .columns(tree_grids_view::Sorted {
                     name: Column::new(fields!(Taxon: name)).header("name").sortable("by-name"),
@@ -185,7 +189,7 @@ impl Page for TreeGridsPage {
                 .json()
                 .sorted(by),
             chosen: Label::new(|garden: &Garden| garden.chosen.clone())
-                .on("update", |_: &mut Garden, cx| update_node(cx, "json", "cat"))
+                .on("update", |_: &mut Garden, cx| update_node(cx, &JSON, "cat"))
                 .with_markup_id(),
         })
     }

@@ -52,6 +52,7 @@ use std::sync::Arc;
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
 use bails::data::{DataProvider, Query, Sort};
+use bails::handle::Address;
 use bails::hooks::{HookContext, KeptRow, Presence, RowHooks, RowPresence};
 use bails::markup::Node;
 use bails::path::find_each;
@@ -59,8 +60,8 @@ use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic};
 use bails::table::last_page;
 use bails::{
     Announcement, Answer, Args, BoxFuture, Child, Component, ComponentPath, Download, EachChild, Error, ErrorKind,
-    Event, EventContext, Head, HtmlWriter, Keyed, Lens, Markup, Model, PageContext, Params, Reach, RenderContext,
-    ResourceContext, Result, TrustedHtml, WithChildren,
+    Event, EventContext, Head, HtmlWriter, Keyed, Lens, Markup, Model, NamedRef, PageContext, Params, Reach,
+    RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -687,12 +688,14 @@ impl<R: Keyed> TableData<R> {
     }
 }
 
-/// Renders the table at `path` again, once the Ajax answer of the event is applied, and scrolls it back to its first
-/// row: after a handler changed what the table shows, its filter or its page, or the rows themselves. The page reads
-/// them for the state as the event leaves it. The table's own actions that change its page do it.
-pub fn reload(cx: &mut EventContext<'_>, path: &str) {
-    cx.add(path);
-    cx.call(TOP_CALL, vec![json!({ "id": markup_id(path) })]);
+/// Renders `table`, named by its path or its [`Handle`](bails::Handle) (#1377), again, once the Ajax answer of the
+/// event is applied, and scrolls it back to its first row: after a handler changed what the table shows, its filter or
+/// its page, or the rows themselves. The page reads them for the state as the event leaves it. The table's own actions
+/// that change its page do it.
+pub fn reload(cx: &mut EventContext<'_>, table: &(impl NamedRef + ?Sized)) {
+    let table = table.to_address();
+    cx.add(table.clone());
+    cx.call_on(table, TOP_CALL, |id| vec![json!({ "id": id })]);
 }
 
 /// Answers with the child `segment` of the component at `path` alone, which holds what comes after the rows shown, and
@@ -712,32 +715,45 @@ enum RowsAgain<R> {
     Rows(Vec<R>, u64),
 }
 
-/// Gives the table of JSON rows at `path` the row `row` again (#660), of the table's own type of rows, once the event
-/// is handled: its module shows it in place of the row of its key, if it shows one, as the table writes it, its actions
-/// hidden or disabled. A row longer than [`ANSWER_MOST`] has the module fetch the rows instead; a table of other rows
-/// renders again. An error of kind [`Internal`](ErrorKind::Internal) when `path` is no component's path.
-pub fn row_again<R: Send + Sync + 'static>(cx: &mut EventContext<'_>, path: &str, row: R) -> Result<()> {
-    announce_again(cx, path, RowsAgain::Row(row))
+/// Gives `table`, a table of JSON rows named by its path or its [`Handle`](bails::Handle) (#1377), the row `row` again
+/// (#660), of the table's own type of rows, once the event is handled: its module shows it in place of the row of its
+/// key, if it shows one, as the table writes it, its actions hidden or disabled. A row longer than [`ANSWER_MOST`] has
+/// the module fetch the rows instead; a table of other rows renders again. An error of kind
+/// [`Internal`](ErrorKind::Internal) when `table` is a path that is no component's; a handle no component carries fails
+/// the event.
+pub fn row_again<R: Send + Sync + 'static>(
+    cx: &mut EventContext<'_>,
+    table: &(impl NamedRef + ?Sized),
+    row: R,
+) -> Result<()> {
+    announce_again(cx, table.to_address(), RowsAgain::Row(row))
 }
 
-/// Gives the table of JSON rows at `path` the rows of its page inline (#660), of the table's own type of rows, `count`
-/// of them kept by its filter, once the event is handled: its module shows them in place of those it shows. More than
-/// [`MOST_ROWS_ASKED`] rows, or longer than [`ANSWER_MOST`], have the module fetch the rows instead; a table of other
-/// rows renders again. An error of kind [`Internal`](ErrorKind::Internal) when `path` is no component's path.
+/// Gives `table`, a table of JSON rows named as for [`row_again`], the rows of its page inline (#660), of the table's
+/// own type of rows, `count` of them kept by its filter, once the event is handled: its module shows them in place of
+/// those it shows. More than [`MOST_ROWS_ASKED`] rows, or longer than [`ANSWER_MOST`], have the module fetch the rows
+/// instead; a table of other rows renders again. Its errors are those of [`row_again`].
 pub fn rows_again<R: Send + Sync + 'static>(
     cx: &mut EventContext<'_>,
-    path: &str,
+    table: &(impl NamedRef + ?Sized),
     rows: Vec<R>,
     count: u64,
 ) -> Result<()> {
-    announce_again(cx, path, RowsAgain::Rows(rows, count))
+    announce_again(cx, table.to_address(), RowsAgain::Rows(rows, count))
 }
 
-fn announce_again<R: Send + Sync + 'static>(cx: &mut EventContext<'_>, path: &str, again: RowsAgain<R>) -> Result<()> {
-    let path = ComponentPath::parse(path).map_err(|error| {
-        Error::new(ErrorKind::Internal, format!("`{path}` is no component's path")).with_source(error)
-    })?;
-    cx.announce_to(Reach::Component(path), again);
+fn announce_again<R: Send + Sync + 'static>(
+    cx: &mut EventContext<'_>,
+    table: Address,
+    again: RowsAgain<R>,
+) -> Result<()> {
+    let reach = match table {
+        Address::Path(path) => Reach::Component(ComponentPath::parse(&path).map_err(|error| {
+            Error::new(ErrorKind::Internal, format!("`{path}` is no component's path")).with_source(error)
+        })?),
+        Address::Handle(handle) => Reach::Handle(handle),
+    };
+    cx.announce_to(reach, again);
     Ok(())
 }
 

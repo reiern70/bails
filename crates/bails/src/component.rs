@@ -2147,16 +2147,13 @@ impl<'r> RenderContext<'r> {
     }
 
     /// The path of the component that carries `handle`, nearest to the one at `from` in place of the one being rendered
-    /// (#1377): for a widget whose state keeps the handle a handler named with the path of the component whose event
-    /// ran, as a popover keeps what it points at. `None` when the page has no component at `from` any more, as once the
-    /// row of a list is gone, since what is nearest then is another's. The errors are those of
-    /// [`path_of`](Self::path_of).
-    pub fn path_near(&self, handle: &Handle, from: &ComponentPath) -> Result<Option<ComponentPath>> {
-        let page = self.page_of(from)?;
-        if page.element_id(from).is_none() {
-            return Ok(None);
-        }
-        handle.one(&page.carriers(*handle)?, from).map(Some)
+    /// (#1377): for a widget that keeps the handle a handler named with the path of the component whose event ran, as a
+    /// popover keeps what it points at. The errors are those of [`path_of`](Self::path_of).
+    ///
+    /// The component at `from` may be gone by then, as the row of a list, and what is nearest to its place another
+    /// row's: [`element_id`](Self::element_id) tells.
+    pub fn path_near(&self, handle: &Handle, from: &ComponentPath) -> Result<ComponentPath> {
+        handle.one(&self.page_of(from)?.carriers(*handle)?, from)
     }
 
     /// The id of the element of the component at `path` (#1377): the one its template gives it, or the component's
@@ -3620,10 +3617,10 @@ impl<'r> RenderContext<'r> {
                 apply_change(&mut attributes, Cow::Borrowed("class"), class);
             }
         }
-        if !(ajax.is_empty() && self.listeners.is_empty()) {
-            if let Err(error) = self.write_ajax_attributes(&mut attributes, &ajax) {
-                self.refused.get_or_insert(error);
-            }
+        if !(ajax.is_empty() && self.listeners.is_empty())
+            && let Err(error) = self.write_ajax_attributes(&mut attributes, &ajax)
+        {
+            self.refused.get_or_insert(error);
         }
         if let Some(rules) = self.given::<ClassRules>()
             && let Some((_, Some(class))) = attributes.iter().find(|(name, _)| name.eq_ignore_ascii_case("class"))

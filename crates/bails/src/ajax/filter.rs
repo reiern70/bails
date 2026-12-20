@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::AjaxAttributes;
 use crate::ComponentPath;
-use crate::handle::{Address, Named};
+use crate::handle::{Address, NamedRef};
 
 /// How a filter field sends its input: on which event, after which pause, and which elements its calls veil. A
 /// field takes it with [`ComponentExt::on_filter`](crate::ComponentExt::on_filter).
@@ -54,16 +54,16 @@ impl Filter {
         self
     }
 
-    /// Veils the element of `component`, named by its path, as `rows` or `table:rows`, while its calls wait or are on their
-    /// way: see [`AjaxAttributes::veil`]. The component writes its markup id
+    /// Veils the element of `component`, named by its path, as `rows` or `table:rows`, while its calls wait or are on
+    /// their way: see [`AjaxAttributes::veil`]. The component writes its markup id
     /// ([`ComponentExt::with_markup_id`](crate::ComponentExt::with_markup_id)). A [`Handle`](crate::Handle) in place of
     /// the path, `.veil(&rows)`, names the component that carries it (#1377).
     ///
     /// # Panics
     ///
     /// When `component` is a path that is no component's, or as [`AjaxAttributes::veil`].
-    pub fn veil(mut self, component: impl Named) -> Self {
-        self.attributes = match component.address() {
+    pub fn veil(mut self, component: &(impl NamedRef + ?Sized)) -> Self {
+        self.attributes = match component.to_address() {
             Address::Path(path) => {
                 let path =
                     ComponentPath::parse(&path).unwrap_or_else(|why| panic!("`{path}` is no component's path: {why}"));

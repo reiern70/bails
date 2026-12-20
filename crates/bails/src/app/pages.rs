@@ -1767,9 +1767,10 @@ fn changed(
 
 /// Adds to `wanted` what the handler `asked` for by [handles](crate::Handle) (#1373), and gives `download` the path of
 /// the component whose resource it is (#1376): found in the tree of `page`, the page as the event leaves it, those that
-/// carry them nearest to the component that asked. `None` when one of those to render is the page's root: the whole page.
+/// carry them nearest to the component that asked. `None` when one of those to render is the page's root: the whole
+/// page.
 fn by_handles<P: DataPage>(
-    mut wanted: Wanted,
+    wanted: Wanted,
     asked: &ByHandle,
     download: Option<&mut Ordered>,
     page: &Loaded<P::State, P::Data>,
@@ -1781,19 +1782,25 @@ fn by_handles<P: DataPage>(
     }
     crate::configure::forget();
     let root = P::build(page);
-    // It looks each handle up once, and the ids of their elements.
     let panels = Panels::of_page(root.as_ref(), page, (cx.locale().clone(), cx.style()));
+    let found = found_by_handles(wanted, asked, download, &panels);
+    crate::configure::forget();
+    found
+}
+
+/// [`by_handles`], of the page whose components are those of `panels`, which looks each handle up once.
+fn found_by_handles(
+    mut wanted: Wanted,
+    asked: &ByHandle,
+    download: Option<(Sought, &mut Option<ComponentPath>)>,
+    panels: &dyn PagePanels,
+) -> Result<Option<Wanted>> {
     let nearest = |sought: &Sought| sought.handle.nearest(&panels.carriers(sought.handle)?, &sought.from);
     let one = |sought: &Sought| sought.handle.one(&panels.carriers(sought.handle)?, &sought.from);
     for (sought, inner) in &asked.updates {
-        for mut path in nearest(sought)? {
-            if let Some(inner) = inner {
-                for id in inner.split(ComponentPath::SEPARATOR) {
-                    path.push(id)
-                        .map_err(|error| Error::internal("a component added inside another has no path", error))?;
-                }
-            } else if path.is_root() {
-                crate::configure::forget();
+        for path in nearest(sought)? {
+            let path = inside(path, inner.as_deref())?;
+            if path.is_root() {
                 return Ok(None);
             }
             wanted.add(path, false);
@@ -1808,6 +1815,7 @@ fn by_handles<P: DataPage>(
     let mut calls = Vec::with_capacity(asked.calls.len());
     for call in &asked.calls {
         for path in nearest(&call.sought)? {
+            let path = inside(path, call.inner.as_deref())?;
             let id = panels.element_id(&path).unwrap_or_else(|| path.markup_id());
             let name = call.name.clone();
             let args = (call.args)(&id);
@@ -1818,8 +1826,19 @@ fn by_handles<P: DataPage>(
     if let Some((sought, found)) = download {
         *found = Some(one(&sought)?);
     }
-    crate::configure::forget();
     Ok(Some(wanted))
+}
+
+/// The path of the component at `inner` below the one at `path`, or `path` without one.
+fn inside(mut path: ComponentPath, inner: Option<&str>) -> Result<ComponentPath> {
+    for id in inner
+        .into_iter()
+        .flat_map(|inner| inner.split(ComponentPath::SEPARATOR))
+    {
+        path.push(id)
+            .map_err(|error| Error::internal("a component inside another has no path", error))?;
+    }
+    Ok(path)
 }
 
 /// The paths of the components of `page` that carry `handle` (#1373).

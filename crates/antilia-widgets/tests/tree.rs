@@ -5,13 +5,16 @@
 use antilia_widgets::tree::update_node;
 use antilia_widgets::{Icon, Tree, TreeProvider, TreeState, WidgetTextsExt};
 use bails::text::Texts;
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 #[template("templates/tree.html")]
 struct TreesView;
+
+/// The tree read as JSON, which a handler names by its handle (#1377).
+const JSON: Handle = Handle::new();
 
 /// A taxon of the tree: its key, its parent's, its name and its rank.
 #[derive(Clone, Serialize)]
@@ -140,7 +143,7 @@ impl Page for TreesPage {
                 })
                 .action("update", |_: &mut Garden, taxon: &Taxon, cx| {
                     update_node(cx, "taxa", taxon.key);
-                    update_node(cx, "json", taxon.key);
+                    update_node(cx, &JSON, taxon.key);
                 })
                 .on_not_found(|garden: &mut Garden, action, key, cx| {
                     garden.chosen = format!("{action} {key} is gone");
@@ -148,7 +151,8 @@ impl Page for TreesPage {
                 }),
             json: Tree::new(lens!(Garden => json), Taxa { empty: false })
                 .json()
-                .node_icon(own_icon),
+                .node_icon(own_icon)
+                .handle(JSON),
             bare: Tree::new(lens!(Garden => bare), Taxa { empty: true }),
             chosen: Label::new(|garden: &Garden| garden.chosen.clone()).with_markup_id(),
         })
