@@ -13,8 +13,8 @@ use serde_json::{Map, Value, json};
 
 use super::mounted::{self, MountedRows};
 use super::template::{
-    self, Attribute, CLASS_FIELD, DISABLED_CLASS, TEXT_MOST, Token, UNCHECKED_SUFFIX, VOID, decoded, escape, is_link,
-    js_string,
+    self, Attribute, CLASS_FIELD, DISABLED_CLASS, TEXT_MOST, Token, UNAVAILABLE, UNCHECKED_SUFFIX, VOID, decoded,
+    escape, is_link, js_string,
 };
 use super::{Footer, Reading, RowActions};
 
@@ -62,7 +62,6 @@ const FILLS: &str = "data-dt-attr-";
 const CHECKED: &str = "data-dt-checked";
 const ACTION: &str = "data-dt-action";
 const UNCHECKED_ACTION: &str = "data-dt-action-unchecked";
-const UNAVAILABLE: &str = "data-dt-unavailable";
 
 /// The class of a row's own selection check box.
 const ROW_BOX: &str = "ant-data-table-select";

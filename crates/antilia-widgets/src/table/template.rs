@@ -10,6 +10,9 @@ pub(crate) const DISABLED_CLASS: &str = "ant-data-table-action-disabled";
 /// The attribute of a check box that names the boolean field of the row it shows.
 const CHECKED_FIELD: &str = "data-dt-checked";
 
+/// The attribute of an action shown as plain text, with the value `text`, on a row it is hidden or disabled on.
+pub(super) const UNAVAILABLE: &str = "data-dt-unavailable";
+
 /// The suffix of the action a check box sends when it is unchecked, as Advanced Widgets names it.
 pub(crate) const UNCHECKED_SUFFIX: &str = "_unchecked";
 
@@ -58,6 +61,17 @@ pub(super) struct Attribute {
     pub(super) value: Option<(char, String)>,
 }
 
+impl Action {
+    /// Whether a row it is unavailable on shows what it holds, without its tags.
+    fn shown_as_text(&self) -> bool {
+        self.attributes
+            .iter()
+            .find(|attribute| attribute.name == UNAVAILABLE)
+            .and_then(|attribute| attribute.value.as_ref())
+            .is_some_and(|(_, value)| value == "text")
+    }
+}
+
 /// What a row tells a template's actions: which are left out of it, which are disabled on it and why, and the URL of
 /// a link that sends one.
 pub(crate) trait RowActionsOf {
@@ -85,7 +99,8 @@ impl Template {
     }
 
     /// Writes the template for a row whose actions `row` tells: its elements that send an action left out of it are
-    /// not written; those disabled take `aria-disabled="true"`, the class [`DISABLED_CLASS`] and, with a reason, it
+    /// not written; of those with `data-dt-unavailable="text"`, hidden or disabled, only what they hold is written;
+    /// the others disabled take `aria-disabled="true"`, the class [`DISABLED_CLASS`] and, with a reason, it
     /// as `title` and `aria-description`; and an `<a>` takes the `href` of its link, or none when it is disabled. The
     /// values the table writes have their `{` written `&#123;`, so that the row's data never fills them.
     pub(crate) fn write(&self, row: &dyn RowActionsOf) -> String {
@@ -123,10 +138,15 @@ fn write_pieces(pieces: &[Piece], row: &dyn RowActionsOf, out: &mut String) {
 }
 
 fn write_action(element: &Action, row: &dyn RowActionsOf, out: &mut String) {
-    if row.hidden(&element.action) {
+    let hidden = row.hidden(&element.action);
+    let disabled = row.disabled(&element.action);
+    if (hidden || disabled.is_some()) && element.shown_as_text() {
+        write_pieces(&element.content, row, out);
         return;
     }
-    let disabled = row.disabled(&element.action);
+    if hidden {
+        return;
+    }
     let reason = disabled.filter(|reason| !reason.is_empty());
     let link = element.tag == "a";
     let input = element.tag == "input";
@@ -846,6 +866,35 @@ mod tests {
         assert_eq!(
             template.write(&disabled_table),
             "<a class='btn' data-dt-action=\"pay\">Pay {{name}}</a>!"
+        );
+    }
+
+    #[test]
+    fn an_unavailable_action_shown_as_text_keeps_what_it_holds() {
+        let template = Template::read(
+            "<a data-dt-action=\"edit\" data-dt-unavailable=\"text\">{{name}} <i data-dt-action=\"pay\">Pay</i></a>\
+             <a data-dt-action=\"drop\" data-dt-unavailable=\"text\">Drop</a>\
+             <a data-dt-action=\"drop\" data-dt-unavailable=\"other\">Gone</a>.",
+        );
+        let hidden = Row {
+            hidden: &["edit", "drop", "pay"],
+            ..PLAIN
+        };
+        assert_eq!(template.write(&hidden), "{{name}} Drop.");
+        let disabled = Row {
+            hidden: &["drop"],
+            disabled: &[("edit", "Not yours")],
+            links: false,
+        };
+        assert_eq!(
+            template.write(&disabled),
+            "{{name}} <i data-dt-action=\"pay\">Pay</i>Drop."
+        );
+        let available = Row { links: false, ..PLAIN };
+        assert!(
+            template
+                .write(&available)
+                .starts_with("<a data-dt-action=\"edit\" data-dt-unavailable=\"text\">{{name}} <i")
         );
     }
 
