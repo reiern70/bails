@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 
 use crate::table::template::fill;
 use crate::tree_grid::{TreeIcons, TreeProvider};
-use crate::{assets, modules};
+use crate::{Icon, assets, modules};
 
 /// The event a branch's toggle sends, with [`KEY_FIELD`] and, from a tree made [`json`](Tree::json),
 /// [`EXPANDED_FIELD`].
@@ -101,6 +101,12 @@ const OPEN_ON_SELECT_ATTRIBUTE: &str = "data-antilia-tree-open-on-select";
 
 /// The attribute of a JSON tree or tree grid that the ids of its nodes' elements start with.
 pub(crate) const NODES_ATTRIBUTE: &str = "data-antilia-tree-nodes";
+
+/// The attribute of the markup of a branch's own icon, closed, on a JSON tree or tree grid.
+const ICON_ATTRIBUTE: &str = "data-antilia-tree-icon";
+
+/// The attribute of the markup of its own icon open.
+const ICON_OPEN_ATTRIBUTE: &str = "data-antilia-tree-icon-open";
 
 /// The segment of the paths of the nodes of a tree or a tree grid, `<tree>:nodes:<key>`, the key in the hexadecimal
 /// digits of its bytes.
@@ -222,6 +228,7 @@ pub struct Tree<S, P: TreeProvider<S>, L> {
     json: bool,
     height: Option<u32>,
     icons: Box<dyn Fn(&S) -> TreeIcons + Send + Sync>,
+    node_icon: Option<Box<NodeIcon<S, P::Node>>>,
     on_select: Option<NodeHandler<S, P::Node>>,
     actions: Actions<S, P::Node>,
     not_found: Option<Box<NotFoundHandler<S>>>,
@@ -239,6 +246,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
             json: false,
             height: None,
             icons: Box::new(|_| TreeIcons::BUILT_IN),
+            node_icon: None,
             on_select: None,
             actions: Vec::new(),
             not_found: None,
@@ -279,6 +287,26 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
     pub fn icons(mut self, icons: impl Fn(&S) -> TreeIcons + Send + Sync + 'static) -> Self {
         self.icons = Box::new(icons);
         self
+    }
+
+    /// The same tree, whose nodes have the icon `icon` gives for the state, the node, whether it is a leaf and whether
+    /// it is a branch open, or, for `None`, the tree's own ([`icons`](Self::icons)). A branch the browser opens keeps
+    /// of an SVG the shapes and what draws them alone.
+    pub fn node_icon(
+        mut self,
+        icon: impl Fn(&S, &P::Node, bool, bool) -> Option<Icon> + Send + Sync + 'static,
+    ) -> Self {
+        self.node_icon = Some(Box::new(icon));
+        self
+    }
+
+    fn icons_of<'a>(&'a self, state: &'a S) -> NodeIcons<'a, S, P::Node> {
+        NodeIcons {
+            own: (self.icons)(state),
+            node: self.node_icon.as_deref(),
+            state,
+            json: self.json,
+        }
     }
 
     /// The same tree, which runs `handler` with the node the user selected, once the state keeps it.
@@ -382,7 +410,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
         shown: &Shown<P::Node>,
         template: &str,
         tree: &TreeState,
-        icons: &TreeIcons,
+        icons: &NodeIcons<'_, S, P::Node>,
         texts: &Texts,
         focused: bool,
         cx: &mut RenderContext<'_>,
@@ -423,7 +451,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
         &self,
         shown: &Shown<P::Node>,
         template: &str,
-        icons: &TreeIcons,
+        icons: &NodeIcons<'_, S, P::Node>,
         texts: &Texts,
         path: &ComponentPath,
         cx: &mut RenderContext<'_>,
@@ -446,23 +474,17 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
                     if shown.expanded { &texts.collapse } else { &texts.expand },
                 );
                 out.markup(">");
-                icons.toggle.write(out);
+                icons.own.toggle.write(out);
                 out.markup("</a>");
             }
             None if shown.branch => {
                 out.markup("<span class=\"antilia-tree-toggle\" aria-hidden=\"true\">");
-                icons.toggle.write(out);
+                icons.own.toggle.write(out);
                 out.markup("</span>");
             }
             None => out.markup("<span class=\"antilia-tree-toggle\" aria-hidden=\"true\"></span>"),
         }
-        out.markup("<span class=\"antilia-tree-icon\" aria-hidden=\"true\">");
-        match (shown.branch, shown.expanded) {
-            (false, _) => icons.leaf.write(out),
-            (true, false) => icons.folder.write(out),
-            (true, true) => icons.folder_open.write(out),
-        }
-        out.markup("</span>");
+        icons.write(out, &shown.node, shown.branch, shown.expanded);
         match select {
             Some(url) => {
                 out.markup("<a class=\"antilia-tree-content\"");
@@ -644,7 +666,7 @@ where
         let path = owner(cx.path());
         cx.open_tag(markup);
         self.tree
-            .write_row(&shown, &template, &(self.tree.icons)(state), &texts, &path, cx)?;
+            .write_row(&shown, &template, &self.tree.icons_of(state), &texts, &path, cx)?;
         cx.close_tag(markup);
         Ok(())
     }
@@ -660,14 +682,15 @@ pub(crate) fn owner(path: &ComponentPath) -> ComponentPath {
 }
 
 /// The children of the branch whose lineage, root first, `params` give in [`KEY_FIELD`], as JSON: each node's key,
-/// whether it is a leaf, its fields and, for a branch `open`, its own children, those of each parent as `order` puts them.
+/// whether it is a leaf, its fields, its own icons and, for a branch `open`, its own children, those of each parent as `order` puts them.
 pub(crate) fn branch_children<S, P: TreeProvider<S>>(
     provider: &P,
     open: &BTreeSet<String>,
     params: &Params,
-    state: &S,
+    icons: &NodeIcons<'_, S, P::Node>,
     order: &dyn Fn(&mut [P::Node]),
 ) -> Result<Answer> {
+    let state = icons.state;
     let refused = || Error::new(ErrorKind::BadRequest, "the tree has no such branch");
     let lineage: Vec<&str> = params.get_all(KEY_FIELD).take(MOST_LEVEL).collect();
     if lineage.is_empty() || lineage.len() >= MOST_LEVEL || lineage.iter().any(|key| key.len() > MOST_KEY) {
@@ -686,7 +709,7 @@ pub(crate) fn branch_children<S, P: TreeProvider<S>>(
     let nodes = nodes_json(
         provider,
         open,
-        state,
+        icons,
         order,
         nodes,
         lineage.len() + 1,
@@ -700,13 +723,14 @@ pub(crate) fn branch_children<S, P: TreeProvider<S>>(
 fn nodes_json<S, P: TreeProvider<S>>(
     provider: &P,
     open: &BTreeSet<String>,
-    state: &S,
+    icons: &NodeIcons<'_, S, P::Node>,
     order: &dyn Fn(&mut [P::Node]),
     mut nodes: Vec<P::Node>,
     level: usize,
     count: &mut usize,
     seen: &mut HashSet<String>,
 ) -> Result<Vec<Value>> {
+    let state = icons.state;
     order(&mut nodes);
     let mut out = Vec::new();
     for node in nodes {
@@ -722,12 +746,18 @@ fn nodes_json<S, P: TreeProvider<S>>(
         let data = serde_json::to_value(&node)
             .map_err(|error| Error::new(ErrorKind::Internal, format!("a node of the tree: {error}")))?;
         let mut entry = json!({ "key": key, "leaf": leaf, "data": data });
+        if let Some(icon) = icons.of(&node, !leaf, false) {
+            entry["icon"] = icon.markup().into();
+        }
+        if !leaf && let Some(icon) = icons.of(&node, true, true) {
+            entry["iconOpen"] = icon.markup().into();
+        }
         if !leaf && level < MOST_LEVEL && open.contains(&key) {
             let children = provider.children(state, &node)?;
             entry["children"] = Value::Array(nodes_json(
                 provider,
                 open,
-                state,
+                icons,
                 order,
                 children,
                 level + 1,
@@ -759,6 +789,43 @@ pub(crate) fn write_icon_parts(out: &mut HtmlWriter, icons: &TreeIcons) {
         ("leaf", &icons.leaf),
     ] {
         write_part(out, part, |out| icon.write(out));
+    }
+}
+
+/// The icon of a node's own, for the state, the node, whether it is a leaf and whether it is a branch open.
+pub(crate) type NodeIcon<S, N> = dyn Fn(&S, &N, bool, bool) -> Option<Icon> + Send + Sync;
+
+/// The icons of the nodes of a tree or a tree grid as it renders.
+pub(crate) struct NodeIcons<'a, S, N> {
+    pub(crate) own: TreeIcons,
+    pub(crate) node: Option<&'a NodeIcon<S, N>>,
+    pub(crate) state: &'a S,
+    pub(crate) json: bool,
+}
+
+impl<S, N> NodeIcons<'_, S, N> {
+    fn of(&self, node: &N, branch: bool, expanded: bool) -> Option<Icon> {
+        self.node.and_then(|icon| icon(self.state, node, !branch, expanded))
+    }
+
+    /// Writes the icon of `node`; a branch the browser opens has its own in both states as attributes too.
+    pub(crate) fn write(&self, out: &mut HtmlWriter, node: &N, branch: bool, expanded: bool) {
+        out.markup("<span class=\"antilia-tree-icon\" aria-hidden=\"true\"");
+        if self.json && branch {
+            for (attribute, expanded) in [(ICON_ATTRIBUTE, false), (ICON_OPEN_ATTRIBUTE, true)] {
+                if let Some(icon) = self.of(node, branch, expanded) {
+                    out.attribute(attribute, &icon.markup());
+                }
+            }
+        }
+        out.markup(">");
+        let icon = self.of(node, branch, expanded).unwrap_or(match (branch, expanded) {
+            (false, _) => self.own.leaf,
+            (true, false) => self.own.folder,
+            (true, true) => self.own.folder_open,
+        });
+        icon.write(out);
+        out.markup("</span>");
     }
 }
 
@@ -858,7 +925,7 @@ where
         let tree = self.tree(state)?;
         let template = crate::table::template(markup, cx)?;
         let shown = self.shown_nodes(state, tree)?;
-        let icons = (self.icons)(state);
+        let icons = self.icons_of(state);
         let texts = Texts::of(cx)?;
         let label = self.label.as_deref().map(|key| cx.text(key)).transpose()?;
         let empty = cx.text("antilia-tree-empty")?;
@@ -929,7 +996,7 @@ where
         out.markup("</p>");
         if self.json {
             write_part(out, "node", |out| out.trusted(&TrustedHtml::trust(template)));
-            write_icon_parts(out, &icons);
+            write_icon_parts(out, &icons.own);
         }
         cx.close_tag(markup);
         Ok(())
@@ -961,8 +1028,9 @@ where
         _cx: &'a ResourceContext<'_>,
     ) -> BoxFuture<'a, Result<Answer>> {
         let answer = if self.json && name == CHILDREN_RESOURCE {
-            self.tree(state)
-                .and_then(|tree| branch_children(&self.provider, &tree.expanded, params, state, &|_| {}))
+            self.tree(state).and_then(|tree| {
+                branch_children(&self.provider, &tree.expanded, params, &self.icons_of(state), &|_| {})
+            })
         } else {
             Err(Error::new(
                 ErrorKind::NotFound,
