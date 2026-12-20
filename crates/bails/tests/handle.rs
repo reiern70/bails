@@ -1,7 +1,10 @@
 //! Handles (#1373): a handler adds and focuses components by the handle they carry, not by their paths; of several
 //! that carry one, those nearest to the component whose event runs.
 
-use bails::{App, Component, ComponentExt, Handle, Label, Link, ListView, Mode, Page, PageContext, Result, template};
+use bails::{
+    App, Component, ComponentExt, Handle, Label, Link, ListView, Markup, Mode, Page, PageContext, RenderContext,
+    Result, template,
+};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +13,9 @@ struct HandledView;
 
 #[template("templates/handled_panel.html")]
 struct CounterPanel;
+
+#[template("templates/naming.html")]
+struct NamingView;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Counts {
@@ -118,4 +124,80 @@ async fn a_handle_nothing_carries_and_a_focus_of_two_are_errors() {
         tester.click(link).await;
         assert_eq!(tester.status(), 500, "{link}");
     }
+}
+
+/// Writes the paths its handles have while it renders.
+struct Names(Vec<Handle>);
+
+impl Component<Counts> for Names {
+    fn render(&self, markup: &Markup, _: &Counts, cx: &mut RenderContext<'_>) -> Result<()> {
+        let paths: Vec<String> = self
+            .0
+            .iter()
+            .map(|handle| match cx.path_of(handle) {
+                Ok(path) => path.to_string(),
+                Err(error) => error.to_string(),
+            })
+            .collect();
+        cx.open_tag(markup);
+        cx.out().text(&paths.join("|"));
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+}
+
+struct NamingPage;
+
+impl Page for NamingPage {
+    type Params = ();
+    type State = Counts;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Counts> {
+        Ok(Counts::default())
+    }
+
+    fn build(_counts: &Counts) -> Box<dyn Component<Counts>> {
+        let top = Handle::new();
+        let twice = Handle::new();
+        let in_row = Handle::new();
+        Box::new(NamingView {
+            top: Link::new(|_: &mut Counts, cx| cx.add("names")).handle(top),
+            first: Label::new(|_: &Counts| "").handle(twice),
+            second: Label::new(|_: &Counts| "").handle(twice),
+            names: Names(vec![top, twice, Handle::new()]),
+            rows: ListView::new(
+                |_: &Counts| vec![1_u64, 2],
+                move |_key: u64| naming_view::Rows {
+                    here: Label::new(|_: &Counts| "").handle(in_row),
+                    names: Names(vec![in_row, top]),
+                },
+            ),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_component_finds_the_path_of_a_handle_while_it_renders() {
+    let app = App::builder().mount::<NamingPage>("/").mode(Mode::Development).build();
+    let mut tester = Tester::new(app);
+    tester.get("/").await;
+    tester
+        .assert_text("rows:1:names", "rows:1:here|top")
+        .assert_text("rows:2:names", "rows:2:here|top");
+    let names = tester.element("names").expect("the names").text().to_owned();
+    assert!(names.starts_with("top|"), "{names}");
+    assert!(names.contains("2 components"), "two as near: {names}");
+    assert!(
+        names.contains("no component on the page carries the handle made at"),
+        "{names}"
+    );
+
+    // An answer that renders a part of the page finds what it does not render.
+    tester.click("top").await;
+    tester.assert_updated("names").assert_not_updated("top");
+    assert_eq!(tester.element("names").expect("the names").text(), names);
 }
