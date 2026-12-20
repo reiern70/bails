@@ -2375,24 +2375,31 @@ async fn the_address_book_filters_by_a_box_ticked_and_a_value_found_and_shows_a_
     let (_server, browser, tab) = page("/address-book").await;
     let count = "document.querySelector('.contacts__count').textContent";
     tab.click(&by_id(
-        "bails-split:first:filters:facets:country:collapsible:values:DE:chosen",
+        "bails-split:first:filters:facets:country:collapsible:list:values:DE:chosen",
     ))
     .await;
     tab.wait_for(&format!("{count} === '285 of 2,500 contacts'")).await;
 
     tab.type_into("input[placeholder='Find a profession…']", "pil").await;
-    tab.wait_for(
-        "[...document.querySelectorAll('[role=option]')].some((option) => option.textContent.trim() === 'Pilot')",
-    )
-    .await;
-    tab.run(
-        "[...document.querySelectorAll('[role=option]')].find((option) => option.textContent.trim() === 'Pilot').click()",
-    )
-    .await;
+    let pilot = "[...document.querySelectorAll('[role=option]')].find((option) => /^Pilot\\d+$/.test(option.textContent.trim()))";
+    tab.wait_for(&format!("{pilot} !== undefined")).await;
+    let found = tab
+        .eval::<String>(&format!(
+            "{pilot}.querySelector('.contacts-facet__suggestion > .contacts-facet__count').textContent"
+        ))
+        .await;
+    tab.run(&format!("{pilot}.click()")).await;
     tab.wait_for(&format!(
         "{count} !== '285 of 2,500 contacts' && document.querySelectorAll('.contacts__chip').length === 2"
     ))
     .await;
+    assert_eq!(
+        tab.eval::<String>(count).await,
+        format!("{found} of 2,500 contacts"),
+        "the count suggested is what choosing the value leaves"
+    );
+    tab.wait_for("document.querySelectorAll('.contacts-facet__list.antilia-scrollbar-host').length === 3")
+        .await;
 
     tab.click("[data-dt-action='contacts-card']").await;
     tab.wait_for(&opened("card_dialog")).await;
