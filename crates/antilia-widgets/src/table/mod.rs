@@ -1147,6 +1147,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     }
 
     /// Whether the selection is cleared when the table shows another page: it is kept by default.
+    /// Sorting clears it either way.
     pub fn clear_selection_on_navigation(mut self, clear: bool) -> Self {
         self.navigating.clear_on_turn = clear;
         self
@@ -2064,6 +2065,7 @@ where
             }
             _ if action.starts_with(SORT_ACTION_PREFIX) => {
                 self.sort(&action[SORT_ACTION_PREFIX.len()..], state)?;
+                self.deselect_all(state, cx)?;
                 self.tell(&self.navigating.on_navigation, state, cx);
                 cx.add(path);
             }
@@ -2413,7 +2415,15 @@ where
 
     /// Clears the selection once the table shows another page, when it is told to.
     fn turned(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
-        if !self.navigating.clear_on_turn || self.selection == Selection::None {
+        if self.navigating.clear_on_turn {
+            self.deselect_all(state, cx)?;
+        }
+        Ok(())
+    }
+
+    /// Clears the selection and tells its handler, if a row is selected.
+    fn deselect_all(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        if self.selection == Selection::None {
             return Ok(());
         }
         let Some(table) = self.table_mut(state)?.selection_mut() else {
