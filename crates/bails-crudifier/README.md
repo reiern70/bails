@@ -27,7 +27,7 @@ curl -fLO https://raw.githubusercontent.com/reiern70/bails/main/deploy/admin/com
 docker compose up --wait
 ```
 
-The first time, Docker downloads the images, some @SIZE@, and the databases are loaded, which takes a minute or so. The
+The first time, Docker downloads the images, some 300 MB, and the databases are loaded, which takes a minute or so. The
 applications are then at:
 
 | Application | Address |
