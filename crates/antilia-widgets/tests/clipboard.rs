@@ -46,6 +46,7 @@ impl Page for CopyPage {
                 order.number = "B-2".to_owned();
                 cx.add("plain");
             }),
+            share: Link::new(|order: &mut Order, cx| Clipboard::copy(cx, order.number.clone())),
         })
     }
 }
@@ -103,6 +104,7 @@ fn app(texts: Option<Texts>) -> App {
     let mut builder = App::builder()
         .mount::<CopyPage>("/")
         .mount::<VoidPage>("/void")
+        .mount::<LongPage>("/long")
         .mount::<ContractPage>("/contract")
         .widgets()
         .mode(Mode::Development);
@@ -233,6 +235,55 @@ async fn an_update_writes_the_text_to_copy_anew() {
     tester
         .assert_updated("plain")
         .assert_attribute("plain", "data-antilia-copy", "B-2");
+}
+
+#[tokio::test]
+async fn an_answer_copies_a_text_the_server_makes() {
+    let mut tester = page(None).await;
+
+    tester.click("share").await;
+
+    tester.assert_status(StatusCode::OK);
+    let calls = tester.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].name, "antilia.clipboard.copy");
+    assert_eq!(calls[0].args, [serde_json::json!({ "text": r#"A-1 "<&>'"# })]);
+}
+
+#[template("templates/clipboard_long.html")]
+struct LongView;
+
+/// A page that copies the longest text, and one a character longer, each character of two UTF-16 code units.
+struct LongPage;
+
+impl Page for LongPage {
+    type Params = ();
+    type State = ();
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<()> {
+        Ok(())
+    }
+
+    fn build(_: &()) -> Box<dyn Component<()>> {
+        const LONGEST: usize = Clipboard::MAX_TEXT / 2;
+        Box::new(LongView {
+            longest: Link::new(|_: &mut (), cx| Clipboard::copy(cx, "😀".repeat(LONGEST))),
+            longer: Link::new(|_: &mut (), cx| Clipboard::copy(cx, "😀".repeat(LONGEST + 1))),
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_answer_copies_no_text_longer_than_the_browser_takes() {
+    let mut tester = Tester::new(app(None));
+    tester.start::<LongPage>(()).await;
+
+    tester.click("longest").await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(tester.calls().len(), 1);
+
+    tester.click("longer").await;
+    tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[tokio::test]

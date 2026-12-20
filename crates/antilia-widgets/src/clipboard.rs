@@ -30,11 +30,17 @@
 
 use bails::component::{child_of, for_each_child_of};
 use bails::markup::ElementKind;
-use bails::{Child, Children, Component, Error, ErrorKind, Head, Markup, Model, RenderContext, Result, WithChildren};
+use bails::{
+    Child, Children, Component, Error, ErrorKind, EventContext, Head, Markup, Model, RenderContext, Result,
+    WithChildren,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::look::{Look, Part};
 use crate::{assets, modules};
+
+/// The function of the module that copies a text an answer sends.
+const COPY_CALL: &str = "antilia.clipboard.copy";
 
 /// The check mark: a path in a box of 24 by 24, drawn in the text's color.
 const CHECK_MARK: &str = concat!(
@@ -63,6 +69,38 @@ pub struct Clipboard<M = (), C = ()> {
 }
 
 impl Clipboard {
+    /// The longest text [`copy`](Self::copy) sends, in UTF-16 code units, as the browser counts them.
+    pub const MAX_TEXT: usize = 64 * 1024;
+
+    /// Copies `text` to the clipboard once the Ajax answer is applied, without a check mark: a text the server makes on
+    /// the click, as a link or a token. The page needs the module, which a [`Clipboard`] or [`copying`] asks for, and
+    /// the browser may refuse a copy that comes long after the user's action. A text longer than
+    /// [`MAX_TEXT`](Self::MAX_TEXT) is not copied: the event [fails](EventContext::fail), with an error of
+    /// kind [`Internal`](ErrorKind::Internal).
+    ///
+    /// ```
+    /// use antilia_widgets::Clipboard;
+    /// use bails::{EventContext, Link};
+    ///
+    /// let share = Link::new(|token: &mut String, cx: &mut EventContext<'_>| {
+    ///     Clipboard::copy(cx, format!("https://example.com/shared/{token}"));
+    /// });
+    /// # let _ = share;
+    /// ```
+    pub fn copy(cx: &mut EventContext<'_>, text: impl Into<String>) {
+        let text = text.into();
+        let length = text.encode_utf16().count();
+        if length > Self::MAX_TEXT {
+            let most = Self::MAX_TEXT;
+            cx.fail(Error::new(
+                ErrorKind::Internal,
+                format!("a text of {length} characters is not copied, more than {most}"),
+            ));
+            return;
+        }
+        cx.call(COPY_CALL, vec![serde_json::json!({ "text": text })]);
+    }
+
     /// A component whose element copies the text `text` reads from the page state, when it is clicked.
     pub fn copying<S, M>(text: M) -> Clipboard<impl Model<S, Value = ClipboardOptions>>
     where
