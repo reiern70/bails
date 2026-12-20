@@ -9,13 +9,13 @@ mod markup_contract;
 
 use std::collections::BTreeSet;
 
-use antilia_widgets::{DatePicker, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{DatePicker, WidgetTextsExt, WidgetsExt, ZonedDatePicker};
 use bails::{
     App, Button, Component, ComponentExt, FeedbackPanel, Form, Label, Link, Mode, Page, PageContext, Result, Texts,
     lens, template,
 };
 use bails_test::Tester;
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use http::StatusCode;
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
@@ -181,6 +181,45 @@ impl Page for ReadOnlyPage {
     }
 }
 
+#[template("templates/date_picker_readonly_when.html")]
+struct ReadOnlyWhenView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Visit {
+    day: Option<NaiveDate>,
+    moment: Option<DateTime<Utc>>,
+    closed: bool,
+}
+
+/// A page whose date pickers are `readonly` while the state says so.
+struct ReadOnlyWhenPage;
+
+impl Page for ReadOnlyWhenPage {
+    type Params = ();
+    type State = Visit;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Visit> {
+        Ok(Visit::default())
+    }
+
+    fn build(_visit: &Visit) -> Box<dyn Component<Visit>> {
+        Box::new(ReadOnlyWhenView {
+            turn: Link::new(|visit: &mut Visit, cx| {
+                visit.closed = !visit.closed;
+                for path in ["form:day", "form:fixed", "form:moment"] {
+                    cx.add(path);
+                }
+            }),
+            form: Form::new(read_only_when_view::Form {
+                day: DatePicker::new(lens!(Visit => day)).set_attribute("readonly", |visit: &Visit| visit.closed),
+                fixed: DatePicker::new(lens!(Visit => day)).set_attribute("readonly", |visit: &Visit| visit.closed),
+                moment: ZonedDatePicker::new(lens!(Visit => moment), |_: &Visit| Utc)
+                    .set_attribute("readonly", |visit: &Visit| visit.closed.then_some("readonly")),
+            }),
+        })
+    }
+}
+
 #[template("templates/date_picker_contract.html")]
 struct ContractView;
 
@@ -249,6 +288,7 @@ fn app() -> App {
         .mount::<BrokenPage>("/broken")
         .mount::<JapanPage>("/japan")
         .mount::<ReadOnlyPage>("/read-only")
+        .mount::<ReadOnlyWhenPage>("/read-only-when")
         .mount::<NoLocalePage>("/no-locale")
         .mount::<ContractPage>("/date-pickers")
         .texts(texts)
@@ -620,6 +660,28 @@ async fn a_readonly_date_picker_has_a_readonly_box_and_a_disabled_button() {
         assert!(day.contains(part), "{part} in {day}");
     }
     assert!(!day.contains("antilia-datepicker-disabled"), "{day}");
+}
+
+#[tokio::test]
+async fn the_state_makes_a_date_picker_readonly_and_back() {
+    let mut tester = Tester::new(app());
+    tester.set_header(ACCEPT_LANGUAGE, "en");
+    tester.start::<ReadOnlyWhenPage>(()).await;
+    // The template's `readonly` of `fixed` goes while the state says no.
+    for closed in [false, true, false] {
+        for path in ["form:day", "form:fixed", "form:moment"] {
+            let picker = written(&tester, path);
+            let (wrapper, rest) = picker.split_once('>').expect("the wrapper");
+            assert!(!wrapper.contains("readonly"), "{wrapper}");
+            let (control, rest) = rest.split_once('>').expect("the control");
+            assert_eq!(control.contains(" readonly"), closed, "{control}");
+            let (field, _) = rest.split_once("antilia-datepicker-popup").expect("the field");
+            assert_eq!(field.contains(r#" readonly="">"#), closed, "{field}");
+            assert_eq!(field.contains(r#" disabled="">"#), closed, "{field}");
+        }
+        tester.click("turn").await;
+        tester.assert_updated("form:day");
+    }
 }
 
 #[tokio::test]

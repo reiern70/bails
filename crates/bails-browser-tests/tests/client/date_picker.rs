@@ -30,6 +30,8 @@ struct Dates {
     fixed: Option<NaiveDate>,
     /// Whether the day is disabled: the server refuses its change, though the page still sends it.
     locked: bool,
+    /// Whether the meeting is read-only.
+    closed: bool,
     /// What happened last.
     said: String,
 }
@@ -58,6 +60,10 @@ impl Page for DatesPage {
                 dates.locked = true;
                 cx.keep_page();
             }),
+            close: Link::new(|dates: &mut Dates, cx| {
+                dates.closed = !dates.closed;
+                cx.add("form:meeting");
+            }),
             again: Link::new(|_: &mut Dates, cx| cx.add("form:day")),
             said: Label::new(|dates: &Dates| dates.said.clone()).with_markup_id(),
             messages: FeedbackPanel::new().with_markup_id(),
@@ -75,7 +81,8 @@ impl Page for DatesPage {
                     .on_update("change", |dates: &mut Dates, cx| {
                         dates.said = format!("meeting {}", shown(dates.meeting));
                         cx.add("said");
-                    }),
+                    })
+                    .set_attribute("readonly", |dates: &Dates| dates.closed),
                 fixed: DatePicker::new(lens!(Dates => fixed)),
                 send: Button::new(|dates: &mut Dates, _| {
                     dates.said = format!("sent {} / {}", shown(dates.day), shown(dates.meeting));
@@ -773,6 +780,32 @@ async fn a_readonly_date_is_not_changed_by_mouse_or_keyboard() {
     tab.press_alt("ArrowDown").await;
     assert!(tab.eval::<bool>(&closed(fixed)).await, "Alt+ArrowDown opens nothing");
     holding(&tab, fixed, "2027-02-14", "02/14/2027").await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_state_makes_a_date_read_only_and_back() {
+    let (_server, browser, tab) = page("en").await;
+    let meeting = "form:meeting";
+    let read_only = |on: bool| {
+        format!(
+            "{0}.readOnly === {on} && {1}.readOnly === {on} && {0}.nextElementSibling.disabled === {on}",
+            element(&text(meeting)),
+            element(&input(meeting))
+        )
+    };
+
+    tab.run("byPath('close').click()").await;
+    until(&tab, meeting, &read_only(true)).await;
+    tab.run(&format!("{}.focus()", element(&text(meeting)))).await;
+    tab.press_alt("ArrowDown").await;
+    assert!(tab.eval::<bool>(&closed(meeting)).await, "Alt+ArrowDown opens nothing");
+
+    tab.run("byPath('close').click()").await;
+    until(&tab, meeting, &read_only(false)).await;
+    tab.click(&toggle(meeting)).await;
+    until(&tab, meeting, &open(meeting)).await;
     browser.close().await;
 }
 
