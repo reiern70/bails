@@ -152,6 +152,7 @@ mod csp_reports;
 mod debug;
 mod detach;
 mod development;
+pub(crate) mod document;
 mod downloads;
 mod errors;
 mod expired;
@@ -198,9 +199,11 @@ use tower_service::Service;
 
 pub use detach::Detach;
 pub use development::PeerAddress;
+pub use document::Document;
 pub(crate) use errors::ShownError;
 pub use errors::{DefaultErrorPages, ErrorPage, ErrorPages};
 pub use expired::ExpiredPages;
+use expired::Restarted;
 pub use host::PageHost;
 use pages::PageType;
 use panics::Panic;
@@ -223,8 +226,8 @@ use crate::head::{GlobalHeadItem, HeadDecorator, PageHead};
 use crate::headers::{Csp, CspNonce, REPORT_PATH, SecurityHeaders};
 use crate::https::{self, Https, OverHttps};
 use crate::lifecycle::{
-    ApplicationListener, Begun, ComponentListener, Mapped, Named, OverSocket, PageListener, PageStart, RequestListener,
-    Resolved, SessionListener, Tracked, Unmatched, UrlListener, tell_pages,
+    ApplicationListener, Begun, ComponentListener, Mapped, Named, OverSocket, PageListener, RequestListener, Resolved,
+    SessionListener, Tracked, Unmatched, UrlListener,
 };
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
@@ -490,6 +493,8 @@ pub struct AppBuilder {
     page_duplicate_tabs: Vec<(TypeId, &'static str, DuplicateTabs)>,
     compression: crate::Compression,
     page_compression: Vec<(TypeId, crate::Compression)>,
+    /// The pages whose events run on the page started again when its version expired (#1126).
+    expired_events: Vec<(TypeId, &'static str)>,
     page_hosts: Vec<TypeId>,
     kept_pages: usize,
     state_per_tab: bool,
@@ -618,6 +623,7 @@ impl Default for AppBuilder {
             page_duplicate_tabs: Vec::new(),
             compression: crate::Compression::off(),
             page_compression: Vec::new(),
+            expired_events: Vec::new(),
             page_hosts: Vec::new(),
             kept_pages: 1000,
             state_per_tab: false,
@@ -1292,6 +1298,34 @@ impl AppBuilder {
         self
     }
 
+    /// Runs an event of page `P` whose version expired on the page started again (#1126), as Wicket's stateless forms
+    /// and `setCallListenerAfterExpiry` do: a form left open past the [state's time to live](Self::state_ttl), or past
+    /// a restart of the server, still submits what the user typed. By default no such event runs, as
+    /// [`expired_pages`](Self::expired_pages) says. `P` may be mounted before or after.
+    ///
+    /// The page starts as a fresh visit to the event's URL does: the [access rules](crate::access) and the page
+    /// listeners' [`making`](crate::lifecycle::PageListener::making) guard it, and [`init`](crate::Page::init) makes its
+    /// state from the URL's parameters alone, so what earlier events did to the state is lost. The event then runs on
+    /// it, and the browser goes to the version it made, by Ajax too, without what the handler asked to update or
+    /// download there. An event whose component the page started again does not show is answered as one that expired.
+    ///
+    /// The session must live on: an event without it, or with a wrong request token or link key, is refused as ever.
+    /// Sent twice, the event runs once, for as long as the new version is kept. The server no longer knows whether an
+    /// event of the same render ran before the state was gone, so turn this on for pages whose events may run again,
+    /// such as a sign-in or a search.
+    ///
+    /// A submit with a file field still expires, as does a link when the store does not tell
+    /// [the page of its token](crate::StateStore::instance_of).
+    ///
+    /// # Panics
+    ///
+    /// In [`build`](Self::build), when `P` is not mounted as a page: a mistake of the code, found at startup.
+    pub fn run_expired_events_of<P: DataPage>(mut self) -> Self {
+        self.expired_events
+            .push((TypeId::of::<P>(), std::any::type_name::<P>()));
+        self
+    }
+
     /// Reaches the application over HTTPS at the host and port of `https` (#184), as Wicket's `HttpsConfig`: a request
     /// that came over plain HTTP for a page that [requires HTTPS](Self::require_https), or for anything with
     /// [`Https::everywhere`], is sent there with a `308` when it is a `GET` or a `HEAD`, and refused with a `403`
@@ -1918,6 +1952,12 @@ impl AppBuilder {
             self.https_pages.is_empty() || self.https.is_some(),
             "pages require HTTPS, but the application has no `AppBuilder::https` that names where to send them"
         );
+        for (type_id, name) in &self.expired_events {
+            assert!(
+                self.routes.mounts_page(*type_id),
+                "run_expired_events_of names {name}, which is not mounted as a page"
+            );
+        }
         if self.language_prefix {
             for language in self.texts.languages() {
                 let tag = language.to_string();
@@ -2097,6 +2137,7 @@ impl AppBuilder {
                 duplicate_tabs,
                 compression: self.compression,
                 page_compression: self.page_compression.into_iter().collect(),
+                expired_events: self.expired_events.into_iter().map(|(type_id, _)| type_id).collect(),
                 kept: self.page_hosts.into_iter().collect(),
                 kept_trees: host::KeptTrees::new(self.kept_pages),
                 state_per_tab: self.state_per_tab,
@@ -2283,6 +2324,8 @@ pub(crate) struct Inner {
     /// How the Ajax answers are compressed (#768), and how those of the pages that say otherwise.
     pub(crate) compression: crate::Compression,
     pub(crate) page_compression: HashMap<TypeId, crate::Compression>,
+    /// The pages whose events run on the page started again when its version expired (#1126).
+    expired_events: HashSet<TypeId>,
     /// The pages whose trees are kept between requests (#767), and the trees.
     pub(crate) kept: HashSet<TypeId>,
     pub(crate) kept_trees: host::KeptTrees,
@@ -2369,6 +2412,8 @@ pub(crate) struct Exchange {
     /// The version the request spent a render for (#176), until it saves what its event made: should it fail before,
     /// the page as it was is saved as that version, marked as failed.
     unsaved: std::sync::Mutex<Option<renders::Unsaved>>,
+    /// Whether the state of its event's page was gone, so the event runs on the page started again (#1126).
+    restarted: AtomicBool,
     /// The place for detached events the request holds, once its event was detached (#176).
     detached: std::sync::Mutex<Option<detach::Place>>,
     /// The browser tab its event came from (#576), with [`AppBuilder::state_per_tab`].
@@ -2384,6 +2429,11 @@ pub(crate) struct Exchange {
 }
 
 impl Exchange {
+    /// Whether the event runs on the page started again, as its version was gone (#1126).
+    pub(crate) fn is_restarted(&self) -> bool {
+        self.restarted.load(Ordering::Relaxed)
+    }
+
     /// A request of `parts` with a new session, for the tests of what reads it.
     #[cfg(test)]
     pub(crate) fn for_tests<S: SessionData>(parts: Parts) -> Self {
@@ -2398,6 +2448,7 @@ impl Exchange {
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked: None,
@@ -2426,6 +2477,7 @@ impl Exchange {
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked: None,
@@ -2979,6 +3031,7 @@ impl Inner {
             resource,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked,
@@ -3218,12 +3271,9 @@ impl Inner {
         // The page listeners hear of a page whose state is gone (#181).
         if let Err(failure) = &answered
             && failure.error.kind() == ErrorKind::Expired
-            && !self.page_listeners.is_empty()
+            && !exchange.is_restarted()
         {
-            let start = PageStart::new(page.page_type(), route.pattern(), None, &exchange.parts.extensions);
-            tell_pages(&self.page_listeners, self.forward_panics, |listener| {
-                listener.expired(&start)
-            });
+            self.tell_expired(page, route, exchange);
         }
         match (answered, recreating) {
             (Err(failure), Some((path_params, notice))) if failure.error.kind() == ErrorKind::Expired => {
@@ -3321,10 +3371,11 @@ impl Inner {
             Some(event) if method == Method::POST => {
                 // A link's URL posted by the client, or by hand: the request token guards it, not the link's key.
                 let event = event.split_once(LINK_KEY_SEPARATOR).map_or(event, |(event, _)| event);
-                self.event(page, route, exchange, body, query, event).await
+                self.event(page, route, exchange, body, (path_params, query), event)
+                    .await
             }
             Some(event) if method == Method::GET && event.contains(LINK_KEY_SEPARATOR) => {
-                self.link(page, route, exchange, query, event).await
+                self.link(page, route, exchange, (path_params, query), event).await
             }
             Some(event) if event.contains(LINK_KEY_SEPARATOR) => Err(Failure::method_not_allowed("GET, POST")),
             Some(_) => Err(Failure::method_not_allowed("POST")),
@@ -3341,7 +3392,7 @@ impl Inner {
         page: &dyn pages::PageHandler,
         route: &Route,
         exchange: &Exchange,
-        query: &[(String, String)],
+        (path_params, query): routes::UrlParams<'_>,
         event: &str,
     ) -> Result<Response<Body>, Failure> {
         if !security::is_same_origin(&exchange.parts, &self.origins) {
@@ -3366,10 +3417,31 @@ impl Inner {
                 return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
             }
             let (token, render) = self.open_render(exchange, token)?;
-            let stored = self.load(exchange, &token).await?;
-            if !exchange.session.link_keys(stored.key.instance).is_key(target, key) {
-                return Err(Error::new(ErrorKind::Forbidden, "the link's key is wrong").into());
-            }
+            let is_key = |instance| match exchange.session.link_keys(instance).is_key(target, key) {
+                true => Ok(()),
+                false => Err(Error::new(ErrorKind::Forbidden, "the link's key is wrong")),
+            };
+            let stored = match self.load(exchange, &token).await {
+                Err(error) if self.restarts(page, &error) => {
+                    // The key is of the instance that is gone, which the token still names.
+                    let Some(instance) = self.store.instance_of(&exchange.session_id(), &token) else {
+                        return Err(error.into());
+                    };
+                    is_key(instance)?;
+                    match self
+                        .restart(page, route, exchange, (path_params, query), (&token, render))
+                        .await?
+                    {
+                        Restarted::Made(stored) => stored,
+                        Restarted::Answered(response) => return Ok(response),
+                    }
+                }
+                loaded => {
+                    let stored = loaded?;
+                    is_key(stored.key.instance)?;
+                    stored
+                }
+            };
             let event = Event::new(name, query.iter().cloned().collect());
             let render = pages::EventRender::Unspent(render, token);
             Ok(page.event(self, route, exchange, stored, path, event, render).await?)
@@ -3423,7 +3495,7 @@ impl Inner {
         route: &Route,
         exchange: &Exchange,
         body: B,
-        query: &[(String, String)],
+        (path_params, query): routes::UrlParams<'_>,
         event: &str,
     ) -> Result<Response<Body>, Failure>
     where
@@ -3479,8 +3551,21 @@ impl Inner {
                         .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
                     let (token, render) = self.open_render(exchange, token)?;
                     // A call beside an upload spends nothing: the upload spent the render, or will (#811).
-                    let stored = self.load(exchange, &token).await?;
-                    let render = if exchange.ajax && field(BESIDE_FIELD) == Some("1") {
+                    let beside = exchange.ajax && field(BESIDE_FIELD) == Some("1");
+                    let stored = match self.load(exchange, &token).await {
+                        // A file field's grant is of the instance that is gone.
+                        Err(error) if !beside && instances.is_empty() && self.restarts(page, &error) => {
+                            match self
+                                .restart(page, route, exchange, (path_params, query), (&token, render))
+                                .await?
+                            {
+                                Restarted::Made(stored) => stored,
+                                Restarted::Answered(response) => return Ok(response),
+                            }
+                        }
+                        loaded => loaded?,
+                    };
+                    let render = if beside {
                         pages::EventRender::Beside(token)
                     } else {
                         pages::EventRender::Unspent(render, token)

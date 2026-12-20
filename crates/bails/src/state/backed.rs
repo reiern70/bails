@@ -316,6 +316,10 @@ fn let_go() -> Error {
 }
 
 impl<B: Backing> StateStore for BackedStore<B> {
+    fn instance_of(&self, _session: &SessionId, token: &StateToken) -> Option<InstanceId> {
+        parse(token).map(|(instance, _)| instance)
+    }
+
     fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, Result<StateToken>> {
         Box::pin(async move {
             for _ in 0..TRIES {
