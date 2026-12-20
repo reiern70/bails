@@ -27,7 +27,8 @@ use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderConte
 /// - [`Probe::Form`]: `true` for [`independent`](FormHandler::independent) and
 ///   [`validates_as_typed`](FormHandler::validates_as_typed), and [`SentTwice::Runs`] for
 ///   [`sent_twice`](FormHandler::sent_twice);
-/// - [`Probe::Field`]: `true` for [`takes_files`](Field::takes_files), [`Probe::MAX_LENGTH`] for
+/// - [`Probe::Field`]: `true` for [`takes_files`](Field::takes_files) and [`always_required`](Field::always_required),
+///   [`Probe::MAX_LENGTH`] for
 ///   [`max_length`](Field::max_length), and `false` for [`keeps_input`](Field::keeps_input);
 /// - [`Probe::Button`]: `false` for [`validates`](Submitter::validates);
 ///
@@ -85,6 +86,7 @@ impl Probe {
             }
             (Probe::Field, Some(FormPart::Field(field))) => {
                 self.check("Field::takes_files", field.takes_files(), true);
+                self.check("Field::always_required", field.always_required(), true);
                 self.check("Field::max_length", field.max_length(), Some(Self::MAX_LENGTH));
                 self.check("Field::keeps_input", field.keeps_input(), false);
             }
@@ -207,6 +209,10 @@ impl<S> FormHandler<S> for Probe {
 }
 
 impl<S> Field<S> for Probe {
+    fn always_required(&self) -> bool {
+        true
+    }
+
     fn update<'a>(
         &'a self,
         _input: &'a [String],

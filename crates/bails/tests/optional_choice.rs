@@ -131,6 +131,14 @@ async fn the_choice_is_checked_as_a_value_of_its_own_type() {
 }
 
 #[tokio::test]
+async fn the_label_of_a_required_field_says_so() {
+    tester(None)
+        .await
+        .assert_contains(r#"<label class="bails-required" for="bails-form:country">Country</label>"#)
+        .assert_contains(r#"<label for="bails-form:size">Size</label>"#);
+}
+
+#[tokio::test]
 async fn the_empty_option_s_label_is_a_text_of_the_field() {
     let texts = Texts::builder()
         .add_template("optional_choice", "es", "form-size-empty-choice = Sin talla")

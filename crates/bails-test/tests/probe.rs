@@ -117,6 +117,10 @@ impl Field<()> for Wrapper {
         Box::pin(ready(Ok(())))
     }
 
+    fn always_required(&self) -> bool {
+        matches!(self.part(), FormPart::Field(field) if self.forwards && field.always_required())
+    }
+
     fn takes_files(&self) -> bool {
         matches!(self.part(), FormPart::Field(field) if self.forwards && field.takes_files())
     }
