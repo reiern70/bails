@@ -105,21 +105,30 @@ impl Page for BrokenPage {
     }
 }
 
-/// A page whose date picker counts its weeks and hours as Panama does, whatever the request's locale.
-struct PanamaPage;
+#[template("templates/stay_japan.html")]
+struct JapanView;
 
-impl Page for PanamaPage {
+/// A page whose date picker has the calendar of Japan, whatever the request's locale.
+struct JapanPage;
+
+impl Page for JapanPage {
     type Params = ();
     type State = Stay;
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Stay> {
-        Ok(Stay::default())
+        Ok(Stay {
+            arrival: NaiveDate::from_ymd_opt(2026, 12, 8),
+            ..Stay::default()
+        })
     }
 
     fn build(_stay: &Stay) -> Box<dyn Component<Stay>> {
-        Box::new(BrokenView {
-            form: Form::new(broken_view::Form {
-                day: DatePicker::new(lens!(Stay => arrival)).configure(|options| options.locale = Some("es-PA".into())),
+        Box::new(JapanView {
+            messages: FeedbackPanel::new(),
+            form: Form::new(japan_view::Form {
+                day: DatePicker::new(lens!(Stay => arrival))
+                    .max("2026-12-31")
+                    .configure(|options| options.locale = Some("ja-JP".into())),
             }),
         })
     }
@@ -189,8 +198,10 @@ impl Page for ContractPage {
                     .min("2027-01-01T09:00")
                     .max("2027-12-31")
                     .configure(|options| options.minute_step = Some(15)),
-                meeting: DatePicker::new(lens!(Dates => meeting))
-                    .configure(|options| options.locale = Some("en-GB".into())),
+                meeting: DatePicker::new(lens!(Dates => meeting)).configure(|options| {
+                    options.first_day_of_week = Some(1);
+                    options.hour12 = Some(false);
+                }),
                 locked: DatePicker::new(lens!(Dates => locked)).enabled_when(|_: &Dates| false),
                 save: Button::new(|_: &mut Dates, _cx| {}),
             }),
@@ -210,7 +221,7 @@ fn app() -> App {
     App::builder()
         .mount::<StayPage>("/stay")
         .mount::<BrokenPage>("/broken")
-        .mount::<PanamaPage>("/panama")
+        .mount::<JapanPage>("/japan")
         .mount::<NoLocalePage>("/no-locale")
         .mount::<ContractPage>("/date-pickers")
         .texts(texts)
@@ -620,16 +631,37 @@ async fn the_weeks_and_the_clock_are_the_region_s_the_browser_asks_for() {
 }
 
 #[tokio::test]
-async fn the_locale_of_the_options_is_the_region_s_whatever_the_request_s() {
+async fn the_locale_of_the_options_gives_the_calendar_whatever_the_request_s() {
     let mut tester = Tester::new(app());
     tester.set_header(ACCEPT_LANGUAGE, "es");
 
-    tester.start::<PanamaPage>(()).await;
+    tester.start::<JapanPage>(()).await;
 
     tester.assert_status(StatusCode::OK);
     let day = written(&tester, "form:day");
-    assert!(day.contains(r#"data-first-day="0" "#), "{day}");
-    assert!(day.contains(r#"data-pattern="dd/MM/yyyy" "#), "{day}");
+    for part in [
+        r#"data-pattern="yyyy/MM/dd" data-first-day="0" "#,
+        r#"data-month-title="{year}年{month}" "#,
+        // The symbols and the labels are the page's language's.
+        r#"placeholder="aaaa/mm/dd" lang="ja-JP" value="2026/12/08""#,
+        r#"title="Mes anterior""#,
+        r#"<ol data-weekdays=""><li>日曜日</li><li>月曜日</li>"#,
+        "<li>12月</li>",
+        // The form sends ISO text.
+        r#"value="2026-12-08""#,
+    ] {
+        assert!(day.contains(part), "{part} in {day}");
+    }
+}
+
+#[tokio::test]
+async fn a_date_refused_is_told_as_the_locale_of_the_options_writes_it() {
+    let mut tester = Tester::new(app());
+    tester.start::<JapanPage>(()).await;
+
+    tester.form("form").fill("day", "2027-01-05").submit().await;
+
+    tester.assert_feedback("messages", &["day must be 2026/12/31 or earlier."]);
 }
 
 // Mistakes of the application.

@@ -259,6 +259,7 @@ pub(crate) fn mark_resizable(
         pixels(cx, "data-antilia-height", size.height);
     }
     if cx.is_enabled() {
+        cx.default_ajax_attributes(RESIZE_EVENT, bails::ajax::AjaxAttributes::new().no_veil());
         let url = cx.event_url(RESIZE_EVENT);
         cx.set_attribute(format!("{}{RESIZE_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
     } else {

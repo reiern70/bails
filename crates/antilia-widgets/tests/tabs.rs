@@ -585,8 +585,8 @@ async fn the_tabs_list_their_tabs_with_their_titles_before_their_panels() {
     );
     let billing = link(&tester, &tabs, "billing");
     assert!(
-        billing.contains("aria-selected=\"false\"") && billing.contains("tabindex=\"-1\""),
-        "{billing}"
+        billing.contains("aria-selected=\"false\"") && !billing.contains("tabindex"),
+        "Tab reaches it without scripts (#1116): {billing}"
     );
     for key in ["profile", "billing"] {
         let path = format!("tabs:{key}");

@@ -230,11 +230,14 @@
 //! | `already-sent` | | This form was already sent. Check it before you send it again. |
 //! | `input-not-kept` | | Name could not be kept, as the form held too much: type it again. |
 //! | `length-out-of-range` | `$min`, `$max` | Name must be between 2 and 40 characters long. |
+//! | `too-few`, `too-many` | `$min`, `$max` | Topics takes at least 2 choices. |
+//! | `count-out-of-range` | `$min`, `$max` | Topics takes between 2 and 4 choices. |
 //! | `too-small`, `too-large` | `$min`, `$max` | Name must be at least 18. |
 //! | `out-of-range` | `$min`, `$max` | Name must be between 1 and 9. |
 //! | `no-match` | `$pattern` | Name is not in the expected form. |
 //! | `not-an-email` | | Name must be an email address, such as `name@example.com`. |
 //! | `not-a-url` | `$schemes` | Name must be a web address, such as `https://example.com`. |
+//! | `not-a-card-number` | | Name must be a valid card number. |
 //! | `not-equal` | `$other` | Repeat must be the same as Email. |
 //! | `not-the-same` | | Repeat must match the field it repeats. |
 //! | `file-too-large` | `$file`, `$size` | Photo takes files of at most 2 MB: beach.png is larger. |
@@ -326,10 +329,12 @@ pub use panel::FieldPanel;
 pub(crate) use panel::{AroundParts, Reading};
 pub use text_choices::{ChoiceKey, TextChoices};
 pub use uploaded::UploadedFile;
+pub(crate) use validate::Later;
 #[cfg(feature = "regex")]
 pub use validate::Pattern;
 pub use validate::{
-    Email, Equal, EqualValue, FormTextsExt, Length, Range, Url, ValidationError, Validator, form_text_languages,
+    Awaiting, CardNetwork, Checked, Checks, Count, CreditCard, Email, Equal, EqualValue, FormTextsExt, Length, Range,
+    Unchecked, Url, ValidationError, Validator, form_text_languages, validate_within,
 };
 
 pub(crate) use file_fields::GRANT_SEPARATOR;

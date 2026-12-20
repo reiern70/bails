@@ -1178,7 +1178,10 @@ impl Tabbed<'_> {
             out.attribute("href", &tab.href);
             out.attribute("aria-selected", if tab.selected { "true" } else { "false" });
             out.attribute("aria-controls", &tab.panel);
-            out.attribute("tabindex", if tab.selected { "0" } else { "-1" });
+            // The link of another tab keeps its place in the order of Tab until the module takes it out (#1116).
+            if tab.selected {
+                out.markup(" tabindex=\"0\"");
+            }
             out.markup(">");
             if let Some(icon) = &tab.icon {
                 out.markup("<span");

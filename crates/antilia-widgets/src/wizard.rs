@@ -116,7 +116,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use bails::form::{FeedbackPanel, FormHandler, FormPart, Submitter, ValidationError, Validator};
+use bails::form::{FeedbackPanel, FormHandler, FormPart, Submitter, ValidationError, Validator, validate_within};
 use bails::{
     Announcement, Args, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext,
     Form, Head, Lens, Link, Markup, Model, PageContext, RenderContext, Result, Template, WithChildren,
@@ -568,8 +568,8 @@ impl<S, C: Children<S>> Wizard<S, C> {
             .iter()
             .filter(|(step, _)| steps.contains(&step.as_ref()))
             .filter_map(|(step, validator)| {
-                let error = validator.validate_in(state, cx).err()?;
-                Some(error.within(&format!("{BODY}{}{step}", ComponentPath::SEPARATOR)))
+                let within = format!("{BODY}{}{step}", ComponentPath::SEPARATOR);
+                validate_within(validator.as_ref(), state, cx, &within).err()
             })
             .collect()
     }

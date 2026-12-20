@@ -598,6 +598,16 @@ impl FeedbackPanel {
         Ok(Some(Scope { target, deep }))
     }
 
+    /// What the panel shows when its parent is at `parent`; `None` also for a path that is none, the panel's own error
+    /// when it renders.
+    fn shown_in(&self, parent: &ComponentPath) -> Option<Shown> {
+        let scope = self.scope(parent).ok().flatten()?;
+        Some(Shown {
+            scope,
+            taken: self.taken.clone(),
+        })
+    }
+
     /// The messages of the page's feedback the panel shows.
     fn messages(&self, cx: &RenderContext<'_>, markup: &Markup) -> Result<Vec<Message>> {
         let parent = cx.path().parent().unwrap_or_default();
@@ -674,15 +684,19 @@ pub(crate) struct Shown {
 }
 
 impl Shown {
-    fn holds(&self, message: &Message) -> bool {
+    pub(crate) fn holds(&self, message: &Message) -> bool {
         self.scope.holds(&message.path) && self.taken.takes(message)
     }
 }
 
-/// Finds the feedback panels a page shows, for a [fenced](FeedbackPanel::fenced) one (#949).
+/// Finds the feedback panels a page shows, for a [fenced](FeedbackPanel::fenced) one (#949) and for what shows the
+/// messages no panel does (#1211).
 pub(crate) trait PagePanels: Sync {
     /// What the visible panels show whose scopes may hold one of `messages`.
     fn shown(&self, messages: &[Message]) -> Result<Vec<Shown>>;
+
+    /// What all the visible panels show, wherever they are.
+    fn all(&self) -> Result<Vec<Shown>>;
 }
 
 /// The feedback panels of the page at `root`, built with `state`.
@@ -751,17 +765,12 @@ impl<'a, S> Panels<'a, S> {
                 && let Ok(at) = path.child(id)
                 && configure::visible(child.component(), at.as_str(), state)
                 && shown(component, path.as_str(), markup, child.markup(), state)
-                // A path that is none is the panel's own error, when it renders.
-                && let Ok(Some(scope)) = panel.scope(path)
             {
-                panels.push(Shown {
-                    scope,
-                    taken: panel.taken.clone(),
-                });
+                panels.extend(panel.shown_in(path));
             }
         };
         configure::asking(markup, path.as_str(), || match self.rendered {
-            Some(rendered) if !rendered.iter().any(|rendered| path.is_within(rendered)) => {
+            Some(rendered) if !self.renders(path) => {
                 for at in rendered.iter().filter(|at| at.parent().as_ref() == Some(path)) {
                     if let Some(id) = at.segments().last()
                         && let Some(child) = component.child(markup, state, id)
@@ -777,6 +786,59 @@ impl<'a, S> Panels<'a, S> {
             }),
         })
     }
+
+    /// Adds to `panels` every visible panel in `component`, at `path`; in an Ajax answer, only those it renders.
+    fn walk_all(
+        &self,
+        component: &dyn Component<S>,
+        markup: &Markup,
+        path: &ComponentPath,
+        panels: &mut Vec<Shown>,
+    ) -> Result<()> {
+        let state = self.state;
+        let mut visit = |id: &str, child: Child<'_, S>| {
+            let Ok(at) = path.child(id) else { return Ok(()) };
+            if !configure::visible(child.component(), at.as_str(), state)
+                || !shown(component, path.as_str(), markup, child.markup(), state)
+            {
+                return Ok(());
+            }
+            match child.component().feedback_panel() {
+                Some(panel) => {
+                    if self.renders(&at) {
+                        panels.extend(panel.shown_in(path));
+                    }
+                    Ok(())
+                }
+                None => self.walk_all(child.component(), child.markup(), &at, panels),
+            }
+        };
+        configure::asking(markup, path.as_str(), || match self.rendered {
+            Some(rendered) if !self.renders(path) => {
+                let mut ids: Vec<&str> = Vec::new();
+                for at in rendered.iter().filter(|at| at.is_within(path)) {
+                    if let Some(id) = at.segments().nth(path.depth())
+                        && !ids.contains(&id)
+                    {
+                        ids.push(id);
+                    }
+                }
+                for id in ids {
+                    if let Some(child) = component.child(markup, state, id) {
+                        visit(id, child)?;
+                    }
+                }
+                Ok(())
+            }
+            _ => component.for_each_child(markup, state, &mut visit),
+        })
+    }
+
+    /// Whether the component at `path` renders: in an Ajax answer, when it or one around it is updated.
+    fn renders(&self, path: &ComponentPath) -> bool {
+        self.rendered
+            .is_none_or(|rendered| rendered.iter().any(|rendered| path.is_within(rendered)))
+    }
 }
 
 impl<S: Sync> PagePanels for Panels<'_, S> {
@@ -785,6 +847,13 @@ impl<S: Sync> PagePanels for Panels<'_, S> {
         let about: Vec<&ComponentPath> = messages.iter().map(Message::path).collect();
         let mut panels = Vec::new();
         self.walk(self.root, Markup::empty(), &ComponentPath::root(), &about, &mut panels)?;
+        Ok(panels)
+    }
+
+    fn all(&self) -> Result<Vec<Shown>> {
+        let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
+        let mut panels = Vec::new();
+        self.walk_all(self.root, Markup::empty(), &ComponentPath::root(), &mut panels)?;
         Ok(panels)
     }
 }

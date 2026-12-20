@@ -92,7 +92,7 @@ const OUTER: &str = "document.querySelector('#bails-outer > details')";
 const INNER: &str = "document.querySelector('#bails-outer > details details')";
 
 async fn ready(tab: &Tab) {
-    tab.wait_for("window.Bails !== undefined && document.readyState === 'complete' && window.before === undefined")
+    tab.wait_for("window.Bails !== undefined && document.readyState === 'complete'")
         .await;
 }
 
@@ -143,8 +143,7 @@ async fn a_remembering_panel_tells_the_server_its_toggles_and_one_written_again_
         .await;
     assert_eq!(server.wait_for_answers(3).await[2].field("open"), Some("false"));
 
-    tab.eval::<bool>("(window.before = true, location.reload(), true)")
-        .await;
+    tab.reload().await;
     ready(&tab).await;
     assert!(
         !tab.eval::<bool>(&format!("{OUTER}.open")).await,

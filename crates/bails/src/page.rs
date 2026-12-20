@@ -886,6 +886,8 @@ pub struct PageContext<'r> {
     field_markup: Option<&'r Markup>,
     /// The parts of the panels around that field, which it writes into (#948).
     reading: Option<crate::form::Reading<'r>>,
+    /// Where the validators that await leave their checks, while a form asks them (#1151).
+    later: Option<&'r crate::form::Later>,
     /// What the components around that field give, its own included (#347).
     given: &'r [Gift],
     /// The files the request brought for Bails' file fields (#177), while a field's input is read.
@@ -982,6 +984,7 @@ impl<'r> PageContext<'r> {
             field: None,
             field_markup: None,
             reading: None,
+            later: None,
             given: &[],
             files: None,
             going: None,
@@ -1110,6 +1113,20 @@ impl<'r> PageContext<'r> {
         'r: 'p,
     {
         PageContext { given, ..self }
+    }
+
+    pub(crate) fn with_later<'p>(self, later: &'p crate::form::Later) -> PageContext<'p>
+    where
+        'r: 'p,
+    {
+        PageContext {
+            later: Some(later),
+            ..self
+        }
+    }
+
+    pub(crate) fn later(&self) -> Option<&'r crate::form::Later> {
+        self.later
     }
 
     pub(crate) fn reading(&self) -> Option<crate::form::Reading<'r>> {
@@ -1426,10 +1443,38 @@ impl<'r> PageContext<'r> {
         self.set_cookie(crate::cookie::Cookie::removal(name))
     }
 
+    /// Answers with `status` where the page is shown (#1122), as Wicket's `WebResponse.setStatus`: `410 Gone` for a
+    /// product no longer sold, with the page's own markup. The page is kept and takes events, as with a `200`. Set in
+    /// [`load`](DataPage::load) it holds for each time the page is shown; in `init`, for the first alone. An Ajax
+    /// answer keeps its own, and so does a page shown for an [error](Self::error_page).
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) for a status that carries no page, a redirect's among
+    /// them: see [`redirect`](Self::redirect).
+    pub fn set_status(&self, status: http::StatusCode) -> Result<()> {
+        self.session.page_answer().set_status(status)
+    }
+
+    /// Sets the header `name` of the page's answer, in place of the value it had (#1122), as Wicket's
+    /// `WebPage.setHeaders`: `X-Robots-Tag: noindex`; from where [`set_status`](Self::set_status) does.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) for a header Bails answers for, as `Set-Cookie`,
+    /// `Location`, `Content-Type`, the [security headers](crate::headers) and `Access-Control-…`, and for a
+    /// `Cache-Control` without `private` or `no-store`, or with `public` or `s-maxage`: a page holds its session's
+    /// tokens.
+    pub fn set_header(&self, name: http::HeaderName, value: http::HeaderValue) -> Result<()> {
+        self.session.page_answer().set_header(name, value)
+    }
+
     /// The value of the cookie `name` the request brings; the first, when it brings several
     /// ([`cookie::values`](crate::cookie::values)).
     pub fn cookie(&self, name: &str) -> Option<&'r str> {
         crate::cookie::value(&self.parts.headers, name)
+    }
+
+    /// The error the page is made for (#1029), as [`AppBuilder::error_page`](crate::AppBuilder::error_page) named it for
+    /// its kind; `None` on any other request, the page's own events included: what it shows later, its state keeps.
+    pub fn error_page(&self) -> Option<crate::ErrorPage<'r>> {
+        crate::app::ShownError::of(self.parts)
     }
 
     /// The request's headers.
