@@ -4,6 +4,7 @@
 set -eu
 
 export PGUSER="${PGUSER:-postgres}"
+export PGOPTIONS=-cclient_min_messages=warning
 
 for sample in pagila adventureworks; do
 	psql -q -v ON_ERROR_STOP=1 -d postgres -c "drop database if exists ${sample}_next with (force)" \

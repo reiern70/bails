@@ -33,7 +33,7 @@ case "${1:-start} ${2:-}" in
 	started "${2:-}"
 	;;
 "reset ")
-	docker compose exec -T -e PGOPTIONS=-cclient_min_messages=warning database reset.sh
+	docker compose exec -T database reset.sh
 	;;
 "stop ")
 	docker compose stop
