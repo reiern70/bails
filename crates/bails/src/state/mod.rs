@@ -41,6 +41,7 @@
 
 mod backed;
 mod cached;
+mod encrypted;
 mod file;
 mod memory;
 mod queued;
@@ -59,9 +60,11 @@ use serde::de::DeserializeOwned;
 
 pub use backed::{BackedStore, BackedVersion, Backing, BackingLimits, Found, Record, Spending, SpentRender};
 pub use cached::CachedStore;
+pub use encrypted::EncryptedBacking;
 pub use file::{FileBacking, FileLimits};
 pub use memory::{MemoryStore, MemoryStoreLimits};
 pub use queued::Queued;
+pub(crate) use sealed::check_keys;
 pub use sealed::{SealedStore, SealingKey};
 pub use session_file::SessionFileBacking;
 pub use spent::{SPENT_MARK_FORMAT, SPENT_NOTE_LIMIT, SpentId, SpentSet};
@@ -369,6 +372,16 @@ pub trait StateStore: Send + Sync {
     /// `None` when it is gone (expired or evicted) or belongs to another session: the page then shows as expired. A
     /// token that was tampered with is an error of kind [`Forbidden`](crate::ErrorKind::Forbidden).
     fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>>;
+
+    /// The page instance that `token` names within `session`, whether its version is kept or gone, read from the token
+    /// alone (#1126): a link of an expired page is checked for it before the page
+    /// [starts again](crate::AppBuilder::run_expired_events_of).
+    ///
+    /// By default `None`, for a token that does not tell: such a link expires.
+    fn instance_of(&self, session: &SessionId, token: &StateToken) -> Option<InstanceId> {
+        let _ = (session, token);
+        None
+    }
 
     /// Forgets every state of `session`, which has ended: at logout, or when a login gave it a new id (#28).
     ///

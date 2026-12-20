@@ -1147,6 +1147,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     }
 
     /// Whether the selection is cleared when the table shows another page: it is kept by default.
+    /// Sorting clears it either way.
     pub fn clear_selection_on_navigation(mut self, clear: bool) -> Self {
         self.navigating.clear_on_turn = clear;
         self
@@ -2041,6 +2042,7 @@ where
                     .ok_or_else(|| {
                         Error::new(ErrorKind::BadRequest, "the table offers no such number of rows a page")
                     })?;
+                let first = (self.rows)(state).first();
                 let table = self.table_mut(state)?.selection_mut().ok_or_else(|| {
                     Error::new(
                         ErrorKind::Internal,
@@ -2050,6 +2052,7 @@ where
                     )
                 })?;
                 table.set_per_page(rows);
+                table.set_page(first / rows.max(1));
                 self.turned(state, cx)?;
                 self.tell(&self.navigating.on_navigation, state, cx);
                 reload(cx, &path);
@@ -2064,6 +2067,7 @@ where
             }
             _ if action.starts_with(SORT_ACTION_PREFIX) => {
                 self.sort(&action[SORT_ACTION_PREFIX.len()..], state)?;
+                self.deselect_all(state, cx)?;
                 self.tell(&self.navigating.on_navigation, state, cx);
                 cx.add(path);
             }
@@ -2413,7 +2417,15 @@ where
 
     /// Clears the selection once the table shows another page, when it is told to.
     fn turned(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
-        if !self.navigating.clear_on_turn || self.selection == Selection::None {
+        if self.navigating.clear_on_turn {
+            self.deselect_all(state, cx)?;
+        }
+        Ok(())
+    }
+
+    /// Clears the selection and tells its handler, if a row is selected.
+    fn deselect_all(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        if self.selection == Selection::None {
             return Ok(());
         }
         let Some(table) = self.table_mut(state)?.selection_mut() else {
@@ -3230,7 +3242,8 @@ where
         let enabled = cx.is_enabled();
         let mut labels = Vec::with_capacity(self.navigating.toolbar.len());
         for (action, _) in &self.navigating.toolbar {
-            labels.push(cx.text(action.label())?);
+            let url = enabled.then(|| cx.link_url(&link_event(action.name(), None)));
+            labels.push((cx.text(action.label())?, url));
         }
         let mut exports = Vec::with_capacity(self.exports.len());
         for export in &self.exports {
@@ -3255,20 +3268,21 @@ where
         let out = cx.out();
         out.markup("<div class=\"ant-data-table-actions\">");
         let write_actions = |out: &mut HtmlWriter, last: bool| {
-            for ((action, _), label) in self.navigating.toolbar.iter().zip(&labels) {
+            for ((action, _), (label, url)) in self.navigating.toolbar.iter().zip(&labels) {
                 if action.is_last() != last {
                     continue;
                 }
-                out.markup("<span><button type=\"button\" class=\"ant-data-table-action ant-data-table-icon-action\"");
+                out.markup("<span><a role=\"button\" class=\"ant-data-table-action ant-data-table-icon-action\"");
                 out.attribute("data-dt-action", action.name());
                 out.attribute("title", label);
                 out.attribute("aria-label", label);
-                if !enabled {
-                    out.markup(" aria-disabled=\"true\"");
+                match url {
+                    Some(url) => out.attribute("href", url),
+                    None => out.markup(" aria-disabled=\"true\""),
                 }
                 out.markup(">");
                 action.icon().write(out);
-                out.markup("</button></span>");
+                out.markup("</a></span>");
             }
         };
         write_actions(out, false);

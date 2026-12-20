@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use antilia_widgets::{Kind, Notification, Notifications, NotifyExt, Position, WidgetsExt};
+use antilia_widgets::{Dialog, DialogState, Kind, Notification, Notifications, NotifyExt, Position, WidgetsExt};
 use axum::Router;
 use axum::extract::Request;
 use axum::http::HeaderValue;
@@ -41,6 +41,8 @@ struct Setup {
 struct Notices {
     setup: Setup,
     count: u32,
+    #[serde(default)]
+    dialog: DialogState,
 }
 
 struct NoticesPage;
@@ -109,6 +111,14 @@ impl Page for NoticesPage {
                     notices.count += 1;
                     cx.info(format!("Whole {}.", notices.count));
                     cx.add("page");
+                }),
+                open: Link::new(|notices: &mut Notices, cx| notices.dialog.open(cx, "page:dialog")),
+                dialog: Dialog::new(bails::lens!(Notices => dialog)).with_children(notices_view::page::Dialog {
+                    inside: Link::new(|notices: &mut Notices, cx| {
+                        notices.count += 1;
+                        cx.notify(Level::Success, format!("Notice {}.", notices.count));
+                        cx.add("page:count");
+                    }),
                 }),
             })
             .with_markup_id(),
@@ -372,6 +382,45 @@ async fn a_stack_shows_as_many_as_its_maximum_and_closes_the_oldest() {
 
     tab.click(&by_path("page:feedback")).await;
     showing(&tab, &["Feedback 2.", "Notice 1.", "Many 7.", "Many 6.", "Many 5."]).await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn notifications_show_over_an_open_dialog_and_their_button_closes_them() {
+    let server = Server::start(notices()).await;
+    let browser = Browser::launch().await;
+    let tab = open(&browser, &server, "/notices").await;
+    let reached = format!(
+        "{SHOWN}.length > 0 && {SHOWN}.every((shown) => {{ \
+             const button = shown.querySelector('.antilia-notification-close'); \
+             const box = button.getBoundingClientRect(); \
+             return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === button; }})"
+    );
+    let dialog = "document.querySelector('#dialog > .modal-dialog-overlay')?.matches(':popover-open') === true";
+
+    tab.click(&by_path("page:notify")).await;
+    showing(&tab, &["Notice 1."]).await;
+    let side = "(() => { const box = document.querySelector('[data-antilia-notifications-live=\"top-right\"]')\
+                .getBoundingClientRect(); return box.left > 100 && box.right < innerWidth && box.right > innerWidth - 50; })()";
+    assert!(
+        tab.eval::<bool>(side).await,
+        "the stack keeps its place in the top layer"
+    );
+
+    // Shown before the dialog opened, and sent while it is open.
+    tab.click(&by_path("page:open")).await;
+    tab.wait_for(dialog).await;
+    tab.wait_for(&reached).await;
+    tab.click(&by_path("page:dialog:inside")).await;
+    showing(&tab, &["Notice 2.", "Notice 1."]).await;
+    tab.wait_for(&reached).await;
+
+    tab.click("[data-antilia-notifications-live] > .antilia-notification .antilia-notification-close")
+        .await;
+    showing(&tab, &["Notice 1."]).await;
+    assert!(tab.eval::<bool>(dialog).await, "the dialog stays open");
+    assert!(browser.take_violations().is_empty());
     browser.close().await;
 }
 

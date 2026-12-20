@@ -175,7 +175,7 @@ async fn the_rule_sends_a_visitor_to_sign_in_and_back_and_hides_what_a_right_tak
     // The role is taken away: the next request no longer shows the component that needs it.
     tab.click(&by_path("demote")).await;
     server.wait_for_answers(2).await;
-    tab.run("location.reload()").await;
+    tab.reload().await;
     tab.wait_for("document.readyState === 'complete' && window.Bails !== undefined && !byPath('purge')")
         .await;
     assert_eq!(tab.text(&by_path("id")).await, "7");

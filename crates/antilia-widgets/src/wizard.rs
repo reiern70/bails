@@ -860,13 +860,16 @@ impl<S, C: Children<S>> FormHandler<S> for WizardForm<'_, S, C> {
         self.wizard.validate(&checked, state, cx)
     }
 
-    fn submit(&self, _state: &mut S, _cx: &mut EventContext<'_>) {}
+    fn submit<'a>(&'a self, _state: &'a mut S, _cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::ready(()))
+    }
 
     /// Updates the wizard, with the messages and the input refused.
-    fn refuse(&self, _state: &mut S, cx: &mut EventContext<'_>) {
+    fn refuse<'a>(&'a self, _state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         if let Some(wizard) = cx.path().parent() {
             cx.add(&wizard);
         }
+        Box::pin(std::future::ready(()))
     }
 }
 
@@ -1286,10 +1289,11 @@ impl<S, C: Children<S>> Submitter<S> for Button<'_, S, C> {
         self.kind.validates()
     }
 
-    fn submit(&self, state: &mut S, cx: &mut EventContext<'_>) {
+    fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         if let Err(error) = self.press(state, cx) {
             cx.error(error.to_string());
         }
+        Box::pin(std::future::ready(()))
     }
 }
 
@@ -1465,7 +1469,7 @@ impl<S, C: Children<S>> Submitter<S> for OwnButtonView<'_, S, C> {
         self.button.validates
     }
 
-    fn submit(&self, state: &mut S, cx: &mut EventContext<'_>) {
+    fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         if let Some((step, _)) = self.wizard.shown(self.steps, state) {
             let key = step.key;
             // The step shows anew from the state.
@@ -1476,6 +1480,7 @@ impl<S, C: Children<S>> Submitter<S> for OwnButtonView<'_, S, C> {
         if let Some(form) = above(cx.path(), 2) {
             update(cx, &form, self.wizard.dialog);
         }
+        Box::pin(std::future::ready(()))
     }
 }
 

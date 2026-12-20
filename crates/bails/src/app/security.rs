@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::base::BasePath;
 use super::routes::MountId;
+use super::sealed_urls::UrlSeal;
 use crate::push::{PageKey, Topic};
 use crate::session::SessionCookies;
 use crate::state::{cookie, random_bytes};
@@ -196,6 +197,15 @@ pub(crate) fn push_params(params: Option<&str>) -> Option<String> {
         Some(params) => format!("p{}", URL_SAFE_NO_PAD.encode(params)),
     };
     (part.len() <= MAX_PUSH_PARAMS).then_some(part)
+}
+
+/// What the parameters of a push token are sealed for (#1145), for a page whose URLs are.
+pub(crate) const PUSH_PARAMS_PURPOSE: &str = "bails push params 1";
+
+/// The parameters' part of the push tokens of a page whose URLs are sealed (#1145): `x` and `sealed`; `None` when that
+/// is longer than [`MAX_PUSH_PARAMS`].
+pub(crate) fn sealed_push_params(sealed: &str) -> Option<String> {
+    (sealed.len() < MAX_PUSH_PARAMS).then(|| format!("x{sealed}"))
 }
 
 /// What the key of the pages' public ids (#180) is derived for, apart from every other MAC's.
@@ -406,6 +416,15 @@ impl RenderKeys {
         mac
     }
 
+    /// The instance of the page started again for an event of the render `id` of the version of token `token`, which is
+    /// gone (#1126): the same for each request that brings the two.
+    pub(crate) fn restarted(&self, token: &str, id: u64) -> InstanceId {
+        let mut mac = self.render_mac(token, id);
+        mac.update(b"restarted");
+        let bytes = mac.finalize().into_bytes();
+        InstanceId(u64::from_be_bytes(bytes[..8].try_into().expect("8 bytes")))
+    }
+
     /// The state token of the events of the render `id` of the version of token `token`: `<token>~<render>`.
     pub(crate) fn event_token(&self, token: &str, id: u64) -> String {
         let mut bytes = [0; 24];
@@ -555,6 +574,40 @@ pub(crate) fn open_ticket(secret: &[u8; 32], session: &SessionKey, ticket: &str)
         .ok()
 }
 
+/// The associated data of a failed Ajax request's error (#1138).
+const ERROR_AAD: &[u8] = b"bails ajax error 1";
+
+fn error_key(secret: &[u8; 32]) -> ChaCha20Poly1305 {
+    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+    mac.update(b"bails ajax error key");
+    ChaCha20Poly1305::new_from_slice(&mac.finalize().into_bytes()).expect("the key has 32 bytes")
+}
+
+/// The error `payload` of a failed Ajax request (#1138), sealed for the URL of its page, in URL-safe base64.
+pub(crate) fn seal_error(secret: &[u8; 32], payload: &[u8]) -> String {
+    let nonce: [u8; 12] = random_bytes();
+    let payload = Payload {
+        msg: payload,
+        aad: ERROR_AAD,
+    };
+    let sealed = error_key(secret)
+        .encrypt(&Nonce::from(nonce), payload)
+        .expect("encryption in memory does not fail");
+    URL_SAFE_NO_PAD.encode([&nonce[..], &sealed].concat())
+}
+
+/// What [`seal_error`] sealed with `secret`; `None` when it was not, or was changed.
+pub(crate) fn open_error(secret: &[u8; 32], sealed: &str) -> Option<Vec<u8>> {
+    let blob = URL_SAFE_NO_PAD.decode(sealed).ok()?;
+    let (nonce, sealed) = blob.split_at_checked(12)?;
+    let nonce: [u8; 12] = nonce.try_into().ok()?;
+    let payload = Payload {
+        msg: sealed,
+        aad: ERROR_AAD,
+    };
+    error_key(secret).decrypt(&Nonce::from(nonce), payload).ok()
+}
+
 /// Whether `a` and `b` are the same bytes, compared in constant time for bytes of the same length.
 pub(crate) fn same_bytes(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |differ, (a, b)| differ | (a ^ b)) == 0
@@ -688,6 +741,7 @@ pub(crate) fn read_push_token(secret: &[u8; 32], session: &SessionKey, token: &s
     let params = match params.split_at_checked(1)? {
         ("n", "") => None,
         ("p", encoded) => Some(String::from_utf8(URL_SAFE_NO_PAD.decode(encoded).ok()?).ok()?),
+        ("x", sealed) => Some(UrlSeal::new(&[*secret]).open(PUSH_PARAMS_PURPOSE, sealed)?),
         _ => return None,
     };
     Some(PushToken {

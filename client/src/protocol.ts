@@ -149,8 +149,11 @@ export interface CallAttributes {
 	ep?: Array<[string, string]>;
 	/** The names of the functions registered with `Bails.parameters` whose parameters the calls send. */
 	dep?: string[];
-	/** Whether the calls send the fields of the form the element is in, or is, but its files (#186). */
-	f?: boolean;
+	/**
+	 * Whether the calls send the fields of the form the element is in, or is, but its files (#186); or the id of the
+	 * form they submit, whose files they send too (#1154).
+	 */
+	f?: boolean | string;
 	/** The id of the element, `hidden` meanwhile, that shows the calls wait or are on their way, in place of the veil. */
 	i?: string;
 	/** Whether the calls neither mark the page busy nor show a veil, the page's or a region's (#487). */
@@ -202,8 +205,20 @@ export const TAB_STATE_META = 'bails-tab-state';
 /** The field of an event that holds the id of the tab it comes from (#576), the one the tab's storage keeps (#180). */
 export const TAB_FIELD = 'bails-tab';
 
+/** The field of a call that holds the id of the element that has the focus as it goes (#1164); none when that has no id. */
+export const FOCUS_FIELD = 'bails-focus';
+
+/** The most characters of an id sent in {@link FOCUS_FIELD}: a longer one is not sent. */
+export const FOCUS_ID_LIMIT = 1024;
+
 /** The field, with the value `1`, of a call sent beside an upload on its way (#811): it spends no render, makes no version. */
 export const BESIDE_FIELD = 'bails-beside';
+
+/** The field, with the value `1`, of an event sent as the page is left (#1219): it spends no render and saves the page's version in place. */
+export const LEAVING_FIELD = 'bails-leaving';
+
+/** The most bytes the browser lets the requests that outlive a page hold together, with room for their headers. */
+export const LEAVING_LIMIT = 60_000;
 
 /**
  * The attribute of a form that says what becomes of a submit made while another of it waits or is on its way (#1043):
@@ -216,6 +231,21 @@ export const SENT_TWICE_FIELD = 'bails-sent-twice';
 
 /** The attribute of a form's button whose submit the client leaves to the browser, which posts the page whole (#471). */
 export const PAGE_SUBMIT_ATTRIBUTE = 'data-bails-page-submit';
+
+/** The attribute of an `<a>` that opens a popup window, with the window's features (#1143). */
+export const POPUP_ATTRIBUTE = 'data-bails-popup';
+
+/**
+ * The attribute of the control of an open editable label (#1133), which sends {@link SAVE_EVENT} with its value once it
+ * is left or Enter is pressed, and {@link CANCEL_EVENT} at Escape.
+ */
+export const EDITOR_ATTRIBUTE = 'data-bails-editor';
+
+/** The event with the value of an editable label's editor (#1133). */
+export const SAVE_EVENT = 'save';
+
+/** The event that closes an editable label without taking its editor's value (#1133). */
+export const CANCEL_EVENT = 'cancel';
 
 /** The attribute of an element whose content a component draws itself: `data-bails-widget="<version>"`. */
 export const WIDGET_ATTRIBUTE = 'data-bails-widget';
@@ -290,6 +320,9 @@ export interface Download {
 	key?: string;
 }
 
+/** The classes a field's state gives its label (#1158). */
+export const LABEL_CLASSES = ['bails-required', 'bails-invalid', 'bails-disabled'];
+
 /** The answer to an Ajax request. */
 export interface Answer {
 	v: number;
@@ -305,11 +338,19 @@ export interface Answer {
 	/** The functions to call before the updates are applied (#186). */
 	prepend?: Call[];
 	updates?: Update[];
+	/** The classes the labels of the controls in the updates have, of `LABEL_CLASSES`, by the control's id (#1158). */
+	labels?: Record<string, string>;
 	focus?: string;
 	append?: Call[];
 	/** The file to download once the calls are made (#179). */
 	download?: Download;
 }
+
+/** The path of the error page of a failed request (#1138): `/_bails/error?e=<error>`, below `BASE_META`. */
+export const ERROR_PATH = '/_bails/error';
+
+/** The header of a failed answer that gives the URL of its error page (#1138). */
+export const ERROR_PAGE_HEADER = 'bails-error-page';
 
 /**
  * The path of a download's one-time URL (#179): `/_bails/download?t=<ticket>`, below the application's base path

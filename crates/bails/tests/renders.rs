@@ -24,9 +24,9 @@ use std::time::Duration;
 use bails::form::{FeedbackPanel, SentTwice};
 use bails::push::Timer;
 use bails::{
-    App, BoxFuture, Button, Component, ComponentExt, EventContext, Form, Label, Link, MemoryStore, Mode, Page,
-    PageContext, RenderKey, Result, SealedStore, SealingKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore,
-    StateToken, StoredState, template,
+    App, BoxFuture, Button, Component, ComponentExt, EventContext, Form, InstanceId, Label, Link, MemoryStore, Mode,
+    Page, PageContext, RenderKey, Result, SealedStore, SealingKey, SessionId, Spend, SpentId, SpentSet, StateKey,
+    StateStore, StateToken, StoredState, template,
 };
 use bails_test::without_renders;
 use bytes::Bytes;
@@ -241,6 +241,10 @@ impl Lights {
 }
 
 impl StateStore for Gate {
+    fn instance_of(&self, session: &SessionId, token: &StateToken) -> Option<InstanceId> {
+        self.store.instance_of(session, token)
+    }
+
     fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, Result<StateToken>> {
         Box::pin(async move {
             self.lights.hold().await;
@@ -278,6 +282,15 @@ impl StateStore for Gate {
 /// An application with a store of `kind`, whose double submits wait up to `stale_wait`; with its runs, and the lights
 /// of its store, which hold a save of a store on the server.
 fn app(kind: Kind, stale_wait: Duration) -> (Browser, Runs, Lights) {
+    app_with(kind, stale_wait, |builder| builder)
+}
+
+/// As [`app`], with what `set` sets on its builder.
+fn app_with(
+    kind: Kind,
+    stale_wait: Duration,
+    set: impl FnOnce(bails::AppBuilder) -> bails::AppBuilder,
+) -> (Browser, Runs, Lights) {
     let runs = Runs::default();
     let lights = Lights::default();
     let gate = |store: Box<dyn StateStore>, spends| Gate {
@@ -285,7 +298,7 @@ fn app(kind: Kind, stale_wait: Duration) -> (Browser, Runs, Lights) {
         spends,
         lights: lights.clone(),
     };
-    let builder = builder(&runs, stale_wait, Mode::Development);
+    let builder = set(builder(&runs, stale_wait, Mode::Development));
     let app = match kind {
         Kind::Spending => builder.store(gate(Box::new(MemoryStore::new()), true)),
         Kind::Sealed => builder.store(gate(Box::new(sealed(&SealingKey::generate(1))), false)),
@@ -676,6 +689,112 @@ async fn two_renders_of_one_version_make_versions_that_never_overwrite_each_othe
         assert_eq!(browser.count(saved.location()).await, 10, "{kind:?}");
         assert_eq!(browser.count(&format!("/renders?s={version}")).await, 0, "{kind:?}");
         assert_eq!(runs.count(), 2, "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_event_sent_as_the_page_is_left_saves_over_its_version_and_spends_no_render() {
+    for kind in KINDS {
+        let (browser, runs, _) = app(kind, WAIT);
+        let page = browser.get("/renders").await;
+        let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
+        let url = format!("/renders?s={}", without_renders(&state));
+        let form = [
+            ("bails-state", state.as_str()),
+            ("bails-token", token.as_str()),
+            ("bails-leaving", "1"),
+        ];
+        let ajax = [("bails-ajax", "1")];
+
+        let left = browser.post("/renders?e=bump.click", &form, &ajax).await;
+        assert_eq!(left.status, StatusCode::OK, "{kind:?}: {}", left.body);
+        assert_eq!(browser.count(&url).await, 1, "{kind:?}");
+
+        // The page stayed after all: its render is not spent.
+        let added = browser.fire(&page, "add.click").await;
+        assert_eq!(browser.count(added.location()).await, 2, "{kind:?}");
+        assert_eq!(runs.count(), 2, "{kind:?}");
+
+        // The call on its way as the page was left spent the render: what goes after it is kept all the same.
+        browser.post("/renders?e=bump.click", &form, &ajax).await;
+        assert_eq!(browser.count(&url).await, 2, "{kind:?}");
+
+        let forged = [
+            ("bails-state", state.as_str()),
+            ("bails-token", "no"),
+            ("bails-leaving", "1"),
+        ];
+        let refused = browser.post("/renders?e=bump.click", &forged, &ajax).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{kind:?}");
+
+        // Where its handler sends the browser is nobody's to follow, and the page stays what its URL shows.
+        let away = browser.post("/renders?e=away.click", &form, &ajax).await;
+        assert_eq!(away.status, StatusCode::OK, "{kind:?}: {}", away.body);
+        assert_eq!(browser.count(&url).await, 1002, "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_asked_for_again_waits_for_the_event_sent_as_it_was_left() {
+    for kind in KINDS {
+        let (browser, _, lights) = app(kind, WAIT);
+        let page = browser.get("/renders").await;
+        let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
+        let url = format!("/renders?s={}", without_renders(&state));
+        let form = [
+            ("bails-state", state.as_str()),
+            ("bails-token", token.as_str()),
+            ("bails-leaving", "1"),
+        ];
+        lights.arm();
+
+        let (left, count, ()) = tokio::join!(
+            browser.post("/renders?e=bump.click", &form, &[("bails-ajax", "1")]),
+            async {
+                lights.holding().await;
+                browser.count(&url).await
+            },
+            async {
+                lights.holding().await;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                lights.release();
+            },
+        );
+
+        assert_eq!(left.status, StatusCode::OK, "{kind:?}: {}", left.body);
+        assert_eq!(count, 1, "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_left_again_and_again_shows_the_last_of_it_under_each_of_its_urls() {
+    for kind in KINDS {
+        let (browser, _, _) = app(kind, WAIT);
+        let ajax = [("bails-ajax", "1")];
+        let state = browser.get("/renders").await.meta("bails-state");
+        let url = format!("/renders?s={}", without_renders(&state));
+        let mut urls = vec![url.clone()];
+        // More than the versions left that a session keeps, each from the page as the reload before showed it.
+        for count in 1..=20 {
+            let page = browser.get(urls.last().unwrap()).await;
+            let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
+            let form = [
+                ("bails-state", state.as_str()),
+                ("bails-token", token.as_str()),
+                ("bails-leaving", "1"),
+            ];
+            let left = browser.post("/renders?e=bump.click", &form, &ajax).await;
+            assert_eq!(left.status, StatusCode::OK, "{kind:?}: {}", left.body);
+            if count <= 10 {
+                assert_eq!(browser.count(&url).await, count, "{kind:?}");
+            }
+            let shown = browser.get(urls.last().unwrap()).await;
+            assert_eq!(shown.count(), count, "{kind:?}");
+            urls.push(format!("/renders?s={}", without_renders(&shown.meta("bails-state"))));
+        }
+        for url in &urls[10..] {
+            assert_eq!(browser.count(url).await, 20, "{kind:?}");
+        }
     }
 }
 
@@ -1770,4 +1889,111 @@ async fn an_event_whose_render_finds_every_slot_of_its_id_held_runs_nothing_and_
         "{:?}",
         warnings.0.lock().unwrap()
     );
+}
+
+// An event whose version expired, on a page whose expired events run (#1126).
+
+/// The time to live of the states of [`late`]'s applications.
+const SHORT: Duration = Duration::from_secs(1);
+
+/// An application of each kind whose expired events run, with a page whose count was 1 and whose version expired.
+async fn late() -> Vec<(Kind, Browser, Runs, Answer)> {
+    let mut late = Vec::new();
+    for kind in KINDS {
+        let (browser, runs, _) = app_with(kind, WAIT, |builder| {
+            builder.state_ttl(SHORT).run_expired_events_of::<RendersPage>()
+        });
+        let page = browser.get("/renders").await;
+        let added = browser.fire(&page, "add.click").await;
+        let page = browser.get(added.location()).await;
+        assert_eq!(page.count(), 1);
+        late.push((kind, browser, runs, page));
+    }
+    tokio::time::sleep(SHORT + Duration::from_millis(100)).await;
+    late
+}
+
+#[tokio::test]
+async fn expired_events_sent_at_once_run_once_on_the_page_started_again() {
+    for (kind, browser, runs, page) in late().await {
+        let (a, b, c) = tokio::join!(browser.submit(&page), browser.submit(&page), browser.submit(&page));
+
+        for answer in [&a, &b, &c] {
+            assert_eq!(answer.status, StatusCode::SEE_OTHER, "{kind:?}: {}", answer.body);
+            assert_eq!(answer.location(), a.location(), "{kind:?}");
+        }
+        assert_eq!(
+            browser.count(a.location()).await,
+            10,
+            "{kind:?}: the state is a fresh one"
+        );
+        assert_eq!(runs.count(), 2, "{kind:?}: before it expired, and once after");
+    }
+}
+
+#[tokio::test]
+async fn an_expired_link_without_the_client_runs_once_and_only_with_its_key() {
+    for (kind, browser, runs, page) in late().await {
+        let link = page.link("add.click");
+        let forged = link.replace("e=add.click~", "e=away.click~");
+
+        assert_eq!(browser.get(&forged).await.status, StatusCode::FORBIDDEN, "{kind:?}");
+        let first = browser.get(&link).await;
+        let second = browser.get(&link).await;
+
+        assert_eq!(second.location(), first.location(), "{kind:?}");
+        assert_eq!(browser.count(first.location()).await, 1, "{kind:?}");
+        assert_eq!(runs.count(), 2, "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_expired_ajax_event_sends_the_browser_to_the_page_started_again() {
+    for (kind, browser, runs, page) in late().await {
+        let state = page.meta("bails-state");
+
+        let bumped = browser.fire_with(&page, &state, "bump.click", true).await;
+
+        assert_eq!(browser.count(&bumped.ajax_redirect()).await, 1, "{kind:?}");
+        assert_eq!(runs.count(), 2, "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_expired_event_that_fails_runs_again_when_sent_again() {
+    for (kind, browser, runs, page) in late().await {
+        for _ in 0..2 {
+            let failed = browser.fire(&page, "fail.click").await;
+            assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR, "{kind:?}");
+        }
+        assert_eq!(runs.count(), 3, "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_expired_event_without_its_session_or_its_request_token_never_runs() {
+    for (kind, browser, runs, page) in late().await {
+        let state = page.meta("bails-state");
+        let stranger = Browser::new(browser.app.clone());
+        let theirs = stranger.get("/renders").await;
+
+        let forged = browser.fire_with(&theirs, &state, "add.click", false).await;
+        let stolen = stranger.fire_with(&theirs, &state, "add.click", false).await;
+        let anonymous = Browser::new(browser.app.clone()).fire(&page, "add.click").await;
+
+        assert_eq!(forged.status, StatusCode::FORBIDDEN, "{kind:?}");
+        assert_eq!(stolen.status, StatusCode::GONE, "{kind:?}");
+        assert_eq!(anonymous.status, StatusCode::GONE, "{kind:?}");
+        assert_eq!(runs.count(), 1, "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_expired_event_of_a_component_the_page_started_again_lacks_stays_expired() {
+    for (kind, browser, runs, page) in late().await {
+        let gone = browser.fire(&page, "nowhere.click").await;
+
+        assert_eq!(gone.status, StatusCode::GONE, "{kind:?}");
+        assert_eq!(runs.count(), 1, "{kind:?}");
+    }
 }

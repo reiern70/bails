@@ -389,7 +389,7 @@
 		{
 			"name": "action",
 			"in": "actions",
-			"selector": "button.ant-data-table-action[data-dt-action]",
+			"selector": "button.ant-data-table-action[data-dt-action], a.ant-data-table-action[data-dt-action]",
 			"look": "table-action",
 			"classes": ["ant-data-table-action"],
 			"attributes": {

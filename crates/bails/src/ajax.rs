@@ -4,6 +4,8 @@
 //! The examples in `docs/ajax/` are the protocol's fixtures: the tests read them into [`AjaxResponse`], and the
 //! client's tests can use them as fake answers.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 pub use crate::head::{HeadItem, HeadKind};
@@ -111,10 +113,21 @@ pub const TAB_STATE_META: &str = "bails-tab-state";
 /// tab's `sessionStorage` (#180), on a page with [`TAB_STATE_META`].
 pub const TAB_FIELD: &str = "bails-tab";
 
+/// The field of an Ajax call that holds the id of the element that had the focus as it went (#1164): the client's own,
+/// read by [`EventContext::focused`](crate::EventContext::focused).
+pub const FOCUS_FIELD: &str = "bails-focus";
+
+/// The most bytes of an id in [`FOCUS_FIELD`]: the client sends no longer one, and the server reads none.
+pub const FOCUS_ID_LIMIT: usize = 1024;
+
 /// The field, with the value `1`, of a call the client sends beside an Ajax submit's upload on its way (#811), as
 /// [`AjaxAttributes::beside_upload`](crate::ajax::AjaxAttributes::beside_upload) asks: it spends no render and makes no
 /// version, so the upload's answer, which does, keeps all of the page's state.
 pub const BESIDE_FIELD: &str = "bails-beside";
+
+/// The field, with the value `1`, of an event the client sends as the page is left (#1219): it spends no render, and
+/// what it changes is saved over the version the page's URL names, as nothing hears the URL of a new one.
+pub const LEAVING_FIELD: &str = "bails-leaving";
 
 /// The attribute of a form that says what becomes of a submit made while another of it waits or is on its way (#1043),
 /// as [`Form::sent_twice`](crate::Form::sent_twice) asks: `refuse` or `run`. Without it, the client drops it.
@@ -126,6 +139,16 @@ pub const SENT_TWICE_FIELD: &str = "bails-sent-twice";
 /// The attribute of a form's button whose submit the JavaScript client leaves to the browser (#471), which posts the
 /// page whole: [`Button::posts_page`](crate::Button::posts_page).
 pub const PAGE_SUBMIT_ATTRIBUTE: &str = "data-bails-page-submit";
+
+/// The attribute of the control of an open [`EditableLabel`](crate::EditableLabel) (#1133): the client sends its value
+/// with [`SAVE_EVENT`] once it is left or Enter is pressed, and [`CANCEL_EVENT`] at Escape.
+pub const EDITOR_ATTRIBUTE: &str = "data-bails-editor";
+
+/// The event with the value of an open [`EditableLabel`](crate::EditableLabel)'s editor (#1133).
+pub const SAVE_EVENT: &str = "save";
+
+/// The event that closes an [`EditableLabel`](crate::EditableLabel) without taking its editor's value (#1133).
+pub const CANCEL_EVENT: &str = "cancel";
 
 /// The attribute of an element whose content a component draws itself in the browser (#23):
 /// `data-bails-widget="<version>"`. An update leaves the element alone while the version stays the same, and replaces it
@@ -225,6 +248,13 @@ pub const BASE_META: &str = "bails-base";
 /// answers as the resource the ticket names, once and for a short while.
 pub const DOWNLOAD_PATH: &str = "/_bails/download";
 
+/// The path of the error page of a failed Ajax request (#1138), `/_bails/error?e=<error>`, with the error sealed.
+pub const ERROR_PATH: &str = "/_bails/error";
+
+/// The header of a failed Ajax answer that gives the URL of its error page (#1138), in an application with
+/// [`AjaxErrors::Page`](crate::app::AjaxErrors::Page).
+pub const ERROR_PAGE_HEADER: &str = "bails-error-page";
+
 /// The query parameter of a download's URL that holds its ticket: `/_bails/download?t=<ticket>` (#179).
 pub const TICKET_PARAM: &str = "t";
 
@@ -303,6 +333,11 @@ pub struct AjaxResponse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub updates: Vec<Update>,
 
+    /// The classes the `<label>`s of the controls in the updates have (#1158), by the id of the control, their `for`:
+    /// `bails-required bails-invalid`, or none. The client gives them these, and takes those of them they lack away.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
+
     /// The markup id of the element to focus once the updates are applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<String>,
@@ -330,6 +365,20 @@ pub struct AjaxResponse {
     /// [`AppBuilder::debug_bar`](crate::AppBuilder::debug_bar), never in production.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub debug: Option<DebugSizes>,
+
+    /// The application's own figures in the debug bar after the event (#1149), in order: the ones of
+    /// [`AppBuilder::debug_figure`](crate::AppBuilder::debug_figure), with `debug` alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub figures: Vec<DebugFigure>,
+}
+
+/// A figure of the application's own in the debug bar (#1149), both shown as text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DebugFigure {
+    /// What it is: `queries`.
+    pub name: String,
+    /// Its value: `12`.
+    pub value: String,
 }
 
 /// What the debug bar of an application in development shows of a page (#184): sizes and its version, never an id, a
@@ -355,12 +404,14 @@ impl Default for AjaxResponse {
             head: Vec::new(),
             prepend: Vec::new(),
             updates: Vec::new(),
+            labels: BTreeMap::new(),
             focus: None,
             append: Vec::new(),
             download: None,
             redirect: None,
             reload: false,
             debug: None,
+            figures: Vec::new(),
         }
     }
 }

@@ -56,6 +56,40 @@ impl SealingKey {
     pub fn id(&self) -> u8 {
         self.id
     }
+
+    /// `bytes` encrypted for a disk (#1144), with a key of `owner`'s made from this one, and bound to `place`: this
+    /// key's id, a nonce, and the rest.
+    pub(crate) fn seal_at_rest(&self, owner: &str, place: &[u8], bytes: &[u8]) -> Vec<u8> {
+        let nonce: [u8; NONCE_LEN] = random_bytes();
+        let sealed = self
+            .at_rest(owner)
+            .encrypt(&Nonce::from(nonce), Payload { msg: bytes, aad: place })
+            .expect("encryption in memory does not fail");
+        [&[self.id][..], &nonce, &sealed].concat()
+    }
+
+    /// What [`seal_at_rest`](Self::seal_at_rest) sealed with one of `keys` for `owner` and `place`; `None` when none
+    /// opens it.
+    pub(crate) fn open_at_rest(keys: &[Self], owner: &str, place: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
+        let (id, rest) = sealed.split_first()?;
+        let key = keys.iter().find(|key| key.id == *id)?;
+        let (nonce, sealed) = rest.split_at_checked(NONCE_LEN)?;
+        let nonce: [u8; NONCE_LEN] = nonce.try_into().ok()?;
+        key.at_rest(owner)
+            .decrypt(
+                &Nonce::from(nonce),
+                Payload {
+                    msg: sealed,
+                    aad: place,
+                },
+            )
+            .ok()
+    }
+
+    fn at_rest(&self, owner: &str) -> ChaCha20Poly1305 {
+        let purpose = [b"bails at rest ", owner.as_bytes()].concat();
+        ChaCha20Poly1305::new_from_slice(&derive(&self.encryption, &purpose)).expect("the key has 32 bytes")
+    }
 }
 
 impl fmt::Debug for SealingKey {
@@ -63,6 +97,18 @@ impl fmt::Debug for SealingKey {
         f.debug_struct("SealingKey")
             .field("id", &self.id)
             .finish_non_exhaustive()
+    }
+}
+
+/// Panics when `keys` is empty or two of them share an id.
+pub(crate) fn check_keys(keys: &[SealingKey]) {
+    assert!(!keys.is_empty(), "sealing needs a key");
+    for (i, key) in keys.iter().enumerate() {
+        assert!(
+            keys[..i].iter().all(|other| other.id != key.id),
+            "two sealing keys have the id {}",
+            key.id
+        );
     }
 }
 
@@ -88,6 +134,9 @@ fn derive(secret: &[u8; 32], purpose: &[u8]) -> [u8; 32] {
 /// need a [`SpentSet`](super::SpentSet) they share, given with
 /// [`AppBuilder::spent_set`](crate::AppBuilder::spent_set) (#198), such as Redis's or a SQL database's: else a double
 /// submit whose two requests reach two servers runs twice.
+///
+/// What an event sent as its page is left saves (#1219) has a token the page's URL does not name: the application
+/// remembers it in the server's memory, bounded, so a reload or the back button finds it there (#1289).
 ///
 /// It [keeps](StateStore::keep) the version an event left as it was (#218) by giving back its token, the same, while
 /// the first key sealed it and more than half the time to live is left in it; else the application seals it anew.
@@ -119,14 +168,7 @@ impl SealedStore {
     }
 
     fn with(keys: Vec<SealingKey>, encrypt: bool) -> Self {
-        assert!(!keys.is_empty(), "a SealedStore needs a key");
-        for (i, key) in keys.iter().enumerate() {
-            assert!(
-                keys[..i].iter().all(|other| other.id != key.id),
-                "two sealing keys have the id {}",
-                key.id
-            );
-        }
+        check_keys(&keys);
         Self {
             keys,
             encrypt,
@@ -194,8 +236,15 @@ impl SealedStore {
         Ok(self.opened(session, token)?.map(|opened| opened.stored))
     }
 
-    /// The version `token` seals within `session`, with the key that sealed it and when it expires.
+    /// The version `token` seals within `session`, unless it expired.
     fn opened(&self, session: &SessionId, token: &StateToken) -> Result<Option<Opened>> {
+        Ok(self
+            .unsealed(session, token)?
+            .filter(|opened| now_millis() < opened.expires))
+    }
+
+    /// The version `token` seals within `session`, expired or not, with the key that sealed it and when it expires.
+    fn unsealed(&self, session: &SessionId, token: &StateToken) -> Result<Option<Opened>> {
         let bytes = URL_SAFE_NO_PAD.decode(token.as_str()).map_err(|_| tampered())?;
         let [format, key_id, rest @ ..] = bytes.as_slice() else {
             return Err(tampered());
@@ -240,7 +289,7 @@ impl SealedStore {
         let version = u32::from_le_bytes(fixed[8..12].try_into().expect("4 bytes"));
         let expires = u64::from_le_bytes(fixed[12..20].try_into().expect("8 bytes"));
         let (sealed_session, state) = rest.split_at_checked(usize::from(fixed[20])).ok_or_else(tampered)?;
-        if sealed_session != session.as_str().as_bytes() || now_millis() >= expires {
+        if sealed_session != session.as_str().as_bytes() {
             return Ok(None);
         }
         Ok(Some(Opened {
@@ -288,6 +337,10 @@ fn tampered() -> Error {
 }
 
 impl StateStore for SealedStore {
+    fn instance_of(&self, session: &SessionId, token: &StateToken) -> Option<InstanceId> {
+        Some(self.unsealed(session, token).ok()??.stored.key.instance)
+    }
+
     fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, Result<StateToken>> {
         Box::pin(ready(Ok(self.seal(key, &state, ttl))))
     }
@@ -430,6 +483,12 @@ mod tests {
                 .unwrap();
 
             assert_eq!(store.load(&session, &token).await.unwrap(), None);
+            assert_eq!(store.instance_of(&session, &token), Some(InstanceId(77)), "still named");
+            assert_eq!(
+                store.instance_of(&SessionId::generate(), &token),
+                None,
+                "another session's"
+            );
         }
     }
 

@@ -145,7 +145,7 @@ async fn an_order_goes_to_its_receipt_or_to_the_list_and_its_version_stays() {
 
     // Deleted since: a reload of its version goes to the list.
     DELETED.store(true, Ordering::Relaxed);
-    tab.run("location.reload()").await;
+    tab.reload().await;
     on(&tab, "Plain").await;
     assert_eq!(address(&tab).await, "/orders");
     assert_eq!(tab.text(&by_path("title")).await, "Orders");

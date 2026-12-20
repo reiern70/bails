@@ -233,8 +233,8 @@ use bails::data::{
     DataProvider, Faceted, Filters, Identifiable, Master, Reference, Saved, Searched, Versioned, Written,
 };
 use bails::form::{
-    FeedbackPanel, Field, FormHandler, FormPart, Level, SentTwice, Submitter, TEXT_FIELD_MAX_LENGTH, ValidationError,
-    Validator, validate_within,
+    FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, Level, SentTwice, Submitter, TEXT_FIELD_MAX_LENGTH,
+    ValidationError, Validator, validate_within,
 };
 
 use bails::{
@@ -1424,7 +1424,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
     }
 
     /// The dialog that edits a record asks before it closes over changes, as [`Dialog::confirm_discard`] does (#1026);
-    /// a [floating](Self::floating) panel does not.
+    /// a [floating](Self::floating) panel does not, but Escape leaves it open over changes.
     pub fn confirm_discard(mut self) -> Self {
         self.confirm_discard = true;
         self
@@ -2362,6 +2362,18 @@ fn ancestor(path: &ComponentPath, up: usize) -> ComponentPath {
     path
 }
 
+/// Whether the component being rendered, or one in it, has an error message.
+fn has_errors(cx: &RenderContext<'_>) -> bool {
+    let depth = cx.path().depth();
+    cx.feedback().messages().iter().any(|message| {
+        let mut at = message.path().clone();
+        while at.depth() > depth {
+            at = at.parent().unwrap_or_default();
+        }
+        message.level() == Level::Error && at == *cx.path()
+    })
+}
+
 /// The key the panel's state keeps, as the records take it.
 fn parse_key<P>(key: &str) -> Result<P::Id>
 where
@@ -2759,6 +2771,10 @@ where
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
+        // The fields of a form refused are written with what was typed, so the browser sees no change in them (#1187).
+        if has_errors(cx) {
+            cx.set_attribute("data-modified", "true");
+        }
         self.form.render(markup, state, cx)
     }
 
@@ -2823,12 +2839,15 @@ where
             .collect()
     }
 
-    fn submit(&self, _state: &mut T, _cx: &mut EventContext<'_>) {}
+    fn submit<'a>(&'a self, _state: &'a mut T, _cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::ready(()))
+    }
 
     /// Shows the input refused in the dialog, which stays open.
-    fn refuse(&self, _state: &mut T, cx: &mut EventContext<'_>) {
+    fn refuse<'a>(&'a self, _state: &'a mut T, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         let form = cx.path().as_str().to_owned();
         cx.add(form);
+        Box::pin(std::future::ready(()))
     }
 
     /// A form around the panel leaves the dialog's form alone (#163): only «Save» submits it.
@@ -2840,10 +2859,11 @@ where
         self.crud.validating.is_some()
     }
 
-    fn validated(&self, state: &mut T, cx: &mut EventContext<'_>) {
+    fn validated<'a>(&'a self, state: &'a mut T, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         if let Some(handler) = &self.crud.validating {
             handler(state, cx);
         }
+        Box::pin(std::future::ready(()))
     }
 }
 
@@ -2978,6 +2998,17 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
                 .is_some_and(|record| self.inner().is_enabled(record))
     }
 
+    fn is_required(&self, state: &T) -> bool {
+        self.draft
+            .get(state)
+            .is_some_and(|record| self.inner().is_required(record))
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, T>> {
+        let submitter = self.inner().form_submitter(event)?;
+        Some(FormSubmitter::new(SubmitterOnDraft(submitter, self.draft)))
+    }
+
     fn placeholder(&self) -> bool {
         self.inner().placeholder()
     }
@@ -3109,15 +3140,17 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for On
         }
     }
 
-    fn submit(&self, state: &mut T, cx: &mut EventContext<'_>) {
-        if let (Some(FormPart::Form(form)), Some(record)) = (self.inner().form_part(), self.draft.get_mut(state)) {
-            form.submit(record, cx);
+    fn submit<'a>(&'a self, state: &'a mut T, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match (self.inner().form_part(), self.draft.get_mut(state)) {
+            (Some(FormPart::Form(form)), Some(record)) => form.submit(record, cx),
+            _ => Box::pin(std::future::ready(())),
         }
     }
 
-    fn refuse(&self, state: &mut T, cx: &mut EventContext<'_>) {
-        if let (Some(FormPart::Form(form)), Some(record)) = (self.inner().form_part(), self.draft.get_mut(state)) {
-            form.refuse(record, cx);
+    fn refuse<'a>(&'a self, state: &'a mut T, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match (self.inner().form_part(), self.draft.get_mut(state)) {
+            (Some(FormPart::Form(form)), Some(record)) => form.refuse(record, cx),
+            _ => Box::pin(std::future::ready(())),
         }
     }
 
@@ -3136,9 +3169,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for On
         matches!(self.inner().form_part(), Some(FormPart::Form(form)) if form.validates_as_typed())
     }
 
-    fn validated(&self, state: &mut T, cx: &mut EventContext<'_>) {
-        if let (Some(FormPart::Form(form)), Some(record)) = (self.inner().form_part(), self.draft.get_mut(state)) {
-            form.validated(record, cx);
+    fn validated<'a>(&'a self, state: &'a mut T, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match (self.inner().form_part(), self.draft.get_mut(state)) {
+            (Some(FormPart::Form(form)), Some(record)) => form.validated(record, cx),
+            _ => Box::pin(std::future::ready(())),
         }
     }
 }
@@ -3146,6 +3180,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for On
 /// A field of the record: it writes into the record, and the forms around it see what it is, one that takes files or
 /// that takes at most so many characters (#384).
 impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Field<T> for OnDraft<'_, T, R, F> {
+    fn always_required(&self) -> bool {
+        matches!(self.inner().form_part(), Some(FormPart::Field(field)) if field.always_required())
+    }
+
     fn update<'b>(
         &'b self,
         input: &'b [String],
@@ -3174,6 +3212,33 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Field<T> for OnDraft<
     }
 }
 
+/// What a component of the record submits a form with, its state the record (#1154).
+struct SubmitterOnDraft<'a, T, R, F>(FormSubmitter<'a, R>, &'a Within<T, R, F, R>);
+
+impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for SubmitterOnDraft<'_, T, R, F> {
+    fn validates(&self) -> bool {
+        self.0.validates()
+    }
+
+    fn form(&self) -> Option<String> {
+        self.0.form()
+    }
+
+    fn submit<'a>(&'a self, state: &'a mut T, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match self.1.get_mut(state) {
+            Some(record) => self.0.submit(record, cx),
+            None => Box::pin(std::future::ready(())),
+        }
+    }
+
+    fn refuse<'a>(&'a self, state: &'a mut T, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match self.1.get_mut(state) {
+            Some(record) => self.0.refuse(record, cx),
+            None => Box::pin(std::future::ready(())),
+        }
+    }
+}
+
 impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for OnDraft<'_, T, R, F> {
     fn validates(&self) -> bool {
         match self.inner().form_part() {
@@ -3182,9 +3247,24 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for OnDr
         }
     }
 
-    fn submit(&self, state: &mut T, cx: &mut EventContext<'_>) {
-        if let (Some(FormPart::Button(button)), Some(record)) = (self.inner().form_part(), self.draft.get_mut(state)) {
-            button.submit(record, cx);
+    fn form(&self) -> Option<String> {
+        match self.inner().form_part() {
+            Some(FormPart::Button(button)) => button.form(),
+            _ => None,
+        }
+    }
+
+    fn submit<'a>(&'a self, state: &'a mut T, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match (self.inner().form_part(), self.draft.get_mut(state)) {
+            (Some(FormPart::Button(button)), Some(record)) => button.submit(record, cx),
+            _ => Box::pin(std::future::ready(())),
+        }
+    }
+
+    fn refuse<'a>(&'a self, state: &'a mut T, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match (self.inner().form_part(), self.draft.get_mut(state)) {
+            (Some(FormPart::Button(button)), Some(record)) => button.refuse(record, cx),
+            _ => Box::pin(std::future::ready(())),
         }
     }
 }
@@ -3298,7 +3378,9 @@ where
         Vec::new()
     }
 
-    fn submit(&self, _state: &mut T, _cx: &mut EventContext<'_>) {}
+    fn submit<'a>(&'a self, _state: &'a mut T, _cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::ready(()))
+    }
 
     /// A form around the panel leaves the question alone (#163): only «Delete» submits it.
     fn independent(&self) -> bool {

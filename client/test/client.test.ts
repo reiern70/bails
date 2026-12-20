@@ -105,6 +105,24 @@ describe('events', () => {
 		]);
 	});
 
+	test('a call sends the id of the focused element, capped in length, when it has one (#1164)', async () => {
+		page(
+			`${COUNTER}<input id="name"><input id="${'x'.repeat(1025)}" class="long"><input class="none">`
+		);
+		const focused = async (selector: string) => {
+			document.querySelector<HTMLElement>(selector)!.focus();
+			const call = server.requests.length;
+			click('#bails-increment');
+			server.requests[call].answer(json({ v: 1, state: '7f3a.4~R2' }));
+			await settle();
+			return server.body(call).filter(([name]) => name === 'bails-focus');
+		};
+
+		expect(await focused('#name')).toEqual([['bails-focus', 'name']]);
+		expect(await focused('.long')).toEqual([]);
+		expect(await focused('.none')).toEqual([]);
+	});
+
 	test('the closest element with the event\'s attribute sends it', () => {
 		page('<div data-bails-on-click="/p?e=card.click"><p><span id="inner">x</span></p></div><p id="outside">y</p>');
 
@@ -158,6 +176,24 @@ describe('events', () => {
 			['photo', 'file beach.png 4'],
 			['kept', '0a1b'],
 			['go', 'save']
+		]);
+	});
+
+	test('an event that submits a form sends the fields of the form it names, wherever its element is (#1154)', () => {
+		page(
+			'<form id="other"><input name="title" value="No">' +
+				`<input id="far" name="far" data-bails-on-click="/p?e=form.submit" data-bails-ajax='{"click":{"f":"form","ep":[["~far","click"]]}}'></form>` +
+				'<form id="form" data-bails-on-submit="/p?e=form.submit"><input name="title" value="Trip"></form>'
+		);
+
+		click('#far');
+
+		expect(server.requests.map((request) => request.url)).toEqual(['/p?e=form.submit']);
+		expect(server.body(0)).toEqual([
+			['bails-state', '7f3a.3'],
+			['bails-token', 'tok'],
+			['title', 'Trip'],
+			['~far', 'click']
 		]);
 	});
 
@@ -552,6 +588,26 @@ describe('answers', () => {
 		expect(document.activeElement).toBe(input);
 		expect(calls).toEqual([['scrollToTop'], ['highlight', 'bails-count', 300]]);
 		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
+	});
+
+	test('the labels of an updated control get the classes of its state and keep their own (#1158)', async () => {
+		page(
+			COUNTER +
+				'<label class="wide bails-required" for="bails-a">A</label><label for="bails-b" class="bails-invalid">B</label>' +
+				'<label for="bails-c" class="bails-invalid">C</label>',
+		);
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({ v: 1, labels: { 'bails-a': 'bails-invalid bails-disabled other', 'bails-b': '', toString: 'x' } }),
+		);
+		await settle();
+
+		expect(Array.from(document.querySelectorAll('label'), (label) => label.className)).toEqual([
+			'wide bails-invalid bails-disabled',
+			'',
+			'bails-invalid',
+		]);
 	});
 
 	test('the calls of prepend come before the updates, which they see to come, and before the calls (#186)', async () => {
@@ -1599,6 +1655,43 @@ describe('errors and the veil', () => {
 		server.requests[0].answer(new Response('', { status: 500 }));
 		await settle();
 
+		expect(document.querySelector('.bails-error')).toBeNull();
+	});
+
+	test('an error with a page of its own goes there, once bails:error was heard (#1138)', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(COUNTER);
+		const statuses: number[] = [];
+		document.addEventListener('bails:error', (event) => statuses.push((event as CustomEvent).detail.status), { once: true });
+		click('#bails-increment');
+		server.requests[0].answer(new Response('', { status: 500, headers: { 'bails-error-page': '/_bails/error?e=sealed' } }));
+		await settle();
+		expect(statuses).toEqual([500]);
+		expect(environment.assign).toHaveBeenCalledWith('/_bails/error?e=sealed');
+		expect(document.querySelector('.bails-error')).toBeNull();
+	});
+
+	test.each(['https://evil.example/_bails/error?e=1', '//evil.example', 'javascript:alert(1)', '/orders'])(
+		'an error page at %s is not gone to, and the message is shown',
+		async (url) => {
+			vi.spyOn(console, 'error').mockImplementation(() => undefined);
+			page(COUNTER);
+			click('#bails-increment');
+			server.requests[0].answer(new Response('', { status: 500, headers: { 'bails-error-page': url } }));
+			await settle();
+			expect(environment.assign).not.toHaveBeenCalled();
+			expect(document.querySelector('.bails-error')).not.toBeNull();
+		}
+	);
+
+	test('a listener that cancels bails:error keeps the page from its error page (#1138)', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(COUNTER);
+		document.addEventListener('bails:error', (event) => event.preventDefault(), { once: true });
+		click('#bails-increment');
+		server.requests[0].answer(new Response('', { status: 500, headers: { 'bails-error-page': '/_bails/error?e=1' } }));
+		await settle();
+		expect(environment.assign).not.toHaveBeenCalled();
 		expect(document.querySelector('.bails-error')).toBeNull();
 	});
 

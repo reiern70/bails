@@ -722,13 +722,17 @@ where
     R: ChoiceRenderer<T>,
     D: DisabledChoices<T>,
 {
+    fn always_required(&self) -> bool {
+        self.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.choose(input, state)))
+        Box::pin(ready(self.choose(input, state, cx)))
     }
 }
 
@@ -736,7 +740,12 @@ impl<L, M, R, D, K> Palette<L, M, R, D, K> {
     /// Writes the choices whose options' values `input` holds into `state`: in the order sent while the order matters,
     /// else in that of the choices. The disabled ones chosen before stay chosen, as the browser sends no disabled
     /// option; one not chosen before is refused, as one that is not a choice.
-    fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
+    fn choose<S, T>(
+        &self,
+        input: &[String],
+        state: &mut S,
+        cx: &PageContext<'_>,
+    ) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = Vec<T>>,
         M: Model<S, Value = Vec<T>>,
@@ -780,7 +789,7 @@ impl<L, M, R, D, K> Palette<L, M, R, D, K> {
                 order.push(at);
             }
         }
-        if order.is_empty() && self.required {
+        if order.is_empty() && (self.required || cx.is_required()) {
             return Err(input::required());
         }
         if !self.ordered {

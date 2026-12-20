@@ -151,6 +151,7 @@ pub mod ajax;
 pub mod announce;
 pub mod app;
 pub mod asset;
+pub mod behavior;
 pub mod body;
 mod border;
 pub mod client_info;
@@ -167,9 +168,11 @@ pub mod error;
 pub mod event;
 #[cfg(test)]
 mod fixtures;
+pub mod folder;
 pub mod form;
 pub mod format;
 pub mod given;
+pub mod handler;
 pub mod head;
 pub mod headers;
 pub mod hooks;
@@ -178,6 +181,7 @@ mod html_attributes;
 pub mod https;
 pub mod lazy;
 pub mod lifecycle;
+mod links;
 pub mod listener;
 pub mod load;
 pub mod markup;
@@ -185,7 +189,9 @@ pub mod model;
 pub mod multipart;
 mod origin;
 pub mod page;
+mod page_answer;
 pub mod path;
+pub mod popup;
 pub mod push;
 pub mod request_body;
 mod reread;
@@ -209,9 +215,11 @@ use std::pin::Pin;
 pub use ajax::AjaxResponse;
 pub use announce::{Announcement, Reach};
 pub use app::{
-    App, AppBuilder, DefaultErrorPages, DuplicateTabs, ErrorPage, ErrorPages, ExpiredPages, PageHost, SessionEndGuard,
+    App, AppBuilder, DefaultErrorPages, Document, DuplicateTabs, ErrorPage, ErrorPages, ExpiredPages, PageHost,
+    SessionEndGuard,
 };
 pub use bails_macros::{asset, lens, template};
+pub use behavior::Behavior;
 pub use body::Body;
 pub use border::Border;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -226,11 +234,11 @@ pub use components::{
 pub use compression::{Compression, Level as CompressionLevel};
 pub use download::{Download, DownloadFailure, DownloadMode};
 pub use error::{Error, ErrorKind, Result};
-pub use event::{Event, EventContext, Params};
+pub use event::{Event, EventContext, PageReference, Params};
 pub use form::{
-    Button, Check, CheckBox, CheckBoxMultipleChoice, CheckGroup, CheckGroupSelector, DropDownChoice, FeedbackPanel,
-    FieldPanel, FileField, FilesField, Form, ListChoice, ListMultipleChoice, PasswordField, Radio, RadioChoice,
-    RadioGroup, TextArea, TextField, UploadProgress, UploadedFile,
+    Button, Check, CheckBox, CheckBoxMultipleChoice, CheckGroup, CheckGroupSelector, DropDownChoice, EditableLabel,
+    FeedbackPanel, FieldPanel, FileField, FilesField, Form, ListChoice, ListMultipleChoice, PasswordField, Radio,
+    RadioChoice, RadioGroup, TextArea, TextField, UploadProgress, UploadedFile,
 };
 pub use given::Given;
 pub use head::{Head, HeadItem, HeadKind};
@@ -245,7 +253,8 @@ pub use path::{ComponentPath, PathError};
 pub use request_body::{BodyStream, ResourceBody};
 pub use resource::{Answer, Callers, Resource, ResourceContext};
 pub use session::{
-    Forgotten, MemorySessionStore, SealedSessionStore, SessionData, SessionGuard, SessionKey, SessionStore, SpillLimits,
+    Forgotten, MemorySessionStore, SealedSessionStore, SessionData, SessionGuard, SessionKey, SessionStore,
+    SignInStore, SignedIn, SpillLimits, TokenHash,
 };
 pub use state::{
     InstanceId, MemoryStore, RenderKey, SealedStore, SealingKey, SessionId, Spend, SpentId, SpentSet, StateKey,

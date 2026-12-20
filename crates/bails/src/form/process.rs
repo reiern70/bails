@@ -5,7 +5,9 @@ use std::future::ready;
 
 use super::panel::{AroundParts, KeptParts, Reading};
 use super::validate::{Later, Named};
-use super::{Field, FormHandler, FormPart, Level, Message, SentTwice, ValidationError, default_message};
+use super::{
+    Field, FormHandler, FormPart, Level, Message, Outside, SentTwice, Submitter, ValidationError, default_message,
+};
 use crate::component::{below, shown};
 use crate::given::{Gifts, Given, SharedGifts, givers};
 use crate::state::encoded_len;
@@ -114,7 +116,7 @@ impl<S> Forms<'_, S> {
 
     /// Calls `f` with the handler of the form `index` and the state, the context acting for the form; not at all when
     /// the form is no longer there, as when a handler before changed the tree.
-    fn run(
+    fn check(
         &self,
         index: usize,
         state: &mut S,
@@ -141,6 +143,28 @@ impl<S> Forms<'_, S> {
                 }
             },
         );
+        Ok(())
+    }
+
+    /// Runs the handler of the form `index` for `press`, as [`check`](Self::check) calls its own.
+    async fn run(&self, index: usize, state: &mut S, cx: &mut EventContext<'_>, press: Press) -> Result<()>
+    where
+        S: Send,
+    {
+        if index == 0 {
+            run_form(self.handler, state, cx, press).await;
+            return Ok(());
+        }
+        let inner = &self.all[index];
+        let called = Called {
+            path: self.path(index)?,
+            scope: &inner.scope,
+            given: &inner.given,
+            press,
+            runs: Runs::Form,
+        };
+        let at = self.base.as_str().to_owned();
+        call_part(self.form, self.markup, at, state, &inner.segments, cx, &called).await;
         Ok(())
     }
 }
@@ -171,11 +195,11 @@ pub(crate) async fn submit<S: Send + Sync>(
     form: &dyn Component<S>,
     markup: &Markup,
     handler: &dyn FormHandler<S>,
-    event: &Event,
+    (event, outside): (&Event, Option<&Outside<'_, S>>),
     state: &mut S,
     cx: &mut EventContext<'_>,
 ) -> Result<()> {
-    process(form, markup, handler, event, state, cx, Purpose::Submit).await
+    process(form, markup, handler, (event, outside), state, cx, Purpose::Submit).await
 }
 
 /// Processes `event`, the input of a field of a [validating](super::Form::validating) form (#186), for `form`, whose
@@ -191,14 +215,14 @@ pub(crate) async fn validate<S: Send + Sync>(
     state: &mut S,
     cx: &mut EventContext<'_>,
 ) -> Result<()> {
-    process(form, markup, handler, event, state, cx, Purpose::Validate).await
+    process(form, markup, handler, (event, None), state, cx, Purpose::Validate).await
 }
 
 async fn process<S: Send + Sync>(
     form: &dyn Component<S>,
     markup: &Markup,
     handler: &dyn FormHandler<S>,
-    event: &Event,
+    (event, outside): (&Event, Option<&Outside<'_, S>>),
     state: &mut S,
     cx: &mut EventContext<'_>,
     purpose: Purpose,
@@ -256,6 +280,29 @@ async fn process<S: Send + Sync>(
             && matches!(part.kind, Kind::Button { .. })
             && sent.get(&part.name).is_some()
     });
+    let button = match (outside, button) {
+        (Some(button), _) => Some(Pressed {
+            root: button.root,
+            markup: Markup::empty(),
+            base: ComponentPath::root(),
+            segments: button.path.segments().map(str::to_owned).collect(),
+            scope: button.scope.clone(),
+            given: button.given.clone(),
+            validates: button.validates,
+            event: button.event.clone(),
+        }),
+        (None, Some(button)) => Some(Pressed {
+            root: form,
+            markup,
+            base: base.clone(),
+            segments: button.segments.clone(),
+            scope: button.scope.clone(),
+            given: button.given.clone(),
+            validates: button.kind == Kind::Button { validates: true },
+            event: None,
+        }),
+        (None, None) => None,
+    };
 
     if purpose == Purpose::Submit && event.is_sent_twice() && handler.sent_twice() == SentTwice::Refused {
         // The errors the first submit left stay, with the input it refused.
@@ -272,12 +319,15 @@ async fn process<S: Send + Sync>(
             cx.message_for(refusal.path, Level::Error, text);
         }
         cx.reject(input.unwrap_or_default());
-        handler.refuse(state, cx);
+        if let Some(button) = &button {
+            press(button, state, cx, Press::Refused).await?;
+        }
+        handler.refuse(state, cx).await;
         return Ok(());
     }
 
-    if let Some(button) = button.filter(|button| button.kind == Kind::Button { validates: false }) {
-        return press(form, markup, button, &base, state, cx);
+    if let Some(button) = button.as_ref().filter(|button| !button.validates) {
+        return press(button, state, cx, Press::Taken).await;
     }
 
     let mut input = Vec::new();
@@ -304,6 +354,13 @@ async fn process<S: Send + Sync>(
             forms.mark(&mut refused, part.form);
         }
     }
+    for part in reader
+        .require(parts.iter().filter(read), state, page, &input, &mut refusals)
+        .await?
+    {
+        forms.mark(&mut fields_refused, part.form);
+        forms.mark(&mut refused, part.form);
+    }
     // Each form's own checks, once its fields passed, those of the forms inside it too.
     for &index in &forms.innermost_first {
         if fields_refused[index] {
@@ -311,7 +368,7 @@ async fn process<S: Send + Sync>(
         }
         let mut errors = Vec::new();
         let later = Later::default();
-        forms.run(index, state, cx, &mut |handler, state, cx| {
+        forms.check(index, state, cx, &mut |handler, state, cx| {
             let page = cx.page_context().with_given(cx.gifts());
             errors = handler.validate(state, &page.with_later(&later));
         })?;
@@ -339,7 +396,7 @@ async fn process<S: Send + Sync>(
                 .map_or_else(|| within.scope.clone(), |part| part.scope.clone());
             Ok((path, scope))
         };
-        for error in errors {
+        for error in errors.into_iter().flat_map(ValidationError::split) {
             let (path, scope) = match error.path() {
                 None => (forms.path(index)?, within.scope.clone()),
                 Some(relative) => named(relative)?,
@@ -371,7 +428,7 @@ async fn process<S: Send + Sync>(
         let input = keep(cx, input, &refusals)?;
         cx.reject(input);
         cx.keep_page();
-        handler.validated(state, cx);
+        handler.validated(state, cx).await;
         return Ok(());
     }
     if !refusals.is_empty() {
@@ -381,17 +438,20 @@ async fn process<S: Send + Sync>(
         }
         let input = keep(cx, input, &refusals)?;
         cx.reject(input);
+        if let Some(button) = &button {
+            press(button, state, cx, Press::Refused).await?;
+        }
         // As Wicket's: the forms that hold a refusal, in them or in a form inside them, the innermost first.
         for &index in forms.innermost_first.iter().filter(|&&index| refused[index]) {
-            forms.run(index, state, cx, &mut |handler, state, cx| handler.refuse(state, cx))?;
+            forms.run(index, state, cx, Press::Refused).await?;
         }
         return Ok(());
     }
-    if let Some(button) = button {
-        press(form, markup, button, &base, state, cx)?;
+    if let Some(button) = &button {
+        press(button, state, cx, Press::Taken).await?;
     }
     for &index in &forms.innermost_first {
-        forms.run(index, state, cx, &mut |handler, state, cx| handler.submit(state, cx))?;
+        forms.run(index, state, cx, Press::Taken).await?;
     }
     Ok(())
 }
@@ -461,17 +521,18 @@ impl<S: Send> Reader<'_, S> {
             }
         };
         let refused = if let Some(Err(error)) = result {
-            refusals.push(Refusal {
+            let shown = if keeps_input {
+                shown_input(&values)
+            } else {
+                String::new()
+            };
+            refusals.extend(error.split().into_iter().map(|error| Refusal {
                 path: path.clone(),
                 scope: part.scope.clone(),
                 error,
-                input: Some(if keeps_input {
-                    shown_input(&values)
-                } else {
-                    String::new()
-                }),
+                input: Some(shown.clone()),
                 labels: Vec::new(),
-            });
+            }));
             true
         } else {
             false
@@ -485,6 +546,81 @@ impl<S: Send> Reader<'_, S> {
         }
         Ok(refused)
     }
+
+    /// Asks again, as required, the fields of `parts` that a rule of the state requires now that each wrote its input
+    /// (#1155), and adds those that have none to `refusals`, in the order of `parts`; gives them.
+    async fn require<'p>(
+        &self,
+        parts: impl Iterator<Item = &'p Part> + Clone,
+        state: &mut S,
+        page: PageContext<'_>,
+        input: &[Kept],
+        refusals: &mut Vec<Refusal>,
+    ) -> Result<Vec<&'p Part>> {
+        let mut missing = Vec::new();
+        let at = self.base.to_string();
+        for part in parts.clone() {
+            let Kind::Field { panel, .. } = part.kind else {
+                continue;
+            };
+            let required = with_part(
+                self.root,
+                self.markup,
+                &at,
+                state,
+                &part.segments,
+                &mut |component, state| component.is_required(state),
+            );
+            if required != Some(true) {
+                continue;
+            }
+            let path = path_of(self.base, &part.segments)?;
+            if refusals.iter().any(|refusal| refusal.path.is_within(&path)) {
+                continue;
+            }
+            let error = if panel {
+                // Its value was made of the fields inside it, which it does not read again.
+                let mut inside = input.iter().filter(|kept| kept.path.is_within(&path)).peekable();
+                let none = inside.peek().is_some()
+                    && inside.all(|kept| kept.values.iter().all(|value| value.trim().is_empty()));
+                none.then(ValidationError::required)
+            } else {
+                let values: Vec<String> = self.event.form().get_all(&part.name).map(str::to_owned).collect();
+                // Its validators that await did so already.
+                let later = Later::default();
+                let cx = page
+                    .for_field(&path, self.event.files())
+                    .with_reading(Reading {
+                        kept: &self.kept,
+                        around: &part.panels,
+                    })
+                    .with_given(part.field_given.as_deref().unwrap_or_default())
+                    .with_later(&later)
+                    .requiring();
+                let segments = &part.segments;
+                let result = update(self.root, self.markup, at.clone(), state, segments, &values, &cx).await;
+                result.and_then(std::result::Result::err)
+            };
+            if let Some(error) = error {
+                refusals.push(Refusal {
+                    path,
+                    scope: part.scope.clone(),
+                    error,
+                    input: Some(String::new()),
+                    labels: Vec::new(),
+                });
+                missing.push(part);
+            }
+        }
+        if !missing.is_empty() {
+            let mut places = Vec::new();
+            for part in parts {
+                places.push(path_of(self.base, &part.segments)?);
+            }
+            refusals.sort_by_key(|refusal| places.iter().position(|path| *path == refusal.path));
+        }
+        Ok(missing)
+    }
 }
 
 /// The handler of no form, for the walk of a [panel](super::FieldPanel) read on its own.
@@ -495,7 +631,9 @@ impl<S> FormHandler<S> for NoForm {
         Vec::new()
     }
 
-    fn submit(&self, _state: &mut S, _cx: &mut EventContext<'_>) {}
+    fn submit<'a>(&'a self, _state: &'a mut S, _cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::ready(()))
+    }
 }
 
 /// Has `field`, the component the event acts for, take the input `event` brings under its name, as an Ajax behavior
@@ -581,6 +719,7 @@ pub(crate) async fn update_field<S: Send>(
         for part in &parts {
             reader.read(part, state, page, &mut input, &mut refusals).await?;
         }
+        reader.require(parts.iter(), state, page, &input, &mut refusals).await?;
     }
     if refusals.is_empty() {
         return Ok(true);
@@ -669,6 +808,8 @@ fn collect<S>(
                     }),
                     false,
                 ),
+                // One that submits another form is none of this one's, though it is inside it (#1153).
+                Some(FormPart::Button(button)) if button.form().is_some() => (None, false),
                 Some(FormPart::Button(button)) => (
                     Some(Kind::Button {
                         validates: button.validates(),
@@ -897,31 +1038,109 @@ fn update<'a, S: Send>(
     }
 }
 
-/// Runs the handler of `button`, the context acting for it.
-fn press<S>(
-    form: &dyn Component<S>,
-    markup: &Markup,
-    button: &Part,
-    base: &ComponentPath,
-    state: &mut S,
-    cx: &mut EventContext<'_>,
-) -> Result<()> {
-    let path = path_of(base, &button.segments)?;
-    with_part(
-        form,
-        markup,
-        base.as_str(),
-        state,
-        &button.segments,
-        &mut |component, state| {
-            if let Some(FormPart::Button(submitter)) = component.form_part() {
-                let outer = cx.enter(path.clone(), button.scope.clone(), Some(button.given.clone()));
-                submitter.submit(state, cx);
-                cx.leave(outer);
-            }
+/// What became of the submit of a button.
+#[derive(Clone, Copy)]
+enum Press {
+    Taken,
+    Refused,
+}
+
+/// The button a submit pressed, at `segments` from `root`, whose element is `markup` and whose path is `base`: the form,
+/// or the page's root for a button outside it (#1153).
+struct Pressed<'a, S> {
+    root: &'a dyn Component<S>,
+    markup: &'a Markup,
+    base: ComponentPath,
+    segments: Vec<String>,
+    scope: Scope,
+    given: Gifts,
+    validates: bool,
+    /// The event whose [behavior](Component::form_submitter) presses it (#1154); `None` for a button.
+    event: Option<String>,
+}
+
+/// Runs the handler of `button` for `press`, the context acting for it.
+async fn press<S: Send>(button: &Pressed<'_, S>, state: &mut S, cx: &mut EventContext<'_>, press: Press) -> Result<()> {
+    let called = Called {
+        path: path_of(&button.base, &button.segments)?,
+        scope: &button.scope,
+        given: &button.given,
+        press,
+        runs: match &button.event {
+            Some(event) => Runs::Behavior(event),
+            None => Runs::Button,
         },
-    );
+    };
+    let at = button.base.as_str().to_owned();
+    call_part(button.root, button.markup, at, state, &button.segments, cx, &called).await;
     Ok(())
+}
+
+/// A handler of a part of a form to run, and what the context acts for meanwhile.
+struct Called<'a> {
+    path: ComponentPath,
+    scope: &'a Scope,
+    given: &'a Gifts,
+    press: Press,
+    runs: Runs<'a>,
+}
+
+/// Whose handler runs.
+enum Runs<'a> {
+    Form,
+    Button,
+    /// The [behavior](Component::form_submitter) of this event (#1154).
+    Behavior(&'a str),
+}
+
+/// Finds the component at `segments` from `component`, as [`with_part`] does, and runs the handler `called` names;
+/// nothing when there is none, as when the state changed the tree.
+fn call_part<'a, S: Send>(
+    component: &'a dyn Component<S>,
+    markup: &'a Markup,
+    at: String,
+    state: &'a mut S,
+    segments: &'a [String],
+    cx: &'a mut EventContext<'_>,
+    called: &'a Called<'a>,
+) -> BoxFuture<'a, ()> {
+    let Some((id, rest)) = segments.split_first() else {
+        return Box::pin(async move {
+            let outer = cx.enter(called.path.clone(), called.scope.clone(), Some(called.given.clone()));
+            match (&called.runs, component.form_part()) {
+                (Runs::Form, Some(FormPart::Form(form))) => run_form(form, state, cx, called.press).await,
+                (Runs::Button, Some(FormPart::Button(button))) => run_button(button, state, cx, called.press).await,
+                (Runs::Behavior(event), _) => {
+                    if let Some(behavior) = component.form_submitter(event) {
+                        run_button(&*behavior, state, cx, called.press).await;
+                    }
+                }
+                _ => {}
+            }
+            cx.leave(outer);
+        });
+    };
+    match crate::configure::asking(markup, &at, || component.child(markup, state, id)) {
+        Some(child) => {
+            let at = below(&at, id);
+            Box::pin(async move { call_part(child.component(), child.markup(), at, state, rest, cx, called).await })
+        }
+        None => Box::pin(ready(())),
+    }
+}
+
+async fn run_form<S>(form: &dyn FormHandler<S>, state: &mut S, cx: &mut EventContext<'_>, press: Press) {
+    match press {
+        Press::Taken => form.submit(state, cx).await,
+        Press::Refused => form.refuse(state, cx).await,
+    }
+}
+
+async fn run_button<S>(button: &dyn Submitter<S>, state: &mut S, cx: &mut EventContext<'_>, press: Press) {
+    match press {
+        Press::Taken => button.submit(state, cx).await,
+        Press::Refused => button.refuse(state, cx).await,
+    }
 }
 
 /// The path of the component at `segments` from the form at `base`.
@@ -946,6 +1165,9 @@ fn message(cx: &mut EventContext<'_>, refusal: &Refusal) -> Result<String> {
     let outer = cx.enter(refusal.path.clone(), refusal.scope.clone(), None);
     let text = text_of(cx, refusal, &labels);
     cx.leave(outer);
+    if let Some(key) = refusal.error.key() {
+        super::unshown::note_key(&refusal.path, key);
+    }
     text
 }
 

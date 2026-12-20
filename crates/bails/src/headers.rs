@@ -171,6 +171,7 @@
 //! policy of the application's own gets no group of Bails'.
 //!
 //! A policy that only reports, with reports, tries a stricter policy on the users' browsers before it is enforced:
+//! alone, as here, or beside the one that is enforced, with [`SecurityHeaders::csp_report_only`].
 //!
 //! ```
 //! use bails::headers::{Csp, Directive, SecurityHeaders};
@@ -242,6 +243,13 @@ const REPORTING_ENDPOINTS: HeaderName = HeaderName::from_static("reporting-endpo
 /// The response header `Cross-Origin-Opener-Policy`.
 const CROSS_ORIGIN_OPENER_POLICY: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
 
+/// The response header `Cross-Origin-Embedder-Policy`.
+const CROSS_ORIGIN_EMBEDDER_POLICY: HeaderName = HeaderName::from_static("cross-origin-embedder-policy");
+
+/// The response header `Cross-Origin-Embedder-Policy-Report-Only`.
+const CROSS_ORIGIN_EMBEDDER_POLICY_REPORT_ONLY: HeaderName =
+    HeaderName::from_static("cross-origin-embedder-policy-report-only");
+
 /// The request header `X-Forwarded-Proto`, with which a proxy says how the browser reached it.
 const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
 
@@ -264,8 +272,13 @@ pub struct SecurityHeaders {
     /// `Content-Security-Policy` are written from (#183).
     framing: Option<Framing>,
     opener_policy: Option<OpenerPolicy>,
+    embedder_policy: Option<EmbedderPolicy>,
+    /// The embedder policy browsers report the breaches of, and do not enforce.
+    embedder_trial: Option<EmbedderPolicy>,
     hsts: Option<Hsts>,
     csp: Option<Csp>,
+    /// The policy that only reports, beside `csp` (#1132).
+    csp_trial: Option<Csp>,
 }
 
 impl Default for SecurityHeaders {
@@ -278,8 +291,11 @@ impl Default for SecurityHeaders {
             referrer_policy: Some(ReferrerPolicy::StrictOriginWhenCrossOrigin),
             framing: Some(Framing::SameOrigin),
             opener_policy: Some(OpenerPolicy::SameOrigin),
+            embedder_policy: None,
+            embedder_trial: None,
             hsts: None,
             csp: Some(Csp::strict()),
+            csp_trial: None,
         }
     }
 }
@@ -293,8 +309,11 @@ impl SecurityHeaders {
             referrer_policy: None,
             framing: None,
             opener_policy: None,
+            embedder_policy: None,
+            embedder_trial: None,
             hsts: None,
             csp: None,
+            csp_trial: None,
         }
     }
 
@@ -338,6 +357,21 @@ impl SecurityHeaders {
         self
     }
 
+    /// The `Cross-Origin-Embedder-Policy` of every answer (#1131), as a worker's script needs it too, or none with
+    /// `None`, as by default. With [`OpenerPolicy::SameOrigin`], it isolates the pages from other sites', which some
+    /// features of browsers ask for, as `SharedArrayBuffer`.
+    pub fn embedder_policy(mut self, policy: impl Into<Option<EmbedderPolicy>>) -> Self {
+        self.embedder_policy = policy.into();
+        self
+    }
+
+    /// The `Cross-Origin-Embedder-Policy-Report-Only` of every answer, beside the enforced one, or none with `None`, as
+    /// by default: browsers report what `policy` would block, and block nothing.
+    pub fn embedder_policy_report_only(mut self, policy: impl Into<Option<EmbedderPolicy>>) -> Self {
+        self.embedder_trial = policy.into();
+        self
+    }
+
     /// Sends `Strict-Transport-Security` on the answers to requests that came over HTTPS, or never with `None`, as by
     /// default. See [HSTS](self#hsts).
     ///
@@ -366,10 +400,27 @@ impl SecurityHeaders {
         self
     }
 
+    /// A second policy for the HTML answers, sent as `Content-Security-Policy-Report-Only` beside
+    /// [`csp`](Self::csp) (#1132), or none with `None`, the default: a stricter policy is tried while the current one
+    /// protects the pages. It only reports, as with [`Csp::report_only`], has the answer's nonce, and its own report
+    /// URLs. A group of `report-to` that both policies name has the URL the enforced one gives it.
+    ///
+    /// ```
+    /// use bails::headers::{Csp, Directive, SecurityHeaders};
+    ///
+    /// let headers = SecurityHeaders::default().csp_report_only(
+    ///     Csp::strict().set(Directive::ImgSrc, ["'self'"]).log_reports(),
+    /// );
+    /// ```
+    pub fn csp_report_only(mut self, csp: impl Into<Option<Csp>>) -> Self {
+        self.csp_trial = csp.into().map(Csp::report_only);
+        self
+    }
+
     /// Writes the URLs of Bails' own the headers name below the application's base path `base` (#199): the reports of
     /// the Content Security Policy.
     pub(crate) fn under(&mut self, base: &crate::app::base::BasePath) {
-        if let Some(csp) = &mut self.csp {
+        for csp in self.csp.iter_mut().chain(&mut self.csp_trial) {
             csp.under(base);
         }
     }
@@ -377,14 +428,14 @@ impl SecurityHeaders {
     /// Lets the forms reach the other sites of `origins` the browser may be sent to (#372), when the policy has a
     /// `form-action`: see [`Csp`'s](Csp::allow_form_targets).
     pub(crate) fn allow_form_targets(&mut self, origins: &[String]) {
-        if let Some(csp) = &mut self.csp {
+        for csp in self.csp.iter_mut().chain(&mut self.csp_trial) {
             csp.allow_form_targets(origins);
         }
     }
 
-    /// The `Content-Security-Policy` of HTML answers, if any.
-    pub(crate) fn policy(&self) -> Option<&Csp> {
-        self.csp.as_ref()
+    /// The policies of HTML answers, the one that only reports beside the other last.
+    pub(crate) fn policies(&self) -> impl Iterator<Item = &Csp> {
+        self.csp.iter().chain(&self.csp_trial)
     }
 
     /// The `Strict-Transport-Security` value for the answer to `request`: the application's, when the request came over
@@ -418,6 +469,14 @@ impl SecurityHeaders {
         if let Some(policy) = self.referrer_policy {
             add(headers, REFERRER_POLICY, HeaderValue::from_static(policy.as_str()));
         }
+        for (name, policy) in [
+            (CROSS_ORIGIN_EMBEDDER_POLICY, self.embedder_policy),
+            (CROSS_ORIGIN_EMBEDDER_POLICY_REPORT_ONLY, self.embedder_trial),
+        ] {
+            if let Some(policy) = policy {
+                add(headers, name, HeaderValue::from_static(policy.as_str()));
+            }
+        }
         if let Some(transport) = transport {
             add(headers, STRICT_TRANSPORT_SECURITY, transport);
         }
@@ -450,23 +509,12 @@ impl SecurityHeaders {
     /// `report-to` gets the group's `Reporting-Endpoints` too.
     fn apply_csp(&self, headers: &mut HeaderMap, nonce: Option<&CspNonce>, over_https: bool) {
         let ancestors = self.framing.as_ref().map(Framing::ancestors);
-        let mut enforced = None;
-        let mut written = None;
-        if let (Some(csp), Some(nonce)) = (&self.csp, nonce) {
-            if !csp.is_report_only() {
-                enforced = Some(csp);
-            } else if !headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY) {
-                headers.insert(
-                    CONTENT_SECURITY_POLICY_REPORT_ONLY,
-                    policy_value(csp.value(nonce.value(), None, over_https)),
-                );
-                written = Some(csp);
-            }
-        }
+        let enforced = self.csp.as_ref().filter(|csp| !csp.is_report_only());
+        let mut written = Vec::new();
         if !headers.contains_key(CONTENT_SECURITY_POLICY) {
             let value = match (enforced, nonce) {
                 (Some(csp), Some(nonce)) => {
-                    written = Some(csp);
+                    written.push(csp);
                     Some(csp.value(nonce.value(), ancestors.as_deref(), over_https))
                 }
                 _ => match (&self.framing, ancestors) {
@@ -478,10 +526,24 @@ impl SecurityHeaders {
                 headers.insert(CONTENT_SECURITY_POLICY, policy_value(value));
             }
         }
-        if over_https
-            && let Some((group, url)) = written.and_then(Csp::endpoint)
-            && !names_group(headers, group)
+        if let Some(nonce) = nonce
+            && !headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY)
         {
+            for csp in self.policies().filter(|csp| csp.is_report_only()) {
+                headers.append(
+                    CONTENT_SECURITY_POLICY_REPORT_ONLY,
+                    policy_value(csp.value(nonce.value(), None, over_https)),
+                );
+                written.push(csp);
+            }
+        }
+        if !over_https {
+            return;
+        }
+        for (group, url) in written.into_iter().filter_map(Csp::endpoint) {
+            if names_group(headers, group) {
+                continue;
+            }
             // A line of its own, after the application's: the lines of a dictionary are read as one (RFC 9651, 3.2).
             headers.append(
                 REPORTING_ENDPOINTS,
@@ -682,6 +744,32 @@ impl OpenerPolicy {
 }
 
 impl fmt::Display for OpenerPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Which resources of other origins a page may load: the `Cross-Origin-Embedder-Policy` header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum EmbedderPolicy {
+    /// `require-corp`: only those that allow it, by CORS or with a `Cross-Origin-Resource-Policy`.
+    RequireCorp,
+    /// `credentialless`: those that do not allow it too, asked for without cookies.
+    Credentialless,
+}
+
+impl EmbedderPolicy {
+    /// The header's value: `require-corp`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RequireCorp => "require-corp",
+            Self::Credentialless => "credentialless",
+        }
+    }
+}
+
+impl fmt::Display for EmbedderPolicy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
@@ -930,6 +1018,38 @@ mod tests {
     }
 
     #[test]
+    fn the_embedder_policy_goes_on_every_answer_when_asked() {
+        let mut default = HeaderMap::new();
+        SecurityHeaders::default().apply(&mut default, None, None, false);
+        assert!(!default.contains_key(CROSS_ORIGIN_EMBEDDER_POLICY));
+        assert!(!default.contains_key(CROSS_ORIGIN_EMBEDDER_POLICY_REPORT_ONLY));
+
+        let isolated = SecurityHeaders::default()
+            .embedder_policy(EmbedderPolicy::Credentialless)
+            .embedder_policy_report_only(EmbedderPolicy::RequireCorp);
+        for kind in ["text/html; charset=utf-8", "text/javascript"] {
+            let mut headers = HeaderMap::new();
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static(kind));
+            isolated.apply(&mut headers, None, None, false);
+            assert_eq!(headers[CROSS_ORIGIN_EMBEDDER_POLICY], "credentialless");
+            assert_eq!(headers[CROSS_ORIGIN_EMBEDDER_POLICY_REPORT_ONLY], "require-corp");
+        }
+
+        let mut own = HeaderMap::new();
+        own.insert(CROSS_ORIGIN_EMBEDDER_POLICY, HeaderValue::from_static("unsafe-none"));
+        isolated.apply(&mut own, None, None, false);
+        assert_eq!(own[CROSS_ORIGIN_EMBEDDER_POLICY], "unsafe-none");
+
+        let mut off = HeaderMap::new();
+        isolated
+            .embedder_policy(None)
+            .embedder_policy_report_only(None)
+            .apply(&mut off, None, None, false);
+        assert!(!off.contains_key(CROSS_ORIGIN_EMBEDDER_POLICY));
+        assert!(!off.contains_key(CROSS_ORIGIN_EMBEDDER_POLICY_REPORT_ONLY));
+    }
+
+    #[test]
     fn the_app_s_own_headers_win_and_framing_goes_on_html_only() {
         let mut html = HeaderMap::new();
         html.insert(CONTENT_TYPE, HeaderValue::from_static("Text/HTML; charset=utf-8"));
@@ -1071,6 +1191,63 @@ mod tests {
         SecurityHeaders::default().csp(None).apply(&mut off, None, None, false);
         assert!(!off.contains_key(CONTENT_SECURITY_POLICY));
         assert!(!off.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY));
+    }
+
+    #[test]
+    fn a_second_policy_reports_beside_the_enforced_one() {
+        let nonce = CspNonce::default();
+        let both = SecurityHeaders::default()
+            .csp(Csp::strict().log_reports())
+            .csp_report_only(
+                Csp::strict()
+                    .remove(Directive::ImgSrc)
+                    .report_to("trial", "https://collector.example/r"),
+            );
+        let mut headers = html();
+        both.apply(&mut headers, None, Some(&nonce), true);
+        let enforced = headers[CONTENT_SECURITY_POLICY].to_str().unwrap();
+        let trial = headers[CONTENT_SECURITY_POLICY_REPORT_ONLY].to_str().unwrap();
+        let named = format!("'nonce-{}'", nonce.value());
+        assert!(
+            enforced.contains(&named) && trial.contains(&named),
+            "{enforced}\n{trial}"
+        );
+        assert!(
+            enforced.contains("img-src") && enforced.ends_with("; report-to bails-csp"),
+            "{enforced}"
+        );
+        assert!(
+            !trial.contains("img-src") && !trial.contains("frame-ancestors"),
+            "{trial}"
+        );
+        assert!(trial.ends_with("; report-to trial"), "{trial}");
+        let endpoints: Vec<_> = headers.get_all(REPORTING_ENDPOINTS).iter().collect();
+        assert_eq!(
+            endpoints,
+            [
+                "bails-csp=\"/_bails/csp-report\"",
+                "trial=\"https://collector.example/r\""
+            ]
+        );
+
+        // Both with Bails' own endpoint: one group.
+        let mut logged = html();
+        SecurityHeaders::default()
+            .csp(Csp::strict().log_reports())
+            .csp_report_only(Csp::strict().log_reports())
+            .apply(&mut logged, None, Some(&nonce), true);
+        assert_eq!(logged.get_all(REPORTING_ENDPOINTS).iter().count(), 1);
+
+        // The application's own stands.
+        let mut own = html();
+        own.insert(
+            CONTENT_SECURITY_POLICY_REPORT_ONLY,
+            HeaderValue::from_static("default-src 'none'"),
+        );
+        both.apply(&mut own, None, Some(&nonce), false);
+        assert_eq!(own.get_all(CONTENT_SECURITY_POLICY_REPORT_ONLY).iter().count(), 1);
+        assert_eq!(own[CONTENT_SECURITY_POLICY_REPORT_ONLY], "default-src 'none'");
+        assert!(own.contains_key(CONTENT_SECURITY_POLICY));
     }
 
     #[test]

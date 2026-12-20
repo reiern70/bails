@@ -6,7 +6,7 @@ use std::future::ready;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::{Field, FormPart, INVALID_CLASS, ValidationError, Validator};
+use super::{Field, FormPart, FormSubmitter, INVALID_CLASS, Submitter, ValidationError, Validator};
 use crate::ajax::AjaxAttributes;
 use crate::component::below;
 use crate::{
@@ -272,6 +272,10 @@ where
     P: Clone + Default + Send + Sync + 'static,
     C: Component<P>,
 {
+    fn always_required(&self) -> bool {
+        self.required
+    }
+
     /// Joins the parts the fields inside wrote, which the form read before it; the panel has no input of its own.
     fn update<'a>(
         &'a self,
@@ -332,6 +336,15 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Component<S> for Inside<'_, S, P
 
     fn is_enabled(&self, _state: &S) -> bool {
         self.child.component().is_enabled(&self.parts)
+    }
+
+    fn is_required(&self, _state: &S) -> bool {
+        self.child.component().is_required(&self.parts)
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, S>> {
+        let submitter = self.child.component().form_submitter(event)?;
+        Some(FormSubmitter::new(SubmitterInside(submitter, self)))
     }
 
     fn configure(&self, _state: &S, configure: &mut crate::configure::Configure) {
@@ -453,8 +466,45 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Component<S> for Inside<'_, S, P
     }
 }
 
+/// What a component inside a panel submits a form with, its state the parts (#1154).
+struct SubmitterInside<'a, S, P>(FormSubmitter<'a, P>, &'a Inside<'a, S, P>);
+
+impl<S: Send, P: Clone + Send + Sync + 'static> Submitter<S> for SubmitterInside<'_, S, P> {
+    fn validates(&self) -> bool {
+        self.0.validates()
+    }
+
+    fn form(&self) -> Option<String> {
+        self.0.form()
+    }
+
+    fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let mut parts = P::clone(&self.1.parts);
+            self.0.submit(&mut parts, cx).await;
+            if !cx.is_rejected() {
+                let _ = self.1.panel.join(parts, state);
+            }
+        })
+    }
+
+    fn refuse<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let mut parts = P::clone(&self.1.parts);
+            self.0.refuse(&mut parts, cx).await;
+            if !cx.is_rejected() {
+                let _ = self.1.panel.join(parts, state);
+            }
+        })
+    }
+}
+
 /// A field inside a panel: it writes into the parts the form keeps while it reads the panel.
 impl<S: Send, P: Clone + Send + Sync + 'static> Field<S> for Inside<'_, S, P> {
+    fn always_required(&self) -> bool {
+        self.field().is_some_and(Field::always_required)
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],

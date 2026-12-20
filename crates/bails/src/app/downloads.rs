@@ -7,7 +7,7 @@
 //! client does.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -158,6 +158,7 @@ impl Inner {
             resource: true,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked,
@@ -302,6 +303,12 @@ impl Inner {
             parts.uri = prefix::with_path(&parts.uri, &path);
             language
         });
+        // A component's resource is below its page's URL, which may be sealed (#1145).
+        if let routes::Opening::Opened(opened) = self.routes.open(parts.uri.path(), parts.uri.query()) {
+            parts.uri = opened
+                .parse()
+                .map_err(|error| Error::internal("a download's URL opened to no URL", error))?;
+        }
         for name in [
             IF_MATCH,
             IF_MODIFIED_SINCE,
@@ -338,8 +345,13 @@ impl Inner {
         } else {
             language.locale(url_language.as_ref(), super::accept_language(&parts))
         };
+        let base = routes::base_url(&parts.uri);
+        let base = match &mounted {
+            Some((route, _)) => self.routes.sealed(route, base),
+            None => base,
+        };
         let redispatched = Exchange {
-            base: routes::base_url(&parts.uri),
+            base,
             parts,
             session: Arc::clone(&exchange.session),
             ajax: exchange.ajax,
@@ -349,6 +361,7 @@ impl Inner {
             resource: exchange.resource,
             instance: Some(instance),
             unsaved: std::sync::Mutex::new(None),
+            restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked: None,

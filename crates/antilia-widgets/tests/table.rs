@@ -477,6 +477,7 @@ fn tester_with(db: &Db) -> Tester {
         .mount::<MissedPage>("/missed")
         .mount::<GridPage<false>>("/grid")
         .mount::<GridPage<true>>("/grid-clear")
+        .mount::<DisabledPage>("/disabled")
         .mount::<OnePage>("/person")
         .mount::<InfinitePage>("/scroll")
         .mount::<StalePage>("/stale")
@@ -2336,13 +2337,17 @@ impl DataPage for MountedPage {
 }
 
 fn mounted_tester() -> Tester {
+    mounted_tester_of(App::builder())
+}
+
+fn mounted_tester_of(builder: bails::AppBuilder) -> Tester {
     let texts = Texts::builder()
         .add("en", TEXTS)
         .widget_texts(&["en"])
         .table_texts(&["en"])
         .build()
         .expect("the texts read");
-    let app = App::builder()
+    let app = builder
         .mount::<MountedPage>("/mounted")
         .mount_resource::<JsonRowsResource<PeopleRows>>("/api/people")
         .mount_resource::<JsonRowsResource<ClosedRows>>("/api/closed")
@@ -2358,6 +2363,18 @@ fn rows_url(tester: &Tester) -> String {
     let html = tester.html();
     let start = html.find(ROWS).expect("the table has its row template") + ROWS.len();
     html[start..start + html[start..].find('"').expect("the URL ends")].replace("&amp;", "&")
+}
+
+#[tokio::test]
+async fn a_mounted_resource_s_sealed_url_takes_the_window_alone_in_the_clear() {
+    let mut tester = mounted_tester_of(App::builder().seal_resource_urls(true));
+    tester.start::<MountedPage>(()).await;
+    let url = rows_url(&tester);
+    assert!(url.starts_with("/api/people/~"), "{url}");
+    let answer: serde_json::Value = json_rows(&mut tester, "first=3&count=1&key=192").await.json();
+    assert_eq!(answered(&answer), [("192".into(), 4, "Person 104".into())]);
+    let refused = json_rows(&mut tester, "first=0&filter=%22%22").await;
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -2867,6 +2884,28 @@ impl<const CLEAR: bool> DataPage for GridPage<CLEAR> {
     }
 }
 
+/// The table with an action of the whole table, disabled.
+struct DisabledPage;
+
+impl DataPage for DisabledPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        paged(shown, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let table = table().toolbar_action(ToolbarAction::new("add", "add", PLUS), |_: &mut View, _| {});
+        Box::new(view(table).enabled_when(|_: &View| false))
+    }
+}
+
 /// What in the tester's table breaks the contract's optional `parts`.
 fn parts_check(tester: &Tester, parts: &[&str]) -> Vec<String> {
     let contract = markup_contract::contract("data-table");
@@ -2988,6 +3027,28 @@ async fn the_grids_navigation_chooses_the_rows_a_page_shows_and_turns_to_a_page(
 }
 
 #[tokio::test]
+async fn choosing_the_rows_a_page_shows_stays_at_the_rows_being_read() {
+    let mut tester = tester();
+    tester.start::<GridPage<false>>(()).await;
+    act(&mut tester, "_antilia-page:7", "").await;
+    tester.assert_contains(">Showing 141 to 160 of 900</div>");
+
+    choose_rows(&mut tester, "50").await;
+    tester.assert_status(StatusCode::OK).assert_text("greeted", "at page 2");
+    tester.assert_contains(">Showing 101 to 150 of 900</div>");
+
+    choose_rows(&mut tester, "20").await;
+    tester.assert_text("greeted", "at page 5");
+    tester.assert_contains(">Showing 101 to 120 of 900</div>");
+
+    act(&mut tester, "_antilia-page:44", "").await;
+    tester.assert_contains(">Showing 881 to 900 of 900</div>");
+    choose_rows(&mut tester, "50").await;
+    tester.assert_text("greeted", "at page 17");
+    tester.assert_contains(">Showing 851 to 900 of 900</div>");
+}
+
+#[tokio::test]
 async fn every_row_the_filter_keeps_is_selected_from_the_bar_counted_and_cleared() {
     let mut tester = tester();
     tester.start::<GridPage<false>>(()).await;
@@ -3064,12 +3125,37 @@ async fn the_selection_is_kept_or_cleared_when_the_grid_shows_another_page() {
 }
 
 #[tokio::test]
+async fn a_sort_clears_the_selection_and_tells_its_handler_if_a_row_was_selected() {
+    for select in ["_antilia-select-page", "_antilia-select-all"] {
+        let mut tester = tester();
+        tester.start::<GridPage<true>>(()).await;
+        act(&mut tester, select, "").await;
+        tester.assert_contains("<span role=\"status\">");
+        act(&mut tester, "_bails-sort:name", "").await;
+        tester.assert_updated("people").assert_text("greeted", "0 selected");
+        assert!(!tester.html().contains("<span role=\"status\">"));
+
+        act(&mut tester, "_bails-sort:name", "").await;
+        tester.assert_updated("people").assert_not_updated("greeted");
+    }
+
+    let mut tester = tester();
+    tester.start::<GridPage<false>>(()).await;
+    let first = rows(&tester)[0].key.to_string();
+    act(&mut tester, "_antilia-select", &first).await;
+    tester.assert_contains("<span role=\"status\">1 selected</span>");
+    act(&mut tester, "_bails-sort:name", "").await;
+    tester.assert_text("greeted", "at page 0");
+    assert!(!tester.html().contains("<span role=\"status\">"));
+}
+
+#[tokio::test]
 async fn an_action_of_the_grid_runs_its_handler_and_no_row_takes_it() {
     let mut tester = tester();
     tester.start::<GridPage<false>>(()).await;
     tester.assert_contains(
-        "<span><button type=\"button\" class=\"ant-data-table-action ant-data-table-icon-action\" \
-         data-dt-action=\"add\" title=\"Add a person\" aria-label=\"Add a person\"><svg",
+        "<span><a role=\"button\" class=\"ant-data-table-action ant-data-table-icon-action\" \
+         data-dt-action=\"add\" title=\"Add a person\" aria-label=\"Add a person\" href=\"",
     );
     act(&mut tester, "add", "").await;
     tester.assert_status(StatusCode::OK);
@@ -3078,6 +3164,28 @@ async fn an_action_of_the_grid_runs_its_handler_and_no_row_takes_it() {
     let first = rows(&tester)[0].key.to_string();
     act(&mut tester, "add", &first).await;
     tester.assert_updated("people").assert_not_updated("greeted");
+}
+
+#[tokio::test]
+async fn without_javascript_the_link_of_an_action_of_the_grid_runs_its_handler() {
+    let mut tester = tester();
+    tester.set_javascript(false);
+    tester.start::<GridPage<false>>(()).await;
+    for (action, greeted) in [("add", "a new one"), ("wait", "waited")] {
+        let url = link(&tester, "people", action, None);
+        tester.get(&url).await;
+        tester.assert_status(StatusCode::OK).assert_text("greeted", greeted);
+    }
+}
+
+#[tokio::test]
+async fn an_action_of_a_disabled_grid_is_no_link() {
+    let mut tester = tester();
+    tester.start::<DisabledPage>(()).await;
+    tester.assert_contains(
+        "data-dt-action=\"add\" title=\"Add a person\" aria-label=\"Add a person\" aria-disabled=\"true\"><svg",
+    );
+    assert_eq!(try_link(&tester, "people", "add", None), None);
 }
 
 #[tokio::test]

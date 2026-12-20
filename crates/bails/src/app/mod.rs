@@ -152,15 +152,17 @@ mod csp_reports;
 mod debug;
 mod detach;
 mod development;
+pub(crate) mod document;
 mod downloads;
 mod errors;
-mod expired;
+pub(crate) mod expired;
 mod hooks;
 mod host;
+mod leaving;
 pub(crate) mod live_reload;
 mod multipart;
 mod noscript;
-mod pages;
+pub(crate) mod pages;
 pub(crate) mod panics;
 pub(crate) mod prefix;
 pub(crate) mod push;
@@ -168,6 +170,7 @@ mod renders;
 pub(crate) mod resources;
 pub(crate) mod routes;
 mod running;
+pub(crate) mod sealed_urls;
 pub(crate) mod security;
 mod session_end;
 pub(crate) mod sites;
@@ -197,10 +200,12 @@ use http_body_util::LengthLimitError;
 use tower_service::Service;
 
 pub use detach::Detach;
-pub use development::PeerAddress;
+pub use development::{ClientAddress, PeerAddress};
+pub use document::Document;
 pub(crate) use errors::ShownError;
-pub use errors::{DefaultErrorPages, ErrorPage, ErrorPages};
+pub use errors::{AjaxErrors, DefaultErrorPages, ErrorPage, ErrorPages};
 pub use expired::ExpiredPages;
+use expired::Restarted;
 pub use host::PageHost;
 use pages::PageType;
 use panics::Panic;
@@ -211,7 +216,8 @@ use tabs::Tabs;
 
 use crate::access::{self, AccessRule, Requested, SignInPage};
 use crate::ajax::{
-    AJAX_HEADER, BESIDE_FIELD, DOWNLOAD_PATH, FORK_FIELD, LINK_KEY_SEPARATOR, STATE_FIELD, TAB_FIELD, TOKEN_FIELD,
+    AJAX_HEADER, BESIDE_FIELD, DOWNLOAD_PATH, ERROR_PATH, FORK_FIELD, LEAVING_FIELD, LINK_KEY_SEPARATOR, STATE_FIELD,
+    TAB_FIELD, TOKEN_FIELD,
 };
 use crate::announce::AppListener;
 use crate::asset::{Asset, Assets, Bundle, Minifier};
@@ -223,14 +229,15 @@ use crate::head::{GlobalHeadItem, HeadDecorator, PageHead};
 use crate::headers::{Csp, CspNonce, REPORT_PATH, SecurityHeaders};
 use crate::https::{self, Https, OverHttps};
 use crate::lifecycle::{
-    ApplicationListener, Begun, ComponentListener, Mapped, Named, OverSocket, PageListener, PageStart, RequestListener,
-    Resolved, SessionListener, Tracked, Unmatched, UrlListener, tell_pages,
+    ApplicationListener, Begun, ComponentListener, Mapped, Named, OverSocket, PageListener, RequestListener, Resolved,
+    SessionListener, Tracked, Unmatched, UrlListener,
 };
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::request_body;
 use crate::session::{
-    RequestSession, SESSION_FORMAT, SESSION_PATH, SessionCell, SessionCookies, SessionType, Sessions,
+    Answered, RequestSession, SESSION_FORMAT, SESSION_PATH, SessionCell, SessionCookies, SessionType, Sessions,
+    SignInStore, SignIns,
 };
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
 use crate::state::{PAGE_STATE_FORMAT, SPENT_MARK_FORMAT};
@@ -453,6 +460,7 @@ pub struct AppBuilder {
     client_log: bool,
     /// Whether the pages show the debug bar, in development (#184).
     debug_bar: bool,
+    debug_figures: Vec<debug::Figure>,
     secret: Option<[u8; 32]>,
     previous_secrets: Vec<[u8; 32]>,
     state_ttl: Duration,
@@ -477,6 +485,7 @@ pub struct AppBuilder {
     error_pages: Option<Box<dyn ErrorPages>>,
     /// The mounted pages for the errors of each kind (#1029), found at build.
     mounted_error_pages: Vec<(ErrorKind, ErrorPageOf)>,
+    ajax_errors: AjaxErrors,
     expired_pages: ExpiredPages,
     /// Where the application is reached over HTTPS, and whether every request must come that way (#184).
     https: Option<Https>,
@@ -488,8 +497,16 @@ pub struct AppBuilder {
     /// Where a page a second tab shows goes (#180), in the application and for each page that says otherwise.
     duplicate_tabs: DuplicateTabs,
     page_duplicate_tabs: Vec<(TypeId, &'static str, DuplicateTabs)>,
+    /// Whether the URLs of every page are sealed (#1145), and the pages whose are.
+    seal_urls: bool,
+    sealed_pages: Vec<(TypeId, &'static str)>,
+    /// Whether the URLs of every resource are sealed (#1308), and the resources whose are.
+    seal_resource_urls: bool,
+    sealed_resources: Vec<(TypeId, &'static str)>,
     compression: crate::Compression,
     page_compression: Vec<(TypeId, crate::Compression)>,
+    /// The pages whose events run on the page started again when its version expired (#1126).
+    expired_events: Vec<(TypeId, &'static str)>,
     page_hosts: Vec<TypeId>,
     kept_pages: usize,
     state_per_tab: bool,
@@ -500,6 +517,7 @@ pub struct AppBuilder {
     texts: Texts,
     session_store: Option<Box<dyn SessionStore>>,
     session_type: Option<SessionType>,
+    sign_ins: Option<SignIns>,
     session_idle: Duration,
     session_absolute: Duration,
     session_format: u8,
@@ -591,6 +609,7 @@ impl Default for AppBuilder {
             live_reload: false,
             client_log: false,
             debug_bar: false,
+            debug_figures: Vec::new(),
             secret: None,
             previous_secrets: Vec::new(),
             state_ttl: Duration::from_secs(30 * 60),
@@ -609,6 +628,7 @@ impl Default for AppBuilder {
             base_path_stripped: false,
             error_pages: None,
             mounted_error_pages: Vec::new(),
+            ajax_errors: AjaxErrors::default(),
             expired_pages: ExpiredPages::default(),
             https: None,
             public_origin: None,
@@ -616,8 +636,13 @@ impl Default for AppBuilder {
             fallback: None,
             duplicate_tabs: DuplicateTabs::default(),
             page_duplicate_tabs: Vec::new(),
+            seal_urls: false,
+            sealed_pages: Vec::new(),
+            seal_resource_urls: false,
+            sealed_resources: Vec::new(),
             compression: crate::Compression::off(),
             page_compression: Vec::new(),
+            expired_events: Vec::new(),
             page_hosts: Vec::new(),
             kept_pages: 1000,
             state_per_tab: false,
@@ -627,6 +652,7 @@ impl Default for AppBuilder {
             texts: Texts::default(),
             session_store: None,
             session_type: None,
+            sign_ins: None,
             session_idle: Duration::from_secs(30 * 60),
             session_absolute: Duration::from_secs(12 * 60 * 60),
             session_format: SESSION_FORMAT,
@@ -693,6 +719,18 @@ impl AppBuilder {
     pub fn mount<P: DataPage>(mut self, path: &str) -> Self {
         self.routes
             .mount::<P>(path, Target::Page(Box::new(PageType::<P>::new())));
+        self
+    }
+
+    /// Mounts page `P`, mounted already, at `path` too (#1121), as an old URL kept after a rename. The page answers there
+    /// as at its first path, which stays the one every URL Bails writes for it names.
+    ///
+    /// # Panics
+    ///
+    /// When `P` is not mounted yet, and as [`mount`](Self::mount) for `path`.
+    pub fn mount_also<P: DataPage>(mut self, path: &str) -> Self {
+        self.routes
+            .mount_also::<P>(path, Target::Page(Box::new(PageType::<P>::new())));
         self
     }
 
@@ -889,6 +927,59 @@ impl AppBuilder {
     /// [`Mode::Production`] never writes them, even when asked: the build logs a warning.
     pub fn debug_bar(mut self, bar: bool) -> Self {
         self.debug_bar = bar;
+        self
+    }
+
+    /// Shows the figure `name` in the [debug bar](Self::debug_bar) after Bails' own (#1149), with what `value` gives for
+    /// the request that renders the page, and for each event answered by Ajax: as text, at most 200 characters, in the
+    /// order they were added. A figure whose name was added already takes its place. `value` runs only where the bar
+    /// shows, never in [`Mode::Production`].
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use std::sync::atomic::{AtomicU32, Ordering};
+    /// use bails::App;
+    ///
+    /// /// The queries of a request, put into its extensions by a layer in front of the application.
+    /// #[derive(Clone)]
+    /// struct Queries(Arc<AtomicU32>);
+    ///
+    /// let app = App::builder().debug_bar(true).debug_figure("queries", |request| {
+    ///     let queries = request.extension::<Queries>();
+    ///     queries.map_or(0, |Queries(count)| count.load(Ordering::Relaxed))
+    /// });
+    /// # drop(app);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When `name` is empty or longer than 40 characters, or there are 20 figures already.
+    pub fn debug_figure<V: fmt::Display>(
+        mut self,
+        name: impl Into<String>,
+        value: impl Fn(&crate::current::CurrentRequest) -> V + Send + Sync + 'static,
+    ) -> Self {
+        let name = name.into();
+        assert!(
+            (1..=40).contains(&name.chars().count()),
+            "`{}` cannot name a figure of the debug bar: 1 to 40 characters",
+            name.escape_debug()
+        );
+        let figure = debug::Figure {
+            name,
+            value: Box::new(move |request| value(request).to_string()),
+        };
+        match self.debug_figures.iter_mut().find(|other| other.name == figure.name) {
+            Some(other) => *other = figure,
+            None => {
+                assert!(
+                    self.debug_figures.len() < debug::MAX_FIGURES,
+                    "the debug bar shows {} figures of the application's at most",
+                    debug::MAX_FIGURES
+                );
+                self.debug_figures.push(figure);
+            }
+        }
         self
     }
 
@@ -1283,12 +1374,46 @@ impl AppBuilder {
         self
     }
 
+    /// What the client shows when an Ajax request fails (#1138): a message by default.
+    pub fn ajax_errors(mut self, errors: AjaxErrors) -> Self {
+        self.ajax_errors = errors;
+        self
+    }
+
     /// What a request for a version of a page whose state is gone is answered with (#184): by default the "page
     /// expired" error page, [`ExpiredPages::ErrorPage`]; or the page started again from its URL,
     /// [`ExpiredPages::Recreate`], as Wicket's `recreateBookmarkablePagesAfterExpiry`, whose default differs. An event
     /// of such a page never runs.
     pub fn expired_pages(mut self, pages: ExpiredPages) -> Self {
         self.expired_pages = pages;
+        self
+    }
+
+    /// Runs an event of page `P` whose version expired on the page started again (#1126), as Wicket's stateless forms
+    /// and `setCallListenerAfterExpiry` do: a form left open past the [state's time to live](Self::state_ttl), or past
+    /// a restart of the server, still submits what the user typed. By default no such event runs, as
+    /// [`expired_pages`](Self::expired_pages) says. `P` may be mounted before or after.
+    ///
+    /// The page starts as a fresh visit to the event's URL does: the [access rules](crate::access) and the page
+    /// listeners' [`making`](crate::lifecycle::PageListener::making) guard it, and [`init`](crate::Page::init) makes its
+    /// state from the URL's parameters alone, so what earlier events did to the state is lost. The event then runs on
+    /// it, and the browser goes to the version it made, by Ajax too, without what the handler asked to update or
+    /// download there. An event whose component the page started again does not show is answered as one that expired.
+    ///
+    /// The session must live on: an event without it, or with a wrong request token or link key, is refused as ever.
+    /// Sent twice, the event runs once, for as long as the new version is kept. The server no longer knows whether an
+    /// event of the same render ran before the state was gone, so turn this on for pages whose events may run again,
+    /// such as a sign-in or a search.
+    ///
+    /// A submit with a file field still expires, as does a link when the store does not tell
+    /// [the page of its token](crate::StateStore::instance_of).
+    ///
+    /// # Panics
+    ///
+    /// In [`build`](Self::build), when `P` is not mounted as a page: a mistake of the code, found at startup.
+    pub fn run_expired_events_of<P: DataPage>(mut self) -> Self {
+        self.expired_events
+            .push((TypeId::of::<P>(), std::any::type_name::<P>()));
         self
     }
 
@@ -1386,6 +1511,64 @@ impl AppBuilder {
         self.page_duplicate_tabs.retain(|(other, _, _)| *other != type_id);
         self.page_duplicate_tabs
             .push((type_id, std::any::type_name::<P>(), tabs));
+        self
+    }
+
+    /// Whether the URLs of every page are sealed (#1145), as Wicket's `CryptoMapper`: `/orders/~<sealed>` for
+    /// `/orders/7?tab=lines`, so an id is neither read nor guessed. By default they are not; a page alone may ask for it
+    /// with [`seal_urls_of`](Self::seal_urls_of).
+    ///
+    /// Bails encrypts what follows the literal segments the page's path begins with, the query too, with a key made
+    /// from the [`secret`](Self::secret), and opens what [`previous_secrets`](Self::previous_secrets) sealed, so
+    /// bookmarks last as long as the secrets. One page with the same parameters always has the same URL. What an
+    /// application reads, a [URL listener](Self::url_listener) as a page, is the URL in the clear. The URLs of
+    /// mounted resources are sealed with [`seal_resource_urls`](Self::seal_resource_urls).
+    ///
+    /// A sealed URL that does not open is answered with `404`, and so is a URL with parameters in the clear, in its path
+    /// or its query: code that writes a page's URL by hand does not reach it, so it takes it from
+    /// [`url_of`](crate::RenderContext::url_of) and [`page_url_with`](crate::RenderContext::page_url_with). A URL without
+    /// any parameter stays as it is.
+    ///
+    /// It hides ids, and replaces no access rule: who has a URL may open it or give it away. See
+    /// [`access_rule`](Self::access_rule).
+    pub fn seal_urls(mut self, seal: bool) -> Self {
+        self.seal_urls = seal;
+        self
+    }
+
+    /// Seals the URLs of page `P`, as [`seal_urls`](Self::seal_urls) those of every page (#1145). `P` may be mounted
+    /// before or after.
+    ///
+    /// # Panics
+    ///
+    /// In [`build`](Self::build), when `P` is not mounted as a page: a mistake of the code, found at startup.
+    pub fn seal_urls_of<P: DataPage>(mut self) -> Self {
+        self.sealed_pages.push((TypeId::of::<P>(), std::any::type_name::<P>()));
+        self
+    }
+
+    /// Whether the URLs of every mounted resource are sealed (#1308), as [`seal_urls`](Self::seal_urls) those of the
+    /// pages: `/photos/~<sealed>` for `/photos/42`. By default they are not; a resource alone may ask for it with
+    /// [`seal_resource_urls_of`](Self::seal_resource_urls_of).
+    ///
+    /// The URL comes from [`url_of_resource`](crate::RenderContext::url_of_resource), and one with parameters in the
+    /// clear is answered with `404`, but for those of the query the resource takes so
+    /// ([`Resource::CLEAR_QUERY`]). A resource that is not [`SEALABLE`](Resource::SEALABLE) stays in the clear.
+    pub fn seal_resource_urls(mut self, seal: bool) -> Self {
+        self.seal_resource_urls = seal;
+        self
+    }
+
+    /// Seals the URLs of resource `R`, as [`seal_resource_urls`](Self::seal_resource_urls) those of every resource
+    /// (#1308). `R` may be mounted before or after.
+    ///
+    /// # Panics
+    ///
+    /// In [`build`](Self::build), when `R` is not mounted as a resource, or is not [`SEALABLE`](Resource::SEALABLE): a
+    /// mistake of the code, found at startup.
+    pub fn seal_resource_urls_of<R: Resource>(mut self) -> Self {
+        self.sealed_resources
+            .push((TypeId::of::<R>(), std::any::type_name::<R>()));
         self
     }
 
@@ -1524,6 +1707,19 @@ impl AppBuilder {
     /// and in Redis.
     pub fn resumable_pages(mut self, ttl: Duration) -> Self {
         self.resumable_pages = Some(ttl);
+        self
+    }
+
+    /// Signs a visitor in again after their session ended (#1127), with the sign-in
+    /// [`EventContext::stay_signed_in`](crate::EventContext::stay_signed_in) kept in `store`: at a `GET` of a page or a
+    /// resource, before the access rule is asked. A sign-in lasts `ttl` from its last use.
+    ///
+    /// # Panics
+    ///
+    /// When `ttl` is less than a second, and in [`build`](Self::build), when the store's session data is not the
+    /// [application's](Self::session).
+    pub fn sign_in_store(mut self, store: impl SignInStore, ttl: Duration) -> Self {
+        self.sign_ins = Some(SignIns::new(store, ttl));
         self
     }
 
@@ -1918,6 +2114,12 @@ impl AppBuilder {
             self.https_pages.is_empty() || self.https.is_some(),
             "pages require HTTPS, but the application has no `AppBuilder::https` that names where to send them"
         );
+        for (type_id, name) in &self.expired_events {
+            assert!(
+                self.routes.mounts_page(*type_id),
+                "run_expired_events_of names {name}, which is not mounted as a page"
+            );
+        }
         if self.language_prefix {
             for language in self.texts.languages() {
                 let tag = language.to_string();
@@ -1978,6 +2180,29 @@ impl AppBuilder {
             getrandom::fill(&mut secret).expect("the operating system gives random bytes");
             secret
         });
+        for (type_id, name) in &self.sealed_pages {
+            assert!(
+                self.routes.mounts_page(*type_id),
+                "seal_urls_of names {name}, which is not mounted as a page"
+            );
+        }
+        for (type_id, name) in &self.sealed_resources {
+            match self.routes.seals_resource(*type_id) {
+                Some(true) => {}
+                Some(false) => panic!("seal_resource_urls_of names {name}, whose URLs may not be sealed"),
+                None => panic!("seal_resource_urls_of names {name}, which is not mounted as a resource"),
+            }
+        }
+        let secrets: Vec<[u8; 32]> = std::iter::once(secret).chain(self.previous_secrets).collect();
+        // Before any URL is written, as the sign-in page's below.
+        let sealed: Vec<TypeId> = self
+            .sealed_pages
+            .iter()
+            .chain(&self.sealed_resources)
+            .map(|(type_id, _)| *type_id)
+            .collect();
+        self.routes
+            .seal_urls(self.seal_urls, self.seal_resource_urls, &sealed, &secrets);
         let bus = self.push.bus.clone().unwrap_or_else(|| Arc::new(MemoryPushBus::new()));
         let hub = Arc::new(Hub::new(self.push.per_session, self.push.per_server, self.push.replay));
         let store = self.store.unwrap_or_else(|| Box::new(MemoryStore::new()));
@@ -2025,6 +2250,9 @@ impl AppBuilder {
         self.security_headers.allow_form_targets(&sites.sources());
         self.routes.set_sites(sites);
         let session_cookies = SessionCookies::new(self.mode == Mode::Production, base.as_ref());
+        let sign_ins = self
+            .sign_ins
+            .map(|sign_ins| sign_ins.built(self.session_type, self.mode == Mode::Production, base.as_ref()));
         self.head.base = base.clone();
         if let Some(base) = &base {
             self.security_headers.under(base);
@@ -2065,6 +2293,7 @@ impl AppBuilder {
                 poll_interval: self.poll_interval,
                 live_reload,
                 debug,
+                debug_figures: self.debug_figures,
                 secret,
                 state_ttl: match self.resumable_pages {
                     // The sweep finds the pages of a session that ended on its own before they expire (#578).
@@ -2079,6 +2308,8 @@ impl AppBuilder {
                 stale_wait: self.stale_wait,
                 detached_events: self.detached_events,
                 detached: Arc::new(AtomicUsize::new(0)),
+                leavings: leaving::Leavings::default(),
+                left_versions: leaving::LeftVersions::default(),
                 body_limit: self.body_limit,
                 body_idle_timeout: self.body_idle_timeout,
                 slowed: Arc::default(),
@@ -2089,6 +2320,7 @@ impl AppBuilder {
                 base,
                 base_stripped: self.base_path_stripped,
                 mounted_error_pages,
+                ajax_errors: self.ajax_errors,
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
                 expired_pages: self.expired_pages,
                 https: self.https.map(|https| https::Guard::new(https, self.https_pages)),
@@ -2097,6 +2329,7 @@ impl AppBuilder {
                 duplicate_tabs,
                 compression: self.compression,
                 page_compression: self.page_compression.into_iter().collect(),
+                expired_events: self.expired_events.into_iter().map(|(type_id, _)| type_id).collect(),
                 kept: self.page_hosts.into_iter().collect(),
                 kept_trees: host::KeptTrees::new(self.kept_pages),
                 state_per_tab: self.state_per_tab,
@@ -2131,6 +2364,7 @@ impl AppBuilder {
                 head: self.head,
                 csp_reports: CspReports::default(),
                 access: access::Guard::new(self.access_rule, sign_in),
+                sign_ins,
                 sessions: Sessions {
                     store: self
                         .session_store
@@ -2138,7 +2372,7 @@ impl AppBuilder {
                     ty: self.session_type,
                     idle: self.session_idle,
                     absolute: self.session_absolute,
-                    secrets: std::iter::once(secret).chain(self.previous_secrets).collect(),
+                    secrets,
                     cookies: session_cookies,
                     format: self.session_format,
                     newer_found: AtomicBool::new(false),
@@ -2189,9 +2423,14 @@ where
             };
             // And as the cookies and the downloads judge it, for the policy's reports over the Reporting API (#202).
             let secure = crate::headers::over_https(request.extensions(), request.uri(), request.headers());
+            // The address the request came from, past the proxies the application trusts (#1130).
+            let guard = inner.https.as_ref().map(https::Guard::https);
+            request.extensions_mut().remove::<ClientAddress>();
+            if let Some(client) = https::client_address(&request, guard) {
+                request.extensions_mut().insert(ClientAddress(client));
+            }
             // The origin the request came to, which makes the full URLs its contexts write (#475): over HTTPS as the
             // application's HTTPS judges it, else only by its own scheme or TLS, never by a header anyone may send.
-            let guard = inner.https.as_ref().map(https::Guard::https);
             let tls = over_https.unwrap_or_else(|| {
                 request.uri().scheme() == Some(&http::uri::Scheme::HTTPS)
                     || request.extensions().get::<https::Tls>().is_some()
@@ -2200,7 +2439,7 @@ where
                 request.extensions_mut().insert(origin);
             }
             // The answer's nonce, which its HTML and its Content-Security-Policy share (#183), made when first read.
-            let nonce = inner.security_headers.policy().map(|_| CspNonce::default());
+            let nonce = inner.security_headers.policies().next().map(|_| CspNonce::default());
             if let Some(nonce) = &nonce {
                 request.extensions_mut().insert(nonce.clone());
             }
@@ -2239,6 +2478,8 @@ pub(crate) struct Inner {
     pub(crate) live_reload: Option<LiveReload>,
     /// The development aids it turned on (#184), never in production.
     pub(crate) debug: Option<debug::DebugAids>,
+    /// The application's own figures in the debug bar (#1149).
+    pub(crate) debug_figures: Vec<debug::Figure>,
     pub(crate) secret: [u8; 32],
     state_ttl: Duration,
     pub(crate) state_limit: usize,
@@ -2251,6 +2492,10 @@ pub(crate) struct Inner {
     detached_events: usize,
     /// How many run so.
     detached: Arc<AtomicUsize>,
+    /// The events that run as their page is left (#1219).
+    leavings: leaving::Leavings,
+    /// What such events saved under other tokens (#1289).
+    left_versions: leaving::LeftVersions,
     body_limit: usize,
     /// How long a request's body may stop coming (#178).
     body_idle_timeout: Duration,
@@ -2270,6 +2515,8 @@ pub(crate) struct Inner {
     error_pages: Box<dyn ErrorPages>,
     /// The mounted pages for the errors of each kind (#1029).
     mounted_error_pages: HashMap<ErrorKind, routes::Home>,
+    /// What the client shows when an Ajax request fails (#1138).
+    ajax_errors: AjaxErrors,
     /// What a request for a page whose version expired is answered with (#184).
     expired_pages: ExpiredPages,
     /// What sends the requests over plain HTTP to HTTPS (#184).
@@ -2283,6 +2530,8 @@ pub(crate) struct Inner {
     /// How the Ajax answers are compressed (#768), and how those of the pages that say otherwise.
     pub(crate) compression: crate::Compression,
     pub(crate) page_compression: HashMap<TypeId, crate::Compression>,
+    /// The pages whose events run on the page started again when its version expired (#1126).
+    expired_events: HashSet<TypeId>,
     /// The pages whose trees are kept between requests (#767), and the trees.
     pub(crate) kept: HashSet<TypeId>,
     pub(crate) kept_trees: host::KeptTrees,
@@ -2297,6 +2546,8 @@ pub(crate) struct Inner {
     /// start, [`Exchange::texts`].
     texts: Shelf,
     sessions: Sessions,
+    /// The sign-ins that outlast the session (#1127).
+    sign_ins: Option<SignIns>,
     /// The assets served under `/_bails/` (#61), the JavaScript client among them.
     assets: Assets,
     /// What [`AppBuilder::extension`] puts into every request's extensions.
@@ -2369,6 +2620,8 @@ pub(crate) struct Exchange {
     /// The version the request spent a render for (#176), until it saves what its event made: should it fail before,
     /// the page as it was is saved as that version, marked as failed.
     unsaved: std::sync::Mutex<Option<renders::Unsaved>>,
+    /// Whether the state of its event's page was gone, so the event runs on the page started again (#1126).
+    restarted: AtomicBool,
     /// The place for detached events the request holds, once its event was detached (#176).
     detached: std::sync::Mutex<Option<detach::Place>>,
     /// The browser tab its event came from (#576), with [`AppBuilder::state_per_tab`].
@@ -2384,6 +2637,11 @@ pub(crate) struct Exchange {
 }
 
 impl Exchange {
+    /// Whether the event runs on the page started again, as its version was gone (#1126).
+    pub(crate) fn is_restarted(&self) -> bool {
+        self.restarted.load(Ordering::Relaxed)
+    }
+
     /// A request of `parts` with a new session, for the tests of what reads it.
     #[cfg(test)]
     pub(crate) fn for_tests<S: SessionData>(parts: Parts) -> Self {
@@ -2398,6 +2656,7 @@ impl Exchange {
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked: None,
@@ -2426,6 +2685,7 @@ impl Exchange {
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked: None,
@@ -2567,6 +2827,10 @@ impl Failure {
     }
 }
 
+/// In the extensions of a request whose URL is not one a page with sealed URLs answers (#1145).
+#[derive(Clone, Copy, Debug)]
+struct RefusedUrl;
+
 /// Where a link that left a long state token to the client goes when the client did not load (#999): to its page, whose
 /// links then hold the token, at the version the `Referer`, the address the link was followed from, names.
 fn stateful_page(exchange: &Exchange) -> String {
@@ -2575,7 +2839,7 @@ fn stateful_page(exchange: &Exchange) -> String {
         .headers
         .get(http::header::REFERER)
         .and_then(|referer| referer.to_str().ok()?.parse::<http::Uri>().ok())
-        .filter(|from| from.path().ends_with(exchange.parts.uri.path()))
+        .filter(|from| from.path().ends_with(security::path_of(&exchange.base)))
         .and_then(|from| {
             form_urlencoded::parse(from.query()?.as_bytes())
                 .find(|(name, _)| name == STATE_PARAM)
@@ -2698,12 +2962,19 @@ impl Inner {
         prefix::strip(path, texts.languages())
     }
 
-    /// The page or resource mounted at `path`, which may begin with a language (#184), and its path's parameters.
-    pub(crate) fn find(&self, path: &str) -> Option<(&Route, Vec<(String, String)>)> {
-        match self.url_language(path) {
-            Some((_, path)) => self.routes.find(&path),
-            None => self.routes.find(path),
-        }
+    /// The page or resource a request for `uri` goes to, whose path may begin with a language (#184) and be sealed
+    /// (#1145).
+    pub(crate) fn route_at(&self, uri: &http::Uri) -> Option<&Route> {
+        let path = match self.url_language(uri.path()) {
+            Some((_, path)) => Cow::Owned(path),
+            None => Cow::Borrowed(uri.path()),
+        };
+        let path = match self.routes.open(&path, uri.query()) {
+            routes::Opening::Plain => path,
+            routes::Opening::Opened(url) => Cow::Owned(security::path_of(&url).to_owned()),
+            routes::Opening::Refused => return None,
+        };
+        self.routes.find(&path).map(|(route, _)| route)
     }
 
     /// The path of the cookies that are the whole application's: its base path (#199), or `/` without one.
@@ -2746,8 +3017,8 @@ impl Inner {
         };
         let mounted = self
             .path_within(path)
-            .and_then(|path| self.find(path))
-            .map(|(route, _)| route.type_id());
+            .and_then(|path| self.route_at(&prefix::with_path(request.uri(), path)))
+            .map(Route::type_id);
         guard.requires(mounted).then(|| guard.refuse(request.method(), &public))
     }
 
@@ -2886,6 +3157,19 @@ impl Inner {
             parts.uri = prefix::with_path(&parts.uri, &path);
             parts.extensions.insert(prefix::UrlLanguage(language));
         }
+        // A sealed URL is the one it seals (#1145).
+        match self.routes.open(parts.uri.path(), parts.uri.query()) {
+            routes::Opening::Plain => {}
+            routes::Opening::Opened(url) => match url.parse() {
+                Ok(uri) => parts.uri = uri,
+                Err(_) => {
+                    parts.extensions.insert(RefusedUrl);
+                }
+            },
+            routes::Opening::Refused => {
+                parts.extensions.insert(RefusedUrl);
+            }
+        }
         if !self.listens() {
             return self.dispatch(parts, body, None).await;
         }
@@ -2907,21 +3191,28 @@ impl Inner {
         if parts.uri.path() == DOWNLOAD_PATH {
             return self.download(parts, body, begun).await;
         }
-        let report = parts.uri.path() == REPORT_PATH && self.security_headers.policy().is_some_and(Csp::logs_reports);
+        let report = parts.uri.path() == REPORT_PATH && self.security_headers.policies().any(Csp::logs_reports);
+        let error = parts.uri.path() == ERROR_PATH && self.ajax_errors == AjaxErrors::Page;
         if report || routes::is_bails_path(parts.uri.path()) {
             let Some(begun) = begun else {
                 return match report {
                     true => self.csp_reports.answer(&parts, body).await,
+                    false if error => self.asked_error(&parts).await,
                     false => self.assets.answer(&parts, self.development_poll()),
                 };
             };
-            let resolved = if report { Resolved::CspReport } else { Resolved::Asset };
+            let resolved = match (report, error) {
+                (true, _) => Resolved::CspReport,
+                (_, true) => Resolved::AjaxError,
+                _ => Resolved::Asset,
+            };
             let (tracked, begun) = begun.tracked(resolved);
             let response = match begun {
                 Ok(()) => {
                     self.resolved(&parts, &tracked);
                     match report {
                         true => self.csp_reports.answer(&parts, body).await,
+                        false if error => self.asked_error(&parts).await,
                         false => self.assets.answer(&parts, self.development_poll()),
                     }
                 }
@@ -2931,14 +3222,18 @@ impl Inner {
             self.ended(&parts, &tracked, response.status()).await;
             return response;
         }
-        let mounted = self.routes.find(parts.uri.path());
+        let refused = parts.extensions.get::<RefusedUrl>().is_some();
+        let mounted = match refused {
+            true => None,
+            false => self.routes.find(parts.uri.path()),
+        };
         let resource = mounted.as_ref().is_some_and(|(route, _)| {
             route.is_resource()
                 || form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
                     .any(|(name, _)| name == RESOURCE_PARAM)
         });
         let started = self.live_reload.as_ref().map(|_| self.hub.mark());
-        let (session, opened) = self.sessions.open(&parts.headers).await;
+        let (mut session, opened) = self.sessions.open(&parts.headers).await;
         let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
         let mut base = routes::base_url(&parts.uri);
         let texts = self.texts.current(self.development_poll());
@@ -2947,7 +3242,7 @@ impl Inner {
         let (tracked, opened) = match begun {
             Some(begun) => {
                 let resolved = match (&mounted, &self.fallback) {
-                    (None, Some(_)) => Resolved::Fallback,
+                    (None, Some(_)) if !refused => Resolved::Fallback,
                     _ => hooks::resolve(mounted.as_ref().map(|(route, _)| *route), answering.as_ref()),
                 };
                 let (tracked, begun) = begun.tracked(resolved);
@@ -2956,10 +3251,20 @@ impl Inner {
             }
             None => (None, opened),
         };
+        // A visitor whose session ended is signed in again before anything asks who they are (#1127).
+        let (signed_in, opened) = match (&self.sign_ins, opened) {
+            (Some(sign_ins), Ok(())) if mounted.is_some() && parts.method == http::Method::GET => {
+                match sign_ins.open(&parts.headers, &mut session).await {
+                    Ok(signed_in) => (signed_in, Ok(())),
+                    Err(error) => (Answered::default(), Err(error)),
+                }
+            }
+            (_, opened) => (Answered::default(), opened),
+        };
         // The URL listeners map the page's URL, which its events, links and resources are written from (#181).
         let opened = match &mounted {
-            Some((route, _)) if !route.is_resource() && self.routes.maps_urls() => {
-                opened.and_then(|()| self.routes.listened(route, base.clone()).map(|mapped| base = mapped))
+            Some((route, _)) if !route.is_resource() => {
+                opened.and_then(|()| self.routes.page_url(route, base.clone()).map(|mapped| base = mapped))
             }
             _ => opened,
         };
@@ -2969,7 +3274,8 @@ impl Inner {
             session: Arc::new(
                 SessionCell::new(session)
                     .keyed(self.secret, !resource)
-                    .answering(cookies),
+                    .answering(cookies)
+                    .signed_in(signed_in),
             ),
             ajax,
             base,
@@ -2979,6 +3285,7 @@ impl Inner {
             resource,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked,
@@ -3049,7 +3356,7 @@ impl Inner {
         // The request listeners commit what a request answered with a success or a redirect did, when no state of it
         // was written to call them before (#181); should they fail, it failed.
         let answered = match answered {
-            Ok(response) if exchange.tracked.is_some() && is_kept(response.status()) => {
+            Ok(response) if is_kept(&response) => {
                 match panics::catch(self.completing(exchange), self.forward_panics).await {
                     Ok(Ok(())) => Ok(response),
                     Ok(Err(error)) => Err(error.into()),
@@ -3066,7 +3373,7 @@ impl Inner {
         let mut shown = None;
         let (response, kept) = match answered {
             Ok(response) => {
-                let kept = is_kept(response.status());
+                let kept = is_kept(&response);
                 if let Some(tracked) = &exchange.tracked {
                     tracked.kept.store(kept, Ordering::Relaxed);
                 }
@@ -3083,7 +3390,7 @@ impl Inner {
                     // made.
                     (response, false) => {
                         shown = error;
-                        let kept = is_kept(response.status());
+                        let kept = is_kept(&response);
                         (response, kept)
                     }
                 }
@@ -3126,13 +3433,18 @@ impl Inner {
     /// download ticket it spent (#179), and gets the cookies its handlers set (#239); a resource makes no session, so
     /// what it did to one the request did not bring is not kept.
     async fn finish(&self, exchange: &Exchange, mut response: Response<Body>, kept: bool) -> Response<Body> {
+        let signed_in = exchange.session.sign_in().signed_in();
         let set = if kept {
             exchange.session.cookies().take()
         } else {
             exchange.session.cookies().clear();
             Vec::new()
         };
-        let kept = kept && !(exchange.resource && exchange.new_session());
+        let sign_in = self
+            .sign_ins
+            .as_ref()
+            .and_then(|sign_ins| sign_ins.header(exchange.session.sign_in(), kept));
+        let kept = kept && !(exchange.resource && exchange.new_session() && !signed_in);
         // The session listeners (#181) hear of a record the request found ended and took, whatever its answer.
         if !self.session_listeners.is_empty() {
             let found_ended = exchange.session.lock().take_found_ended();
@@ -3167,6 +3479,13 @@ impl Inner {
                 response = self.failure(exchange, error.into());
             }
         }
+        // No cache keeps an answer that carries a token.
+        if let Some(cookie) = sign_in {
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response.headers_mut().append(SET_COOKIE, cookie);
+        }
         response
     }
 
@@ -3183,7 +3502,9 @@ impl Inner {
     {
         let Some((route, path_params)) = mounted else {
             // The application's fallback answers before the page not found (#184).
-            if let Some(fallback) = &self.fallback {
+            if let Some(fallback) = &self.fallback
+                && exchange.parts.extensions.get::<RefusedUrl>().is_none()
+            {
                 let app = App {
                     inner: Arc::clone(self),
                 };
@@ -3193,6 +3514,15 @@ impl Inner {
                         Mapped::Answer(answer) => answer.into_response(&exchange.parts, self.routes.sites())?,
                     });
                 }
+            }
+            if matches!(exchange.parts.method, Method::GET | Method::HEAD)
+                && let Some(url) = self.routes.without_last_slash(&exchange.parts.uri)
+            {
+                let mut response = self.redirect(exchange, &exchange.prefixed(&url))?;
+                if !exchange.ajax {
+                    *response.status_mut() = StatusCode::PERMANENT_REDIRECT;
+                }
+                return Ok(response);
             }
             let path = exchange.parts.uri.path();
             return Err(Error::new(ErrorKind::NotFound, format!("no page at `{path}`")).into());
@@ -3218,12 +3548,9 @@ impl Inner {
         // The page listeners hear of a page whose state is gone (#181).
         if let Err(failure) = &answered
             && failure.error.kind() == ErrorKind::Expired
-            && !self.page_listeners.is_empty()
+            && !exchange.is_restarted()
         {
-            let start = PageStart::new(page.page_type(), route.pattern(), None, &exchange.parts.extensions);
-            tell_pages(&self.page_listeners, self.forward_panics, |listener| {
-                listener.expired(&start)
-            });
+            self.tell_expired(page, route, exchange);
         }
         match (answered, recreating) {
             (Err(failure), Some((path_params, notice))) if failure.error.kind() == ErrorKind::Expired => {
@@ -3310,6 +3637,7 @@ impl Inner {
                     // The URL of a link that works without the client names a render (#176), which a page shown
                     // again does not spend: it renders anew.
                     let token = StateToken::new(security::without_render(token));
+                    let token = self.left(exchange, &token).await;
                     let stored = self.load(exchange, &token).await?;
                     Ok(page.show(self, route, exchange, stored, token).await?)
                 }
@@ -3321,10 +3649,11 @@ impl Inner {
             Some(event) if method == Method::POST => {
                 // A link's URL posted by the client, or by hand: the request token guards it, not the link's key.
                 let event = event.split_once(LINK_KEY_SEPARATOR).map_or(event, |(event, _)| event);
-                self.event(page, route, exchange, body, query, event).await
+                self.event(page, route, exchange, body, (path_params, query), event)
+                    .await
             }
             Some(event) if method == Method::GET && event.contains(LINK_KEY_SEPARATOR) => {
-                self.link(page, route, exchange, query, event).await
+                self.link(page, route, exchange, (path_params, query), event).await
             }
             Some(event) if event.contains(LINK_KEY_SEPARATOR) => Err(Failure::method_not_allowed("GET, POST")),
             Some(_) => Err(Failure::method_not_allowed("POST")),
@@ -3341,7 +3670,7 @@ impl Inner {
         page: &dyn pages::PageHandler,
         route: &Route,
         exchange: &Exchange,
-        query: &[(String, String)],
+        (path_params, query): routes::UrlParams<'_>,
         event: &str,
     ) -> Result<Response<Body>, Failure> {
         if !security::is_same_origin(&exchange.parts, &self.origins) {
@@ -3366,10 +3695,31 @@ impl Inner {
                 return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
             }
             let (token, render) = self.open_render(exchange, token)?;
-            let stored = self.load(exchange, &token).await?;
-            if !exchange.session.link_keys(stored.key.instance).is_key(target, key) {
-                return Err(Error::new(ErrorKind::Forbidden, "the link's key is wrong").into());
-            }
+            let is_key = |instance| match exchange.session.link_keys(instance).is_key(target, key) {
+                true => Ok(()),
+                false => Err(Error::new(ErrorKind::Forbidden, "the link's key is wrong")),
+            };
+            let stored = match self.load(exchange, &token).await {
+                Err(error) if self.restarts(page, &error) => {
+                    // The key is of the instance that is gone, which the token still names.
+                    let Some(instance) = self.store.instance_of(&exchange.session_id(), &token) else {
+                        return Err(error.into());
+                    };
+                    is_key(instance)?;
+                    match self
+                        .restart(page, route, exchange, (path_params, query), (&token, render))
+                        .await?
+                    {
+                        Restarted::Made(stored) => stored,
+                        Restarted::Answered(response) => return Ok(response),
+                    }
+                }
+                loaded => {
+                    let stored = loaded?;
+                    is_key(stored.key.instance)?;
+                    stored
+                }
+            };
             let event = Event::new(name, query.iter().cloned().collect());
             let render = pages::EventRender::Unspent(render, token);
             Ok(page.event(self, route, exchange, stored, path, event, render).await?)
@@ -3423,7 +3773,7 @@ impl Inner {
         route: &Route,
         exchange: &Exchange,
         body: B,
-        query: &[(String, String)],
+        (path_params, query): routes::UrlParams<'_>,
         event: &str,
     ) -> Result<Response<Body>, Failure>
     where
@@ -3468,6 +3818,14 @@ impl Inner {
             if !field(TOKEN_FIELD).is_some_and(|token| security::is_request_token(&self.secret, &session, token)) {
                 return Err(Error::new(ErrorKind::Forbidden, "the request token is missing or wrong").into());
             }
+            let _leaving = brought
+                .as_deref()
+                .filter(|_| exchange.ajax && field(LEAVING_FIELD) == Some("1"))
+                .map(|token| {
+                    let token = StateToken::new(security::without_render(token));
+                    let token = self.left_versions.now(&session, &token);
+                    self.leavings.start(session.clone(), token)
+                });
             if exchange.ajax && field(crate::slowdown::EXEMPT_PARAM).is_none() {
                 self.slow_down(exchange).await;
             }
@@ -3479,9 +3837,24 @@ impl Inner {
                         .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
                     let (token, render) = self.open_render(exchange, token)?;
                     // A call beside an upload spends nothing: the upload spent the render, or will (#811).
-                    let stored = self.load(exchange, &token).await?;
-                    let render = if exchange.ajax && field(BESIDE_FIELD) == Some("1") {
+                    let beside = exchange.ajax && field(BESIDE_FIELD) == Some("1");
+                    let stored = match self.load(exchange, &token).await {
+                        // A file field's grant is of the instance that is gone.
+                        Err(error) if !beside && instances.is_empty() && self.restarts(page, &error) => {
+                            match self
+                                .restart(page, route, exchange, (path_params, query), (&token, render))
+                                .await?
+                            {
+                                Restarted::Made(stored) => stored,
+                                Restarted::Answered(response) => return Ok(response),
+                            }
+                        }
+                        loaded => loaded?,
+                    };
+                    let render = if beside {
                         pages::EventRender::Beside(token)
+                    } else if exchange.ajax && field(LEAVING_FIELD) == Some("1") {
+                        pages::EventRender::Leaving(self.left_versions.now(&session, &token))
                     } else {
                         pages::EventRender::Unspent(render, token)
                     };
@@ -3578,8 +3951,10 @@ impl Inner {
             version if version.len() == token.as_str().len() => token.clone(),
             version => StateToken::new(version),
         };
+        let session = exchange.session_id();
+        let token = self.left_versions.now(&session, &token);
         self.store
-            .load(&exchange.session_id(), &token)
+            .load(&session, &token)
             .await?
             .ok_or_else(|| Error::new(ErrorKind::Expired, "the page's state is gone"))
     }
@@ -3696,6 +4071,10 @@ impl Inner {
             let headers = response.headers_mut();
             headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
             headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            if exchange.ajax && !exchange.resource {
+                let language = exchange.parts.extensions.get::<prefix::UrlLanguage>();
+                self.with_error_page(&mut response, error.kind(), &details, language);
+            }
             response
         } else {
             let home = self.error_home();
@@ -3812,6 +4191,9 @@ impl Inner {
             let headers = response.headers_mut();
             headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
             headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            if asks.ajax {
+                self.with_error_page(&mut response, kind, details, None);
+            }
             return response;
         }
         let home = self.error_home();
@@ -3863,9 +4245,12 @@ impl Inner {
     }
 }
 
-/// Whether an answer of `status`, a success or a redirect, keeps what its request did.
-fn is_kept(status: StatusCode) -> bool {
-    status.is_success() || status.is_redirection()
+/// Whether `response`, a success, a redirect or a page of a status it chose (#1122), keeps what its request did.
+fn is_kept(response: &Response<Body>) -> bool {
+    let status = response.status();
+    response.extensions().get::<crate::page_answer::Chosen>().is_some()
+        || status.is_success()
+        || status.is_redirection()
 }
 
 /// Whether the request's body is a form, `application/x-www-form-urlencoded`.

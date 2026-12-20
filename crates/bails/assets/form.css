@@ -1,1 +1,1 @@
-.bails-default-button{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.bails-default-button{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}:where(.bails-editable-label){white-space:pre-line}:where(button.bails-editable-label){padding:0;border:0;background:none;color:inherit;font:inherit;text-align:inherit;cursor:text}

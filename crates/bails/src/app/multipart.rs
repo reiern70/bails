@@ -355,7 +355,7 @@ impl Inner {
         };
         let (token, render) = self.open_render(exchange, token)?;
         let stored = self.load(exchange, &token).await?;
-        let spent = self.spend(&stored.key, render).await?;
+        let spent = self.spend(exchange, &stored.key, render).await?;
         if let Spent::First(version) = &spent {
             let key = StateKey {
                 version: *version,

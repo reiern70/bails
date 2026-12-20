@@ -937,6 +937,7 @@ dependencies = [
  "http-body",
  "http-body-util",
  "percent-encoding",
+ "postcard",
  "scraper",
  "serde",
  "serde_json",

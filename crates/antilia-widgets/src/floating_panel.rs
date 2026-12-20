@@ -8,8 +8,8 @@
 //! markup, drawn by its `floating-panel.css`: the header with the title, the body with the template's body, and the
 //! close link, which works without JavaScript, as does the panel's event `close`, and runs the panel's [`on_close`](FloatingPanel::on_close) handler.
 //!
-//! In the browser, dragging the header moves the panel, Escape closes it, and it takes the focus when it opens; a panel
-//! shown [`Inline`](Placement::Inline) has no veil and does none of the three.
+//! In the browser, dragging the header moves the panel, Escape closes it unless something in it was changed, with the
+//! rules of the [tabs](crate::tabs#closing), and it takes the focus when it opens; a panel shown [`Inline`](Placement::Inline) has no veil and does none of the three.
 
 use std::fmt;
 

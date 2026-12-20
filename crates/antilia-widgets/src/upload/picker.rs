@@ -491,6 +491,14 @@ where
         self.field.is_enabled(state)
     }
 
+    fn is_required(&self, state: &S) -> bool {
+        self.field.is_required(state)
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<bails::form::FormSubmitter<'_, S>> {
+        self.field.form_submitter(event)
+    }
+
     fn loaders(&self, state: &S, loads: &mut bails::load::Loads<'_>) {
         self.field.loaders(state, loads);
     }

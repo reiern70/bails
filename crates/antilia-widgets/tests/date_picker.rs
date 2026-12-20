@@ -9,13 +9,13 @@ mod markup_contract;
 
 use std::collections::BTreeSet;
 
-use antilia_widgets::{DatePicker, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{DatePicker, WidgetTextsExt, WidgetsExt, ZonedDatePicker};
 use bails::{
     App, Button, Component, ComponentExt, FeedbackPanel, Form, Label, Link, Mode, Page, PageContext, Result, Texts,
     lens, template,
 };
 use bails_test::Tester;
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use http::StatusCode;
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
@@ -105,21 +105,30 @@ impl Page for BrokenPage {
     }
 }
 
-/// A page whose date picker counts its weeks and hours as Panama does, whatever the request's locale.
-struct PanamaPage;
+#[template("templates/stay_japan.html")]
+struct JapanView;
 
-impl Page for PanamaPage {
+/// A page whose date picker has the calendar of Japan, whatever the request's locale.
+struct JapanPage;
+
+impl Page for JapanPage {
     type Params = ();
     type State = Stay;
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Stay> {
-        Ok(Stay::default())
+        Ok(Stay {
+            arrival: NaiveDate::from_ymd_opt(2026, 12, 8),
+            ..Stay::default()
+        })
     }
 
     fn build(_stay: &Stay) -> Box<dyn Component<Stay>> {
-        Box::new(BrokenView {
-            form: Form::new(broken_view::Form {
-                day: DatePicker::new(lens!(Stay => arrival)).configure(|options| options.locale = Some("es-PA".into())),
+        Box::new(JapanView {
+            messages: FeedbackPanel::new(),
+            form: Form::new(japan_view::Form {
+                day: DatePicker::new(lens!(Stay => arrival))
+                    .max("2026-12-31")
+                    .configure(|options| options.locale = Some("ja-JP".into())),
             }),
         })
     }
@@ -141,6 +150,71 @@ impl Page for NoLocalePage {
             form: Form::new(broken_view::Form {
                 day: DatePicker::new(lens!(Stay => arrival))
                     .configure(|options| options.locale = Some("Spanish of Panama".into())),
+            }),
+        })
+    }
+}
+
+#[template("templates/date_picker_readonly.html")]
+struct ReadOnlyView;
+
+/// A page whose date picker's `<input>` is `readonly`.
+struct ReadOnlyPage;
+
+impl Page for ReadOnlyPage {
+    type Params = ();
+    type State = Stay;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Stay> {
+        Ok(Stay {
+            arrival: NaiveDate::from_ymd_opt(2027, 1, 5),
+            ..Stay::default()
+        })
+    }
+
+    fn build(_stay: &Stay) -> Box<dyn Component<Stay>> {
+        Box::new(ReadOnlyView {
+            form: Form::new(read_only_view::Form {
+                day: DatePicker::new(lens!(Stay => arrival)),
+            }),
+        })
+    }
+}
+
+#[template("templates/date_picker_readonly_when.html")]
+struct ReadOnlyWhenView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Visit {
+    day: Option<NaiveDate>,
+    moment: Option<DateTime<Utc>>,
+    closed: bool,
+}
+
+/// A page whose date pickers are `readonly` while the state says so.
+struct ReadOnlyWhenPage;
+
+impl Page for ReadOnlyWhenPage {
+    type Params = ();
+    type State = Visit;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Visit> {
+        Ok(Visit::default())
+    }
+
+    fn build(_visit: &Visit) -> Box<dyn Component<Visit>> {
+        Box::new(ReadOnlyWhenView {
+            turn: Link::new(|visit: &mut Visit, cx| {
+                visit.closed = !visit.closed;
+                for path in ["form:day", "form:fixed", "form:moment"] {
+                    cx.add(path);
+                }
+            }),
+            form: Form::new(read_only_when_view::Form {
+                day: DatePicker::new(lens!(Visit => day)).set_attribute("readonly", |visit: &Visit| visit.closed),
+                fixed: DatePicker::new(lens!(Visit => day)).set_attribute("readonly", |visit: &Visit| visit.closed),
+                moment: ZonedDatePicker::new(lens!(Visit => moment), |_: &Visit| Utc)
+                    .set_attribute("readonly", |visit: &Visit| visit.closed.then_some("readonly")),
             }),
         })
     }
@@ -189,8 +263,10 @@ impl Page for ContractPage {
                     .min("2027-01-01T09:00")
                     .max("2027-12-31")
                     .configure(|options| options.minute_step = Some(15)),
-                meeting: DatePicker::new(lens!(Dates => meeting))
-                    .configure(|options| options.locale = Some("en-GB".into())),
+                meeting: DatePicker::new(lens!(Dates => meeting)).configure(|options| {
+                    options.first_day_of_week = Some(1);
+                    options.hour12 = Some(false);
+                }),
                 locked: DatePicker::new(lens!(Dates => locked)).enabled_when(|_: &Dates| false),
                 save: Button::new(|_: &mut Dates, _cx| {}),
             }),
@@ -210,7 +286,9 @@ fn app() -> App {
     App::builder()
         .mount::<StayPage>("/stay")
         .mount::<BrokenPage>("/broken")
-        .mount::<PanamaPage>("/panama")
+        .mount::<JapanPage>("/japan")
+        .mount::<ReadOnlyPage>("/read-only")
+        .mount::<ReadOnlyWhenPage>("/read-only-when")
         .mount::<NoLocalePage>("/no-locale")
         .mount::<ContractPage>("/date-pickers")
         .texts(texts)
@@ -570,6 +648,43 @@ async fn a_disabled_date_picker_disables_its_input_its_box_and_its_button() {
 }
 
 #[tokio::test]
+async fn a_readonly_date_picker_has_a_readonly_box_and_a_disabled_button() {
+    let mut tester = Tester::new(app());
+    tester.set_header(ACCEPT_LANGUAGE, "en");
+    tester.start::<ReadOnlyPage>(()).await;
+    let day = written(&tester, "form:day");
+    for part in [
+        r#"lang="en" value="01/05/2027" readonly="">"#,
+        r#"title="Choose date" disabled=""><span class="antilia-datepicker-icon">"#,
+    ] {
+        assert!(day.contains(part), "{part} in {day}");
+    }
+    assert!(!day.contains("antilia-datepicker-disabled"), "{day}");
+}
+
+#[tokio::test]
+async fn the_state_makes_a_date_picker_readonly_and_back() {
+    let mut tester = Tester::new(app());
+    tester.set_header(ACCEPT_LANGUAGE, "en");
+    tester.start::<ReadOnlyWhenPage>(()).await;
+    // The template's `readonly` of `fixed` goes while the state says no.
+    for closed in [false, true, false] {
+        for path in ["form:day", "form:fixed", "form:moment"] {
+            let picker = written(&tester, path);
+            let (wrapper, rest) = picker.split_once('>').expect("the wrapper");
+            assert!(!wrapper.contains("readonly"), "{wrapper}");
+            let (control, rest) = rest.split_once('>').expect("the control");
+            assert_eq!(control.contains(" readonly"), closed, "{control}");
+            let (field, _) = rest.split_once("antilia-datepicker-popup").expect("the field");
+            assert_eq!(field.contains(r#" readonly="">"#), closed, "{field}");
+            assert_eq!(field.contains(r#" disabled="">"#), closed, "{field}");
+        }
+        tester.click("turn").await;
+        tester.assert_updated("form:day");
+    }
+}
+
+#[tokio::test]
 async fn the_form_works_without_the_client() {
     let mut tester = stay("en").await;
     tester.set_javascript(false);
@@ -620,16 +735,37 @@ async fn the_weeks_and_the_clock_are_the_region_s_the_browser_asks_for() {
 }
 
 #[tokio::test]
-async fn the_locale_of_the_options_is_the_region_s_whatever_the_request_s() {
+async fn the_locale_of_the_options_gives_the_calendar_whatever_the_request_s() {
     let mut tester = Tester::new(app());
     tester.set_header(ACCEPT_LANGUAGE, "es");
 
-    tester.start::<PanamaPage>(()).await;
+    tester.start::<JapanPage>(()).await;
 
     tester.assert_status(StatusCode::OK);
     let day = written(&tester, "form:day");
-    assert!(day.contains(r#"data-first-day="0" "#), "{day}");
-    assert!(day.contains(r#"data-pattern="dd/MM/yyyy" "#), "{day}");
+    for part in [
+        r#"data-pattern="yyyy/MM/dd" data-first-day="0" "#,
+        r#"data-month-title="{year}年{month}" "#,
+        // The symbols and the labels are the page's language's.
+        r#"placeholder="aaaa/mm/dd" lang="ja-JP" value="2026/12/08""#,
+        r#"title="Mes anterior""#,
+        r#"<ol data-weekdays=""><li>日曜日</li><li>月曜日</li>"#,
+        "<li>12月</li>",
+        // The form sends ISO text.
+        r#"value="2026-12-08""#,
+    ] {
+        assert!(day.contains(part), "{part} in {day}");
+    }
+}
+
+#[tokio::test]
+async fn a_date_refused_is_told_as_the_locale_of_the_options_writes_it() {
+    let mut tester = Tester::new(app());
+    tester.start::<JapanPage>(()).await;
+
+    tester.form("form").fill("day", "2027-01-05").submit().await;
+
+    tester.assert_feedback("messages", &["day must be 2026/12/31 or earlier."]);
 }
 
 // Mistakes of the application.

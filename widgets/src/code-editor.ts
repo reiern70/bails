@@ -46,6 +46,7 @@ import {
 	StreamLanguage,
 	syntaxHighlighting
 } from 'codemirror';
+import { onLeave, onTextHeard } from './shared/leaving.ts';
 import type { Diagnostic, Parser, SyntaxNode } from 'codemirror';
 
 declare global {
@@ -149,9 +150,13 @@ interface Editor {
 	invalid: Compartment;
 	options: Options;
 	/** The text the server last heard. */
-	text: string;
+	text: string | null;
 	/** The view the server last heard, as its fields. */
 	sent: string;
+	/** The text the server answered it has. */
+	heard: string | null;
+	/** What was last sent as the page was left. */
+	left: string;
 	/** The text last saved, when the server tells it. */
 	saved: string | null;
 	/** The errors shown. */
@@ -161,6 +166,9 @@ interface Editor {
 }
 
 const editors = new Map<HTMLElement, Editor>();
+
+/** The property of a theme that says whether it is dark. */
+const COLOR_SCHEME = '--antilia-theme-color-scheme';
 
 /** The editor's look: the colors code-editor.css makes of the theme's. */
 const THEME = EditorView.theme({
@@ -191,7 +199,27 @@ const THEME = EditorView.theme({
 	'&.cm-focused .cm-matchingBracket': { backgroundColor: 'var(--antilia-code-editor-bracket)' },
 	'&.cm-focused .cm-nonmatchingBracket': { color: 'var(--antilia-code-editor-invalid)' },
 	'.cm-panels': { backgroundColor: 'var(--antilia-code-editor-panel-background)', color: 'inherit' },
-	'.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--antilia-code-editor-panel-button)' },
+	'.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--antilia-code-editor-border)' },
+	'.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--antilia-code-editor-border)' },
+	'.cm-placeholder': { color: 'var(--antilia-code-editor-gutter-text)' },
+	'.cm-textfield': {
+		backgroundColor: 'var(--antilia-code-editor-background)',
+		color: 'var(--antilia-code-editor-text)',
+		border: '1px solid var(--antilia-code-editor-border)',
+		borderRadius: '0.25em'
+	},
+	'.cm-button': {
+		backgroundImage: 'none',
+		backgroundColor: 'var(--antilia-code-editor-panel-button)',
+		color: 'var(--antilia-code-editor-text)',
+		border: '1px solid var(--antilia-code-editor-border)',
+		borderRadius: '0.25em'
+	},
+	'.cm-tooltip': {
+		backgroundColor: 'var(--antilia-code-editor-background)',
+		color: 'var(--antilia-code-editor-text)',
+		border: '1px solid var(--antilia-code-editor-border)'
+	},
 	'.cm-foldPlaceholder': {
 		backgroundColor: 'var(--antilia-code-editor-panel-button)',
 		border: 'none',
@@ -202,7 +230,8 @@ const THEME = EditorView.theme({
 		textDecoration: 'underline wavy var(--antilia-code-editor-invalid)',
 		textDecorationSkipInk: 'none'
 	},
-	'.cm-lintPoint-error:after': { borderBottomColor: 'var(--antilia-code-editor-invalid)' }
+	'.cm-lintPoint-error:after': { borderBottomColor: 'var(--antilia-code-editor-invalid)' },
+	'.cm-diagnostic-error': { borderLeftColor: 'var(--antilia-code-editor-invalid)' }
 });
 
 /** Text typed over a selection, put in by CodeMirror: Chrome's own edit writes a style attribute the CSP blocks (#552). */
@@ -372,9 +401,32 @@ function send(host: HTMLElement, event: string): void {
 	}
 }
 
+/** Sends what the server has not answered it has, as the page is left. */
+function leave(): void {
+	for (const [host, editor] of editors) {
+		const { fields, key, text } = fieldsOf(editor);
+		const left = JSON.stringify([key, text]);
+		if ((text === editor.heard && key === editor.sent) || left === editor.left) {
+			continue;
+		}
+		if (text !== editor.heard) {
+			fields.text = text;
+		}
+		if (window.Bails?.leave(host, 'code-change', fields)) {
+			editor.left = left;
+			// Should the page stay, its version holds this text: the next change tells its own, whatever it is.
+			editor.text = null;
+			editor.heard = null;
+		}
+	}
+}
+
+const leaving = onLeave(leave);
+
 function later(host: HTMLElement): void {
 	const editor = editors.get(host);
 	if (editor) {
+		leaving.armed();
 		window.clearTimeout(editor.timer);
 		editor.timer = window.setTimeout(() => send(host, 'code-change'), WAIT);
 	}
@@ -538,6 +590,7 @@ function draw(host: HTMLElement): void {
 		EditorView.scrollMargins.of(coveredByBars),
 		EditorView.contentAttributes.of(name ? { 'aria-label': name } : {}),
 		THEME,
+		EditorView.darkTheme.of(getComputedStyle(host).getPropertyValue(COLOR_SCHEME).trim() === 'dark'),
 		keymap.of([
 			{ key: 'Mod-s', preventDefault: true, run: () => (send(host, 'code-save'), true) },
 			...closeBracketsKeymap,
@@ -615,6 +668,8 @@ function draw(host: HTMLElement): void {
 		options,
 		text,
 		sent: '',
+		heard: text,
+		left: '',
 		saved,
 		errors: [],
 		timer: 0,
@@ -1458,6 +1513,12 @@ function start(): void {
 		}
 		for (const preview of previewsIn(element)) {
 			forgetPreview(preview);
+		}
+	});
+	onTextHeard((element, text) => {
+		const editor = editors.get(element as HTMLElement);
+		if (editor) {
+			editor.heard = text;
 		}
 	});
 	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE ?? '/ajax/call/done', () => scan(document));

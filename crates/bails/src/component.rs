@@ -18,22 +18,25 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::future::ready;
 use std::sync::{Mutex, PoisonError};
 
 use bails_template::template::CAPTION_TYPES;
 
 use crate::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
+use crate::app::document::Outside;
 use crate::app::panics;
 use crate::app::routes::{Route, Routes};
-use crate::form::{Feedback, FeedbackPanel, FormPart, PagePanels};
+use crate::form::{Feedback, FeedbackPanel, FormPart, PagePanels, no_panel_shows};
 use crate::given::{self, Gifts, Given};
 use crate::html::{escape, escape_owned};
 use crate::html_attributes::{self, HtmlAttributes};
 use crate::lifecycle::{ComponentInfo, ComponentListener, ComponentTag, Named, tell_components};
 pub use crate::markup::Markup;
 use crate::markup::{
-    Element, ElementKind, Enclosure, HeadPart, LabelFor, Message, MessageAttribute, Node, PageAttribute, StaticElement,
+    Control, Element, ElementKind, Enclosure, HeadPart, LabelFor, Message, MessageAttribute, Node, PageAttribute,
+    StaticElement,
 };
 use crate::push::Topic;
 use crate::text::Scope;
@@ -68,6 +71,20 @@ pub trait Component<S>: Send + Sync {
     fn is_enabled(&self, state: &S) -> bool {
         let _ = state;
         true
+    }
+
+    /// Whether the component, a field, must be filled now by a rule of the state, besides its own `required()`
+    /// (#1155): see [`ComponentExt::required_when`](crate::ComponentExt::required_when).
+    fn is_required(&self, state: &S) -> bool {
+        let _ = state;
+        false
+    }
+
+    /// What the component's `event` submits a form with (#1154): see
+    /// [`ComponentExt::submit_on`](crate::ComponentExt::submit_on). `None`, the default, when it submits none.
+    fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
+        let _ = event;
+        None
     }
 
     /// The configure step (#765), once per component per request tree, after `is_visible` and `is_enabled`.
@@ -535,6 +552,14 @@ where
         self.inner.is_enabled(state)
     }
 
+    fn is_required(&self, state: &S) -> bool {
+        self.inner.is_required(state)
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
+        self.inner.form_submitter(event)
+    }
+
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
         self.inner.configure(state, configure);
     }
@@ -677,6 +702,14 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn is_enabled(&self, state: &S) -> bool {
         (**self).is_enabled(state)
+    }
+
+    fn is_required(&self, state: &S) -> bool {
+        (**self).is_required(state)
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
+        (**self).form_submitter(event)
     }
 
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
@@ -893,23 +926,27 @@ fn path_shows<S>(
     }
 }
 
-/// The id of the control of `child`, or of the component at `rest` below it, for a `bails:for` (#316): `Some(None)`
-/// while the page shows no element of it, and `None` when one of the components is not there.
+/// The control of `child`, or of the component at `rest` below it, for a `bails:for` (#316): `Some(None)` while the
+/// page shows no element of it, and `None` when one of the components is not there. `enabled` says whether the
+/// components around it are.
 fn control_at<S>(
-    local: Option<&std::cell::RefCell<crate::configure::Local>>,
+    (local, feedback): (Option<&std::cell::RefCell<crate::configure::Local>>, &Feedback),
     child: Child<'_, S>,
     path: &str,
     rest: &[&str],
     state: &S,
-) -> Option<Option<String>> {
+    enabled: bool,
+) -> Option<Option<Control>> {
     let component = child.component();
-    let visible = crate::configure::configured_in(local, component, path, state).is_visible();
+    let configured = crate::configure::configured_in(local, component, path, state);
+    let visible = configured.is_visible();
+    let enabled = enabled && configured.is_enabled();
     let Some((id, rest)) = rest.split_first() else {
         // A placeholder keeps the component's place, so its label is right once an Ajax answer shows it.
-        return Some((visible || component.placeholder()).then(|| {
-            let own = child.markup().element().and_then(|element| element.attribute("id"));
-            component.control_id(own.map_or_else(|| [ComponentPath::MARKUP_ID_PREFIX, path].concat(), unescape))
-        }));
+        return Some(
+            (visible || component.placeholder())
+                .then(|| control_of(component, child.markup(), path, state, enabled, feedback)),
+        );
     };
     if !visible {
         return Some(None);
@@ -918,7 +955,46 @@ fn control_at<S>(
     if !shown(component, path, child.markup(), next.markup(), state) {
         return Some(None);
     }
-    control_at(local, next, &below(path, id), rest, state)
+    control_at((local, feedback), next, &below(path, id), rest, state, enabled)
+}
+
+/// The control of `component`, at `path`, for the labels that name it (#316), with the classes its state gives them
+/// (#1158): `enabled` says whether it and the components around it are.
+fn control_of<S>(
+    component: &(impl Component<S> + ?Sized),
+    markup: &Markup,
+    path: &str,
+    state: &S,
+    enabled: bool,
+    feedback: &Feedback,
+) -> Control {
+    use crate::form::{DISABLED_CLASS, INVALID_CLASS, Level, REQUIRED_CLASS};
+
+    let own = markup.element().and_then(|element| element.attribute("id"));
+    let id = component.control_id(own.map_or_else(|| [ComponentPath::MARKUP_ID_PREFIX, path].concat(), unescape));
+    let part = component.form_part();
+    let required =
+        component.is_required(state) || matches!(&part, Some(FormPart::Field(field)) if field.always_required());
+    let within = |inner: &str| {
+        inner
+            .strip_prefix(path)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+    };
+    let invalid = !matches!(part, Some(FormPart::Form(_)))
+        && feedback
+            .messages()
+            .iter()
+            .any(|message| message.level() == Level::Error && within(message.path().as_str()));
+    let classes = [
+        (required, REQUIRED_CLASS),
+        (invalid, INVALID_CLASS),
+        (!enabled, DISABLED_CLASS),
+    ];
+    let classes: Vec<&str> = classes.iter().filter(|(is, _)| *is).map(|(_, class)| *class).collect();
+    Control {
+        id,
+        class: classes.join(" "),
+    }
 }
 
 /// Whether `body` holds a `bails:for`, at its level (#316).
@@ -1115,11 +1191,23 @@ pub struct RenderContext<'r> {
     urls: &'r dyn EventUrls,
     out: HtmlWriter,
     enabled: bool,
+    /// Whether a rule of the state requires the component being rendered (#1155).
+    required: bool,
     changes: Vec<AttributeChange>,
     /// What goes before the body of the next element opened (#1028).
     lead: String,
+    /// What the state makes of the tags of the next element opened (#1141).
+    shape: Option<Shape>,
+    /// The elements open whose tags the state changed (#1141), the outermost first, each by its markup's
+    /// [address](address) and the depth of its component.
+    shaped: Vec<(usize, usize, Shape)>,
+    /// Whether something needs the id of the component being rendered, so its element cannot be left out (#1141).
+    id_needed: Cell<bool>,
     /// The `for` of the component's element whose markup has this address, as its `bails:for` says (#316).
-    label: Option<(usize, String)>,
+    label: Option<(usize, Control)>,
+    /// In an Ajax update, the classes of the labels of each control rendered that a `bails:for` names, by the
+    /// control's id (#1158); `None` in a page.
+    labels: Option<BTreeMap<String, String>>,
     texts: &'r Texts,
     language: Language,
     /// The templates the component being rendered sits in, for its texts.
@@ -1129,6 +1217,8 @@ pub struct RenderContext<'r> {
     markup: usize,
     /// Where the application's pages and resources are mounted; none outside an application.
     routes: Option<&'r Routes>,
+    /// How a document outside a page writes its URLs (#1124); none in a page.
+    outside: Option<&'r Outside<'r>>,
     /// The depth of the first element written, or placeholder, and its `id`, when it has one (#140): an Ajax update
     /// (#10) checks that it is the updated component's own, and that the page can find it.
     first: Option<(usize, Option<String>)>,
@@ -1243,11 +1333,82 @@ struct AttributeChange {
     bails: bool,
 }
 
+/// What the state makes of an element's tags (#1141).
+#[derive(Clone, Copy)]
+enum Shape {
+    Named(&'static str),
+    BodyOnly,
+}
+
+/// The elements the state neither renames, nor names another one, nor leaves out (#1141): the void ones, those whose
+/// body a browser reads in a way of its own, and those the page or the browser needs where they are.
+const FIXED_ELEMENTS: [&str; 34] = [
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+    "script",
+    "style",
+    "textarea",
+    "title",
+    "xmp",
+    "plaintext",
+    "iframe",
+    "noembed",
+    "noframes",
+    "noscript",
+    "template",
+    "select",
+    "svg",
+    "math",
+    "form",
+    "html",
+    "head",
+    "body",
+    "frame",
+    "frameset",
+];
+
+/// The attributes of an `<a>` that mean nothing on another element (#1141).
+const LINK_ATTRIBUTES: [&str; 7] = [
+    "href",
+    "target",
+    "rel",
+    "download",
+    "hreflang",
+    "ping",
+    "referrerpolicy",
+];
+
+/// Why the state may not change the tags of an element named `name`, or name one so; `None` when it may.
+fn fixed_element(name: &str) -> Option<&'static str> {
+    let letters = name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+    if !letters || !name.starts_with(|first: char| first.is_ascii_alphabetic()) {
+        return Some("it is no element's name");
+    }
+    FIXED_ELEMENTS
+        .iter()
+        .any(|fixed| name.eq_ignore_ascii_case(fixed))
+        .then_some("it is void, its body is not read as others are, or the page needs it")
+}
+
 pub(crate) enum ChangeKind {
     /// Set the value, escaped already; `None` writes the attribute without a value.
     Set(Option<String>),
     /// Append the value, escaped already, after a separator; set it if the attribute is not there.
     Append(String, &'static str),
+    /// Add the classes, not escaped, or take them out (#1139).
+    Class(Cow<'static, str>, bool),
     Remove,
 }
 
@@ -1264,14 +1425,20 @@ impl<'r> RenderContext<'r> {
             urls,
             out: HtmlWriter::new(),
             enabled: true,
+            required: false,
             changes: Vec::new(),
             lead: String::new(),
+            shape: None,
+            shaped: Vec::new(),
+            id_needed: Cell::new(false),
             label: None,
+            labels: None,
             texts: Texts::none(),
             language: Language::default(),
             scope,
             markup: 0,
             routes: None,
+            outside: None,
             first: None,
             id_wanted: Cell::new(true),
             tag_written: false,
@@ -1442,6 +1609,29 @@ impl<'r> RenderContext<'r> {
         self
     }
 
+    /// Renders a document outside a page (#1124), in `style`.
+    pub(crate) fn with_outside(mut self, outside: &'r Outside<'r>, style: Option<crate::Style>) -> Self {
+        self.outside = Some(outside);
+        self.style = style;
+        self
+    }
+
+    /// `url`, a page's or a mounted resource's, as it is written where this renders.
+    fn mounted_url(&self, url: String) -> String {
+        match self.outside {
+            Some(outside) => outside.mounted(url),
+            None => url,
+        }
+    }
+
+    /// `url`, an asset's or a path written by hand, as it is written where this renders.
+    fn own_url(&self, url: String) -> String {
+        match self.outside {
+            Some(outside) => outside.full(url),
+            None => url,
+        }
+    }
+
     /// Writes the URLs of the pages and resources mounted in `routes`, as the application does.
     pub(crate) fn with_routes(mut self, routes: &'r Routes) -> Self {
         self.routes = Some(routes);
@@ -1504,7 +1694,7 @@ impl<'r> RenderContext<'r> {
         markup: &Markup,
         (holder, parent): (&dyn Component<S>, &Markup),
         state: &S,
-    ) -> Result<(String, OwnId, Vec<HeadItem>)> {
+    ) -> Result<(String, OwnId, Beside)> {
         if let Some(label) = markup.element().and_then(Element::label_for)
             && !std::ptr::eq(parent, markup)
         {
@@ -1512,8 +1702,9 @@ impl<'r> RenderContext<'r> {
             held.collect(parent.body(), holder, self.path.as_str(), parent, state);
             self.label = self
                 .label_id(label, parent, &held, state)?
-                .map(|id| (address(markup), id));
+                .map(|control| (address(markup), control));
         }
+        self.labels = Some(BTreeMap::new());
         let depth = self.path.depth() + 1;
         let _chosen = crate::markup::choosing(self.locale(), self.style());
         self.head.set_locale(self.locale().clone(), self.style().cloned());
@@ -1524,8 +1715,11 @@ impl<'r> RenderContext<'r> {
             Some((_, None)) => OwnId::None,
             None => OwnId::NoElement,
         };
-        let head = std::mem::take(&mut self.head).into_items();
-        Ok((self.finish(), own, head))
+        let beside = Beside {
+            head: std::mem::take(&mut self.head).into_items(),
+            labels: self.labels.take().unwrap_or_default(),
+        };
+        Ok((self.finish(), own, beside))
     }
 
     /// Renders the page's `root` component: asks it for its head items (#60), as [`render_child`](Self::render_child)
@@ -1595,8 +1789,12 @@ impl<'r> RenderContext<'r> {
         if !messages.is_empty()
             && let Some(panels) = self.panels
         {
-            let panels = panels.all()?;
-            messages.retain(|message| !panels.iter().any(|panel| panel.holds(message)));
+            let kept: Vec<_> = self
+                .kept_messages()
+                .into_iter()
+                .filter_map(|(_, message)| message)
+                .collect();
+            messages = no_panel_shows(panels.all()?, messages, self.feedback, &kept);
         }
         Ok(messages)
     }
@@ -1607,6 +1805,26 @@ impl<'r> RenderContext<'r> {
     /// renders reads them all. None outside a request.
     pub fn next_page_messages(&self) -> Vec<crate::form::Message> {
         crate::form::Message::of_next_page(self.left_for_next_page(crate::form::NEXT_PAGE_MESSAGES))
+    }
+
+    /// The messages kept for the next page the browser shows, each with its place among them, `None` for one that does
+    /// not read. They stay kept.
+    pub(crate) fn kept_messages(&self) -> Vec<(usize, Option<crate::form::Message>)> {
+        self.page
+            .as_ref()
+            .map(|page| page.peek_next_page(crate::form::NEXT_PAGE_MESSAGES))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|kept| crate::form::Message::of_next_page(vec![kept]).pop())
+            .enumerate()
+            .collect()
+    }
+
+    /// Takes the messages at `places` among those kept for the next page.
+    pub(crate) fn take_kept_messages(&self, places: &[usize]) {
+        if let Some(page) = self.page.as_ref().filter(|_| !places.is_empty()) {
+            page.take_next_page(crate::form::NEXT_PAGE_MESSAGES, places);
+        }
     }
 
     /// The values a handler left under `key` for the next page the browser shows, with
@@ -1796,6 +2014,12 @@ impl<'r> RenderContext<'r> {
         Some(self.urls.event_url(&form, "submit"))
     }
 
+    /// The path of the innermost form around the component being rendered.
+    pub(crate) fn around_form(&self) -> Option<ComponentPath> {
+        let depth = self.inner_form.or(self.form)?;
+        self.path.ancestors().find(|path| path.depth() == depth)
+    }
+
     /// The component being rendered writes a control that takes files: an `<input type="file">` it writes itself,
     /// not with [`open_tag`](Self::open_tag), which tells it on its own. The forms around it get
     /// `enctype="multipart/form-data"`, so a browser without JavaScript sends the files (#124); nothing when the
@@ -1827,8 +2051,9 @@ impl<'r> RenderContext<'r> {
         if let Some(own) = self.given::<crate::text::ComponentLanguage>() {
             return &own.0;
         }
-        match &self.page {
-            Some(page) if page.language() == &self.language => page.locale(),
+        match (&self.page, self.outside) {
+            (Some(page), _) if page.language() == &self.language => page.locale(),
+            (None, Some(outside)) => &outside.locale,
             _ => &self.language,
         }
     }
@@ -1851,7 +2076,15 @@ impl<'r> RenderContext<'r> {
     /// added it. A missing text is an error, as for [`text`](Self::text).
     pub fn message_text(&self, message: &crate::form::Message) -> Result<String> {
         let (language, locale) = self.texts.of_component(self.given(), &self.language, self.locale());
+        crate::form::note_shown(message);
         message.text_in(self.texts, &language, locale)
+    }
+
+    /// The text `key`, as [`text`](Self::text); `None` when there is no such text.
+    pub(crate) fn try_text(&self, key: &str) -> Result<Option<String>> {
+        let (language, locale) = self.texts.of_component(self.given(), &self.language, self.locale());
+        self.texts
+            .try_find(&language, locale, &self.scope, &self.path, key, None)
     }
 
     fn find_text(&self, key: &str, args: Option<&Args>) -> Result<String> {
@@ -1930,7 +2163,7 @@ impl<'r> RenderContext<'r> {
     pub fn full_url(&self, url: &str) -> String {
         match &self.page {
             Some(page) => page.full_url(url),
-            None => url.to_owned(),
+            None => self.own_url(url.to_owned()),
         }
     }
 
@@ -1979,6 +2212,31 @@ impl<'r> RenderContext<'r> {
         self.urls.page_url()
     }
 
+    /// The [URL of the page](Self::page_url) with its query's parameter `name` set to `value`, in place of those it had:
+    /// `/settings?tab=billing`. It is sealed as every URL of the page when its URLs are
+    /// ([`AppBuilder::seal_urls`](crate::AppBuilder::seal_urls)), which a query written by hand after it is not.
+    pub fn page_url_with(&self, name: &str, value: &str) -> String {
+        let page = crate::current::answered().and_then(|scope| {
+            let target = scope.answering.as_ref()?.target.as_ref()?;
+            Some(target.type_id)
+        });
+        match self.routes {
+            Some(routes) => routes.with_query(page, self.page_url(), name, value),
+            None => crate::app::routes::with_query(self.page_url(), name, value),
+        }
+    }
+
+    /// Whether `url`, a URL this context wrote, has the path of the page being rendered, whatever the query of each.
+    /// Sealed URLs ([`AppBuilder::seal_urls`](crate::AppBuilder::seal_urls)) are compared by what they seal.
+    pub fn is_page_path(&self, url: &str) -> bool {
+        let clear = |url| match self.routes {
+            Some(routes) => routes.clear(url),
+            None => std::borrow::Cow::Borrowed(url),
+        };
+        let path = |url: &str| url.split(['?', '#']).next().unwrap_or_default().to_owned();
+        path(&clear(url)) == path(&clear(self.page_url()))
+    }
+
     /// The token of the page's subscription to `topic` (#13), for the component to write into the
     /// [`PUSH_ATTRIBUTE`](crate::push::PUSH_ATTRIBUTE) of its element, as
     /// [`ComponentExt::subscribe`](crate::ComponentExt::subscribe) does: the page gets the pushes to the topic while
@@ -1993,7 +2251,7 @@ impl<'r> RenderContext<'r> {
     /// An error of kind [`Internal`](ErrorKind::Internal) when `P` is not mounted, when `params` do not fit its path,
     /// or when the component is rendered outside an application, as by a test of the component alone.
     pub fn url_of<P: DataPage>(&self, params: &P::Params) -> Result<String> {
-        self.page_routes()?.url_of::<P>(params)
+        self.page_routes()?.url_of::<P>(params).map(|url| self.mounted_url(url))
     }
 
     /// Whether the page being rendered is `P` with `params` (#159), so a link to it is the current one of its menu: its
@@ -2037,8 +2295,14 @@ impl<'r> RenderContext<'r> {
     /// The URL of the page at `route` that writes `written`, and whether the page being rendered is at it.
     fn current_link(&self, routes: &Routes, route: &Route, written: String) -> Result<(String, bool)> {
         let url = routes.mapped(route, written.clone())?;
-        let current = crate::app::routes::is_shown(&written, &url, self.page_url());
-        Ok((url, current))
+        let page = routes.clear(self.page_url());
+        let mut current = crate::app::routes::is_shown(&written, &routes.clear(&url), &page);
+        // The page shown may be at another of its paths (#1121).
+        for other in routes.written_elsewhere(route, &written) {
+            let mapped = routes.mapped(route, other.clone())?;
+            current = current || crate::app::routes::is_shown(&other, &routes.clear(&mapped), &page);
+        }
+        Ok((self.mounted_url(url), current))
     }
 
     fn page_routes(&self) -> Result<&'r Routes> {
@@ -2062,7 +2326,7 @@ impl<'r> RenderContext<'r> {
                 "the URLs of resources are known only in an application's pages",
             )
         })?;
-        routes.url_of_resource::<R>(params)
+        routes.url_of_resource::<R>(params).map(|url| self.mounted_url(url))
     }
 
     /// The URL of `asset` (#61), for the component to write into its markup, `<img src="…">`: its form's (#245)
@@ -2072,7 +2336,7 @@ impl<'r> RenderContext<'r> {
     /// path.
     pub fn url_of_asset(&self, asset: &crate::asset::Asset) -> String {
         let asset = asset.in_form(self.style(), self.locale());
-        crate::app::base::join(self.routes.and_then(Routes::base), asset.url())
+        self.own_url(crate::app::base::join(self.routes.and_then(Routes::base), asset.url()))
     }
 
     /// The URL of `path`, a path within the application the code writes by hand (#331), as a static file's,
@@ -2084,6 +2348,7 @@ impl<'r> RenderContext<'r> {
     /// segment, or holds a space, a control character or a backslash.
     pub fn url_of_path(&self, path: &str) -> Result<String> {
         crate::app::base::join_path(self.routes.and_then(Routes::base), path)
+            .map(|url| self.own_url(url))
             .map_err(|problem| Error::new(ErrorKind::Internal, problem))
     }
 
@@ -2091,12 +2356,19 @@ impl<'r> RenderContext<'r> {
     /// for a link a component writes, as a site's logo is: `None` when the application has none, or outside a page, as
     /// in tests of components. An error when a URL listener fails.
     pub fn home_url(&self) -> Result<Option<String>> {
-        self.routes.map_or(Ok(None), Routes::home_url)
+        let home = self.routes.map_or(Ok(None), Routes::home_url)?;
+        Ok(home.map(|url| self.mounted_url(url)))
     }
 
     /// Whether the component being rendered and all its ancestors are enabled, so its events may be sent.
     pub fn is_enabled(&self) -> bool {
         self.enabled
+    }
+
+    /// Whether a rule of the state [requires](Component::is_required) the component being rendered, a field, which then
+    /// marks itself as one that is always required does (#1155).
+    pub fn is_required(&self) -> bool {
+        self.required
     }
 
     /// The `id` the element of `markup` gets when the component being rendered writes it: the template's own, else
@@ -2112,6 +2384,7 @@ impl<'r> RenderContext<'r> {
             return Some(id.to_owned());
         }
         if address(markup) == self.markup {
+            self.id_needed.set(true);
             if !self.tag_written {
                 self.id_wanted.set(true);
             } else if !self.id_wanted.get() {
@@ -2152,26 +2425,37 @@ impl<'r> RenderContext<'r> {
             .map_err(|error| Error::new(ErrorKind::Internal, format!("at {}: {error}", markup.location())))?;
         self.changes.clear();
         self.lead.clear();
+        self.shape = None;
         let address = address(markup);
         let row = address == self.markup;
         self.scope.push(row);
         let parent = std::mem::replace(&mut self.markup, address);
         let configured = crate::configure::configured_in(Some(&self.configured), component, self.path.as_str(), state);
         let visible = (!self.enclosed.is_empty() && self.enclosed.contains(&self.path)) || configured.is_visible();
+        if !row
+            && markup.is_labelled()
+            && let Some(labels) = &mut self.labels
+        {
+            let enabled = self.enabled && configured.is_enabled();
+            let control = control_of(component, markup, self.path.as_str(), state, enabled, self.feedback);
+            labels.insert(control.id, control.class);
+        }
         // A repeater's row writes its id, whose last segment is its key, so an update's morph follows it (#857).
-        let wanted = row
-            || markup.is_labelled()
+        let needed = markup.is_labelled()
             || component.has_markup_id()
             || matches!(component.form_part(), Some(FormPart::Form(_) | FormPart::Field(_)));
+        let wanted = row || needed;
         let result = if visible {
             let outer_id = (
                 self.id_wanted.replace(wanted),
                 self.tag_written,
                 self.late_id.replace(false),
+                self.id_needed.replace(needed),
             );
             self.tag_written = false;
             let enabled = self.enabled;
             self.enabled = enabled && configured.is_enabled();
+            let required = std::mem::replace(&mut self.required, component.is_required(state));
             if let Some(FormPart::Button(_)) = component.form_part()
                 && let Some(action) = self.inner_form_action()
             {
@@ -2200,9 +2484,11 @@ impl<'r> RenderContext<'r> {
             }
             self.given.truncate(around);
             self.enabled = enabled;
+            self.required = required;
             let late = self.late_id.get();
             let unwritten = markup.is_labelled() && !row && !self.tag_written && self.mode == Mode::Development;
-            let (id_wanted, tag_written, late_id) = outer_id;
+            let (id_wanted, tag_written, late_id, id_needed) = outer_id;
+            self.id_needed.set(id_needed);
             self.id_wanted.set(id_wanted);
             self.tag_written = tag_written;
             self.late_id.set(late_id);
@@ -2235,6 +2521,7 @@ impl<'r> RenderContext<'r> {
         self.scope.pop();
         self.changes.clear();
         self.lead.clear();
+        self.shape = None;
         self.path.pop();
         result
     }
@@ -2503,8 +2790,9 @@ impl<'r> RenderContext<'r> {
                         )
                     })?;
                     if let Some(label) = child.element().and_then(Element::label_for) {
-                        let id = self.label_id(label, markup, children, state)?;
-                        let outer = std::mem::replace(&mut self.label, id.map(|id| (address(child), id)));
+                        let control = self.label_id(label, markup, children, state)?;
+                        let outer =
+                            std::mem::replace(&mut self.label, control.map(|control| (address(child), control)));
                         let result = self.render_child(child.id(), component, child, state);
                         self.label = outer;
                         result?;
@@ -2513,9 +2801,8 @@ impl<'r> RenderContext<'r> {
                     }
                 }
                 Node::LabelFor(label) => {
-                    if let Some(id) = self.label_id(label, markup, children, state)? {
-                        self.out.attribute("for", &id);
-                    }
+                    let control = self.label_id(label, markup, children, state)?;
+                    label.write(&mut self.out, control.as_ref());
                 }
                 Node::Message(message) if !message.parts().is_empty() => {
                     let end = (index + message.part_nodes()).min(body.len());
@@ -2603,6 +2890,14 @@ impl<'r> RenderContext<'r> {
         })
     }
 
+    /// The text the template gives the attribute `name` of `element`, written or of a `bails:message-…`.
+    pub(crate) fn written_text(&self, element: &Element, name: &str) -> Result<Option<String>> {
+        if let Some(message) = element.messages().iter().find(|attribute| attribute.name() == name) {
+            return self.attribute_text(message).map(Some);
+        }
+        Ok(element.attribute(name).map(unescape))
+    }
+
     /// Renders `enclosure` (#158), whose ids are among `children`: while its child shows, its element, when it has
     /// one, and what it holds; else nothing, or its element's placeholder. Gives the `id` of its element.
     ///
@@ -2641,7 +2936,7 @@ impl<'r> RenderContext<'r> {
                 Some(label) => self.label_id(label, markup, children, state)?,
                 None => None,
             };
-            self.write_enclosure_tag(element, id, label.as_deref())?;
+            self.write_enclosure_tag(element, id, label.as_ref())?;
         }
         let result = self.render_nodes(markup, enclosure.body(), children, state);
         if let Some(element) = element
@@ -2682,7 +2977,7 @@ impl<'r> RenderContext<'r> {
         .ok_or_else(missing)
     }
 
-    /// The id of the control `label` names (#316), a component at the level of `markup`, whose ids are among
+    /// The control `label` names (#316), a component at the level of `markup`, whose ids are among
     /// `children`; `None` while the page shows no element of it, or in production, when there is no component there.
     fn label_id<S>(
         &self,
@@ -2690,14 +2985,14 @@ impl<'r> RenderContext<'r> {
         markup: &Markup,
         children: &dyn Children<S>,
         state: &S,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<Control>> {
         let find = || {
             let (first, rest) = label.target().split_first()?;
             let found = markup.find(first)?;
             let component = children.get(first)?;
             Some((found, component, first, rest))
         };
-        let mut id = None;
+        let mut control = None;
         if let Some((found, component, first, rest)) = find() {
             let mut enclosure = found.enclosure();
             while let Some(around) = enclosure {
@@ -2707,16 +3002,17 @@ impl<'r> RenderContext<'r> {
                 enclosure = around.outer();
             }
             let path = below(self.path.as_str(), first);
-            id = control_at(
-                Some(&self.configured),
+            control = control_at(
+                (Some(&self.configured), self.feedback),
                 Child::borrowed(component, found),
                 &path,
                 rest,
                 state,
+                self.enabled,
             );
         }
-        match id {
-            Some(id) => Ok(id),
+        match control {
+            Some(control) => Ok(control),
             None if self.mode == Mode::Development => Err(Error::new(
                 ErrorKind::Internal,
                 format!(
@@ -2745,7 +3041,7 @@ impl<'r> RenderContext<'r> {
 
     /// Writes the start tag of an enclosure's `element`, with its `id` and the texts of its `bails:message-…`s (#242),
     /// those of the component that holds the enclosure.
-    fn write_enclosure_tag(&mut self, element: &Element, id: &str, label: Option<&str>) -> Result<()> {
+    fn write_enclosure_tag(&mut self, element: &Element, id: &str, label: Option<&Control>) -> Result<()> {
         let texts = element
             .messages()
             .iter()
@@ -2759,6 +3055,7 @@ impl<'r> RenderContext<'r> {
         self.out.push_raw("<");
         self.out.push_raw(element.name());
         let mut has_id = false;
+        let mut classed = false;
         for attribute in element.attributes() {
             if self.mode != Mode::Development && is_bails(attribute.name()) {
                 continue;
@@ -2766,9 +3063,18 @@ impl<'r> RenderContext<'r> {
             has_id |= attribute.name().eq_ignore_ascii_case("id");
             self.out.push_raw(" ");
             self.out.push_raw(attribute.name());
-            if let Some(value) = attribute.value() {
+            let class = label
+                .filter(|_| attribute.name().eq_ignore_ascii_case("class"))
+                .map(|label| label.class.as_str());
+            classed |= class.is_some();
+            let class = class.filter(|class| !class.is_empty());
+            if attribute.value().is_some() || class.is_some() {
                 self.out.push_raw("=\"");
-                self.out.push_raw(value);
+                self.out.push_raw(attribute.value().unwrap_or_default());
+                if let Some(class) = class {
+                    self.out.push_raw(" ");
+                    self.out.push_raw(class);
+                }
                 self.out.push_raw("\"");
             }
         }
@@ -2779,7 +3085,10 @@ impl<'r> RenderContext<'r> {
             self.out.attribute(name, &text);
         }
         if let Some(label) = label {
-            self.out.attribute("for", label);
+            if !classed && !label.class.is_empty() {
+                self.out.attribute("class", &label.class);
+            }
+            self.out.attribute("for", &label.id);
         }
         if !has_id {
             self.out.push_raw(" id=\"");
@@ -2806,7 +3115,8 @@ impl<'r> RenderContext<'r> {
         holder: &dyn Component<S>,
         markup: &Markup,
         state: &S,
-    ) -> Result<(String, String, Vec<HeadItem>)> {
+    ) -> Result<(String, String, Beside)> {
+        self.labels = Some(BTreeMap::new());
         let mut held = Held::default();
         // What a `bails:for` in it names may be outside it (#316).
         let labelled = enclosure.element().is_some_and(|element| element.label_for().is_some());
@@ -2826,8 +3136,11 @@ impl<'r> RenderContext<'r> {
                 )
             })?;
         self.refused.take().map_or(Ok(()), Err)?;
-        let head = std::mem::take(&mut self.head).into_items();
-        Ok((self.finish(), id, head))
+        let beside = Beside {
+            head: std::mem::take(&mut self.head).into_items(),
+            labels: self.labels.take().unwrap_or_default(),
+        };
+        Ok((self.finish(), id, beside))
     }
 
     /// Renders the element of `markup` with its body, the nested ids filled from `children`: what a component that
@@ -2861,6 +3174,62 @@ impl<'r> RenderContext<'r> {
     /// Removes the attribute `name` from the next element opened.
     pub fn remove_attribute(&mut self, name: impl Into<Cow<'static, str>>) {
         self.change(name.into(), ChangeKind::Remove, false);
+    }
+
+    /// Whether `markup`'s element has the attribute `name` once the changes waiting for the next element opened apply,
+    /// those of [`ComponentExt::set_attribute`](crate::ComponentExt::set_attribute) too, and takes those changes away
+    /// (#1319): for a component that opens a wrapper first, whose template's element is a control inside it.
+    pub fn take_presence(&mut self, markup: &Markup, name: &str) -> bool {
+        let mut present = markup
+            .element()
+            .is_some_and(|element| element.attribute(name).is_some());
+        let (mut taken, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.changes)
+            .into_iter()
+            .partition(|change| change.name.eq_ignore_ascii_case(name));
+        self.changes = kept;
+        taken.sort_by_key(|change| change.behavior);
+        for change in taken {
+            match change.kind {
+                ChangeKind::Set(_) | ChangeKind::Append(..) => present = true,
+                ChangeKind::Remove => present = false,
+                ChangeKind::Class(..) => {}
+            }
+        }
+        present
+    }
+
+    /// Names the next element opened `name` in place of its template's name, as
+    /// [`ComponentExt::element_name`](crate::ComponentExt::element_name) does (#1141). Set it before the element opens;
+    /// [`close_tag`](Self::close_tag) of the same markup writes the same name.
+    pub fn name_element(&mut self, name: &'static str) {
+        self.shape = Some(Shape::Named(name));
+    }
+
+    /// Leaves out the tags of the next element opened, whose body still renders, as
+    /// [`ComponentExt::body_only_when`](crate::ComponentExt::body_only_when) does (#1141).
+    pub fn leave_out_element(&mut self) {
+        self.shape = Some(Shape::BodyOnly);
+    }
+
+    /// Whether the next element opened, `markup`'s, is named `name` as it is written.
+    pub(crate) fn writes_element(&self, markup: &Markup, name: &str) -> bool {
+        match self.shape {
+            Some(Shape::Named(named)) => named.eq_ignore_ascii_case(name),
+            _ => markup.element().is_some_and(|element| element.is(name)),
+        }
+    }
+
+    /// Refuses `shape` for the element of `markup`, which says why.
+    fn refuse_shape(&mut self, shape: Shape, markup: &Markup, why: &str) {
+        let what = match shape {
+            Shape::Named(name) => format!("cannot name its element `{name}`"),
+            Shape::BodyOnly => "cannot leave its element out".to_owned(),
+        };
+        let error = Error::new(
+            ErrorKind::Internal,
+            format!("the component `{}` at {} {what}: {why}", self.path, markup.location()),
+        );
+        self.refused.get_or_insert(error);
     }
 
     /// Writes what `write` writes first in the body of the next element opened, before what the component puts there
@@ -3018,6 +3387,11 @@ impl<'r> RenderContext<'r> {
         self.write_open_tag(markup);
     }
 
+    /// [`open_tag`](Self::open_tag), the element named `name` in place of its own.
+    pub(crate) fn open_tag_as(&mut self, markup: &Markup, name: &str) {
+        self.write_open_tag_as(markup, Some(name));
+    }
+
     /// [`open_tag`](Self::open_tag); gives where the start tag ends, when it wrote one.
     fn write_open_tag(&mut self, markup: &Markup) -> Option<OpenTag> {
         self.write_open_tag_as(markup, None)
@@ -3029,7 +3403,28 @@ impl<'r> RenderContext<'r> {
         let lead = std::mem::take(&mut self.lead);
         changes.sort_by_key(|change| change.behavior);
         let ajax = std::mem::take(&mut self.ajax);
-        let element = markup.element().filter(|_| markup.has_tag())?;
+        let shape = self.shape.take();
+        let element = markup.element().filter(|_| markup.has_tag());
+        if let Some(shape) = shape {
+            let why = match element {
+                Some(element) => fixed_element(element.name()).or(match shape {
+                    Shape::Named(name) => fixed_element(name),
+                    Shape::BodyOnly => None,
+                }),
+                None => matches!(shape, Shape::Named(_)).then_some("it writes none"),
+            };
+            if let Some(why) = why {
+                self.refuse_shape(shape, markup, why);
+            }
+        }
+        let element = element?;
+        if let Some(shape) = shape {
+            self.shaped.push((address(markup), self.path.depth(), shape));
+        }
+        let name = match shape {
+            Some(Shape::Named(named)) => Some(named),
+            _ => name,
+        };
         // What Bails wrote on the tag, which the component listeners may not change (#181).
         let owned: Vec<Cow<'static, str>> = if self.components.is_empty() {
             Vec::new()
@@ -3079,7 +3474,7 @@ impl<'r> RenderContext<'r> {
         for change in changes {
             if !change.behavior
                 && self.mode == Mode::Development
-                && !matches!(change.kind, ChangeKind::Append(..))
+                && !matches!(change.kind, ChangeKind::Append(..) | ChangeKind::Class(..))
                 && let Some(attribute) = element
                     .messages()
                     .iter()
@@ -3095,10 +3490,30 @@ impl<'r> RenderContext<'r> {
             }
             apply_change(&mut attributes, change.name, change.kind);
         }
-        if let Some((_, id)) = self.label.as_ref().filter(|(at, _)| *at == address(markup))
+        if matches!(shape, Some(Shape::BodyOnly)) {
+            let behaves = attributes.iter().any(|(name, _)| name.starts_with("data-bails-"));
+            if behaves || self.id_needed.get() {
+                let why = if behaves {
+                    "it has Ajax behaviors, which need it"
+                } else {
+                    "its markup id is needed, as by a field, by `with_markup_id` or by a label"
+                };
+                self.refuse_shape(Shape::BodyOnly, markup, why);
+            }
+            self.out.push_raw(&lead);
+            return None;
+        }
+        if element.is("a") && name.is_some_and(|name| !name.eq_ignore_ascii_case("a")) {
+            attributes.retain(|(name, _)| !LINK_ATTRIBUTES.iter().any(|link| name.eq_ignore_ascii_case(link)));
+        }
+        if let Some((_, control)) = self.label.as_ref().filter(|(at, _)| *at == address(markup))
             && !attributes.iter().any(|(name, _)| name.eq_ignore_ascii_case("for"))
         {
-            attributes.push((Cow::Borrowed("for"), Some(Cow::Owned(escape(id)))));
+            attributes.push((Cow::Borrowed("for"), Some(Cow::Owned(escape(&control.id)))));
+            if !control.class.is_empty() {
+                let class = ChangeKind::Append(control.class.clone(), " ");
+                apply_change(&mut attributes, Cow::Borrowed("class"), class);
+            }
         }
         if !(ajax.is_empty() && self.listeners.is_empty()) {
             self.write_ajax_attributes(&mut attributes, &ajax);
@@ -3273,6 +3688,13 @@ impl<'r> RenderContext<'r> {
 
     /// [`close_tag`](Self::close_tag), the element named `name` in place of its own, when given.
     fn close_tag_as(&mut self, markup: &Markup, name: Option<&str>) {
+        let own = (address(markup), self.path.depth());
+        let shape = self.shaped.pop_if(|(address, depth, _)| (*address, *depth) == own);
+        let name = match shape {
+            Some((.., Shape::BodyOnly)) => return,
+            Some((.., Shape::Named(named))) => Some(named),
+            None => name,
+        };
         if let Some(element) = markup.element().filter(|_| markup.has_tag())
             && element.kind() != ElementKind::Void
         {
@@ -3306,6 +3728,20 @@ impl<'r> RenderContext<'r> {
     }
 }
 
+/// The classes `written`, escaped, with `names` among them, or without them; `None` when none are left.
+pub(crate) fn with_classes(written: Option<&str>, names: &str, on: bool) -> Option<String> {
+    let written = written.map(unescape).unwrap_or_default();
+    let mut classes: Vec<&str> = written.split_ascii_whitespace().collect();
+    for name in names.split_ascii_whitespace() {
+        if !on {
+            classes.retain(|class| *class != name);
+        } else if !classes.contains(&name) {
+            classes.push(name);
+        }
+    }
+    (!classes.is_empty()).then(|| escape(&classes.join(" ")))
+}
+
 /// Makes the change `kind` to the attribute `name` of `attributes`.
 fn apply_change(
     attributes: &mut Vec<(Cow<'static, str>, Option<Cow<'static, str>>)>,
@@ -3324,6 +3760,17 @@ fn apply_change(
             attributes[at].1 = Some(Cow::Owned(joined));
         }
         (ChangeKind::Append(value, _), None) => attributes.push((name, Some(Cow::Owned(value)))),
+        (ChangeKind::Class(names, on), at) => {
+            let written = at.and_then(|at| attributes[at].1.as_deref());
+            match (with_classes(written, &names, on), at) {
+                (Some(classes), Some(at)) => attributes[at].1 = Some(Cow::Owned(classes)),
+                (Some(classes), None) => attributes.push((name, Some(Cow::Owned(classes)))),
+                (None, Some(at)) => {
+                    attributes.remove(at);
+                }
+                (None, None) => {}
+            }
+        }
         (ChangeKind::Remove, Some(at)) => {
             attributes.remove(at);
         }
@@ -3340,6 +3787,14 @@ struct OpenTag {
 /// What follows the markup id of an enclosure's child in the `id` of the enclosure's element (#158): no path holds a
 /// `~`, so it is no component's.
 pub(crate) const ENCLOSURE_ID_SUFFIX: &str = "~enclosure";
+
+/// What an Ajax answer needs besides the HTML of a component it updates.
+pub(crate) struct Beside {
+    /// The head items it and the components in it asked for (#60).
+    pub(crate) head: Vec<HeadItem>,
+    /// The classes of the labels of the controls in it, by the control's id (#1158).
+    pub(crate) labels: BTreeMap<String, String>,
+}
 
 /// The address of `markup`, to tell whether two components render into the same markup.
 /// The `id` of the element of a component an Ajax update rendered (#10), or why it has none.

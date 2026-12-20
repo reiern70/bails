@@ -268,7 +268,7 @@ async fn the_notifications_are_a_live_stack_a_stack_of_the_render_templates_and_
         html.contains(
             "<section class=\"antilia-notifications-stack antilia-notifications-stack-top-right\" \
              aria-label=\"Notifications\" aria-live=\"polite\" aria-relevant=\"additions\" \
-             data-antilia-notifications-live=\"top-right\" data-bails-widget=\""
+             popover=\"manual\" data-antilia-notifications-live=\"top-right\" data-bails-widget=\""
         ),
         "{html}"
     );

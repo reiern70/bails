@@ -12,6 +12,7 @@ not-a-date-time = { $label } must be a date and a time, such as 2026-12-31T14:30
 not-a-uuid = { $label } must be a UUID, such as 67e55044-10b1-426f-9247-bb680e5fe0c8.
 not-json = { $label } must be JSON, which it stops being at line { $line }, column { $column }.
 not-a-choice = { $label } must be one of the choices.
+empty-choice = Choose one
 too-short = { $label } must be at least { $min } { $min ->
     [one] character
    *[other] characters
@@ -33,9 +34,11 @@ count-out-of-range = { $label } takes between { $min } and { $max } choices.
 too-small = { $label } must be at least { $min }.
 too-large = { $label } must be at most { $max }.
 out-of-range = { $label } must be between { $min } and { $max }.
+off-step = { $label } must go in steps of { $step } from { $min }.
 no-match = { $label } is not in the expected form.
 not-an-email = { $label } must be an email address, such as name@example.com.
 not-a-url = { $label } must be a web address, such as https://example.com.
+not-a-card-number = { $label } must be a valid card number.
 not-equal = { $label } must be the same as { $other }.
 not-the-same = { $label } must match the field it repeats.
 input-not-kept = { $label } could not be kept, as the form held too much: type it again.

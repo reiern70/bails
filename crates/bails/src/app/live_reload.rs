@@ -34,6 +34,11 @@ use crate::text::{Files, Shelf};
 /// The least time between two looks, whatever the poll interval: the connections look at their timer's pace.
 pub(crate) const LEAST: Duration = Duration::from_millis(100);
 
+/// Held by [`look_again`], and by a test that checks a file is not looked at again within its poll interval: the tests
+/// share the process, and so the lists of templates and assets.
+#[cfg(test)]
+pub(crate) static LOOKING_AGAIN: Mutex<()> = Mutex::new(());
+
 /// The pages' live reload of an application.
 pub(crate) struct LiveReload {
     /// The application's own topic of development, which each of its pages subscribes to.
@@ -124,6 +129,8 @@ impl LiveReload {
 /// Has the next render, request for an asset and request look at their files, however recently they did: one of them
 /// changed.
 pub(crate) fn look_again(texts: &Shelf) {
+    #[cfg(test)]
+    let _alone = LOOKING_AGAIN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     reread::look_again();
     crate::asset::look_again();
     texts.look_again();

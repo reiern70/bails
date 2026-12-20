@@ -93,6 +93,21 @@ impl Browser {
     ///
     /// As [`launch`](Self::launch).
     pub async fn launch_with(args: &[&str]) -> Self {
+        Self::start(args, true).await
+    }
+
+    /// As [`launch`](Self::launch), but the windows its pages open get the size they ask for (#1143): a size on
+    /// Chrome's command line, or the driver's for each tab, would replace it.
+    ///
+    /// # Panics
+    ///
+    /// As [`launch`](Self::launch).
+    pub async fn launch_unsized() -> Self {
+        Self::start(&[], false).await
+    }
+
+    /// Starts the browser with `args`, its windows of the tests' size when `sized`.
+    async fn start(args: &[&str], sized: bool) -> Self {
         let slot = SLOTS.acquire().await.expect("the slots are never closed");
         let mut attempt = 1;
         let (browser, mut events, profile) = loop {
@@ -101,12 +116,17 @@ impl Browser {
                 std::process::id(),
                 PROFILES.fetch_add(1, Ordering::Relaxed)
             ));
-            let config = BrowserConfig::builder()
+            let config = BrowserConfig::builder();
+            let config = if sized {
+                config.window_size(1024, 768)
+            } else {
+                config.viewport(None)
+            };
+            let config = config
                 .new_headless_mode()
                 // The tests open only their own pages, and the sandbox needs what CI's machines may not give.
                 .no_sandbox()
                 .user_data_dir(&profile)
-                .window_size(1024, 768)
                 // Four browsers starting at once on a busy CI machine may take longer than the default 20 s (#861).
                 .launch_timeout(LAUNCH_TIMEOUT)
                 // A key or click sent before a page's first frame is painted is otherwise dropped, as on a busy machine.
@@ -412,7 +432,9 @@ impl Tab {
     ///
     /// When it is not within [`PATIENCE`](crate::PATIENCE); the message tells what the expression was at the last look.
     pub async fn wait_for(&self, condition: &str) {
-        let script = format!("Boolean({condition})");
+        // Each look asks for a frame: what the compositor scrolled reaches an idle page's scripts only with its next
+        // frame, which nothing else may ask for (#1027).
+        let script = format!("requestAnimationFrame(() => {{}}); Boolean({condition})");
         let last = Mutex::new(String::from("it was never read"));
         eventually(
             &format!("`{condition}`"),
@@ -435,6 +457,33 @@ impl Tab {
                 }
             },
             || last.lock().unwrap().clone(),
+        )
+        .await;
+    }
+
+    /// Loads the page again, and waits until the new one is loaded: the old one, still shown until then, may meet any
+    /// other condition (#1027).
+    ///
+    /// # Panics
+    ///
+    /// When the new page is not loaded within [`PATIENCE`](crate::PATIENCE).
+    pub async fn reload(&self) {
+        self.leave("location.reload()").await;
+    }
+
+    /// Goes to `url`, which may be the page's own, and waits until the new page is loaded, as [`reload`](Self::reload).
+    ///
+    /// # Panics
+    ///
+    /// When the new page is not loaded within [`PATIENCE`](crate::PATIENCE).
+    pub async fn go(&self, url: &str) {
+        self.leave(&format!("location.href = {}", quoted(url))).await;
+    }
+
+    async fn leave(&self, script: &str) {
+        self.run(&format!("window.leaving = true; {script}")).await;
+        self.wait_for(
+            "window.leaving === undefined && location.href !== 'about:blank' && document.readyState === 'complete'",
         )
         .await;
     }

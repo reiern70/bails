@@ -829,9 +829,10 @@ async fn the_panels_actions_drawn_as_icons_are_named_by_their_texts_in_its_rows_
         header("antilia-crud-actions") < header("number"),
         "and so does their header"
     );
+    let new = link_of(&tester, "products", NEW_ACTION, None).replace('&', "&amp;");
     tester.assert_contains(&format!(
-        "data-dt-action=\"{NEW_ACTION}\" title=\"New record\" aria-label=\"New record\">\
-         <i class=\"fa-solid fa-star\" aria-hidden=\"true\"></i></button>"
+        "data-dt-action=\"{NEW_ACTION}\" title=\"New record\" aria-label=\"New record\" href=\"{new}\">\
+         <i class=\"fa-solid fa-star\" aria-hidden=\"true\"></i></a>"
     ));
     assert_eq!(html.matches(&format!("data-dt-action=\"{NEW_ACTION}\"")).count(), 1);
 
@@ -1392,6 +1393,11 @@ async fn a_floating_panel_edits_and_deletes_in_place_of_the_dialogs() {
     assert!(!open(&tester, "products:edit"));
 
     tester.click("products:toolbar:new").await;
+    let modified = |tester: &Tester| {
+        let form = tester.element("products:edit:form").expect("the form");
+        form.attribute("data-modified").map(str::to_owned)
+    };
+    assert_eq!(modified(&tester), None);
     tester
         .form("products:edit:form")
         .fill("fields:name", "Garden hose")
@@ -1399,6 +1405,7 @@ async fn a_floating_panel_edits_and_deletes_in_place_of_the_dialogs() {
         .submit_with("save")
         .await;
     assert!(open(&tester, "products:edit"), "refused input keeps it open");
+    assert_eq!(modified(&tester).as_deref(), Some("true"), "Escape keeps it open too");
     tester.fire("products:edit", "close").await;
     assert!(!open(&tester, "products:edit"));
 }

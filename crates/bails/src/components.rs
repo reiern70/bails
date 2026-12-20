@@ -18,15 +18,18 @@ use crate::ajax::{
     AjaxAttributes, CALL_LISTENERS_ATTRIBUTE, DOWNLOAD_FAILED_EVENT, DOWNLOADED_EVENT, EVENT_ATTRIBUTE_PREFIX,
     TIMER_ATTRIBUTE, TIMER_EVENT, TYPING_DEBOUNCE, Timer,
 };
+use crate::behavior::{Behavior, Tag};
 use crate::client_info::CLIENT_INFO_EVENT;
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::configure::Configure;
 use crate::form::{FeedbackPanel, FormPart};
 use crate::format::{Date, DateTime, Number};
+use crate::handler::{Awaited, EventHandler, KeepsClientInfo};
 use crate::hooks::{HookContext, Presence, Stage};
 use crate::html::escape_owned;
 use crate::load::{Loader, Loads};
 use crate::path::{find_each, key_search};
+use crate::popup::{POPUP_ATTRIBUTE, Popup};
 use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
 use crate::{
     Announcement, Answer, Args, BoxFuture, Child, Children, Component, ComponentPath, Constant, DataPage,
@@ -55,6 +58,7 @@ pub(crate) fn needs_body(markup: &Markup, what: &str) -> Result<()> {
 pub struct Label<M> {
     model: M,
     multi_line: bool,
+    links: bool,
 }
 
 impl<M> Label<M> {
@@ -63,6 +67,7 @@ impl<M> Label<M> {
         Self {
             model,
             multi_line: false,
+            links: false,
         }
     }
 
@@ -72,6 +77,29 @@ impl<M> Label<M> {
     pub fn multi_line(mut self) -> Self {
         self.multi_line = true;
         self
+    }
+
+    /// Writes the `http` and `https` URLs and the email addresses of the text as links (#1135), as Wicket's
+    /// `SmartLinkLabel`, everything escaped: for a text its users typed. The punctuation after one stays out of it, and
+    /// a link to a site gets `rel="nofollow noopener noreferrer"`. The label's element is no `<a>` nor `<button>`,
+    /// which hold no link.
+    ///
+    /// ```
+    /// # use bails::Label;
+    /// # struct Note { text: String }
+    /// let text = Label::new(|note: &Note| note.text.clone()).multi_line().links();
+    /// ```
+    pub fn links(mut self) -> Self {
+        self.links = true;
+        self
+    }
+
+    fn write(&self, out: &mut crate::HtmlWriter, text: &str) {
+        if self.links {
+            crate::links::write(out, text);
+        } else {
+            out.text(text);
+        }
     }
 }
 
@@ -122,6 +150,20 @@ where
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a Label")?;
+        if self.links
+            && let Some(element) = markup
+                .element()
+                .filter(|element| element.is("a") || element.is("button"))
+        {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "a Label with links cannot go into the <{}> at {}",
+                    element.name(),
+                    markup.location()
+                ),
+            ));
+        }
         let text = self
             .model
             .get(state)
@@ -135,12 +177,12 @@ where
                     if index > 0 {
                         cx.out().markup("<br>");
                     }
-                    cx.out().text(line);
+                    self.write(cx.out(), line);
                 }
                 cx.out().markup("</p>");
             }
         } else {
-            cx.out().text(&text);
+            self.write(cx.out(), &text);
         }
         cx.close_tag(markup);
         Ok(())
@@ -311,6 +353,19 @@ impl<F> Link<F> {
     }
 }
 
+impl<F> Link<Awaited<F>> {
+    /// [`new`](Link::new) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn new_async<S>(handler: F) -> Self
+    where
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync,
+    {
+        Self {
+            handler: Awaited(handler),
+            children: (),
+        }
+    }
+}
+
 impl<F, C> Link<F, C> {
     /// The same link, with `children` for the nested ids of its element.
     pub fn with_children<D>(self, children: D) -> Link<F, D> {
@@ -327,7 +382,7 @@ impl<F, C> WithChildren for Link<F, C> {
 
 impl<S, F, C> Component<S> for Link<F, C>
 where
-    F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
+    F: EventHandler<S>,
     C: Children<S>,
 {
     fn deaf() -> bool {
@@ -341,10 +396,7 @@ where
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if cx.is_enabled() {
             let url = cx.event_url("click");
-            let link = markup
-                .element()
-                .is_some_and(|element| element.is("a"))
-                .then(|| cx.link_url("click"));
+            let link = cx.writes_element(markup, "a").then(|| cx.link_url("click"));
             match link {
                 // In a page the link's URL holds the event's, with a key (#131): the client takes it from there, so
                 // the page holds it once (#140).
@@ -389,13 +441,10 @@ where
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
-        let result = if event.name() == "click" {
-            (self.handler)(state, cx);
-            Ok(())
-        } else {
-            Err(no_such_event(event))
-        };
-        Box::pin(ready(result))
+        if event.name() != "click" {
+            return Box::pin(ready(Err(no_such_event(event))));
+        }
+        handled(self.handler.handle(state, cx))
     }
 }
 
@@ -752,12 +801,16 @@ impl<S> Component<S> for RepeatingView<S> {
     }
 }
 
-/// A value an attribute behavior can set: text, a [`Text`] in the page's language (#243), a [`Number`], a [`Date`] or a
+/// A value an attribute behavior can set: text, an integer's digits or a `bool` (#1139), which writes the attribute
+/// without a value or leaves it out, a [`Text`] in the page's language (#243), a [`Number`], a [`Date`] or a
 /// [`DateTime`] in the page's locale (#244), the URL of a page, a resource or an asset ([`UrlOf`](crate::UrlOf),
 /// [`SrcSet`](crate::SrcSet), #1125), or `None` for no attribute.
 pub trait AttributeValue {
     /// Whether the value is a [`Text`] of the bundles, which goes only into an attribute people read or hear (#243).
     const TEXT: bool = false;
+
+    /// Whether the value is a `bool`, which writes the attribute without a value, as `hidden` (#1139).
+    const FLAG: bool = false;
 
     /// The value, not yet escaped, for the component being rendered; `None` removes the attribute, or adds nothing. An
     /// error when it is a [`Text`] that cannot be found or formatted.
@@ -775,6 +828,29 @@ impl AttributeValue for &str {
         Ok(Some(self.to_owned()))
     }
 }
+
+/// Writes the attribute without a value while it is true, as `hidden`, `open` or `inert`, and leaves it out while it is
+/// not (#1139).
+impl AttributeValue for bool {
+    const FLAG: bool = true;
+
+    fn into_attribute(self, _cx: &RenderContext<'_>) -> Result<Option<String>> {
+        Ok(self.then(String::new))
+    }
+}
+
+macro_rules! integer_attributes {
+    ($($integer:ty)*) => {$(
+        /// Its digits, as `colspan` or `aria-valuenow` takes them, whatever the page's locale (#1139).
+        impl AttributeValue for $integer {
+            fn into_attribute(self, _cx: &RenderContext<'_>) -> Result<Option<String>> {
+                Ok(Some(self.to_string()))
+            }
+        }
+    )*};
+}
+
+integer_attributes!(u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize);
 
 impl AttributeValue for Text {
     const TEXT: bool = true;
@@ -807,6 +883,7 @@ impl AttributeValue for DateTime {
 
 impl<T: AttributeValue> AttributeValue for Option<T> {
     const TEXT: bool = T::TEXT;
+    const FLAG: bool = T::FLAG;
 
     fn into_attribute(self, cx: &RenderContext<'_>) -> Result<Option<String>> {
         match self {
@@ -841,6 +918,26 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).enabled_when(enabled)
     }
 
+    /// Required only while `required` gives `true` (#1155), besides a field's own `required()`, as Wicket's `setRequired`
+    /// in `onConfigure`: any field, an input, a choice or one of files.
+    ///
+    /// The rule is read at the render, for `aria-required`, and when the field's form reads its input: once every field
+    /// of the form wrote its own, so a rule about another field of the form reads the value sent, wherever the markup
+    /// has it. A field's Ajax behavior reads it once the field wrote its value, with the others as the state has them.
+    /// The field then converts and checks its input once more.
+    ///
+    /// ```
+    /// use bails::{ComponentExt, TextField, lens};
+    /// # struct Customer { company: bool, tax_number: String }
+    ///
+    /// let tax_number = TextField::new(lens!(Customer => tax_number)).required_when(|customer: &Customer| customer.company);
+    /// # fn of<C: bails::Component<Customer>>(_: C) {}
+    /// # of(tax_number);
+    /// ```
+    fn required_when(self, required: impl Model<S, Value = bool> + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).required_when(required)
+    }
+
     /// Runs `configure` once per request tree (#765), as Wicket's `onConfigure`; what it sets holds for every check.
     fn on_configure(self, configure: impl Fn(&S, &mut Configure) + Send + Sync + 'static) -> Decorated<S, Self> {
         Decorated::new(self).on_configure(configure)
@@ -870,6 +967,28 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// Runs `hook` when an event brought the component back after an earlier one took it out (#766).
     fn on_readded(self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Decorated<S, Self, true> {
         Decorated::new(self).on_readded(hook)
+    }
+
+    /// Asks for the head items `head` adds (#1128), after the component's own, in the page and in an Ajax answer that
+    /// renders it.
+    ///
+    /// ```
+    /// # use bails::{ComponentExt, Container, Decorated};
+    /// let chart: Decorated<(), Container<()>> = Container::empty().with_head(|_, head| {
+    ///     head.script("/chart.js");
+    /// });
+    /// ```
+    fn with_head(self, head: impl Fn(&S, &mut Head<'_>) + Send + Sync + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).with_head(head)
+    }
+
+    /// Attaches `behavior` (#1128), after those attached before: see [`Behavior`].
+    ///
+    /// # Panics
+    ///
+    /// When one of its events has characters other than ASCII letters, digits and `-`: a mistake of the code.
+    fn with_behavior(self, behavior: impl Behavior<S> + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).with_behavior(behavior)
     }
 
     /// Runs `hook` before each render of the component while it is visible (#766), as Wicket's `onBeforeRender`.
@@ -936,7 +1055,8 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// # Panics
     ///
     /// When `value` gives a [`Text`] and `name` is not an attribute people read or hear, as `onclick` or `href`: a
-    /// text is never code, nor a URL. A mistake of the code.
+    /// text is never code, nor a URL. When it gives a `bool` and `name` is an attribute whose value is `true` or `false`,
+    /// as `aria-expanded` or `draggable`. A mistake of the code.
     fn set_attribute<M>(self, name: impl Into<Cow<'static, str>>, value: M) -> Decorated<S, Self>
     where
         S: 'static,
@@ -964,6 +1084,73 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         M::Value: AttributeValue,
     {
         Decorated::new(self).append_attribute(name, value, separator)
+    }
+
+    /// Opens the page of the component's `<a>`, as a [`PageLink`]'s, in the window `popup`, as Wicket's
+    /// `PopupSettings` (#1143). A second click shows it in the same window, in front of the others.
+    ///
+    /// The client opens only a page of the application's own origin so. Any other URL, a click without the client, one
+    /// with Ctrl, Shift or Cmd, and a popup the browser blocks are the browser's, which opens the link in a tab: the
+    /// link's `target` is the window's name. A disabled link opens nothing, and rendering fails on an element other than
+    /// `<a>`.
+    ///
+    /// ```
+    /// # use bails::{ComponentExt, Container, popup::Popup};
+    /// # fn of<C: bails::Component<()>>(_: C) {}
+    /// // <a bails:id="terms" href="/terms">Terms</a>
+    /// let terms = Container::empty().opens_popup(Popup::new("terms").size(640, 480));
+    /// # of(terms);
+    /// ```
+    fn opens_popup(self, popup: Popup) -> Decorated<S, Self> {
+        Decorated::new(self).opens_popup(popup)
+    }
+
+    /// Names the component's element `name`'s value in place of the template's name, which `None` keeps, as Wicket's
+    /// `ComponentTag.setName` (#1141): a heading's level, or a `<span>` in place of an `<a>` with nowhere to go, which
+    /// loses its link's attributes, as `href`. Its other attributes and its body stay.
+    ///
+    /// Rendering fails when either name is a void element's, as `img`, or one whose body is read in another way, as
+    /// `script`, `textarea`, `select` or `svg`, a `form`, or a part of the page's structure, as `body`.
+    ///
+    /// ```
+    /// # use bails::{ComponentExt, Label};
+    /// # struct Section { title: String, level: u8 }
+    /// let title = Label::new(|section: &Section| section.title.clone())
+    ///     .element_name(|section: &Section| if section.level > 1 { "h3" } else { "h2" });
+    /// ```
+    fn element_name<M>(self, name: M) -> Decorated<S, Self>
+    where
+        M: Model<S> + 'static,
+        M::Value: Into<Option<&'static str>>,
+    {
+        Decorated::new(self).element_name(name)
+    }
+
+    /// Writes the component's body without its element while `body_only` is true, as Wicket's `setRenderBodyOnly`
+    /// (#1141). Rendering fails when it then has Ajax behaviors or needs its markup id, as with
+    /// [`with_markup_id`](Self::with_markup_id) or a field, or when its element is one
+    /// [`element_name`](Self::element_name) refuses.
+    fn body_only_when(self, body_only: impl Model<S, Value = bool> + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).body_only_when(body_only)
+    }
+
+    /// Adds the class `name`, or several separated by spaces, while `on` is true, and takes it out while it is not, the
+    /// template's too, as Wicket's `ClassAttributeModifier` (#1139). The other classes stay as they are.
+    ///
+    /// ```
+    /// # use bails::{ComponentExt, Container};
+    /// # struct Order { paid: bool }
+    /// let badge = Container::empty().class_when("badge-due", |order: &Order| !order.paid);
+    /// ```
+    fn class_when(
+        self,
+        name: impl Into<Cow<'static, str>>,
+        on: impl Model<S, Value = bool> + 'static,
+    ) -> Decorated<S, Self>
+    where
+        S: 'static,
+    {
+        Decorated::new(self).class_when(name, on)
     }
 
     /// Removes the attribute `name`.
@@ -1002,6 +1189,19 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on(event, handler)
     }
 
+    /// [`on`](Self::on) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on`](Self::on).
+    fn on_async<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_async(event, handler)
+    }
+
     /// Sends `event` of a field (#9), as `change`, by Ajax with its input, which the field takes before `handler`
     /// runs, as Wicket's `AjaxFormComponentUpdatingBehavior` (#64): an Ajax behavior, as [`on`](Self::on), for a
     /// field whose value the page shows elsewhere at once, such as a quantity whose total it updates.
@@ -1037,6 +1237,19 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_update(event, handler)
     }
 
+    /// [`on_update`](Self::on_update) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on_update`](Self::on_update).
+    fn on_update_async<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_update_async(event, handler)
+    }
+
     /// Runs `handler` when the field refused the input an [`on_update`](Self::on_update) event brought, once its
     /// error message was added, as Wicket's `onError`: it adds the components that show the message. What it changes
     /// in the state is dropped with the input.
@@ -1046,6 +1259,110 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         Decorated::new(self).on_update_error(handler)
+    }
+
+    /// [`on_update_error`](Self::on_update_error) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    fn on_update_error_async<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_update_error_async(handler)
+    }
+
+    /// Submits the form around the component, or the component itself when it is one, when the browser sends `event`,
+    /// or one of the events it names, separated by spaces, by Ajax (#1154): a filter form that applies as soon as a
+    /// choice changes. The form is processed as with a [button](crate::Button) of its own, whose handler is `handler`:
+    /// it runs once the form took its input, before the forms' own, and [`on_submit_error`](Self::on_submit_error)'s
+    /// when it refused it. The event is then the form's `submit`, whichever fired it.
+    ///
+    /// [`ajax_attributes`](Self::ajax_attributes) tunes the calls: a debounce, a channel, a veil. Without the
+    /// JavaScript client nothing is sent: give the form a button too.
+    ///
+    /// ```no_run
+    /// # use bails::{ComponentExt, TextField, lens};
+    /// # struct Search { term: String }
+    /// let term = TextField::new(lens!(Search => term)).submit_on("change", |_: &mut Search, cx| cx.add("found"));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// As [`on`](Self::on).
+    fn submit_on<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).submit_on(event, handler)
+    }
+
+    /// [`submit_on`](Self::submit_on) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`submit_on`](Self::submit_on).
+    fn submit_on_async<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).submit_on_async(event, handler)
+    }
+
+    /// [`submit_on`](Self::submit_on) for the form at `form`, a path from the page's root, wherever the component is.
+    ///
+    /// # Panics
+    ///
+    /// As [`on`](Self::on).
+    fn submit_form_on<F>(
+        self,
+        form: impl Into<String>,
+        event: impl Into<Cow<'static, str>>,
+        handler: F,
+    ) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).submit_form_on(form, event, handler)
+    }
+
+    /// [`submit_form_on`](Self::submit_form_on) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`submit_form_on`](Self::submit_form_on).
+    fn submit_form_on_async<F>(
+        self,
+        form: impl Into<String>,
+        event: impl Into<Cow<'static, str>>,
+        handler: F,
+    ) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).submit_form_on_async(form, event, handler)
+    }
+
+    /// Runs `handler` when the form a [`submit_on`](Self::submit_on) event submitted refused its input, once its
+    /// messages were added and before the forms' own `on_error`: it adds the components that show them. What it changes
+    /// in the state is dropped with the input.
+    fn on_submit_error<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_submit_error(handler)
+    }
+
+    /// [`on_submit_error`](Self::on_submit_error) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    fn on_submit_error_async<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_submit_error_async(handler)
     }
 
     /// Sends the field's input by Ajax each time the user changes it, which the field takes before `handler` runs, as
@@ -1074,6 +1391,15 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         Decorated::new(self).on_change(handler)
+    }
+
+    /// [`on_change`](Self::on_change) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    fn on_change_async<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_change_async(handler)
     }
 
     /// Sets the attributes of the Ajax calls of `events` of the component's element (#186), as Wicket's
@@ -1167,6 +1493,19 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_filter(filter, handler)
     }
 
+    /// [`on_filter`](Self::on_filter) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on_filter`](Self::on_filter).
+    fn on_filter_async<F>(self, filter: &crate::ajax::Filter, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_filter_async(filter, handler)
+    }
+
     /// Runs `handler` at each tick of `timer` (#186), as Wicket's `AbstractAjaxTimerBehavior`: the client sends the
     /// event [`TIMER_EVENT`] from the component's element every [interval](Timer::every),
     /// while the page shows the element, the browser shows the page, the component is enabled and the timer
@@ -1204,6 +1543,19 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         Decorated::new(self).on_timer(timer, handler)
+    }
+
+    /// [`on_timer`](Self::on_timer) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on_timer`](Self::on_timer).
+    fn on_timer_async<F>(self, timer: Timer<S>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_timer_async(timer, handler)
     }
 
     /// Renders the component again at each tick of `timer` (#186), as Wicket's `AjaxSelfUpdatingTimerBehavior`: a
@@ -1324,6 +1676,15 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_downloaded(handler)
     }
 
+    /// [`on_downloaded`](Self::on_downloaded) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    fn on_downloaded_async<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_downloaded_async(handler)
+    }
+
     /// Asks the browser what it tells of itself, its time zone, languages and screen, as Wicket's
     /// `AjaxClientInfoBehavior` (#186): once the page shows the component's element, when it loads or when an Ajax
     /// answer adds it, the client sends the event [`CLIENT_INFO_EVENT`] from it by Ajax, without the veil. The server
@@ -1352,6 +1713,15 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         Decorated::new(self).on_client_info(handler)
+    }
+
+    /// [`on_client_info`](Self::on_client_info) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    fn on_client_info_async<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_client_info_async(handler)
     }
 
     /// Runs `handler` when a download the component's handler ordered failed (#179, [`EventContext::download`]), with
@@ -1432,6 +1802,11 @@ pub struct Decorated<S, C, const PRESENCE: bool = false> {
     inner: C,
     visible: Option<Box<dyn Model<S, Value = bool>>>,
     enabled: Option<Box<dyn Model<S, Value = bool>>>,
+    /// The name of its element in place of the template's (#1141).
+    element_name: Option<Box<NameFn<S>>>,
+    /// Whether its body renders without its element (#1141).
+    body_only: Option<Box<dyn Model<S, Value = bool>>>,
+    required: Option<Box<dyn Model<S, Value = bool>>>,
     configures: Vec<Box<ConfigureFn<S>>>,
     loaders: Vec<Box<LoadersFn<S>>>,
     /// Its presence hooks (#766), each with the presence it runs for.
@@ -1440,15 +1815,23 @@ pub struct Decorated<S, C, const PRESENCE: bool = false> {
     stages: Vec<(Stage, Box<StageFn<S>>)>,
     /// What it needs of the access rule (#160).
     needs: Vec<Box<dyn Needed>>,
+    /// The window its link opens (#1143).
+    popup: Option<Popup>,
     placeholder: bool,
     /// Whether its element writes its markup id (#140).
     markup_id: bool,
     /// The language it renders in (#247).
     language: Option<Box<dyn Model<S, Value = Option<crate::Language>>>>,
-    behaviors: Vec<Behavior<S>>,
+    behaviors: Vec<AttributeBehavior<S>>,
+    /// What it asks of the head (#1128).
+    heads: Vec<Box<HeadFn<S>>>,
+    /// The behaviors attached to it, each with the events it answers (#1128).
+    attached: Vec<Attached<S>>,
     handlers: Vec<Handler<S>>,
     /// What runs when the field refused the input of an event that updates it.
     update_error: Option<Box<HandlerFn<S>>>,
+    /// What runs when the form a `submit_on` event submitted refused its input.
+    submit_error: Option<Box<HandlerFn<S>>>,
     resources: Vec<(Cow<'static, str>, Box<ResourceHandler<S>>)>,
     /// The topics the page subscribes to while the component is on it, each with the handler of its pushes (#13).
     topics: Vec<(Topic, Option<Box<PushHandler<S>>>)>,
@@ -1470,6 +1853,9 @@ type LoadersFn<S> = dyn Fn(&S, &mut Loads<'_>) + Send + Sync;
 /// What [`ComponentExt::on_initialize`], [`ComponentExt::on_remove`] and [`ComponentExt::on_readded`] run.
 type PresenceFn<S> = dyn Fn(&S, &mut HookContext<'_>) + Send + Sync;
 
+/// What [`ComponentExt::element_name`] reads the name with.
+type NameFn<S> = dyn Fn(&S) -> Option<&'static str> + Send + Sync;
+
 /// What [`ComponentExt::on_before_render`] and [`ComponentExt::on_after_render`] run.
 type StageFn<S> = dyn Fn(&S, &mut RenderContext<'_>) + Send + Sync;
 
@@ -1490,20 +1876,69 @@ struct Handler<S> {
     updates: bool,
     /// Whether the client waits for the user to stop typing into the element before it sends its `input` (#186).
     debounced: bool,
+    /// The form the events submit (#1154), by its path, or `None` for the one around the component.
+    submits: Option<Option<String>>,
+}
+
+/// A behavior that submits a form (#1154), as a button of it.
+struct Submitting<'a, S> {
+    form: Option<&'a str>,
+    run: &'a HandlerFn<S>,
+    refused: Option<&'a HandlerFn<S>>,
+}
+
+impl<S> crate::form::Submitter<S> for Submitting<'_, S> {
+    fn form(&self) -> Option<String> {
+        self.form.map(str::to_owned)
+    }
+
+    fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        cx.keep_page();
+        self.run.handle(state, cx)
+    }
+
+    fn refuse<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match self.refused {
+            Some(refused) => {
+                cx.keep_page();
+                refused.handle(state, cx)
+            }
+            None => Box::pin(ready(())),
+        }
+    }
+}
+
+/// What `handler` answers its event with.
+fn handled(handler: BoxFuture<'_, ()>) -> BoxFuture<'_, Result<()>> {
+    Box::pin(async move {
+        handler.await;
+        Ok(())
+    })
 }
 
 /// The handler of an Ajax behavior, as [`Link`]'s.
-type HandlerFn<S> = dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync;
+type HandlerFn<S> = dyn EventHandler<S>;
 
 /// What [`ComponentExt::with_resource`] answers a resource's requests with.
 type ResourceHandler<S> = dyn Fn(&Params, &mut S, &ResourceContext<'_>) -> Result<Answer> + Send + Sync;
 
-struct Behavior<S> {
+/// What [`ComponentExt::with_head`] runs.
+type HeadFn<S> = dyn Fn(&S, &mut Head<'_>) + Send + Sync;
+
+/// What [`ComponentExt::with_behavior`] attached.
+struct Attached<S> {
+    behavior: Box<dyn Behavior<S>>,
+    events: Vec<Cow<'static, str>>,
+}
+
+struct AttributeBehavior<S> {
     name: Cow<'static, str>,
     kind: BehaviorKind,
     value: Option<Box<AttributeFn<S>>>,
     /// Whether the value is a [`Text`] (#243), whose attribute is checked at render.
     text: bool,
+    /// Whether the value is a `bool`, whose attribute has no value (#1139).
+    flag: bool,
 }
 
 /// What an attribute behavior reads its value with, for the component being rendered.
@@ -1512,6 +1947,8 @@ type AttributeFn<S> = dyn Fn(&S, &RenderContext<'_>) -> Result<Option<String>> +
 enum BehaviorKind {
     Set,
     Append(&'static str),
+    /// The classes its value says whether the element has.
+    Class(Cow<'static, str>),
     Remove,
 }
 
@@ -1521,17 +1958,24 @@ impl<S, C> Decorated<S, C> {
             inner,
             visible: None,
             enabled: None,
+            element_name: None,
+            body_only: None,
+            required: None,
             configures: Vec::new(),
             loaders: Vec::new(),
             presences: Vec::new(),
             stages: Vec::new(),
             needs: Vec::new(),
+            popup: None,
             placeholder: false,
             markup_id: false,
             language: None,
             behaviors: Vec::new(),
+            heads: Vec::new(),
+            attached: Vec::new(),
             handlers: Vec::new(),
             update_error: None,
+            submit_error: None,
             resources: Vec::new(),
             topics: Vec::new(),
             download_failed: None,
@@ -1549,17 +1993,24 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             inner,
             visible,
             enabled,
+            element_name,
+            body_only,
+            required,
             configures,
             loaders,
             presences,
             stages,
             needs,
+            popup,
             placeholder,
             markup_id,
             language,
             behaviors,
+            heads,
+            attached,
             handlers,
             update_error,
+            submit_error,
             resources,
             topics,
             download_failed,
@@ -1571,17 +2022,24 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             inner,
             visible,
             enabled,
+            element_name,
+            body_only,
+            required,
             configures,
             loaders,
             presences,
             stages,
             needs,
+            popup,
             placeholder,
             markup_id,
             language,
             behaviors,
+            heads,
+            attached,
             handlers,
             update_error,
+            submit_error,
             resources,
             topics,
             download_failed,
@@ -1600,6 +2058,13 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     /// Takes events only while `enabled` gives `true`.
     pub fn enabled_when(mut self, enabled: impl Model<S, Value = bool> + 'static) -> Self {
         self.enabled = Some(Box::new(enabled));
+        self
+    }
+
+    /// Required only while `required` gives `true`, besides what required it already: see
+    /// [`ComponentExt::required_when`].
+    pub fn required_when(mut self, required: impl Model<S, Value = bool> + 'static) -> Self {
+        self.required = Some(Box::new(required));
         self
     }
 
@@ -1639,6 +2104,34 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         let mut heard = self.heard();
         heard.presences.push((Presence::Readded, Box::new(hook)));
         heard
+    }
+
+    /// Asks for the head items `head` adds, after those given before: see [`ComponentExt::with_head`].
+    pub fn with_head(mut self, head: impl Fn(&S, &mut Head<'_>) + Send + Sync + 'static) -> Self {
+        self.heads.push(Box::new(head));
+        self
+    }
+
+    /// Attaches `behavior`, after those attached before: see [`ComponentExt::with_behavior`].
+    pub fn with_behavior(mut self, behavior: impl Behavior<S> + 'static) -> Self {
+        let events = behavior.events();
+        let events = if events.trim().is_empty() {
+            Vec::new()
+        } else {
+            event_names(events)
+        };
+        self.attached.push(Attached {
+            behavior: Box::new(behavior),
+            events,
+        });
+        self
+    }
+
+    /// The behaviors attached that act in `state`.
+    fn acting<'a, 's>(&'a self, state: &'s S) -> impl Iterator<Item = &'a Attached<S>> + use<'a, 's, S, C, PRESENCE> {
+        self.attached
+            .iter()
+            .filter(move |attached| attached.behavior.is_enabled(state))
     }
 
     /// Runs `hook` before it renders, after those given before: see [`ComponentExt::on_before_render`].
@@ -1690,7 +2183,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         M: Model<S> + 'static,
         M::Value: AttributeValue,
     {
-        self.behavior(name, BehaviorKind::Set, Some(value))
+        self.attribute(name, BehaviorKind::Set, Some(value))
     }
 
     /// Appends `value`'s value to the attribute `name`, after `separator`; adds nothing when that is `None`. A
@@ -1705,16 +2198,54 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         M: Model<S> + 'static,
         M::Value: AttributeValue,
     {
-        self.behavior(name, BehaviorKind::Append(separator), Some(value))
+        self.attribute(name, BehaviorKind::Append(separator), Some(value))
+    }
+
+    /// Opens the page of the `<a>` in the window `popup`: see [`ComponentExt::opens_popup`].
+    pub fn opens_popup(mut self, popup: Popup) -> Self {
+        self.popup = Some(popup);
+        self
+    }
+
+    /// Names the element `name`'s value in place of the template's name: see [`ComponentExt::element_name`].
+    pub fn element_name<M>(mut self, name: M) -> Self
+    where
+        M: Model<S> + 'static,
+        M::Value: Into<Option<&'static str>>,
+    {
+        self.element_name = Some(Box::new(move |state| name.get(state).into()));
+        self
+    }
+
+    /// Writes the body without the element while `body_only` is true: see [`ComponentExt::body_only_when`].
+    pub fn body_only_when(mut self, body_only: impl Model<S, Value = bool> + 'static) -> Self {
+        self.body_only = Some(Box::new(body_only));
+        self
+    }
+
+    /// Adds the class `name` while `on` is true, and takes it out while it is not: see [`ComponentExt::class_when`].
+    pub fn class_when(mut self, name: impl Into<Cow<'static, str>>, on: impl Model<S, Value = bool> + 'static) -> Self
+    where
+        S: 'static,
+    {
+        self.behaviors.push(AttributeBehavior {
+            name: Cow::Borrowed("class"),
+            kind: BehaviorKind::Class(name.into()),
+            value: Some(Box::new(move |state, _| Ok(on.get(state).then(String::new)))),
+            text: false,
+            flag: false,
+        });
+        self
     }
 
     /// Removes the attribute `name`.
     pub fn remove_attribute(mut self, name: impl Into<Cow<'static, str>>) -> Self {
-        self.behaviors.push(Behavior {
+        self.behaviors.push(AttributeBehavior {
             name: name.into(),
             kind: BehaviorKind::Remove,
             value: None,
             text: false,
+            flag: false,
         });
         self
     }
@@ -1733,6 +2264,19 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         self.handler(event.into(), Box::new(handler), false)
     }
 
+    /// [`on`](Self::on) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on`](Self::on).
+    pub fn on_async<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.handler(event.into(), Box::new(Awaited(handler)), false)
+    }
+
     /// Sends `event` of the field by Ajax with its input, which the field takes before `handler` runs: see
     /// [`ComponentExt::on_update`].
     ///
@@ -1745,6 +2289,96 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         self.handler(event.into(), Box::new(handler), true)
+    }
+
+    /// [`on_update`](Self::on_update) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on_update`](Self::on_update).
+    pub fn on_update_async<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.handler(event.into(), Box::new(Awaited(handler)), true)
+    }
+
+    /// Submits the form around the component on `event`: see [`ComponentExt::submit_on`].
+    ///
+    /// # Panics
+    ///
+    /// When `event` names no event, or one with characters other than ASCII letters, digits and `-`.
+    pub fn submit_on<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.submitting(event.into(), None, Box::new(handler))
+    }
+
+    /// [`submit_on`](Self::submit_on) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`submit_on`](Self::submit_on).
+    pub fn submit_on_async<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.submitting(event.into(), None, Box::new(Awaited(handler)))
+    }
+
+    /// Submits the form at `form` on `event`: see [`ComponentExt::submit_form_on`].
+    ///
+    /// # Panics
+    ///
+    /// When `event` names no event, or one with characters other than ASCII letters, digits and `-`.
+    pub fn submit_form_on<F>(self, form: impl Into<String>, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.submitting(event.into(), Some(form.into()), Box::new(handler))
+    }
+
+    /// [`submit_form_on`](Self::submit_form_on) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`submit_form_on`](Self::submit_form_on).
+    pub fn submit_form_on_async<F>(
+        self,
+        form: impl Into<String>,
+        event: impl Into<Cow<'static, str>>,
+        handler: F,
+    ) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.submitting(event.into(), Some(form.into()), Box::new(Awaited(handler)))
+    }
+
+    /// Runs `handler` when the form refused its input: see [`ComponentExt::on_submit_error`].
+    pub fn on_submit_error<F>(mut self, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.submit_error = Some(Box::new(handler));
+        self
+    }
+
+    /// [`on_submit_error`](Self::on_submit_error) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn on_submit_error_async<F>(mut self, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.submit_error = Some(Box::new(Awaited(handler)));
+        self
     }
 
     /// Sends the field's input by Ajax each time the user changes it, which the field takes before `handler` runs: see
@@ -1761,6 +2395,19 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         decorated
     }
 
+    /// [`on_change`](Self::on_change) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn on_change_async<F>(self, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        let mut decorated = self.handler(Cow::Borrowed("input"), Box::new(Awaited(handler)), true);
+        if let Some(handler) = decorated.handlers.last_mut() {
+            handler.debounced = true;
+        }
+        decorated
+    }
+
     /// Runs `handler` once the file of a download the component ordered came: see [`ComponentExt::on_downloaded`].
     pub fn on_downloaded<F>(self, handler: F) -> Self
     where
@@ -1770,6 +2417,15 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         self.handler(Cow::Borrowed(DOWNLOADED_EVENT), Box::new(handler), false)
     }
 
+    /// [`on_downloaded`](Self::on_downloaded) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn on_downloaded_async<F>(self, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.handler(Cow::Borrowed(DOWNLOADED_EVENT), Box::new(Awaited(handler)), false)
+    }
+
     /// Asks the browser what it tells of itself, which the session keeps before `handler` runs: see
     /// [`ComponentExt::on_client_info`].
     pub fn on_client_info<F>(self, handler: F) -> Self
@@ -1777,10 +2433,17 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         S: 'static,
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
-        let run = move |state: &mut S, cx: &mut EventContext<'_>| {
-            cx.keep_client_info();
-            handler(state, cx);
-        };
+        let run = KeepsClientInfo(handler);
+        self.handler(Cow::Borrowed(CLIENT_INFO_EVENT), Box::new(run), false)
+    }
+
+    /// [`on_client_info`](Self::on_client_info) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn on_client_info_async<F>(self, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        let run = KeepsClientInfo(Awaited(handler));
         self.handler(Cow::Borrowed(CLIENT_INFO_EVENT), Box::new(run), false)
     }
 
@@ -1805,6 +2468,24 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         self
     }
 
+    /// [`on_update_error`](Self::on_update_error) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn on_update_error_async<F>(mut self, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.update_error = Some(Box::new(Awaited(handler)));
+        self
+    }
+
+    fn submitting(self, event: Cow<'static, str>, form: Option<String>, run: Box<HandlerFn<S>>) -> Self {
+        let mut decorated = self.handler(event, run, false);
+        if let Some(handler) = decorated.handlers.last_mut() {
+            handler.submits = Some(form);
+        }
+        decorated
+    }
+
     fn handler(mut self, event: Cow<'static, str>, run: Box<HandlerFn<S>>, updates: bool) -> Self {
         let events = event_names(event);
         // An event answered before goes to the new handler; a handler left with none goes.
@@ -1817,6 +2498,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             run,
             updates,
             debounced: false,
+            submits: None,
         });
         self
     }
@@ -1853,6 +2535,21 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             .ajax_attributes(&event, filter.attributes())
     }
 
+    /// [`on_filter`](Self::on_filter) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on_filter`](Self::on_filter).
+    pub fn on_filter_async<F>(self, filter: &crate::ajax::Filter, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        let event = filter.event().to_owned();
+        self.on_update_async(event.clone(), handler)
+            .ajax_attributes(&event, filter.attributes())
+    }
+
     /// Sets the attributes of the Ajax calls of `events` of the component's element: see
     /// [`ComponentExt::ajax_attributes`].
     ///
@@ -1880,6 +2577,23 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             "a component has one timer, and this one has one already"
         );
         self.timer = Some((timer, Box::new(handler)));
+        self
+    }
+
+    /// [`on_timer`](Self::on_timer) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on_timer`](Self::on_timer).
+    pub fn on_timer_async<F>(mut self, timer: Timer<S>, handler: F) -> Self
+    where
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        assert!(
+            self.timer.is_none(),
+            "a component has one timer, and this one has one already"
+        );
+        self.timer = Some((timer, Box::new(Awaited(handler))));
         self
     }
 
@@ -1981,7 +2695,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         self
     }
 
-    fn behavior<M>(mut self, name: impl Into<Cow<'static, str>>, kind: BehaviorKind, value: Option<M>) -> Self
+    fn attribute<M>(mut self, name: impl Into<Cow<'static, str>>, kind: BehaviorKind, value: Option<M>) -> Self
     where
         S: 'static,
         M: Model<S> + 'static,
@@ -1995,17 +2709,63 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
                 where_texts_go()
             );
         }
+        let flag = <M::Value as AttributeValue>::FLAG;
+        assert!(
+            !(flag && is_worded(&name)),
+            "a `bool` writes `{name}` without a value, or not at all, but its value is a word, `true` or `false`: give \
+             it as a text"
+        );
         let value = value.map(|model| -> Box<AttributeFn<S>> {
             Box::new(move |state: &S, cx: &RenderContext<'_>| model.get(state).into_attribute(cx))
         });
-        self.behaviors.push(Behavior {
+        self.behaviors.push(AttributeBehavior {
             name,
             kind,
             value,
             text,
+            flag,
         });
         self
     }
+}
+
+/// Has the next element opened, `markup`'s, open its page in the window `popup` (#1143).
+fn write_popup(popup: &Popup, markup: &Markup, cx: &mut RenderContext<'_>) -> Result<()> {
+    let Some(link) = markup.element().filter(|element| element.is("a")) else {
+        return Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "`{}` at {} opens a popup, which needs an <a>",
+                cx.path(),
+                markup.location()
+            ),
+        ));
+    };
+    if !cx.is_enabled() {
+        return Ok(());
+    }
+    let set = |value: &str| ChangeKind::Set(Some(RenderContext::escape(value)));
+    cx.change(Cow::Borrowed(POPUP_ATTRIBUTE), set(popup.features()), true);
+    cx.change(Cow::Borrowed("target"), set(popup.name()), true);
+    // A tab the browser opens itself, which may show another site, cannot reach the page.
+    let rel = link.attribute("rel").unwrap_or_default();
+    if !rel
+        .split_ascii_whitespace()
+        .any(|word| word.eq_ignore_ascii_case("noopener"))
+    {
+        cx.change(
+            Cow::Borrowed("rel"),
+            ChangeKind::Append("noopener".to_owned(), " "),
+            true,
+        );
+    }
+    Ok(())
+}
+
+/// Whether the attribute `name` says yes or no with a word, so it means nothing without a value.
+fn is_worded(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with("aria-") || matches!(name.as_str(), "contenteditable" | "draggable" | "spellcheck")
 }
 
 /// Refuses a [`Text`] in the `value` of `markup`'s element unless it is an `<input>` whose `type`, in the template, makes
@@ -2135,6 +2895,8 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                 None => None,
             };
             let change = match (&behavior.kind, value) {
+                (BehaviorKind::Set, Some(_)) if behavior.flag => ChangeKind::Set(None),
+                (BehaviorKind::Class(name), on) => ChangeKind::Class(name.clone(), on.is_some()),
                 (BehaviorKind::Set, Some(value)) => ChangeKind::Set(Some(RenderContext::escape(&value))),
                 (BehaviorKind::Set, None) | (BehaviorKind::Remove, _) => ChangeKind::Remove,
                 (BehaviorKind::Append(separator), Some(value)) => {
@@ -2144,8 +2906,19 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
             };
             cx.change(behavior.name.clone(), change, true);
         }
+        for attached in self.acting(state) {
+            attached.behavior.tag(state, &mut Tag::new(markup, cx))?;
+        }
         if cx.is_enabled() {
-            for event in self.handlers.iter().flat_map(|handler| &handler.events) {
+            for handler in &self.handlers {
+                if let Some(form) = &handler.submits {
+                    let own = matches!(self.inner.form_part(), Some(FormPart::Form(_)));
+                    crate::form::write_submits(form.as_deref(), own, &handler.events, markup, cx)?;
+                }
+            }
+            let own = self.handlers.iter().filter(|handler| handler.submits.is_none());
+            let own = own.flat_map(|handler| &handler.events);
+            for event in own.chain(self.acting(state).flat_map(|attached| &attached.events)) {
                 let url = escape_owned(cx.event_url(event));
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{event}");
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
@@ -2186,6 +2959,15 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
             }
         }
+        if let Some(popup) = &self.popup {
+            write_popup(popup, markup, cx)?;
+        }
+        if let Some(name) = self.element_name.as_ref().and_then(|name| name(state)) {
+            cx.name_element(name);
+        }
+        if self.body_only.as_ref().is_some_and(|body_only| body_only.get(state)) {
+            cx.leave_out_element();
+        }
         self.inner.render(markup, state, cx)
     }
 
@@ -2199,6 +2981,27 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         self.enabled.as_ref().is_none_or(|enabled| enabled.get(state))
             && self.needs.iter().all(|need| need.shown() == Shown::Visible)
             && self.inner.is_enabled(state)
+    }
+
+    fn is_required(&self, state: &S) -> bool {
+        self.required.as_ref().is_some_and(|required| required.get(state)) || self.inner.is_required(state)
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
+        let own = self
+            .handlers
+            .iter()
+            .find(|handler| handler.events.iter().any(|own| own == event));
+        match own {
+            Some(handler) => handler.submits.as_ref().map(|form| {
+                crate::form::FormSubmitter::new(Submitting {
+                    form: form.as_deref(),
+                    run: &*handler.run,
+                    refused: self.submit_error.as_deref(),
+                })
+            }),
+            None => self.inner.form_submitter(event),
+        }
     }
 
     fn configure(&self, state: &S, configure: &mut Configure) {
@@ -2247,6 +3050,12 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                 own(state, cx);
             }
         }
+        for attached in self.acting(state) {
+            match stage {
+                Stage::Before => attached.behavior.before_render(state, cx),
+                Stage::After => attached.behavior.after_render(state, cx),
+            }
+        }
     }
 
     fn placeholder(&self) -> bool {
@@ -2264,6 +3073,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         self.markup_id
             || self.placeholder
             || self.download_failed.is_some()
+            || self.attached.iter().any(|attached| attached.behavior.needs_markup_id())
             || self.handlers.iter().any(|handler| {
                 handler
                     .events
@@ -2323,10 +3133,10 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         {
             // A tick that comes once the timer stopped, sent before the answer that stopped it, changes nothing.
             cx.keep_page();
-            if timer.runs(state) {
-                handler(state, cx);
+            if !timer.runs(state) {
+                return Box::pin(ready(Ok(())));
             }
-            return Box::pin(ready(Ok(())));
+            return handled(handler.handle(state, cx));
         }
         if event.name() == DOWNLOAD_FAILED_EVENT
             && let Some(handler) = &self.download_failed
@@ -2352,21 +3162,34 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                         ),
                     ));
                 };
-                if crate::form::update_field(&self.inner, field, event, state, cx).await? {
+                if crate::form::update_field(self, field, event, state, cx).await? {
                     cx.keep_page();
-                    (handler.run)(state, cx);
+                    handler.run.handle(state, cx).await;
                 } else if let Some(refused) = &self.update_error {
                     cx.keep_page();
-                    refused(state, cx);
+                    refused.handle(state, cx).await;
                 }
                 Ok(())
             }),
+            Some(handler) if handler.submits.is_some() => Box::pin(ready(Err(Error::new(
+                ErrorKind::BadRequest,
+                format!("`{}` of the component at `{}` submits a form", event.name(), cx.path()),
+            )))),
             Some(handler) => {
                 cx.keep_page();
-                (handler.run)(state, cx);
+                handled(handler.run.handle(state, cx))
+            }
+            None => {
+                let answers = self
+                    .acting(state)
+                    .find(|attached| attached.events.iter().any(|own| own == event.name()));
+                let Some(attached) = answers else {
+                    return self.inner.on_event(event, state, cx);
+                };
+                cx.keep_page();
+                attached.behavior.on_event(event, state, cx);
                 Box::pin(ready(Ok(())))
             }
-            None => self.inner.on_event(event, state, cx),
         }
     }
 
@@ -2400,7 +3223,14 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
     }
 
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
-        self.inner.head(state, head)
+        self.inner.head(state, head)?;
+        for own in &self.heads {
+            own(state, head);
+        }
+        for attached in self.acting(state) {
+            attached.behavior.head(state, head)?;
+        }
+        Ok(())
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {

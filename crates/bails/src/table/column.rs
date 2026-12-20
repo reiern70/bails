@@ -496,6 +496,14 @@ impl<S> Component<S> for Attributed<'_, S> {
         self.inner.is_enabled(state)
     }
 
+    fn is_required(&self, state: &S) -> bool {
+        self.inner.is_required(state)
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
+        self.inner.form_submitter(event)
+    }
+
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
         self.inner.configure(state, configure);
     }

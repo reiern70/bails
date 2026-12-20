@@ -271,7 +271,7 @@ async fn without_a_look_and_in_antilias_the_page_is_written_as_before() {
     ] {
         assert!(start.contains(part), "the page has {part}");
     }
-    let frame = "<div class=\"modal-dialog-overlay\"><div class=\"modal-dialog \
+    let frame = "<div class=\"modal-dialog-overlay\" popover=\"manual\"><div class=\"modal-dialog \
                  modal-dialog-draggable modal-dialog-foldable\" role=\"dialog\" aria-modal=\"true\" \
                  tabindex=\"0\"><div class=\"modal-dialog-content\">";
     assert!(editing.contains(frame), "the dialog's frame is Antilia's");

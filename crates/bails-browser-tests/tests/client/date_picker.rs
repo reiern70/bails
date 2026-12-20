@@ -27,8 +27,11 @@ struct DatesView;
 struct Dates {
     day: Option<NaiveDate>,
     meeting: Option<NaiveDateTime>,
+    fixed: Option<NaiveDate>,
     /// Whether the day is disabled: the server refuses its change, though the page still sends it.
     locked: bool,
+    /// Whether the meeting is read-only.
+    closed: bool,
     /// What happened last.
     said: String,
 }
@@ -46,6 +49,7 @@ impl Page for DatesPage {
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Dates> {
         Ok(Dates {
             day: NaiveDate::from_ymd_opt(2027, 2, 14),
+            fixed: NaiveDate::from_ymd_opt(2027, 2, 14),
             ..Dates::default()
         })
     }
@@ -55,6 +59,10 @@ impl Page for DatesPage {
             lock: Link::new(|dates: &mut Dates, cx| {
                 dates.locked = true;
                 cx.keep_page();
+            }),
+            close: Link::new(|dates: &mut Dates, cx| {
+                dates.closed = !dates.closed;
+                cx.add("form:meeting");
             }),
             again: Link::new(|_: &mut Dates, cx| cx.add("form:day")),
             said: Label::new(|dates: &Dates| dates.said.clone()).with_markup_id(),
@@ -73,7 +81,9 @@ impl Page for DatesPage {
                     .on_update("change", |dates: &mut Dates, cx| {
                         dates.said = format!("meeting {}", shown(dates.meeting));
                         cx.add("said");
-                    }),
+                    })
+                    .set_attribute("readonly", |dates: &Dates| dates.closed),
+                fixed: DatePicker::new(lens!(Dates => fixed)),
                 send: Button::new(|dates: &mut Dates, _| {
                     dates.said = format!("sent {} / {}", shown(dates.day), shown(dates.meeting));
                 }),
@@ -759,6 +769,48 @@ async fn a_change_the_server_refuses_shows_the_date_it_had() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_readonly_date_is_not_changed_by_mouse_or_keyboard() {
+    let (_server, browser, tab) = page("en").await;
+    let fixed = "form:fixed";
+
+    tab.click(&toggle(fixed)).await;
+    assert!(tab.eval::<bool>(&closed(fixed)).await, "the button opens nothing");
+    tab.run(&format!("{}.focus()", element(&text(fixed)))).await;
+    tab.type_text("01/05/2027").await;
+    tab.press_alt("ArrowDown").await;
+    assert!(tab.eval::<bool>(&closed(fixed)).await, "Alt+ArrowDown opens nothing");
+    holding(&tab, fixed, "2027-02-14", "02/14/2027").await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_state_makes_a_date_read_only_and_back() {
+    let (_server, browser, tab) = page("en").await;
+    let meeting = "form:meeting";
+    let read_only = |on: bool| {
+        format!(
+            "{0}.readOnly === {on} && {1}.readOnly === {on} && {0}.nextElementSibling.disabled === {on}",
+            element(&text(meeting)),
+            element(&input(meeting))
+        )
+    };
+
+    tab.run("byPath('close').click()").await;
+    until(&tab, meeting, &read_only(true)).await;
+    tab.run(&format!("{}.focus()", element(&text(meeting)))).await;
+    tab.press_alt("ArrowDown").await;
+    assert!(tab.eval::<bool>(&closed(meeting)).await, "Alt+ArrowDown opens nothing");
+
+    tab.run("byPath('close').click()").await;
+    until(&tab, meeting, &read_only(false)).await;
+    tab.click(&toggle(meeting)).await;
+    until(&tab, meeting, &open(meeting)).await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn an_update_while_the_calendar_is_open_keeps_it_open_on_its_day() {
     let (server, browser, tab) = page("en").await;
     let day = "form:day";
@@ -860,8 +912,10 @@ impl Page for ContractPage {
                     .min("2027-01-01T09:00")
                     .max("2027-12-31")
                     .configure(|options| options.minute_step = Some(15)),
-                meeting: DatePicker::new(lens!(Fixed => meeting))
-                    .configure(|options| options.locale = Some("en-GB".into())),
+                meeting: DatePicker::new(lens!(Fixed => meeting)).configure(|options| {
+                    options.first_day_of_week = Some(1);
+                    options.hour12 = Some(false);
+                }),
                 locked: DatePicker::new(lens!(Fixed => locked)).enabled_when(|_: &Fixed| false),
                 save: Button::new(|_: &mut Fixed, _cx| {}),
             }),

@@ -207,6 +207,17 @@ async fn an_editor_writes_its_text_area_options_view_and_events() {
 }
 
 #[tokio::test]
+async fn only_a_save_veils_the_page() {
+    let tester = page().await;
+    let source = written(&tester, "form:source");
+    for event in ["code-change", "code-focus", "code-blur", "resize"] {
+        let part = format!("&quot;{event}&quot;:{{&quot;nv&quot;:true}}");
+        assert!(source.contains(&part), "{part} in {source}");
+    }
+    assert!(!source.contains("&quot;code-save&quot;:{"), "{source}");
+}
+
+#[tokio::test]
 async fn the_phrases_are_in_the_language_of_the_request() {
     let mut tester = page().await;
     tester.set_header(http::header::ACCEPT_LANGUAGE, "de");

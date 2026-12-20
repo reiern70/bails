@@ -17,14 +17,14 @@ use std::sync::Mutex;
 
 use crate::ajax::{AjaxResponse, Call, Place, Update};
 use crate::app::routes::Routes;
-use crate::component::{OwnId, shows, unescape, warn_once};
+use crate::component::{Beside, OwnId, shows, unescape, warn_once};
 use crate::event::Requested;
 use crate::form::{Feedback, FormPart, PagePanels, Panels};
 use crate::given::{Gifts, Given};
 use crate::markup::Enclosure;
 use crate::text::Scope;
 use crate::{
-    Child, Component, ComponentPath, Error, ErrorKind, EventUrls, Head, HeadItem, Language, Markup, Mode, PageContext,
+    Child, Component, ComponentPath, Error, ErrorKind, EventUrls, Head, Language, Markup, Mode, PageContext,
     RenderContext, Result, Texts,
 };
 
@@ -191,6 +191,7 @@ impl Wanted {
         let _chosen = crate::markup::choosing(locale, rendering.page.style().as_ref());
         let mut updates = Vec::with_capacity(self.updates.len());
         let mut head = Head::new();
+        let mut labels = BTreeMap::new();
         let rendered: Vec<ComponentPath> = self.updates().cloned().collect();
         let mut panels = Panels::of_page(root, state, (locale.clone(), rendering.page.style()));
         if rendering.lazy.is_none() {
@@ -199,10 +200,11 @@ impl Wanted {
         let targets: Vec<&Target> = self.updates.iter().flatten().collect();
         for (target, updated) in targets.iter().zip(update(root, state, &targets, rendering, &panels)) {
             match updated? {
-                Updated::Shown(mut found, items) => {
+                Updated::Shown(mut found, beside) => {
                     found.place = self.places.remove(&target.path);
                     updates.push(found);
-                    for item in items {
+                    labels.extend(beside.labels);
+                    for item in beside.head {
                         head.add(item);
                     }
                 }
@@ -218,6 +220,7 @@ impl Wanted {
             head: head.into_items(),
             prepend: self.prepended,
             updates,
+            labels,
             focus,
             append: self.calls,
             ..AjaxResponse::default()
@@ -231,8 +234,8 @@ fn read(path: &str) -> Result<ComponentPath> {
 
 /// What the answer does for a component it updates.
 enum Updated {
-    /// Its update, with the head items it and the components in it asked for (#60).
-    Shown(Update, Vec<HeadItem>),
+    /// Its update, with what goes with it.
+    Shown(Update, Beside),
     /// Nothing: the page does not show it, because a component or an enclosure around it is hidden, or has no
     /// component there and the target is lenient.
     Hidden,
@@ -335,11 +338,11 @@ fn render<S>(
                 .at_parent(leaf.scope, leaf.parent, leaf.enabled)
                 .in_form(leaf.form, leaf.inner_form)
                 .with_given(leaf.given);
-            let (html, id, head) =
+            let (html, id, beside) =
                 cx.render_update(leaf.id, leaf.component, leaf.markup, (leaf.holder, leaf.parent), state)?;
             let location = leaf.markup.location();
             let problem = match id {
-                OwnId::Id(id) => return Ok(End::Updated(Updated::Shown(Update { id, html, place: None }, head))),
+                OwnId::Id(id) => return Ok(End::Updated(Updated::Shown(Update { id, html, place: None }, beside))),
                 OwnId::None => format!(
                     "the Ajax answer updates `{path}`, a {} at {location}, whose element carries no id, so the page \
                      cannot find it: give it `.with_markup_id()`, or update a component around it",
@@ -358,8 +361,8 @@ fn render<S>(
                 .at_parent(leaf.scope, leaf.markup, leaf.enabled)
                 .in_form(leaf.form, leaf.inner_form)
                 .with_given(leaf.given);
-            let (html, id, head) = cx.render_enclosure_update(leaf.enclosure, leaf.holder, leaf.markup, state)?;
-            End::Updated(Updated::Shown(Update { id, html, place: None }, head))
+            let (html, id, beside) = cx.render_enclosure_update(leaf.enclosure, leaf.holder, leaf.markup, state)?;
+            End::Updated(Updated::Shown(Update { id, html, place: None }, beside))
         }
         Reached::Holder { at, enclosure } => End::Holder { at, enclosure },
     })

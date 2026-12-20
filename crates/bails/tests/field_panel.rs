@@ -155,7 +155,7 @@ async fn the_fields_inside_show_the_parts_of_the_value() {
         .assert_attribute("stay:guest:born:day", "name", "guest:born:day")
         // A change of any field inside brings them all.
         .assert_attribute("stay:from", "data-bails-ajax", r#"{"change":{"f":true}}"#)
-        .assert_contains("<label for=\"bails-stay:from:day\"");
+        .assert_contains("for=\"bails-stay:from:day\"");
 }
 
 #[tokio::test]

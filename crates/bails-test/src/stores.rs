@@ -151,6 +151,9 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
             let stored = self.load(CHECK, &session, &token).await;
             let stored = stored.unwrap_or_else(|| panic!("{CHECK}: a state of {} bytes is gone", state.len()));
             assert_eq!(stored.key, key, "{CHECK}: the state came back with another key");
+            if let Some(named) = self.store.instance_of(&session, &token) {
+                assert_eq!(named, key.instance, "{CHECK}: the token names another page");
+            }
             assert!(
                 stored.state == state,
                 "{CHECK}: a state of {} bytes came back changed, with {} bytes",
@@ -996,23 +999,31 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
     /// no user, or one a logout removed, go. A store that sets nothing aside removes them, as a removed session's.
     pub async fn set_aside_pages(&self) {
         const CHECK: &str = "pages set aside";
-        // Users of their own, so the check runs on a store other checks or tests use.
-        let (ana, luis) = (SessionId::generate(), SessionId::generate());
-        let (ana, luis) = (ana.as_str(), luis.as_str());
-        let (ended, nobody) = (SessionId::generate(), SessionId::generate());
-        self.claim(CHECK, &ended, ana).await;
-        let short = Duration::from_millis(800);
-        let saved = Instant::now();
-        let first = self.save(CHECK, &key(&ended, 1, 1), state("one"), short).await;
-        let second = self.save(CHECK, &key(&ended, 1, 2), state("two"), short).await;
-        let other = self.save(CHECK, &key(&ended, 2, 1), state("other"), short).await;
+        let nobody = SessionId::generate();
         let anonymous = self.save(CHECK, &key(&nobody, 1, 1), state("anonymous"), HOUR).await;
-
-        for session in [&ended, &nobody] {
-            if let Err(error) = self.store.set_aside(session, HOUR).await {
-                panic!("{CHECK}: setting a session's pages aside failed: {}", causes(&error));
+        // The pages must be set aside before the time they are saved for ends, however slow the machine is: when it
+        // ended first, they are saved anew for twice as long, for a user and a session of their own.
+        let mut short = Duration::from_millis(800);
+        let (ana, ended, [first, second, other], expired) = loop {
+            let (ana, ended) = (SessionId::generate(), SessionId::generate());
+            self.claim(CHECK, &ended, ana.as_str()).await;
+            let saved = Instant::now();
+            let tokens = [
+                self.save(CHECK, &key(&ended, 1, 1), state("one"), short).await,
+                self.save(CHECK, &key(&ended, 1, 2), state("two"), short).await,
+                self.save(CHECK, &key(&ended, 2, 1), state("other"), short).await,
+            ];
+            let last = Instant::now();
+            self.set_aside(CHECK, &ended).await;
+            if saved.elapsed() < short {
+                break (ana, ended, tokens, last + short + Duration::from_millis(200));
             }
-        }
+            short *= 2;
+        };
+        // Users of their own, so the check runs on a store other checks or tests use.
+        let luis = SessionId::generate();
+        let (ana, luis) = (ana.as_str(), luis.as_str());
+        self.set_aside(CHECK, &nobody).await;
         if self.on_the_server {
             assert_eq!(
                 self.state(CHECK, &ended, &first).await,
@@ -1037,7 +1048,7 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
             "{CHECK}: another user's claim found the pages set aside"
         );
         // Past the time they were saved for: set aside, they are kept for the time given.
-        tokio::time::sleep_until((saved + short + Duration::from_millis(200)).into()).await;
+        tokio::time::sleep_until(expired.into()).await;
         let next = SessionId::generate();
         self.claim(CHECK, &next, ana).await;
         for (token, text) in [(&first, "one"), (&second, "two"), (&other, "other")] {
@@ -1069,9 +1080,7 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
         if let Err(error) = self.store.remove_session(&next).await {
             panic!("{CHECK}: forgetting a session failed: {}", causes(&error));
         }
-        if let Err(error) = self.store.set_aside(&next, HOUR).await {
-            panic!("{CHECK}: setting a session's pages aside failed: {}", causes(&error));
-        }
+        self.set_aside(CHECK, &next).await;
         let last = SessionId::generate();
         self.claim(CHECK, &last, ana).await;
         assert_eq!(
@@ -1079,6 +1088,12 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
             None,
             "{CHECK}: the pages of a session removed by a logout were set aside"
         );
+    }
+
+    async fn set_aside(&self, check: &str, session: &SessionId) {
+        if let Err(error) = self.store.set_aside(session, HOUR).await {
+            panic!("{check}: setting a session's pages aside failed: {}", causes(&error));
+        }
     }
 
     async fn claim(&self, check: &str, session: &SessionId, user: &str) {

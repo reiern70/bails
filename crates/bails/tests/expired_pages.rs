@@ -151,6 +151,19 @@ fn forgetful(runs: &Runs) -> App {
         .build()
 }
 
+/// As [`forgetful`], running the expired events of the orders' page.
+fn late(runs: &Runs) -> App {
+    builder(runs)
+        .run_expired_events_of::<OrderPage>()
+        .state_ttl(Duration::from_millis(500))
+        .build()
+}
+
+/// Waits until the versions of a [`late`] application have expired.
+async fn expire_late() {
+    tokio::time::sleep(Duration::from_millis(600)).await;
+}
+
 /// Waits until the versions of a [`forgetful`] application have expired.
 async fn expire() {
     tokio::time::sleep(Duration::from_millis(250)).await;
@@ -315,4 +328,71 @@ async fn the_access_rules_send_a_page_started_again_to_sign_in_as_any_fresh_visi
     tester.get("/members?s=gone.1").await;
 
     tester.assert_page::<OrderPage>().assert_text("id", "1");
+}
+
+#[tokio::test]
+async fn an_expired_event_runs_on_the_state_of_its_url_s_parameters() {
+    for javascript in [false, true] {
+        for link in [false, true] {
+            let runs = Runs::default();
+            let mut tester = Tester::new(late(&runs));
+            tester.set_javascript(javascript);
+            tester.get("/orders/7?tab=lines").await;
+            expire_late().await;
+
+            let count = if link {
+                tester.click("add").await;
+                "1"
+            } else {
+                tester.form("form").submit_with("save").await;
+                "10"
+            };
+
+            assert_eq!(runs.count(), 1);
+            tester
+                .assert_page::<OrderPage>()
+                .assert_text("id", "7")
+                .assert_text("tab", "lines")
+                .assert_text("count", count);
+        }
+    }
+}
+
+/// Refuses every page once it is closed.
+#[derive(Clone, Default)]
+struct Closed(Arc<std::sync::atomic::AtomicBool>);
+
+impl PageListener for Closed {
+    fn making(&self, _page: &PageStart<'_>) -> Result<()> {
+        match self.0.load(Ordering::SeqCst) {
+            true => Err(Error::forbidden("closed")),
+            false => Ok(()),
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_page_guards_refuse_the_page_an_expired_event_starts_again() {
+    let (runs, closed) = (Runs::default(), Closed::default());
+    let app = builder(&runs)
+        .run_expired_events_of::<OrderPage>()
+        .page_listener(closed.clone())
+        .state_ttl(Duration::from_millis(500))
+        .build();
+    let mut tester = Tester::new(app);
+    tester.set_javascript(false);
+    tester.get("/orders/7").await;
+    expire_late().await;
+    closed.0.store(true, Ordering::SeqCst);
+
+    tester.click("add").await;
+
+    tester.assert_status(StatusCode::FORBIDDEN);
+    assert_eq!(runs.count(), 0);
+}
+
+#[test]
+#[should_panic(expected = "which is not mounted as a page")]
+fn the_expired_events_of_a_page_not_mounted_are_a_mistake_found_at_startup() {
+    App::builder().run_expired_events_of::<OrderPage>().build();
 }

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use tower_service::Service;
 
 use super::*;
+use crate::app::live_reload::LOOKING_AGAIN;
 use crate::{App, Children, Component, Label, Page, PageContext, Template};
 
 /// A crate's directory of its own for one test, removed after it.
@@ -404,6 +405,7 @@ fn the_comments_are_read_again_as_the_macro_reads_them() {
 
 #[test]
 fn the_files_are_looked_at_once_per_poll_interval() {
+    let _alone = LOOKING_AGAIN.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = Crate::new();
     dir.write("home.html", "<p>One</p>");
     let (source, _) = dir.template("home.html", &["home.html"], &[]);

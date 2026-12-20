@@ -26,6 +26,7 @@ var PAUSED = "antilia-notification-paused";
 var LEAVING = "antilia-notification-leaving";
 var DURATION = "--antilia-notification-timeout";
 var LEAVE = 200;
+var DIALOG = ".modal-dialog-overlay";
 var LEVELS = /* @__PURE__ */ new Set(["success", "info", "warning", "error"]);
 var TYPE = /^[a-z][a-z0-9-]{0,39}$/;
 var MAX = 5;
@@ -99,6 +100,20 @@ function grouped(host, items, positionOf) {
   });
   return groups;
 }
+function raise(live) {
+  if (!live.isConnected || !live.hasAttribute("popover") || typeof live.showPopover !== "function") {
+    return;
+  }
+  if (live.matches(":popover-open")) {
+    live.hidePopover();
+  }
+  live.showPopover();
+}
+function toggled(page, event) {
+  if (event.newState === "open" && event.target instanceof Element && event.target.matches(DIALOG)) {
+    page.hosts.forEach((host) => livesOf(host).filter((live) => live.childElementCount > 0).forEach(raise));
+  }
+}
 function place(host, live, notifications) {
   if (notifications.length === 0) {
     return;
@@ -108,6 +123,7 @@ function place(host, live, notifications) {
   } else {
     live.prepend(...notifications);
   }
+  raise(live);
   notifications.forEach((element) => begin(element, host));
   trim(host, live);
 }
@@ -369,6 +385,10 @@ function startNotifications(adapter, document = window.document) {
     listened: /* @__PURE__ */ new WeakSet(),
     listening: new AbortController()
   };
+  document.addEventListener("toggle", (event) => toggled(page, event), {
+    capture: true,
+    signal: page.listening.signal
+  });
   const unsubscribe = [
     adapter.register(SHOW, (sent) => show(page, sent)),
     adapter.register(CLOSE_ALL, () => closeAll(page)),

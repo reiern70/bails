@@ -202,6 +202,10 @@ antilia-tabs-all = Alle Tabs
 antilia-tabs-close = Schließen
 antilia-tabs-close-tab = { $tab } schließen
 antilia-tabs-modified = Nicht gespeicherte Änderungen
+antilia-tabs-close-modified-title = { $tab } schließen?
+antilia-tabs-close-modified = Die Änderungen in { $tab } sind nicht gespeichert. Den Tab schließen und sie verlieren?
+antilia-tabs-discard = Schließen und verlieren
+antilia-tabs-keep = Geöffnet lassen
 
 antilia-tree-expand = Aufklappen
 antilia-tree-collapse = Zuklappen

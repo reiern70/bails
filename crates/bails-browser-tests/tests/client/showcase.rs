@@ -271,7 +271,23 @@ async fn the_dates_are_told_below_the_form_and_the_calendars_take_the_locale_cho
     tab.wait_for("document.getElementById('bails-form:born-control-calendar').matches(':popover-open')")
         .await;
     let after: String = tab.eval(first_day).await;
-    assert_eq!(after, "Monday", "the first day of the week changes with the locale");
+    assert_eq!(
+        after, "Montag",
+        "the first day of the week and its name change with the locale"
+    );
+    let shown: String = tab
+        .eval("document.getElementById('bails-form:born-control-text').value")
+        .await;
+    assert_eq!(shown, "20.05.1990");
+
+    // A date typed as Germany writes it is sent as ISO text.
+    tab.run(
+        "const box = document.getElementById('bails-form:born-control-text'); box.value = '3.2.1991'; \
+         box.dispatchEvent(new Event('change', { bubbles: true }))",
+    )
+    .await;
+    tab.wait_for("byPath('choices').textContent.startsWith('Born Feb 3, 1991;')")
+        .await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -525,8 +541,9 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
     assert!(tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
     tab.click(&format!("{} .antilia-tab-close", head(drafts, "letter")))
         .await;
-    tab.wait_for(&opened("cases:documents_case:closing_dialog")).await;
-    tab.click(&by_path("cases:documents_case:closing_dialog:discard")).await;
+    tab.wait_for(&opened("cases:documents_case:drafts:-confirm")).await;
+    tab.click("[id=\"bails-cases:documents_case:drafts:-confirm\"] [data-confirm=\"discard\"]")
+        .await;
     tab.wait_for(&format!("{closing} === 'The server forgot Letter, closed.'"))
         .await;
     tab.wait_for(&format!(
@@ -928,7 +945,7 @@ async fn two_files_go_at_once_and_those_unfinished_are_listed_after_a_reload_and
     tab.wait_for(&format!("{states} === 'queued,uploading,uploading'"))
         .await;
 
-    tab.run("location.reload()").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for("byPath('tracked').querySelectorAll('li').length === 2")
         .await;
@@ -1392,8 +1409,7 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
         .await;
 
     // The old document shows the same columns, so its mark has to be gone before the new one is read.
-    tab.run("window.reloaded = false; location.reload()").await;
-    tab.wait_for("window.reloaded === undefined").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for(&format!("{GRID_COLUMNS} === '{arranged}'")).await;
 
@@ -1730,6 +1746,55 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
     // The close link closes it, and the server follows.
     tab.click(&format!("{window} a.antilia-floating-panel-close")).await;
     tab.wait_for(&format!("!({})", floating("users:edit"))).await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn escape_leaves_the_bean_grids_floating_form_open_over_changes_and_over_errors() {
+    let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
+    let open = floating("users:edit");
+    tab.run(
+        "window.closes = 0; document.addEventListener('click', (event) => { \
+         if (event.target.closest('a.antilia-floating-panel-close')) { window.closes += 1; } }, true)",
+    )
+    .await;
+
+    // A user's form not touched closes.
+    tab.click("a[data-dt-action='antilia-crud-edit']:not(.ant-data-table-icon-action)")
+        .await;
+    tab.wait_for(&open).await;
+    tab.wait_for("document.activeElement === byPath('users:edit:form:fields:first_name')")
+        .await;
+    tab.press("Escape").await;
+    tab.wait_for(&format!("!({open})")).await;
+    assert_eq!(tab.eval::<u32>("window.closes").await, 1);
+
+    // Changed, it stays, with what was typed.
+    tab.click("[data-dt-action='antilia-crud-new']").await;
+    tab.wait_for(&open).await;
+    tab.type_into(&by_path("users:edit:form:fields:first_name"), "Ada")
+        .await;
+    tab.press("Escape").await;
+    assert_eq!(tab.eval::<u32>("window.closes").await, 1);
+
+    // Refused, its fields are written with what was typed, and it stays.
+    tab.run("byPath('users:edit:form').noValidate = true").await;
+    tab.click(&by_path("users:edit:form:save")).await;
+    tab.wait_for("byPath('users:edit:form')?.dataset.modified === 'true'")
+        .await;
+    assert_eq!(
+        tab.eval::<String>("byPath('users:edit:form:fields:first_name').defaultValue")
+            .await,
+        "Ada"
+    );
+    tab.press("Escape").await;
+    assert_eq!(tab.eval::<u32>("window.closes").await, 1);
+
+    // The close link closes it all the same.
+    tab.click("[bails\\:path='users:edit'] a.antilia-floating-panel-close")
+        .await;
+    tab.wait_for(&format!("!({open})")).await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -2219,8 +2284,7 @@ async fn drags_wider(path: &str, table: &str, column: &str) {
     .await;
     let resized: f64 = tab.eval(&width).await;
 
-    tab.run("window.reloaded = false; location.reload()").await;
-    tab.wait_for("window.reloaded === undefined").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for(&format!("Math.abs({width} - {resized}) < 3")).await;
     assert!(browser.take_violations().is_empty());
@@ -2456,8 +2520,7 @@ async fn the_resizables_are_dragged_keyed_reset_and_their_sizes_kept_by_the_serv
         )
     };
     // The old document satisfies the wait, so its mark has to be gone before the new one is read.
-    tab.run("window.reloaded = false; location.reload()").await;
-    tab.wait_for("window.reloaded === undefined").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for(&loaded(400)).await;
     tab.run("location.assign('/resizable')").await;
@@ -2783,6 +2846,44 @@ async fn a_window_the_launcher_opens_comes_in_front_active_over_the_windows_of_i
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_keys_of_the_desktops_panes_are_the_texts_while_the_user_writes_in_a_window() {
+    let (_server, browser, tab) = page("/desktop").await;
+    let bean = desktop_window("bean");
+    tab.wait_for(&format!("!{bean}.hidden && {bean}.hasAttribute('data-active')"))
+        .await;
+    // Whether the page leaves `key` with Ctrl and Shift to the browser.
+    let left_alone = |target: &str, key: &str| {
+        format!(
+            "{target}.dispatchEvent(new KeyboardEvent('keydown', {{ key: '{key}', ctrlKey: true, \
+             shiftKey: true, bubbles: true, cancelable: true }}))"
+        )
+    };
+    let pane = "document.querySelector('[data-antilia-desktop]').getAttribute('data-pane')";
+
+    let search = format!("{bean}.querySelector(\"input[name$='text']\")");
+    for key in ["ArrowRight", "ArrowDown"] {
+        assert!(tab.eval::<bool>(&left_alone(&search, key)).await, "{key}");
+        assert_eq!(tab.eval::<String>(pane).await, "0", "{key}");
+    }
+
+    for (key, shown) in [
+        ("ArrowRight", "1"),
+        ("ArrowLeft", "0"),
+        ("ArrowDown", "1"),
+        ("ArrowUp", "0"),
+    ] {
+        assert!(!tab.eval::<bool>(&left_alone(&bean, key)).await, "{key}");
+        assert_eq!(tab.eval::<String>(pane).await, shown, "{key}");
+    }
+
+    tab.run("[...document.querySelectorAll('.antilia-desktop-pane')].slice(1).forEach((button) => button.remove())")
+        .await;
+    assert!(tab.eval::<bool>(&left_alone(&bean, "ArrowDown")).await);
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn a_desktops_grid_edits_a_user_by_its_last_name_and_asks_before_its_window_closes_with_changes() {
     let (_server, browser, tab) = page("/desktop").await;
     let bean = desktop_window("bean");
@@ -2982,11 +3083,8 @@ async fn the_desktops_windows_move_minimize_tile_and_launch_in_panes_and_the_ser
     );
     let tiled: String = tab.eval(&places).await;
 
-    tab.run("window.reloaded = false; location.reload()").await;
-    tab.wait_for(&format!(
-        "window.reloaded === undefined && document.readyState === 'complete' && {places} === {tiled:?}"
-    ))
-    .await;
+    tab.reload().await;
+    tab.wait_for(&format!("{places} === {tiled:?}")).await;
     started(&tab).await;
 
     choose_in(&tab, "bails-options:taskbar", "On the left").await;
@@ -3227,7 +3325,7 @@ async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_serv
     ))
     .await;
 
-    tab.run("location.reload()").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for(&format!(
         "{} && {}",
@@ -3237,6 +3335,45 @@ async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_serv
     .await;
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_code_editors_search_and_the_message_over_a_mistake_take_the_colors_of_a_dark_theme() {
+    let (_server, browser, tab) = page("/code-editor").await;
+    choose(&tab, "theme", "Dark").await;
+    tab.wait_for("document.documentElement.classList.contains('antilia-theme-dark')")
+        .await;
+    started(&tab).await;
+    show_case(&tab, "json_case").await;
+    tab.wait_for(&format!(
+        "{SETTINGS}?.classList.contains('antilia-code-editor') && {SETTINGS}.offsetHeight > 0"
+    ))
+    .await;
+    let in_editor_colors = |part: &str| {
+        format!(
+            "((part, editor) => part !== null && \
+             getComputedStyle(part).color === getComputedStyle(editor).color && \
+             getComputedStyle(part).backgroundColor === getComputedStyle(editor).backgroundColor)\
+             ({SETTINGS}.querySelector('{part}'), {SETTINGS}.querySelector('.cm-editor'))"
+        )
+    };
+
+    let editor = by_id("code-editor-settings");
+    tab.click(&format!("{editor} .cm-line")).await;
+    tab.press_ctrl("f").await;
+    tab.wait_for(&in_editor_colors(".cm-search .cm-textfield")).await;
+    tab.press("Escape").await;
+
+    tab.press_ctrl("Home").await;
+    tab.press("End").await;
+    tab.type_text(",").await;
+    tab.run("document.activeElement.blur()").await;
+    tab.wait_for(&format!("{SETTINGS}.querySelector('.cm-lintRange-error') !== null"))
+        .await;
+    tab.hover(&format!("{editor} .cm-lintRange-error")).await;
+    tab.wait_for(&in_editor_colors(".cm-tooltip")).await;
+    assert!(browser.take_violations().is_empty());
 }
 
 /// The JavaScript expression of the article's editor.
@@ -3263,6 +3400,62 @@ fn article_shown(html: &str) -> String {
 /// The JavaScript expression of the names of the tools of the article's toolbar.
 const ARTICLE_TOOLS: &str = "[...byPath('cases:article_case:editor_form:editor').querySelectorAll(':scope > .antilia-rich-text-toolbar \
      [data-tool]')].map((tool) => tool.dataset.tool)";
+
+/// Waits until the server answered every event sent as a page was left, at least one.
+async fn left(server: &Server) {
+    bails_browser_tests::eventually(
+        "the event sent as the page was left is answered",
+        async || {
+            let sent = server.ajax();
+            let mut leaving = sent
+                .iter()
+                .filter(|exchange| exchange.field("bails-leaving") == Some("1"))
+                .peekable();
+            (leaving.peek().is_some() && leaving.all(|exchange| exchange.status.is_some())).then_some(())
+        },
+        String::new,
+    )
+    .await;
+}
+
+/// The text typed less than the pause before a page is left is there when the user comes back (#1219).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_editors_send_the_last_typing_as_the_page_is_left() {
+    let (server, browser, tab) = page("/code-editor").await;
+    let code = format!("{} .cm-content", by_path("cases:editor_case:editor_form:editor"));
+    tab.wait_for(&format!("{CODE_EDITOR}?.classList.contains('antilia-code-editor')"))
+        .await;
+    tab.click(&code).await;
+    tab.wait_for(&code_heard("The server heard you entered Order.java."))
+        .await;
+    tab.press_ctrl("a").await;
+    tab.type_text("class Back {}").await;
+    tab.go(&server.url("/rich-text-editor")).await;
+    left(&server).await;
+    tab.run("history.back()").await;
+    tab.wait_for(&code_shown("class Back {}")).await;
+
+    tab.go(&server.url("/rich-text-editor")).await;
+    tab.click("[data-tab=\"notes_case\"] > [role=\"tab\"]").await;
+    let content = format!("{MARKDOWN_NOTES}?.querySelector('.antilia-rich-text-content')");
+    tab.wait_for(&format!("{content}?.querySelector('h1') !== null")).await;
+    tab.click(&format!(
+        "{} .antilia-rich-text-content",
+        by_path("cases:notes_case:notes_form:editor")
+    ))
+    .await;
+    tab.wait_for(&format!("{content}.contains(document.activeElement)"))
+        .await;
+    tab.press_ctrl("a").await;
+    tab.type_text("Low tide at six").await;
+    tab.go(&server.url("/code-editor")).await;
+    left(&server).await;
+    tab.run("history.back()").await;
+    tab.wait_for(&format!("{content}?.textContent === 'Low tide at six'"))
+        .await;
+    browser.close().await;
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
@@ -3382,6 +3575,56 @@ async fn the_rich_text_editor_names_the_keys_of_its_tools_and_takes_them() {
         tool("link")
     ))
     .await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_rich_text_editor_is_left_with_escape_and_then_tab() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    let content = format!(
+        "{} .antilia-rich-text-content",
+        by_path("cases:article_case:editor_form:editor")
+    );
+    let text = format!("{ARTICLE}.querySelector('.antilia-rich-text-text')");
+    let inside = format!("document.activeElement === {text}");
+    let outside = format!("!{ARTICLE}.querySelector('.antilia-rich-text-content').contains(document.activeElement)");
+    let nested = format!("{text}.querySelector('li li') !== null");
+    tab.click(&content).await;
+    tab.press_ctrl("a").await;
+    tab.press("Backspace").await;
+    tab.type_text("- one").await;
+    tab.press("Enter").await;
+    tab.type_text("two").await;
+    tab.press("Tab").await;
+    tab.wait_for(&format!("{nested} && {inside}")).await;
+    tab.press_shifted("Tab").await;
+    tab.wait_for(&format!("!({nested}) && {inside}")).await;
+
+    // Another key after Escape gives Tab back to the list.
+    tab.press("Escape").await;
+    tab.type_text("s").await;
+    tab.press("Tab").await;
+    tab.wait_for(&format!("{nested} && {inside}")).await;
+    tab.press_shifted("Tab").await;
+    tab.wait_for(&format!("!({nested}) && {inside}")).await;
+
+    let before = tab.eval::<String>(&format!("{text}.innerHTML")).await;
+    tab.press("Escape").await;
+    tab.press("Tab").await;
+    tab.wait_for(&outside).await;
+    assert_eq!(tab.eval::<String>(&format!("{text}.innerHTML")).await, before);
+
+    tab.run(&format!("{text}.focus()")).await;
+    tab.wait_for(&inside).await;
+    tab.press("Escape").await;
+    tab.press_shifted("Tab").await;
+    tab.wait_for(&outside).await;
+    assert_eq!(tab.eval::<String>(&format!("{text}.innerHTML")).await, before);
 
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
@@ -3556,7 +3799,7 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
     ))
     .await;
 
-    tab.run("location.reload()").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for(&format!(
         "{} && {}",
@@ -3648,13 +3891,29 @@ async fn html_pasted_tells_what_it_lost_and_reports_no_violation_of_the_policy()
     .await;
     tab.wait_for(
         "[...document.querySelectorAll('.antilia-notification-body')].some((body) => body.textContent === 'The \
-         editor left out of the paste: <iframe>, onclick, onmouseover, style.')",
+         editor left out of the paste: <iframe>, onclick, onmouseover.')",
     )
     .await;
     // the next change of the text takes the line away
     tab.type_text("!").await;
     tab.wait_for(&format!(
         "{PASTED}.querySelector('.antilia-rich-text-notice').textContent === ''"
+    ))
+    .await;
+    // the styles of Google Docs come as marks, its bold wrapper goes, and neither is told as a loss
+    tab.run(&paste(
+        "<b style=\"font-weight:normal\" id=\"docs-internal-guid-1\"><p>\
+         <span style=\"font-weight:400\">light </span><span style=\"font-weight:700\">heavy</span>\
+         <span style=\"font-style:italic\">slanted</span><span style=\"text-decoration:underline\">lined</span>\
+         <span style=\"text-decoration:line-through\">struck</span></p>\
+         <p style=\"text-align:center\"><mark>marked</mark></p><p>end</p></b>",
+    ))
+    .await;
+    tab.wait_for(&format!(
+        "((text) => text.includes('<strong>heavy</strong><em>slanted</em><u>lined</u><s>struck</s>') && \
+         text.includes('<p class=\"antilia-text-center\"><mark class=\"antilia-background-yellow\">marked</mark></p>') && \
+         !/<strong>[^<]*light/.test(text))({PASTED}.querySelector('.antilia-rich-text-content').innerHTML) && \
+         {PASTED}.querySelector('.antilia-rich-text-notice').textContent === ''"
     ))
     .await;
     let violations = browser.take_violations();
@@ -3774,7 +4033,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     let json_editor = "byPath('cases:files_case:files:json:form:editor')";
     tab.wait_for(&format!(
         "{json_editor}?.classList.contains('antilia-code-editor') && {json_editor}.offsetHeight > 0 && \
-         {}.querySelector('.antilia-tab-mark').hidden",
+         {}.querySelector('.antilia-tab-mark').hidden && {IDLE}",
         file_tab("json")
     ))
     .await;
@@ -3894,7 +4153,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     ))
     .await;
 
-    tab.run("location.reload()").await;
+    tab.reload().await;
     started(&tab).await;
     show_case(&tab, "notes_case").await;
     tab.wait_for(&format!(
@@ -4006,6 +4265,48 @@ async fn the_article_uploads_pictures_and_files_by_its_forms_and_its_dialog_scal
     ))
     .await;
 
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+/// The JavaScript pasting into the article `html` beside a picture `width` pixels wide named `name`.
+fn pasted_with_picture(html: &str, name: &str, width: u32) -> String {
+    format!(
+        "(async () => {{
+            const canvas = document.createElement('canvas');
+            canvas.width = {width};
+            canvas.getContext('2d').fillRect(0, 0, canvas.width, canvas.height);
+            const data = new DataTransfer();
+            data.items.add(new File([await new Promise((done) => canvas.toBlob(done, 'image/png'))], {name:?}, {{ type: 'image/png' }}));
+            data.setData('text/html', {html:?});
+            {ARTICLE}.querySelector('[contenteditable=\"true\"]').dispatchEvent(
+                new ClipboardEvent('paste', {{ clipboardData: data, bubbles: true, cancelable: true }}));
+        }})()"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_paste_of_html_beside_a_picture_keeps_the_html_unless_it_is_only_that_picture() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    tab.run(&pasted_with_picture(
+        "<p>Copied <strong>cells</strong></p>",
+        "cells.png",
+        7,
+    ))
+    .await;
+    tab.wait_for(&article_shown("Copied <strong>cells</strong>")).await;
+    // the picture of this one uploaded, that of the one before would be too
+    tab.run(&pasted_with_picture(
+        "<meta charset=\"utf-8\"><img src=\"/copied.png\">",
+        "copied.png",
+        9,
+    ))
+    .await;
+    tab.wait_for(&picture_shown(".png", 9)).await;
+    tab.wait_for(&format!("!({})", picture_shown(".png", 7))).await;
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
 }
@@ -4521,7 +4822,7 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
     tab.wait_for(&known("260 px of the width, the editor 20 % of the height"))
         .await;
 
-    tab.run("location.href = '/split-panel'").await;
+    tab.go("/split-panel").await;
     started(&tab).await;
     tab.wait_for(&format!("{files} === 260 && {editor} === 65")).await;
 
@@ -4596,6 +4897,30 @@ async fn a_control_of_the_article_changed_while_the_editor_s_change_is_on_its_wa
          `${{[...document.getElementById('rich-text-article-text').value].length}} characters`)"
     ))
     .await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_slow_change_of_the_code_editor_leaves_the_page_unveiled() {
+    let (_server, browser, tab) = page("/code-editor").await;
+    tab.wait_for(&format!("{CODE_EDITOR}?.querySelector('.cm-content') !== null"))
+        .await;
+    tab.run(&holding("code-change")).await;
+
+    tab.click(&format!(
+        "{} .cm-content",
+        by_path("cases:editor_case:editor_form:editor")
+    ))
+    .await;
+    tab.type_text("x").await;
+    tab.wait_for("window.held === 1 && performance.now() - window.heldAt > 600")
+        .await;
+    assert!(!tab.eval::<bool>("document.querySelector('.bails-veil') !== null").await);
+    tab.run("window.release()").await;
+    tab.wait_for(IDLE).await;
 
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");

@@ -219,15 +219,18 @@ use crate::app::base::BasePath;
 use crate::app::security::{self, SentId};
 use crate::client_info::ClientInfo;
 use crate::lifecycle::SessionEnd;
-use crate::state::{HOST_SESSION_COOKIE, SESSION_COOKIE, SealedStore, cookie};
+use crate::state::{HOST_SESSION_COOKIE, SESSION_COOKIE, SealedStore, check_keys, cookie};
 use crate::{
     BoxFuture, Error, ErrorKind, InstanceId, Language, Result, SealingKey, SessionId, StateKey, StateStore, StateToken,
 };
 
 mod by_expiry;
+mod sign_in;
 mod spill;
 
 use by_expiry::ByExpiry;
+pub(crate) use sign_in::{Answered, Asked, SignInCell, SignIns};
+pub use sign_in::{HOST_SIGN_IN_COOKIE, SIGN_IN_COOKIE, SignInStore, SignedIn, TokenHash};
 use spill::Disk;
 pub use spill::SpillLimits;
 
@@ -464,10 +467,33 @@ impl MemorySessionStore {
     /// restart. The folder is its own, for one server; its other files stay.
     ///
     /// Its writes and reads are blocking, in the thread that calls them, and keep the store for themselves while they
-    /// run. A session is written as the application encoded it, as a database keeps it: on Unix, its files, and the
+    /// run. A session is written as the application encoded it, as a database keeps it, or
+    /// [encrypted](Self::spill_encrypted): on Unix, its files, and the
     /// folder when it makes it, are for their owner alone.
     pub fn spill_with_limits(self, root: impl Into<PathBuf>, limits: SpillLimits) -> io::Result<Self> {
-        let (disk, forgotten) = Disk::open(root.into(), limits)?;
+        self.spill_to(root.into(), limits, Vec::new())
+    }
+
+    /// As [`spill_with_limits`](Self::spill_with_limits), with the sessions and their ids encrypted on disk (#1144): the
+    /// first of `keys` encrypts, and every key opens. Give it the application's
+    /// [`secret`](crate::AppBuilder::secret), then those [before it](crate::AppBuilder::previous_secrets). The files it
+    /// finds that none of them opens, or that are not encrypted, are removed.
+    ///
+    /// # Panics
+    ///
+    /// When `keys` is empty or two keys share an id.
+    pub fn spill_encrypted(
+        self,
+        root: impl Into<PathBuf>,
+        limits: SpillLimits,
+        keys: Vec<SealingKey>,
+    ) -> io::Result<Self> {
+        check_keys(&keys);
+        self.spill_to(root.into(), limits, keys)
+    }
+
+    fn spill_to(self, root: PathBuf, limits: SpillLimits, keys: Vec<SealingKey>) -> io::Result<Self> {
+        let (disk, forgotten) = Disk::open(root, limits, keys)?;
         {
             let mut kept = self.lock();
             kept.disk = Some(disk);
@@ -1081,6 +1107,8 @@ pub(crate) struct RequestSession {
     /// The user a login renewed the session for (#578), as the application names them: the store claims the new id
     /// for them.
     claim: Option<String>,
+    /// What the handlers asked of the sign-in that outlasts the session (#1127).
+    sign_in: Option<Asked>,
 }
 
 impl RequestSession {
@@ -1114,6 +1142,7 @@ impl RequestSession {
             remembers: false,
             touched: false,
             claim: None,
+            sign_in: None,
         }
     }
 
@@ -1223,6 +1252,17 @@ impl RequestSession {
         self.destination = None;
         self.remembers = false;
         self.claim = None;
+        self.sign_in = Some(Asked::Leave);
+    }
+
+    /// Keeps a sign-in of `user` that outlasts the session (#1127).
+    pub(crate) fn stay_signed_in(&mut self, user: &str) {
+        self.sign_in = Some(Asked::Stay(user.to_owned()));
+    }
+
+    /// What the handlers asked of the sign-in that outlasts the session, once.
+    pub(crate) fn take_sign_in(&mut self) -> Option<Asked> {
+        self.sign_in.take()
     }
 
     /// The id whose record the request found ended, and took from the store, and why (#181), once.
@@ -1280,6 +1320,14 @@ impl RequestSession {
                 value.value.clone()
             })
             .collect()
+    }
+
+    /// Keeps the values at `places` among those under `key` no longer than this request, which shows them.
+    pub(crate) fn take_next_page(&mut self, key: &str, places: &[usize]) {
+        let kept = self.next.iter_mut().filter(|value| value.key == key);
+        for (_, value) in kept.enumerate().filter(|(place, _)| places.contains(place)) {
+            value.shown = true;
+        }
     }
 
     /// The values kept under `key` for the next page the browser shows (#278), oldest first, those this request showed
@@ -1426,6 +1474,10 @@ pub(crate) struct SessionCell {
     keeps_new: bool,
     /// The cookies the request's handlers set, which its answer gets (#239).
     cookies: crate::cookie::AnswerCookies,
+    /// The status and the headers the request's page gives its answer (#1122).
+    page_answer: crate::page_answer::PageAnswer,
+    /// What the answer does with the sign-in's cookie (#1127).
+    sign_in: SignInCell,
 }
 
 impl SessionCell {
@@ -1435,6 +1487,8 @@ impl SessionCell {
             secret: [0; 32],
             keeps_new: false,
             cookies: crate::cookie::AnswerCookies::default(),
+            page_answer: Default::default(),
+            sign_in: SignInCell::default(),
         }
     }
 
@@ -1447,6 +1501,22 @@ impl SessionCell {
     /// The cookies the request's handlers set, which its answer gets (#239).
     pub(crate) fn cookies(&self) -> &crate::cookie::AnswerCookies {
         &self.cookies
+    }
+
+    /// The same cell, whose answer does `answered` with the sign-in's cookie (#1127).
+    pub(crate) fn signed_in(mut self, answered: Answered) -> Self {
+        self.sign_in = SignInCell::new(answered);
+        self
+    }
+
+    /// What the answer does with the sign-in's cookie (#1127).
+    pub(crate) fn sign_in(&self) -> &SignInCell {
+        &self.sign_in
+    }
+
+    /// The status and the headers the request's page gives its answer (#1122).
+    pub(crate) fn page_answer(&self) -> &crate::page_answer::PageAnswer {
+        &self.page_answer
     }
 
     /// The same cell, whose session's key is made with `secret`; `keeps_new` when the request keeps the session it
