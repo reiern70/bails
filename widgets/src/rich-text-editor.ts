@@ -1533,6 +1533,20 @@ function wire(rich: RichEditor): void {
 		},
 		{ passive: true }
 	);
+	// Escape, then Tab, leaves the editor, also where Tab indents a list or goes to a cell.
+	let escaped = false;
+	rich.content.addEventListener(
+		'keydown',
+		(event) => {
+			if (event.key === 'Tab' && escaped) {
+				event.stopPropagation();
+			}
+			if (event.key !== 'Shift') {
+				escaped = event.key === 'Escape';
+			}
+		},
+		true
+	);
 }
 
 function draw(host: HTMLElement): void {
