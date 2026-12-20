@@ -54,6 +54,12 @@ They are published in the order of their dependencies: `bails-template`, `bails-
 - **Handles** (#1373): `component.handle(handle)` names a component by a `Handle` rather than its path, and
   `cx.add(&handle)` and `cx.focus(&handle)` find it wherever it is, the one nearest to the component whose event runs;
   `cx.add_self()` adds that component itself.
+- **Component visitor** (#1378): `cx.visit_children(&handle, |found, visit| …)` visits the components below one, as
+  Wicket's `visitChildren`, once the handler is done: the visitor tells them by type (`found.is::<AddressPanel>()`), by
+  handle or as the fields of a form, whether the page shows them and they take events, and adds, focuses or calls a
+  function for those it wants (`visit.add()`), skips what one holds or stops. `bails::visit_children` visits at once
+  what is below a component at hand, as in a test. The parameters of the structs `#[template]` writes default to `()`,
+  so they are named without them, but for those of a template whose layout has components.
 - **Values given to the components inside** (#287): `Component::provide` gives values, each of a type of its own, to
   the component and to every component inside it, and `RenderContext::given::<T>()` reads the nearest one while a
   component renders: a value given nearer hides one given farther out, and a sibling's or a cousin's values are never

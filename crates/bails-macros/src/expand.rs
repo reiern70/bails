@@ -546,7 +546,10 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, forms: FormChains, path: &Lit
     let definition = if level.fields.is_empty() {
         quote!(#(#attrs)* #vis struct #ident;)
     } else {
-        quote!(#(#attrs)* #vis struct #ident<#(#params),*> { #(pub #fields: #generics),* })
+        // Each defaults to `()`, so that the struct can be named as a type without them, as a visitor does (#1378); not
+        // beside a layout's, whose bound `()` does not meet.
+        let default = layout_field.is_none().then(|| quote!(= ()));
+        quote!(#(#attrs)* #vis struct #ident<#(#params #default),*> { #(pub #fields: #generics),* })
     };
     let with_methods = level.with_methods(ident, layout_field.as_ref());
     let nested: Vec<&TokenStream> = level.module_items.iter().chain(&fragment_items).collect();
@@ -1288,7 +1291,7 @@ fn fragment_structs(
                 }
             });
         } else {
-            items.push(quote!(#[doc = #doc] pub struct #ident<#(#generics),*> { #(pub #fields: #generics),* }));
+            items.push(quote!(#[doc = #doc] pub struct #ident<#(#generics = ()),*> { #(pub #fields: #generics),* }));
             items.push(level.with_methods(&ident, None));
             impls.push(quote! {
                 impl<#(#generics),*> ::bails::Template for #module::#ident<#(#generics),*> {

@@ -24,6 +24,7 @@ use crate::handle::{Address, Handle, Named};
 use crate::push::{Audience, PageKey, Push};
 use crate::session::SessionCell;
 use crate::text::Scope;
+use crate::visit::{AnswerVisit, AnswerVisitor, Visited};
 use crate::{
     Args, ComponentPath, DataPage, Error, ErrorKind, InstanceId, Language, PageContext, Resource, Result, SessionData,
     SessionGuard, StateToken, Texts,
@@ -297,6 +298,8 @@ pub struct EventContext<'r> {
     updates: Vec<String>,
     /// The components added by their handles (#1373).
     handles: Vec<Handle>,
+    /// The visits asked for (#1378): the components they start below, and their visitors.
+    visits: Vec<(Address, AnswerVisitor)>,
     /// Where the components added the page lacks go (#409): their paths, the paths they go into and before.
     places: Vec<(String, String, Option<String>)>,
     focus: Option<String>,
@@ -378,6 +381,8 @@ pub(crate) struct Requested {
     /// The components added by their handles (#1373), and the one focused so.
     pub(crate) handles: Vec<Handle>,
     pub(crate) focus_handle: Option<Handle>,
+    /// The visits of the new version's components (#1378).
+    pub(crate) visits: Vec<(Address, AnswerVisitor)>,
     /// Where the components the page lacks go, by their paths: into a path's element, before another's (#409).
     pub(crate) places: Vec<(String, String, Option<String>)>,
     pub(crate) focus: Option<String>,
@@ -416,6 +421,7 @@ impl<'r> EventContext<'r> {
             keep: false,
             updates: Vec::new(),
             handles: Vec::new(),
+            visits: Vec::new(),
             places: Vec::new(),
             focus: None,
             focus_handle: None,
@@ -983,6 +989,40 @@ impl<'r> EventContext<'r> {
         }
     }
 
+    /// Has `visitor` visit the components below `from`, to [add](crate::AnswerVisit::add) some of them to the Ajax
+    /// answer, as Wicket's `visitChildren` (#1378): each before those inside it, hidden ones too, in the order of the
+    /// markup. Then the answer [keeps the page](Self::keep_page) (#10). See the [`visit`](crate::visit) module.
+    ///
+    /// ```no_run
+    /// # use bails::{EventContext, Handle};
+    /// # fn handler(form: Handle, cx: &mut EventContext<'_>) {
+    /// // The first field the user has to fill.
+    /// cx.visit_children(&form, |found, visit| {
+    ///     if found.is_field() && found.is_required() {
+    ///         visit.focus();
+    ///         visit.stop();
+    ///     }
+    /// });
+    /// # }
+    /// ```
+    ///
+    /// `from` is a [`Handle`], of which the nearest component that carries it is meant, as for [`add`](Self::add), or a
+    /// path: `""`, the page's root, visits the whole page, and `cx.path().clone()` what is inside this component.
+    /// `visitor` sees the components the state builds once the handler, and those that hear what it announced, are
+    /// done; so it runs later, owns what it needs, and gives nothing back to the handler. It runs as the Ajax answer
+    /// is made, after the components added by the handler: not when the browser loads the page anew, as for an event
+    /// without JavaScript or after a redirect.
+    ///
+    /// No component at `from` is an error of kind [`Internal`](crate::ErrorKind::Internal) when the answer is written.
+    pub fn visit_children(
+        &mut self,
+        from: impl Named,
+        visitor: impl FnMut(&Visited<'_>, &mut AnswerVisit<'_>) + Send + Sync + 'static,
+    ) {
+        self.keep = true;
+        self.visits.push((from.address(), Box::new(visitor)));
+    }
+
     /// Calls the function the application registered with the JavaScript client under `name`
     /// (`Bails.register(name, fn)`), with `args`, once an Ajax answer is applied, and
     /// [keeps the page](Self::keep_page) (#10, #18). The calls go in the order they were asked for. The server never
@@ -1546,6 +1586,7 @@ impl<'r> EventContext<'r> {
         self.keep.then(|| Requested {
             updates: std::mem::take(&mut self.updates),
             handles: std::mem::take(&mut self.handles),
+            visits: std::mem::take(&mut self.visits),
             focus_handle: self.focus_handle.take(),
             places: std::mem::take(&mut self.places),
             focus: self.focus.take(),

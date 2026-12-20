@@ -31,6 +31,9 @@ use proc_macro::TokenStream;
 ///
 /// Each struct has a method `with_<field>` per field, which replaces that component by one of any type (#37).
 ///
+/// The parameters of the template's struct default to `()`, so `Counter` alone names the type, as a visitor does that
+/// looks for it, `found.is::<Counter>()` (#1378); not those of a template whose layout has components.
+///
 /// The template is plain HTML, stricter than browsers ask: every element but the void ones (`<input>`, `<br>`) is
 /// closed explicitly and in order. `bails:id`s start with a letter and hold ASCII letters, digits, `_` and `-`; they
 /// are unique among the ids of one level. `<bails:container bails:id="…">` renders its body without an element of its

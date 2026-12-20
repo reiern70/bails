@@ -85,7 +85,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `WicketTester`, `FormTester` | `bails_test::Tester`, `tester.form(…)` |
 | `WebSocketBehavior`, `WebSocketPushBroadcaster` | `ComponentExt::on_push`, `EventContext::push`, over server-sent events or WebSockets |
 | Security headers in the container or a filter (Tomcat's `HttpHeaderSecurityFilter`) | Sent by Bails, `AppBuilder::security_headers` |
-| `visitChildren`, `IVisitor` | Not yet, [#1378](https://github.com/reiern70/bails/issues/1378); [announcements](#events-between-components-send-and-onevent) tell many components at once |
+| `visitChildren(Class, IVisitor)`, `IVisit` | `cx.visit_children(&handle, \|found, visit\| …)` in a handler, `bails::visit_children` with a component at hand: see [Walking the components](#walking-the-components-visitchildren-and-ivisitor) |
 | Serialized pages, `detach()`, the page store | None: the state is a small `serde` struct, the tree lives for one request |
 | The page lock, the render count, `StalePageException` | A render's id in its events' state token, spent once by the server (#176) |
 
@@ -1402,6 +1402,64 @@ and says in which order the listeners hear and what they can do.
 - Wicket's events reach the behaviors of a component too; in Bails what a component's decorations add,
   `.on_announce` among them, is the component's.
 
+## Walking the components: `visitChildren` and `IVisitor`
+
+In Wicket a handler walks the components below one, by class, to update some of them:
+
+```java
+add(new AjaxLink<Void>("clear") {
+    @Override
+    public void onClick(AjaxRequestTarget target) {
+        form.setModelObject(new Order());
+        form.visitChildren(FormComponent.class, (field, visit) -> target.add(field));
+    }
+});
+```
+
+In Bails the handler names where the visit starts by a handle, or a path, and the visitor says what it wants of each
+component it is called with (#1378):
+
+```rust
+let form = Handle::new();
+Box::new(OrderView {
+    order: Form::new(order_view::Order {
+        name: TextField::new(lens!(Order => name)),
+        city: TextField::new(lens!(Order => city)),
+        note: Label::new(|order: &Order| order.city.clone()),
+    })
+    .handle(form),
+    clear: Link::new(move |order: &mut Order, cx| {
+        *order = Order::default();
+        // Every field of the form, whatever it holds, and nothing else of it.
+        cx.visit_children(&form, |found, visit| {
+            if found.is_field() {
+                visit.add();
+            }
+        });
+    }),
+})
+```
+
+From the documentation of [`crates/bails/src/visit.rs`](../crates/bails/src/visit.rs).
+
+- The class is asked of what is found: `found.is::<AddressPanel>()`, a type without its parameters, as Java's are
+  erased; `found.is_field()` is `FormComponent.class`, and `found.carries(&handle)` finds one component.
+- `visit.dontGoDeeper()` is `visit.skip_children()`; `visit.stop()` is the same, and what `stop(result)` gives back, a
+  visitor keeps in a variable of its own.
+- `target.add(component)` in the visitor is `visit.add()`, of the component found; `visit.focus()` focuses it, and
+  `visit.call(name, args)` calls a function of the page's scripts.
+- A handler's visitor runs once the handler is done, on the components of the state it left, as the Ajax answer is
+  made; so it gives nothing back to the handler, and does not run when the browser loads the page anew.
+  `bails::visit_children` visits at once, with a component at hand: in the render of one that wraps others, or in a
+  test.
+- It sees hidden components too, as Wicket's; `found.is_visible()` is `isVisibleInHierarchy()`, and
+  `found.is_enabled()` is `isEnabledInHierarchy()`, but `false` for a hidden one.
+- It changes no component, as `field.add(behavior)` does: what every field of a form does is added where the fields are
+  built, by a function that makes each, and what every component of the application has on its tag is a
+  [`ComponentListener`](#rendering-ioncomponenttaglistener-and-the-listeners-of-a-components-render)'s.
+- To tell components of something, rather than find them, announce it:
+  [Events between components](#events-between-components-send-and-onevent).
+
 ## Markup inheritance
 
 `<wicket:extend>` and `<wicket:child>` are `<bails:extend layout="layout.html">` and `<bails:child/>`, merged by the
@@ -2121,6 +2179,7 @@ says how Bails names them, and how inheritance maps to Rust.
 | `IPageStore` | `StateStore`, which keeps the versions of a page's state, not of the page |
 | `IHeaderContributor` | No trait: `Component::head`, a method every component has |
 | `IEventSink`, `IEvent<T>` | No trait: `Component::on_announcement`, a method every component has, and the typed `Announcement` it gets; `ComponentExt::on_announce` for a closure |
+| `IVisitor<T, R>`, `IVisit<R>` | No trait: a closure, given what it [found](../crates/bails/src/visit.rs) and the visit |
 | `IAjaxCallListener` | No trait: the handlers a script registers with `Bails.ajaxCallListener(name, { … })`, named by `ComponentExt::ajax_call_listener(name)` |
 | `AjaxRequestTarget.IListener` | `AjaxRequestListener` |
 | `IChoiceRenderer<T>` | `ChoiceRenderer<T>` |

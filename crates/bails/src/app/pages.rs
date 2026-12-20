@@ -29,7 +29,7 @@ use super::routes::{
     with_param,
 };
 use super::security::{AnswerLinkKeys, LINK_NONCE_LEN, MAX_PUSH_PARAMS, REQUEST_PAD_LEN};
-use super::updates::{Rendering, Wanted};
+use super::updates::{Rendering, Wanted, read};
 use super::{Exchange, Inner, compressed_json, html_response, security};
 use crate::access::{Access, AccessContext, Requested, Target};
 use crate::ajax::{
@@ -42,7 +42,7 @@ use crate::form::{
     warn_unshown,
 };
 use crate::given::Given;
-use crate::handle::Handle;
+use crate::handle::{Address, Handle};
 use crate::head::WrittenHead;
 use crate::hooks::{Kept, Seen};
 use crate::html_attributes::{self, HtmlAttributes, Value};
@@ -54,6 +54,7 @@ use crate::resource::{Arrived, STATE_HEADER};
 use crate::session::{EXPIRY_META, SessionCell, WARNING_META};
 use crate::socket::{SOCKET_META, SOCKET_PATH};
 use crate::state::{PAGE_STATE_FORMAT, encode_after, encoded_len, try_random_bytes};
+use crate::visit::{AnswerVisitor, visit_for_answer};
 use crate::{
     AjaxAnswerContext, Answer, Body, BoxFuture, Component, ComponentPath, DataPage, DuplicateTabs, Error, ErrorKind,
     Event, EventContext, EventUrls, HtmlWriter, InstanceId, Language, Loaded, Markup, PageContext, Params,
@@ -727,7 +728,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let renewed = exchange.session.lock().moved() || language != exchange.language || restyled;
             // The browser shows the version that is gone, so the page started again renders whole too (#1126).
             let anew = renewed || exchange.is_restarted();
-            let requested = requested.filter(|_| !anew);
+            let mut requested = requested.filter(|_| !anew);
+            let visits = requested
+                .as_mut()
+                .map(|requested| std::mem::take(&mut requested.visits))
+                .unwrap_or_default();
             let by_handle = requested
                 .as_ref()
                 .map(|requested| (requested.handles.clone(), requested.focus_handle))
@@ -848,6 +853,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 }
             };
             let wanted = by_handles::<P>(wanted, by_handle, &page, &target)?;
+            let wanted = by_visits::<P>(wanted, visits, &page, &target)?;
             // The application's Ajax listeners see what the handler asked for, and add to it (#152).
             let mut listened = AjaxAnswerContext::new::<P>(
                 PageContext::new(exchange, &app.routes, P::template()),
@@ -1785,6 +1791,33 @@ fn by_handles<P: DataPage>(
             ));
         }
     }
+    Ok(wanted)
+}
+
+/// Has the visitors of the handler (#1378) add to `wanted`, each with the components below those it starts from: at a
+/// path, or at a [handle](crate::Handle), nearest to `sender`.
+fn by_visits<P: DataPage>(
+    mut wanted: Wanted,
+    visits: Vec<(Address, AnswerVisitor)>,
+    page: &Loaded<P::State, P::Data>,
+    sender: &ComponentPath,
+) -> Result<Wanted> {
+    if visits.is_empty() {
+        return Ok(wanted);
+    }
+    crate::configure::forget();
+    let root = P::build(page);
+    for (from, mut visitor) in visits {
+        let from = match from {
+            Address::Path(path) => vec![read(&path)?],
+            Address::Handle(handle) => {
+                let carriers = crate::hooks::carriers(root.as_ref(), page, &[handle])?.concat();
+                handle.nearest(&carriers, sender)?
+            }
+        };
+        visit_for_answer(root.as_ref(), page, &from, &mut visitor, &mut wanted)?;
+    }
+    crate::configure::forget();
     Ok(wanted)
 }
 

@@ -207,6 +207,7 @@ pub mod style;
 pub mod table;
 pub mod text;
 mod url_of;
+pub mod visit;
 
 // The code the macros write names `::bails`, which inside this crate is the crate itself.
 extern crate self as bails;
@@ -267,6 +268,7 @@ pub use state::{
 pub use style::{InvalidName, Style, Variation};
 pub use text::{Arg, Args, Language, Text, TextSource, Texts, TextsBuilder};
 pub use url_of::{SrcSet, UrlOf};
+pub use visit::{AnswerVisit, Visit, Visited, visit_children};
 
 /// A boxed future that can move between threads, as `tower` services and object-safe async traits need.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

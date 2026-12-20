@@ -228,7 +228,8 @@ impl Wanted {
     }
 }
 
-fn read(path: &str) -> Result<ComponentPath> {
+/// Reads a path a handler gave.
+pub(crate) fn read(path: &str) -> Result<ComponentPath> {
     ComponentPath::parse(path).map_err(|error| Error::new(ErrorKind::Internal, format!("in the Ajax answer: {error}")))
 }
 
@@ -809,6 +810,7 @@ mod tests {
         let requested = Requested {
             handles: Vec::new(),
             focus_handle: None,
+            visits: Vec::new(),
             updates: vec!["count".into(), String::new()],
             places: Vec::new(),
             focus: None,
@@ -824,6 +826,7 @@ mod tests {
         let requested = Requested {
             handles: Vec::new(),
             focus_handle: None,
+            visits: Vec::new(),
             updates: vec!["form::name".into()],
             places: Vec::new(),
             focus: None,
