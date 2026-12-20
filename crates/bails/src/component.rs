@@ -1119,6 +1119,13 @@ pub struct RenderContext<'r> {
     changes: Vec<AttributeChange>,
     /// What goes before the body of the next element opened (#1028).
     lead: String,
+    /// What the state makes of the tags of the next element opened (#1141).
+    shape: Option<Shape>,
+    /// The elements open whose tags the state changed (#1141), the outermost first, each by its markup's
+    /// [address](address) and the depth of its component.
+    shaped: Vec<(usize, usize, Shape)>,
+    /// Whether something needs the id of the component being rendered, so its element cannot be left out (#1141).
+    id_needed: Cell<bool>,
     /// The `for` of the component's element whose markup has this address, as its `bails:for` says (#316).
     label: Option<(usize, String)>,
     texts: &'r Texts,
@@ -1246,6 +1253,75 @@ struct AttributeChange {
     bails: bool,
 }
 
+/// What the state makes of an element's tags (#1141).
+#[derive(Clone, Copy)]
+enum Shape {
+    Named(&'static str),
+    BodyOnly,
+}
+
+/// The elements the state neither renames, nor names another one, nor leaves out (#1141): the void ones, those whose
+/// body a browser reads in a way of its own, and those the page or the browser needs where they are.
+const FIXED_ELEMENTS: [&str; 34] = [
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+    "script",
+    "style",
+    "textarea",
+    "title",
+    "xmp",
+    "plaintext",
+    "iframe",
+    "noembed",
+    "noframes",
+    "noscript",
+    "template",
+    "select",
+    "svg",
+    "math",
+    "form",
+    "html",
+    "head",
+    "body",
+    "frame",
+    "frameset",
+];
+
+/// The attributes of an `<a>` that mean nothing on another element (#1141).
+const LINK_ATTRIBUTES: [&str; 7] = [
+    "href",
+    "target",
+    "rel",
+    "download",
+    "hreflang",
+    "ping",
+    "referrerpolicy",
+];
+
+/// Why the state may not change the tags of an element named `name`, or name one so; `None` when it may.
+fn fixed_element(name: &str) -> Option<&'static str> {
+    let letters = name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+    if !letters || !name.starts_with(|first: char| first.is_ascii_alphabetic()) {
+        return Some("it is no element's name");
+    }
+    FIXED_ELEMENTS
+        .iter()
+        .any(|fixed| name.eq_ignore_ascii_case(fixed))
+        .then_some("it is void, its body is not read as others are, or the page needs it")
+}
+
 pub(crate) enum ChangeKind {
     /// Set the value, escaped already; `None` writes the attribute without a value.
     Set(Option<String>),
@@ -1269,6 +1345,9 @@ impl<'r> RenderContext<'r> {
             enabled: true,
             changes: Vec::new(),
             lead: String::new(),
+            shape: None,
+            shaped: Vec::new(),
+            id_needed: Cell::new(false),
             label: None,
             texts: Texts::none(),
             language: Language::default(),
@@ -2167,6 +2246,7 @@ impl<'r> RenderContext<'r> {
             return Some(id.to_owned());
         }
         if address(markup) == self.markup {
+            self.id_needed.set(true);
             if !self.tag_written {
                 self.id_wanted.set(true);
             } else if !self.id_wanted.get() {
@@ -2207,6 +2287,7 @@ impl<'r> RenderContext<'r> {
             .map_err(|error| Error::new(ErrorKind::Internal, format!("at {}: {error}", markup.location())))?;
         self.changes.clear();
         self.lead.clear();
+        self.shape = None;
         let address = address(markup);
         let row = address == self.markup;
         self.scope.push(row);
@@ -2214,15 +2295,16 @@ impl<'r> RenderContext<'r> {
         let configured = crate::configure::configured_in(Some(&self.configured), component, self.path.as_str(), state);
         let visible = (!self.enclosed.is_empty() && self.enclosed.contains(&self.path)) || configured.is_visible();
         // A repeater's row writes its id, whose last segment is its key, so an update's morph follows it (#857).
-        let wanted = row
-            || markup.is_labelled()
+        let needed = markup.is_labelled()
             || component.has_markup_id()
             || matches!(component.form_part(), Some(FormPart::Form(_) | FormPart::Field(_)));
+        let wanted = row || needed;
         let result = if visible {
             let outer_id = (
                 self.id_wanted.replace(wanted),
                 self.tag_written,
                 self.late_id.replace(false),
+                self.id_needed.replace(needed),
             );
             self.tag_written = false;
             let enabled = self.enabled;
@@ -2257,7 +2339,8 @@ impl<'r> RenderContext<'r> {
             self.enabled = enabled;
             let late = self.late_id.get();
             let unwritten = markup.is_labelled() && !row && !self.tag_written && self.mode == Mode::Development;
-            let (id_wanted, tag_written, late_id) = outer_id;
+            let (id_wanted, tag_written, late_id, id_needed) = outer_id;
+            self.id_needed.set(id_needed);
             self.id_wanted.set(id_wanted);
             self.tag_written = tag_written;
             self.late_id.set(late_id);
@@ -2290,6 +2373,7 @@ impl<'r> RenderContext<'r> {
         self.scope.pop();
         self.changes.clear();
         self.lead.clear();
+        self.shape = None;
         self.path.pop();
         result
     }
@@ -2918,6 +3002,40 @@ impl<'r> RenderContext<'r> {
         self.change(name.into(), ChangeKind::Remove, false);
     }
 
+    /// Names the next element opened `name` in place of its template's name, as
+    /// [`ComponentExt::element_name`](crate::ComponentExt::element_name) does (#1141). Set it before the element opens;
+    /// [`close_tag`](Self::close_tag) of the same markup writes the same name.
+    pub fn name_element(&mut self, name: &'static str) {
+        self.shape = Some(Shape::Named(name));
+    }
+
+    /// Leaves out the tags of the next element opened, whose body still renders, as
+    /// [`ComponentExt::body_only_when`](crate::ComponentExt::body_only_when) does (#1141).
+    pub fn leave_out_element(&mut self) {
+        self.shape = Some(Shape::BodyOnly);
+    }
+
+    /// Whether the next element opened, `markup`'s, is named `name` as it is written.
+    pub(crate) fn writes_element(&self, markup: &Markup, name: &str) -> bool {
+        match self.shape {
+            Some(Shape::Named(named)) => named.eq_ignore_ascii_case(name),
+            _ => markup.element().is_some_and(|element| element.is(name)),
+        }
+    }
+
+    /// Refuses `shape` for the element of `markup`, which says why.
+    fn refuse_shape(&mut self, shape: Shape, markup: &Markup, why: &str) {
+        let what = match shape {
+            Shape::Named(name) => format!("cannot name its element `{name}`"),
+            Shape::BodyOnly => "cannot leave its element out".to_owned(),
+        };
+        let error = Error::new(
+            ErrorKind::Internal,
+            format!("the component `{}` at {} {what}: {why}", self.path, markup.location()),
+        );
+        self.refused.get_or_insert(error);
+    }
+
     /// Writes what `write` writes first in the body of the next element opened, before what the component puts there
     /// (#1028): for a decoration that shows more than attributes, as an icon before a link's text. An element without a
     /// body, as an `<input>`, gets none of it.
@@ -3084,7 +3202,28 @@ impl<'r> RenderContext<'r> {
         let lead = std::mem::take(&mut self.lead);
         changes.sort_by_key(|change| change.behavior);
         let ajax = std::mem::take(&mut self.ajax);
-        let element = markup.element().filter(|_| markup.has_tag())?;
+        let shape = self.shape.take();
+        let element = markup.element().filter(|_| markup.has_tag());
+        if let Some(shape) = shape {
+            let why = match element {
+                Some(element) => fixed_element(element.name()).or(match shape {
+                    Shape::Named(name) => fixed_element(name),
+                    Shape::BodyOnly => None,
+                }),
+                None => matches!(shape, Shape::Named(_)).then_some("it writes none"),
+            };
+            if let Some(why) = why {
+                self.refuse_shape(shape, markup, why);
+            }
+        }
+        let element = element?;
+        if let Some(shape) = shape {
+            self.shaped.push((address(markup), self.path.depth(), shape));
+        }
+        let name = match shape {
+            Some(Shape::Named(named)) => Some(named),
+            _ => name,
+        };
         // What Bails wrote on the tag, which the component listeners may not change (#181).
         let owned: Vec<Cow<'static, str>> = if self.components.is_empty() {
             Vec::new()
@@ -3149,6 +3288,22 @@ impl<'r> RenderContext<'r> {
                 });
             }
             apply_change(&mut attributes, change.name, change.kind);
+        }
+        if matches!(shape, Some(Shape::BodyOnly)) {
+            let behaves = attributes.iter().any(|(name, _)| name.starts_with("data-bails-"));
+            if behaves || self.id_needed.get() {
+                let why = if behaves {
+                    "it has Ajax behaviors, which need it"
+                } else {
+                    "its markup id is needed, as by a field, by `with_markup_id` or by a label"
+                };
+                self.refuse_shape(Shape::BodyOnly, markup, why);
+            }
+            self.out.push_raw(&lead);
+            return None;
+        }
+        if element.is("a") && name.is_some_and(|name| !name.eq_ignore_ascii_case("a")) {
+            attributes.retain(|(name, _)| !LINK_ATTRIBUTES.iter().any(|link| name.eq_ignore_ascii_case(link)));
         }
         if let Some((_, id)) = self.label.as_ref().filter(|(at, _)| *at == address(markup))
             && !attributes.iter().any(|(name, _)| name.eq_ignore_ascii_case("for"))
@@ -3328,6 +3483,13 @@ impl<'r> RenderContext<'r> {
 
     /// [`close_tag`](Self::close_tag), the element named `name` in place of its own, when given.
     fn close_tag_as(&mut self, markup: &Markup, name: Option<&str>) {
+        let own = (address(markup), self.path.depth());
+        let shape = self.shaped.pop_if(|(address, depth, _)| (*address, *depth) == own);
+        let name = match shape {
+            Some((.., Shape::BodyOnly)) => return,
+            Some((.., Shape::Named(named))) => Some(named),
+            None => name,
+        };
         if let Some(element) = markup.element().filter(|_| markup.has_tag())
             && element.kind() != ElementKind::Void
         {
