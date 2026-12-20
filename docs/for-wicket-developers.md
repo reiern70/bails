@@ -268,7 +268,8 @@ Wicket's pages show a change at the next reload by hand. `AppBuilder::live_reloa
 themselves in development: each subscribes, in its `<html>`, to the application's own topic, and its connection to
 the server (#13) looks at the files at the poll interval, at least 100 ms apart. When a template a page rendered, an
 asset or a file of the texts changed, the application pushes a reload to its pages. It needs the runtime's timer,
-which `bails-axum` gives; an error page does not reload by itself yet (#291), and production never does.
+which `bails-axum` gives. A development error page reloads too, when the browser keeps its session; production
+never does.
 
 ## Pages and `PageParameters`
 
@@ -2226,8 +2227,6 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
   the page's root and the application; the lifecycle hooks of requests, pages, rendering, sessions and the application
   are `RequestListener`, `PageListener`, `ComponentListener`, `SessionListener` and `ApplicationListener` (#181).
 - Fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
-- A text as an argument of another, as a `StringResourceModel` among another's parameters: a `Text`'s arguments are
-  text and numbers, [#364](https://github.com/reiern70/bails/issues/364).
 - A duplicated tab that keeps a copy of the page it shows, as Wicket 1.4's multi-window support gave a new window,
   [#318](https://github.com/reiern70/bails/issues/318).
 - Messages that follow the browser to the next page and render on the server, as `Session.info` across a redirect:

@@ -236,6 +236,13 @@ pub(crate) async fn scoped<F: Future>(scope: Option<Arc<Scope>>, future: F) -> F
     .await
 }
 
+/// Runs `work` with no request as the current one, as a document rendered outside a page does (#1124).
+pub(crate) fn outside<T>(work: impl FnOnce() -> T) -> T {
+    let mut none = None;
+    let _entered = Entered::enter(&mut none);
+    work()
+}
+
 /// A scope set on the thread, which puts back the one before when it is dropped.
 struct Entered<'a> {
     /// The scope set, while it is out; the one before, while it is in.

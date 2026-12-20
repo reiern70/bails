@@ -5,11 +5,11 @@ use std::future::ready;
 use std::marker::PhantomData;
 
 use super::{
-    Convert, DisabledValues, DisabledWhen, Field, FormPart, INVALID_CLASS, NeverDisabled, RESERVED_NAMES,
-    ValidationError, Validator,
+    Checked, Checks, Convert, Converter, DisabledValues, DisabledWhen, Field, FormPart, INVALID_CLASS, NeverDisabled,
+    RESERVED_NAMES, TypeConverter, Unchecked, ValidationError, Validator,
 };
 use crate::{
-    Binding, BoxFuture, Component, Error, ErrorKind, Language, Markup, Model, PageContext, Place, RenderContext, Result,
+    Binding, BoxFuture, Component, Error, ErrorKind, Markup, Model, PageContext, Place, RenderContext, Result,
 };
 
 /// Refuses an element other than those named `names`, for `what`, such as "a TextField".
@@ -84,12 +84,14 @@ fn limit_length(markup: &Markup, cx: &mut RenderContext<'_>, max: usize) {
 }
 
 /// What a text field and a text area share: their lens, whether they are required, their validators, whether they
-/// trim their input, whether they read and write it in the request's locale, and the most characters they take.
-struct TextInput<L, T> {
+/// trim their input, what converts it, and the most characters they take.
+struct TextInput<L, T, C = TypeConverter> {
     lens: L,
     required: bool,
     validators: Vec<Box<dyn Validator<T>>>,
     trim: bool,
+    converter: C,
+    /// Whether the text is the one people type in the request's locale, which some inputs never send.
     localized: bool,
     max_length: usize,
 }
@@ -101,8 +103,24 @@ impl<L, T> TextInput<L, T> {
             required: false,
             validators: Vec::new(),
             trim,
+            converter: TypeConverter::default(),
             localized: false,
             max_length,
+        }
+    }
+}
+
+impl<L, T, C> TextInput<L, T, C> {
+    /// The same input, converted by `converter`.
+    fn converter<D>(self, converter: D) -> TextInput<L, T, D> {
+        TextInput {
+            lens: self.lens,
+            required: self.required,
+            validators: self.validators,
+            trim: self.trim,
+            converter,
+            localized: false,
+            max_length: self.max_length,
         }
     }
 
@@ -110,15 +128,14 @@ impl<L, T> TextInput<L, T> {
     fn text<S, K>(&self, state: &S, cx: &RenderContext<'_>) -> String
     where
         L: Binding<S, K, Value = T>,
-        T: Convert,
+        C: Converter<T>,
     {
         match cx.input() {
             Some(input) => input.first().cloned().unwrap_or_default(),
-            None if self.localized => self
+            None => self
                 .lens
-                .read(state, |value| value.to_text(cx.locale()))
+                .read(state, |value| self.converter.write(value, cx))
                 .unwrap_or_default(),
-            None => self.lens.read(state, T::to_input).unwrap_or_default(),
         }
     }
 
@@ -126,11 +143,11 @@ impl<L, T> TextInput<L, T> {
         &self,
         input: &[String],
         state: &mut S,
-        locale: &Language,
+        cx: &PageContext<'_>,
     ) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = T>,
-        T: Convert,
+        C: Converter<T>,
     {
         let sent = input.first().map_or("", String::as_str);
         let text = if self.trim { sent.trim() } else { sent };
@@ -138,15 +155,11 @@ impl<L, T> TextInput<L, T> {
             if self.required {
                 return Err(ValidationError::required());
             }
-            T::empty().ok_or_else(ValidationError::required)?
+            self.converter.empty().ok_or_else(ValidationError::required)?
         } else {
-            let value = if self.localized {
-                T::from_text(text, locale)?
-            } else {
-                T::from_input(text)?
-            };
+            let value = self.converter.read(text, cx)?;
             for validator in &self.validators {
-                validator.validate(&value)?;
+                validator.validate_in(&value, cx)?;
             }
             value
         };
@@ -181,8 +194,8 @@ impl<L, T> TextInput<L, T> {
 /// # of(quantity);
 /// # of(note);
 /// ```
-pub struct TextField<L, T, K = Place> {
-    input: TextInput<L, T>,
+pub struct TextField<L, T, K = Place, C = TypeConverter> {
+    input: TextInput<L, T, C>,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -194,7 +207,9 @@ impl<L, T, K> TextField<L, T, K> {
             _kind: PhantomData,
         }
     }
+}
 
+impl<L, T, K, C> TextField<L, T, K, C> {
     /// The same field, which takes at most `max` characters, in place of [`TEXT_FIELD_MAX_LENGTH`] (#379): a
     /// [`Length`](super::Length) validator checks a text's length as a rule of the application; this guards what the
     /// server takes at all, before conversion, of any type. A line break sent as CRLF counts as one character.
@@ -224,6 +239,17 @@ impl<L, T, K> TextField<L, T, K> {
         self
     }
 
+    /// The same field, whose text `converter` reads and writes in place of the type's [`Convert`] (#1085), as a length
+    /// in the unit given around the field: see [`Converter`].
+    pub fn converter<D: Converter<T>>(self, converter: D) -> TextField<L, T, K, D> {
+        TextField {
+            input: self.input.converter(converter),
+            _kind: PhantomData,
+        }
+    }
+}
+
+impl<L, T, K> TextField<L, T, K> {
     /// The same field, which reads and writes its text as people type it in the request's locale (#244), with the
     /// value's [`Convert::from_text`] and [`Convert::to_text`]: `1234,5` and `31/12/2026` in Spain, `1234.5` and
     /// `12/31/2026` in Panama, as Wicket's converters do in the session's locale. A number is read strictly in the
@@ -241,6 +267,7 @@ impl<L, T, K> TextField<L, T, K> {
     /// # of(price);
     /// ```
     pub fn localized(mut self) -> Self {
+        self.input.converter.localized = true;
         self.input.localized = true;
         self
     }
@@ -249,10 +276,10 @@ impl<L, T, K> TextField<L, T, K> {
 /// The types of `<input>` the browser sends in a format of its own, which a localized field cannot read.
 const TYPED_INPUTS: [&str; 7] = ["number", "date", "time", "datetime-local", "month", "week", "range"];
 
-impl<S, L, T, K> Component<S> for TextField<L, T, K>
+impl<S, L, T, K, C> Component<S> for TextField<L, T, K, C>
 where
     L: Binding<S, K, Value = T>,
-    T: Convert,
+    C: Converter<T>,
 {
     fn deaf() -> bool {
         true
@@ -296,10 +323,10 @@ where
     }
 }
 
-impl<S, L, T, K> Field<S> for TextField<L, T, K>
+impl<S, L, T, K, C> Field<S> for TextField<L, T, K, C>
 where
     L: Binding<S, K, Value = T>,
-    T: Convert,
+    C: Converter<T>,
 {
     fn update<'a>(
         &'a self,
@@ -307,7 +334,7 @@ where
         state: &'a mut S,
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.input.update(input, state, cx.locale())))
+        Box::pin(ready(self.input.update(input, state, cx)))
     }
 
     fn max_length(&self) -> Option<usize> {
@@ -321,8 +348,8 @@ where
 /// It takes at most [`TEXT_AREA_MAX_LENGTH`] characters, 16 384, unless [`max_length`](Self::max_length) says another
 /// number, and writes it as its `maxlength`, as a [`TextField`] does (#379). A text area that takes more needs a
 /// larger [`state_limit`](crate::AppBuilder::state_limit) too, when its text goes into the page's state.
-pub struct TextArea<L, T, K = Place> {
-    input: TextInput<L, T>,
+pub struct TextArea<L, T, K = Place, C = TypeConverter> {
+    input: TextInput<L, T, C>,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -334,7 +361,9 @@ impl<L, T, K> TextArea<L, T, K> {
             _kind: PhantomData,
         }
     }
+}
 
+impl<L, T, K, C> TextArea<L, T, K, C> {
     /// The same text area, which takes at most `max` characters, in place of [`TEXT_AREA_MAX_LENGTH`] (#379), a line
     /// break counting as one.
     pub fn max_length(mut self, max: usize) -> Self {
@@ -353,12 +382,20 @@ impl<L, T, K> TextArea<L, T, K> {
         self.input.validators.push(Box::new(validator));
         self
     }
+
+    /// The same text area, whose text `converter` reads and writes, as [`TextField::converter`]'s.
+    pub fn converter<D: Converter<T>>(self, converter: D) -> TextArea<L, T, K, D> {
+        TextArea {
+            input: self.input.converter(converter),
+            _kind: PhantomData,
+        }
+    }
 }
 
-impl<S, L, T, K> Component<S> for TextArea<L, T, K>
+impl<S, L, T, K, C> Component<S> for TextArea<L, T, K, C>
 where
     L: Binding<S, K, Value = T>,
-    T: Convert,
+    C: Converter<T>,
 {
     fn deaf() -> bool {
         true
@@ -390,10 +427,10 @@ where
     }
 }
 
-impl<S, L, T, K> Field<S> for TextArea<L, T, K>
+impl<S, L, T, K, C> Field<S> for TextArea<L, T, K, C>
 where
     L: Binding<S, K, Value = T>,
-    T: Convert,
+    C: Converter<T>,
 {
     fn update<'a>(
         &'a self,
@@ -401,7 +438,7 @@ where
         state: &'a mut S,
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.input.update(input, state, cx.locale())))
+        Box::pin(ready(self.input.update(input, state, cx)))
     }
 
     fn max_length(&self) -> Option<usize> {
@@ -510,7 +547,7 @@ where
         state: &'a mut S,
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.input.update(input, state, cx.locale())))
+        Box::pin(ready(self.input.update(input, state, cx)))
     }
 
     fn max_length(&self) -> Option<usize> {
@@ -526,9 +563,10 @@ where
 ///
 /// It sets the element's `name`, and `checked` while it is checked. The browser sends a check box only when it is
 /// checked, with any value; [required](Self::required), it must be checked, as "I accept the terms".
-pub struct CheckBox<L, K = Place> {
+pub struct CheckBox<L, K = Place, W = Unchecked> {
     lens: L,
     required: bool,
+    checks: W,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -538,20 +576,35 @@ impl<L, K> CheckBox<L, K> {
         Self {
             lens,
             required: false,
+            checks: Unchecked,
             _kind: PhantomData,
         }
     }
+}
 
+impl<L, K, W> CheckBox<L, K, W> {
     /// The same check box, which must be checked.
     pub fn required(mut self) -> Self {
         self.required = true;
         self
     }
+
+    /// The same check box, which also checks whether it is checked with `validator` (#1148), after those it has. The first that fails
+    /// gives the field's error.
+    pub fn validator<V>(self, validator: V) -> CheckBox<L, K, Checked<W, V>> {
+        CheckBox {
+            lens: self.lens,
+            required: self.required,
+            checks: Checked(self.checks, validator),
+            _kind: PhantomData,
+        }
+    }
 }
 
-impl<S, L, K> Component<S> for CheckBox<L, K>
+impl<S, L, K, W> Component<S> for CheckBox<L, K, W>
 where
     L: Binding<S, K, Value = bool>,
+    W: Checks<bool>,
 {
     fn deaf() -> bool {
         true
@@ -585,22 +638,24 @@ where
     }
 }
 
-impl<S, L, K> Field<S> for CheckBox<L, K>
+impl<S, L, K, W> Field<S> for CheckBox<L, K, W>
 where
     L: Binding<S, K, Value = bool>,
+    W: Checks<bool>,
 {
     fn update<'a>(
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
         let checked = !input.is_empty();
         let result = if self.required && !checked {
             Err(ValidationError::required())
         } else {
-            self.lens.write(state, checked);
-            Ok(())
+            self.checks.check(&checked, cx).map(|()| {
+                self.lens.write(state, checked);
+            })
         };
         Box::pin(ready(result))
     }
@@ -681,12 +736,13 @@ where
 /// # fn of<C: bails::Component<Address>>(_: C) {}
 /// # of(country);
 /// ```
-pub struct DropDownChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place> {
+pub struct DropDownChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place, W = Unchecked> {
     lens: L,
     choices: M,
     renderer: R,
     disabled: D,
     required: bool,
+    checks: W,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -700,32 +756,35 @@ impl<L, M, K> DropDownChoice<L, M, DisplayChoices, NeverDisabled, K> {
             renderer: DisplayChoices,
             disabled: NeverDisabled,
             required: false,
+            checks: Unchecked,
             _kind: PhantomData,
         }
     }
 }
 
-impl<L, M, R, D, K> DropDownChoice<L, M, R, D, K> {
+impl<L, M, R, D, K, W> DropDownChoice<L, M, R, D, K, W> {
     /// The same drop-down choice, its choices shown by `renderer`.
-    pub fn renderer<R2>(self, renderer: R2) -> DropDownChoice<L, M, R2, D, K> {
+    pub fn renderer<R2>(self, renderer: R2) -> DropDownChoice<L, M, R2, D, K, W> {
         DropDownChoice {
             lens: self.lens,
             choices: self.choices,
             renderer,
             disabled: self.disabled,
             required: self.required,
+            checks: self.checks,
             _kind: PhantomData,
         }
     }
 
     /// The same drop-down choice, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
-    pub fn disabled_when<D2>(self, disabled: D2) -> DropDownChoice<L, M, R, D2, K> {
+    pub fn disabled_when<D2>(self, disabled: D2) -> DropDownChoice<L, M, R, D2, K, W> {
         DropDownChoice {
             lens: self.lens,
             choices: self.choices,
             renderer: self.renderer,
             disabled,
             required: self.required,
+            checks: self.checks,
             _kind: PhantomData,
         }
     }
@@ -735,14 +794,30 @@ impl<L, M, R, D, K> DropDownChoice<L, M, R, D, K> {
         self.required = true;
         self
     }
+
+    /// The same drop-down choice, which also checks the choice with `validator` (#1148), after those it has. The first that fails
+    /// gives the field's error. An empty choice is not checked: whether it may be is what
+    /// [`required`](Self::required) says.
+    pub fn validator<V>(self, validator: V) -> DropDownChoice<L, M, R, D, K, Checked<W, V>> {
+        DropDownChoice {
+            lens: self.lens,
+            choices: self.choices,
+            renderer: self.renderer,
+            disabled: self.disabled,
+            required: self.required,
+            checks: Checked(self.checks, validator),
+            _kind: PhantomData,
+        }
+    }
 }
 
-impl<S, L, M, R, D, T, K> Component<S> for DropDownChoice<L, M, R, D, K>
+impl<S, L, M, R, D, T, K, W> Component<S> for DropDownChoice<L, M, R, D, K, W>
 where
     L: Binding<S, K, Value = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     D: DisabledWhen<S, T>,
+    W: Checks<T>,
 {
     fn deaf() -> bool {
         true
@@ -761,20 +836,21 @@ where
     }
 }
 
-impl<S, L, M, R, D, T, K> Field<S> for DropDownChoice<L, M, R, D, K>
+impl<S, L, M, R, D, T, K, W> Field<S> for DropDownChoice<L, M, R, D, K, W>
 where
     L: Binding<S, K, Value = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     D: DisabledWhen<S, T>,
+    W: Checks<T>,
 {
     fn update<'a>(
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.choose(input, state)))
+        Box::pin(ready(self.choose(input, state, cx)))
     }
 }
 
@@ -814,7 +890,7 @@ pub(super) fn render_select<T, R: ChoiceRenderer<T>>(
     Ok(())
 }
 
-impl<L, M, R, D, K> DropDownChoice<L, M, R, D, K> {
+impl<L, M, R, D, K, W> DropDownChoice<L, M, R, D, K, W> {
     /// Renders the `<select>`, of the component `what`, for the error of an element it does not take.
     pub(super) fn render_as<S, T>(
         &self,
@@ -838,12 +914,18 @@ impl<L, M, R, D, K> DropDownChoice<L, M, R, D, K> {
     }
 
     /// Writes the choice whose option's value is the first of `input` into `state`.
-    pub(super) fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
+    pub(super) fn choose<S, T>(
+        &self,
+        input: &[String],
+        state: &mut S,
+        cx: &PageContext<'_>,
+    ) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = T>,
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
         D: DisabledWhen<S, T>,
+        W: Checks<T>,
     {
         let choices = self.choices.get(state);
         let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
@@ -855,6 +937,9 @@ impl<L, M, R, D, K> DropDownChoice<L, M, R, D, K> {
             .into_iter()
             .find(|choice| self.renderer.value(choice) == sent)
             .ok_or_else(|| ValidationError::new("not-a-choice"))?;
+        if !sent.is_empty() {
+            self.checks.check(&choice, cx)?;
+        }
         self.lens.write(state, choice);
         Ok(())
     }

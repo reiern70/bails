@@ -32,7 +32,7 @@ use bails::form::{FormTextsExt, Length};
 use bails::{
     Answer, App, AppBuilder, Args, Button, Component, ComponentExt, Container, DataPage, Error, ErrorKind,
     EventContext, FeedbackPanel, Form, InState, Label, Language, Link, ListView, Loaded, Mode, PageContext, Resource,
-    ResourceContext, Result, TextArea, TextField, Texts, lens, template,
+    ResourceContext, Result, Text, TextArea, TextField, Texts, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
@@ -202,9 +202,7 @@ fn sign(page: &mut View, cx: &mut EventContext<'_>) {
     if let Ok(mut visitor) = cx.session::<Visitor>() {
         visitor.name = Some(name.clone());
     }
-    if let Ok(thanks) = cx.text_with("thanks", &Args::new().with("name", name)) {
-        cx.success(thanks);
-    }
+    cx.success(Text::new("thanks").with("name", name));
 }
 
 /// The guestbook's entries as JSON, newest first, to download: the resource at `/entries.json`. It answers at a URL of

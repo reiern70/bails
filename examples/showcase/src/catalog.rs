@@ -115,17 +115,10 @@ const fn shown(id: &'static str, category: Category, path: &'static str, source:
     }
 }
 
-const fn coming(id: &'static str, category: Category, issue: u32) -> Demo {
-    Demo {
-        id,
-        category,
-        status: Status::Coming { issue },
-    }
-}
-
 /// Every demo, in order.
 pub const DEMOS: [Demo; 42] = [
     scripted("address-book", Category::Examples, "/address-book", "address_book.rs"),
+    shown("shop", Category::Examples, "/shop", "shop.rs"),
     shown("json-grid", Category::Data, "/dynamic-data-table", "json_grid.rs"),
     shown("bean-grid", Category::Data, "/bean-dynamic-data-table", "bean_grid.rs"),
     shown("crud", Category::Data, "/crud", "crud.rs"),
@@ -166,7 +159,6 @@ pub const DEMOS: [Demo; 42] = [
         "/rich-text-editor",
         "rich_text_editor.rs",
     ),
-    coming("ckeditor", Category::Forms, 423),
     shown("wizard", Category::Forms, "/wizard", "wizard.rs"),
     shown("double-submit", Category::Forms, "/double-submit", "double_submit.rs"),
     scripted("scrollbar", Category::Layout, "/scrollbar", "scrollbar.rs"),
@@ -222,7 +214,8 @@ impl Demo {
     /// the home page, else the [name](Self::name_key).
     pub fn title_key(&self) -> String {
         match self.id {
-            "json-infinite-list" | "master-detail" | "modal-dialog" | "theme-editor" | "tree" | "tree-grid" => {
+            "json-infinite-list" | "shop" | "master-detail" | "modal-dialog" | "theme-editor" | "tree"
+            | "tree-grid" => {
                 format!("demo-{}-title", self.id)
             }
             _ => self.name_key(),
@@ -234,6 +227,7 @@ impl Demo {
         !matches!(
             self.id,
             "address-book"
+                | "shop"
                 | "bean-grid"
                 | "master-detail"
                 | "downloads"
@@ -254,6 +248,7 @@ impl Demo {
     pub fn explanation_keys(&self) -> Vec<String> {
         let paragraphs = match self.id {
             "address-book" => 9,
+            "shop" => 1,
             "json-grid" => 32,
             "bean-grid" => 9,
             "json-infinite-list" => 10,
@@ -417,8 +412,10 @@ mod tests {
         let bean_grid = Demo::of("bean-grid").unwrap();
         let address_book = Demo::of("address-book").unwrap();
         assert_eq!(address_book.previous(), None);
-        assert_eq!(address_book.next(), Some(json_grid));
-        assert_eq!(json_grid.previous(), Some(address_book));
+        let shop = Demo::of("shop").unwrap();
+        assert_eq!(address_book.next(), Some(shop));
+        assert_eq!(shop.next(), Some(json_grid));
+        assert_eq!(json_grid.previous(), Some(shop));
         assert_eq!(json_grid.next(), Some(bean_grid));
         let tree_grid = Demo::of("tree-grid").unwrap();
         let master_detail = Demo::of("master-detail").unwrap();
@@ -466,9 +463,6 @@ mod tests {
             dropdown.source_url().as_deref(),
             Some("https://github.com/reiern70/bails/blob/main/examples/showcase/src/dropdown.rs")
         );
-        assert_eq!(
-            Demo::of("ckeditor").unwrap().issue_url().as_deref(),
-            Some("https://github.com/reiern70/bails/issues/423")
-        );
+        assert_eq!(Demo::of("ckeditor"), None);
     }
 }

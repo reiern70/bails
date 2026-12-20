@@ -95,6 +95,9 @@ use crate::theme::{Theme, ThemeError, ThemeLabels};
 #[bails::template("theme_editor.html")]
 struct EditorView;
 
+#[bails::template("compact.html")]
+struct CompactView;
+
 /// The editor's style sheet, `theme_editor.css`, this crate's own, not Advanced Widgets' (#119): its settings, its
 /// properties in columns, its preview and its export.
 pub(crate) static THEME_EDITOR_CSS: Asset = Asset::new(
@@ -174,6 +177,7 @@ pub struct ThemeEditor<S> {
     starts: Arc<Vec<Theme>>,
     preview: Option<Arc<dyn Component<S>>>,
     on_edit: Option<Handler<S>>,
+    compact: bool,
     view: Box<dyn Component<S>>,
 }
 
@@ -189,6 +193,7 @@ impl<S: Send + Sync + 'static> ThemeEditor<S> {
             starts,
             preview: None,
             on_edit: None,
+            compact: false,
             view,
         }
     }
@@ -214,8 +219,22 @@ impl<S: Send + Sync + 'static> ThemeEditor<S> {
         self.reassemble()
     }
 
+    /// The same editor in a compact form, as Advanced Widgets': each property by its short name beside its color
+    /// picker, or its text when it is no plain color; the class, the style sheet and its copy. It has no choice of
+    /// the theme it starts from, which the application offers, no name of the theme, no check of the contrasts and no
+    /// Rust (#1073).
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self.reassemble()
+    }
+
     fn reassemble(mut self) -> Self {
-        self.view = assemble(&self.theme, &self.starts, self.preview.clone(), self.on_edit.clone());
+        let (preview, on_edit) = (self.preview.clone(), self.on_edit.clone());
+        self.view = if self.compact {
+            assemble_compact(&self.theme, preview, on_edit)
+        } else {
+            assemble(&self.theme, &self.starts, preview, on_edit)
+        };
         self
     }
 }
@@ -223,6 +242,9 @@ impl<S: Send + Sync + 'static> ThemeEditor<S> {
 impl<S: Send + Sync + 'static> Component<S> for ThemeEditor<S> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         cx.append_attribute("class", "antilia-theme-editor", " ");
+        if self.compact {
+            cx.append_attribute("class", "antilia-theme-editor-compact", " ");
+        }
         self.view.render(markup, state, cx)
     }
 
@@ -340,15 +362,7 @@ fn assemble<S: Send + Sync + 'static>(
         theme: theme.clone(),
         on_edit: on_edit.clone(),
     };
-    let scheme = {
-        let on_edit = on_edit.clone();
-        Dropdown::new(Place::dark(theme.clone()), |_: &S| vec![false, true])
-            .renderer(SchemeLabels)
-            .required()
-            .on_update("change", move |state: &mut S, cx: &mut EventContext<'_>| {
-                edited(state, cx, on_edit.as_ref(), &[SAMPLE]);
-            })
-    };
+    let scheme = scheme(theme, on_edit.clone(), SchemeLabels);
     let name = named(Place::name(theme.clone()), read_name, NAME_ERROR, on_edit.clone());
     let class = named(Place::class(theme.clone()), read_class, CLASS_ERROR, on_edit.clone());
     let properties = {
@@ -423,6 +437,138 @@ fn assemble<S: Send + Sync + 'static>(
         })
         .with_markup_id(),
     })
+}
+
+/// The parts of the compact editor, those of the full one it has at the same paths.
+fn assemble_compact<S: Send + Sync + 'static>(
+    theme: &Edited<S>,
+    preview: Option<Arc<dyn Component<S>>>,
+    on_edit: Option<Handler<S>>,
+) -> Box<dyn Component<S>> {
+    let properties = {
+        let (theme, on_edit) = (theme.clone(), on_edit.clone());
+        ListView::new(
+            |_: &S| compact_names(),
+            move |name: &'static str| compact_row(&theme, name, on_edit.clone()),
+        )
+    };
+    let apply = Button::new(|_: &mut S, cx: &mut EventContext<'_>| {
+        let editor = editor_of(cx.path());
+        cx.add(editor.as_str());
+    });
+    let css = {
+        let theme = theme.clone();
+        move |state: &S| {
+            theme
+                .get(state)
+                .map(|edited| File::Css.text(edited))
+                .unwrap_or_default()
+        }
+    };
+    Box::new(CompactView {
+        sheet: Sheet { theme: theme.clone() },
+        probe: Probe {
+            theme: theme.clone(),
+            on_edit: on_edit.clone(),
+        },
+        form: Form::new(compact_view::Form {
+            properties,
+            class: named(Place::class(theme.clone()), read_class, CLASS_ERROR, on_edit),
+            class_error: FeedbackPanel::of("class"),
+            apply: dressed(apply, &[Part::BUTTON, Part::BUTTON_PRIMARY]),
+        })
+        .on_error(|_: &mut S, cx: &mut EventContext<'_>| {
+            let editor = editor_of(cx.path());
+            cx.add(editor.as_str());
+        }),
+        contrast: hidden(),
+        export: Container::new(compact_view::Export {
+            css: dressed(Label::new(css.clone()), &[Part::THEME_EDITOR_CSS]),
+            css_copy: dressed(Clipboard::copying(css), &[Part::THEME_EDITOR_COPY]),
+        })
+        .with_markup_id(),
+        sample: Sample {
+            theme: theme.clone(),
+            preview,
+        },
+    })
+}
+
+/// A part of the full editor the compact one does not show, at the path the edits add.
+fn hidden<S: Send + Sync + 'static>() -> impl Component<S> {
+    Container::empty().with_markup_id().visible_when(|_: &S| false)
+}
+
+/// The names of the compact editor's rows: the properties', and the color scheme's after the veil's, as Advanced
+/// Widgets orders them.
+fn compact_names() -> Vec<&'static str> {
+    let mut names = Vec::with_capacity(Property::ALL.len() + 1);
+    for property in Property::ALL {
+        names.push(property.name());
+        if property == Property::Veil {
+            names.push(SCHEME);
+        }
+    }
+    names
+}
+
+/// A row of the compact editor, with its components.
+type CompactRow<S> = compact_view::form::Properties<
+    Box<dyn Component<S>>,
+    Message,
+    FeedbackPanel,
+    Box<dyn Component<S>>,
+    Box<dyn Component<S>>,
+    Box<dyn Component<S>>,
+>;
+
+/// The row `name` of the compact editor: what it is, then its picker, its text or the choice of the color scheme.
+fn compact_row<S: Send + Sync + 'static>(
+    theme: &Edited<S>,
+    name: &'static str,
+    on_edit: Option<Handler<S>>,
+) -> CompactRow<S> {
+    let variable = Box::new(
+        Label::new(move |_: &S| name.to_owned())
+            .set_attribute("title", move |_: &S| format!("{VARIABLE_PREFIX}{name}")),
+    );
+    let Some(property) = Property::named(name) else {
+        return compact_view::form::Properties {
+            variable,
+            description: Message(Cow::Borrowed("antilia-theme-editor-property-color-scheme")),
+            error: FeedbackPanel::within_parent(),
+            picker: Box::new(hidden()),
+            value: Box::new(hidden()),
+            scheme: Box::new(scheme(theme, on_edit, SchemeValues)),
+        };
+    };
+    let row = row(theme, property, on_edit);
+    compact_view::form::Properties {
+        variable,
+        description: row.description,
+        error: row.error,
+        picker: row.picker,
+        value: if property.has_picker() {
+            Box::new(hidden())
+        } else {
+            row.value
+        },
+        scheme: Box::new(hidden()),
+    }
+}
+
+/// The choice of light or dark.
+fn scheme<S: Send + Sync + 'static, L: ChoiceRenderer<bool> + 'static>(
+    theme: &Edited<S>,
+    on_edit: Option<Handler<S>>,
+    labels: L,
+) -> impl Component<S> + use<S, L> {
+    Dropdown::new(Place::dark(theme.clone()), |_: &S| vec![false, true])
+        .renderer(labels)
+        .required()
+        .on_update("change", move |state: &mut S, cx: &mut EventContext<'_>| {
+            edited(state, cx, on_edit.as_ref(), &[SAMPLE]);
+        })
 }
 
 /// The themes the editor offers to start from: `starts`, and the start of `edited` if they lack it.
@@ -841,6 +987,19 @@ impl ChoiceRenderer<bool> for SchemeLabels {
             "antilia-theme-editor-light"
         };
         cx.text(key).unwrap_or_else(|_| self.value(dark))
+    }
+}
+
+/// Light and dark as the style sheet writes them, the compact editor's labels.
+struct SchemeValues;
+
+impl ChoiceRenderer<bool> for SchemeValues {
+    fn value(&self, dark: &bool) -> String {
+        SchemeLabels.value(dark)
+    }
+
+    fn label(&self, dark: &bool, _cx: &RenderContext<'_>) -> String {
+        SchemeLabels.value(dark)
     }
 }
 

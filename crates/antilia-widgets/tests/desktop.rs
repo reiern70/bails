@@ -237,11 +237,13 @@ async fn the_desktop_writes_its_windows_taskbar_and_dialogs_for_the_module() {
     has(
         &taskbar,
         &[
-            r#"class="antilia-desktop-taskbar" role="toolbar" aria-label="Taskbar" aria-orientation="horizontal""#,
+            r#"class="antilia-desktop-taskbar" role="toolbar" aria-label="Windows" aria-orientation="horizontal""#,
             r#"data-action="grip""#,
             r#"data-action="menu""#,
             r#"data-action="launcher""#,
             r#"role="menu" data-launcher="" hidden="""#,
+            r#"role="group" data-group="kinds" aria-labelledby="bails-desktop-launcher-kinds""#,
+            r#"id="bails-desktop-launcher-kinds">Open a window</div>"#,
             r#"data-kind="note""#,
             ">A note</span>",
             r#"data-window="notes" aria-controls="bails-desktop:notes-window" aria-pressed="true" title="Notes""#,
@@ -260,8 +262,12 @@ async fn the_desktop_writes_its_windows_taskbar_and_dialogs_for_the_module() {
             r#"data-desktop-dialog="confirm" hidden>"#,
             r#"role="alertdialog""#,
             "{window}",
-            " has changes that are not saved",
+            " are not saved. Close the window and lose them?",
             r#"data-desktop-dialog="prompt" hidden>"#,
+            r#"data-text-rename-pane-title="Rename "#,
+            r#"data-text-new-pane-name="Pane "#,
+            "{number}",
+            "{pane}",
             r#"maxlength="40""#,
         ],
     );

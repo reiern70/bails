@@ -327,8 +327,7 @@ async fn a_column_resized_keeps_its_width_on_the_server() {
     );
     tab.wait_for(&format!("Math.abs({width} - {resized}) < 3")).await;
 
-    tab.run("window.before = true; location.reload()").await;
-    tab.wait_for("window.before === undefined").await;
+    tab.reload().await;
     ready(&tab).await;
     tab.wait_for(&format!("Math.abs({width} - {resized}) < 3")).await;
     assert!(browser.take_violations().is_empty());
@@ -406,8 +405,7 @@ async fn a_json_grid_loads_a_branchs_children_once_builds_their_rows_as_text_and
     );
     assert!(tab.eval::<bool>("window.kept === true").await, "no link was followed");
 
-    tab.run("window.before = true; location.reload()").await;
-    tab.wait_for("window.before === undefined").await;
+    tab.reload().await;
     ready(&tab).await;
     assert_eq!(
         tab.eval::<String>(JSON_ROWS).await,

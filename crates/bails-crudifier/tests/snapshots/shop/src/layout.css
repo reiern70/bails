@@ -93,16 +93,10 @@ h2 {
 }
 
 .admin-tables a {
-	display: block;
-	padding: 0.3em 0.5em;
-	border-radius: 0.3em;
+	justify-content: flex-start;
+	width: 100%;
 	overflow-wrap: anywhere;
-	text-decoration: none;
-}
-
-.admin-tables a:hover,
-.admin-tables a:focus-visible {
-	background: var(--antilia-theme-hover);
+	white-space: normal;
 }
 
 .admin-warning {
@@ -163,40 +157,13 @@ h2 {
 	font-weight: 600;
 }
 
-.field label > input:not([type="checkbox"]),
-.field label > textarea {
-	display: block;
-	width: 100%;
+.field label > :is(.antilia-input, .antilia-textarea) {
 	margin-top: 0.2em;
-	padding: 0.45em 0.6em;
-	border: 1px solid var(--antilia-theme-border);
-	border-radius: 0.3em;
-	background: var(--antilia-theme-surface);
-	color: var(--antilia-theme-text);
-	font: inherit;
-	font-weight: 400;
 }
 
-.field label > textarea {
+.field label > .antilia-textarea {
 	font-family: ui-monospace, monospace;
 	font-size: 0.9em;
-}
-
-.field label > input[type="checkbox"] {
-	width: 1.1em;
-	height: 1.1em;
-	margin: 0 0.4em 0 0;
-	accent-color: var(--antilia-theme-accent);
-	vertical-align: middle;
-}
-
-.field :is(input, textarea):focus-visible {
-	outline: 2px solid var(--antilia-theme-accent);
-	outline-offset: -1px;
-}
-
-.field :is(input, textarea)[aria-invalid="true"] {
-	border-color: var(--antilia-theme-error, #c62828);
 }
 
 .field > :is(.antilia-dropdown, .antilia-autocomplete, .antilia-datepicker) {

@@ -125,9 +125,10 @@ pub(crate) fn styles(head: &mut Head<'_>) {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DatePickerOptions {
-    /// A language tag such as `es-PA` whose region gives the first day of the week and whether the clock has 12
-    /// hours; the request's [locale](bails::RenderContext::locale) when `None`. The names and how a date is written
-    /// are the page's language's. A tag that is no language tag fails the page.
+    /// A language tag such as `ja-JP` whose locale gives the names of the months and the days, how a date is written and
+    /// read, the first day of the week and whether the clock has 12 hours (#457). When `None`, the names and how a date is
+    /// written are the page's language's, the rest the request's [locale](bails::RenderContext::locale)'s. The labels of
+    /// the buttons are always the page's language's. A tag that is no language tag fails the page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
     /// Whether it picks a time too: the template's `type="datetime-local"`. The server sets it from the template.
@@ -361,24 +362,31 @@ fn checked(bound: impl Display, name: &str) -> String {
     text
 }
 
-/// The calendar of the page's language, of the region of `options`' locale, else of `locale`, the request's (#375). A
-/// locale of `options` that is no language tag is the application's mistake, which fails the page.
+/// The locale of `options`, if any; one that is no language tag is the application's mistake, which fails the page.
+fn own_locale(options: &DatePickerOptions) -> Result<Option<Language>> {
+    let Some(tag) = &options.locale else {
+        return Ok(None);
+    };
+    Language::parse(tag).map(Some).ok_or_else(|| {
+        Error::new(
+            ErrorKind::Internal,
+            format!("a date picker's locale must be a language tag such as es-PA, not {tag:?}"),
+        )
+    })
+}
+
+/// The calendar of `options`' locale (#457), else of the page's language and the region of `locale`, the request's (#375).
 fn calendar_of(
     text: impl Fn(&str, Option<&Args>) -> Result<String>,
     locale: &Language,
     options: &DatePickerOptions,
 ) -> Result<Calendar> {
-    let configured = match &options.locale {
-        Some(tag) => Some(Language::parse(tag).ok_or_else(|| {
-            Error::new(
-                ErrorKind::Internal,
-                format!("a date picker's locale must be a language tag such as es-PA, not {tag:?}"),
-            )
-        })?),
-        None => None,
-    };
-    let locale = configured.as_ref().unwrap_or(locale);
-    let mut calendar = Calendar::of(text, locale, options.first_day_of_week, options.hour12)?;
+    let own = own_locale(options)?;
+    let region = own.as_ref().unwrap_or(locale);
+    let mut calendar = Calendar::of(text, region, options.first_day_of_week, options.hour12)?;
+    if let Some(own) = &own {
+        calendar = calendar.in_locale(own)?;
+    }
     if let Some(symbols) = &options.symbols {
         let symbols: Vec<String> = symbols.split_whitespace().map(str::to_owned).collect();
         if symbols.len() != 5 {
@@ -470,7 +478,7 @@ pub(crate) fn render_picker(
     let time = picked.time;
     let (min, max) = bounds(options, time)
         .map_err(|problem| Error::new(ErrorKind::Internal, format!("{}: {problem}", markup.location())))?;
-    let language = cx.language().to_string();
+    let language = own_locale(options)?.as_ref().unwrap_or(cx.language()).to_string();
     let locale = cx.locale().clone();
     let calendar = {
         let cx = &*cx;
@@ -515,9 +523,9 @@ where
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.take(input, state)))
+        Box::pin(ready(self.take(input, state, cx)))
     }
 }
 
@@ -534,7 +542,7 @@ fn no_date(text: &str) -> ValidationError {
 impl<L, T, K> DatePicker<L, T, K> {
     /// Reads the first of `input` strictly, converts it, checks it is in the range and the validators take it, and
     /// writes it into `state`.
-    fn take<S>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
+    fn take<S>(&self, input: &[String], state: &mut S, cx: &PageContext<'_>) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = T>,
         T: Convert,
@@ -575,14 +583,14 @@ impl<L, T, K> DatePicker<L, T, K> {
             return Err(ValidationError::new("antilia-datepicker-too-late").with("max", written(&max, time, &options)));
         }
         for validator in &self.validators {
-            validator.validate(&value)?;
+            validator.validate_in(&value, cx)?;
         }
         self.lens.write(state, value);
         Ok(())
     }
 }
 
-/// `moment` as the page's language writes it, in a message of the request being answered; ISO text where there is no
+/// `moment` as the box writes it, in a message of the request being answered; ISO text where there is no
 /// request or the texts have no calendar.
 pub(crate) fn written(moment: &Moment, time: bool, options: &DatePickerOptions) -> String {
     bails::current::request()
@@ -617,7 +625,7 @@ struct Drawing<'a> {
     max: Option<Moment>,
     /// The minutes the minute field steps by.
     step: u32,
-    /// The page's language, of the box's text.
+    /// The language of the box's text: the picker's own locale, else the page's.
     language: String,
     /// The zone shown next to the time of a zoned date picker.
     zone: Option<&'a str>,

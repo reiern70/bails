@@ -6,13 +6,14 @@ use crate::ajax::Call;
 use crate::announce::{Announcements, Reach};
 use crate::app::base::BasePath;
 use crate::app::prefix::UrlPrefix;
+use crate::app::push::Hub;
 use crate::app::routes::Routes;
 use crate::app::security;
 use crate::app::{Exchange, accept_language};
 use crate::client_info::ClientInfo;
 use crate::cookie::Cookie;
 use crate::download::{Download, Ordered};
-use crate::form::{Feedback, Level, Message, UploadedFiles, ValidationError};
+use crate::form::{Feedback, Level, Message, MessageText, UploadedFiles, ValidationError};
 use crate::given::{self, Gifts};
 use crate::push::{Audience, PageKey, Push};
 use crate::session::SessionCell;
@@ -30,6 +31,7 @@ pub struct Event {
     form: Params,
     refused: RefusedFiles,
     files: UploadedFiles,
+    sent_twice: bool,
 }
 
 /// The files of a submit the application refused (#66), by their fields' names.
@@ -48,6 +50,7 @@ impl Event {
             form: Params::new(),
             refused: RefusedFiles::default(),
             files: UploadedFiles::default(),
+            sent_twice: false,
         }
     }
 
@@ -67,6 +70,17 @@ impl Event {
     pub(crate) fn with_files(mut self, files: UploadedFiles) -> Self {
         self.files = files;
         self
+    }
+
+    /// The same event, a submit of a form that was sent already (#1043).
+    pub(crate) fn again(mut self) -> Self {
+        self.sent_twice = true;
+        self
+    }
+
+    /// Whether the event is a submit of a form that was sent already (#1043), as the server found or the client says.
+    pub(crate) fn is_sent_twice(&self) -> bool {
+        self.sent_twice || self.form.get(crate::ajax::SENT_TWICE_FIELD) == Some("1")
     }
 
     /// The files the submit brought for Bails' file fields (#177).
@@ -281,10 +295,14 @@ pub struct EventContext<'r> {
     feedback: Feedback,
     /// Whether a form refused its input, so the state goes back to what it was before the event (#9).
     rejected: bool,
+    /// What the page showed before a submit sent twice (#1043).
+    shown: Feedback,
     /// The depth of the form the component sits in, whose fields are named after their paths from it (#9).
     form: Option<usize>,
     /// The page instance the event is sent to (#13).
     instance: Option<InstanceId>,
+    /// This server's connections, which the page's socket is one of (#1031).
+    hub: Option<&'r Hub>,
     /// What the handler pushed, which goes once the event is handled (#13).
     pushes: Vec<(Audience, Push)>,
     /// The download the handler ordered (#179).
@@ -366,8 +384,10 @@ impl<'r> EventContext<'r> {
             prepended: Vec::new(),
             feedback: Feedback::new(),
             rejected: false,
+            shown: Feedback::new(),
             form: None,
             instance: None,
+            hub: None,
             pushes: Vec::new(),
             download: None,
             compression: None,
@@ -379,9 +399,10 @@ impl<'r> EventContext<'r> {
         }
     }
 
-    /// The context of an event sent to the page `instance` (#13).
-    pub(crate) fn for_page(mut self, instance: InstanceId) -> Self {
+    /// The context of an event sent to the page `instance` (#13), whose connection is one of `hub`'s.
+    pub(crate) fn for_page(mut self, instance: InstanceId, hub: &'r Hub) -> Self {
         self.instance = Some(instance);
+        self.hub = Some(hub);
         self
     }
 
@@ -389,6 +410,26 @@ impl<'r> EventContext<'r> {
     pub(crate) fn with_room(mut self, room: usize) -> Self {
         self.room = Some(room);
         self
+    }
+
+    /// The same context, of a submit sent twice, on a page that shows `shown` (#1043).
+    pub(crate) fn with_shown(mut self, shown: Feedback) -> Self {
+        self.shown = shown;
+        self
+    }
+
+    /// Keeps the errors the page shows for the form at `form` and what is in it, and gives the input kept with them;
+    /// `None` when there are none (#1043).
+    pub(crate) fn keep_errors(&mut self, form: &ComponentPath) -> Option<Vec<(ComponentPath, Vec<String>)>> {
+        let shown = std::mem::take(&mut self.shown);
+        let errors = shown.errors_in(form);
+        if errors.is_empty() {
+            return None;
+        }
+        for error in errors {
+            self.feedback.push(error);
+        }
+        Some(shown.into_input())
     }
 
     /// The bytes the feedback may take when a form refuses its input (#379); `None` for no limit.
@@ -692,8 +733,30 @@ impl<'r> EventContext<'r> {
         self.texts.find(&language, locale, &self.scope, &self.path, key, args)
     }
 
+    /// The text of `message` in the request's language (#361), as
+    /// [`RenderContext::message_text`](crate::RenderContext::message_text) gives it while rendering.
+    pub fn message_text(&self, message: &Message) -> Result<String> {
+        let (language, locale) = self.texts.of_component(self.given(), &self.language, &self.locale);
+        message.text_in(self.texts, &language, locale)
+    }
+
+    /// `message` as one the component the event was sent to adds; `None`, and the event fails, when its text is missing.
+    fn asked(&mut self, message: Message) -> Option<Message> {
+        if message.text().plain().is_some() {
+            return Some(message);
+        }
+        let message = message.asked_by(&self.path, &self.scope);
+        match self.message_text(&message) {
+            Ok(wording) => Some(message.worded(wording)),
+            Err(error) => {
+                self.fail(error);
+                None
+            }
+        }
+    }
+
     /// Adds a message of `level` for the component the event was sent to, as [`message_for`](Self::message_for).
-    pub fn message(&mut self, level: Level, text: impl Into<String>) {
+    pub fn message(&mut self, level: Level, text: impl Into<MessageText>) {
         let path = self.path.clone();
         self.message_for(path, level, text);
     }
@@ -701,28 +764,35 @@ impl<'r> EventContext<'r> {
     /// Adds a message of `level` for the component at `path`, which the page shows next, in its
     /// [`FeedbackPanel`](crate::form::FeedbackPanel)s (#9): the page that renders after this event, and that version
     /// of the page when it is shown again. The messages do not go with [`redirect`](Self::redirect) to another page.
-    pub fn message_for(&mut self, path: ComponentPath, level: Level, text: impl Into<String>) {
-        self.feedback.push(Message::new(path, level, text));
+    ///
+    /// `text` is a string, or a [`Text`](crate::Text), which shows in the language of each render (#361):
+    /// `cx.success(Text::new("thanks").with("name", name))`. It is looked up among the texts of the component the event
+    /// was sent to, as [`text`](Self::text) looks it up, whichever component the message is about; the event fails when
+    /// it is missing.
+    pub fn message_for(&mut self, path: ComponentPath, level: Level, text: impl Into<MessageText>) {
+        if let Some(message) = self.asked(Message::new(path, level, text)) {
+            self.feedback.push(message);
+        }
     }
 
     /// Adds an information message for the component the event was sent to: [`message`](Self::message) with
     /// [`Level::Info`].
-    pub fn info(&mut self, text: impl Into<String>) {
+    pub fn info(&mut self, text: impl Into<MessageText>) {
         self.message(Level::Info, text);
     }
 
     /// Adds a message of success, such as "Saved.", for the component the event was sent to.
-    pub fn success(&mut self, text: impl Into<String>) {
+    pub fn success(&mut self, text: impl Into<MessageText>) {
         self.message(Level::Success, text);
     }
 
     /// Adds a warning for the component the event was sent to.
-    pub fn warning(&mut self, text: impl Into<String>) {
+    pub fn warning(&mut self, text: impl Into<MessageText>) {
         self.message(Level::Warning, text);
     }
 
     /// Adds an error message for the component the event was sent to.
-    pub fn error(&mut self, text: impl Into<String>) {
+    pub fn error(&mut self, text: impl Into<MessageText>) {
         self.message(Level::Error, text);
     }
 
@@ -743,10 +813,14 @@ impl<'r> EventContext<'r> {
     /// the Ajax answer that [keeps the page](Self::keep_page) renders it in the components it updates that show it,
     /// such as the feedback panels the application's [Ajax listeners](crate::AjaxRequestListener) add. It is about no
     /// component: its path is the page's.
-    pub fn message_on_next_page(&mut self, level: Level, text: impl Into<String>) {
-        let message = Message::new(ComponentPath::root(), level, text);
-        let value = serde_json::to_value(message).expect("a message is JSON");
-        self.leave_for_next_page(crate::form::NEXT_PAGE_MESSAGES, value);
+    pub fn message_on_next_page(&mut self, level: Level, text: impl Into<MessageText>) {
+        let Some(message) = self.asked(Message::new(ComponentPath::root(), level, text)) else {
+            return;
+        };
+        match message.for_next_page() {
+            Ok(value) => self.leave_for_next_page(crate::form::NEXT_PAGE_MESSAGES, value),
+            Err(error) => self.fail(crate::Error::internal("a message for the next page", error)),
+        }
     }
 
     /// Leaves `value` under `key` for the next page the browser shows, wherever the event takes it (#278): kept in the
@@ -1096,6 +1170,16 @@ impl<'r> EventContext<'r> {
     pub fn page_key(&self) -> PageKey {
         let instance = self.instance.expect("the event is sent to a page");
         self.session.page_key(instance)
+    }
+
+    /// Whether the page the event is sent to has an open WebSocket, which brings it what is pushed to it (#1031),
+    /// however the event itself came: an event sent by Ajax while the socket is open finds it too. `false` for a page
+    /// connected by server-sent events, and for one whose socket is open to another server of the application.
+    pub fn has_open_socket(&self) -> bool {
+        match (self.hub, self.instance) {
+            (Some(hub), Some(instance)) => hub.has_socket(&self.session.page_key(instance)),
+            _ => false,
+        }
     }
 
     /// The full URL of `url` (#475), a path such as `url_of` and `url_of_resource` write, with the scheme, the host and

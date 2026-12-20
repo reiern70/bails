@@ -1,5 +1,6 @@
 //! The table "film": its record, how it reads and writes it, and its page.
 
+use antilia_widgets::FieldExt as _;
 use antilia_widgets::crud::{ColumnFilter, Columns, Crud, CrudState};
 use antilia_widgets::fields;
 use antilia_widgets::table::{Column, TableData};
@@ -232,15 +233,15 @@ impl DataPage for Page {
                         .movable(),
                 }),
                 form: Container::new(view::crud::Form {
-                    title: bails::TextField::new(lens!(Film => title)).required(),
-                    description: bails::TextField::new(lens!(Film => description)),
-                    release_year: bails::TextField::new(lens!(Film => release_year)),
+                    title: bails::TextField::new(lens!(Film => title)).required().drawn_as_field(),
+                    description: bails::TextField::new(lens!(Film => description)).drawn_as_field(),
+                    release_year: bails::TextField::new(lens!(Film => release_year)).drawn_as_field(),
                     language_id: antilia_widgets::Autocomplete::new(
                         lens!(Film => language_id),
                         antilia_widgets::crud::Lookup::new(crate::public::language::RECORDS, crate::public::language::label),
                     ).required(),
-                    rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized().required(),
-                    length: bails::TextField::new(lens!(Film => length)),
+                    rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized().required().drawn_as_field(),
+                    length: bails::TextField::new(lens!(Film => length)).drawn_as_field(),
                     rating: antilia_widgets::Dropdown::new(lens!(Film => rating), |_: &Film| crate::public::MpaaRating::choices())
                         .renderer((crate::public::MpaaRating::choice_name, crate::public::MpaaRating::choice_name)),
                 }),
@@ -421,11 +422,11 @@ pub mod by_language_id {
                             .movable(),
                     }),
                     form: Container::new(view::crud::Form {
-                        title: bails::TextField::new(lens!(Film => title)).required(),
-                        description: bails::TextField::new(lens!(Film => description)),
-                        release_year: bails::TextField::new(lens!(Film => release_year)),
-                        rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized().required(),
-                        length: bails::TextField::new(lens!(Film => length)),
+                        title: bails::TextField::new(lens!(Film => title)).required().drawn_as_field(),
+                        description: bails::TextField::new(lens!(Film => description)).drawn_as_field(),
+                        release_year: bails::TextField::new(lens!(Film => release_year)).drawn_as_field(),
+                        rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized().required().drawn_as_field(),
+                        length: bails::TextField::new(lens!(Film => length)).drawn_as_field(),
                         rating: antilia_widgets::Dropdown::new(lens!(Film => rating), |_: &Film| crate::public::MpaaRating::choices())
                             .renderer((crate::public::MpaaRating::choice_name, crate::public::MpaaRating::choice_name)),
                     }),

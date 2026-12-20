@@ -1,5 +1,6 @@
 //! The table "actor": its record, how it reads and writes it, and its page.
 
+use antilia_widgets::FieldExt as _;
 use antilia_widgets::crud::{ColumnFilter, Columns, Crud, CrudState};
 use antilia_widgets::fields;
 use antilia_widgets::table::{Column, TableData};
@@ -166,9 +167,9 @@ impl DataPage for Page {
                         .movable(),
                 }),
                 form: Container::new(view::crud::Form {
-                    first_name: bails::TextField::new(lens!(Actor => first_name)).required(),
-                    last_name: bails::TextField::new(lens!(Actor => last_name)).required(),
-                    email: bails::TextField::new(lens!(Actor => email)),
+                    first_name: bails::TextField::new(lens!(Actor => first_name)).required().drawn_as_field(),
+                    last_name: bails::TextField::new(lens!(Actor => last_name)).required().drawn_as_field(),
+                    email: bails::TextField::new(lens!(Actor => email)).drawn_as_field(),
                 }),
             })
             .describe(label),

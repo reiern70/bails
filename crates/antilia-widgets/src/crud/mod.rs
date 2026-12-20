@@ -233,7 +233,8 @@ use bails::data::{
     DataProvider, Faceted, Filters, Identifiable, Master, Reference, Saved, Searched, Versioned, Written,
 };
 use bails::form::{
-    FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, TEXT_FIELD_MAX_LENGTH, ValidationError, Validator,
+    FeedbackPanel, Field, FormHandler, FormPart, Level, SentTwice, Submitter, TEXT_FIELD_MAX_LENGTH, ValidationError,
+    Validator, validate_within,
 };
 
 use bails::{
@@ -360,12 +361,14 @@ const SEARCH_CAPTION_CLASS: &str = "antilia-crud-search-caption";
 const HIDDEN_CLASS: &str = "antilia-crud-hidden";
 
 /// How a search in a table's navigation looks (#797), as Advanced Widgets' navigation shows a «Filter» with a
-/// placeholder and no button: by default its label is only heard, its field has no placeholder and a button searches.
+/// placeholder and no button: by default its label is only heard, its field has no placeholder, a button searches and
+/// it comes before the paging.
 #[derive(Clone, Debug)]
 pub struct SearchLook {
     label: Option<Cow<'static, str>>,
     placeholder: Option<Cow<'static, str>>,
     button: bool,
+    after_actions: bool,
 }
 
 impl Default for SearchLook {
@@ -381,6 +384,7 @@ impl SearchLook {
             label: None,
             placeholder: None,
             button: true,
+            after_actions: false,
         }
     }
 
@@ -401,6 +405,17 @@ impl SearchLook {
     pub fn without_button(mut self) -> Self {
         self.button = false;
         self
+    }
+
+    /// Shown after the table's actions, the last of them, as Advanced Widgets' CRUD panel shows it; before the paging
+    /// by default.
+    pub fn after_actions(mut self) -> Self {
+        self.after_actions = true;
+        self
+    }
+
+    pub(crate) fn is_after_actions(&self) -> bool {
+        self.after_actions
     }
 }
 
@@ -1409,7 +1424,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
     }
 
     /// The dialog that edits a record asks before it closes over changes, as [`Dialog::confirm_discard`] does (#1026);
-    /// a [floating](Self::floating) panel does not.
+    /// a [floating](Self::floating) panel does not, but Escape leaves it open over changes.
     pub fn confirm_discard(mut self) -> Self {
         self.confirm_discard = true;
         self
@@ -2347,6 +2362,18 @@ fn ancestor(path: &ComponentPath, up: usize) -> ComponentPath {
     path
 }
 
+/// Whether the component being rendered, or one in it, has an error message.
+fn has_errors(cx: &RenderContext<'_>) -> bool {
+    let depth = cx.path().depth();
+    cx.feedback().messages().iter().any(|message| {
+        let mut at = message.path().clone();
+        while at.depth() > depth {
+            at = at.parent().unwrap_or_default();
+        }
+        message.level() == Level::Error && at == *cx.path()
+    })
+}
+
 /// The key the panel's state keeps, as the records take it.
 fn parse_key<P>(key: &str) -> Result<P::Id>
 where
@@ -2478,6 +2505,10 @@ where
     fn child<'b>(&'b self, markup: &'b Markup, state: &T, id: &str) -> Option<Child<'b, T>> {
         self.rows.child(markup, state, id)
     }
+
+    fn find_children<'b>(&'b self, markup: &'b Markup, state: &T, ids: &[&str]) -> Vec<Option<Child<'b, T>>> {
+        self.rows.find_children(markup, state, ids)
+    }
 }
 
 /// The data table of Advanced Widgets in the panel, with the column of the rows' actions; the panel answers those.
@@ -2528,10 +2559,12 @@ where
                 Some((ACTIONS, cx.text(ACTIONS)?, buttons.into_string()))
             },
             after: self.0.actions_after,
-            prefix: self
-                .0
-                .in_navigation
-                .then(|| (SEARCH, &search as &dyn Component<T>, part_markup(PREFIX))),
+            prefix: self.0.in_navigation.then(|| table::Prefix {
+                id: SEARCH,
+                component: &search,
+                markup: part_markup(PREFIX),
+                after_actions: self.0.search_look.is_after_actions(),
+            }),
         };
         render(&extras, cx)
     }
@@ -2738,6 +2771,10 @@ where
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
+        // The fields of a form refused are written with what was typed, so the browser sees no change in them (#1187).
+        if has_errors(cx) {
+            cx.set_attribute("data-modified", "true");
+        }
         self.form.render(markup, state, cx)
     }
 
@@ -2791,15 +2828,14 @@ where
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     /// The panel's validators, their paths from the form's element.
-    fn validate(&self, state: &T) -> Vec<ValidationError> {
+    fn validate(&self, state: &T, cx: &PageContext<'_>) -> Vec<ValidationError> {
         let Some(record) = self.crud.draft.get(state) else {
             return Vec::new();
         };
         self.crud
             .validators
             .iter()
-            .filter_map(|validator| validator.validate(record).err())
-            .map(|error| error.within(FIELDS))
+            .filter_map(|validator| validate_within(validator.as_ref(), record, cx, FIELDS).err())
             .collect()
     }
 
@@ -3082,9 +3118,9 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
 /// A form inside the record's fields: its checks and handlers see the record, and the forms around it see what it is,
 /// one that is independent or that checks its input as the user types (#384).
 impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for OnDraft<'_, T, R, F> {
-    fn validate(&self, state: &T) -> Vec<ValidationError> {
+    fn validate(&self, state: &T, cx: &PageContext<'_>) -> Vec<ValidationError> {
         match (self.inner().form_part(), self.draft.get(state)) {
-            (Some(FormPart::Form(form)), Some(record)) => form.validate(record),
+            (Some(FormPart::Form(form)), Some(record)) => form.validate(record, cx),
             _ => Vec::new(),
         }
     }
@@ -3103,6 +3139,13 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for On
 
     fn independent(&self) -> bool {
         matches!(self.inner().form_part(), Some(FormPart::Form(form)) if form.independent())
+    }
+
+    fn sent_twice(&self) -> SentTwice {
+        match self.inner().form_part() {
+            Some(FormPart::Form(form)) => form.sent_twice(),
+            _ => SentTwice::default(),
+        }
     }
 
     fn validates_as_typed(&self) -> bool {
@@ -3267,7 +3310,7 @@ where
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
-    fn validate(&self, _state: &T) -> Vec<ValidationError> {
+    fn validate(&self, _state: &T, _cx: &PageContext<'_>) -> Vec<ValidationError> {
         Vec::new()
     }
 

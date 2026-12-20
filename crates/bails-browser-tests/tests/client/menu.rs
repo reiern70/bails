@@ -266,6 +266,15 @@ async fn press_to(tab: &Tab, key: &str, id: &str) {
     tab.wait_for(&format!("document.activeElement?.id === '{id}'")).await;
 }
 
+/// The ids of the items of the menu `menu` that Tab reaches.
+async fn tab_stops(tab: &Tab, menu: &str) -> Vec<String> {
+    tab.eval(&format!(
+        "[...document.querySelectorAll('#{menu} [role=menuitem]')]\
+             .filter((item) => item.tabIndex >= 0).map((item) => item.id)"
+    ))
+    .await
+}
+
 /// The JavaScript expression of whether no submenu of the menu `menu` pops up.
 fn closed(menu: &str) -> String {
     format!(
@@ -295,6 +304,8 @@ async fn the_keys_move_along_the_bar_and_through_its_drop_downs() {
     let (_server, browser, tab) = menus(&Forgetful::default()).await;
 
     // One item of the bar takes the focus with Tab: the first, as none is current.
+    assert_eq!(tab_stops(&tab, "bar").await, ["bar-item-file"]);
+    assert_eq!(tab_stops(&tab, "side").await, ["side-item-docs"]);
     tab.press("Tab").await;
     tab.press("Tab").await;
     tab.press("Tab").await;
@@ -461,6 +472,69 @@ async fn the_pointer_opens_the_drop_downs_which_stay_in_the_window() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn without_scripts_the_submenus_show_under_their_items_and_send_their_events() {
+    let (server, browser, scripted) = menus(&Forgetful::default()).await;
+    assert_eq!(
+        bounds(&scripted, "bar-submenu-file").await,
+        [0.0; 4],
+        "with scripts it is closed"
+    );
+    let tab = browser.open_without_scripts(&server.url("/menu")).await;
+
+    // Each submenu is in the flow: under its item, and what follows it under it.
+    for (above, below) in [
+        ("bar-item-file", "bar-submenu-file"),
+        ("bar-item-export", "bar-submenu-export"),
+        ("bar-submenu-export", "bar-item-purge"),
+        ("bar-item-edit", "bar-submenu-edit"),
+        ("bar-submenu-file", "side"),
+        ("side-item-docs", "side-submenu-docs"),
+        ("side-item-api", "side-submenu-api"),
+        ("side-submenu-api", "side-item-news"),
+    ] {
+        let (upper, lower) = (bounds(&tab, above).await, bounds(&tab, below).await);
+        assert!(lower[3] - lower[1] > 10.0, "`{below}` shows: {lower:?}");
+        assert!(
+            lower[1] >= upper[3],
+            "`{below}` is under `{above}`: {lower:?}, {upper:?}"
+        );
+    }
+    let (file, edit) = (bounds(&tab, "bar-item-file").await, bounds(&tab, "bar-item-edit").await);
+    assert!((file[1] - edit[1]).abs() < 1.0, "the bar's items stay in line");
+
+    // Tab goes through every item that can be followed, those of the submenus too (#1094).
+    tab.run("document.getElementById('bar-item-file').focus()").await;
+    for item in [
+        "bar-item-new",
+        "bar-item-open",
+        "bar-item-pdf",
+        "bar-item-html",
+        "bar-item-purge",
+        "bar-item-close",
+        "bar-item-cut",
+        "bar-item-copy",
+        "bar-item-about",
+        "side-item-docs",
+        "side-item-guide",
+        "side-item-types",
+        "side-item-traits",
+        "side-item-news",
+    ] {
+        press_to(&tab, "Tab", item).await;
+    }
+
+    // An item of a submenu in a submenu is followed as a link.
+    tab.run("document.getElementById('bar-item-pdf').focus()").await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!(
+        "document.querySelector({:?})?.textContent === 'pdf'",
+        by_path("last")
+    ))
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn a_menu_that_opens_its_submenus_in_place_is_walked_as_a_tree() {
     let (_server, browser, tab) = menus(&Forgetful::default()).await;
 
@@ -522,6 +596,8 @@ async fn a_menu_that_opens_its_submenus_in_place_is_walked_as_a_tree() {
             .await,
         "side-item-docs"
     );
+    assert_eq!(tab_stops(&tab, "side").await, ["side-item-docs"]);
+    assert_eq!(tab_stops(&tab, "bar").await, ["bar-item-file"]);
     tab.click(&by_id("side-item-docs")).await;
     tab.wait_for(&format!("!{} && !{}", open("side", "docs"), open("side", "api")))
         .await;

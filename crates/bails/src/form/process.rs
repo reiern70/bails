@@ -4,10 +4,10 @@ use std::cmp::Reverse;
 use std::future::ready;
 
 use super::panel::{AroundParts, KeptParts, Reading};
-use super::validate::Named;
-use super::{Field, FormHandler, FormPart, Level, Message, ValidationError, default_message};
+use super::validate::{Later, Named};
+use super::{Field, FormHandler, FormPart, Level, Message, SentTwice, ValidationError, default_message};
 use crate::component::{below, shown};
-use crate::given::{Gifts, Given, givers};
+use crate::given::{Gifts, Given, SharedGifts, givers};
 use crate::state::encoded_len;
 use crate::text::Scope;
 use crate::{BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, PageContext, Result};
@@ -39,6 +39,8 @@ struct Part {
     /// For a button, what the components around it give, its own included, as the submit came, which its handler
     /// reads (#230); nothing for a field.
     given: Gifts,
+    /// For a field, the same, which its conversion and its checks read (#347); nothing for a button.
+    field_given: SharedGifts,
     /// The paths of the [panels](super::FieldPanel) around a field, the outermost first (#948).
     panels: Vec<String>,
 }
@@ -233,6 +235,7 @@ async fn process<S: Send + Sync>(
         scope: &form_scope,
         within: 0,
         given: &mut given,
+        shared: None,
         unloaded: &unloaded,
         base: base.depth(),
     };
@@ -253,6 +256,25 @@ async fn process<S: Send + Sync>(
             && matches!(part.kind, Kind::Button { .. })
             && sent.get(&part.name).is_some()
     });
+
+    if purpose == Purpose::Submit && event.is_sent_twice() && handler.sent_twice() == SentTwice::Refused {
+        // The errors the first submit left stay, with the input it refused.
+        let input = cx.keep_errors(&base);
+        if input.is_none() {
+            let refusal = Refusal {
+                path: base.clone(),
+                scope: form_scope.clone(),
+                error: ValidationError::new("already-sent"),
+                input: None,
+                labels: Vec::new(),
+            };
+            let text = message(cx, &refusal)?;
+            cx.message_for(refusal.path, Level::Error, text);
+        }
+        cx.reject(input.unwrap_or_default());
+        handler.refuse(state, cx);
+        return Ok(());
+    }
 
     if let Some(button) = button.filter(|button| button.kind == Kind::Button { validates: false }) {
         return press(form, markup, button, &base, state, cx);
@@ -288,9 +310,16 @@ async fn process<S: Send + Sync>(
             continue;
         }
         let mut errors = Vec::new();
-        forms.run(index, state, cx, &mut |handler, state, _| {
-            errors = handler.validate(state)
+        let later = Later::default();
+        forms.run(index, state, cx, &mut |handler, state, cx| {
+            let page = cx.page_context().with_given(cx.gifts());
+            errors = handler.validate(state, &page.with_later(&later));
         })?;
+        if errors.is_empty() {
+            for check in later.take() {
+                errors.extend(check.await.err());
+            }
+        }
         let within = &forms.all[index];
         let named = |relative: &str| -> Result<(ComponentPath, Scope)> {
             let mut segments = within.segments.clone();
@@ -414,11 +443,21 @@ impl<S: Send> Reader<'_, S> {
                     kept: &self.kept,
                     around: &part.panels,
                 });
+                let later = Later::default();
+                let cx = cx
+                    .with_given(part.field_given.as_deref().unwrap_or_default())
+                    .with_later(&later);
                 let at = self.base.to_string();
-                (
-                    update(self.root, self.markup, at, state, &part.segments, &values, &cx).await,
-                    true,
-                )
+                let mut result = update(self.root, self.markup, at, state, &part.segments, &values, &cx).await;
+                if let Some(Ok(())) = result {
+                    for check in later.take() {
+                        if let Err(error) = check.await {
+                            result = Some(Err(error));
+                            break;
+                        }
+                    }
+                }
+                (result, true)
             }
         };
         let refused = if let Some(Err(error)) = result {
@@ -452,7 +491,7 @@ impl<S: Send> Reader<'_, S> {
 struct NoForm;
 
 impl<S> FormHandler<S> for NoForm {
-    fn validate(&self, _state: &S) -> Vec<ValidationError> {
+    fn validate(&self, _state: &S, _cx: &PageContext<'_>) -> Vec<ValidationError> {
         Vec::new()
     }
 
@@ -502,6 +541,7 @@ pub(crate) async fn update_field<S: Send>(
             scope: &scope,
             within: 0,
             given: &mut given,
+            shared: None,
             unloaded: &unloaded,
             base: base.depth(),
         };
@@ -524,6 +564,7 @@ pub(crate) async fn update_field<S: Send>(
         },
         form: 0,
         given: Gifts::new(),
+        field_given: (!given.is_empty()).then(|| given.into()),
         panels: Vec::new(),
     });
     let mut input = Vec::new();
@@ -564,10 +605,22 @@ struct Way<'w> {
     scope: &'w Scope,
     within: usize,
     given: &'w mut Gifts,
+    /// What [`share`](Self::share) made of `given`, if it did.
+    shared: SharedGifts,
     /// The names of the lazy panels whose content had not loaded (#779).
     unloaded: &'w [&'w str],
     /// The depth of the component the walk started at: a panel around it reads nothing now (#948).
     base: usize,
+}
+
+impl Way<'_> {
+    /// What the components around give, shared by the fields that ask here (#347).
+    fn share(&mut self) -> SharedGifts {
+        if self.shared.is_none() && !self.given.is_empty() {
+            self.shared = Some(self.given.as_slice().into());
+        }
+        self.shared.clone()
+    }
 }
 
 /// Collects the visible and enabled fields and buttons in `component`, whose element is `markup`, `way.at` the path
@@ -630,6 +683,13 @@ fn collect<S>(
             let around = way.given.len();
             inner.provide(state, &mut Given::new(way.given, way.from + way.at.len()));
             let depth = way.from + way.at.len();
+            // A component that gives nothing leaves what is given inside it as it is around it.
+            let gives = way.given.len() > around;
+            let field_given = match kind {
+                Some(Kind::Field { .. }) if gives => Some(way.given.as_slice().into()),
+                Some(Kind::Field { .. }) => way.share(),
+                _ => None,
+            };
             let mut panels: Vec<usize> = match kind {
                 Some(Kind::Field { .. }) => givers::<AroundParts>(way.given)
                     .filter(|&panel| panel >= way.base)
@@ -663,6 +723,7 @@ fn collect<S>(
                     Kind::Button { .. } => way.given.clone(),
                     Kind::Field { .. } => Gifts::new(),
                 },
+                field_given: field_given.clone(),
                 panels: panels
                     .iter()
                     .map(|&panel| {
@@ -691,6 +752,7 @@ fn collect<S>(
                 scope: &scope,
                 within: holder,
                 given: &mut *way.given,
+                shared: if gives { field_given } else { way.shared.clone() },
                 unloaded: way.unloaded,
                 base: way.base,
             };

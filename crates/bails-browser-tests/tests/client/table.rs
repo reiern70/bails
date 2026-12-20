@@ -646,6 +646,9 @@ async fn columns_that_share_the_width_keep_their_minimum_widths_and_their_shares
         .await;
     tab.wait_for(&held).await;
     tab.wait_for("document.documentElement.scrollWidth > 500").await;
+    // Their cells wrap, unlike those of columns laid out by their content (#1074).
+    tab.wait_for("getComputedStyle(document.querySelector('#bails-people td.name')).whiteSpace === 'normal'")
+        .await;
 
     // The table the server draws again, its shares in percent, keeps them.
     tab.click("#bails-people th.name a.ant-data-table-sort").await;
@@ -821,7 +824,7 @@ async fn widths_the_keys_gave_go_before_a_call_that_draws_the_table_again() {
     tab.wait_for(&format!("Math.abs({} - {widened}) < 1.5", width("name")))
         .await;
 
-    tab.run("location.reload()").await;
+    tab.reload().await;
     tab.wait_for("window.Bails !== undefined && document.querySelector('#bails-people > colgroup') !== null")
         .await;
     tab.wait_for(&format!("Math.abs({} - {widened}) < 1.5", width("name")))
@@ -849,7 +852,7 @@ async fn a_table_as_wide_as_its_parent_keeps_that_width_its_empty_last_column_ta
     );
 
     tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
-    tab.run("location.reload()").await;
+    tab.reload().await;
     tab.wait_for("window.Bails !== undefined && document.querySelector('#bails-people > colgroup') !== null")
         .await;
     tab.wait_for(&format!("{filler} > {before} + 20")).await;
@@ -869,7 +872,7 @@ async fn a_table_as_wide_as_its_parent_keeps_that_width_its_empty_last_column_ta
     assert!(kept >= 47.5, "the empty column keeps its width: {kept}");
 
     tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
-    tab.run("location.reload()").await;
+    tab.reload().await;
     tab.wait_for("window.Bails !== undefined && document.querySelector('#bails-people > colgroup') !== null")
         .await;
     tab.wait_for(&format!("{gap} < -10")).await;

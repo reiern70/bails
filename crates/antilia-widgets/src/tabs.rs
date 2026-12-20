@@ -156,7 +156,8 @@
 //!
 //! The tabs and their menu take the classes of their look, [their own](Tabs::look), else [the one around
 //! them](crate::Look::around): Bootstrap's `nav nav-tabs`, daisyUI's `tabs tabs-lift` on the list of tabs drawn as
-//! tabs (#301).
+//! tabs (#301), `nav-item` and `tab` on each tab. The button that opens the menu keeps Antilia's, as Advanced
+//! Widgets' does.
 
 use std::borrow::Cow;
 use std::future::ready;
@@ -1150,13 +1151,12 @@ impl Tabbed<'_> {
     /// Writes the tabs in the markup Advanced Widgets' style sheets draw, each with an `id` by which an update finds
     /// it, then the menu of all tabs.
     fn write(&self, out: &mut HtmlWriter) {
-        let antilia = Look::ANTILIA;
         for tab in self.tabs {
             out.markup("<div");
             if tab.modified == Some(true) {
-                out.attribute("class", &antilia.classes(&[Part::TAB, Part::TAB_MODIFIED]));
+                out.attribute("class", &self.look.classes(&[Part::TAB, Part::TAB_MODIFIED]));
             } else {
-                out.attribute("class", &antilia.classes(&[Part::TAB]));
+                out.attribute("class", &self.look.classes(&[Part::TAB]));
             }
             out.attribute("id", &format!("{}.{}", self.list, tab.key));
             out.markup(" role=\"presentation\"");
@@ -1172,33 +1172,36 @@ impl Tabbed<'_> {
                 out.markup(CLOSE_ON_REQUEST);
             }
             out.markup("><a");
-            out.attribute("class", &antilia.classes(&[Part::TAB_BUTTON]));
+            out.attribute("class", &self.look.classes(&[Part::TAB_BUTTON]));
             out.markup(" role=\"tab\"");
             out.attribute("id", &button_id(self.id, tab.key));
             out.attribute("href", &tab.href);
             out.attribute("aria-selected", if tab.selected { "true" } else { "false" });
             out.attribute("aria-controls", &tab.panel);
-            out.attribute("tabindex", if tab.selected { "0" } else { "-1" });
+            // The link of another tab keeps its place in the order of Tab until the module takes it out (#1116).
+            if tab.selected {
+                out.markup(" tabindex=\"0\"");
+            }
             out.markup(">");
             if let Some(icon) = &tab.icon {
                 out.markup("<span");
-                out.attribute("class", &antilia.classes(&[Part::TAB_ICON]));
+                out.attribute("class", &self.look.classes(&[Part::TAB_ICON]));
                 out.markup(">");
                 icon.write(out);
                 out.markup("</span>");
             }
             out.markup("<span");
-            out.attribute("class", &antilia.classes(&[Part::TAB_TITLE]));
+            out.attribute("class", &self.look.classes(&[Part::TAB_TITLE]));
             out.markup(">");
             out.text(&tab.title);
             out.markup("</span>");
             if tab.mark {
-                self.write_mark(out, &antilia.classes(&[Part::TAB_MARK]), tab.modified == Some(true));
+                self.write_mark(out, &self.look.classes(&[Part::TAB_MARK]), tab.modified == Some(true));
             }
             out.markup("</a>");
             if !tab.actions.is_empty() {
                 out.markup("<span");
-                out.attribute("class", &antilia.classes(&[Part::TAB_ACTIONS]));
+                out.attribute("class", &self.look.classes(&[Part::TAB_ACTIONS]));
                 out.markup(">");
                 for (id, label, icon) in &tab.actions {
                     out.markup("<button type=\"button\"");
@@ -1214,7 +1217,7 @@ impl Tabbed<'_> {
             }
             if let Some(label) = &tab.close {
                 out.markup("<button type=\"button\"");
-                out.attribute("class", &antilia.classes(&[Part::TAB_CLOSE]));
+                out.attribute("class", &self.look.classes(&[Part::TAB_CLOSE]));
                 out.attribute("title", self.close);
                 out.attribute("aria-label", label);
                 out.attribute("tabindex", if tab.selected { "0" } else { "-1" });
@@ -1285,16 +1288,16 @@ impl Tabbed<'_> {
         out.markup(" aria-expanded=\"false\">");
         out.markup(CHEVRON);
         out.markup("</button><ul");
-        out.attribute("class", &antilia.classes(&[Part::MENU_SUBMENU]));
+        out.attribute("class", &self.look.classes(&[Part::MENU_SUBMENU]));
         out.attribute("id", &entries);
         out.markup(" role=\"menu\"");
         out.attribute("aria-labelledby", &button);
         out.markup(" hidden>");
         for tab in self.tabs {
             out.markup("<li");
-            out.attribute("class", &antilia.classes(&[Part::MENU_SUBMENU_ITEM]));
+            out.attribute("class", &self.look.classes(&[Part::MENU_SUBMENU_ITEM]));
             out.markup(" role=\"none\"><a");
-            let link = antilia.classes(&[Part::MENU_SUBMENU_LINK]);
+            let link = self.look.classes(&[Part::MENU_SUBMENU_LINK]);
             if tab.selected {
                 out.attribute("class", &format!("{link} {current}"));
             } else {
@@ -1308,13 +1311,13 @@ impl Tabbed<'_> {
             out.markup(" role=\"menuitem\" tabindex=\"-1\">");
             if let Some(icon) = &tab.icon {
                 out.markup("<span");
-                out.attribute("class", &antilia.classes(&[Part::MENU_ICON]));
+                out.attribute("class", &self.look.classes(&[Part::MENU_ICON]));
                 out.markup(">");
                 icon.write(out);
                 out.markup("</span>");
             }
             out.markup("<span");
-            out.attribute("class", &antilia.classes(&[Part::MENU_LABEL]));
+            out.attribute("class", &self.look.classes(&[Part::MENU_LABEL]));
             out.markup(">");
             out.text(&tab.title);
             out.markup("</span>");

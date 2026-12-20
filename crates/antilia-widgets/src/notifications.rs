@@ -621,7 +621,8 @@ impl<S> Notifications<S> {
     }
 
     /// The same, showing every feedback message of the page (#9) as a notification, titled by its level, in place of
-    /// a [`FeedbackPanel`](bails::FeedbackPanel).
+    /// a [`FeedbackPanel`](bails::FeedbackPanel). Those a visible panel of the page shows in the same answer, such as
+    /// one of a form in a dialog, are left out (#1211).
     pub fn feedback(mut self) -> Self {
         self.feedback = Some(Feedback::All);
         self
@@ -636,8 +637,8 @@ impl<S> Notifications<S> {
     }
 
     /// The same, leaving out the feedback messages of the component at `path`, from the component's parent, and of
-    /// the components in it, which a [`FeedbackPanel`](bails::FeedbackPanel) there shows, as one of a form in a
-    /// dialog does (#463); each call leaves out one more.
+    /// the components in it, also when no [`FeedbackPanel`](bails::FeedbackPanel) shows them (#463); each call leaves
+    /// out one more.
     pub fn feedback_without(mut self, path: impl Into<String>) -> Self {
         self.without.push(path.into());
         self
@@ -722,7 +723,7 @@ impl<S> Notifications<S> {
             shown.retain(|message| !message.path().is_within(&target));
         }
         shown.retain(|message| self.taken.takes(message));
-        Ok(shown)
+        cx.messages_no_panel_shows(shown)
     }
 
     fn target(cx: &RenderContext<'_>, markup: &Markup, relative: &str, what: &str) -> Result<ComponentPath> {
@@ -944,16 +945,18 @@ impl<S> Notifications<S> {
             .into_iter()
             .map(|notification| self.shown(cx, texts, notification))
             .collect();
-        shown.extend(self.messages(cx, markup)?.into_iter().map(|message| Shown {
-            level: message.level(),
-            kind: None,
-            id: String::new(),
-            title: texts.title(message.level()).to_owned(),
-            body: Body::Text(message.text().to_owned()),
-            timeout: self.timeout_of(message.level()),
-            closable: true,
-            position: None,
-        }));
+        for message in self.messages(cx, markup)? {
+            shown.push(Shown {
+                level: message.level(),
+                kind: None,
+                id: String::new(),
+                title: texts.title(message.level()).to_owned(),
+                body: Body::Text(cx.message_text(&message)?),
+                timeout: self.timeout_of(message.level()),
+                closable: true,
+                position: None,
+            });
+        }
         let left = cx
             .feedback()
             .left_for_answer(LEFT)

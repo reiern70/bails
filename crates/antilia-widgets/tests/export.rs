@@ -7,8 +7,8 @@ use std::sync::LazyLock;
 use antilia_widgets::WidgetTextsExt;
 use antilia_widgets::fields;
 use antilia_widgets::table::{
-    ACTION_EVENT, AntiliaTable, Column, Export, ExportValue, Footer, Reading, SELECT_ACTION, SHOW_COLUMNS_ACTION,
-    Selection, TableData, TableState,
+    ACTION_EVENT, AntiliaTable, Column, Export, ExportValue, Footer, Reading, SELECT_ACTION, SELECT_ALL_ACTION,
+    SHOW_COLUMNS_ACTION, Selection, TableData, TableState,
 };
 use bails::data::MemoryCrud;
 use bails::{App, Component, DataPage, InState, Keyed, Loaded, Mode, PageContext, Result, Texts, lens, template};
@@ -45,6 +45,7 @@ static PEOPLE: LazyLock<MemoryCrud<Person>> = LazyLock::new(|| {
         ..Person::default()
     };
     MemoryCrud::builder(|person: &mut Person, id| person.id = id)
+        .filter(|person: &Person, name: &String| person.name.contains(name.as_str()))
         .sort("name", |a: &Person, b: &Person| a.name.cmp(&b.name))
         .record(person("Ana", "Lima", Some("1957-10-17"), 7.5, &["x", "y"]))
         .record(person("Ben", "Oslo", None, -2.0, &[]))
@@ -142,6 +143,32 @@ impl<const MOST: u64> DataPage for ExportedPage<MOST> {
 
 type AllPage = ExportedPage<100>;
 
+/// The page of an export of one row at most, whose filter keeps Ana alone, with Cid, Ana and a person who is gone
+/// selected.
+struct SelectedPage;
+
+impl DataPage for SelectedPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        let mut people = TableState::new("Ana".to_owned());
+        for id in [3, 99, 1] {
+            people.select(&id);
+        }
+        Ok(Shown { people })
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        ExportedPage::<1>::load(shown, cx).await
+    }
+
+    fn build(page: &View) -> Box<dyn Component<View>> {
+        ExportedPage::<1>::build(page)
+    }
+}
+
 const TEXTS: &str = "
 name = Name
 number = Number
@@ -160,6 +187,7 @@ fn tester() -> Tester {
     let app = App::builder()
         .mount::<AllPage>("/people")
         .mount::<ExportedPage<2>>("/two")
+        .mount::<SelectedPage>("/selected")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -299,6 +327,45 @@ async fn the_rows_selected_are_exported_alone_without_the_footer() {
         csv(&mut tester).await,
         "\"Name\",\"Born\",\"Score\",\"Tags\"\r\n\"Ben\",\"\",\"-2\",\"\"\r\n"
     );
+}
+
+#[tokio::test]
+async fn rows_selected_that_the_filter_or_the_limit_leaves_out_are_exported_as_they_were_selected() {
+    let mut tester = tester();
+    tester.start::<SelectedPage>(()).await;
+
+    assert_eq!(
+        csv(&mut tester).await,
+        "\"Name\",\"Born\",\"Score\",\"Tags\"\r\n\
+         \"'=Cid\",\"1890-01-01\",\"10\",\"\"\r\n\
+         \"Ana\",\"1957-10-17\",\"7.5\",\"x, y\"\r\n"
+    );
+    let (_, _, bytes) = export(&mut tester, "xlsx").await;
+    let (_, sheet, strings, _) = unzipped(&bytes);
+    assert_eq!(sheet.matches("<row ").count(), 3, "{sheet}");
+    assert!(strings.contains("=Cid"), "{strings}");
+}
+
+/// The label of the link of the CSV export.
+fn csv_label(tester: &Tester) -> String {
+    let html = Html::parse_document(tester.html());
+    let link = select(&html, "a.ant-data-table-export-csv")[0];
+    assert_eq!(link.attr("title"), link.attr("aria-label"));
+    link.attr("title").unwrap_or_default().to_owned()
+}
+
+#[tokio::test]
+async fn the_link_says_that_its_file_leaves_rows_out() {
+    let mut tester = tester();
+    tester.start::<ExportedPage<2>>(()).await;
+    let limited = "Export to CSV (only the first 2 rows)";
+    assert_eq!(csv_label(&tester), limited);
+
+    act(&mut tester, &[("action", SELECT_ACTION), ("key", "2")]).await;
+    assert_eq!(csv_label(&tester), "Export to CSV", "the row selected is exported");
+
+    act(&mut tester, &[("action", SELECT_ALL_ACTION)]).await;
+    assert_eq!(csv_label(&tester), limited, "every row is selected");
 }
 
 #[tokio::test]

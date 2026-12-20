@@ -18,6 +18,9 @@ pub(crate) const REPORT_PATH: &str = "/_bails/csp-report";
 /// asks for it with [`Csp::log_reports`]. Not `default`: browsers send that group their reports of other kinds too.
 pub(crate) const REPORT_GROUP: &str = "bails-csp";
 
+/// The Trusted Types policy of the client, as `client/src/trusted.ts` names it (#984).
+const CLIENT_TYPES: &str = "bails";
+
 /// How long the name of a group of `report-to` may be, at most.
 const GROUP_LIMIT: usize = 64;
 
@@ -147,6 +150,22 @@ impl Csp {
     pub fn remove(mut self, directive: Directive) -> Self {
         self.directives.retain(|(other, _)| *other != directive);
         self
+    }
+
+    /// Requires Trusted Types (#984): `require-trusted-types-for 'script'`, and `trusted-types bails`, the client's own
+    /// policy, through which the HTML of Ajax answers and the URLs of their scripts go. A script that writes a string
+    /// where the DOM takes HTML or code then fails. Off by default, as it breaks other libraries that do so; one with a
+    /// policy of its own is let through with `.allow(Directive::TrustedTypes, "its-name")`.
+    ///
+    /// ```
+    /// use bails::headers::Csp;
+    ///
+    /// let csp = Csp::strict().trusted_types();
+    /// assert!(csp.to_string().ends_with("; require-trusted-types-for 'script'; trusted-types bails"));
+    /// ```
+    pub fn trusted_types(self) -> Self {
+        self.allow(Directive::RequireTrustedTypesFor, "'script'")
+            .allow(Directive::TrustedTypes, CLIENT_TYPES)
     }
 
     /// The sources of `directive`, `None` when the policy does not have it.
@@ -289,7 +308,10 @@ impl Csp {
                     .iter()
                     .find_map(|fallback| self.sources(*fallback))
                     .map(<[String]>::to_vec)
-                    .unwrap_or_default();
+                    .unwrap_or_else(|| match directive {
+                        Directive::TrustedTypes => vec![CLIENT_TYPES.into()],
+                        _ => Vec::new(),
+                    });
                 self.directives.push((directive, followed));
                 self.directives.len() - 1
             }
@@ -459,6 +481,11 @@ pub enum Directive {
     FormAction,
     /// `sandbox`: the page as a sandboxed frame, with the flags given (`allow-scripts`, …) as its sources.
     Sandbox,
+    /// `require-trusted-types-for`: where the DOM takes no plain string, `'script'`; see [`Csp::trusted_types`].
+    RequireTrustedTypesFor,
+    /// `trusted-types`: the names of the Trusted Types policies the page's scripts may make. [`Csp::allow`] starts it
+    /// with `bails`, the client's; [`Csp::set`] has to name it.
+    TrustedTypes,
     /// `upgrade-insecure-requests`: the page's `http:` URLs are fetched over HTTPS. Takes no sources.
     UpgradeInsecureRequests,
 }
@@ -486,6 +513,8 @@ impl Directive {
             Self::BaseUri => "base-uri",
             Self::FormAction => "form-action",
             Self::Sandbox => "sandbox",
+            Self::RequireTrustedTypesFor => "require-trusted-types-for",
+            Self::TrustedTypes => "trusted-types",
             Self::UpgradeInsecureRequests => "upgrade-insecure-requests",
         }
     }
@@ -506,7 +535,13 @@ impl Directive {
             | Self::ObjectSrc
             | Self::ChildSrc
             | Self::ManifestSrc => &[Self::DefaultSrc],
-            Self::DefaultSrc | Self::BaseUri | Self::FormAction | Self::Sandbox | Self::UpgradeInsecureRequests => &[],
+            Self::DefaultSrc
+            | Self::BaseUri
+            | Self::FormAction
+            | Self::Sandbox
+            | Self::RequireTrustedTypesFor
+            | Self::TrustedTypes
+            | Self::UpgradeInsecureRequests => &[],
         }
     }
 
@@ -613,6 +648,21 @@ mod tests {
             Some(&["https://fonts.example".to_owned()][..])
         );
         assert_eq!(csp.sources(Directive::BaseUri), None);
+    }
+
+    #[test]
+    fn trusted_types_name_the_client_s_policy_and_those_allowed() {
+        let csp = Csp::strict().trusted_types().trusted_types();
+        let more = Csp::strict().allow(Directive::TrustedTypes, "dompurify");
+
+        assert!(
+            csp.value("n", None, false)
+                .ends_with("; base-uri 'self'; require-trusted-types-for 'script'; trusted-types bails")
+        );
+        assert!(
+            more.value("n", None, false)
+                .ends_with("; base-uri 'self'; trusted-types bails dompurify")
+        );
     }
 
     #[test]

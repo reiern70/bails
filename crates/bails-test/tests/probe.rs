@@ -3,7 +3,7 @@
 
 use std::future::ready;
 
-use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, Submitter, ValidationError};
+use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, SentTwice, Submitter, ValidationError};
 use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, ResourceBody, Result};
 use bails_test::Probe;
 
@@ -81,7 +81,7 @@ impl Component<()> for Wrapper {
 }
 
 impl FormHandler<()> for Wrapper {
-    fn validate(&self, _state: &()) -> Vec<ValidationError> {
+    fn validate(&self, _state: &(), _cx: &PageContext<'_>) -> Vec<ValidationError> {
         Vec::new()
     }
 
@@ -89,6 +89,13 @@ impl FormHandler<()> for Wrapper {
 
     fn independent(&self) -> bool {
         matches!(self.part(), FormPart::Form(form) if self.forwards && form.independent())
+    }
+
+    fn sent_twice(&self) -> SentTwice {
+        match self.part() {
+            FormPart::Form(form) if self.forwards => form.sent_twice(),
+            _ => SentTwice::default(),
+        }
     }
 
     fn validates_as_typed(&self) -> bool {

@@ -24,7 +24,8 @@ use crate::access::{Access, AccessContext};
 use crate::app::Exchange;
 use crate::app::routes::{Route, Routes};
 use crate::client_info::ClientInfo;
-use crate::form::{FeedbackPanel, Field, FormHandler, FormPart, Submitter, ValidationError};
+use crate::form::{FeedbackPanel, Field, FormHandler, FormPart, SentTwice, Submitter, ValidationError};
+use crate::given::Gift;
 use crate::session::SessionCell;
 use crate::{
     Announcement, Answer, Binding, BoxFuture, Child, Component, Computed, Event, EventContext, Head, Language, Lens,
@@ -491,6 +492,26 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         Some(Child::owned(Box::new(InState(Held::new(child))), markup))
     }
 
+    fn find_children<'a>(
+        &'a self,
+        markup: &'a Markup,
+        page: &Loaded<S, D>,
+        ids: &[&str],
+    ) -> Vec<Option<Child<'a, Loaded<S, D>>>> {
+        self.0
+            .find_children(markup, &page.state, ids)
+            .into_iter()
+            .map(|child| {
+                let child = child?;
+                let markup = child.markup();
+                Some(Child::owned(
+                    Box::new(InState(Held::new(child))) as Box<dyn Component<_>>,
+                    markup,
+                ))
+            })
+            .collect()
+    }
+
     fn for_each_child(
         &self,
         markup: &Markup,
@@ -559,9 +580,9 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
 
 /// A form written for the state, in the tree of a [`DataPage`]: its checks and its handler see the state alone.
 impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
-    fn validate(&self, page: &Loaded<S, D>) -> Vec<ValidationError> {
+    fn validate(&self, page: &Loaded<S, D>, cx: &PageContext<'_>) -> Vec<ValidationError> {
         match self.0.form_part() {
-            Some(FormPart::Form(form)) => form.validate(&page.state),
+            Some(FormPart::Form(form)) => form.validate(&page.state, cx),
             _ => Vec::new(),
         }
     }
@@ -580,6 +601,13 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
 
     fn independent(&self) -> bool {
         matches!(self.0.form_part(), Some(FormPart::Form(form)) if form.independent())
+    }
+
+    fn sent_twice(&self) -> SentTwice {
+        match self.0.form_part() {
+            Some(FormPart::Form(form)) => form.sent_twice(),
+            _ => SentTwice::default(),
+        }
     }
 
     fn validates_as_typed(&self) -> bool {
@@ -769,6 +797,18 @@ impl<S> Component<S> for Held<'_, S> {
         })
     }
 
+    fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        let _chosen = self.choose();
+        let children = self.child.component().find_children(markup, state, ids);
+        let Some(around) = &self.around else {
+            return children;
+        };
+        children
+            .into_iter()
+            .map(|child| Some(Held::within(child?, around.clone())))
+            .collect()
+    }
+
     fn for_each_child(
         &self,
         markup: &Markup,
@@ -846,6 +886,10 @@ pub struct PageContext<'r> {
     field_markup: Option<&'r Markup>,
     /// The parts of the panels around that field, which it writes into (#948).
     reading: Option<crate::form::Reading<'r>>,
+    /// Where the validators that await leave their checks, while a form asks them (#1151).
+    later: Option<&'r crate::form::Later>,
+    /// What the components around that field give, its own included (#347).
+    given: &'r [Gift],
     /// The files the request brought for Bails' file fields (#177), while a field's input is read.
     files: Option<&'r crate::form::UploadedFiles>,
     /// Where a page about to be shown sends the browser instead (#270, #296): from a fresh visit's `init`, and from
@@ -940,6 +984,8 @@ impl<'r> PageContext<'r> {
             field: None,
             field_markup: None,
             reading: None,
+            later: None,
+            given: &[],
             files: None,
             going: None,
             routes: None,
@@ -966,6 +1012,18 @@ impl<'r> PageContext<'r> {
     /// The text `key` with its arguments; see [`text`](Self::text).
     pub fn text_with(&self, key: &str, args: &crate::text::Args) -> Result<String> {
         self.find_text(key, Some(args))
+    }
+
+    /// The text of `message` in the request's language (#361).
+    pub(crate) fn message_text(&self, message: &crate::form::Message) -> Result<String> {
+        match (self.texts, message.text().plain()) {
+            (Some(texts), _) => message.text_in(texts, self.language, self.locale),
+            (None, Some(text)) => Ok(text.to_owned()),
+            (None, None) => Err(crate::Error::new(
+                crate::ErrorKind::Internal,
+                "no text of a message: the context was made outside a request, without the application's texts",
+            )),
+        }
     }
 
     fn find_text(&self, key: &str, args: Option<&crate::text::Args>) -> Result<String> {
@@ -1049,6 +1107,28 @@ impl<'r> PageContext<'r> {
         }
     }
 
+    /// The same context, for a field around which the components give `given` (#347).
+    pub(crate) fn with_given<'p>(self, given: &'p [Gift]) -> PageContext<'p>
+    where
+        'r: 'p,
+    {
+        PageContext { given, ..self }
+    }
+
+    pub(crate) fn with_later<'p>(self, later: &'p crate::form::Later) -> PageContext<'p>
+    where
+        'r: 'p,
+    {
+        PageContext {
+            later: Some(later),
+            ..self
+        }
+    }
+
+    pub(crate) fn later(&self) -> Option<&'r crate::form::Later> {
+        self.later
+    }
+
     pub(crate) fn reading(&self) -> Option<crate::form::Reading<'r>> {
         self.reading
     }
@@ -1085,6 +1165,14 @@ impl<'r> PageContext<'r> {
     /// it, as the uploads it started (#66), tells them by it. `None` elsewhere.
     pub fn field_path(&self) -> Option<&'r crate::ComponentPath> {
         self.field
+    }
+
+    /// The value of type `T` the nearest component around the field whose input is being read gives, or the field
+    /// itself, in [`Component::provide`], in [`Field::update`] and
+    /// [`Validator::validate_in`](crate::form::Validator::validate_in) (#347): as the submit came, before any field
+    /// took its input. In a form's own checks, those around the form (#1085). `None` when none does, and elsewhere. See the [`given`](crate::given#in-fields) module.
+    pub fn given<T: std::any::Any>(&self) -> Option<&'r T> {
+        crate::given::nearest(self.given)
     }
 
     /// The language the request is answered in: the one the user chose, kept in the session, or else the one its
@@ -1355,10 +1443,38 @@ impl<'r> PageContext<'r> {
         self.set_cookie(crate::cookie::Cookie::removal(name))
     }
 
+    /// Answers with `status` where the page is shown (#1122), as Wicket's `WebResponse.setStatus`: `410 Gone` for a
+    /// product no longer sold, with the page's own markup. The page is kept and takes events, as with a `200`. Set in
+    /// [`load`](DataPage::load) it holds for each time the page is shown; in `init`, for the first alone. An Ajax
+    /// answer keeps its own, and so does a page shown for an [error](Self::error_page).
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) for a status that carries no page, a redirect's among
+    /// them: see [`redirect`](Self::redirect).
+    pub fn set_status(&self, status: http::StatusCode) -> Result<()> {
+        self.session.page_answer().set_status(status)
+    }
+
+    /// Sets the header `name` of the page's answer, in place of the value it had (#1122), as Wicket's
+    /// `WebPage.setHeaders`: `X-Robots-Tag: noindex`; from where [`set_status`](Self::set_status) does.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) for a header Bails answers for, as `Set-Cookie`,
+    /// `Location`, `Content-Type`, the [security headers](crate::headers) and `Access-Control-…`, and for a
+    /// `Cache-Control` without `private` or `no-store`, or with `public` or `s-maxage`: a page holds its session's
+    /// tokens.
+    pub fn set_header(&self, name: http::HeaderName, value: http::HeaderValue) -> Result<()> {
+        self.session.page_answer().set_header(name, value)
+    }
+
     /// The value of the cookie `name` the request brings; the first, when it brings several
     /// ([`cookie::values`](crate::cookie::values)).
     pub fn cookie(&self, name: &str) -> Option<&'r str> {
         crate::cookie::value(&self.parts.headers, name)
+    }
+
+    /// The error the page is made for (#1029), as [`AppBuilder::error_page`](crate::AppBuilder::error_page) named it for
+    /// its kind; `None` on any other request, the page's own events included: what it shows later, its state keeps.
+    pub fn error_page(&self) -> Option<crate::ErrorPage<'r>> {
+        crate::app::ShownError::of(self.parts)
     }
 
     /// The request's headers.

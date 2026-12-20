@@ -1,5 +1,6 @@
 //! The table "Note": its record, how it reads and writes it, and its page.
 
+use antilia_widgets::FieldExt as _;
 use antilia_widgets::crud::{ColumnFilter, Columns, Crud, CrudState};
 use antilia_widgets::fields;
 use antilia_widgets::table::{Column, TableData};
@@ -172,10 +173,10 @@ impl DataPage for Page {
                         .movable(),
                 }),
                 form: Container::new(view::crud::Form {
-                    text: bails::TextField::new(lens!(Note => text)).required(),
-                    order: bails::TextField::new(lens!(Note => order)),
-                    reference: bails::TextField::new(lens!(Note => reference)),
-                    data: bails::TextArea::new(lens!(Note => data)),
+                    text: bails::TextField::new(lens!(Note => text)).required().drawn_as_field(),
+                    order: bails::TextField::new(lens!(Note => order)).drawn_as_field(),
+                    reference: bails::TextField::new(lens!(Note => reference)).drawn_as_field(),
+                    data: bails::TextArea::new(lens!(Note => data)).drawn_as_field(),
                 }),
             })
             .describe(label),

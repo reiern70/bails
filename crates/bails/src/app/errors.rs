@@ -1,8 +1,17 @@
 //! The pages the application answers with when a request fails, which an application can replace.
 
-use http::StatusCode;
+use std::sync::Arc;
 
-use crate::{ErrorKind, HtmlWriter};
+use http::header::{ACCEPT, ALLOW, RETRY_AFTER, SET_COOKIE};
+use http::request::Parts;
+use http::uri::PathAndQuery;
+use http::{Method, Response, StatusCode, Uri};
+
+use super::{Exchange, Failure, Inner, answering, panics, prefix, routes, security};
+use crate::current::{self, Scope};
+use crate::headers::CspNonce;
+use crate::session::SessionCell;
+use crate::{Body, Error, ErrorKind, HtmlWriter, Mode, Result};
 
 /// Writes the pages the application answers with when a request fails: not found, page expired, not allowed and
 /// internal errors. Set with [`AppBuilder::error_pages`](crate::AppBuilder::error_pages); [`DefaultErrorPages`]
@@ -68,6 +77,172 @@ impl<'a> ErrorPage<'a> {
     /// and scripts of the application's own origin need none.
     pub fn nonce(&self) -> Option<&'a str> {
         self.nonce
+    }
+}
+
+/// The error a mounted page shows (#1029), in the extensions of the request the page is made for.
+#[derive(Clone, Debug)]
+pub(crate) struct ShownError {
+    status: StatusCode,
+    kind: ErrorKind,
+    details: Option<String>,
+    restart: Option<String>,
+    home: Option<String>,
+}
+
+impl ShownError {
+    /// The error of the request of `parts`; none unless the request is made for an error.
+    pub(crate) fn of(parts: &Parts) -> Option<ErrorPage<'_>> {
+        let shown = parts.extensions.get::<Self>()?;
+        Some(ErrorPage {
+            status: shown.status,
+            kind: shown.kind,
+            details: shown.details.as_deref(),
+            restart: shown.restart.as_deref(),
+            home: shown.home.as_deref(),
+            nonce: parts.extensions.get::<CspNonce>().map(CspNonce::value),
+        })
+    }
+}
+
+impl Inner {
+    /// The error of `failure` for the application's mounted page of its kind (#1029): none without one, and for a
+    /// request that shows no page. A browser sends another site's post without the session's cookie, so a page for it
+    /// would give the visitor a new session in place of theirs.
+    pub(super) fn shown_error(&self, exchange: &Exchange, failure: &Failure) -> Option<ShownError> {
+        let kind = failure.error.kind();
+        let parts = &exchange.parts;
+        if exchange.ajax
+            || !self.mounted_error_pages.contains_key(&kind)
+            || (parts.headers.contains_key(ACCEPT) && !super::accepts_html(&parts.headers))
+            || (!matches!(parts.method, Method::GET | Method::HEAD) && !security::is_same_origin(parts, &self.origins))
+        {
+            return None;
+        }
+        Some(ShownError {
+            status: failure.status,
+            kind,
+            details: (self.mode == Mode::Development).then(|| super::describe(&failure.error)),
+            restart: (kind == ErrorKind::Expired && !exchange.resource).then(|| exchange.page_url()),
+            home: self.error_home(),
+        })
+    }
+
+    /// The answer to the failed request of `parts`: the application's mounted page for `shown` (#1029), or `plain`, the
+    /// answer without it, when the page fails or sends the browser elsewhere.
+    pub(super) async fn show_error(
+        self: &Arc<Self>,
+        parts: &Parts,
+        shown: ShownError,
+        mut plain: Response<Body>,
+    ) -> Response<Body> {
+        let status = shown.status;
+        // The session could not be written, which failed the request anew.
+        if plain.status() != status {
+            return plain;
+        }
+        let made = panics::catch(self.mounted_error_page(parts, shown), self.forward_panics).await;
+        let mut response = match made {
+            Ok(Ok(response)) if response.status() == StatusCode::OK => response,
+            Ok(Ok(response)) => {
+                tracing::error!(
+                    status = %response.status(),
+                    "the page for an error answered no page, so the plain error page was answered"
+                );
+                return plain;
+            }
+            Ok(Err(error)) => {
+                tracing::error!(
+                    "the page for an error failed, so the plain error page was answered: {}",
+                    super::describe(&error)
+                );
+                return plain;
+            }
+            Err(panic) => {
+                tracing::error!(
+                    location = panic.location.as_deref(),
+                    backtrace = panic.backtrace.as_deref(),
+                    "the page for an error panicked, so the plain error page was answered: {}",
+                    panic.message
+                );
+                return plain;
+            }
+        };
+        *response.status_mut() = status;
+        for name in [ALLOW, RETRY_AFTER] {
+            if let Some(value) = plain.headers_mut().remove(&name) {
+                response.headers_mut().insert(name, value);
+            }
+        }
+        // The failed request's cookies come first, so the page's win.
+        let own: Vec<_> = response.headers().get_all(SET_COOKIE).iter().cloned().collect();
+        response.headers_mut().remove(SET_COOKIE);
+        for cookie in plain.headers().get_all(SET_COOKIE).iter().cloned().chain(own) {
+            response.headers_mut().append(SET_COOKIE, cookie);
+        }
+        response
+    }
+
+    /// A fresh visit to the application's page for `shown`, by a request of its own with the headers of the failed one,
+    /// `parts`: it reads the session anew, so nothing the failed request did to it is kept.
+    async fn mounted_error_page(self: &Arc<Self>, parts: &Parts, shown: ShownError) -> Result<Response<Body>> {
+        let (route, url) = self.routes.page_at(&self.mounted_error_pages[&shown.kind]);
+        let mut parts = parts.clone();
+        parts.method = Method::GET;
+        let mut uri = parts.uri.into_parts();
+        uri.path_and_query = Some(
+            url.parse::<PathAndQuery>()
+                .map_err(|error| Error::internal(format!("an error page's URL, `{url}`, is no URL"), error))?,
+        );
+        parts.uri = Uri::from_parts(uri).map_err(|error| Error::internal("cannot write an error page's URL", error))?;
+        parts.extensions.insert(shown);
+        let (_, path) = self
+            .routes
+            .find(parts.uri.path())
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "an error page is not mounted"))?;
+        let query: Vec<(String, String)> = form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
+            .into_owned()
+            .collect();
+
+        let (session, opened) = self.sessions.open(&parts.headers).await;
+        opened?;
+        let texts = self.texts.current(self.development_poll());
+        let (language, locale, cookies) = self.language_and_cookies(&parts, &session, &texts);
+        let url_language = parts.extensions.get::<prefix::UrlLanguage>().map(|url| url.0.clone());
+        let answering = answering(route, &parts);
+        let exchange = Exchange {
+            base: self.routes.listened(route, routes::base_url(&parts.uri))?,
+            parts,
+            session: Arc::new(SessionCell::new(session).keyed(self.secret, true).answering(cookies)),
+            ajax: false,
+            language,
+            locale,
+            texts,
+            resource: false,
+            instance: None,
+            unsaved: std::sync::Mutex::new(None),
+            detached: std::sync::Mutex::new(None),
+            tab: std::sync::OnceLock::new(),
+            tracked: None,
+            started: None,
+            prefix: url_language.map(prefix::UrlPrefix::new),
+            base_path: self.base.clone(),
+        };
+        let scope = Scope::new(Arc::clone(self), exchange, Some(answering));
+        let answered = async {
+            let exchange = &scope.exchange;
+            let response = match &route.target {
+                routes::Target::Page(page) => page.fresh(self, route, exchange, path, &query, false).await?,
+                routes::Target::Resource(_) => {
+                    return Err(Error::new(ErrorKind::Internal, "an error page is a resource"));
+                }
+            };
+            if response.status() != StatusCode::OK {
+                return Ok(response);
+            }
+            Ok(self.finish(exchange, response, true).await)
+        };
+        current::scoped(Some(Arc::clone(&scope)), answered).await
     }
 }
 

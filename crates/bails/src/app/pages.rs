@@ -34,7 +34,7 @@ use crate::ajax::{
     REPLACE_META, STATE_FIELD, TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, VEIL_META, Veil, client_url,
 };
 use crate::component::shown;
-use crate::form::{Feedback, FormPart, Level, Message, Panels};
+use crate::form::{Feedback, FormPart, Level, Message, Panels, PlainFeedback, SentTwice};
 use crate::given::Given;
 use crate::head::WrittenHead;
 use crate::hooks::{Kept, Seen};
@@ -63,6 +63,9 @@ pub(crate) enum EventRender {
     /// Beside an Ajax submit's upload on its way (#811), which spent the render or will: spent by none, and the event
     /// makes no version, so it must leave the page's state as it was. With the token of the version it is of.
     Beside(StateToken),
+    /// Spent by a submit sent again (#1043), on the version the submit before it made, for the version of this number;
+    /// with the token of the version it is of.
+    Next(u32, StateToken),
 }
 
 /// What the event that made a version did besides its state (#176), sealed after the state: kept only when it did one
@@ -82,7 +85,12 @@ enum Stale {
     Answered(Response<Body>),
     /// The render's first event failed: this one runs, and makes the version of this number in its stead.
     Again(u32),
+    /// The form takes a submit sent twice (#1043): it goes on from the version the first one made.
+    Next(StateToken, StoredState),
 }
+
+/// How many submits of one render a form takes one after the other (#1043); the ones past them run nothing.
+const SENT_TWICE_LIMIT: usize = 16;
 
 /// The key of the warning a double submit's copy of the page shows, when the first event takes longer than the
 /// [stale wait](crate::AppBuilder::stale_wait) (#176); [`STILL_PROCESSING`] unless the application's texts have it.
@@ -460,13 +468,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
             match &render {
                 EventRender::Spent(Spent::Again(again), token) => {
                     // A submit with files that stopped before them cannot run again, even when the first failed.
-                    return match stale::<P>(app, route, exchange, &stored, token, again, false).await? {
+                    return match stale::<P>(app, route, exchange, &stored, token, again, false, false).await? {
                         Stale::Answered(response) => Ok(response),
-                        Stale::Again(_) => unreachable!("a stale submit with files runs no handler"),
+                        Stale::Again(_) | Stale::Next(..) => unreachable!("a stale submit with files runs no handler"),
                     };
                 }
                 EventRender::Spent(Spent::Clashed, token) => return own::<P>(app, route, exchange, &stored, token),
-                EventRender::Spent(Spent::First(_), _) | EventRender::Unspent(..) | EventRender::Beside(_) => {}
+                EventRender::Spent(Spent::First(_), _)
+                | EventRender::Unspent(..)
+                | EventRender::Beside(_)
+                | EventRender::Next(..) => {}
             }
             let beside = match &render {
                 EventRender::Beside(token) => Some(token.clone()),
@@ -481,7 +492,19 @@ impl<P: DataPage> PageHandler for PageType<P> {
             });
             let segments: Vec<&str> = target.segments().collect();
             // An event refused here, for a target that is not there, is hidden or is disabled, spends nothing (#176).
-            locate(root.as_ref(), Markup::empty(), &target, &segments, &page)?;
+            let sent_twice = match (
+                locate(root.as_ref(), Markup::empty(), &target, &segments, &page),
+                &render,
+            ) {
+                (Ok(sent_twice), _) if event.name() == "submit" => sent_twice,
+                (Ok(_), _) => SentTwice::Answered,
+                // The submit before this one took the form away (#1043).
+                (Err(_), EventRender::Next(_, token)) => {
+                    app.save_unsaved(exchange).await;
+                    return own::<P>(app, route, exchange, &stored, token);
+                }
+                (Err(error), _) => return Err(error),
+            };
             // The components the page holds before the event, which the event may remove (#766).
             let before = crate::hooks::paths(root.as_ref(), &page)?;
             // The page listeners may refuse the event before its handler runs and before it spends its render (#181).
@@ -494,6 +517,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 EventRender::Spent(Spent::First(version), _) => version,
                 EventRender::Spent(Spent::Again(_) | Spent::Clashed, _) => unreachable!("answered above"),
                 EventRender::Beside(_) => stored.key.version,
+                EventRender::Next(version, _) => version,
                 EventRender::Unspent(id, token) => {
                     let (version, render) = match app.spend(&stored.key, id).await? {
                         Spent::First(version) => {
@@ -506,8 +530,22 @@ impl<P: DataPage> PageHandler for PageType<P> {
                             (version, render)
                         }
                         Spent::Again(again) => {
-                            match stale::<P>(app, route, exchange, &stored, &token, &again, true).await? {
+                            let takes = sent_twice != SentTwice::Answered;
+                            match stale::<P>(app, route, exchange, &stored, &token, &again, true, takes).await? {
                                 Stale::Answered(response) => return Ok(response),
+                                Stale::Next(token, made) => {
+                                    drop(root);
+                                    let event = match sent_twice {
+                                        SentTwice::Refused => event.again(),
+                                        _ => event,
+                                    };
+                                    let (made, render) =
+                                        match follow::<P>(app, route, exchange, (token, made), again.render).await? {
+                                            Followed::Answered(response) => return Ok(response),
+                                            Followed::Spent(made, render) => (made, render),
+                                        };
+                                    return self.event(app, route, exchange, made, target, event, render).await;
+                                }
                                 // The first failed: this one tries again, and its version takes the place of the page
                                 // as it was, which the first left.
                                 Stale::Again(version) => (version, again.render),
@@ -529,13 +567,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // other feedback, which may take what the limit leaves (#379).
             let room = feedback_room(
                 app.state_limit,
-                stored.state.len(),
+                &stored.state,
                 &before_feedback,
                 before_outcome.as_ref(),
             );
             let mut cx = EventContext::new(exchange, &app.routes, target.clone(), &event, &exchange.texts)
-                .for_page(stored.key.instance)
+                .for_page(stored.key.instance, &app.hub)
                 .with_room(room);
+            if event.is_sent_twice() {
+                cx = cx.with_shown(before_feedback.clone());
+            }
             // The handler, its listeners and the hooks after it reach the partial page answer without a context (#781).
             let mut scope = crate::current::answered().filter(|_| exchange.ajax);
             if let Some(scope) = &scope {
@@ -1200,14 +1241,14 @@ fn dispatch<'a, S: Send + Sync>(
 
 /// Walks from `component` down the `rest` of the path, as [`dispatch`] does, to the target of an event, without sending
 /// it: every component on the way, and the target, must be there, visible and enabled, before the event spends its
-/// render (#176).
+/// render (#176). Gives what becomes of a submit sent twice to the target, a form (#1043).
 fn locate<S: Send + Sync>(
     component: &dyn Component<S>,
     markup: &Markup,
     path: &ComponentPath,
     rest: &[&str],
     state: &S,
-) -> Result<()> {
+) -> Result<SentTwice> {
     let here = path.prefix(path.depth() - rest.len());
     if !crate::configure::usable(component, here, state) {
         return Err(Error::new(
@@ -1216,7 +1257,10 @@ fn locate<S: Send + Sync>(
         ));
     }
     match rest.split_first() {
-        None => Ok(()),
+        None => Ok(match component.form_part() {
+            Some(FormPart::Form(form)) => form.sent_twice(),
+            _ => SentTwice::Answered,
+        }),
         Some((id, rest)) => match crate::configure::asking(markup, here, || component.child(markup, state, id)) {
             Some(child) if !shown(component, here, markup, child.markup(), state) => Err(hidden_enclosure(path)),
             Some(child) => locate(child.component(), child.markup(), path, rest, state),
@@ -1229,7 +1273,9 @@ fn locate<S: Send + Sync>(
 /// goes to what the render's first event made, or to where that event sent it. Should the first event take longer
 /// than the [stale wait](crate::AppBuilder::stale_wait), it goes to a copy of the page as it was, `stored`, with a
 /// warning that the earlier request is still being processed. Should the first have failed, this one runs, when it
-/// `may_run`, as a try again; else the browser goes to the page as it was.
+/// `may_run`, as a try again; else the browser goes to the page as it was. An event that `goes_on`, a submit of a form
+/// that takes it twice (#1043), does so from the version the first made, unless that sent the browser elsewhere.
+#[allow(clippy::too_many_arguments)]
 async fn stale<P: DataPage>(
     app: &Inner,
     route: &Route,
@@ -1238,6 +1284,7 @@ async fn stale<P: DataPage>(
     token: &StateToken,
     again: &Again,
     may_run: bool,
+    goes_on: bool,
 ) -> Result<Stale> {
     let came_from = stored.key.version;
     let (state, token) = match app.made(exchange, again).await? {
@@ -1260,6 +1307,7 @@ async fn stale<P: DataPage>(
                 Some(Outcome::Failed) if may_run && made.key.version > came_from => {
                     return Ok(Stale::Again(made.key.version));
                 }
+                None if goes_on => return Ok(Stale::Next(token, made)),
                 Some(Outcome::Failed) | None => (state, token),
             }
         }
@@ -1292,6 +1340,48 @@ async fn stale<P: DataPage>(
     let base = base_url::<P>(app, route, exchange, &state)?;
     let url = version_url(exchange, &base, token.as_str());
     Ok(Stale::Answered(app.redirect(exchange, &url)?))
+}
+
+/// Where a submit sent twice goes on from (#1043).
+enum Followed {
+    /// Nowhere: it runs nothing.
+    Answered(Response<Body>),
+    /// The version the submit before it made, whose next render it spent.
+    Spent(StoredState, EventRender),
+}
+
+/// Spends the next render of `made`, the version the first submit of `render` made, for a submit sent twice (#1043).
+/// When another one spent it, this one waits for what that made, and goes on from there.
+async fn follow<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    (mut token, mut made): (StateToken, StoredState),
+    mut render: RenderKey,
+) -> Result<Followed> {
+    for _ in 0..SENT_TWICE_LIMIT {
+        let next = render.next(made.key.version);
+        let (version, next) = match app.spend(&made.key, next.render).await? {
+            Spent::First(version) => (version, next),
+            Spent::Again(again) => match stale::<P>(app, route, exchange, &made, &token, &again, true, true).await? {
+                Stale::Answered(response) => return Ok(Followed::Answered(response)),
+                Stale::Again(version) => (version, again.render),
+                Stale::Next(after, version) => {
+                    (token, made, render) = (after, version, again.render);
+                    continue;
+                }
+            },
+            Spent::Clashed => break,
+        };
+        let key = StateKey {
+            version,
+            ..made.key.clone()
+        };
+        app.unsaved(exchange, key, made.state.clone(), next, token.clone());
+        app.detach(exchange);
+        return Ok(Followed::Spent(made, EventRender::Next(version, token)));
+    }
+    Ok(Followed::Answered(own::<P>(app, route, exchange, &made, &token)?))
 }
 
 /// Answers an event with the version it came from, running nothing (#390).
@@ -1415,9 +1505,10 @@ fn changed(
     /// outcome.
     fn state_part<'s>(sealed: &'s [u8], (feedback, outcome): (&Feedback, Option<&Outcome>)) -> Option<&'s [u8]> {
         let (_, rest): (&str, &[u8]) = postcard::take_from_bytes(sealed.get(1..)?).ok()?;
+        let feedback = feedback.kept_as(sealed[0]);
         let trailing = match outcome {
-            Some(outcome) => postcard::to_allocvec(&(feedback, outcome)),
-            None => postcard::to_allocvec(feedback),
+            Some(outcome) => postcard::to_allocvec(&(&feedback, outcome)),
+            None => postcard::to_allocvec(&feedback),
         }
         .ok()?
         .len();
@@ -1515,12 +1606,14 @@ fn seal<P: DataPage>(
     Ok(sealed)
 }
 
-/// The bytes the feedback of a version of `limit` bytes at most may take, when the version is the stored one of
-/// `stored` bytes, whose feedback is `feedback` and whose outcome is `outcome`, with other feedback and no outcome
+/// The bytes the feedback of a version of `limit` bytes at most may take, when the version is the one
+/// `stored`, whose feedback is `feedback` and whose outcome is `outcome`, with other feedback and no outcome
 /// (#379): format 1 writes the feedback and the outcome last, each as `postcard` encodes it alone.
-fn feedback_room(limit: usize, stored: usize, feedback: &Feedback, outcome: Option<&Outcome>) -> usize {
+fn feedback_room(limit: usize, stored: &[u8], feedback: &Feedback, outcome: Option<&Outcome>) -> usize {
+    let format = stored.first().copied().unwrap_or(PAGE_STATE_FORMAT);
     let used = stored
-        .saturating_sub(encoded_len(feedback))
+        .len()
+        .saturating_sub(encoded_len(&feedback.kept_as(format)))
         .saturating_sub(outcome.map_or(0, encoded_len));
     limit.saturating_sub(used)
 }
@@ -1535,8 +1628,9 @@ fn seal_state<S: Serialize>(
 ) -> Result<Bytes> {
     debug_assert!((1..=PAGE_STATE_FORMAT).contains(&format), "format {format}");
     // The format's number, then the route, the state, from format 2 the paths the page held (#766), from format 3 the
-    // rows it shows (#782), the feedback and the outcome.
+    // rows it shows (#782), the feedback, whose messages keep their texts from format 4 (#361), and the outcome.
     let (paths, rows) = (&seen.paths, &seen.rows);
+    let feedback = &feedback.kept_as(format);
     match (format, outcome) {
         (1, None) => encode_after(vec![format], &(pattern, state, feedback), limit),
         (1, Some(outcome)) => encode_after(vec![format], &(pattern, state, feedback, outcome), limit),
@@ -1614,18 +1708,23 @@ fn unseal<S: DeserializeOwned>(pattern: &str, bytes: &[u8]) -> Result<Opened<S>,
     }
     let ((state, seen, feedback), outcome): ((S, Kept, Feedback), &[u8]) = match format {
         1 => {
-            let ((state, feedback), outcome): ((S, Feedback), &[u8]) =
+            let ((state, feedback), outcome): ((S, PlainFeedback), &[u8]) =
                 postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
-            ((state, Kept::default(), feedback), outcome)
+            ((state, Kept::default(), feedback.into()), outcome)
         }
         2 => {
-            let ((state, paths, feedback), outcome): ((S, Seen, Feedback), &[u8]) =
+            let ((state, paths, feedback), outcome): ((S, Seen, PlainFeedback), &[u8]) =
                 postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
             let kept = Kept {
                 paths,
                 ..Kept::default()
             };
-            ((state, kept, feedback), outcome)
+            ((state, kept, feedback.into()), outcome)
+        }
+        3 => {
+            let ((state, paths, rows, feedback), outcome): ((S, Seen, _, PlainFeedback), &[u8]) =
+                postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
+            ((state, Kept { paths, rows }, feedback.into()), outcome)
         }
         _ => {
             let ((state, paths, rows, feedback), outcome) = postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
@@ -1940,7 +2039,10 @@ async fn render<P: DataPage>(
     );
     route.rendered(html.len());
     keep::<P>(app, key, loaded, root);
-    Ok(html_response(StatusCode::OK, html))
+    let mut response = html_response(StatusCode::OK, html);
+    let for_error = super::ShownError::of(&exchange.parts).is_some();
+    exchange.session.page_answer().give(&mut response, for_error);
+    Ok(response)
 }
 
 /// The page's push `mark`, signed for its session and instance, when what `urls` rendered subscribes the page to
@@ -2047,22 +2149,14 @@ fn with_meta(
         let Some(content) = content else {
             continue;
         };
-        meta.markup("<meta");
-        meta.attribute("name", name);
-        meta.attribute("content", content);
-        meta.markup(">");
+        write_meta(&mut meta, name, content);
     }
     if let Some(url) = stateful {
         meta.markup("<noscript><meta http-equiv=\"refresh\"");
         meta.attribute("content", &format!("0;url={url}"));
         meta.markup("></noscript>");
     }
-    meta.markup("<script");
-    meta.attribute("src", &base::join(base, client_url()));
-    if let Some(nonce) = nonce {
-        meta.attribute("nonce", nonce);
-    }
-    meta.markup("></script>");
+    write_client(&mut meta, nonce, base);
     if let Some(debug) = debug {
         meta.push_raw(debug);
     }
@@ -2071,6 +2165,54 @@ fn with_meta(
         let end = rfind_ignoring_case(&html, "</body>").unwrap_or(html.len());
         html.insert_str(end, &head.body);
     }
+    with_head_markup(html, meta.as_str())
+}
+
+/// The error page `html`, whose `<html>` subscribes with `token`, and which catches up from `mark` (#291); as it is
+/// without an `<html>`.
+pub(super) fn with_live_reload(
+    html: String,
+    token: &str,
+    mark: &str,
+    nonce: Option<&str>,
+    base: Option<&BasePath>,
+) -> String {
+    if html_tag(&html).is_none() {
+        return html;
+    }
+    let mut attributes = HtmlAttributes::default();
+    attributes.append(PUSH_ATTRIBUTE, token, " ");
+    let html = with_html_attributes(html, &attributes);
+    let mut head = HtmlWriter::new();
+    for (name, content) in [(BASE_META, base.map(BasePath::as_str)), (MARK_META, Some(mark))] {
+        if let Some(content) = content {
+            write_meta(&mut head, name, content);
+        }
+    }
+    write_client(&mut head, nonce, base);
+    with_head_markup(html, head.as_str())
+}
+
+/// Writes `<meta name="<name>" content="<content>">`.
+fn write_meta(out: &mut HtmlWriter, name: &str, content: &str) {
+    out.markup("<meta");
+    out.attribute("name", name);
+    out.attribute("content", content);
+    out.markup(">");
+}
+
+/// Writes the `<script>` of the client.
+fn write_client(out: &mut HtmlWriter, nonce: Option<&str>, base: Option<&BasePath>) {
+    out.markup("<script");
+    out.attribute("src", &base::join(base, client_url()));
+    if let Some(nonce) = nonce {
+        out.attribute("nonce", nonce);
+    }
+    out.markup("></script>");
+}
+
+/// `html` with `markup` at the end of its head, or after its doctype without one.
+fn with_head_markup(mut html: String, markup: &str) -> String {
     let at = find_ignoring_case(&html, "</head>").unwrap_or_else(|| {
         let start = html.len() - html.trim_start().len();
         if starts_with_ignoring_case(&html[start..], "<!doctype") {
@@ -2079,7 +2221,7 @@ fn with_meta(
             0
         }
     });
-    html.insert_str(at, meta.as_str());
+    html.insert_str(at, markup);
     html
 }
 
@@ -2087,7 +2229,7 @@ fn with_meta(
 /// when it is written right to left, unless the start tag has a `lang` of its own: a page that speaks one language
 /// only says which. `language` is one of the application's, never what the request asked for, and is written escaped
 /// as any attribute. A page without `<html>`, or whose `<html>` comes after other elements, is left as it is.
-fn with_language(mut html: String, language: &Language) -> String {
+pub(crate) fn with_language(mut html: String, language: &Language) -> String {
     let Some(tag) = html_tag(&html) else {
         return html;
     };
@@ -2107,7 +2249,7 @@ fn with_language(mut html: String, language: &Language) -> String {
 /// place of the template's, words appended go after the template's value, but those it holds already. Each value is
 /// written escaped, between double quotes. A page without `<html>`, or whose `<html>` comes after other elements, is
 /// left as it is.
-fn with_html_attributes(mut html: String, attributes: &HtmlAttributes) -> String {
+pub(crate) fn with_html_attributes(mut html: String, attributes: &HtmlAttributes) -> String {
     if attributes.is_empty() {
         return html;
     }
@@ -2381,6 +2523,37 @@ mod tests {
         feedback
     }
 
+    /// The feedback of the fixtures from format 4 on, with a text in a text.
+    fn feedback_with_text() -> Feedback {
+        let mut feedback = feedback();
+        let text = crate::Text::new("heard").with("what", crate::Text::new("a-page").with("count", 2));
+        let path = ComponentPath::parse("form:save").unwrap();
+        let mut scope = crate::text::Scope::default();
+        scope.enter(&crate::Markup::root(&[], "templates/cart.html"));
+        scope.push(false);
+        scope.push(true);
+        feedback.push(Message::new(path.clone(), Level::Success, text).asked_by(&path, &scope));
+        feedback
+    }
+
+    #[test]
+    fn a_text_of_a_message_is_kept_as_its_wording_in_the_formats_before_4() {
+        let path = ComponentPath::root();
+        let mut texts = Feedback::new();
+        texts.push(Message::new(path.clone(), Level::Info, crate::Text::new("thanks")).worded("Thanks!".into()));
+        let mut plain = Feedback::new();
+        plain.push(Message::new(path, Level::Info, "Thanks!"));
+        for format in 1..=3 {
+            let seal =
+                |feedback| seal_state(format, "/cart", (&(1u32,), &Kept::default()), (feedback, None), 1024).unwrap();
+            let sealed = seal(&texts);
+
+            assert_eq!(sealed, seal(&plain));
+            assert_eq!(unseal::<(u32,)>("/cart", &sealed).unwrap().2, plain);
+            assert!(!changed(&sealed, (&texts, None), &seal(&plain), (&plain, None)));
+        }
+    }
+
     #[test]
     fn a_version_of_every_format_reads_and_is_written_again_as_it_was() {
         let cart: Cart = (7, vec!["pears".into(), "figs".into()]);
@@ -2391,7 +2564,8 @@ mod tests {
             rows: crate::hooks::Rows(vec![("people".into(), vec![row])]),
         };
         for format in 1..=PAGE_STATE_FORMAT {
-            let written = seal_state(format, "/cart/{id}", (&cart, &seen), (&feedback(), Some(&went)), 1024).unwrap();
+            let feedback = if format < 4 { feedback() } else { feedback_with_text() };
+            let written = seal_state(format, "/cart/{id}", (&cart, &seen), (&feedback, Some(&went)), 1024).unwrap();
             let kept = crate::fixtures::kept(&format!("page-state-{format}.bin"), &written);
 
             assert_eq!(kept[0], format);
@@ -2407,7 +2581,7 @@ mod tests {
             };
             assert_eq!(
                 (state, read_seen, read, outcome),
-                (cart.clone(), seen, feedback(), Some(Outcome::Went("/orders/7".into())))
+                (cart.clone(), seen, feedback, Some(Outcome::Went("/orders/7".into())))
             );
             assert_eq!(&written[..], kept, "format {format}: a change to it needs a new format");
         }

@@ -2,8 +2,9 @@
 
 use antilia_widgets::menu::Design;
 use antilia_widgets::{
-    Aspect, Button as WidgetButton, ButtonOptions, ButtonSize, ButtonVariant, DatePicker, Dialog, DialogSize,
-    DialogState, Dropdown, Icon, Look, LookExt, Menu, MenuIcon, MenuItem, NotifyExt, ProgressBar, Tabs, font_awesome,
+    Aspect, Button as WidgetButton, ButtonOptions, ButtonSize, ButtonVariant, CollapsiblePanel, DatePicker, Dialog,
+    DialogSize, DialogState, Dropdown, Icon, Look, LookExt, Menu, MenuItem, NotifyExt, Popover, PopoverOptions,
+    PopoverPlacement, PopoverState, ProgressBar, Tabs, font_awesome,
 };
 use bails::form::Level;
 use bails::{
@@ -16,7 +17,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
-use crate::icons;
 
 #[template("looks.html")]
 struct LooksView;
@@ -91,7 +91,11 @@ impl Column {
 pub struct Sample {
     pub fruit: String,
     pub date: Option<NaiveDate>,
+    pub expanded: bool,
     pub tab: String,
+    /// The tabs closed.
+    pub closed: Vec<String>,
+    pub popover: PopoverState,
     pub dialog: DialogState,
     pub menu: String,
 }
@@ -101,7 +105,10 @@ impl Default for Sample {
         Sample {
             fruit: "pear".into(),
             date: NaiveDate::from_ymd_opt(2026, 10, 12),
+            expanded: true,
             tab: String::new(),
+            closed: Vec::new(),
+            popover: PopoverState::default(),
             dialog: DialogState::default(),
             menu: "menu-home".into(),
         }
@@ -236,6 +243,11 @@ fn sample(column: Column) -> Box<dyn Component<LooksDemo>> {
     let field =
         |get: fn(&Sample) -> &String, get_mut: fn(&mut Sample) -> &mut String| InSample { column, get, get_mut };
     let dialog = format!("{}:sample:dialog", column.name());
+    let popover = format!("{}:sample:popover", column.name());
+    let open_popover = format!("bails-{}:sample:open_popover", column.name());
+    let is_shown = |tab: &'static str| {
+        move |state: &LooksDemo| !state.samples[column.at()].closed.iter().any(|closed| closed == tab)
+    };
     Box::new(looks_view::Sample {
         primary: button(
             "primary",
@@ -297,26 +309,44 @@ fn sample(column: Column) -> Box<dyn Component<LooksDemo>> {
             }),
         }),
         progress: ProgressBar::of(|_: &LooksDemo| Some(62.0)),
+        collapsible: CollapsiblePanel::new(
+            InSample {
+                column,
+                get: |sample| &sample.expanded,
+                get_mut: |sample| &mut sample.expanded,
+            },
+            |_: &LooksDemo| text("looks-collapsible"),
+        )
+        .remember(),
         tabs: Tabs::new(
             format!("{}_tab", column.name()),
             field(|sample| &sample.tab, |sample| &mut sample.tab),
         )
         .label("tabs")
+        .closing(
+            |_: &LooksDemo, tab| tab != "general",
+            move |state: &mut LooksDemo, _, closing| {
+                let sample = &mut state.samples[column.at()];
+                if ["notes", "history"].contains(&closing.tab) && !sample.closed.iter().any(|tab| tab == closing.tab) {
+                    sample.closed.push(closing.tab.to_owned());
+                }
+            },
+        )
         .with_children(looks_view::sample::Tabs {
             general: Container::empty(),
-            notes: Container::empty(),
-            history: Container::empty(),
+            notes: Container::empty().visible_when(is_shown("notes")),
+            history: Container::empty().visible_when(is_shown("history")),
         }),
         menu: Menu::new()
             .design(Design::Pills)
             .items([
-                chosen(column, "menu-home").icon(MenuIcon::svg_trusted(icons::HOME)),
+                chosen(column, "menu-home").icon(font_awesome::HOUSE),
                 MenuItem::submenu(
                     "menu-products",
                     [
-                        chosen(column, "menu-laptops").icon(MenuIcon::svg_trusted(icons::LAPTOP)),
+                        chosen(column, "menu-laptops").icon(font_awesome::LAPTOP),
                         MenuItem::separator(),
-                        chosen(column, "menu-phones").icon(MenuIcon::svg_trusted(icons::PHONE)),
+                        chosen(column, "menu-phones").icon(font_awesome::MOBILE_SCREEN),
                     ],
                 ),
                 chosen(column, "menu-about"),
@@ -328,6 +358,28 @@ fn sample(column: Column) -> Box<dyn Component<LooksDemo>> {
                 state.samples[column.at()].dialog.open(cx, &dialog);
             },
         ),
+        open_popover: WidgetButton::new(|_: &LooksDemo| ButtonOptions::new(text("looks-popover-open")))
+            .with_markup_id()
+            .on("click", move |state: &mut LooksDemo, cx| {
+                state.samples[column.at()]
+                    .popover
+                    .open(cx, &popover, open_popover.clone());
+            }),
+        popover: Popover::new(
+            InSample {
+                column,
+                get: |sample| &sample.popover,
+                get_mut: |sample| &mut sample.popover,
+            },
+            |_: &LooksDemo| {
+                PopoverOptions::new()
+                    .title(text("looks-popover-title"))
+                    .text(text("looks-popover-body"))
+                    .placement(PopoverPlacement::TopCenter)
+                    .max_width("16rem")
+            },
+        )
+        .with_markup_id(),
         dialog: Dialog::new(InSample {
             column,
             get: |sample| &sample.dialog,

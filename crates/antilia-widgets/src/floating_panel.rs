@@ -1,5 +1,5 @@
-//! The floating panel (#414): a panel with a title and a close link shown over its container or over the page, which a
-//! handler opens and closes, as Advanced Widgets' `FloatingPanel` in its tables' overlay.
+//! The floating panel (#414): a panel with a title and a close link shown over its container, over the page or where its
+//! element is, which a handler opens and closes, as Advanced Widgets' `FloatingPanel`.
 //!
 //! Whether it is open is kept in the page state, in a [`DialogState`] the panel reads through a lens, as a
 //! [`Dialog`](crate::Dialog)'s: a handler opens it with [`DialogState::open`] and closes it with [`DialogState::close`].
@@ -8,7 +8,8 @@
 //! markup, drawn by its `floating-panel.css`: the header with the title, the body with the template's body, and the
 //! close link, which works without JavaScript, as does the panel's event `close`, and runs the panel's [`on_close`](FloatingPanel::on_close) handler.
 //!
-//! In the browser, dragging the header moves the panel, Escape closes it, and it takes the focus when it opens.
+//! In the browser, dragging the header moves the panel, Escape closes it unless something in it was changed, with the
+//! rules of the [tabs](crate::tabs#closing), and it takes the focus when it opens; a panel shown [`Inline`](Placement::Inline) has no veil and does none of the three.
 
 use std::fmt;
 
@@ -53,9 +54,11 @@ pub enum Placement {
     Container,
     /// Over the page, in the middle of the browser's window.
     Page,
+    /// Where its element is, as wide as it, without a veil: no modal dialog, but a part of the page.
+    Inline,
 }
 
-/// A panel over its container or the page, open as the [`DialogState`] its lens reaches says.
+/// A panel over its container, over the page or in it, open as the [`DialogState`] its lens reaches says.
 pub struct FloatingPanel<S, L, M, C = ()> {
     state: L,
     title: M,
@@ -196,12 +199,15 @@ where
             return Ok(());
         }
         let look = Look::around(cx);
-        let frame = match (self.placement)(state) {
+        let placement = (self.placement)(state);
+        let frame = match placement {
             Placement::Container => "antilia-floating-overlay",
             Placement::Page => "antilia-floating-overlay antilia-floating-overlay-page",
+            Placement::Inline => "antilia-floating-inline",
         };
+        let overlay = placement != Placement::Inline;
         cx.append_attribute("class", frame, " ");
-        if self.draggable {
+        if self.draggable && overlay {
             cx.set_attribute(DRAGGABLE, "true");
         }
         cx.open_tag(markup);
@@ -214,8 +220,12 @@ where
         };
         let title = format!("{id}-title");
         let out = cx.out();
-        out.markup(r#"<div class="antilia-floating-overlay-veil"></div><div class="antilia-floating-overlay-window""#);
-        out.markup(r#" role="dialog" aria-modal="true""#);
+        if overlay {
+            out.markup(r#"<div class="antilia-floating-overlay-veil"></div>"#);
+            out.markup(r#"<div class="antilia-floating-overlay-window" role="dialog" aria-modal="true""#);
+        } else {
+            out.markup(r#"<div role="group""#);
+        }
         out.attribute("aria-labelledby", &title);
         out.markup("><div");
         out.attribute("class", &look.classes(&[Part::FLOATING_PANEL]));

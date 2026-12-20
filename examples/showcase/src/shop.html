@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/ShopPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="shop">
+<div bails:id="tabs">
+<div bails:id="users">
+<div bails:id="crud">
+<table bails:id="columns">
+<td bails:id="name">{{name}}</td>
+<td bails:id="email">{{email}}</td>
+</table>
+<div bails:id="form" class="shop-fields">
+<label><bails:message key="shop-name">Name</bails:message> <input type="text" autocomplete="name" bails:id="name" bails:message-placeholder="shop-name"></label>
+<label><bails:message key="shop-email">Email</bails:message> <input type="email" autocomplete="email" bails:id="email" bails:message-placeholder="shop-email"></label>
+</div>
+</div>
+</div>
+<div bails:id="orders">
+<div bails:id="crud">
+<table bails:id="columns">
+<td bails:id="customer">{{customer}}</td>
+<td bails:id="product">{{product}}</td>
+<td bails:id="quantity">{{quantity}}</td>
+</table>
+<div bails:id="form" class="shop-fields">
+<div class="shop-field"><label bails:for="customer"><bails:message key="shop-customer">Customer</bails:message></label> <span class="shop-pick"><input type="text" bails:id="customer"><a href="#" bails:id="new_customer" role="button" class="ant-button shop-new" bails:message-title="shop-new-customer" bails:message-aria-label="shop-new-customer">+</a></span></div>
+<div class="shop-field"><label bails:for="product"><bails:message key="shop-product">Product</bails:message></label> <span class="shop-pick"><input type="text" bails:id="product"><a href="#" bails:id="new_product" role="button" class="ant-button shop-new" bails:message-title="shop-new-product" bails:message-aria-label="shop-new-product">+</a></span></div>
+<label><bails:message key="shop-quantity">Quantity</bails:message> <input type="text" inputmode="numeric" bails:id="quantity" bails:message-placeholder="shop-quantity"></label>
+</div>
+</div>
+</div>
+<div bails:id="products">
+<div bails:id="crud">
+<table bails:id="columns">
+<td bails:id="name">{{name}}</td>
+<td bails:id="price">{{price}}</td>
+<td bails:id="warehouse">{{warehouse}}</td>
+</table>
+<div bails:id="form" class="shop-fields">
+<label><bails:message key="shop-name">Name</bails:message> <input type="text" bails:id="name" bails:message-placeholder="shop-name"></label>
+<label><bails:message key="shop-price">Price</bails:message> <input type="text" inputmode="decimal" bails:id="price" bails:message-placeholder="shop-price"></label>
+<div class="shop-field"><label bails:for="warehouse"><bails:message key="shop-warehouse">Warehouse</bails:message></label> <span class="shop-pick"><input type="text" bails:id="warehouse"><a href="#" bails:id="new_warehouse" role="button" class="ant-button shop-new" bails:message-title="shop-new-warehouse" bails:message-aria-label="shop-new-warehouse">+</a></span></div>
+</div>
+</div>
+</div>
+</div>
+<div bails:id="new_customer">
+<div bails:id="form" class="shop-fields">
+<label><bails:message key="shop-name">Name</bails:message> <input type="text" autocomplete="name" bails:id="name" bails:message-placeholder="shop-name"></label>
+<label><bails:message key="shop-email">Email</bails:message> <input type="email" autocomplete="email" bails:id="email" bails:message-placeholder="shop-email"></label>
+</div>
+</div>
+<div bails:id="new_product">
+<div bails:id="form" class="shop-fields">
+<label><bails:message key="shop-name">Name</bails:message> <input type="text" bails:id="name" bails:message-placeholder="shop-name"></label>
+<label><bails:message key="shop-price">Price</bails:message> <input type="text" inputmode="decimal" bails:id="price" bails:message-placeholder="shop-price"></label>
+<div class="shop-field"><label bails:for="warehouse"><bails:message key="shop-warehouse">Warehouse</bails:message></label> <span class="shop-pick"><input type="text" bails:id="warehouse"><a href="#" bails:id="new_warehouse" role="button" class="ant-button shop-new" bails:message-title="shop-new-warehouse" bails:message-aria-label="shop-new-warehouse">+</a></span></div>
+</div>
+</div>
+<div bails:id="new_warehouse">
+<div bails:id="form" class="shop-fields">
+<label><bails:message key="shop-name">Name</bails:message> <input type="text" bails:id="name" bails:message-placeholder="shop-name"></label>
+<label><bails:message key="shop-city">City</bails:message> <select bails:id="city"></select></label>
+</div>
+</div>
+</div>
+</bails:extend>
+</body>
+</html>

@@ -47,12 +47,14 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::future::{Future, ready};
 use std::marker::PhantomData;
+use std::str::FromStr;
 use std::sync::Arc;
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
 use bails::data::{DataProvider, Query, Sort};
 use bails::hooks::{HookContext, KeptRow, Presence, RowHooks, RowPresence};
 use bails::markup::Node;
+use bails::path::find_each;
 use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic};
 use bails::table::last_page;
 use bails::{
@@ -303,8 +305,40 @@ pub(crate) struct Extras<'a, S> {
     pub(crate) column: Option<(&'static str, String, String)>,
     /// The column of the table's HTML that column follows, if shown; else it comes first, or last when `None`.
     pub(crate) after: Option<&'a str>,
-    /// What the navigation shows before its paging, the table's child of that id, with its element.
-    pub(crate) prefix: Option<(&'a str, &'a dyn Component<S>, &'a Markup)>,
+    /// What the navigation shows before its paging, or after its actions.
+    pub(crate) prefix: Option<Prefix<'a, S>>,
+}
+
+/// A child of the table its navigation shows, with its element: its search.
+pub(crate) struct Prefix<'a, S> {
+    pub(crate) id: &'a str,
+    pub(crate) component: &'a dyn Component<S>,
+    pub(crate) markup: &'a Markup,
+    /// Whether it comes after the table's actions, the last of them, rather than before the paging.
+    pub(crate) after_actions: bool,
+}
+
+impl<S> Clone for Prefix<'_, S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S> Copy for Prefix<'_, S> {}
+
+impl<S> Prefix<'_, S> {
+    /// Writes it, where a table's veil covers its rows alone for the events it sends, when `veiled` says so.
+    fn write(&self, id: &str, veiled: bool, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let out = cx.out();
+        out.markup("<div class=\"ant-data-table-navigation-prefix\"");
+        if veiled {
+            out.attribute(VEIL_ATTRIBUTE, &rows_id(id));
+        }
+        out.markup(">");
+        cx.render_child(self.id, self.component, self.markup, state)?;
+        cx.out().markup("</div>");
+        Ok(())
+    }
 }
 
 /// What the table shows that its navigation tells: the table's id, its rows, its state, how many cells wide it is,
@@ -851,6 +885,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     pushed: Option<Topic>,
     components: CellComponents<S, R>,
     search: Option<Box<dyn Component<S>>>,
+    search_after_actions: bool,
     toolbars: Vec<PageToolbar<S>>,
     json: Option<json::Json<R, F>>,
     row_hooks: RowHooks<S, R>,
@@ -882,6 +917,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             pushed: None,
             components: Vec::new(),
             search: None,
+            search_after_actions: false,
             toolbars: Vec::new(),
             json: None,
             row_hooks: RowHooks::default(),
@@ -925,6 +961,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             pushed: self.pushed,
             components: self.components,
             search: self.search,
+            search_after_actions: self.search_after_actions,
             toolbars: self.toolbars,
             json: self.json,
             row_hooks: self.row_hooks,
@@ -1259,7 +1296,8 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     }
 
     /// Adds `export` to the table's navigation (#412): a link that downloads the rows its filter keeps, or those
-    /// selected, as a file of its format, read from its provider; the table keeps one export of each format.
+    /// selected, as a file of its format, read from its provider; the table keeps one export of each format. The
+    /// selected rows are read by their keys, which read back from their text.
     ///
     /// ```
     /// # use bails::{InState, Loaded, lens};
@@ -1287,6 +1325,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     pub fn export<P>(mut self, export: Export<P>) -> Self
     where
         P: DataProvider<Row = R, Filter = F> + 'static,
+        R: Keyed<Key: FromStr>,
     {
         let exporting = Exporting::from(export);
         self.exports.retain(|other| other.format != exporting.format);
@@ -1460,6 +1499,7 @@ impl<S: Send + 'static, R, C> AntiliaTable<S, R, String, C> {
     pub fn search_with(mut self, max_chars: usize, look: SearchLook) -> Self {
         let state = Arc::clone(&self.state);
         let filter = Searched(Arc::clone(&self.state));
+        self.search_after_actions = look.is_after_actions();
         self.search = Some(Box::new(crud::navigation_search(
             filter,
             max_chars,
@@ -2465,23 +2505,22 @@ where
             .iter()
             .map(|(id, column)| cx.text(column.header_key(id)))
             .collect::<Result<Vec<_>>>()?;
-        let read = {
-            let table = self.table(state)?.table();
-            export.rows(table.filter(), self.sort_of(table), &page)
+        let kept = self.table(state)?;
+        let read = match self.selected_keys(kept) {
+            Some(keys) => export.selected(keys, &page),
+            None => {
+                let table = kept.table();
+                export.rows(table.filter(), self.sort_of(table), &page)
+            }
         };
-        let mut rows = read.await?;
+        let rows = read.await?;
         let data = (self.rows)(state);
-        let selection = match self.selection {
-            Selection::None => None,
-            Selection::One | Selection::Many => self
-                .table(state)?
+        let kept = self.table(state)?;
+        let selected = self.selection != Selection::None
+            && kept
                 .selection()
-                .filter(|selection| selection.selected_count(data.count()) > 0),
-        };
-        if let Some(selection) = selection {
-            rows.retain(|row| selection.is_selected(&row.key()));
-        }
-        let whole = selection.is_none() && data.count() <= export.most();
+                .is_some_and(|selection| selection.selected_count(data.count()) > 0);
+        let whole = !selected && data.count() <= export.most();
         let footer = data
             .footer()
             .filter(|_| export.footer() && whole)
@@ -2506,6 +2545,12 @@ where
             footer,
         };
         Ok(Answer::bytes(export.content_type(), export.file(&sheet)?).download(export.file_name()))
+    }
+
+    /// The keys of the rows selected one by one; `None` when none are, or when every row the filter keeps is.
+    fn selected_keys<'t>(&self, kept: &'t Kept<F>) -> Option<&'t [String]> {
+        let selection = kept.selection().filter(|_| self.selection != Selection::None)?;
+        (!selection.is_all_selected() && !selection.selected().is_empty()).then(|| selection.selected())
     }
 
     /// The order of the rows that `table` asks for, when one of the table's columns sorts them so; else `None`, the
@@ -2640,12 +2685,11 @@ where
         let paged = !data.is_infinite();
         let place = self.navigating.place;
         let mut prefix = extras.and_then(|extras| extras.prefix).or_else(|| {
-            self.search.as_deref().map(|search| {
-                (
-                    SEARCH_SEGMENT,
-                    search as &dyn Component<S>,
-                    crud::navigation_search_markup(),
-                )
+            self.search.as_deref().map(|search| Prefix {
+                id: SEARCH_SEGMENT,
+                component: search,
+                markup: crud::navigation_search_markup(),
+                after_actions: self.search_after_actions,
             })
         });
         let asking = kept
@@ -2976,17 +3020,12 @@ where
         &self,
         shown: &Shown<'_, R, F>,
         place: &str,
-        prefix: Option<(&str, &dyn Component<S>, &Markup)>,
+        prefix: Option<Prefix<'_, S>>,
         state: &S,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
         let Shown {
-            id,
-            data,
-            kept,
-            width,
-            look,
-            layout,
+            id, data, width, look, ..
         } = *shown;
         let count = u64::try_from(data.rows().len()).unwrap_or(u64::MAX);
         let label = if count > 0 {
@@ -3056,15 +3095,12 @@ where
         out.attribute("colspan", width);
         out.markup("><div class=\"ant-data-table-navigation\">");
         *cx.out() = out;
-        if let Some((child, component, markup)) = prefix {
-            let out = cx.out();
-            out.markup("<div class=\"ant-data-table-navigation-prefix\"");
-            if self.navigating.rows_veil {
-                out.attribute(VEIL_ATTRIBUTE, &rows_id(id));
-            }
-            out.markup(">");
-            cx.render_child(child, component, markup, state)?;
-            cx.out().markup("</div>");
+        let (first, last) = match prefix {
+            Some(prefix) if prefix.after_actions => (None, Some(prefix)),
+            prefix => (prefix, None),
+        };
+        if let Some(prefix) = first {
+            prefix.write(id, self.navigating.rows_veil, state, cx)?;
         }
         self.page_size(id, place, data, look, cx)?;
         let out = cx.out();
@@ -3123,7 +3159,7 @@ where
             out.markup("</div></div>");
         }
         out.markup("</div>");
-        self.toolbar(data, kept, layout, shown.look, cx)?;
+        self.toolbar(shown, last, state, cx)?;
         cx.out().markup("</div></td></tr>");
         Ok(())
     }
@@ -3165,18 +3201,25 @@ where
         Ok(())
     }
 
-    /// Writes the table's actions and how many rows are selected, when it has any.
+    /// Writes the table's actions, then `last`, and how many rows are selected, when it has any.
     fn toolbar(
         &self,
-        data: &TableData<R>,
-        kept: &Kept<F>,
-        layout: &Layout,
-        look: &Look,
+        shown: &Shown<'_, R, F>,
+        last: Option<Prefix<'_, S>>,
+        state: &S,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
+        let Shown {
+            id,
+            data,
+            kept,
+            look,
+            layout,
+            ..
+        } = *shown;
         let selected = self.counted(data, kept);
         let counted = selected > 0;
-        if !self.acts(counted, layout) {
+        if !self.acts(counted, layout) && last.is_none() {
             return Ok(());
         }
         let chooser = if layout.chooser.is_empty() {
@@ -3193,7 +3236,12 @@ where
         for export in &self.exports {
             let action = export.format.action();
             let url = enabled.then(|| cx.link_url(&link_event(action, None)));
-            exports.push((export.format, cx.text(export.label())?, url));
+            let mut label = cx.text(export.label())?;
+            if data.count() > export.most() && self.selected_keys(kept).is_none() {
+                let args = Args::new().with("label", label).with("count", export.most());
+                label = cx.text_with("antilia-table-export-most", &args)?;
+            }
+            exports.push((export.format, label, url));
         }
         let count = if counted {
             let args = Args::new().with("count", selected);
@@ -3242,6 +3290,10 @@ where
             out.markup("</a></span>");
         }
         write_actions(out, true);
+        if let Some(last) = last {
+            last.write(id, self.navigating.rows_veil, state, cx)?;
+        }
+        let out = cx.out();
         if let Some((count, clear)) = count {
             out.markup("<span class=\"ant-data-table-selection-count\"><span role=\"status\">");
             out.text(&count);
@@ -3833,6 +3885,13 @@ where
     fn child<'b>(&'b self, _markup: &'b Markup, state: &S, id: &str) -> Option<Child<'b, S>> {
         let row = (self.table.rows)(state).find(id)?;
         Some(Child::owned(self.row(row), cell_markup()))
+    }
+
+    fn find_children<'b>(&'b self, _markup: &'b Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'b, S>>> {
+        find_each(ids, (self.table.rows)(state).rows(), |row| row.key().to_string())
+            .into_iter()
+            .map(|row| Some(Child::owned(self.row(row?), cell_markup())))
+            .collect()
     }
 
     fn for_each_child(

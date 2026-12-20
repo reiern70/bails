@@ -125,6 +125,15 @@ function entriesOf(menu) {
 function vertical(root) {
   return listOf(root)?.getAttribute("aria-orientation") === "vertical";
 }
+function settleStops(root) {
+  const key = shownOf(root);
+  for (const link of linksOf(root)) {
+    const stop = keyOf(link) === key ? "0" : "-1";
+    if (link.getAttribute("tabindex") !== stop) {
+      link.setAttribute("tabindex", stop);
+    }
+  }
+}
 function show(root, key) {
   for (const link of linksOf(root)) {
     const chosen = keyOf(link) === key;
@@ -501,6 +510,7 @@ function start(page, root) {
       page.sizes.observe(tab);
     }
   }
+  page.stops.observe(list, { subtree: true, attributes: true, attributeFilter: ["tabindex"] });
   show(root, shownOf(root));
   linksOf(root).forEach(mark);
   measure(page, root);
@@ -679,6 +689,10 @@ function startTabs(adapter, document = window.document) {
     looked: /* @__PURE__ */ new Set(),
     looking: false,
     sizes: null,
+    stops: new view.MutationObserver((records) => {
+      const roots = new Set(records.map((record) => rootOf(record.target)));
+      roots.forEach((root) => root && settleStops(root));
+    }),
     waiting: /* @__PURE__ */ new Set()
   };
   if (typeof view.ResizeObserver === "function") {
@@ -728,6 +742,7 @@ function startTabs(adapter, document = window.document) {
       started.delete(document);
       listening.abort();
       page.sizes?.disconnect();
+      page.stops.disconnect();
       unsubscribe.forEach((each) => each());
     }
   };

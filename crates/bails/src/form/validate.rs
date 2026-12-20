@@ -2,11 +2,11 @@
 //! built-in ones, and their default messages.
 
 use std::borrow::Cow;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use crate::model::Lens;
 use crate::text::Scope;
-use crate::{Arg, Args, ComponentPath, Language, Result, Texts, TextsBuilder};
+use crate::{Arg, Args, BoxFuture, ComponentPath, Language, PageContext, Result, Texts, TextsBuilder};
 
 /// The messages of the built-in validators and converters, then those of the file fields (#177), in each language they
 /// are written in (#258).
@@ -250,6 +250,36 @@ impl ValidationError {
 pub trait Validator<T: ?Sized>: Send + Sync {
     /// `Ok` when `value` passes; else why not.
     fn validate(&self, value: &T) -> Result<(), ValidationError>;
+
+    /// As [`validate`](Self::validate), which it calls by default, for a field whose input is being read with `cx`: a
+    /// validator that checks against a value the components around the field give reads it with
+    /// [`PageContext::given`] (#347). A field calls it for its validators; a form calls `validate` for its own.
+    ///
+    /// ```
+    /// use bails::PageContext;
+    /// use bails::form::{Range, ValidationError, Validator};
+    ///
+    /// /// The most a component lets the numbers inside it be.
+    /// struct Limit(u32);
+    ///
+    /// /// At most the [`Limit`] given around the field; any number without one.
+    /// struct WithinLimit;
+    ///
+    /// impl Validator<u32> for WithinLimit {
+    ///     fn validate(&self, _number: &u32) -> Result<(), ValidationError> {
+    ///         Ok(())
+    ///     }
+    ///
+    ///     fn validate_in(&self, number: &u32, cx: &PageContext<'_>) -> Result<(), ValidationError> {
+    ///         cx.given::<Limit>()
+    ///             .map_or(Ok(()), |limit| Range::max(limit.0).validate(number))
+    ///     }
+    /// }
+    /// ```
+    fn validate_in(&self, value: &T, cx: &PageContext<'_>) -> Result<(), ValidationError> {
+        let _ = cx;
+        self.validate(value)
+    }
 }
 
 impl<T: ?Sized, F> Validator<T> for F
@@ -259,6 +289,128 @@ where
     fn validate(&self, value: &T) -> Result<(), ValidationError> {
         self(value)
     }
+}
+
+/// A validator that awaits, as one that asks the database whether a name is taken (#1151). `check` gets the value and
+/// the request's context and gives the future that checks: it takes with it what it needs of both, as a clone of the
+/// value and of the pool among the request's [extensions](PageContext::extension).
+///
+/// Every field, and a form, takes one as any validator. The form awaits it once every other validator of the field, or
+/// of the form, passed, and in their order; the first of a field that fails gives its error. It runs whenever the
+/// others do: on a submit, on [`on_update`](crate::ComponentExt::on_update), and in a
+/// [validating](crate::Form::validating) form at every pause in the typing.
+///
+/// Asked outside a form or a field's Ajax behavior, where nothing would await it, it refuses the value.
+///
+/// ```
+/// use bails::form::{Awaiting, Length, ValidationError};
+/// use bails::{PageContext, TextField, lens};
+///
+/// #[derive(Clone)]
+/// struct Users;
+///
+/// impl Users {
+///     async fn has(&self, name: &str) -> bool {
+///         name == "root"
+///     }
+/// }
+///
+/// struct Signup {
+///     name: String,
+/// }
+///
+/// let name = TextField::new(lens!(Signup => name))
+///     .validator(Length::min(3))
+///     .validator(Awaiting::new(|name: &String, cx: &PageContext<'_>| {
+///         let (name, users) = (name.clone(), cx.extension::<Users>().cloned());
+///         async move {
+///             match users {
+///                 Some(users) if !users.has(&name).await => Ok(()),
+///                 _ => Err(ValidationError::new("name-taken")),
+///             }
+///         }
+///     }));
+/// # fn of<C: bails::Component<Signup>>(_: C) {}
+/// # of(name);
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct Awaiting<F>(F);
+
+impl<F> Awaiting<F> {
+    /// The validator whose future `check` gives.
+    pub fn new<T, W>(check: F) -> Self
+    where
+        T: ?Sized,
+        F: Fn(&T, &PageContext<'_>) -> W + Send + Sync,
+        W: Future<Output = Result<(), ValidationError>> + Send + 'static,
+    {
+        Self(check)
+    }
+}
+
+impl<T, F, W> Validator<T> for Awaiting<F>
+where
+    T: ?Sized,
+    F: Fn(&T, &PageContext<'_>) -> W + Send + Sync,
+    W: Future<Output = Result<(), ValidationError>> + Send + 'static,
+{
+    fn validate(&self, _value: &T) -> Result<(), ValidationError> {
+        Err(not_awaited())
+    }
+
+    fn validate_in(&self, value: &T, cx: &PageContext<'_>) -> Result<(), ValidationError> {
+        let later = cx.later().ok_or_else(not_awaited)?;
+        later.add(Box::pin((self.0)(value, cx)));
+        Ok(())
+    }
+}
+
+/// Why an [`Awaiting`] validator nothing awaits refuses every value.
+fn not_awaited() -> ValidationError {
+    tracing::error!("a validator that awaits was asked where nothing awaits it: the value is refused");
+    ValidationError::text("This could not be checked.")
+}
+
+type Check = BoxFuture<'static, Result<(), ValidationError>>;
+
+/// The checks the [`Awaiting`] validators of a field or a form left, for the form to await.
+#[derive(Default)]
+pub(crate) struct Later(Mutex<Vec<Check>>);
+
+impl Later {
+    fn add(&self, check: Check) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).push(check);
+    }
+
+    pub(super) fn take(&self) -> Vec<Check> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// Asks `validator` about `value`, the component its error names [within](ValidationError::within) `prefix`, also when
+/// it [awaits](Awaiting): for a form that holds the validators of a part of it, as a wizard's of a step.
+pub fn validate_within<T: ?Sized>(
+    validator: &dyn Validator<T>,
+    value: &T,
+    cx: &PageContext<'_>,
+    prefix: &str,
+) -> Result<(), ValidationError> {
+    let own = Later::default();
+    validator
+        .validate_in(value, &cx.with_later(&own))
+        .map_err(|error| error.within(prefix))?;
+    let checks = own.take();
+    if checks.is_empty() {
+        return Ok(());
+    }
+    let later = cx.later().ok_or_else(not_awaited)?;
+    for check in checks {
+        let prefix = prefix.to_owned();
+        later.add(Box::pin(
+            async move { check.await.map_err(|error| error.within(&prefix)) },
+        ));
+    }
+    Ok(())
 }
 
 /// Checks the length of a text, in characters: `too-short` with `$min`, `too-long` with `$max`, or, between two,
@@ -325,6 +477,107 @@ impl Validator<Option<String>> for Length {
         value
             .as_deref()
             .map_or(Ok(()), |value| Validator::<str>::validate(self, value))
+    }
+}
+
+/// The validators of a field of choices or a check box, in order (#1148): [`Unchecked`] for none, and a [`Checked`] for
+/// each its `validator` adds.
+pub trait Checks<T: ?Sized>: Send + Sync {
+    /// Why the first validator that refuses `value` does.
+    fn check(&self, value: &T, cx: &PageContext<'_>) -> Result<(), ValidationError>;
+}
+
+/// No validators: see [`Checks`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Unchecked;
+
+impl<T: ?Sized> Checks<T> for Unchecked {
+    fn check(&self, _value: &T, _cx: &PageContext<'_>) -> Result<(), ValidationError> {
+        Ok(())
+    }
+}
+
+/// The validators `W`, then `V`: see [`Checks`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Checked<W, V>(pub(super) W, pub(super) V);
+
+impl<T: ?Sized, W: Checks<T>, V: Validator<T>> Checks<T> for Checked<W, V> {
+    fn check(&self, value: &T, cx: &PageContext<'_>) -> Result<(), ValidationError> {
+        self.0.check(value, cx)?;
+        self.1.validate_in(value, cx)
+    }
+}
+
+/// Checks how many items a collection holds, as the choices of a
+/// [`CheckBoxMultipleChoice`](super::CheckBoxMultipleChoice) (#1148): `too-few` with `$min`, `too-many` with `$max`, or,
+/// between two, `count-out-of-range` with both.
+///
+/// ```
+/// use bails::form::Count;
+/// use bails::{CheckBoxMultipleChoice, lens};
+///
+/// struct Talk {
+///     topics: Vec<String>,
+/// }
+///
+/// let topics = CheckBoxMultipleChoice::new(lens!(Talk => topics), |_: &Talk| {
+///     vec!["Rust".to_owned(), "Forms".to_owned(), "Ajax".to_owned()]
+/// })
+/// .required()
+/// .validator(Count::max(2));
+/// # fn of<C: bails::Component<Talk>>(_: C) {}
+/// # of(topics);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Count {
+    min: Option<usize>,
+    max: Option<usize>,
+}
+
+impl Count {
+    /// At least `min` items.
+    pub fn min(min: usize) -> Self {
+        Self {
+            min: Some(min),
+            max: None,
+        }
+    }
+
+    /// At most `max` items.
+    pub fn max(max: usize) -> Self {
+        Self {
+            min: None,
+            max: Some(max),
+        }
+    }
+
+    /// From `min` to `max` items.
+    pub fn between(min: usize, max: usize) -> Self {
+        Self {
+            min: Some(min),
+            max: Some(max),
+        }
+    }
+}
+
+impl<C: ?Sized> Validator<C> for Count
+where
+    for<'c> &'c C: IntoIterator,
+{
+    fn validate(&self, value: &C) -> Result<(), ValidationError> {
+        let count = value.into_iter().count();
+        let few = self.min.is_some_and(|min| count < min);
+        let many = self.max.is_some_and(|max| count > max);
+        if !few && !many {
+            return Ok(());
+        }
+        Err(match (self.min, self.max) {
+            (Some(min), Some(max)) => ValidationError::new("count-out-of-range")
+                .with("min", min)
+                .with("max", max),
+            (Some(min), None) => ValidationError::new("too-few").with("min", min),
+            (_, max) => ValidationError::new("too-many").with("max", max.unwrap_or_default()),
+        })
     }
 }
 
@@ -563,6 +816,148 @@ impl Validator<Option<String>> for Url {
     }
 }
 
+/// A network of payment cards, which a [`CreditCard`] validator may ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CardNetwork {
+    /// American Express.
+    AmericanExpress,
+    /// Diners Club.
+    DinersClub,
+    /// Discover.
+    Discover,
+    /// JCB.
+    Jcb,
+    /// Maestro.
+    Maestro,
+    /// Mastercard.
+    Mastercard,
+    /// UnionPay.
+    UnionPay,
+    /// Visa.
+    Visa,
+}
+
+impl CardNetwork {
+    /// Whether `digits`, at least 12 of them, start and end as a number of the network does.
+    fn issues(self, digits: &[u8]) -> bool {
+        let start = digits[..4]
+            .iter()
+            .fold(0, |start, digit| start * 10 + u32::from(*digit));
+        let length = digits.len();
+        match self {
+            Self::AmericanExpress => matches!(start, 3400..=3499 | 3700..=3799) && length == 15,
+            Self::DinersClub => {
+                matches!(start, 3000..=3059 | 3095 | 3600..=3699 | 3800..=3999) && (14..=19).contains(&length)
+            }
+            Self::Discover => matches!(start, 6011 | 6440..=6599) && (16..=19).contains(&length),
+            Self::Jcb => matches!(start, 3528..=3589) && (16..=19).contains(&length),
+            Self::Maestro => matches!(start, 5000..=5099 | 5600..=5899 | 6300..=6399 | 6700..=6799),
+            Self::Mastercard => matches!(start, 2221..=2720 | 5100..=5599) && length == 16,
+            Self::UnionPay => matches!(start, 6200..=6299) && (16..=19).contains(&length),
+            Self::Visa => matches!(start, 4000..=4999) && matches!(length, 13 | 16 | 19),
+        }
+    }
+}
+
+/// Checks that a text is the number of a payment card: `not-a-card-number`. 12 to 19 digits whose last one is the
+/// check digit of the others, with at most one space or hyphen between two digits; of any network, unless
+/// [`of`](Self::of) names those taken. It does not tell whether the card exists.
+///
+/// ```
+/// use bails::form::{CardNetwork, CreditCard, Validator};
+///
+/// assert!(CreditCard::new().validate("4111 1111 1111 1111").is_ok());
+/// assert!(CreditCard::of([CardNetwork::Mastercard]).validate("4111 1111 1111 1111").is_err());
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CreditCard {
+    networks: Option<Vec<CardNetwork>>,
+}
+
+impl CreditCard {
+    /// A card of any network.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A card of one of `networks`.
+    pub fn of(networks: impl IntoIterator<Item = CardNetwork>) -> Self {
+        Self {
+            networks: Some(networks.into_iter().collect()),
+        }
+    }
+
+    /// The digits of `value`, when nothing else is there but a space or a hyphen between two of them.
+    fn digits(value: &str) -> Option<Vec<u8>> {
+        // 19 digits with a separator between every two.
+        if value.len() > 37 {
+            return None;
+        }
+        let mut digits = Vec::with_capacity(19);
+        let mut after_digit = false;
+        for byte in value.bytes() {
+            match byte {
+                b'0'..=b'9' => digits.push(byte - b'0'),
+                b' ' | b'-' if after_digit => {}
+                _ => return None,
+            }
+            after_digit = byte.is_ascii_digit();
+        }
+        (after_digit && (12..=19).contains(&digits.len())).then_some(digits)
+    }
+
+    /// Whether the last digit checks the others, by the Luhn algorithm.
+    fn checks_out(digits: &[u8]) -> bool {
+        let sum: u32 = digits
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(place, digit)| match (place % 2, u32::from(*digit)) {
+                (0, digit) => digit,
+                (_, digit) if digit > 4 => digit * 2 - 9,
+                (_, digit) => digit * 2,
+            })
+            .sum();
+        sum.is_multiple_of(10)
+    }
+
+    fn is_card(&self, value: &str) -> bool {
+        Self::digits(value).is_some_and(|digits| {
+            Self::checks_out(&digits)
+                && self
+                    .networks
+                    .as_ref()
+                    .is_none_or(|networks| networks.iter().any(|network| network.issues(&digits)))
+        })
+    }
+}
+
+impl Validator<str> for CreditCard {
+    fn validate(&self, value: &str) -> Result<(), ValidationError> {
+        if self.is_card(value) {
+            Ok(())
+        } else {
+            Err(ValidationError::new("not-a-card-number"))
+        }
+    }
+}
+
+impl Validator<String> for CreditCard {
+    fn validate(&self, value: &String) -> Result<(), ValidationError> {
+        Validator::<str>::validate(self, value)
+    }
+}
+
+/// An empty optional text is not checked.
+impl Validator<Option<String>> for CreditCard {
+    fn validate(&self, value: &Option<String>) -> Result<(), ValidationError> {
+        value
+            .as_deref()
+            .map_or(Ok(()), |value| Validator::<str>::validate(self, value))
+    }
+}
+
 /// A form's validator of two places that must hold the same value, a password or an email typed twice. Its
 /// error is about the second field: `not-equal`, with the first one's label as `$other`, when [`other`](Self::other) or
 /// [`other_text`](Self::other_text) names it, else `not-the-same`, which does not name it.
@@ -789,6 +1184,49 @@ mod tests {
     }
 
     #[test]
+    fn card_numbers_need_their_length_their_check_digit_and_their_network() {
+        use CardNetwork::{
+            AmericanExpress, DinersClub, Discover, Jcb, Maestro, Mastercard, UnionPay, Visa as VisaCard,
+        };
+        for (network, number) in [
+            (VisaCard, "4111 1111 1111 1111"),
+            (VisaCard, "4222222222222"),
+            (Mastercard, "5555-5555-5555-4444"),
+            (Mastercard, "2223003122003222"),
+            (AmericanExpress, "3782 822463 10005"),
+            (DinersClub, "30569309025904"),
+            (Discover, "6011111111111117"),
+            (Jcb, "3530111333300000"),
+            (Maestro, "6759649826438453"),
+            (UnionPay, "6200000000000005"),
+        ] {
+            assert_eq!(CreditCard::new().validate(number), Ok(()), "{number}");
+            assert_eq!(CreditCard::of([network]).validate(number), Ok(()), "{number}");
+            let other = if network == VisaCard { Mastercard } else { VisaCard };
+            assert!(CreditCard::of([other]).validate(number).is_err(), "{number}");
+        }
+        for number in [
+            "",
+            "4111 1111 1111 1112",
+            "4111  1111 1111 1111",
+            " 4111111111111111",
+            "4111111111111111-",
+            "4111.1111.1111.1111",
+            "٤111111111111111",
+            "0000 0000 000",
+            "00000000000000000000",
+        ] {
+            assert_eq!(
+                CreditCard::new().validate(number),
+                Err(ValidationError::new("not-a-card-number")),
+                "{number}"
+            );
+        }
+        assert!(CreditCard::of([]).validate("4111111111111111").is_err());
+        assert_eq!(CreditCard::new().validate(&None::<String>), Ok(()));
+    }
+
+    #[test]
     fn urls_need_one_of_their_schemes_and_a_host() {
         let web = Url::new();
         for good in [
@@ -916,9 +1354,11 @@ mod tests {
                 for key in keys("en") {
                     let args = Args::new().with("label", "X1").with("input", "y");
                     let args = match key {
-                        "too-short" | "too-small" => args.with("min", bound),
-                        "too-long" | "too-large" => args.with("max", bound),
-                        "length-out-of-range" | "out-of-range" => args.with("min", bound).with("max", 9),
+                        "too-short" | "too-small" | "too-few" => args.with("min", bound),
+                        "too-long" | "too-large" | "too-many" => args.with("max", bound),
+                        "length-out-of-range" | "out-of-range" | "count-out-of-range" => {
+                            args.with("min", bound).with("max", 9)
+                        }
                         "not-json" => args.with("line", "2").with("column", "8"),
                         "not-equal" => args.with("other", "Email"),
                         "file-too-large" => args.with("file", "a.png").with("size", "2 MB"),
@@ -927,7 +1367,8 @@ mod tests {
                         "file-wrong-type" => args.with("file", "a.png"),
                         _ => args,
                     };
-                    assert!(text(&texts, language, key, &args).contains("X1"), "{language}: {key}");
+                    let text = text(&texts, language, key, &args);
+                    assert!(text.contains("X1") || key == "already-sent", "{language}: {key}");
                 }
             }
         }
@@ -1009,7 +1450,9 @@ mod tests {
             .with("column", "8");
         for key in keys("en") {
             let text = default_message(key, &args).unwrap().unwrap();
-            assert!(text.starts_with("Name "), "{key}: {text}");
+            // The one message of a form, which names no field.
+            let start = if key == "already-sent" { "This form " } else { "Name " };
+            assert!(text.starts_with(start), "{key}: {text}");
         }
         assert_eq!(default_message("unknown", &args).unwrap(), None);
     }

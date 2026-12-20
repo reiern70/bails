@@ -765,8 +765,8 @@ async fn without_javascript_the_links_of_the_rows_edit_and_delete_and_the_dialog
     assert_eq!(stored(&pool, 2).await.unwrap().0.price, price(2999));
     assert_eq!(
         notified(&tester),
-        [("success".to_owned(), "“Garden hose” was saved.".to_owned())],
-        "the page's notifications show the panel's message, as its feedback"
+        [],
+        "the panel shows its message itself, so the page's notifications leave it out"
     );
 
     tester.get(&link(&tester, DELETE_ACTION, "3")).await;

@@ -1162,6 +1162,50 @@ describe('the queue', () => {
 		expect(server.requests).toHaveLength(2);
 	});
 
+	test('a form that runs each submit is sent again after the one on its way (#1043)', async () => {
+		page(COUNTER);
+		document.getElementById('bails-form')!.setAttribute('data-bails-sent-twice', 'run');
+
+		click('button[name="save"]');
+		click('button[name="save"]');
+		server.requests[0].answer(json({ v: 1, state: '7f3a.4' }));
+		await settle();
+
+		expect(server.requests).toHaveLength(2);
+		expect(server.body(1)[0]).toEqual(['bails-state', '7f3a.4']);
+		expect(server.body(1).map(([name]) => name)).not.toContain('bails-sent-twice');
+	});
+
+	test('a form that refuses a submit sent twice has the server told once (#1043)', async () => {
+		page(COUNTER);
+		document.getElementById('bails-form')!.setAttribute('data-bails-sent-twice', 'refuse');
+
+		click('button[name="save"]');
+		click('button[name="save"]');
+		click('button[name="save"]');
+		expect(server.body(0).map(([name]) => name)).not.toContain('bails-sent-twice');
+		server.requests[0].answer(json({ v: 1, state: '7f3a.4' }));
+		await settle();
+		expect(server.body(1)).toContainEqual(['bails-sent-twice', '1']);
+		server.requests[1].answer(json({ v: 1, state: '7f3a.5' }));
+		await settle();
+
+		expect(server.requests).toHaveLength(2);
+	});
+
+	test('a submit sent twice is not sent when the answer before it took its form away (#1043)', async () => {
+		page(COUNTER);
+		document.getElementById('bails-form')!.setAttribute('data-bails-sent-twice', 'run');
+
+		click('button[name="save"]');
+		click('button[name="save"]');
+		document.getElementById('bails-form')!.remove();
+		server.requests[0].answer(json({ v: 1 }));
+		await settle();
+
+		expect(server.requests).toHaveLength(1);
+	});
+
 	test('the fields are read when the event happens, the tokens when the request goes', async () => {
 		page(COUNTER);
 

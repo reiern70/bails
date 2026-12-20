@@ -415,3 +415,33 @@ fn without_the_feature_numbers_and_dates_are_written_plain() {
     assert_eq!(locale("en").first_day_of_week(), 1);
     assert!(!locale("en").uses_12_hours());
 }
+
+#[cfg(feature = "formats")]
+#[test]
+fn a_calendar_is_written_as_its_locale_writes_it() {
+    let of = |tag: &str, hour12: bool| CalendarTexts::of(&locale(tag), hour12).unwrap();
+    let german = of("de-DE", false);
+    assert_eq!(german.months[2], "März");
+    assert_eq!(
+        (german.weekdays[0].as_str(), german.weekdays[6].as_str()),
+        ("Sonntag", "Samstag")
+    );
+    assert_eq!(german.date, "dd.MM.y");
+    assert_eq!(german.date_time, "dd.MM.y, HH:mm");
+    assert_eq!(german.full_date, "EEEE, d. MMMM y");
+
+    let japanese = of("ja-JP", true);
+    assert_eq!(
+        (japanese.months[0].as_str(), japanese.weekdays_short[1].as_str()),
+        ("1月", "月")
+    );
+    assert_eq!((japanese.am.as_str(), japanese.pm.as_str()), ("午前", "午後"));
+    assert_eq!(japanese.month, "y年M月");
+
+    // A month that stands alone is in the nominative.
+    assert_eq!(of("ru", false).months[0], "январь");
+    assert_eq!(of("en-US", true).date, "M/d/y");
+    assert_eq!(of("en-GB", false).date, "dd/MM/y");
+    // The digits of the time are not taken as a part of its words.
+    assert_eq!(of("ar-EG", true).am, "ص");
+}

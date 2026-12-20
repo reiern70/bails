@@ -10,11 +10,12 @@ use antilia_widgets::table::{
     ACTION_EVENT, DESELECT_ACTION, MORE_ACTION, NEXT_PAGE_ACTION, RESIZE_COLUMNS_ACTION, ROWS_PER_PAGE_ACTION,
     SELECT_ACTION,
 };
-use bails::{App, Body, Mode};
+use bails::{App, Body, Component, Error, ErrorKind, Mode, Page, PageContext};
 use bails_test::{StatusCode, Tester};
 use http::header::{ACCEPT_LANGUAGE, CONTENT_DISPOSITION};
 use http::{Method, Request};
 use http_body_util::BodyExt;
+use serde::{Deserialize, Serialize};
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
     AddressBookPage, AutocompletePage, BeanGridPage, ButtonsPage, CodeEditorPage, DatePickerPage, DesktopPage,
@@ -166,6 +167,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
         ids[..34],
         [
             "address-book",
+            "shop",
             "json-grid",
             "bean-grid",
             "crud",
@@ -186,7 +188,6 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "resumable-upload",
             "code-editor",
             "rich-text-editor",
-            "ckeditor",
             "wizard",
             "double-submit",
             "scrollbar",
@@ -207,6 +208,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
         shown,
         [
             "address-book",
+            "shop",
             "json-grid",
             "bean-grid",
             "crud",
@@ -279,7 +281,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "41")
+        .assert_text("demo_count", "42")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -308,13 +310,6 @@ async fn the_details_of_a_demo_open_in_a_dialog() {
         .assert_invisible("details:details_badge")
         .assert_contains("Dropdown and MultiDropdown of antilia-widgets are drop-downs")
         .assert_contains("href=\"/dropdown\"");
-
-    tester.click("categories:forms:demos:ckeditor:details_open").await;
-    tester
-        .assert_text("details:details_title", "CKEditor 5")
-        .assert_text("details:details_badge", "Coming: its issue tells how far it is")
-        .assert_contains("See issue #423 &rarr;")
-        .assert_contains("href=\"https://github.com/reiern70/bails/issues/423\"");
 }
 
 #[tokio::test]
@@ -328,12 +323,7 @@ async fn what_runs_where_opens_from_the_home_page_and_the_footer() {
         }
         tester
             .assert_attribute("runs_where:support:dropdown:link", "href", "/dropdown")
-            .assert_text("runs_where:support:dropdown:without_javascript", "Yes")
-            .assert_attribute(
-                "runs_where:support:ckeditor:link",
-                "href",
-                "https://github.com/reiern70/bails/issues/423",
-            );
+            .assert_text("runs_where:support:dropdown:without_javascript", "Yes");
     }
 }
 
@@ -760,29 +750,119 @@ async fn the_dates_are_told_below_the_form() {
     tester
         .fire_with("form:calendar_locale", "change", &[("calendar_locale", "de-DE")])
         .await;
-    tester.assert_updated("form");
+    tester
+        .assert_updated("form")
+        .assert_contains("value=\"17.05.1990\"")
+        .assert_contains("<li>Dezember</li>");
+
+    tester
+        .fire_with("form:calendar_locale", "change", &[("calendar_locale", "ja-JP")])
+        .await;
+    tester
+        .assert_updated("form")
+        .assert_contains("value=\"1990/05/17\"")
+        .assert_contains("<li>12月</li>");
+}
+
+/// A page that fails as its path says.
+struct FailingPage;
+
+#[derive(Serialize, Deserialize)]
+struct Failing {
+    how: String,
+}
+
+impl Page for FailingPage {
+    type Params = Failing;
+    type State = Failing;
+
+    async fn init(params: Failing, _cx: &PageContext<'_>) -> bails::Result<Failing> {
+        let kind = match params.how.as_str() {
+            "forbidden" => ErrorKind::Forbidden,
+            _ => ErrorKind::Internal,
+        };
+        Err(Error::new(kind, "the cellar is flooded"))
+    }
+
+    fn build(_state: &Failing) -> Box<dyn Component<Failing>> {
+        unreachable!("the page always fails")
+    }
 }
 
 #[tokio::test]
-async fn an_address_without_a_page_answers_not_found_in_the_language_asked() {
-    for (language, title) in [
-        ("en", "Page not found"),
-        ("de", "Seite nicht gefunden"),
-        ("es", "Página no encontrada"),
-        ("fr", "Page introuvable"),
+async fn the_error_pages_have_the_frame_of_the_others_in_the_theme_look_and_language_chosen() {
+    for (url, status, titles) in [
+        (
+            "/no-such-page",
+            StatusCode::NOT_FOUND,
+            [
+                "Page not found",
+                "Seite nicht gefunden",
+                "Página no encontrada",
+                "Page introuvable",
+            ],
+        ),
+        (
+            "/tree?s=1.1",
+            StatusCode::GONE,
+            [
+                "This page has expired",
+                "Diese Seite ist abgelaufen",
+                "Esta página ha caducado",
+                "Cette page a expiré",
+            ],
+        ),
+        (
+            "/failing/forbidden",
+            StatusCode::FORBIDDEN,
+            ["Not allowed", "Nicht erlaubt", "No permitido", "Non autorisé"],
+        ),
+        (
+            "/failing/internal",
+            StatusCode::INTERNAL_SERVER_ERROR,
+            [
+                "Something went wrong",
+                "Etwas ist schiefgegangen",
+                "Algo ha fallado",
+                "Une erreur est survenue",
+            ],
+        ),
     ] {
-        let mut tester = showcase();
-        tester.set_header(ACCEPT_LANGUAGE, language);
-        let fetched = tester.fetch_url("/no-such-page").await;
-        assert_eq!(fetched.status(), StatusCode::NOT_FOUND);
-        let html = fetched.text();
-        assert!(html.contains(&format!("<html lang=\"{language}\"")), "{html}");
-        assert!(html.contains(&format!("<h1>{title}</h1>")), "{html}");
-        assert!(html.contains("href=\"/\""), "{html}");
-        assert!(html.contains("<svg class=\"logo\""), "{html}");
-        assert!(html.contains("<a class=\"topbar__github\""), "{html}");
-        assert!(html.contains("<footer class=\"footer\">"), "{html}");
+        for (language, title) in ["en", "de", "es", "fr"].into_iter().zip(titles) {
+            let app = showcase::builder(Mode::Production)
+                .mount::<FailingPage>("/failing/{how}")
+                .build();
+            let mut tester = Tester::new(app);
+            tester
+                .set_header(ACCEPT_LANGUAGE, language)
+                .set_cookie(COOKIE, "dark.daisyui");
+            tester.get(url).await;
+            tester.assert_status(status);
+            let html = tester.html();
+            let tag = &html[html.find("<html").unwrap()..];
+            let tag = &tag[..tag.find('>').unwrap()];
+            assert!(tag.contains(&format!("lang=\"{language}\"")), "{tag}");
+            assert!(tag.contains("antilia-theme-dark"), "{tag}");
+            assert!(tag.contains("data-antilia-look=\"daisyui\""), "{tag}");
+            assert!(html.contains(&format!(">{title}</h1>")), "{html}");
+            assert!(html.contains("class=\"topbar__settings\""), "{html}");
+            assert!(html.contains("<footer class=\"footer\">"), "{html}");
+            assert!(!html.contains("cellar"), "{html}");
+            assert_eq!(html.contains("href=\"/tree\""), status == StatusCode::GONE, "{html}");
+        }
     }
+}
+
+#[tokio::test]
+async fn the_theme_is_chosen_on_an_error_page() {
+    let mut tester = showcase();
+    tester.get("/no-such-page").await;
+    tester.assert_status(StatusCode::NOT_FOUND);
+
+    tester.fire_with("theme", "change", &[("theme", "dark")]).await;
+
+    assert_eq!(tester.cookie(COOKIE), Some("dark.antilia"));
+    tester.assert_contains("Page not found");
 }
 
 #[tokio::test]
@@ -1051,11 +1131,10 @@ async fn an_invoice_is_issued_once_however_it_is_sent() {
     assert!(!notifications(&tester).contains("must be at least 0.01"));
 
     tester.fire_with("form:amount", "change", &[("amount", "0")]).await;
-    assert!(
-        notifications(&tester).contains("must be at least 0.01"),
-        "{}",
-        notifications(&tester)
-    );
+    tester.assert_updated("form:errors").assert_updated("notifications");
+    let errors = tester.element("form:errors").unwrap().html().to_owned();
+    assert!(errors.contains("must be at least 0.01"), "{errors}");
+    assert!(!notifications(&tester).contains("must be at least 0.01"));
 }
 
 #[tokio::test]
@@ -1076,6 +1155,22 @@ async fn the_double_submits_page_loads_anew_without_its_veil_and_with_it_again()
     tester
         .assert_attribute("switches:veil", "checked", "")
         .assert_not_contains("bails-veil");
+}
+
+#[tokio::test]
+async fn the_double_submits_page_loads_anew_with_a_form_that_runs_each_submit() {
+    let mut tester = showcase();
+    tester.start::<DoubleSubmitPage>(Protections::default()).await;
+    tester
+        .assert_attribute("switches:version", "checked", "")
+        .assert_attribute("form", "data-bails-sent-twice", "refuse");
+
+    tester.fire_with("switches:version", "change", &[]).await;
+    tester
+        .assert_attribute("form", "data-bails-sent-twice", "run")
+        .assert_not_contains("bails-veil");
+    let switch = tester.element("switches:version").unwrap().html().to_owned();
+    assert!(!switch.contains("checked"), "{switch}");
 }
 
 #[tokio::test]
@@ -2591,9 +2686,9 @@ async fn a_color_edited_draws_the_preview_again_in_the_theme_edited() {
 
     tester
         .fire_with(
-            "editor:form:properties:primary:value",
+            "editor:form:properties:primary:picker",
             "input",
-            &[("properties:primary:value", "#1F2A5C")],
+            &[("properties:primary:picker", "#1f2a5c")],
         )
         .await;
 
@@ -2607,6 +2702,39 @@ async fn a_color_edited_draws_the_preview_again_in_the_theme_edited() {
         css.text()
     );
     assert!(css.text().contains(&class), "{}", css.text());
+}
+
+#[tokio::test]
+async fn a_theme_chosen_above_the_editor_is_the_page_s_and_the_editor_s() {
+    let mut tester = studio().await;
+    let before = sheet(&tester);
+    tester.fire_with("start:theme", "change", &[("theme", "dark")]).await;
+    tester.assert_value("theme", "dark").assert_value("start:theme", "dark");
+    assert_ne!(sheet(&tester), before);
+    tester.get("/theme-editor").await;
+    tester.assert_value("theme", "dark");
+}
+
+#[tokio::test]
+async fn a_look_s_tab_closes_and_its_popover_opens_in_its_own_column() {
+    let mut tester = showcase();
+    tester.start::<LooksPage>(LooksParams::default()).await;
+    tester
+        .fire_with(
+            "framework:sample:tabs",
+            "closing",
+            &[("tab", "notes"), ("modified", "false")],
+        )
+        .await;
+    tester.click("antilia:sample:open_popover").await;
+    tester
+        .assert_contains("<h3")
+        .assert_contains("In the Bootstrap look its header and body")
+        .assert_attribute("antilia:sample:open_popover", "id", "bails-antilia:sample:open_popover");
+    tester.reload().await;
+    tester
+        .assert_invisible("framework:sample:tabs:notes")
+        .assert_visible("antilia:sample:tabs:notes");
 }
 
 #[tokio::test]
@@ -2648,19 +2776,32 @@ async fn the_grids_are_filtered_by_name_and_sorted_by_a_header() {
 async fn the_panels_open_a_dialog_and_the_notifications_come_in_each_level() {
     let mut tester = studio().await;
 
-    let panel = "preview:tabs:panels:floating";
-    assert!(floating(&tester, panel));
-    assert!(!over_page(&tester, panel));
-    assert!(panel_html(&tester, panel).contains(">A floating panel</span>"));
-    tester.fire(panel, "close").await;
-    assert!(!floating(&tester, panel));
-    tester.click("preview:tabs:panels:open_floating").await;
-    tester.assert_updated(panel);
-    assert!(floating(&tester, panel));
+    let panels = "preview:tabs:panels";
+    for (panel, expanded) in [
+        ("collapsible", true),
+        ("nested", true),
+        ("nested:first", true),
+        ("nested:first:deeper", true),
+        ("nested:second", false),
+        ("floating", false),
+        ("tabs", false),
+        ("dialog", false),
+    ] {
+        let path = format!("{panels}:{panel}");
+        let element = tester.element(&path).unwrap_or_else(|| panic!("no element at {path}"));
+        let html = element.html();
+        let details = html.split_once("<details").and_then(|(_, rest)| rest.split_once('>'));
+        let (details, _) = details.unwrap_or_else(|| panic!("no panel in {html}"));
+        assert_eq!(details.contains(" open"), expanded, "{panel}: {details}");
+    }
 
-    tester.click("preview:tabs:panels:open_dialog").await;
-    tester.assert_updated("preview:tabs:panels:dialog");
-    assert!(open(&tester, "preview:tabs:panels:dialog"));
+    let panel = "preview:tabs:panels:floating:floating";
+    assert!(panel_html(&tester, panel).contains(r#"class="antilia-floating-inline""#));
+    assert!(panel_html(&tester, panel).contains(">A floating panel</span>"));
+
+    tester.click("preview:tabs:panels:dialog:open").await;
+    tester.assert_updated("preview:tabs:panels:dialog:dialog");
+    assert!(open(&tester, "preview:tabs:panels:dialog:dialog"));
 
     let stack = "preview:tabs:notifications_tab:stack";
     let levels = |tester: &Tester| -> Vec<String> {
@@ -4729,17 +4870,32 @@ async fn shows_progress_and_takes_pushed_rows(tester: &mut Tester, table: &str, 
     assert!(html.contains("<th"), "{html}");
     assert!(html.contains(">Progress<"), "the header of the column");
 
+    let warning = "The page has no open web socket connection.";
+    tester.click("push_rows").await;
+    assert!(told(tester, warning));
+    tester.connect().await;
     // Users the other tests leave as they are, which the grid shows while the pushed order comes.
     tester.form(search).fill("text", "yusuf").submit().await;
-    let keys = row_keys(tester, table);
-    assert!(keys.len() > 1);
-    tester.connect().await;
+    let mut reversed = row_keys(tester, table);
+    assert!(reversed.len() > 1);
+    assert_ne!(reversed, keys);
+    reversed.reverse();
+    let reversed: Vec<String> = reversed.iter().map(ToString::to_string).collect();
     tester.click("push_rows").await;
+    assert!(!told(tester, warning));
     tester.assert_status(StatusCode::OK);
     assert!(told(
         tester,
         "Pushed the rows of this page in reverse order via web sockets."
     ));
+    // The users who advance are pushed at any time; the first order pushed is this click's, as the other pushed none.
+    let order = loop {
+        let pushed = tester.receive().await.pushed().expect("a push");
+        if let Some(order) = pushed.fire.iter().find_map(|fire| fire.data.get("order")) {
+            break order.clone();
+        }
+    };
+    assert_eq!(order, serde_json::json!(reversed));
 }
 
 /// The paths of the tree grids: the one rendered on the server, and the one rendered from JSON.

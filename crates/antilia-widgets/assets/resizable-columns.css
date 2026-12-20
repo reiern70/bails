@@ -114,7 +114,8 @@ table.antilia-resizing {
 	user-select: none;
 }
 
-/* columns laid out by their content keep it on one line, cut short when the parent is too narrow for it (#797) */
-table.antilia-resizable-columns-laid-out > tbody > tr > td {
+/* columns laid out by their content keep it on one line, cut short when the parent is too narrow for it (#797); those
+ * of widths of their own wrap it (#1074) */
+table.antilia-resizable-columns-laid-out:not(.antilia-resizable-columns-shared) > tbody > tr > td {
 	white-space: nowrap;
 }

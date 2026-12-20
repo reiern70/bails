@@ -91,6 +91,12 @@ const AREA: &str = "-area";
 /// What the module puts the title of the window into, in the question asked before it closes.
 const WINDOW_PLACEHOLDER: &str = "{window}";
 
+/// What the module puts the name of the pane into, in the title of the dialog renaming it.
+const PANE_PLACEHOLDER: &str = "{pane}";
+
+/// Where the name of a new pane has its number, filled in by the module.
+const NUMBER_PLACEHOLDER: &str = "{number}";
+
 /// The smallest size of a window that says none.
 const MIN_WIDTH: u32 = 180;
 const MIN_HEIGHT: u32 = 100;
@@ -172,7 +178,7 @@ const TILINGS: [(&str, &str); 4] = [
 ];
 
 /// The texts the module reads from the desktop's element, by the names of their attributes.
-const MODULE_TEXTS: [(&str, &str); 13] = [
+const MODULE_TEXTS: [(&str, &str); 12] = [
     ("data-text-maximize", "antilia-desktop-maximize"),
     ("data-text-restore", "antilia-desktop-restore"),
     ("data-text-expand", "antilia-desktop-expand"),
@@ -184,7 +190,6 @@ const MODULE_TEXTS: [(&str, &str); 13] = [
     ("data-text-move-to-new-pane", "antilia-desktop-move-to-new-pane"),
     ("data-text-default-pane", "antilia-desktop-default-pane"),
     ("data-text-new-pane", "antilia-desktop-new-pane"),
-    ("data-text-rename-pane-title", "antilia-desktop-rename-pane-title"),
     ("data-text-new-window", "antilia-desktop-new-window"),
 ];
 
@@ -1207,6 +1212,16 @@ where
             let text = cx.text(key)?;
             cx.set_attribute(attribute, &text);
         }
+        let rename = cx.text_with(
+            "antilia-desktop-rename-pane-title",
+            &Args::new().with("pane", PANE_PLACEHOLDER),
+        )?;
+        cx.set_attribute("data-text-rename-pane-title", &rename);
+        let new_name = cx.text_with(
+            "antilia-desktop-new-pane-name",
+            &Args::new().with("number", NUMBER_PLACEHOLDER),
+        )?;
+        cx.set_attribute("data-text-new-pane-name", &new_name);
         for (attribute, parts) in [
             ("data-menu-class", &[Part::DESKTOP_MENU][..]),
             ("data-menu-group-class", &[Part::DESKTOP_MENU_GROUP][..]),
@@ -1351,14 +1366,12 @@ impl<S, L, C> fmt::Debug for Desktop<S, L, C> {
 /// asking for the name of a pane.
 fn write_dialogs(cx: &mut RenderContext<'_>, look: &Look) -> Result<()> {
     let id = cx.path().markup_id();
+    let window = Args::new().with("window", WINDOW_PLACEHOLDER);
     let confirm = Dialog {
         kind: "confirm",
         part: Part::DESKTOP_CONFIRM,
-        title: cx.text("antilia-desktop-close-modified-title")?,
-        text: Some(cx.text_with(
-            "antilia-desktop-close-modified",
-            &Args::new().with("window", WINDOW_PLACEHOLDER),
-        )?),
+        title: cx.text_with("antilia-desktop-close-modified-title", &window)?,
+        text: Some(cx.text_with("antilia-desktop-close-modified", &window)?),
         no: ("keep", cx.text("antilia-desktop-keep")?, Part::BUTTON_SECONDARY),
         yes: ("discard", cx.text("antilia-desktop-discard")?, Part::BUTTON_DANGER),
     };
@@ -1414,6 +1427,9 @@ impl Dialog {
         out.markup("><h1");
         out.attribute("class", &look.classes(&[Part::DIALOG_TITLE]));
         out.attribute("id", &format!("{prefix}-title"));
+        if self.text.is_some() {
+            out.attribute("data-text", &self.title);
+        }
         out.markup(">");
         out.text(&self.title);
         out.markup("</h1></div><div");
@@ -1841,7 +1857,14 @@ where
             out.attribute("aria-label", &texts.new_window);
             out.markup(" role=\"menu\" data-launcher hidden><div");
             out.attribute("class", &look.classes(&[Part::DESKTOP_MENU_GROUP]));
-            out.markup(" role=\"group\" data-group=\"kinds\">");
+            out.markup(" role=\"group\" data-group=\"kinds\"");
+            out.attribute("aria-labelledby", &format!("{parent}-launcher-kinds"));
+            out.markup("><div");
+            out.attribute("class", &look.classes(&[Part::DESKTOP_MENU_GROUP_HEADING]));
+            out.attribute("id", &format!("{parent}-launcher-kinds"));
+            out.markup(">");
+            out.text(&texts.new_window);
+            out.markup("</div>");
             for (title, icon, kind) in &kinds {
                 out.markup("<button type=\"button\"");
                 out.attribute("class", &look.classes(&[Part::DESKTOP_MENU_ITEM]));

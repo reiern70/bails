@@ -53,6 +53,10 @@ const FIELDS = 'input, textarea, select';
 /** What the module puts the window's title into, in the question asked before it closes. */
 const PLACEHOLDER = '{window}';
 
+/** What the module puts the pane's name into, in the title of the dialog renaming it. */
+const PANE_PLACEHOLDER = '{pane}';
+const NUMBER_PLACEHOLDER = '{number}';
+
 /** The class of a desktop while a window moves or resizes. */
 const MOVING = 'antilia-desktop-moving';
 
@@ -550,7 +554,13 @@ function cleanName(name: string): string {
 	return Array.from(name.replace(/\p{Cc}/gu, '').trim()).slice(0, MOST_PANE_NAME).join('');
 }
 
-/** Adds a pane named `name`, and gives its id; `null` when the desktop has as many as it may. */
+/** The name the dialog of a new pane suggests, without the marks Fluent puts around what it inserts. */
+function suggestedName(desktop: HTMLElement): string {
+	return text(desktop, 'new-pane-name', `Pane ${NUMBER_PLACEHOLDER}`).replace(/[\u2068\u2069]/g, '')
+		.split(NUMBER_PLACEHOLDER).join(String(paneButtons(desktop).length + 1));
+}
+
+/** Adds a pane named `name`, or as suggested when blank, and gives its id; `null` when the desktop has as many as it may. */
 function addPane(desktop: HTMLElement, name: string): string | null {
 	const buttons = paneButtons(desktop);
 	if (buttons.length >= MOST_PANES || !buttons.length) {
@@ -566,7 +576,7 @@ function addPane(desktop: HTMLElement, name: string): string | null {
 	if (desktop.hasAttribute('data-editable-panes')) {
 		button.setAttribute('aria-keyshortcuts', 'F2 Delete');
 	}
-	const named = cleanName(name) || `${text(desktop, 'new-pane', 'New pane')} ${id}`;
+	const named = cleanName(name) || suggestedName(desktop);
 	button.textContent = named;
 	button.title = named;
 	last.after(button);
@@ -629,13 +639,12 @@ function ask(desktop: HTMLElement, kind: 'confirm' | 'prompt', title: string | n
 	}
 	const input = dialog.querySelector<HTMLInputElement>('input');
 	const heading = dialog.querySelector<HTMLElement>('h1');
-	const sentence = dialog.querySelector<HTMLElement>('[data-text]');
 	if (title !== null && heading) {
 		heading.textContent = title;
 	}
-	if (sentence) {
-		sentence.textContent = (sentence.getAttribute('data-text') ?? '').split(PLACEHOLDER).join(value);
-	}
+	dialog.querySelectorAll<HTMLElement>('[data-text]').forEach((words) => {
+		words.textContent = (words.getAttribute('data-text') ?? '').split(PLACEHOLDER).join(value);
+	});
 	const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 	dialog.hidden = false;
 	return new Promise((resolve) => {
@@ -688,8 +697,10 @@ async function promptPane(desktop: HTMLElement, rename: string | null): Promise<
 	const current = rename === null
 		? ''
 		: (paneButtons(desktop).find((button) => button.getAttribute('data-pane') === rename)?.textContent ?? '').trim();
-	const title = text(desktop, rename === null ? 'new-pane' : 'rename-pane-title', rename === null ? 'New pane' : 'Rename the pane');
-	return ask(desktop, 'prompt', title, current);
+	const title = rename === null
+		? text(desktop, 'new-pane', 'New pane')
+		: text(desktop, 'rename-pane-title', `Rename ${PANE_PLACEHOLDER}`).split(PANE_PLACEHOLDER).join(current);
+	return ask(desktop, 'prompt', title, rename === null ? suggestedName(desktop) : current);
 }
 
 async function newPane(desktop: HTMLElement): Promise<string | null> {
@@ -826,7 +837,7 @@ function titleOf(window: HTMLElement): string {
 
 /** The menu of the windows: those open, by pane, then those closed. */
 function windowsMenu(desktop: HTMLElement, anchor: HTMLElement): void {
-	const menu = menuOf(desktop, text(desktop, 'menu', 'Windows'));
+	const menu = menuOf(desktop, text(desktop, 'menu', 'All windows'));
 	const windows = windowsOf(desktop);
 	const panes = panesOf(desktop);
 	const front = frontOf(desktop);
@@ -862,7 +873,7 @@ function paneMenu(desktop: HTMLElement, window: HTMLElement, anchor: HTMLElement
 		}
 	}
 	if (desktop.hasAttribute('data-editable-panes') && paneButtons(desktop).length < MOST_PANES) {
-		itemOf(desktop, group, text(desktop, 'move-to-new-pane', 'A new pane…'), null).setAttribute('data-move-to', '');
+		itemOf(desktop, group, text(desktop, 'move-to-new-pane', 'New pane…'), null).setAttribute('data-move-to', '');
 	}
 	menu.setAttribute('data-for', keyOf(window));
 	showMenu(desktop, anchor, menu, true);

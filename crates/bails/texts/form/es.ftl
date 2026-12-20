@@ -2,6 +2,7 @@
 ### `Texts::builder().form_texts(&["es"])`. { $label } is the field's label, and the bounds, { $min } and
 ### { $max }, are numbers of characters in the lengths' messages.
 
+already-sent = Este formulario ya se envió. Revíselo antes de enviarlo de nuevo.
 required = Falta «{ $label }».
 not-a-number = «{ $label }» debe ser un número.
 not-an-integer = «{ $label }» debe ser un número entero.
@@ -20,12 +21,22 @@ too-long = «{ $label }» debe tener como máximo { $max } { $max ->
    *[other] caracteres
 }.
 length-out-of-range = «{ $label }» debe tener entre { $min } y { $max } caracteres.
+too-few = «{ $label }» requiere al menos { $min } { $min ->
+    [one] opción
+   *[other] opciones
+}.
+too-many = «{ $label }» admite como máximo { $max } { $max ->
+    [one] opción
+   *[other] opciones
+}.
+count-out-of-range = «{ $label }» requiere entre { $min } y { $max } opciones.
 too-small = «{ $label }» debe ser como mínimo { $min }.
 too-large = «{ $label }» debe ser como máximo { $max }.
 out-of-range = «{ $label }» debe estar entre { $min } y { $max }.
 no-match = «{ $label }» no tiene la forma esperada.
 not-an-email = «{ $label }» debe ser una dirección de correo electrónico, como name@example.com.
 not-a-url = «{ $label }» debe ser una dirección web, como https://example.com.
+not-a-card-number = «{ $label }» debe ser un número de tarjeta válido.
 not-equal = «{ $label }» debe coincidir con «{ $other }».
 not-the-same = «{ $label }» debe coincidir con el campo que repite.
 input-not-kept = El formulario contenía demasiado para conservar «{ $label }»: vuelva a escribir este campo.

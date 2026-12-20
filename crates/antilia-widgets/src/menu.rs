@@ -97,8 +97,8 @@
 //! # Without the client
 //!
 //! The menu is written by the server, so the bar shows as the page loads, with its current item, and its links and
-//! events work without the JavaScript client, as do the submenus of a menu that opens them in place and holds the
-//! current item. The drop-downs that pop up need it: their items stay hidden without it (#313).
+//! events work without the JavaScript client. In a browser that runs no scripts every submenu shows in the flow, under
+//! its item, but those of a disabled item (#313).
 //!
 //! # Looks
 //!
@@ -113,6 +113,7 @@ use std::fmt;
 use std::future::ready;
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
+use bails::asset::Asset;
 use bails::html::HtmlWriter;
 use bails::{
     BoxFuture, Child, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, Markup, Mode, Model,
@@ -128,6 +129,13 @@ const LABEL_TEXT: &str = "antilia-menu-label";
 
 /// The attribute that holds an item's key on its link.
 pub const ITEM_ATTRIBUTE: &str = "data-menu-item";
+
+/// The style sheet that shows the submenus in a browser that runs no scripts.
+pub(crate) static NO_SCRIPT_CSS: Asset = Asset::new(
+    "widgets/menu-no-script.css",
+    "text/css; charset=utf-8",
+    include_bytes!("menu.css"),
+);
 
 /// The attribute of the menu's element, which the module finds it by.
 const HOST: &str = "data-antilia-menu";
@@ -1021,7 +1029,12 @@ impl<S> Component<S> for Menu<S> {
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::MENU_JS.url());
-        for style in [&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::MENU_CSS] {
+        for style in [
+            &assets::THEMES_CSS,
+            &assets::LOOK_CSS,
+            &assets::MENU_CSS,
+            &NO_SCRIPT_CSS,
+        ] {
             head.style(style.url());
         }
         Ok(())
@@ -1053,7 +1066,7 @@ struct Drawn<'a> {
     label: &'a str,
     tooltip: Option<&'a str>,
     current: bool,
-    /// Whether it takes the focus with Tab: one item of the bar.
+    /// Whether it is the one item of the bar that takes the focus with Tab once the module runs.
     focusable: bool,
     submenu: Option<Submenu>,
 }
@@ -1079,6 +1092,7 @@ impl Drawn<'_> {
         if let Some(path) = path {
             out.attribute("bails:path", path);
         }
+        let followed = href.is_some();
         match href {
             Some(Href::Page(href)) => out.attribute("href", href),
             Some(Href::Event { link, event }) => {
@@ -1090,11 +1104,12 @@ impl Drawn<'_> {
             None => {}
         }
         out.markup(" role=\"menuitem\"");
-        out.markup(if self.focusable {
-            " tabindex=\"0\""
-        } else {
-            " tabindex=\"-1\""
-        });
+        // A link that goes somewhere keeps its place in the order of Tab until the module takes it out (#1094).
+        if self.focusable {
+            out.markup(" tabindex=\"0\"");
+        } else if !followed {
+            out.markup(" tabindex=\"-1\"");
+        }
         if self.current {
             out.attribute("aria-current", "page");
         }

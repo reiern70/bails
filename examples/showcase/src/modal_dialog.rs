@@ -189,11 +189,8 @@ impl Page for ModalDialogPage {
 
     fn build(staff: &Staff) -> Box<dyn Component<Staff>> {
         let options = &staff.options;
-        let mut layout = demo(staff.frame.notifications, Demo::shown_by("modal_dialog.rs"));
-        layout.layout.notifications =
-            std::mem::take(&mut layout.layout.notifications).feedback_without("member_dialog");
         Box::new(ModalDialogView {
-            layout,
+            layout: demo(staff.frame.notifications, Demo::shown_by("modal_dialog.rs")),
             add: button("team-add", font_awesome::USER_PLUS, ButtonVariant::Primary).on(
                 "click",
                 |staff: &mut Staff, cx| {

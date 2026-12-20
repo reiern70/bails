@@ -242,6 +242,16 @@ impl RenderKey {
         let salt = mix((u64::from(self.version) << 32) | u64::from(n));
         render_id(self.minted(), mix(self.render ^ salt))
     }
+
+    /// The render that a submit of a form sent twice spends, of the `version` this one's event made (#1043): fixed, so
+    /// each later submit of one render finds the one before it.
+    pub(crate) fn next(&self, version: u32) -> Self {
+        Self {
+            version,
+            render: render_id(self.minted(), mix(!self.render)),
+            ..self.clone()
+        }
+    }
 }
 
 /// How many [slots](RenderKey::slot) a store that keeps one spent render for each id tries for a render (#390).
@@ -492,7 +502,9 @@ pub trait StateStore: Send + Sync {
 ///   that comes back is readded, not initialized again.
 /// - 3: as 2, with the rows the page's widgets show after the hashed paths (#782): each row's key and the fields its
 ///   widget keeps of it.
-pub const PAGE_STATE_FORMAT: u8 = 3;
+/// - 4: as 3, with each message of its feedback a string or a [`Text`](crate::Text), looked up by the render that shows
+///   it (#361); the formats before keep a `Text` as it read when it was added.
+pub const PAGE_STATE_FORMAT: u8 = 4;
 
 /// Encodes a page's state for a [`StateStore`], with `postcard`; an error when it is larger than `limit` bytes.
 pub fn encode<T: Serialize + ?Sized>(state: &T, limit: usize) -> Result<Bytes> {

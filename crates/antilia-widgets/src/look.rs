@@ -50,6 +50,13 @@ pub const LOOK_ATTRIBUTE: &str = tables::LOOK_ATTRIBUTE;
 /// The prefix of the class of each look an element is in: `antilia-look-<name>`.
 pub const LOOK_CLASS_PREFIX: &str = "antilia-look-";
 
+/// The buttons of the frameworks' looks, `look_buttons.css`, this crate's own.
+pub(crate) static BUTTONS_CSS: Asset = Asset::new(
+    "widgets/look-buttons.css",
+    "text/css; charset=utf-8",
+    include_bytes!("look_buttons.css"),
+);
+
 /// A part of a widget, as a button, a primary button, or a table's header, which a [`Look`] gives its classes: the
 /// parts of Advanced Widgets' `LookPart`, as constants of this type, `Part::BUTTON_PRIMARY` for `button-primary`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -250,6 +257,14 @@ impl Look {
         self.looks().contains(&look)
     }
 
+    /// The look the parts of `aspect` take, one that is not made of others.
+    pub(crate) fn of(&self, aspect: Aspect) -> Look {
+        Look {
+            base: self.aspects[aspect as usize].unwrap_or(self.base),
+            aspects: [None; 4],
+        }
+    }
+
     /// The classes of the element in the look: `antilia-look-<name>` of each look it is made of.
     pub fn element_classes(&self) -> String {
         self.looks()
@@ -295,12 +310,17 @@ impl Look {
     }
 
     /// The style sheets that bridge the frameworks of the looks it is made of to the widgets: `look-bootstrap.css`,
-    /// `look-daisyui.css`; none for [`Look::ANTILIA`]. The page brings the frameworks' own.
+    /// `look-daisyui.css`, then that of their buttons; none for [`Look::ANTILIA`]. The page brings the frameworks' own.
     pub fn styles(&self) -> Vec<&'static Asset> {
-        self.looks()
+        let mut styles: Vec<_> = self
+            .looks()
             .iter()
             .filter_map(|look| tables::LOOKS[usize::from(look.base)].1)
-            .collect()
+            .collect();
+        if !styles.is_empty() {
+            styles.push(&BUTTONS_CSS);
+        }
+        styles
     }
 
     /// The text that labels a look that is not made of others in a [`LookChoice`]: `antilia-look-<name>`.
@@ -485,6 +505,10 @@ impl<S, C: Component<S>> Component<S> for Dressed<C> {
 
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         self.inner.child(markup, state, id)
+    }
+
+    fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        self.inner.find_children(markup, state, ids)
     }
 
     fn for_each_child(
@@ -755,11 +779,18 @@ mod tests {
     fn the_framework_looks_bring_their_bridges_and_antilia_none() {
         let urls = |look: Look| look.styles().iter().map(|style| style.url()).collect::<Vec<_>>();
         assert!(urls(Look::ANTILIA).is_empty());
-        assert_eq!(urls(Look::BOOTSTRAP), [assets::LOOK_BOOTSTRAP_CSS.url()]);
-        assert_eq!(urls(Look::DAISYUI), [assets::LOOK_DAISYUI_CSS.url()]);
+        assert_eq!(
+            urls(Look::BOOTSTRAP),
+            [assets::LOOK_BOOTSTRAP_CSS.url(), BUTTONS_CSS.url()]
+        );
+        assert_eq!(urls(Look::DAISYUI), [assets::LOOK_DAISYUI_CSS.url(), BUTTONS_CSS.url()]);
         assert_eq!(
             urls(Look::DAISYUI.with(Aspect::Color, Look::BOOTSTRAP)),
-            [assets::LOOK_DAISYUI_CSS.url(), assets::LOOK_BOOTSTRAP_CSS.url()]
+            [
+                assets::LOOK_DAISYUI_CSS.url(),
+                assets::LOOK_BOOTSTRAP_CSS.url(),
+                BUTTONS_CSS.url()
+            ]
         );
     }
 }

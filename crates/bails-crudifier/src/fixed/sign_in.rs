@@ -1,8 +1,9 @@
 //! The sign-in page, at `/sign-in`: a user of `BAILS_ADMIN_USERS` signs in with their name and password, and goes on
 //! to where they were going. The text of the environment variable `BAILS_ADMIN_NOTICE`, if any, shows above the form.
 
+use antilia_widgets::{FieldExt, Notifications, Position};
 use bails::{
-    Component, ComponentExt, EventContext, FeedbackPanel, Form, Label, PageContext, PasswordField, TextField, lens, template,
+    Component, ComponentExt, EventContext, Form, Label, PageContext, PasswordField, TextField, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -37,9 +38,9 @@ impl bails::Page for Page {
             title: Label::new(|_: &State| crate::TITLE.to_owned()),
             notice: Label::new(|_: &State| notice().unwrap_or_default()).visible_when(|_: &State| notice().is_some()),
             sign_in: Form::new(view::SignIn {
-                messages: FeedbackPanel::within_parent(),
-                name: TextField::new(lens!(State => name)).required(),
-                password: PasswordField::new(lens!(State => password)),
+                messages: Notifications::new().position(Position::TopCenter).feedback(),
+                name: TextField::new(lens!(State => name)).required().drawn_as_field(),
+                password: PasswordField::new(lens!(State => password)).drawn_as_field(),
                 send: crate::layout::submit("sign-in"),
             })
             .on_submit(sign_in),

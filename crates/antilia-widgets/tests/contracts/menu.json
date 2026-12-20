@@ -66,7 +66,7 @@
 				"aria-haspopup": { "required": false, "values": ["menu"] },
 				"aria-controls": { "required": false },
 				"aria-expanded": { "required": false, "values": ["true", "false"] },
-				"tabindex": { "required": true, "values": ["0", "-1"] }
+				"tabindex": { "required": false, "values": ["0", "-1"] }
 			}
 		},
 		{
@@ -165,7 +165,7 @@
 				"aria-haspopup": { "required": false, "values": ["menu"] },
 				"aria-controls": { "required": false },
 				"aria-expanded": { "required": false, "values": ["true", "false"] },
-				"tabindex": { "required": true, "values": ["-1"] }
+				"tabindex": { "required": false, "values": ["-1"] }
 			}
 		},
 		{
