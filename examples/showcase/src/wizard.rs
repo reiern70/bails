@@ -411,8 +411,8 @@ fn placed(wizard: Wizard<WizardDemo>, place: Place) -> Wizard<WizardDemo> {
     }
 }
 
-/// The dialog of the key or of the card, named by its wizard's title, in the top layer; closed by the user, it cancels
-/// it, once the user discarded what was entered, if anything.
+/// The dialog of the key or of the card, named by its wizard's title; closed by the user, it cancels it,
+/// once the user discarded what was entered, if anything.
 fn in_dialog<L>(state: L, card: bool) -> Dialog<WizardDemo, L>
 where
     L: bails::Lens<WizardDemo, Target = DialogState> + 'static,
@@ -421,7 +421,6 @@ where
     Dialog::new(state)
         .size(if card { DialogSize::Large } else { DialogSize::Medium })
         .labelled_by(title_id(&format!("{dialog}:wizard")))
-        .top_layer(true)
         .confirm_discard()
         .discard_title(bails::Constant(bails::Text::new("discard-entered")))
         .on_close(move |state: &mut WizardDemo, cx| cancelled(state, cx, Place::Dialog, card))

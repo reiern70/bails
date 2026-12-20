@@ -21,7 +21,9 @@ fn open(tester: &Tester, path: &str) -> bool {
     let element = tester.element(path).unwrap_or_else(|| panic!("no {path}"));
     let open = element.attribute("data-close-label").is_some();
     assert_eq!(
-        element.html().contains("<div class=\"modal-dialog-overlay\">"),
+        element
+            .html()
+            .contains("<div class=\"modal-dialog-overlay\" popover=\"manual\">"),
         open,
         "{}",
         element.html()

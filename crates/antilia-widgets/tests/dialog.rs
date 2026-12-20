@@ -248,7 +248,7 @@ async fn a_closed_dialog_is_its_element_alone_and_a_link_opens_it_by_ajax() {
     let dialog = tester.element("edit").unwrap();
     assert!(
         dialog.html().contains(
-            "<div class=\"modal-dialog-overlay\"><div class=\"modal-dialog modal-dialog-medium modal-dialog-draggable \
+            "<div class=\"modal-dialog-overlay\" popover=\"manual\"><div class=\"modal-dialog modal-dialog-medium modal-dialog-draggable \
              modal-dialog-foldable modal-dialog-sized\" role=\"dialog\" aria-modal=\"true\" tabindex=\"0\" \
              aria-labelledby=\"bails-edit-title\"><div class=\"modal-dialog-content\">"
         ),
@@ -453,7 +453,7 @@ async fn the_dialog_writes_its_options_its_size_and_its_look() {
         )
     );
     tester.assert_contains(
-        "<div class=\"modal-dialog-overlay\"><div class=\"modal-dialog modal-dialog-sized\" role=\"dialog\" \
+        "<div class=\"modal-dialog-overlay\" popover=\"manual\"><div class=\"modal-dialog modal-dialog-sized\" role=\"dialog\" \
          aria-modal=\"true\" aria-labelledby=\"plain-title\"><div class=\"modal-dialog-content\">\
          <h2 id=\"plain-title\" class=\"modal-dialog-title\">Plain</h2>",
     );
@@ -462,7 +462,7 @@ async fn the_dialog_writes_its_options_its_size_and_its_look() {
     let styled = tester.element("styled").unwrap().html().to_owned();
     assert!(
         styled.contains(
-            "<div class=\"modal-dialog-overlay\"><div class=\"modal-dialog modal-dialog-large modal-lg \
+            "<div class=\"modal-dialog-overlay\" popover=\"manual\"><div class=\"modal-dialog modal-dialog-large modal-lg \
              modal-dialog-draggable modal-dialog-foldable modal-dialog-sized\" role=\"dialog\" aria-modal=\"true\" \
              tabindex=\"0\"><div class=\"modal-dialog-content modal-content\">"
         ),
@@ -501,8 +501,11 @@ impl Page for ContractPage {
         Box::new(ContractView {
             open: Link::new(|contract: &mut Contract, cx| contract.edit.open(cx, "edit")),
             other: Link::new(|contract: &mut Contract, cx| contract.plain.open(cx, "plain")),
-            edit: Dialog::new(lens!(Contract => edit)).size(DialogSize::Medium),
+            edit: Dialog::new(lens!(Contract => edit))
+                .size(DialogSize::Medium)
+                .top_layer(false),
             plain: Dialog::new(lens!(Contract => plain))
+                .top_layer(false)
                 .close_on_escape(false)
                 .close_on_click(true)
                 .trap_focus(false)
@@ -511,15 +514,12 @@ impl Page for ContractPage {
                 .width("40em")
                 .labelled_by("plain-title"),
             content_open: Link::new(|contract: &mut Contract, cx| contract.content.open(cx, "content")),
-            content: Dialog::new(lens!(Contract => content))
-                .size(DialogSize::Medium)
-                .top_layer(true),
+            content: Dialog::new(lens!(Contract => content)).size(DialogSize::Medium),
             untitled_open: Link::new(|contract: &mut Contract, cx| contract.untitled.open(cx, "untitled")),
             untitled: Dialog::new(lens!(Contract => untitled))
                 .size(DialogSize::Small)
                 .draggable(false)
                 .foldable(false)
-                .top_layer(true)
                 .named(Constant("Delete the contact?")),
             terms_open: Link::new(|contract: &mut Contract, cx| contract.terms.open(cx, "terms")),
             terms: Dialog::new(lens!(Contract => terms))
@@ -527,12 +527,10 @@ impl Page for ContractPage {
                 .close_on_escape(false)
                 .draggable(false)
                 .foldable(false)
-                .top_layer(true)
                 .confirm_discard(),
             ask_open: Link::new(|contract: &mut Contract, cx| contract.ask.open(cx, "ask")),
             ask: Dialog::new(lens!(Contract => ask))
                 .size(DialogSize::Medium)
-                .top_layer(true)
                 .discard_message(Constant("The name is not saved."))
                 .confirm_discard(),
         })
@@ -1029,7 +1027,6 @@ impl Page for ConfirmsPage {
                 .on_keep(|confirms: &mut Confirms, cx| confirms.say("kept", cx)),
             note: Dialog::new(lens!(Confirms => note))
                 .named(Constant(Text::new("note")))
-                .top_layer(true)
                 .closing(|confirms: &mut Confirms, cx, closing| {
                     confirms.heard.push(closing.modified);
                     cx.add("heard");
@@ -1080,9 +1077,10 @@ async fn a_dialog_that_confirms_closes_at_once_without_changes_and_asks_in_its_c
         Some("0"),
         "its confirm waits after its backdrop, closed"
     );
-    assert!(
-        !tester.html().contains("popover"),
-        "a dialog is not in the top layer unless it says so"
+    assert_eq!(
+        tester.html().matches("popover=\"manual\"").count(),
+        1,
+        "a dialog is in the top layer unless it says otherwise"
     );
 
     tester.fire_with("edit", "closing", &[("modified", "true")]).await;

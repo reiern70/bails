@@ -1099,7 +1099,6 @@ impl Page for InDialogPage {
             open: Link::new(|state: &mut InDialog, cx| state.dialog.open(cx, "dialog")),
             dialog: Dialog::new(lens!(InDialog => dialog))
                 .size(DialogSize::Large)
-                .top_layer(true)
                 .labelled_by(title_id("dialog:wizard"))
                 .on_close(|state: &mut InDialog, cx| {
                     "Closed.".clone_into(&mut state.said);

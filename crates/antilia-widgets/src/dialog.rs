@@ -87,7 +87,7 @@
 //! has the focus, and Escape closes it alone. A dialog over another sits in the other's panel, or after it in the page.
 //! Closing a dialog takes the dialogs in its panel away with it, but leaves their state as it is.
 //!
-//! A dialog in the browser's [top layer](Dialog::top_layer) shows over everything of the page, also a dialog in a
+//! A dialog shows in the browser's [top layer](Dialog::top_layer), over everything of the page, also a dialog in a
 //! tab's panel; of two there, the last opened is on top.
 //!
 //! # Asking before closing
@@ -262,7 +262,7 @@ impl Default for Options {
             size: None,
             width: None,
             labelled_by: None,
-            top_layer: false,
+            top_layer: true,
         }
     }
 }
@@ -454,9 +454,9 @@ impl<S, L, C> Dialog<S, L, C> {
         self
     }
 
-    /// The same dialog, shown in the browser's top layer when `top`, as a `popover="manual"` backdrop, so that no
-    /// element of the page covers it, as a tab's panel would (#513); the last opened on top. Such a dialog needs the
-    /// module: without it, the browser does not show it.
+    /// The same dialog, shown in the browser's top layer when `top`, the default, as a `popover="manual"` backdrop, so
+    /// that no element of the page covers or clips it, as a tab's panel would (#513, #1201); the last opened on top.
+    /// Without the module, or with `false`, it shows where the page's `z-index` places it.
     pub fn top_layer(mut self, top: bool) -> Self {
         self.options.top_layer = top;
         self
@@ -959,8 +959,7 @@ type ConfirmChildren<S> = confirm_view::Confirm<Box<dyn Component<S>>, Box<dyn C
 /// [`closing`](crate::tabs::Tabs::closing) does when the browser saw changes in it. A [`Dialog`] that
 /// [confirms](Dialog::confirm_discard) asks in one of its own.
 ///
-/// It is shown in the browser's [top layer](Dialog::top_layer), over the dialog or the tab that asked: it needs the
-/// module, as the question it answers does.
+/// It is shown in the browser's [top layer](Dialog::top_layer), over the dialog or the tab that asked.
 ///
 /// ```
 /// use antilia_widgets::{ConfirmDiscard, DialogState};
@@ -998,8 +997,7 @@ where
         let mut dialog = Dialog::new(state)
             .with_children(children)
             .size(DialogSize::Small)
-            .foldable(false)
-            .top_layer(true);
+            .foldable(false);
         dialog.discard = Discard::Closes(None);
         Self { dialog }
     }

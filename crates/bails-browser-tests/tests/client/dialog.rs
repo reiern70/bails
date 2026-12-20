@@ -195,6 +195,11 @@ async fn the_cross_closes_the_dialog_at_once_by_ajax_and_without_javascript_as_a
     tab.click(&by_path("page:add")).await;
     let shown = next_version(&tab, &first).await;
     tab.wait_for(&format!("{SHOWN} === 1")).await;
+    assert!(
+        tab.eval::<bool>("document.querySelector('.modal-dialog').checkVisibility()")
+            .await,
+        "the dialog shows without the module that raises it to the top layer"
+    );
     tab.click(&by_path("page:edit:close")).await;
     next_version(&tab, &shown).await;
     tab.wait_for(&format!("{SHOWN} === 0")).await;
@@ -337,13 +342,12 @@ impl Page for DialogsPage {
                 })
                 .enabled_when(|dialogs: &Dialogs| !dialogs.locked),
             ask: Link::new(|dialogs: &mut Dialogs, cx| dialogs.asking.open(cx, "asking")),
-            asking: Dialog::new(bails::lens!(Dialogs => asking))
-                .top_layer(true)
-                .confirm_discard()
-                .on_close(|dialogs: &mut Dialogs, cx| {
+            asking: Dialog::new(bails::lens!(Dialogs => asking)).confirm_discard().on_close(
+                |dialogs: &mut Dialogs, cx| {
                     dialogs.said = "closed".to_owned();
                     cx.add("said");
-                }),
+                },
+            ),
             hostile: Dialog::new(bails::lens!(Dialogs => hostile))
                 .close_on_escape(false)
                 .width("1px;background:red"),
@@ -627,6 +631,47 @@ async fn a_dialog_that_confirms_asks_over_changes_in_the_top_layer_and_closes_on
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_dialog_in_a_panel_is_neither_clipped_by_it_nor_covered_by_its_neighbour() {
+    let (_server, browser, tab) = dialogs(&Forgetful::default()).await;
+    tab.run(
+        "const style = (id, rules) => Object.assign(document.getElementById(id).style, rules); \
+         style('panel', { position: 'relative', zIndex: '0', width: '40px', height: '40px', overflow: 'hidden', \
+             transform: 'translate(0)' }); \
+         style('neighbour', { position: 'fixed', inset: '40% 0 0 0', zIndex: '1', background: 'white' })",
+    )
+    .await;
+    open_first(&tab).await;
+
+    // Over the whole window: each of its corners is the backdrop's, and the dialog's
+    // field is the one at its own place.
+    assert!(
+        tab.eval::<bool>(
+            "(() => { const overlay = document.querySelector('#first > .modal-dialog-overlay'); \
+             const [right, bottom] = [document.documentElement.clientWidth - 2, innerHeight - 2]; \
+             return [[1, 1], [right, 1], [1, bottom], [right, bottom]].every(([x, y]) => \
+                 document.elementFromPoint(x, y) === overlay); })()"
+        )
+        .await,
+        "the backdrop covers the window"
+    );
+    assert!(
+        tab.eval::<bool>(
+            "(() => { const field = document.getElementById('name'); const box = field.getBoundingClientRect(); \
+             return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === field; })()"
+        )
+        .await,
+        "the dialog's field is reached"
+    );
+    tab.press("Escape").await;
+    tab.wait_for("byPath('said').textContent === 'closed'").await;
+    tab.wait_for("document.querySelector('#first > .modal-dialog-overlay') === null")
+        .await;
+    assert!(browser.take_violations().is_empty());
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn a_close_of_a_page_whose_state_expired_loads_it_again() {
     let store = Forgetful::default();
     let (server, browser, tab) = dialogs(&store).await;
@@ -777,8 +822,11 @@ impl Page for ContractPage {
         Box::new(ContractView {
             open: Link::new(|contract: &mut Contract, cx| contract.edit.open(cx, "edit")),
             other: Link::new(|contract: &mut Contract, cx| contract.plain.open(cx, "plain")),
-            edit: Dialog::new(lens!(Contract => edit)).size(DialogSize::Medium),
+            edit: Dialog::new(lens!(Contract => edit))
+                .size(DialogSize::Medium)
+                .top_layer(false),
             plain: Dialog::new(lens!(Contract => plain))
+                .top_layer(false)
                 .close_on_escape(false)
                 .close_on_click(true)
                 .trap_focus(false)
