@@ -948,7 +948,10 @@ async fn delete_asks_first_and_deletes_the_record() {
     act(&mut tester, DELETE_ACTION, "3").await;
 
     assert!(is_open(&tester, "products:delete"));
-    tester.assert_text("products:delete:confirm:question", "Delete “Product 03”?");
+    tester.assert_text(
+        "products:delete:confirm:question",
+        "Delete “Product 03”? This cannot be undone.",
+    );
     assert!(stored(&store, 3).is_some());
 
     tester.form("products:delete:confirm").submit_with("yes").await;
@@ -1261,7 +1264,10 @@ async fn without_javascript_a_key_added_to_a_row_s_link_targets_no_other_row() {
     tester
         .get(&format!("{}&key=2", link(&tester, "products", DELETE_ACTION, "3")))
         .await;
-    tester.assert_text("products:delete:confirm:question", "Delete “Product 03”?");
+    tester.assert_text(
+        "products:delete:confirm:question",
+        "Delete “Product 03”? This cannot be undone.",
+    );
     tester.form("products:delete:confirm").submit_with("yes").await;
     assert!(stored(&store, 3).is_none());
     assert!(stored(&store, 2).is_some(), "the row of the link's event, not of `key`");

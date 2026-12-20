@@ -302,7 +302,7 @@ async fn the_dialogs_create_edit_and_delete_a_product_and_keep_a_refused_form_op
     tab.wait_for(&format!("{SHOWN} === 1")).await;
     assert_eq!(
         tab.text(&by_path("tabs:products:crud:delete:confirm:question")).await,
-        "Delete “Chef's knife”?"
+        "Delete “Chef's knife”? This cannot be undone."
     );
     tab.click(&by_path("tabs:products:crud:delete:confirm:yes")).await;
     notified(&tab, "“Chef's knife” was deleted.").await;

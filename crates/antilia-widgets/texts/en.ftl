@@ -379,8 +379,8 @@ antilia-crud-save = Save
 antilia-crud-cancel = Cancel
 # The dialog that asks before deleting a record; `-record` when the application names it.
 antilia-crud-delete-title = Delete record
-antilia-crud-delete-question = Delete this record?
-antilia-crud-delete-question-record = Delete “{ $record }”?
+antilia-crud-delete-question = Delete this record? This cannot be undone.
+antilia-crud-delete-question-record = Delete “{ $record }”? This cannot be undone.
 # What the panel did.
 antilia-crud-added = The record was added.
 antilia-crud-added-record = “{ $record }” was added.

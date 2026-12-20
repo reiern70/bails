@@ -318,8 +318,8 @@ antilia-crud-save = Speichern
 antilia-crud-cancel = Abbrechen
 # The dialog that asks before deleting a record; `-record` when the application names it.
 antilia-crud-delete-title = Datensatz löschen
-antilia-crud-delete-question = Diesen Datensatz löschen?
-antilia-crud-delete-question-record = „{ $record }“ löschen?
+antilia-crud-delete-question = Diesen Datensatz löschen? Das lässt sich nicht rückgängig machen.
+antilia-crud-delete-question-record = „{ $record }“ löschen? Das lässt sich nicht rückgängig machen.
 # What the panel did.
 antilia-crud-added = Der Datensatz wurde hinzugefügt.
 antilia-crud-added-record = „{ $record }“ wurde hinzugefügt.
