@@ -350,6 +350,40 @@ async fn a_report_only_policy_reports_and_the_framing_stays_enforced() {
 }
 
 #[tokio::test]
+async fn a_second_policy_is_tried_while_the_first_protects() {
+    let headers = SecurityHeaders::default().csp_report_only(
+        Csp::strict()
+            .set(Directive::ImgSrc, ["'self'"])
+            .set(Directive::FormAction, ["'self'"])
+            .log_reports(),
+    );
+    let app = builder()
+        .base_path("/shop")
+        .redirect_origins(["https://pay.example"])
+        .security_headers(headers)
+        .build();
+    let mut browser = Browser::new(app);
+    let page = browser.get("/shop/policy").await;
+
+    let nonce = page.nonce();
+    assert_eq!(page.nonces(&nonce), (8, 0));
+    let trial = page.header(CONTENT_SECURITY_POLICY_REPORT_ONLY.as_str()).unwrap();
+    assert!(trial.contains(&format!("'nonce-{nonce}'")), "{trial}");
+    assert!(
+        trial.ends_with("; form-action 'self' https://pay.example; report-uri /shop/_bails/csp-report"),
+        "{trial}"
+    );
+    let enforced = page.header(CONTENT_SECURITY_POLICY.as_str()).unwrap();
+    assert!(!enforced.contains("report-uri"), "{enforced}");
+
+    let report = Request::post("/shop/_bails/csp-report").header(CONTENT_TYPE, "application/csp-report");
+    let taken = browser
+        .send(report, r#"{"csp-report": {"disposition": "report"}}"#.to_owned())
+        .await;
+    assert_eq!(taken.status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
 async fn without_a_policy_nothing_carries_a_nonce() {
     let headers = SecurityHeaders::default().csp(None);
     let page = Browser::new(builder().security_headers(headers).build())

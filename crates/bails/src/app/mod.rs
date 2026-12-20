@@ -2241,7 +2241,7 @@ where
                 request.extensions_mut().insert(origin);
             }
             // The answer's nonce, which its HTML and its Content-Security-Policy share (#183), made when first read.
-            let nonce = inner.security_headers.policy().map(|_| CspNonce::default());
+            let nonce = inner.security_headers.policies().next().map(|_| CspNonce::default());
             if let Some(nonce) = &nonce {
                 request.extensions_mut().insert(nonce.clone());
             }
@@ -2959,7 +2959,7 @@ impl Inner {
         if parts.uri.path() == DOWNLOAD_PATH {
             return self.download(parts, body, begun).await;
         }
-        let report = parts.uri.path() == REPORT_PATH && self.security_headers.policy().is_some_and(Csp::logs_reports);
+        let report = parts.uri.path() == REPORT_PATH && self.security_headers.policies().any(Csp::logs_reports);
         if report || routes::is_bails_path(parts.uri.path()) {
             let Some(begun) = begun else {
                 return match report {
