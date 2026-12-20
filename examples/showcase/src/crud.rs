@@ -18,18 +18,18 @@
 //! the panels announce with [`on_announce`](bails::ComponentExt::on_announce), counts it and has itself rendered again.
 //!
 //! Without JavaScript, the server writes the same records, the tabs are links, and the dialogs are forms the browser
-//! posts.
+//! posts; only «New» waits for #1286.
 
 use antilia_widgets::crud::{
-    Changed, Charting, ColumnFilter, Columns, Create, Crud, CrudState, Facet, Lookup, SearchLook,
+    Changed, Charting, ColumnFilter, Columns, Create, Crud, CrudPart, CrudState, Facet, Lookup, SearchLook,
 };
 use antilia_widgets::table::{self, Column, Fields, Place, Resizing, Selection, TableData};
 use antilia_widgets::{Autocomplete, DatePicker, Dropdown, Tabs, fields};
 use bails::data::{CrudProvider, Filters, Groups, Identifiable, InRequest, Searched};
 use bails::form::{Range, ValidationError};
 use bails::{
-    Args, Component, ComponentExt, Container, DataPage, EventContext, InState, Lens, Link, Loaded, Markup, PageContext,
-    RenderContext, Result, TextField, lens, template,
+    Args, Component, ComponentExt, Container, DataPage, EachChild, EventContext, InState, Lens, Link, Loaded, Markup,
+    PageContext, RenderContext, Result, TextField, lens, template,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -294,6 +294,8 @@ fn grid<T, P, K>(crud: Crud<T, P, K>) -> Crud<T, P, K>
 where
     T: Send + Sync + 'static,
     P: CrudProvider<Filter: Searched> + Clone + 'static,
+    P::Row: Clone + Default + Serialize + 'static,
+    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     crud.table(|table| {
         table
