@@ -1,7 +1,8 @@
 /* Bails' own browser side of the widgets of antilia-widgets, built from widgets/src/tree.ts by widgets/scripts/build.mjs. Apache-2.0. */
-const{copyPart,fill,isNode,MOST_LEVEL,MOST_NODES,readChildren}=(()=>{const MOST_NODES=5000;const MOST_LEVEL=64;const MOST_KEY=200;const FIELD_PATTERN=/\{\{\{?\s*(@?[A-Za-z0-9_.-]{1,100})\s*\}?\}\}/g;function isNode(value){if(value===null||typeof value!=='object'){return false;}
+const{copyPart,fill,isNode,MOST_LEVEL,MOST_NODES,nodeId,readChildren}=(()=>{const MOST_NODES=5000;const MOST_LEVEL=64;const MOST_KEY=200;const FIELD_PATTERN=/\{\{\{?\s*(@?[A-Za-z0-9_.-]{1,100})\s*\}?\}\}/g;function isNode(value){if(value===null||typeof value!=='object'){return false;}
 const node=value;return typeof node.key==='string'&&node.key!==''&&node.key.length<=MOST_KEY&&typeof node.leaf==='boolean'&&(node.children===undefined||Array.isArray(node.children));}
 function copyPart(host,name){const template=Array.from(host.querySelectorAll(':scope > template.antilia-tree-template')).find((each)=>each.getAttribute('data-antilia-tree-part')===name);return template?document.importNode(template.content,true):document.createDocumentFragment();}
+function nodeId(host,key){const digits=Array.from(new TextEncoder().encode(key),(byte)=>byte.toString(16).padStart(2,'0')).join('');return`${host.getAttribute('data-antilia-tree-nodes') ?? ''}${digits}`;}
 function valueOf(data,meta,path){if(path.startsWith('@')){return meta[path.slice(1)]??'';}
 let value=data;for(const name of path.split('.')){value=value!==null&&typeof value==='object'&&Object.hasOwn(value,name)
 ?(value)[name]
@@ -15,7 +16,7 @@ async function readChildren(url,keys){if(!siteUrl(url)){return null;}
 const address=new URL(url,document.baseURI);const state=document.querySelector('meta[name="bails-state"]')?.getAttribute('content');if(state){address.searchParams.set('s',state);}
 for(const key of keys){address.searchParams.append('key',key);}
 try{const response=await fetch(address.href,{credentials:'same-origin',headers:{Accept:'application/json'}});const answer=response.ok?await response.json():null;return Array.isArray(answer?.nodes)?answer.nodes:null;}catch{return null;}}
-return{copyPart,fill,isNode,MOST_LEVEL,MOST_NODES,readChildren};})();const TREE='[data-antilia-tree]';const ITEM='li[role="treeitem"][data-key]';const TOGGLE='.antilia-tree-toggle';const ACTION='[data-antilia-tree-action]';const LINKS='a.antilia-tree-toggle, a.antilia-tree-content';const OWN_CLICK='input, select, textarea, button, label';const LEVEL_PATTERN=/^\d{1,2}$/;const HEIGHT_PATTERN=/^\d{1,5}$/;const focused=new Map();function treeOf(element){return element.closest(TREE);}
+return{copyPart,fill,isNode,MOST_LEVEL,MOST_NODES,nodeId,readChildren};})();const TREE='[data-antilia-tree]';const ITEM='li[role="treeitem"][data-key]';const TOGGLE='.antilia-tree-toggle';const ACTION='[data-antilia-tree-action]';const LINKS='a.antilia-tree-toggle, a.antilia-tree-content';const OWN_CLICK='input, select, textarea, button, label';const LEVEL_PATTERN=/^\d{1,2}$/;const HEIGHT_PATTERN=/^\d{1,5}$/;const UPDATED_CALL='antilia-tree-node-updated';const focused=new Map();function treeOf(element){return element.closest(TREE);}
 function isJson(tree){return tree.hasAttribute('data-antilia-tree-children');}
 function itemsOf(tree){return Array.from(tree.querySelectorAll(ITEM)).filter((item)=>{if(treeOf(item)!==tree){return false;}
 for(let parent=parentItem(item);parent;parent=parentItem(parent)){if(parent.getAttribute('aria-expanded')!=='true'){return false;}}
@@ -32,7 +33,7 @@ item.focus();}
 function setIcon(tree,item){const icon=item.querySelector(':scope > .antilia-tree-row > .antilia-tree-icon');const expanded=item.getAttribute('aria-expanded');icon?.replaceChildren(copyPart(tree,expanded===null?'leaf':expanded==='true'?'folder-open':'folder'));}
 function build(tree,node,level,count){count.nodes+=1;const branch=!node.leaf;const selectable=!branch||tree.hasAttribute('data-antilia-tree-select-branches');const item=document.createElement('li');item.className=branch?'antilia-tree-item':'antilia-tree-item antilia-tree-item--leaf';item.setAttribute('role','treeitem');item.setAttribute('data-key',node.key);item.setAttribute('aria-level',String(level));item.tabIndex=-1;const expanded=branch&&Array.isArray(node.children);if(branch){item.setAttribute('aria-expanded',String(expanded));}
 if(selectable){item.setAttribute('aria-selected','false');}
-const row=document.createElement('div');row.className='antilia-tree-row';row.style.setProperty('--antilia-tree-level',String(level));const toggle=document.createElement('span');toggle.className='antilia-tree-toggle';toggle.setAttribute('aria-hidden','true');if(branch){toggle.append(copyPart(tree,'toggle'));}
+const row=document.createElement('div');row.className='antilia-tree-row';row.id=nodeId(tree,node.key);row.style.setProperty('--antilia-tree-level',String(level));const toggle=document.createElement('span');toggle.className='antilia-tree-toggle';toggle.setAttribute('aria-hidden','true');if(branch){toggle.append(copyPart(tree,'toggle'));}
 const icon=document.createElement('span');icon.className='antilia-tree-icon';icon.setAttribute('aria-hidden','true');const content=document.createElement('span');content.className='antilia-tree-content';const template=copyPart(tree,'node');fill(template,node.data,{key:node.key,level:String(level)});content.append(template);row.append(toggle,icon,content);item.append(row);setIcon(tree,item);if(expanded){item.append(group(tree,node.children??[],level+1,count));}
 return item;}
 function group(tree,nodes,level,count){const list=document.createElement('ul');list.className='antilia-tree-group';list.setAttribute('role','group');const valid=nodes.filter((node)=>count.nodes<MOST_NODES&&level<=MOST_LEVEL&&isNode(node));for(const node of valid){if(count.nodes>=MOST_NODES){break;}
@@ -60,6 +61,11 @@ function prepare(tree){const height=tree.getAttribute('data-antilia-height')??''
 for(const item of Array.from(tree.querySelectorAll(ITEM))){if(treeOf(item)!==tree){continue;}
 item.querySelector(':scope > .antilia-tree-row')?.style.setProperty('--antilia-tree-level',String(levelOf(item)));item.querySelectorAll(`:scope > .antilia-tree-row > :is(${LINKS})`).forEach((link)=>{link.tabIndex=-1;});if(item.getAttribute('aria-selected')==='true'&&!tree.hasAttribute('data-antilia-tree-selected')){tree.setAttribute('data-antilia-tree-selected',item.getAttribute('data-key')??'');}}
 const key=tree.id?focused.get(tree.id):undefined;if(key!==undefined){focused.delete(tree.id);focus(itemsOf(tree).find((item)=>item.getAttribute('data-key')===key));}}
+function updated({id}){const row=document.getElementById(id);const item=row?.closest(ITEM);const tree=item&&treeOf(item);if(!row||!item||!tree||!row.hidden){return;}
+let closed=null;for(let parent=parentItem(item);parent;parent=parentItem(parent)){if(parent.getAttribute('aria-expanded')==='false'){closed=parent;}}
+if(closed){groupOf(closed)?.remove();return;}
+const items=itemsOf(tree);const next=items.slice(items.indexOf(item)).find((each)=>!item.contains(each))??items[items.indexOf(item)-1];const stop=item.tabIndex===0||item.querySelector('[tabindex="0"]')!==null;if(item.contains(document.activeElement)){focus(next);}else if(stop&&next){next.tabIndex=0;}
+item.remove();}
 function scan(root){const trees=Array.from(root.querySelectorAll(TREE));if(root instanceof HTMLElement&&root.matches(TREE)){trees.unshift(root);}
 trees.forEach(prepare);}
 function click(event){const target=event.target instanceof Element?event.target:null;const item=target?.closest(ITEM);if(!target||!item||!treeOf(item)||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey){return;}
@@ -70,5 +76,5 @@ break;case'ArrowLeft':if(expanded==='true'){toggle(item,false);}else{focus(paren
 break;case'Enter':case' ':if(item.hasAttribute('aria-selected')){select(item);}else if(expanded!==null){toggle(item);}
 break;default:handled=false;}
 if(handled){event.preventDefault();}}
-function start(){document.addEventListener('click',click);document.addEventListener('keydown',keydown);const bails=window.Bails;bails?.onNodeRemoving((element)=>{const active=document.activeElement;const item=active instanceof HTMLLIElement&&element.contains(active)?active:null;const tree=item&&treeOf(item);const key=item?.getAttribute('data-key');if(tree?.id&&key!=null){focused.set(tree.id,key);}});bails?.onNodeAdded((element)=>scan(element));bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',()=>scan(document));scan(document);}
+function start(){document.addEventListener('click',click);document.addEventListener('keydown',keydown);const bails=window.Bails;bails?.onNodeRemoving((element)=>{const active=document.activeElement;const item=active instanceof HTMLLIElement&&element.contains(active)?active:null;const tree=item&&treeOf(item);const key=item?.getAttribute('data-key');if(tree?.id&&key!=null){focused.set(tree.id,key);}});bails?.register(UPDATED_CALL,updated);bails?.onNodeAdded((element)=>scan(element));bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',()=>scan(document));scan(document);}
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',start,{once:true});}else{start();}

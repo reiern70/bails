@@ -4,6 +4,7 @@
 use std::cmp::Ordering;
 
 use antilia_widgets::table::{Column, RESIZE_COLUMNS_ACTION};
+use antilia_widgets::tree_grid::update_node;
 use antilia_widgets::{TreeGrid, TreeGridState, TreeProvider, WidgetTextsExt, fields};
 use bails::text::Texts;
 use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
@@ -136,6 +137,10 @@ impl Page for TreeGridsPage {
                 .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = taxon.name.to_owned();
                     cx.add("chosen");
+                })
+                .on_not_found(|garden: &mut Garden, event, key, cx| {
+                    garden.chosen = format!("{event} {key} is gone");
+                    cx.add("chosen");
                 }),
             leaves: TreeGrid::new(lens!(Garden => leaves), Taxa { empty: false })
                 .columns(tree_grids_view::Leaves {
@@ -167,7 +172,9 @@ impl Page for TreeGridsPage {
                 })
                 .json()
                 .sorted(by),
-            chosen: Label::new(|garden: &Garden| garden.chosen.clone()).with_markup_id(),
+            chosen: Label::new(|garden: &Garden| garden.chosen.clone())
+                .on("update", |_: &mut Garden, cx| update_node(cx, "json", "cat"))
+                .with_markup_id(),
         })
     }
 }
@@ -241,8 +248,8 @@ async fn the_grid_writes_its_rows_a_branch_open_followed_by_its_children() {
         r#"data-dt-resize="fit""#,
         r#"<th scope="col" class="antilia-tree-grid-tree-cell" data-dt-column-id="name">Name<span class="antilia-col-resizer""#,
         r#"<th scope="col" class="rank" data-dt-column-id="rank">Rank</th>"#,
-        r#"<tr class="antilia-tree-item antilia-tree-grid-row" role="row" data-key="plants" aria-level="1" aria-expanded="true" aria-selected="false" tabindex="0">"#,
-        r#"data-key="flowers" aria-level="2" aria-expanded="false" aria-selected="false" tabindex="-1">"#,
+        r#"<tr class="antilia-tree-item antilia-tree-grid-row" role="row" data-key="plants" aria-level="1" aria-expanded="true" aria-selected="false" tabindex="0" id="bails-taxa:nodes:706c616e7473">"#,
+        r#"data-key="flowers" aria-level="2" aria-expanded="false" aria-selected="false" tabindex="-1" id="bails-taxa:nodes:666c6f77657273">"#,
         r#"<td role="gridcell" class="antilia-tree-grid-tree-cell"><div class="antilia-tree-row"><a class="antilia-tree-toggle""#,
         r#"aria-label="Collapse"><svg"#,
         r#"aria-label="Expand"><svg"#,
@@ -266,7 +273,7 @@ async fn the_grid_writes_its_rows_a_branch_open_followed_by_its_children() {
         "{leaves}"
     );
     assert!(
-        leaves.contains(r#"data-key="animals" aria-level="1" aria-expanded="true" tabindex="-1">"#),
+        leaves.contains(r#"data-key="animals" aria-level="1" aria-expanded="true" tabindex="-1" id="bails-leaves:nodes:616e696d616c73">"#),
         "{leaves}"
     );
     assert!(leaves.contains("Cat (2)"), "{leaves}");
@@ -316,6 +323,45 @@ async fn a_selection_runs_the_handler_and_marks_its_row() {
 }
 
 #[tokio::test]
+async fn a_node_the_grid_no_longer_shows_runs_the_handler_and_renders_the_grid_again() {
+    for (event, key, told) in [
+        ("toggle", "nowhere", "toggle nowhere is gone"),
+        ("toggle", "rose", "toggle rose is gone"),
+        ("select", "cat", "select cat is gone"),
+    ] {
+        let mut tester = page().await;
+        tester.fire_with("taxa", event, &[("key", key)]).await;
+        tester
+            .assert_status(StatusCode::OK)
+            .assert_updated("taxa")
+            .assert_text("chosen", told);
+        assert_eq!(keys(&tester, "taxa"), ["plants", "flowers", "ferns", "animals"]);
+    }
+    let mut tester = page().await;
+    tester.fire_with("json", "select", &[("key", "nowhere")]).await;
+    tester.assert_status(StatusCode::OK).assert_updated("json");
+}
+
+#[tokio::test]
+async fn a_row_is_rendered_again_alone() {
+    let mut tester = page().await;
+    tester.fire("chosen", "update").await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_not_updated("json")
+        .assert_updated("json:nodes:636174");
+    let html = written(&tester, "json:nodes:636174");
+    for part in [
+        r#"class="antilia-tree-item antilia-tree-grid-row antilia-tree-item--leaf""#,
+        r#"data-key="cat" aria-level="2" aria-selected="false" tabindex="-1""#,
+        "e=json.select-636174~",
+        "species</td></tr>",
+    ] {
+        assert!(html.contains(part), "{part} in {html}");
+    }
+}
+
+#[tokio::test]
 async fn the_links_toggle_and_select_without_javascript() {
     let mut tester = page().await;
     let url = link(&tester, "taxa", "toggle", "animals");
@@ -331,10 +377,7 @@ async fn the_links_toggle_and_select_without_javascript() {
 #[tokio::test]
 async fn what_the_grid_does_not_show_or_take_is_refused() {
     for (path, event, key) in [
-        ("taxa", "toggle", "rose"),
         ("taxa", "toggle", "ferns"),
-        ("taxa", "toggle", "nowhere"),
-        ("taxa", "select", "cat"),
         ("leaves", "select", "animals"),
         ("taxa", "toggle", ""),
     ] {
