@@ -2589,10 +2589,11 @@ mod tests {
         )
         .unwrap()
         .root;
-        assert_eq!(
-            pieces(&read.body)[..2],
-            [r#"<label class="x" id="l""#, "{for form:name at 1:18}"]
-        );
+        assert_eq!(pieces(&read.body)[..2], [r#"<label id="l""#, "{for form:name at 1:18}"]);
+        // Its class is written with the state of the control.
+        let mut labels = Vec::new();
+        add_labels(&read.body, &mut labels);
+        assert_eq!(labels[0].class.as_deref(), Some("x"));
         let form = read.children().next().unwrap();
         assert!(!form.labelled, "only the component named");
         assert!(form.children().next().unwrap().labelled);
