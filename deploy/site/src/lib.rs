@@ -13,7 +13,7 @@
 //! bounded too. The tasks push what a visitor does to the other pages open on the same list: each visitor's board has
 //! a topic of its own (#200), so a push reaches that visitor's pages alone. Each address gets a limited number of
 //! requests and of new visitors ([`limits`]). The site logs no request and keeps nothing about its visitors but those
-//! counts and copies, in memory.
+//! counts and copies, in memory, and how many came each day, on disk ([`visits`]).
 //!
 //! The album and the claims keep the files visitors send, on disk ([`files`]): each visitor in a folder of its own,
 //! with a limit of bytes, deleted with the visitor, a limit of folders, and the pieces and forms on their way bounded
@@ -22,6 +22,7 @@
 pub mod files;
 pub mod limits;
 pub mod visitors;
+pub mod visits;
 
 use std::collections::HashMap;
 use std::io;
@@ -47,6 +48,7 @@ use files::{BoundedStore, Root, Visit, VisitorFolders, gate};
 use limits::{Allowance, Limits};
 use site_bar::{SiteExamples, SiteIndex};
 use visitors::{Visitors, visit};
+use visits::Visits;
 
 /// The site's own host, `bails.<domain>`, serves the showcase (#505); its old host's first label, which leads there.
 pub const SHOWCASE: &str = "showcase";
@@ -226,9 +228,9 @@ pub async fn site(settings: Settings) -> io::Result<Router> {
     Ok(site_and_pages(settings).await?.0)
 }
 
-/// The site, as [`site`] makes it, and the queue of its pages' writes to disk, which the site closes when it stops
-/// (#568).
-pub async fn site_and_pages(settings: Settings) -> io::Result<(Router, Queued<FileBacking>)> {
+/// The site, as [`site`] makes it, the queue of its pages' writes to disk, which the site closes when it stops (#568),
+/// and the count of its visits, which it saves then (#1370).
+pub async fn site_and_pages(settings: Settings) -> io::Result<(Router, Queued<FileBacking>, Arc<Visits>)> {
     let limits = Arc::new(Limits::new(settings.allowance));
     let root = Arc::new(match &settings.files {
         Some(folder) => Root::at(folder)?,
@@ -239,6 +241,8 @@ pub async fn site_and_pages(settings: Settings) -> io::Result<(Router, Queued<Fi
         PAGES_QUEUED,
     );
     write_pages(&pages)?;
+    let visits = Arc::new(Visits::open(root.path())?);
+    visits::keep_saving(&visits)?;
     let bounded = |builder: AppBuilder| {
         let builder = builder
             .mode(Mode::Production)
@@ -439,8 +443,9 @@ pub async fn site_and_pages(settings: Settings) -> io::Result<(Router, Queued<Fi
     let router = Router::new()
         .fallback(dispatch)
         .with_state(sites)
+        .layer(from_fn_with_state(Arc::clone(&visits), visits::count))
         .layer(from_fn_with_state(limits, limits::limit));
-    Ok((router, pages))
+    Ok((router, pages, visits))
 }
 
 /// Writes the queue of `pages` to disk on a thread of its own, and removes what expired there every

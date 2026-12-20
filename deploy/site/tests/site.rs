@@ -11,7 +11,8 @@ use axum::Router;
 use axum::body::Body;
 use bails_site::limits::Allowance;
 use bails_site::visitors::random_key;
-use bails_site::{EXAMPLES, FORMS_WITH_FILES, Settings, crud_database, site};
+use bails_site::visits::{self, Day};
+use bails_site::{EXAMPLES, FORMS_WITH_FILES, Settings, crud_database, site, site_and_pages};
 use http::header::{ACCEPT_LANGUAGE, CONTENT_TYPE, COOKIE, LOCATION, ORIGIN, RETRY_AFTER, SET_COOKIE};
 use http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
@@ -768,6 +769,50 @@ async fn a_few_forms_with_files_are_taken_at_once_and_the_next_waits() {
         let taken = send(&site, request.unwrap()).await;
         assert_eq!(taken.status, StatusCode::SEE_OTHER, "{host}: {}", taken.body);
     }
+}
+
+#[tokio::test]
+async fn the_pages_people_open_are_counted_and_no_route_tells_how_many() {
+    let folder = std::env::temp_dir().join(format!("bails-site-visits-{}", random_key()));
+    let (site, _pages, counted) = site_and_pages(Settings {
+        files: Some(folder.clone()),
+        ..settings()
+    })
+    .await
+    .unwrap();
+    let firefox = ("user-agent", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0");
+    for headers in [
+        vec![firefox],
+        vec![firefox, ("sec-fetch-dest", "document")],
+        // None of these is a person who opens a page.
+        vec![],
+        vec![("user-agent", "Mozilla/5.0 (compatible; Googlebot/2.1)")],
+        vec![firefox, ("sec-purpose", "prefetch")],
+        vec![firefox, ("sec-fetch-dest", "empty")],
+    ] {
+        assert_eq!(
+            get_with(&site, "people.localhost", &headers).await.status,
+            StatusCode::OK
+        );
+    }
+    for path in ["/robots.txt", "/favicon.svg", "/visits", "/nowhere"] {
+        let request = Request::get(path)
+            .header("host", "people.localhost")
+            .header(firefox.0, firefox.1);
+        let answer = send(&site, request.body(Body::empty()).unwrap()).await;
+        let asset = path == "/robots.txt" || path == "/favicon.svg";
+        assert_eq!(answer.status == StatusCode::OK, asset, "{path}");
+    }
+    counted.save().unwrap();
+    let days = visits::read(&folder).unwrap();
+    let sum = days.values().fold(Day::default(), |sum, day| Day {
+        views: sum.views + day.views,
+        visitors: sum.visitors + day.visitors,
+    });
+    assert_eq!(sum.views, 2, "{days:?}");
+    // One, but two when midnight passed between its views.
+    assert_eq!(sum.visitors, days.len() as u64, "{days:?}");
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[tokio::test]
