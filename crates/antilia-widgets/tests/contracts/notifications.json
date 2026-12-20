@@ -32,7 +32,8 @@
 						"bottom-right"
 					]
 				},
-				"aria-live": { "required": true, "values": ["polite"] }
+				"aria-live": { "required": true, "values": ["polite"] },
+				"popover": { "required": true, "values": ["manual"] }
 			}
 		},
 		{
