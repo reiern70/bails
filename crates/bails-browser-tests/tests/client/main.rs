@@ -63,6 +63,7 @@ mod fire;
 mod fixtures;
 mod framework_looks;
 mod head;
+mod infinite_list;
 mod init_redirect;
 mod input_size;
 mod inputs;

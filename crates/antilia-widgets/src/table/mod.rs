@@ -78,6 +78,7 @@ pub use columns::{
     SELECTION_COLUMN, SessionColumnStore,
 };
 pub use export::{Export, ExportFormat, ExportValue};
+pub(crate) use json::poll_millis;
 pub use json::{ANSWER_MOST, JsonRows, MOST_ROWS_ASKED, RECOUNT_ACTION, ROWS_CALL};
 pub use mounted::{JsonRowsResource, MountedRows, RowsQuery};
 pub use navigation::{BIN, BodyHeight, DOWNLOAD, PENCIL, PLUS, Place, ToolbarAction};

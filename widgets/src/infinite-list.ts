@@ -39,6 +39,9 @@ const TOP_CALL = 'antilia-infinite-list-top';
 /** The server's call that moves the entries an answer added to a list to their place. */
 const ADDED_CALL = 'antilia-infinite-list-added';
 
+/** The event of the timer that asks for the entries shown again. */
+const TIMER_EVENT = 'timer';
+
 /** The most characters of a key or an action sent. */
 const MOST_SENT = 1024;
 
@@ -257,6 +260,11 @@ function added(target: { id?: unknown }): void {
 	box.remove();
 }
 
+/** Whether a call is a timer's, which goes beside a call for more that waits its turn. */
+function isTick(call: unknown): boolean {
+	return (call as { e?: unknown } | undefined)?.e === TIMER_EVENT;
+}
+
 function start(): void {
 	document.addEventListener('click', click);
 	document.addEventListener('keydown', keydown);
@@ -264,14 +272,19 @@ function start(): void {
 	bails?.register(TOP_CALL, top as (...args: never[]) => unknown);
 	bails?.register(ADDED_CALL, added as (...args: never[]) => unknown);
 	bails?.onNodeAdded(rescan);
-	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_FAILURE ?? '/ajax/call/failure', () => {
+	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_FAILURE ?? '/ajax/call/failure', (_, call: unknown) => {
+		if (isTick(call)) {
+			return;
+		}
 		for (const list of loading) {
 			failed.add(list);
 		}
 	});
-	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE ?? '/ajax/call/done', () => {
-		for (const list of Array.from(loading)) {
-			done(list);
+	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE ?? '/ajax/call/done', (_, call: unknown) => {
+		if (!isTick(call)) {
+			for (const list of Array.from(loading)) {
+				done(list);
+			}
 		}
 		rescan();
 	});

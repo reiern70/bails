@@ -51,6 +51,11 @@ pub(super) const ROWS_ERROR_CLASS: &str = "ant-data-table-rows-error";
 /// How often the module may fetch the rows again, in milliseconds.
 const POLL: RangeInclusive<u128> = 1000..=9_999_999;
 
+/// The milliseconds of a poll every `every`, within [`POLL`].
+pub(crate) fn poll_millis(every: Duration) -> u128 {
+    every.as_millis().clamp(*POLL.start(), *POLL.end())
+}
+
 /// The longest key, sort or other text of a request, in characters.
 const MOST_TEXT: usize = 256;
 
@@ -151,9 +156,7 @@ impl<P: DataProvider + 'static> From<JsonRows<P>> for Json<P::Row, P::Filter> {
         Self {
             reading: rows.reading,
             footer: rows.footer,
-            poll: rows
-                .poll
-                .map(|every| every.as_millis().clamp(*POLL.start(), *POLL.end())),
+            poll: rows.poll.map(poll_millis),
             lazy: rows.lazy,
             mounted: rows.mounted,
             reader: Box::new(rows.provider),
