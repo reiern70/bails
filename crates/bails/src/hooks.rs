@@ -283,6 +283,11 @@ pub(crate) fn carriers<S>(root: &dyn Component<S>, state: &S, handles: &[Handle]
     Ok(found)
 }
 
+/// The paths of the components of `root`, built with `state`, that carry `handle` (#1373): see [`carriers`].
+pub(crate) fn carriers_of<S>(root: &dyn Component<S>, state: &S, handle: Handle) -> Result<Vec<ComponentPath>> {
+    Ok(carriers(root, state, &[handle])?.pop().unwrap_or_default())
+}
+
 /// Calls `f` with `component`, the root, then with each component below it, outer ones first, each at its path, but
 /// those [deaf](Component::is_deaf) and what is below them (#842).
 fn visit<S>(

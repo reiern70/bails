@@ -37,6 +37,7 @@ use crate::ajax::{
     REPLACE_META, STATE_FIELD, TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, VEIL_META, Veil, client_url,
 };
 use crate::component::shown;
+use crate::event::{ByHandle, Placed};
 use crate::form::{
     Feedback, FormPart, Level, Message, Outside, Panels, PlainFeedback, SentTwice, outside_button, outside_path,
     warn_unshown,
@@ -727,10 +728,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let renewed = exchange.session.lock().moved() || language != exchange.language || restyled;
             // The browser shows the version that is gone, so the page started again renders whole too (#1126).
             let anew = renewed || exchange.is_restarted();
-            let requested = requested.filter(|_| !anew);
+            let mut requested = requested.filter(|_| !anew);
             let by_handle = requested
-                .as_ref()
-                .map(|requested| (requested.handles.clone(), requested.focus_handle))
+                .as_mut()
+                .map(|requested| requested.take_by_handle())
                 .unwrap_or_default();
             let wanted = requested.map(Wanted::read).transpose()?.flatten();
             if rejected {
@@ -847,7 +848,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     )
                 }
             };
-            let wanted = by_handles::<P>(wanted, by_handle, &page, &target)?;
+            let Some(wanted) = by_handles::<P>(wanted, &by_handle, &page, &target)? else {
+                // A handle named the page's root: the page renders anew, as when its path does.
+                exchange.session.lock().keep_calls(kept_calls);
+                return app.redirect(exchange, &url);
+            };
+            let carriers = |handle| carriers_of::<P>(&page, &[handle]).map(|mut found| found.pop().unwrap_or_default());
             // The application's Ajax listeners see what the handler asked for, and add to it (#152).
             let mut listened = AjaxAnswerContext::new::<P>(
                 PageContext::new(exchange, &app.routes, P::template()),
@@ -856,6 +862,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 &target,
                 feedback.messages(),
                 wanted,
+                &carriers,
             );
             for listener in &app.ajax_listeners {
                 listener.on_before_respond(&mut listened);
@@ -1751,41 +1758,52 @@ fn changed(
     state_part(before, before_rest) != state_part(after, after_rest)
 }
 
-/// Adds to `wanted` the components the handler named by their [handles](crate::Handle) (#1373), found in the tree
-/// of `page`: those nearest to `sender`.
+/// Adds to `wanted` what the handler `asked` for by [handles](crate::Handle) (#1373), found in the tree of `page`: the
+/// components that carry them nearest to `sender`. `None` when one of those to render is the page's root: the whole page.
 fn by_handles<P: DataPage>(
     mut wanted: Wanted,
-    (mut handles, focus): (Vec<Handle>, Option<Handle>),
+    asked: &ByHandle,
     page: &Loaded<P::State, P::Data>,
     sender: &ComponentPath,
-) -> Result<Wanted> {
-    let added = handles.len();
-    handles.extend(focus);
-    if handles.is_empty() {
-        return Ok(wanted);
-    }
-    crate::configure::forget();
-    let found = crate::hooks::carriers(P::build(page).as_ref(), page, &handles)?;
-    crate::configure::forget();
-    for (index, (handle, carriers)) in handles.into_iter().zip(found).enumerate() {
-        let nearest = handle.nearest(&carriers, sender)?;
-        if index < added {
-            for path in nearest {
-                wanted.add(path, false);
-            }
-        } else if let [path] = nearest.as_slice() {
-            wanted.focus(path.clone(), false);
-        } else {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!(
-                    "{} components are as near to `{sender}`: only one can be focused",
-                    nearest.len()
-                ),
-            ));
+) -> Result<Option<Wanted>> {
+    let mut handles: Vec<Handle> = Vec::new();
+    let placed = asked.places.iter().flat_map(Placed::handles);
+    for handle in asked.updates.iter().copied().chain(asked.focus).chain(placed) {
+        if !handles.contains(&handle) {
+            handles.push(handle);
         }
     }
-    Ok(wanted)
+    if handles.is_empty() {
+        return Ok(Some(wanted));
+    }
+    let found = carriers_of::<P>(page, &handles)?;
+    let carriers = |handle: Handle| {
+        let at = handles.iter().position(|asked| *asked == handle);
+        at.map_or(&[][..], |at| &found[at])
+    };
+    for handle in &asked.updates {
+        for path in handle.nearest(carriers(*handle), sender)? {
+            if path.is_root() {
+                return Ok(None);
+            }
+            wanted.add(path, false);
+        }
+    }
+    if let Some(handle) = asked.focus {
+        wanted.focus(handle.one(carriers(handle), sender)?, false);
+    }
+    for placed in &asked.places {
+        wanted.place(placed, &|handle| handle.one(carriers(handle), sender))?;
+    }
+    Ok(Some(wanted))
+}
+
+/// The paths of the components of `page` that carry each of `handles` (#1373), in their order.
+fn carriers_of<P: DataPage>(page: &Loaded<P::State, P::Data>, handles: &[Handle]) -> Result<Vec<Vec<ComponentPath>>> {
+    crate::configure::forget();
+    let found = crate::hooks::carriers(P::build(page).as_ref(), page, handles);
+    crate::configure::forget();
+    found
 }
 
 /// Runs the presence hooks of the components an event removed from the page, added to it or brought back to it (#766):

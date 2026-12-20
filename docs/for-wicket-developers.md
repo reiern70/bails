@@ -1287,6 +1287,8 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   `.handle(count)` on the component, which also writes its markup id. Moving or renaming the component breaks nothing,
   where a path, `cx.add("panel:count")`, fails when the event runs. Of several components that carry a handle, as a
   panel used twice, those nearest to the one whose event runs are updated. `target.add(this)` is `cx.add_self()`.
+  `current::target()`, the `RequestCycle`'s `AjaxRequestTarget` in a service, updates and focuses by a handle too, and
+  `cx.insert(path, &list, None)` puts a new row into the list that carries one (#1374).
 - `target.add(component)` sends the component's whole element, as in Wicket, but the client does not replace the
   element as `Wicket.DOM.replace` does: it morphs it, keeping the nodes that stay, so the focus, the caret, what the
   user typed, the scroll positions and the listeners of the page's scripts survive, and the update's scripts never run.
@@ -1333,6 +1335,9 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
       .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| cx.add("feedback"))
       .build();
   ```
+
+  Pages that have the panel at different paths share a handle, `static FEEDBACK: Handle = Handle::new();`, which each
+  gives to its own, `.handle(FEEDBACK)`, and the listener adds `&FEEDBACK` (#1374).
 
   From the documentation of [`crates/bails/src/listener.rs`](../crates/bails/src/listener.rs).
 - The browser's global Ajax topics keep Wicket's names and strings: a page's script, loaded from a layout's
@@ -1389,7 +1394,8 @@ and says in which order the listeners hear and what they can do.
   components inside it. `DEPTH` from the page is `Reach::PageInnermostFirst`, the root last. `BUBBLE` is
   `Reach::Ancestors`, from the sender's parent up to the root and the application, without the sender itself. A
   broadcast from another sink is `Reach::Within(path)`, that component and those inside it, or `Reach::Descendants`,
-  those inside the sender; `EXACT` is `Reach::Component(path)`.
+  those inside the sender; `EXACT` is `Reach::Component(path)`. With a handle in place of the path, as Wicket takes the
+  object, they are `Reach::WithinHandle(handle)` and `Reach::Handle(handle)` (#1374).
 - `onEvent` of a component is `.on_announce::<T>(…)` on any component, one handler for each type, or
   `Component::on_announcement` in a component written by hand, which calls `announcement.hear::<T>(…)` for each type;
   its handler's `Err` fails the event. The page's `onEvent` is its root's listener, and the application's

@@ -53,7 +53,9 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   only as an integer writes it (no `+`, no leading zero, no `-0`), and `String` or `&str` keys as text.
 - **Handles** (#1373): `component.handle(handle)` names a component by a `Handle` rather than its path, and
   `cx.add(&handle)` and `cx.focus(&handle)` find it wherever it is, the one nearest to the component whose event runs;
-  `cx.add_self()` adds that component itself.
+  `cx.add_self()` adds that component itself. The partial page answer code without a context reaches
+  (`current::target()`), the application's Ajax listeners, the places `cx.insert` and `cx.insert_before` put a new
+  component in, and announcements, to `Reach::Handle` and `Reach::WithinHandle`, take one too (#1374).
 - **Values given to the components inside** (#287): `Component::provide` gives values, each of a type of its own, to
   the component and to every component inside it, and `RenderContext::given::<T>()` reads the nearest one while a
   component renders: a value given nearer hides one given farther out, and a sibling's or a cousin's values are never
