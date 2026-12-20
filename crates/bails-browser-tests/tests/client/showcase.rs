@@ -541,8 +541,9 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
     assert!(tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
     tab.click(&format!("{} .antilia-tab-close", head(drafts, "letter")))
         .await;
-    tab.wait_for(&opened("cases:documents_case:closing_dialog")).await;
-    tab.click(&by_path("cases:documents_case:closing_dialog:discard")).await;
+    tab.wait_for(&opened("cases:documents_case:drafts:-confirm")).await;
+    tab.click("[id=\"bails-cases:documents_case:drafts:-confirm\"] [data-confirm=\"discard\"]")
+        .await;
     tab.wait_for(&format!("{closing} === 'The server forgot Letter, closed.'"))
         .await;
     tab.wait_for(&format!(

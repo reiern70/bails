@@ -1,6 +1,6 @@
 //! The tabs, `/tabs`.
 
-use antilia_widgets::tabs::{Closing, Design, Loading, Orientation, TabsAt};
+use antilia_widgets::tabs::{Closing, Design, Loading, Orientation, TabsAsking, TabsAt};
 use antilia_widgets::{
     Dialog, DialogSize, DialogState, Dropdown, Icon, Popover, PopoverOptions, PopoverPlacement, PopoverState,
     PopoverVariant, Tabs, font_awesome,
@@ -41,18 +41,12 @@ const NEW_DOCUMENT: &str = "cases:documents_case:new_document";
 
 const MAX_DOCUMENTS: usize = 12;
 
-const DRAFTS: &str = "cases:documents_case:drafts";
-
 const CLOSING: &str = "cases:documents_case:closing";
 
 const INFO: &str = "cases:documents_case:info";
 
 /// The key of the tabs' action that shows what the server knows of a document.
 const ABOUT: &str = "documents-about";
-
-const DOCUMENT_DIALOG: &str = "cases:documents_case:document_dialog";
-
-const CLOSING_DIALOG: &str = "cases:documents_case:closing_dialog";
 
 const EXPORT_STATE: &str = "cases:documents_case:drafts:export:state";
 
@@ -100,14 +94,12 @@ pub struct TabsDemo {
     pub told: Option<Told>,
     pub about: String,
     pub info: PopoverState,
-    pub closing_document: String,
-    pub document_dialog: DialogState,
+    pub documents_asking: TabsAsking,
     pub drafts: Vec<String>,
     pub letter: String,
     pub exporting: bool,
-    pub asked: String,
     pub said: Option<Said>,
-    pub closing_dialog: DialogState,
+    pub drafts_asking: TabsAsking,
     pub alerts: u32,
     pub security: bool,
     pub loaded: Vec<String>,
@@ -288,7 +280,11 @@ impl Page for TabsPage {
                                     font_awesome::FILE_LINES
                                 })
                             })
-                            .closing(|_: &TabsDemo, key| key != WELCOME, closing_document)
+                            .closable(
+                                |_: &TabsDemo, key| key != WELCOME,
+                                bails::lens!(TabsDemo => documents_asking),
+                                forget,
+                            )
                             .modified(|state: &TabsDemo, key| {
                                 state
                                     .documents
@@ -354,26 +350,19 @@ impl Page for TabsPage {
                         })
                         .with_markup_id(),
                         info: Popover::new(bails::lens!(TabsDemo => info), about).with_markup_id(),
-                        document_dialog: Dialog::new(bails::lens!(TabsDemo => document_dialog))
-                            .size(DialogSize::Small)
-                            .labelled_by("document-dialog-title")
-                            .with_children(tabs_view::cases::documents_case::DocumentDialog {
-                                title: Label::new(|state: &TabsDemo| {
-                                    text_with(
-                                        "closing-dialog-title",
-                                        &Args::new().with("tab", document_name(&state.closing_document)),
-                                    )
-                                }),
-                                question: Label::new(|state: &TabsDemo| {
-                                    let name = document_name(&state.closing_document);
-                                    text_with("documents-close-question", &Args::new().with("tab", name))
-                                }),
-                                discard: Link::new(discard_document),
-                            }),
                         drafts: Tabs::new("draft", bails::lens!(TabsDemo => draft))
                             .title(|_: &TabsDemo, key| Some(draft_name(key)))
                             .label("drafts-label")
-                            .closing(|_: &TabsDemo, _| true, closing)
+                            .closing(|state: &TabsDemo, key| key == EXPORT && state.exporting, still_running)
+                            .closable(
+                                |_: &TabsDemo, _| true,
+                                bails::lens!(TabsDemo => drafts_asking),
+                                forget_draft,
+                            )
+                            .question(|_: &TabsDemo, key| {
+                                (key == NOTES)
+                                    .then(|| text_with("notes-question", &Args::new().with("tab", draft_name(key))))
+                            })
                             .with_children(tabs_view::cases::documents_case::Drafts {
                                 letter: Container::new(tabs_view::cases::documents_case::drafts::Letter {
                                     form: Form::new(tabs_view::cases::documents_case::drafts::letter::Form {
@@ -409,26 +398,6 @@ impl Page for TabsPage {
                             None => text("closing-start"),
                         })
                         .with_markup_id(),
-                        closing_dialog: Dialog::new(bails::lens!(TabsDemo => closing_dialog))
-                            .size(DialogSize::Small)
-                            .labelled_by("closing-dialog-title")
-                            .with_children(tabs_view::cases::documents_case::ClosingDialog {
-                                title: Label::new(|state: &TabsDemo| {
-                                    text_with(
-                                        "closing-dialog-title",
-                                        &Args::new().with("tab", draft_name(&state.asked)),
-                                    )
-                                }),
-                                question: Label::new(|state: &TabsDemo| {
-                                    let key = if state.asked == NOTES {
-                                        "notes-question"
-                                    } else {
-                                        "letter-changes"
-                                    };
-                                    text_with(key, &Args::new().with("tab", draft_name(&state.asked)))
-                                }),
-                                discard: Link::new(discard),
-                            }),
                     }),
                     designs_case: Container::new(tabs_view::cases::DesignsCase {
                         new_alert: Link::new(|state: &mut TabsDemo, cx| {
@@ -638,28 +607,6 @@ fn saved(state: &mut TabsDemo, cx: &mut EventContext<'_>, key: &str) {
     }
 }
 
-/// Closes a document, one with changes after a dialog.
-fn closing_document(state: &mut TabsDemo, cx: &mut EventContext<'_>, closing: Closing<'_>) {
-    let Some(document) = state.documents.iter().find(|document| document.key == closing.tab) else {
-        return;
-    };
-    if closing.modified || document.modified {
-        closing.tab.clone_into(&mut state.closing_document);
-        state.document_dialog.open(cx, DOCUMENT_DIALOG);
-    } else {
-        forget(state, cx, closing.tab);
-    }
-}
-
-fn discard_document(state: &mut TabsDemo, cx: &mut EventContext<'_>) {
-    state.document_dialog.close(cx, DOCUMENT_DIALOG);
-    let closed = std::mem::take(&mut state.closing_document);
-    if state.documents.iter().any(|document| document.key == closed) {
-        forget(state, cx, &closed);
-        TabsAt::new(DOCUMENTS).remove(cx, &closed);
-    }
-}
-
 fn forget(state: &mut TabsDemo, cx: &mut EventContext<'_>, key: &str) {
     state.documents.retain(|document| document.key != key);
     state.told = Some(Told::Closed(key.to_owned()));
@@ -739,31 +686,15 @@ fn drafted(state: &TabsDemo, key: &str) -> bool {
     state.drafts.iter().any(|draft| draft == key)
 }
 
-/// Whether a draft closes: the export not while it runs, the letter with changes and the notes after a dialog.
-fn closing(state: &mut TabsDemo, cx: &mut EventContext<'_>, closing: Closing<'_>) {
-    if closing.tab == EXPORT && state.exporting {
-        state.said = Some(Said::Running(closing.tab.to_owned()));
-    } else if closing.modified || closing.tab == NOTES {
-        closing.tab.clone_into(&mut state.asked);
-        state.closing_dialog.open(cx, CLOSING_DIALOG);
-        return;
-    } else {
-        state.drafts.retain(|draft| draft != closing.tab);
-        state.said = Some(Said::Closed(closing.tab.to_owned()));
-    }
+/// Refuses to close the export while it runs.
+fn still_running(state: &mut TabsDemo, cx: &mut EventContext<'_>, closing: Closing<'_>) {
+    state.said = Some(Said::Running(closing.tab.to_owned()));
     cx.add(CLOSING);
 }
 
-/// Closes the draft the dialog asked about, its changes dropped.
-fn discard(state: &mut TabsDemo, cx: &mut EventContext<'_>) {
-    state.closing_dialog.close(cx, CLOSING_DIALOG);
-    let asked = std::mem::take(&mut state.asked);
-    if !drafted(state, &asked) {
-        return;
-    }
-    state.drafts.retain(|draft| *draft != asked);
-    TabsAt::new(DRAFTS).remove(cx, &asked);
-    state.said = Some(Said::Closed(asked));
+fn forget_draft(state: &mut TabsDemo, cx: &mut EventContext<'_>, key: &str) {
+    state.drafts.retain(|draft| draft != key);
+    state.said = Some(Said::Closed(key.to_owned()));
     cx.add(CLOSING);
 }
 

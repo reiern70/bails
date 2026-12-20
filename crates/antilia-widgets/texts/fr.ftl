@@ -202,6 +202,10 @@ antilia-tabs-all = Tous les onglets
 antilia-tabs-close = Fermer
 antilia-tabs-close-tab = Fermer { $tab }
 antilia-tabs-modified = Modifications non enregistrées
+antilia-tabs-close-modified-title = Fermer { $tab } ?
+antilia-tabs-close-modified = Les modifications de { $tab } ne sont pas enregistrées. Fermer l’onglet et les perdre ?
+antilia-tabs-discard = Fermer et les perdre
+antilia-tabs-keep = Le garder ouvert
 
 antilia-tree-expand = Déplier
 antilia-tree-collapse = Replier

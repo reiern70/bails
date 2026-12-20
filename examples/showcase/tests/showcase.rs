@@ -1214,7 +1214,7 @@ async fn the_tabs_keep_the_tab_chosen_in_the_address_and_redraw_in_the_design_ch
 async fn a_document_is_marked_while_it_has_changes_and_asks_before_it_closes() {
     let documents = "cases:documents_case:documents";
     let status = "cases:documents_case:status";
-    let dialog = "cases:documents_case:document_dialog";
+    let dialog = "cases:documents_case:documents:-confirm";
     let mut tester = showcase();
     tester.start::<TabsPage>(showcase::Chosen::default()).await;
     let marked = |tester: &Tester| {
@@ -1257,10 +1257,10 @@ async fn a_document_is_marked_while_it_has_changes_and_asks_before_it_closes() {
 
     tester.fire_with(documents, "closing", &[("tab", "notes")]).await;
     assert!(open(&tester, dialog), "the dialog asks");
-    tester.assert_text(
-        &format!("{dialog}:question"),
-        "The changes in notes.txt are not saved. Close the tab and lose them?",
-    );
+    tester.assert_contains("The changes in notes.txt are not saved. Close the tab and lose them?");
+    assert_eq!(titles(&tester, documents), ["Welcome", "notes.txt", "todo.txt"]);
+    tester.fire_with(dialog, "close", &[]).await;
+    assert!(!open(&tester, dialog), "kept open");
     assert_eq!(titles(&tester, documents), ["Welcome", "notes.txt", "todo.txt"]);
 
     tester
@@ -1357,7 +1357,7 @@ async fn the_server_opens_a_document_and_adds_a_section_each_tab_alone() {
 async fn a_draft_closes_when_the_server_says_so() {
     let drafts = "cases:documents_case:drafts";
     let closing = "cases:documents_case:closing";
-    let dialog = "cases:documents_case:closing_dialog";
+    let dialog = "cases:documents_case:drafts:-confirm";
     let mut tester = showcase();
     tester.start::<TabsPage>(showcase::Chosen::default()).await;
     assert_eq!(titles(&tester, drafts), ["Letter", "Export", "Notes"]);
@@ -1385,14 +1385,19 @@ async fn a_draft_closes_when_the_server_says_so() {
 
     // The browser saw changes in the letter; the notes ask with none.
     for (draft, modified, question, left) in [
-        ("letter", "true", "Letter has changes not saved.", vec!["Notes"]),
+        (
+            "letter",
+            "true",
+            "The changes in Letter are not saved. Close the tab and lose them?",
+            vec!["Notes"],
+        ),
         ("notes", "false", "Close Notes? They are not kept.", vec![]),
     ] {
         tester
             .fire_with(drafts, "closing", &[("tab", draft), ("modified", modified)])
             .await;
         assert!(open(&tester, dialog), "the dialog asks over {draft}");
-        tester.assert_text(&format!("{dialog}:question"), question);
+        tester.assert_contains(question);
         tester.click(&format!("{dialog}:discard")).await;
         assert!(!open(&tester, dialog));
         if !left.is_empty() {

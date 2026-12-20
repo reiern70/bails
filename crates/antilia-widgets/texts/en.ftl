@@ -224,6 +224,10 @@ antilia-tabs-all = All tabs
 antilia-tabs-close = Close
 antilia-tabs-close-tab = Close { $tab }
 antilia-tabs-modified = Changes not saved
+antilia-tabs-close-modified-title = Close { $tab }?
+antilia-tabs-close-modified = The changes in { $tab } are not saved. Close the tab and lose them?
+antilia-tabs-discard = Close and lose them
+antilia-tabs-keep = Keep it open
 
 ## The tree (#114) and the tree grid (#416): a branch's toggle, no nodes, and children on their way.
 
