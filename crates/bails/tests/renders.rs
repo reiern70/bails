@@ -692,6 +692,86 @@ async fn two_renders_of_one_version_make_versions_that_never_overwrite_each_othe
     }
 }
 
+#[tokio::test]
+async fn an_event_sent_as_the_page_is_left_saves_over_its_version_and_spends_no_render() {
+    for kind in KINDS {
+        let (browser, runs, _) = app(kind, WAIT);
+        let page = browser.get("/renders").await;
+        let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
+        let url = format!("/renders?s={}", without_renders(&state));
+        let form = [
+            ("bails-state", state.as_str()),
+            ("bails-token", token.as_str()),
+            ("bails-leaving", "1"),
+        ];
+        let ajax = [("bails-ajax", "1")];
+        // A store in the page keeps nothing for the URL to find.
+        let kept = |count| {
+            if matches!(kind, Kind::Spending | Kind::Forgetful) {
+                count
+            } else {
+                0
+            }
+        };
+
+        let left = browser.post("/renders?e=bump.click", &form, &ajax).await;
+        assert_eq!(left.status, StatusCode::OK, "{kind:?}: {}", left.body);
+        assert_eq!(browser.count(&url).await, kept(1), "{kind:?}");
+
+        // The page stayed after all: its render is not spent.
+        let added = browser.fire(&page, "add.click").await;
+        assert_eq!(browser.count(added.location()).await, kept(1) + 1, "{kind:?}");
+        assert_eq!(runs.count(), 2, "{kind:?}");
+
+        // The call on its way as the page was left spent the render: what goes after it is kept all the same.
+        browser.post("/renders?e=bump.click", &form, &ajax).await;
+        assert_eq!(browser.count(&url).await, kept(2), "{kind:?}");
+
+        let forged = [
+            ("bails-state", state.as_str()),
+            ("bails-token", "no"),
+            ("bails-leaving", "1"),
+        ];
+        let refused = browser.post("/renders?e=bump.click", &forged, &ajax).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{kind:?}");
+
+        // Where its handler sends the browser is nobody's to follow, and the page stays what its URL shows.
+        let away = browser.post("/renders?e=away.click", &form, &ajax).await;
+        assert_eq!(away.status, StatusCode::OK, "{kind:?}: {}", away.body);
+        assert_eq!(browser.count(&url).await, kept(1002), "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_asked_for_again_waits_for_the_event_sent_as_it_was_left() {
+    let (browser, _, lights) = app(Kind::Spending, WAIT);
+    let page = browser.get("/renders").await;
+    let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
+    let url = format!("/renders?s={}", without_renders(&state));
+    let form = [
+        ("bails-state", state.as_str()),
+        ("bails-token", token.as_str()),
+        ("bails-leaving", "1"),
+    ];
+    lights.arm();
+
+    let (left, count, ()) = tokio::join!(
+        browser.post("/renders?e=bump.click", &form, &[("bails-ajax", "1")]),
+        async {
+            lights.holding().await;
+            browser.count(&url).await
+        },
+        async {
+            lights.holding().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            lights.release();
+        },
+    );
+
+    assert_eq!(left.status, StatusCode::OK, "{}", left.body);
+    assert_eq!(count, 1);
+}
+
 /// The id of the render the state token of an event carries: the first 8 bytes of the base64url after its `~`.
 fn render_id(state: &str) -> u64 {
     let (_, render) = state.rsplit_once('~').expect("the state token carries the render");
