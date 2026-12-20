@@ -229,6 +229,7 @@ impl Page for LooksPage {
                     .design(Design::Pills)
                     .open_on_hover()
                     .item(MenuItem::link("home", "/looks"))
+                    .item(MenuItem::separator())
                     .item(MenuItem::submenu("file", [MenuItem::link("help", "/help")])),
             })
             .look(|_: &Looks| Look::BOOTSTRAP),
@@ -560,13 +561,24 @@ async fn the_menu_takes_the_classes_of_its_look() {
     let pills = attribute(&tester, "around:pills", "id").unwrap();
     assert_eq!(
         value(&link(&tester, &pills, "home").unwrap(), "class").as_deref(),
-        Some("antilia-menu-link antilia-menu-current active")
+        Some("antilia-menu-link nav-link antilia-menu-current active")
     );
     assert_eq!(
         value(&link(&tester, &pills, "file").unwrap(), "class").as_deref(),
-        Some("antilia-menu-link"),
-        "the items and the submenus keep Antilia's classes, which the look's style sheet draws"
+        Some("antilia-menu-link nav-link")
     );
+    assert_eq!(
+        value(&link(&tester, &pills, "help").unwrap(), "class").as_deref(),
+        Some("antilia-menu-submenu-link dropdown-item")
+    );
+    tester
+        .assert_contains("<li class=\"antilia-menu-item nav-item\" role=\"none\">")
+        .assert_contains(&format!(
+            "<ul class=\"antilia-menu-submenu dropdown-menu\" id=\"{pills}-submenu-file\" role=\"menu\""
+        ))
+        .assert_contains(
+            "<li class=\"antilia-menu-separator dropdown-divider\" role=\"separator\" aria-orientation=\"vertical\"></li>",
+        );
 
     // Its own, daisyUI's: its menu bar, and the current item in a submenu active, the item holding it marked; a line
     // between the items of a bar along the top stands up.
@@ -591,6 +603,9 @@ async fn the_menu_takes_the_classes_of_its_look() {
         value(&link(&tester, &own, "help").unwrap(), "class").as_deref(),
         Some("antilia-menu-submenu-link antilia-menu-current menu-active")
     );
+    tester.assert_contains(&format!(
+        "<ul class=\"antilia-menu-submenu menu bg-base-100 rounded-box\" id=\"{own}-submenu-file\" role=\"menu\""
+    ));
     tester
         .assert_contains("<li class=\"antilia-menu-separator\" role=\"separator\" aria-orientation=\"vertical\"></li>");
 
