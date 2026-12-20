@@ -1,10 +1,15 @@
 //! Events sent to components, and what their handlers can do (#6, #9, #10).
 
+use std::sync::{Mutex, PoisonError};
+
 use http::request::Parts;
+use serde::{Deserialize, Serialize};
 
 use crate::ajax::Call;
 use crate::announce::{Announcements, Reach};
 use crate::app::base::BasePath;
+use crate::app::expired::is_token_text;
+use crate::app::pages::{Opening, Opens, version_url};
 use crate::app::prefix::UrlPrefix;
 use crate::app::push::Hub;
 use crate::app::routes::Routes;
@@ -19,8 +24,8 @@ use crate::push::{Audience, PageKey, Push};
 use crate::session::SessionCell;
 use crate::text::Scope;
 use crate::{
-    Args, ComponentPath, DataPage, InstanceId, Language, PageContext, Resource, Result, SessionData, SessionGuard,
-    Texts,
+    Args, ComponentPath, DataPage, Error, ErrorKind, InstanceId, Language, PageContext, Resource, Result, SessionData,
+    SessionGuard, StateToken, Texts,
 };
 
 /// An event sent to a component: its name (`click`, `submit`, `change`) and the request's parameters.
@@ -280,6 +285,11 @@ pub struct EventContext<'r> {
     /// changes.
     prefix: Option<&'r UrlPrefix>,
     redirect: Option<String>,
+    /// The page `redirect` goes to, when the handler gave its state (#1136); in a `Mutex`, as the context is `Sync` for
+    /// the handlers that await, and the parameters of a page's URL need not be.
+    opens: Mutex<Option<Box<dyn Opens>>>,
+    /// The token of the version the event came from (#1136).
+    version: Option<StateToken>,
     /// Where the browser was going, which the session remembers when the handler intercepts (#270).
     destination: Option<String>,
     keep: bool,
@@ -320,6 +330,23 @@ pub struct EventContext<'r> {
     field_markup: Option<crate::Markup>,
     /// How the Ajax answer is compressed, when the handler says (#768).
     compression: Option<crate::Compression>,
+}
+
+/// A handler holds the context while it awaits, so it is `Send` and `Sync`.
+const _: fn() = || {
+    fn shared<T: Send + Sync>() {}
+    shared::<EventContext<'_>>();
+};
+
+/// A version of a page of the session's (#1136), which [`EventContext::page_reference`] gives and
+/// [`EventContext::redirect_back_to`] goes back to. Kept in another page's state or in the session, never in a URL: it
+/// names the version as the page's own URL does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageReference {
+    /// The page's URL without Bails' own parameters.
+    url: String,
+    /// The token of its state.
+    version: Option<String>,
 }
 
 /// The component a context acted for, which it acts for again once a listener heard an announcement (#185).
@@ -375,6 +402,8 @@ impl<'r> EventContext<'r> {
             base: exchange.base_path.as_ref(),
             prefix: exchange.prefix.as_ref(),
             redirect: None,
+            opens: Mutex::new(None),
+            version: None,
             destination: None,
             keep: false,
             updates: Vec::new(),
@@ -403,6 +432,12 @@ impl<'r> EventContext<'r> {
     pub(crate) fn for_page(mut self, instance: InstanceId, hub: &'r Hub) -> Self {
         self.instance = Some(instance);
         self.hub = Some(hub);
+        self
+    }
+
+    /// The same context, of an event that came from the version of token `version` (#1136).
+    pub(crate) fn of_version(mut self, version: StateToken) -> Self {
+        self.version = Some(version);
         self
     }
 
@@ -1006,6 +1041,87 @@ impl<'r> EventContext<'r> {
     /// path.
     pub fn redirect<P: DataPage>(&mut self, params: P::Params) -> Result<()> {
         self.redirect = Some(self.routes.url_of::<P>(&params)?);
+        self.opens = Mutex::new(None);
+        self.destination = None;
+        Ok(())
+    }
+
+    /// Sends the browser to page `P` as [`redirect`](Self::redirect) does, with the `state` it shows in place of the one
+    /// its `init` makes (#1136), as Wicket's `setResponsePage(page)`: what does not go into a URL, as an order not saved
+    /// yet or the [page to go back to](Self::page_reference). `params` are its URL's: the page starts again from them
+    /// once the state is gone, as it does for someone the URL is sent to.
+    ///
+    /// ```
+    /// # use bails::{EventContext, PageReference, Result};
+    /// # #[derive(serde::Serialize, serde::Deserialize)]
+    /// # struct Edit { name: String, back: Option<PageReference> }
+    /// # struct EditPage;
+    /// # impl bails::Page for EditPage {
+    /// #     type Params = ();
+    /// #     type State = Edit;
+    /// #     async fn init(_: (), _: &bails::PageContext<'_>) -> Result<Edit> {
+    /// #         Ok(Edit { name: String::new(), back: None })
+    /// #     }
+    /// #     fn build(_: &Edit) -> Box<dyn bails::Component<Edit>> { unimplemented!() }
+    /// # }
+    /// fn edit(name: &str, cx: &mut EventContext<'_>) -> Result<()> {
+    ///     let back = Some(cx.page_reference());
+    ///     cx.redirect_with_state::<EditPage>((), Edit { name: name.to_owned(), back })
+    /// }
+    ///
+    /// fn save(edit: &Edit, cx: &mut EventContext<'_>) -> Result<()> {
+    ///     match &edit.back {
+    ///         Some(back) => cx.redirect_back_to(back),
+    ///         None => cx.redirect_home().map(|_| ()),
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// The page is a new one, of the session: its listeners hear it [made](crate::lifecycle::PageListener::making), and
+    /// the [access rules](crate::access) are asked as it is shown, as for any version. Should its data not load, the
+    /// event fails.
+    ///
+    /// An error as [`redirect`](Self::redirect)'s.
+    pub fn redirect_with_state<P: DataPage>(&mut self, params: P::Params, state: P::State) -> Result<()> {
+        self.redirect = Some(self.routes.url_of::<P>(&params)?);
+        self.opens = Mutex::new(Some(Box::new(Opening::<P> { params, state })));
+        self.destination = None;
+        Ok(())
+    }
+
+    /// A reference to this page as the event found it (#1136), as Wicket's `getPageReference`: another page keeps it in
+    /// its state, and [goes back](Self::redirect_back_to) to this one, with its search and its open rows. What the
+    /// handler changes is not in it.
+    pub fn page_reference(&self) -> PageReference {
+        PageReference {
+            url: self.page_url.clone(),
+            version: self.version.as_ref().map(|version| version.as_str().to_owned()),
+        }
+    }
+
+    /// Sends the browser back to the page of `reference` once the event is handled (#1136): the version it names, shown
+    /// again with its data loaded anew, as by the back button, and the [access rules](crate::access) asked again. The
+    /// version is the session's alone; once it is gone, as it is after [`renew_session`](Self::renew_session), the
+    /// request is answered as [`ExpiredPages`](crate::ExpiredPages) says.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal), and the browser goes nowhere, for a reference that is
+    /// not to a page of the application's, as one read from what a request brought may be.
+    pub fn redirect_back_to(&mut self, reference: &PageReference) -> Result<()> {
+        let PageReference { url, version } = reference;
+        let fits = security::is_destination_under(url, self.base)
+            && !url.contains('#')
+            && version.as_deref().is_none_or(is_token_text);
+        if !fits {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                "the page reference is not to a page of the application's",
+            ));
+        }
+        self.redirect = Some(match version {
+            Some(version) => version_url(self.ajax, url, version),
+            None => url.clone(),
+        });
+        self.opens = Mutex::new(None);
         self.destination = None;
         Ok(())
     }
@@ -1031,6 +1147,7 @@ impl<'r> EventContext<'r> {
             return Ok(false);
         };
         self.redirect = Some(home);
+        self.opens = Mutex::new(None);
         self.destination = None;
         Ok(true)
     }
@@ -1062,6 +1179,7 @@ impl<'r> EventContext<'r> {
     /// or one too long. A mistake of the handler's, as the URL it sends the browser to is the application's to check.
     pub fn redirect_to_site(&mut self, url: &str) -> Result<()> {
         self.redirect = Some(self.routes.site(url)?);
+        self.opens = Mutex::new(None);
         self.destination = None;
         Ok(())
     }
@@ -1104,6 +1222,7 @@ impl<'r> EventContext<'r> {
         let url = self.routes.url_of::<P>(&params)?;
         self.destination = security::destination(&self.page_url, &url);
         self.redirect = Some(url);
+        self.opens = Mutex::new(None);
         Ok(())
     }
 
@@ -1123,6 +1242,7 @@ impl<'r> EventContext<'r> {
             return false;
         }
         self.redirect = Some(destination);
+        self.opens = Mutex::new(None);
         self.destination = None;
         true
     }
@@ -1352,6 +1472,13 @@ impl<'r> EventContext<'r> {
     /// Where [`redirect`](Self::redirect) sends the browser, if it was called.
     pub(crate) fn take_redirect(&mut self) -> Option<String> {
         self.redirect.take()
+    }
+
+    /// The page [`redirect_with_state`](Self::redirect_with_state) opens, if it was the last to send the browser away.
+    pub(crate) fn take_opens(&mut self) -> Option<Box<dyn Opens>> {
+        std::mem::take(&mut self.opens)
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Where the browser was going, which the session remembers once the handler's [`intercept`](Self::intercept)

@@ -878,6 +878,26 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).enabled_when(enabled)
     }
 
+    /// Required only while `required` gives `true` (#1155), besides a field's own `required()`, as Wicket's `setRequired`
+    /// in `onConfigure`: any field, an input, a choice or one of files.
+    ///
+    /// The rule is read at the render, for `aria-required`, and when the field's form reads its input: once every field
+    /// of the form wrote its own, so a rule about another field of the form reads the value sent, wherever the markup
+    /// has it. A field's Ajax behavior reads it once the field wrote its value, with the others as the state has them.
+    /// The field then converts and checks its input once more.
+    ///
+    /// ```
+    /// use bails::{ComponentExt, TextField, lens};
+    /// # struct Customer { company: bool, tax_number: String }
+    ///
+    /// let tax_number = TextField::new(lens!(Customer => tax_number)).required_when(|customer: &Customer| customer.company);
+    /// # fn of<C: bails::Component<Customer>>(_: C) {}
+    /// # of(tax_number);
+    /// ```
+    fn required_when(self, required: impl Model<S, Value = bool> + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).required_when(required)
+    }
+
     /// Runs `configure` once per request tree (#765), as Wicket's `onConfigure`; what it sets holds for every check.
     fn on_configure(self, configure: impl Fn(&S, &mut Configure) + Send + Sync + 'static) -> Decorated<S, Self> {
         Decorated::new(self).on_configure(configure)
@@ -1524,6 +1544,7 @@ pub struct Decorated<S, C, const PRESENCE: bool = false> {
     element_name: Option<Box<NameFn<S>>>,
     /// Whether its body renders without its element (#1141).
     body_only: Option<Box<dyn Model<S, Value = bool>>>,
+    required: Option<Box<dyn Model<S, Value = bool>>>,
     configures: Vec<Box<ConfigureFn<S>>>,
     loaders: Vec<Box<LoadersFn<S>>>,
     /// Its presence hooks (#766), each with the presence it runs for.
@@ -1631,6 +1652,7 @@ impl<S, C> Decorated<S, C> {
             enabled: None,
             element_name: None,
             body_only: None,
+            required: None,
             configures: Vec::new(),
             loaders: Vec::new(),
             presences: Vec::new(),
@@ -1663,6 +1685,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             enabled,
             element_name,
             body_only,
+            required,
             configures,
             loaders,
             presences,
@@ -1689,6 +1712,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             enabled,
             element_name,
             body_only,
+            required,
             configures,
             loaders,
             presences,
@@ -1720,6 +1744,13 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     /// Takes events only while `enabled` gives `true`.
     pub fn enabled_when(mut self, enabled: impl Model<S, Value = bool> + 'static) -> Self {
         self.enabled = Some(Box::new(enabled));
+        self
+    }
+
+    /// Required only while `required` gives `true`, besides what required it already: see
+    /// [`ComponentExt::required_when`].
+    pub fn required_when(mut self, required: impl Model<S, Value = bool> + 'static) -> Self {
+        self.required = Some(Box::new(required));
         self
     }
 
@@ -2375,6 +2406,10 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
             && self.inner.is_enabled(state)
     }
 
+    fn is_required(&self, state: &S) -> bool {
+        self.required.as_ref().is_some_and(|required| required.get(state)) || self.inner.is_required(state)
+    }
+
     fn configure(&self, state: &S, configure: &mut Configure) {
         self.inner.configure(state, configure);
         for own in &self.configures {
@@ -2533,7 +2568,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                         ),
                     ));
                 };
-                if crate::form::update_field(&self.inner, field, event, state, cx).await? {
+                if crate::form::update_field(self, field, event, state, cx).await? {
                     cx.keep_page();
                     (handler.run)(state, cx);
                 } else if let Some(refused) = &self.update_error {
