@@ -729,6 +729,7 @@ fn draw(markup: &Markup, drawing: &Drawing<'_>, cx: &mut RenderContext<'_>) -> R
         drawing,
         enabled,
         invalid,
+        described_by: input::described_by(markup, cx)?,
     };
     input::write(cx, &drawn.html());
     cx.close_tag(&WRAPPER);
@@ -744,6 +745,8 @@ struct Drawn<'a> {
     drawing: &'a Drawing<'a>,
     enabled: bool,
     invalid: bool,
+    /// The ids of what describes the `<input>`, which the box tells for it.
+    described_by: Option<String>,
 }
 
 impl Drawn<'_> {
@@ -802,8 +805,10 @@ impl Drawn<'_> {
         out.attribute("placeholder", &placeholder);
         out.attribute("lang", &drawing.language);
         out.attribute("value", &drawing.shown);
-        if drawing.zone.is_some() {
-            out.attribute("aria-describedby", &format!("{}-zone", self.id));
+        let zone = drawing.zone.map(|_| format!("{}-zone", self.id));
+        let described: Vec<&str> = self.described_by.iter().chain(&zone).map(String::as_str).collect();
+        if !described.is_empty() {
+            out.attribute("aria-describedby", &described.join(" "));
         }
         if drawing.required {
             out.markup(" aria-required=\"true\"");
