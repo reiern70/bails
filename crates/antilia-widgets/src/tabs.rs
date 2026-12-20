@@ -1049,7 +1049,7 @@ impl<S, C: Children<S>> Component<S> for List<'_, S, C> {
             let modified = tabs.modified.as_ref().and_then(|modified| modified(state, &tab.key));
             written.push(Written {
                 key: &tab.key,
-                href: with_query(cx.page_url(), &tabs.param, &tab.key),
+                href: cx.page_url_with(&tabs.param, &tab.key),
                 panel: panel_id(tab.panel.markup(), &path, &tab.key)?,
                 selected: chosen == Some(tab.key.as_str()),
                 at_once: close.is_some() && tabs.closes_at_once(&tab.key, state),
@@ -1520,6 +1520,10 @@ impl<S> Component<S> for Panel<'_, S> {
         self.inner.component().is_required(state)
     }
 
+    fn form_submitter(&self, event: &str) -> Option<bails::form::FormSubmitter<'_, S>> {
+        self.inner.component().form_submitter(event)
+    }
+
     fn loaders(&self, state: &S, loads: &mut bails::load::Loads<'_>) {
         self.inner.component().loaders(state, loads);
     }
@@ -1721,19 +1725,6 @@ fn panel_id(markup: &Markup, tabs: &ComponentPath, key: &str) -> Result<String> 
         .map_err(|error| Error::new(ErrorKind::Internal, error.to_string()))
 }
 
-/// `url` with its query parameter `name` set to `value`, in place of the values it had: the link to the page at a tab.
-/// The name and the value are ASCII letters, digits, `_` and `-`, which need no encoding.
-fn with_query(url: &str, name: &str, value: &str) -> String {
-    let (path, query) = url.split_once('?').unwrap_or((url, ""));
-    let mut pairs: Vec<&str> = query
-        .split('&')
-        .filter(|pair| !pair.is_empty() && pair.split_once('=').map_or(*pair, |(own, _)| own) != name)
-        .collect();
-    let set = format!("{name}={value}");
-    pairs.push(&set);
-    format!("{path}?{}", pairs.join("&"))
-}
-
 #[cfg(test)]
 mod tests {
     use bails_test::Probe;
@@ -1752,19 +1743,5 @@ mod tests {
             };
             probe.assert_forwarded_by(&panel, &());
         }
-    }
-
-    #[test]
-    fn a_tab_s_link_sets_its_parameter_and_keeps_the_others() {
-        assert_eq!(with_query("", "tab", "billing"), "?tab=billing");
-        assert_eq!(with_query("/settings", "tab", "billing"), "/settings?tab=billing");
-        assert_eq!(
-            with_query("/settings?tab=profile&q=a%20b", "tab", "billing"),
-            "/settings?q=a%20b&tab=billing"
-        );
-        assert_eq!(
-            with_query("/settings?tabs=1&tab&tab=x", "tab", "history"),
-            "/settings?tabs=1&tab=history"
-        );
     }
 }

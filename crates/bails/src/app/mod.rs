@@ -170,6 +170,7 @@ mod renders;
 pub(crate) mod resources;
 pub(crate) mod routes;
 mod running;
+pub(crate) mod sealed_urls;
 pub(crate) mod security;
 mod session_end;
 pub(crate) mod sites;
@@ -494,6 +495,9 @@ pub struct AppBuilder {
     /// Where a page a second tab shows goes (#180), in the application and for each page that says otherwise.
     duplicate_tabs: DuplicateTabs,
     page_duplicate_tabs: Vec<(TypeId, &'static str, DuplicateTabs)>,
+    /// Whether the URLs of every page are sealed (#1145), and the pages whose are.
+    seal_urls: bool,
+    sealed_pages: Vec<(TypeId, &'static str)>,
     compression: crate::Compression,
     page_compression: Vec<(TypeId, crate::Compression)>,
     /// The pages whose events run on the page started again when its version expired (#1126).
@@ -625,6 +629,8 @@ impl Default for AppBuilder {
             fallback: None,
             duplicate_tabs: DuplicateTabs::default(),
             page_duplicate_tabs: Vec::new(),
+            seal_urls: false,
+            sealed_pages: Vec::new(),
             compression: crate::Compression::off(),
             page_compression: Vec::new(),
             expired_events: Vec::new(),
@@ -1440,6 +1446,39 @@ impl AppBuilder {
         self
     }
 
+    /// Whether the URLs of every page are sealed (#1145), as Wicket's `CryptoMapper`: `/orders/~<sealed>` for
+    /// `/orders/7?tab=lines`, so an id is neither read nor guessed. By default they are not; a page alone may ask for it
+    /// with [`seal_urls_of`](Self::seal_urls_of).
+    ///
+    /// Bails encrypts what follows the literal segments the page's path begins with, the query too, with a key made
+    /// from the [`secret`](Self::secret), and opens what [`previous_secrets`](Self::previous_secrets) sealed, so
+    /// bookmarks last as long as the secrets. One page with the same parameters always has the same URL. What an
+    /// application reads, a [URL listener](Self::url_listener) as a page, is the URL in the clear. A resource's own URL is
+    /// not sealed.
+    ///
+    /// A sealed URL that does not open is answered with `404`, and so is a URL with parameters in the clear, in its path
+    /// or its query: code that writes a page's URL by hand does not reach it, so it takes it from
+    /// [`url_of`](crate::RenderContext::url_of) and [`page_url_with`](crate::RenderContext::page_url_with). A URL without
+    /// any parameter stays as it is.
+    ///
+    /// It hides ids, and replaces no access rule: who has a URL may open it or give it away. See
+    /// [`access_rule`](Self::access_rule).
+    pub fn seal_urls(mut self, seal: bool) -> Self {
+        self.seal_urls = seal;
+        self
+    }
+
+    /// Seals the URLs of page `P`, as [`seal_urls`](Self::seal_urls) those of every page (#1145). `P` may be mounted
+    /// before or after.
+    ///
+    /// # Panics
+    ///
+    /// In [`build`](Self::build), when `P` is not mounted as a page: a mistake of the code, found at startup.
+    pub fn seal_urls_of<P: DataPage>(mut self) -> Self {
+        self.sealed_pages.push((TypeId::of::<P>(), std::any::type_name::<P>()));
+        self
+    }
+
     /// How the Ajax answers are compressed (#768), unless a page or a handler says otherwise: by default not at all.
     /// See [`compression`](crate::compression) before turning it on.
     pub fn compression(mut self, compression: crate::Compression) -> Self {
@@ -2048,6 +2087,16 @@ impl AppBuilder {
             getrandom::fill(&mut secret).expect("the operating system gives random bytes");
             secret
         });
+        for (type_id, name) in &self.sealed_pages {
+            assert!(
+                self.routes.mounts_page(*type_id),
+                "seal_urls_of names {name}, which is not mounted as a page"
+            );
+        }
+        let secrets: Vec<[u8; 32]> = std::iter::once(secret).chain(self.previous_secrets).collect();
+        // Before any URL is written, as the sign-in page's below.
+        let sealed: Vec<TypeId> = self.sealed_pages.iter().map(|(type_id, _)| *type_id).collect();
+        self.routes.seal_urls(self.seal_urls, &sealed, &secrets);
         let bus = self.push.bus.clone().unwrap_or_else(|| Arc::new(MemoryPushBus::new()));
         let hub = Arc::new(Hub::new(self.push.per_session, self.push.per_server, self.push.replay));
         let store = self.store.unwrap_or_else(|| Box::new(MemoryStore::new()));
@@ -2214,7 +2263,7 @@ impl AppBuilder {
                     ty: self.session_type,
                     idle: self.session_idle,
                     absolute: self.session_absolute,
-                    secrets: std::iter::once(secret).chain(self.previous_secrets).collect(),
+                    secrets,
                     cookies: session_cookies,
                     format: self.session_format,
                     newer_found: AtomicBool::new(false),
@@ -2663,6 +2712,10 @@ impl Failure {
     }
 }
 
+/// In the extensions of a request whose URL is not one a page with sealed URLs answers (#1145).
+#[derive(Clone, Copy, Debug)]
+struct RefusedUrl;
+
 /// Where a link that left a long state token to the client goes when the client did not load (#999): to its page, whose
 /// links then hold the token, at the version the `Referer`, the address the link was followed from, names.
 fn stateful_page(exchange: &Exchange) -> String {
@@ -2671,7 +2724,7 @@ fn stateful_page(exchange: &Exchange) -> String {
         .headers
         .get(http::header::REFERER)
         .and_then(|referer| referer.to_str().ok()?.parse::<http::Uri>().ok())
-        .filter(|from| from.path().ends_with(exchange.parts.uri.path()))
+        .filter(|from| from.path().ends_with(security::path_of(&exchange.base)))
         .and_then(|from| {
             form_urlencoded::parse(from.query()?.as_bytes())
                 .find(|(name, _)| name == STATE_PARAM)
@@ -2794,12 +2847,19 @@ impl Inner {
         prefix::strip(path, texts.languages())
     }
 
-    /// The page or resource mounted at `path`, which may begin with a language (#184), and its path's parameters.
-    pub(crate) fn find(&self, path: &str) -> Option<(&Route, Vec<(String, String)>)> {
-        match self.url_language(path) {
-            Some((_, path)) => self.routes.find(&path),
-            None => self.routes.find(path),
-        }
+    /// The page or resource a request for `uri` goes to, whose path may begin with a language (#184) and be sealed
+    /// (#1145).
+    pub(crate) fn route_at(&self, uri: &http::Uri) -> Option<&Route> {
+        let path = match self.url_language(uri.path()) {
+            Some((_, path)) => Cow::Owned(path),
+            None => Cow::Borrowed(uri.path()),
+        };
+        let path = match self.routes.open(&path, uri.query()) {
+            routes::Opening::Plain => path,
+            routes::Opening::Opened(url) => Cow::Owned(security::path_of(&url).to_owned()),
+            routes::Opening::Refused => return None,
+        };
+        self.routes.find(&path).map(|(route, _)| route)
     }
 
     /// The path of the cookies that are the whole application's: its base path (#199), or `/` without one.
@@ -2842,8 +2902,8 @@ impl Inner {
         };
         let mounted = self
             .path_within(path)
-            .and_then(|path| self.find(path))
-            .map(|(route, _)| route.type_id());
+            .and_then(|path| self.route_at(&prefix::with_path(request.uri(), path)))
+            .map(Route::type_id);
         guard.requires(mounted).then(|| guard.refuse(request.method(), &public))
     }
 
@@ -2982,6 +3042,19 @@ impl Inner {
             parts.uri = prefix::with_path(&parts.uri, &path);
             parts.extensions.insert(prefix::UrlLanguage(language));
         }
+        // A sealed URL is the one it seals (#1145).
+        match self.routes.open(parts.uri.path(), parts.uri.query()) {
+            routes::Opening::Plain => {}
+            routes::Opening::Opened(url) => match url.parse() {
+                Ok(uri) => parts.uri = uri,
+                Err(_) => {
+                    parts.extensions.insert(RefusedUrl);
+                }
+            },
+            routes::Opening::Refused => {
+                parts.extensions.insert(RefusedUrl);
+            }
+        }
         if !self.listens() {
             return self.dispatch(parts, body, None).await;
         }
@@ -3027,7 +3100,11 @@ impl Inner {
             self.ended(&parts, &tracked, response.status()).await;
             return response;
         }
-        let mounted = self.routes.find(parts.uri.path());
+        let refused = parts.extensions.get::<RefusedUrl>().is_some();
+        let mounted = match refused {
+            true => None,
+            false => self.routes.find(parts.uri.path()),
+        };
         let resource = mounted.as_ref().is_some_and(|(route, _)| {
             route.is_resource()
                 || form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
@@ -3043,7 +3120,7 @@ impl Inner {
         let (tracked, opened) = match begun {
             Some(begun) => {
                 let resolved = match (&mounted, &self.fallback) {
-                    (None, Some(_)) => Resolved::Fallback,
+                    (None, Some(_)) if !refused => Resolved::Fallback,
                     _ => hooks::resolve(mounted.as_ref().map(|(route, _)| *route), answering.as_ref()),
                 };
                 let (tracked, begun) = begun.tracked(resolved);
@@ -3064,8 +3141,8 @@ impl Inner {
         };
         // The URL listeners map the page's URL, which its events, links and resources are written from (#181).
         let opened = match &mounted {
-            Some((route, _)) if !route.is_resource() && self.routes.maps_urls() => {
-                opened.and_then(|()| self.routes.listened(route, base.clone()).map(|mapped| base = mapped))
+            Some((route, _)) if !route.is_resource() => {
+                opened.and_then(|()| self.routes.page_url(route, base.clone()).map(|mapped| base = mapped))
             }
             _ => opened,
         };
@@ -3303,7 +3380,9 @@ impl Inner {
     {
         let Some((route, path_params)) = mounted else {
             // The application's fallback answers before the page not found (#184).
-            if let Some(fallback) = &self.fallback {
+            if let Some(fallback) = &self.fallback
+                && exchange.parts.extensions.get::<RefusedUrl>().is_none()
+            {
                 let app = App {
                     inner: Arc::clone(self),
                 };

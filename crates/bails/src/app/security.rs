@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::base::BasePath;
 use super::routes::MountId;
+use super::sealed_urls::UrlSeal;
 use crate::push::{PageKey, Topic};
 use crate::session::SessionCookies;
 use crate::state::{cookie, random_bytes};
@@ -196,6 +197,15 @@ pub(crate) fn push_params(params: Option<&str>) -> Option<String> {
         Some(params) => format!("p{}", URL_SAFE_NO_PAD.encode(params)),
     };
     (part.len() <= MAX_PUSH_PARAMS).then_some(part)
+}
+
+/// What the parameters of a push token are sealed for (#1145), for a page whose URLs are.
+pub(crate) const PUSH_PARAMS_PURPOSE: &str = "bails push params 1";
+
+/// The parameters' part of the push tokens of a page whose URLs are sealed (#1145): `x` and `sealed`; `None` when that
+/// is longer than [`MAX_PUSH_PARAMS`].
+pub(crate) fn sealed_push_params(sealed: &str) -> Option<String> {
+    (sealed.len() < MAX_PUSH_PARAMS).then(|| format!("x{sealed}"))
 }
 
 /// What the key of the pages' public ids (#180) is derived for, apart from every other MAC's.
@@ -697,6 +707,7 @@ pub(crate) fn read_push_token(secret: &[u8; 32], session: &SessionKey, token: &s
     let params = match params.split_at_checked(1)? {
         ("n", "") => None,
         ("p", encoded) => Some(String::from_utf8(URL_SAFE_NO_PAD.decode(encoded).ok()?).ok()?),
+        ("x", sealed) => Some(UrlSeal::new(&[*secret]).open(PUSH_PARAMS_PURPOSE, sealed)?),
         _ => return None,
     };
     Some(PushToken {

@@ -24,6 +24,7 @@ use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::configure::Configure;
 use crate::form::{FeedbackPanel, FormPart};
 use crate::format::{Date, DateTime, Number};
+use crate::handler::{Awaited, EventHandler, KeepsClientInfo};
 use crate::hooks::{HookContext, Presence, Stage};
 use crate::html::escape_owned;
 use crate::load::{Loader, Loads};
@@ -351,6 +352,19 @@ impl<F> Link<F> {
     }
 }
 
+impl<F> Link<Awaited<F>> {
+    /// [`new`](Link::new) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn new_async<S>(handler: F) -> Self
+    where
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync,
+    {
+        Self {
+            handler: Awaited(handler),
+            children: (),
+        }
+    }
+}
+
 impl<F, C> Link<F, C> {
     /// The same link, with `children` for the nested ids of its element.
     pub fn with_children<D>(self, children: D) -> Link<F, D> {
@@ -367,7 +381,7 @@ impl<F, C> WithChildren for Link<F, C> {
 
 impl<S, F, C> Component<S> for Link<F, C>
 where
-    F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
+    F: EventHandler<S>,
     C: Children<S>,
 {
     fn deaf() -> bool {
@@ -426,13 +440,10 @@ where
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
-        let result = if event.name() == "click" {
-            (self.handler)(state, cx);
-            Ok(())
-        } else {
-            Err(no_such_event(event))
-        };
-        Box::pin(ready(result))
+        if event.name() != "click" {
+            return Box::pin(ready(Err(no_such_event(event))));
+        }
+        handled(self.handler.handle(state, cx))
     }
 }
 
@@ -1110,6 +1121,19 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on(event, handler)
     }
 
+    /// [`on`](Self::on) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on`](Self::on).
+    fn on_async<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_async(event, handler)
+    }
+
     /// Sends `event` of a field (#9), as `change`, by Ajax with its input, which the field takes before `handler`
     /// runs, as Wicket's `AjaxFormComponentUpdatingBehavior` (#64): an Ajax behavior, as [`on`](Self::on), for a
     /// field whose value the page shows elsewhere at once, such as a quantity whose total it updates.
@@ -1145,6 +1169,19 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_update(event, handler)
     }
 
+    /// [`on_update`](Self::on_update) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on_update`](Self::on_update).
+    fn on_update_async<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_update_async(event, handler)
+    }
+
     /// Runs `handler` when the field refused the input an [`on_update`](Self::on_update) event brought, once its
     /// error message was added, as Wicket's `onError`: it adds the components that show the message. What it changes
     /// in the state is dropped with the input.
@@ -1154,6 +1191,110 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         Decorated::new(self).on_update_error(handler)
+    }
+
+    /// [`on_update_error`](Self::on_update_error) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    fn on_update_error_async<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_update_error_async(handler)
+    }
+
+    /// Submits the form around the component, or the component itself when it is one, when the browser sends `event`,
+    /// or one of the events it names, separated by spaces, by Ajax (#1154): a filter form that applies as soon as a
+    /// choice changes. The form is processed as with a [button](crate::Button) of its own, whose handler is `handler`:
+    /// it runs once the form took its input, before the forms' own, and [`on_submit_error`](Self::on_submit_error)'s
+    /// when it refused it. The event is then the form's `submit`, whichever fired it.
+    ///
+    /// [`ajax_attributes`](Self::ajax_attributes) tunes the calls: a debounce, a channel, a veil. Without the
+    /// JavaScript client nothing is sent: give the form a button too.
+    ///
+    /// ```no_run
+    /// # use bails::{ComponentExt, TextField, lens};
+    /// # struct Search { term: String }
+    /// let term = TextField::new(lens!(Search => term)).submit_on("change", |_: &mut Search, cx| cx.add("found"));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// As [`on`](Self::on).
+    fn submit_on<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).submit_on(event, handler)
+    }
+
+    /// [`submit_on`](Self::submit_on) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`submit_on`](Self::submit_on).
+    fn submit_on_async<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).submit_on_async(event, handler)
+    }
+
+    /// [`submit_on`](Self::submit_on) for the form at `form`, a path from the page's root, wherever the component is.
+    ///
+    /// # Panics
+    ///
+    /// As [`on`](Self::on).
+    fn submit_form_on<F>(
+        self,
+        form: impl Into<String>,
+        event: impl Into<Cow<'static, str>>,
+        handler: F,
+    ) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).submit_form_on(form, event, handler)
+    }
+
+    /// [`submit_form_on`](Self::submit_form_on) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`submit_form_on`](Self::submit_form_on).
+    fn submit_form_on_async<F>(
+        self,
+        form: impl Into<String>,
+        event: impl Into<Cow<'static, str>>,
+        handler: F,
+    ) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).submit_form_on_async(form, event, handler)
+    }
+
+    /// Runs `handler` when the form a [`submit_on`](Self::submit_on) event submitted refused its input, once its
+    /// messages were added and before the forms' own `on_error`: it adds the components that show them. What it changes
+    /// in the state is dropped with the input.
+    fn on_submit_error<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_submit_error(handler)
+    }
+
+    /// [`on_submit_error`](Self::on_submit_error) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    fn on_submit_error_async<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_submit_error_async(handler)
     }
 
     /// Sends the field's input by Ajax each time the user changes it, which the field takes before `handler` runs, as
@@ -1182,6 +1323,15 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         Decorated::new(self).on_change(handler)
+    }
+
+    /// [`on_change`](Self::on_change) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    fn on_change_async<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_change_async(handler)
     }
 
     /// Sets the attributes of the Ajax calls of `events` of the component's element (#186), as Wicket's
@@ -1275,6 +1425,19 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_filter(filter, handler)
     }
 
+    /// [`on_filter`](Self::on_filter) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on_filter`](Self::on_filter).
+    fn on_filter_async<F>(self, filter: &crate::ajax::Filter, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_filter_async(filter, handler)
+    }
+
     /// Runs `handler` at each tick of `timer` (#186), as Wicket's `AbstractAjaxTimerBehavior`: the client sends the
     /// event [`TIMER_EVENT`] from the component's element every [interval](Timer::every),
     /// while the page shows the element, the browser shows the page, the component is enabled and the timer
@@ -1312,6 +1475,19 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         Decorated::new(self).on_timer(timer, handler)
+    }
+
+    /// [`on_timer`](Self::on_timer) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on_timer`](Self::on_timer).
+    fn on_timer_async<F>(self, timer: Timer<S>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_timer_async(timer, handler)
     }
 
     /// Renders the component again at each tick of `timer` (#186), as Wicket's `AjaxSelfUpdatingTimerBehavior`: a
@@ -1432,6 +1608,15 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_downloaded(handler)
     }
 
+    /// [`on_downloaded`](Self::on_downloaded) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    fn on_downloaded_async<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_downloaded_async(handler)
+    }
+
     /// Asks the browser what it tells of itself, its time zone, languages and screen, as Wicket's
     /// `AjaxClientInfoBehavior` (#186): once the page shows the component's element, when it loads or when an Ajax
     /// answer adds it, the client sends the event [`CLIENT_INFO_EVENT`] from it by Ajax, without the veil. The server
@@ -1460,6 +1645,15 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         Decorated::new(self).on_client_info(handler)
+    }
+
+    /// [`on_client_info`](Self::on_client_info) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    fn on_client_info_async<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_client_info_async(handler)
     }
 
     /// Runs `handler` when a download the component's handler ordered failed (#179, [`EventContext::download`]), with
@@ -1566,6 +1760,8 @@ pub struct Decorated<S, C, const PRESENCE: bool = false> {
     handlers: Vec<Handler<S>>,
     /// What runs when the field refused the input of an event that updates it.
     update_error: Option<Box<HandlerFn<S>>>,
+    /// What runs when the form a `submit_on` event submitted refused its input.
+    submit_error: Option<Box<HandlerFn<S>>>,
     resources: Vec<(Cow<'static, str>, Box<ResourceHandler<S>>)>,
     /// The topics the page subscribes to while the component is on it, each with the handler of its pushes (#13).
     topics: Vec<(Topic, Option<Box<PushHandler<S>>>)>,
@@ -1610,10 +1806,48 @@ struct Handler<S> {
     updates: bool,
     /// Whether the client waits for the user to stop typing into the element before it sends its `input` (#186).
     debounced: bool,
+    /// The form the events submit (#1154), by its path, or `None` for the one around the component.
+    submits: Option<Option<String>>,
+}
+
+/// A behavior that submits a form (#1154), as a button of it.
+struct Submitting<'a, S> {
+    form: Option<&'a str>,
+    run: &'a HandlerFn<S>,
+    refused: Option<&'a HandlerFn<S>>,
+}
+
+impl<S> crate::form::Submitter<S> for Submitting<'_, S> {
+    fn form(&self) -> Option<String> {
+        self.form.map(str::to_owned)
+    }
+
+    fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        cx.keep_page();
+        self.run.handle(state, cx)
+    }
+
+    fn refuse<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match self.refused {
+            Some(refused) => {
+                cx.keep_page();
+                refused.handle(state, cx)
+            }
+            None => Box::pin(ready(())),
+        }
+    }
+}
+
+/// What `handler` answers its event with.
+fn handled(handler: BoxFuture<'_, ()>) -> BoxFuture<'_, Result<()>> {
+    Box::pin(async move {
+        handler.await;
+        Ok(())
+    })
 }
 
 /// The handler of an Ajax behavior, as [`Link`]'s.
-type HandlerFn<S> = dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync;
+type HandlerFn<S> = dyn EventHandler<S>;
 
 /// What [`ComponentExt::with_resource`] answers a resource's requests with.
 type ResourceHandler<S> = dyn Fn(&Params, &mut S, &ResourceContext<'_>) -> Result<Answer> + Send + Sync;
@@ -1666,6 +1900,7 @@ impl<S, C> Decorated<S, C> {
             attached: Vec::new(),
             handlers: Vec::new(),
             update_error: None,
+            submit_error: None,
             resources: Vec::new(),
             topics: Vec::new(),
             download_failed: None,
@@ -1699,6 +1934,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             attached,
             handlers,
             update_error,
+            submit_error,
             resources,
             topics,
             download_failed,
@@ -1726,6 +1962,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             attached,
             handlers,
             update_error,
+            submit_error,
             resources,
             topics,
             download_failed,
@@ -1928,6 +2165,19 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         self.handler(event.into(), Box::new(handler), false)
     }
 
+    /// [`on`](Self::on) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on`](Self::on).
+    pub fn on_async<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.handler(event.into(), Box::new(Awaited(handler)), false)
+    }
+
     /// Sends `event` of the field by Ajax with its input, which the field takes before `handler` runs: see
     /// [`ComponentExt::on_update`].
     ///
@@ -1940,6 +2190,96 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         self.handler(event.into(), Box::new(handler), true)
+    }
+
+    /// [`on_update`](Self::on_update) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on_update`](Self::on_update).
+    pub fn on_update_async<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.handler(event.into(), Box::new(Awaited(handler)), true)
+    }
+
+    /// Submits the form around the component on `event`: see [`ComponentExt::submit_on`].
+    ///
+    /// # Panics
+    ///
+    /// When `event` names no event, or one with characters other than ASCII letters, digits and `-`.
+    pub fn submit_on<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.submitting(event.into(), None, Box::new(handler))
+    }
+
+    /// [`submit_on`](Self::submit_on) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`submit_on`](Self::submit_on).
+    pub fn submit_on_async<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.submitting(event.into(), None, Box::new(Awaited(handler)))
+    }
+
+    /// Submits the form at `form` on `event`: see [`ComponentExt::submit_form_on`].
+    ///
+    /// # Panics
+    ///
+    /// When `event` names no event, or one with characters other than ASCII letters, digits and `-`.
+    pub fn submit_form_on<F>(self, form: impl Into<String>, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.submitting(event.into(), Some(form.into()), Box::new(handler))
+    }
+
+    /// [`submit_form_on`](Self::submit_form_on) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`submit_form_on`](Self::submit_form_on).
+    pub fn submit_form_on_async<F>(
+        self,
+        form: impl Into<String>,
+        event: impl Into<Cow<'static, str>>,
+        handler: F,
+    ) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.submitting(event.into(), Some(form.into()), Box::new(Awaited(handler)))
+    }
+
+    /// Runs `handler` when the form refused its input: see [`ComponentExt::on_submit_error`].
+    pub fn on_submit_error<F>(mut self, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.submit_error = Some(Box::new(handler));
+        self
+    }
+
+    /// [`on_submit_error`](Self::on_submit_error) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn on_submit_error_async<F>(mut self, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.submit_error = Some(Box::new(Awaited(handler)));
+        self
     }
 
     /// Sends the field's input by Ajax each time the user changes it, which the field takes before `handler` runs: see
@@ -1956,6 +2296,19 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         decorated
     }
 
+    /// [`on_change`](Self::on_change) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn on_change_async<F>(self, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        let mut decorated = self.handler(Cow::Borrowed("input"), Box::new(Awaited(handler)), true);
+        if let Some(handler) = decorated.handlers.last_mut() {
+            handler.debounced = true;
+        }
+        decorated
+    }
+
     /// Runs `handler` once the file of a download the component ordered came: see [`ComponentExt::on_downloaded`].
     pub fn on_downloaded<F>(self, handler: F) -> Self
     where
@@ -1965,6 +2318,15 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         self.handler(Cow::Borrowed(DOWNLOADED_EVENT), Box::new(handler), false)
     }
 
+    /// [`on_downloaded`](Self::on_downloaded) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn on_downloaded_async<F>(self, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.handler(Cow::Borrowed(DOWNLOADED_EVENT), Box::new(Awaited(handler)), false)
+    }
+
     /// Asks the browser what it tells of itself, which the session keeps before `handler` runs: see
     /// [`ComponentExt::on_client_info`].
     pub fn on_client_info<F>(self, handler: F) -> Self
@@ -1972,10 +2334,17 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         S: 'static,
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
-        let run = move |state: &mut S, cx: &mut EventContext<'_>| {
-            cx.keep_client_info();
-            handler(state, cx);
-        };
+        let run = KeepsClientInfo(handler);
+        self.handler(Cow::Borrowed(CLIENT_INFO_EVENT), Box::new(run), false)
+    }
+
+    /// [`on_client_info`](Self::on_client_info) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn on_client_info_async<F>(self, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        let run = KeepsClientInfo(Awaited(handler));
         self.handler(Cow::Borrowed(CLIENT_INFO_EVENT), Box::new(run), false)
     }
 
@@ -2000,6 +2369,24 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         self
     }
 
+    /// [`on_update_error`](Self::on_update_error) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn on_update_error_async<F>(mut self, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.update_error = Some(Box::new(Awaited(handler)));
+        self
+    }
+
+    fn submitting(self, event: Cow<'static, str>, form: Option<String>, run: Box<HandlerFn<S>>) -> Self {
+        let mut decorated = self.handler(event, run, false);
+        if let Some(handler) = decorated.handlers.last_mut() {
+            handler.submits = Some(form);
+        }
+        decorated
+    }
+
     fn handler(mut self, event: Cow<'static, str>, run: Box<HandlerFn<S>>, updates: bool) -> Self {
         let events = event_names(event);
         // An event answered before goes to the new handler; a handler left with none goes.
@@ -2012,6 +2399,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             run,
             updates,
             debounced: false,
+            submits: None,
         });
         self
     }
@@ -2048,6 +2436,21 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             .ajax_attributes(&event, filter.attributes())
     }
 
+    /// [`on_filter`](Self::on_filter) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on_filter`](Self::on_filter).
+    pub fn on_filter_async<F>(self, filter: &crate::ajax::Filter, handler: F) -> Self
+    where
+        S: 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        let event = filter.event().to_owned();
+        self.on_update_async(event.clone(), handler)
+            .ajax_attributes(&event, filter.attributes())
+    }
+
     /// Sets the attributes of the Ajax calls of `events` of the component's element: see
     /// [`ComponentExt::ajax_attributes`].
     ///
@@ -2075,6 +2478,23 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             "a component has one timer, and this one has one already"
         );
         self.timer = Some((timer, Box::new(handler)));
+        self
+    }
+
+    /// [`on_timer`](Self::on_timer) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    ///
+    /// # Panics
+    ///
+    /// As [`on_timer`](Self::on_timer).
+    pub fn on_timer_async<F>(mut self, timer: Timer<S>, handler: F) -> Self
+    where
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        assert!(
+            self.timer.is_none(),
+            "a component has one timer, and this one has one already"
+        );
+        self.timer = Some((timer, Box::new(Awaited(handler))));
         self
     }
 
@@ -2343,7 +2763,14 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
             attached.behavior.tag(state, &mut Tag::new(markup, cx))?;
         }
         if cx.is_enabled() {
-            let own = self.handlers.iter().flat_map(|handler| &handler.events);
+            for handler in &self.handlers {
+                if let Some(form) = &handler.submits {
+                    let own = matches!(self.inner.form_part(), Some(FormPart::Form(_)));
+                    crate::form::write_submits(form.as_deref(), own, &handler.events, markup, cx)?;
+                }
+            }
+            let own = self.handlers.iter().filter(|handler| handler.submits.is_none());
+            let own = own.flat_map(|handler| &handler.events);
             for event in own.chain(self.acting(state).flat_map(|attached| &attached.events)) {
                 let url = escape_owned(cx.event_url(event));
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{event}");
@@ -2408,6 +2835,23 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
 
     fn is_required(&self, state: &S) -> bool {
         self.required.as_ref().is_some_and(|required| required.get(state)) || self.inner.is_required(state)
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
+        let own = self
+            .handlers
+            .iter()
+            .find(|handler| handler.events.iter().any(|own| own == event));
+        match own {
+            Some(handler) => handler.submits.as_ref().map(|form| {
+                crate::form::FormSubmitter::new(Submitting {
+                    form: form.as_deref(),
+                    run: &*handler.run,
+                    refused: self.submit_error.as_deref(),
+                })
+            }),
+            None => self.inner.form_submitter(event),
+        }
     }
 
     fn configure(&self, state: &S, configure: &mut Configure) {
@@ -2539,10 +2983,10 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         {
             // A tick that comes once the timer stopped, sent before the answer that stopped it, changes nothing.
             cx.keep_page();
-            if timer.runs(state) {
-                handler(state, cx);
+            if !timer.runs(state) {
+                return Box::pin(ready(Ok(())));
             }
-            return Box::pin(ready(Ok(())));
+            return handled(handler.handle(state, cx));
         }
         if event.name() == DOWNLOAD_FAILED_EVENT
             && let Some(handler) = &self.download_failed
@@ -2570,17 +3014,20 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                 };
                 if crate::form::update_field(self, field, event, state, cx).await? {
                     cx.keep_page();
-                    (handler.run)(state, cx);
+                    handler.run.handle(state, cx).await;
                 } else if let Some(refused) = &self.update_error {
                     cx.keep_page();
-                    refused(state, cx);
+                    refused.handle(state, cx).await;
                 }
                 Ok(())
             }),
+            Some(handler) if handler.submits.is_some() => Box::pin(ready(Err(Error::new(
+                ErrorKind::BadRequest,
+                format!("`{}` of the component at `{}` submits a form", event.name(), cx.path()),
+            )))),
             Some(handler) => {
                 cx.keep_page();
-                (handler.run)(state, cx);
-                Box::pin(ready(Ok(())))
+                handled(handler.run.handle(state, cx))
             }
             None => {
                 let answers = self

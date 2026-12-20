@@ -211,7 +211,7 @@ impl Inner {
         let url_language = parts.extensions.get::<prefix::UrlLanguage>().map(|url| url.0.clone());
         let answering = answering(route, &parts);
         let exchange = Exchange {
-            base: self.routes.listened(route, routes::base_url(&parts.uri))?,
+            base: self.routes.page_url(route, routes::base_url(&parts.uri))?,
             parts,
             session: Arc::new(SessionCell::new(session).keyed(self.secret, true).answering(cookies)),
             ajax: false,
