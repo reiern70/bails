@@ -116,6 +116,36 @@ pub(crate) fn open_control(
     cx.open_tag(markup);
 }
 
+/// The attributes `names` of `markup`'s element, each with its value or the text of its `bails:message-…`, in that order.
+pub(crate) fn template_attributes(
+    markup: &Markup,
+    cx: &RenderContext<'_>,
+    names: &[&'static str],
+) -> Result<Vec<(&'static str, String)>> {
+    let Some(element) = markup.element() else {
+        return Ok(Vec::new());
+    };
+    let mut found = Vec::new();
+    for &name in names {
+        if let Some(value) = element.attribute(name) {
+            found.push((name, value.to_owned()));
+        } else if let Some(message) = element
+            .messages()
+            .iter()
+            .find(|message| message.name().eq_ignore_ascii_case(name))
+        {
+            found.push((name, cx.text(message.message().key())?));
+        }
+    }
+    Ok(found)
+}
+
+/// The ids of what describes `markup`'s control, its `aria-describedby`, if it names any.
+pub(crate) fn described_by(markup: &Markup, cx: &RenderContext<'_>) -> Result<Option<String>> {
+    let found = template_attributes(markup, cx, &["aria-describedby"])?;
+    Ok(found.into_iter().map(|(_, ids)| ids).find(|ids| !ids.trim().is_empty()))
+}
+
 /// Writes `html`, which the input built with an [`HtmlWriter`](bails::HtmlWriter) and so escaped, as it is.
 pub(crate) fn write(cx: &mut RenderContext<'_>, html: &str) {
     cx.out().trusted(&TrustedHtml::trust(html));

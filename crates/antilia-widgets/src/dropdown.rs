@@ -327,6 +327,7 @@ impl<M, R, G, D> Choices<M, R, G, D> {
             required: self.required || cx.is_required(),
             enabled: cx.is_enabled(),
             invalid: cx.is_invalid(),
+            described_by: input::described_by(markup, cx)?,
         };
         input::write(cx, &drawn.html());
         cx.close_tag(&WRAPPER);
@@ -386,6 +387,7 @@ pub(crate) fn write_choice(
         required: true,
         enabled,
         invalid: false,
+        described_by: None,
     };
     out.trusted(&TrustedHtml::trust(drawn.html()));
     out.markup("</div>");
@@ -448,6 +450,8 @@ struct Drawn<'a> {
     required: bool,
     enabled: bool,
     invalid: bool,
+    /// The ids of what describes the `<select>`, which the button tells for it.
+    described_by: Option<String>,
 }
 
 impl Drawn<'_> {
@@ -502,6 +506,9 @@ impl Drawn<'_> {
         }
         if self.invalid {
             out.markup(" aria-invalid=\"true\"");
+        }
+        if let Some(ids) = &self.described_by {
+            out.attribute("aria-describedby", ids);
         }
         if !self.enabled {
             out.markup(" disabled");

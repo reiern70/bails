@@ -654,7 +654,7 @@ async fn a_readonly_date_picker_has_a_readonly_box_and_a_disabled_button() {
     tester.start::<ReadOnlyPage>(()).await;
     let day = written(&tester, "form:day");
     for part in [
-        r#"lang="en" value="01/05/2027" readonly="">"#,
+        r#"lang="en" value="01/05/2027" aria-describedby="day-hint" readonly="">"#,
         r#"title="Choose date" disabled=""><span class="antilia-datepicker-icon">"#,
     ] {
         assert!(day.contains(part), "{part} in {day}");

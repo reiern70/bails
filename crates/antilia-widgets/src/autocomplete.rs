@@ -409,26 +409,6 @@ const TEXT_ATTRIBUTES: [&str; 9] = [
     "aria-errormessage",
 ];
 
-/// The [`TEXT_ATTRIBUTES`] of `markup`'s element, each with its value or its text, in that order.
-fn text_attributes(markup: &Markup, cx: &RenderContext<'_>) -> Result<Vec<(&'static str, String)>> {
-    let Some(element) = markup.element() else {
-        return Ok(Vec::new());
-    };
-    let mut found = Vec::new();
-    for name in TEXT_ATTRIBUTES {
-        if let Some(value) = element.attribute(name) {
-            found.push((name, value.to_owned()));
-        } else if let Some(message) = element
-            .messages()
-            .iter()
-            .find(|message| message.name().eq_ignore_ascii_case(name))
-        {
-            found.push((name, cx.text(message.message().key())?));
-        }
-    }
-    Ok(found)
-}
-
 /// What was typed, `sent`, as the provider searches it: without its control characters, and trimmed; refused as a bad
 /// request when it is longer than `most` characters.
 fn term(sent: &str, most: usize) -> Result<String> {
@@ -907,7 +887,7 @@ pub(crate) fn draw(markup: &Markup, drawing: &Drawing<'_>, cx: &mut RenderContex
         .markup_id(markup)
         .ok_or_else(|| Error::new(ErrorKind::Internal, format!("{} writes no element", markup.location())))?;
     let enabled = cx.is_enabled();
-    let text_attributes = text_attributes(markup, cx)?;
+    let text_attributes = input::template_attributes(markup, cx, &TEXT_ATTRIBUTES)?;
 
     let mut class = look.classes(&[Part::AUTOCOMPLETE]);
     if drawing.multiple {

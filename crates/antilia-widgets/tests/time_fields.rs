@@ -238,9 +238,13 @@ async fn a_zoned_date_picker_shows_the_moment_on_the_zone_s_clock_and_the_zone()
     let ends = written(&tester, "form:ends");
     assert!(
         ends.contains(
-            r#"<input bails:id="ends" type="datetime-local" id="bails-form:ends-control" name="ends" value="""#
+            r#"<input bails:id="ends" aria-describedby="ends-hint" type="datetime-local" id="bails-form:ends-control" name="ends" value="""#
         ),
         "{ends}"
+    );
+    assert!(
+        ends.contains(r#" value="" aria-describedby="ends-hint bails-form:ends-control-zone">"#),
+        "the box names its hint and its zone: {ends}"
     );
 }
 

@@ -247,6 +247,21 @@ async fn a_drop_down_writes_its_select_then_a_button_and_a_listbox_with_the_labe
 }
 
 #[tokio::test]
+async fn the_button_is_described_by_what_describes_the_select() {
+    let tester = order().await;
+    for (path, ids) in [
+        ("form:bootstrap", "sauce-hint sauce-error"),
+        ("form:daisy", "daisy-hint"),
+    ] {
+        let html = written(&tester, path);
+        let button = &html[html.find("<button").expect("the button")..];
+        let button = &button[..button.find('>').expect("the button's tag ends")];
+        assert!(button.contains(&format!(r#" aria-describedby="{ids}""#)), "{button}");
+    }
+    assert!(!written(&tester, "form:sauce").contains("aria-describedby"));
+}
+
+#[tokio::test]
 async fn nothing_chosen_shows_the_placeholder_and_the_none_option_and_eight_choices_bring_a_filter() {
     let tester = order().await;
 
