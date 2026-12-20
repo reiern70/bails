@@ -1,7 +1,19 @@
 /* Bails' own browser side of the widgets of antilia-widgets, built from widgets/src/tree-grid.ts by widgets/scripts/build.mjs. Apache-2.0. */
-const{copyPart,fill,isNode,MOST_LEVEL,MOST_NODES,nodeId,readChildren}=(()=>{const MOST_NODES=5000;const MOST_LEVEL=64;const MOST_KEY=200;const FIELD_PATTERN=/\{\{\{?\s*(@?[A-Za-z0-9_.-]{1,100})\s*\}?\}\}/g;function isNode(value){if(value===null||typeof value!=='object'){return false;}
-const node=value;return typeof node.key==='string'&&node.key!==''&&node.key.length<=MOST_KEY&&typeof node.leaf==='boolean'&&(node.children===undefined||Array.isArray(node.children));}
+const{copyPart,drawIcon,fill,isNode,keepIcons,MOST_LEVEL,MOST_NODES,nodeId,readChildren}=(()=>{const MOST_NODES=5000;const MOST_LEVEL=64;const MOST_KEY=200;const FIELD_PATTERN=/\{\{\{?\s*(@?[A-Za-z0-9_.-]{1,100})\s*\}?\}\}/g;const ICON='data-antilia-tree-icon';const ICON_OPEN='data-antilia-tree-icon-open';const MOST_ICON=50_000;const MOST_ICON_DEPTH=16;const MOST_ICONS=500;const DRAWN=new Set(['i','span','svg','g','path','circle','ellipse','line','polyline','polygon','rect','text','tspan','title','defs','linearGradient','radialGradient','stop','clipPath','mask']);const DRAWING=new RegExp('^(?:class|id|role|focusable|aria-[a-z]+|viewBox|preserveAspectRatio|width|height|d|x|y|x1|y1|x2|y2|'+'cx|cy|r|rx|ry|fx|fy|dx|dy|points|pathLength|transform|color|opacity|offset|mask|(?:fill|stroke|stop|clip)(?:-[a-z]+)*|'+'font-(?:family|size|style|weight)|text-anchor|dominant-baseline|vector-effect|paint-order|shape-rendering|'+'gradientUnits|gradientTransform|spreadMethod|clipPathUnits|maskUnits|maskContentUnits)$');const FOREIGN_URL=/url\((?!\s*["']?#)|\\/i;const icons=new Map();function isIcon(value){return value===undefined||typeof value==='string';}
+function isNode(value){if(value===null||typeof value!=='object'){return false;}
+const node=value;return typeof node.key==='string'&&node.key!==''&&node.key.length<=MOST_KEY&&typeof node.leaf==='boolean'&&isIcon(node.icon)&&isIcon(node.iconOpen)&&(node.children===undefined||Array.isArray(node.children));}
 function copyPart(host,name){const template=Array.from(host.querySelectorAll(':scope > template.antilia-tree-template')).find((each)=>each.getAttribute('data-antilia-tree-part')===name);return template?document.importNode(template.content,true):document.createDocumentFragment();}
+function keepIcons(icon,node){if(node.icon!==undefined){icon?.setAttribute(ICON,node.icon);}
+if(node.iconOpen!==undefined){icon?.setAttribute(ICON_OPEN,node.iconOpen);}}
+function drawIcon(host,icon,expanded){const own=icon?.getAttribute(expanded==='true'?ICON_OPEN:ICON);icon?.replaceChildren(own!=null
+?ownIcon(own)
+:copyPart(host,expanded===null?'leaf':expanded==='true'?'folder-open':'folder'));}
+function ownIcon(markup){let icon=icons.get(markup);if(!icon){icon=document.createDocumentFragment();if(markup.length<=MOST_ICON){copyDrawn(new DOMParser().parseFromString(markup,'text/html').body,icon,0);}
+if(icons.size>=MOST_ICONS){icons.clear();}
+icons.set(markup,icon);}
+return document.importNode(icon,true);}
+function copyDrawn(from,to,depth){for(const child of Array.from(from.childNodes)){if(child instanceof Text){to.appendChild(document.createTextNode(child.data));}else if(child instanceof Element&&DRAWN.has(child.localName)&&depth<MOST_ICON_DEPTH){const copy=document.createElementNS(child.namespaceURI,child.localName);for(const{name,value}of Array.from(child.attributes)){if(DRAWING.test(name)&&!FOREIGN_URL.test(value)){copy.setAttribute(name,value);}}
+copyDrawn(child,copy,depth+1);to.appendChild(copy);}}}
 function nodeId(host,key){const digits=Array.from(new TextEncoder().encode(key),(byte)=>byte.toString(16).padStart(2,'0')).join('');return`${host.getAttribute('data-antilia-tree-nodes') ?? ''}${digits}`;}
 function valueOf(data,meta,path){if(path.startsWith('@')){return meta[path.slice(1)]??'';}
 let value=data;for(const name of path.split('.')){value=value!==null&&typeof value==='object'&&Object.hasOwn(value,name)
@@ -16,7 +28,7 @@ async function readChildren(url,keys){if(!siteUrl(url)){return null;}
 const address=new URL(url,document.baseURI);const state=document.querySelector('meta[name="bails-state"]')?.getAttribute('content');if(state){address.searchParams.set('s',state);}
 for(const key of keys){address.searchParams.append('key',key);}
 try{const response=await fetch(address.href,{credentials:'same-origin',headers:{Accept:'application/json'}});const answer=response.ok?await response.json():null;return Array.isArray(answer?.nodes)?answer.nodes:null;}catch{return null;}}
-return{copyPart,fill,isNode,MOST_LEVEL,MOST_NODES,nodeId,readChildren};})();const GRID='[data-antilia-tree-grid]';const ROW='tr[data-key]';const TOGGLE='.antilia-tree-toggle';const LINKS='a.antilia-tree-toggle, a.antilia-tree-content';const SORT='a.antilia-tree-grid-sort[href]';const OWN_CLICK='input, select, textarea, button, label, .antilia-col-resizer';const LEVEL_PATTERN=/^\d{1,2}$/;const HEIGHT_PATTERN=/^\d{1,4}$/;const UPDATED_CALL='antilia-tree-grid-node-updated';const focused=new Map();const levels=new Map();function gridOf(element){return element.closest(GRID);}
+return{copyPart,drawIcon,fill,isNode,keepIcons,MOST_LEVEL,MOST_NODES,nodeId,readChildren};})();const GRID='[data-antilia-tree-grid]';const ROW='tr[data-key]';const TOGGLE='.antilia-tree-toggle';const LINKS='a.antilia-tree-toggle, a.antilia-tree-content';const SORT='a.antilia-tree-grid-sort[href]';const OWN_CLICK='input, select, textarea, button, label, .antilia-col-resizer';const LEVEL_PATTERN=/^\d{1,2}$/;const HEIGHT_PATTERN=/^\d{1,4}$/;const UPDATED_CALL='antilia-tree-grid-node-updated';const focused=new Map();const levels=new Map();function gridOf(element){return element.closest(GRID);}
 function isJson(grid){return grid.hasAttribute('data-antilia-tree-children');}
 function allRowsOf(grid){return Array.from(grid.querySelectorAll(ROW)).filter((row)=>gridOf(row)===grid);}
 function rowsOf(grid){return allRowsOf(grid).filter((row)=>!row.hidden);}
@@ -29,13 +41,12 @@ row.focus();}
 function descendantsOf(grid,row){const rows=allRowsOf(grid);const after=rows.slice(rows.indexOf(row)+1);const end=after.findIndex((each)=>levelOf(each)<=levelOf(row));return end<0?after:after.slice(0,end);}
 function lineageOf(grid,row){const keys=[row.getAttribute('data-key')??''];let level=levelOf(row);for(const each of allRowsOf(grid).slice(0,allRowsOf(grid).indexOf(row)).reverse()){if(levelOf(each)<level){level=levelOf(each);keys.unshift(each.getAttribute('data-key')??'');}}
 return keys;}
-function setIcon(grid,row){const expanded=row.getAttribute('aria-expanded');row.querySelector('.antilia-tree-icon')
-?.replaceChildren(copyPart(grid,expanded===null?'leaf':expanded==='true'?'folder-open':'folder'));}
+function setIcon(grid,row){drawIcon(grid,row.querySelector('.antilia-tree-icon'),row.getAttribute('aria-expanded'));}
 function build(grid,nodes,level,rows=[]){for(const node of nodes){if(rows.length>=MOST_NODES||level>MOST_LEVEL){break;}
 const row=isNode(node)?copyPart(grid,'row').querySelector('tr'):null;if(!row){continue;}
 fill(row,node.data,{key:node.key,level:String(level)});const branch=!node.leaf;row.className=branch?'antilia-tree-item antilia-tree-grid-row':'antilia-tree-item antilia-tree-grid-row antilia-tree-item--leaf';row.id=nodeId(grid,node.key);row.setAttribute('role','row');row.setAttribute('data-key',node.key);row.setAttribute('aria-level',String(level));row.tabIndex=-1;if(branch){row.setAttribute('aria-expanded',String(Array.isArray(node.children)));row.querySelector(TOGGLE)?.append(copyPart(grid,'toggle'));}
 if(!branch||grid.hasAttribute('data-antilia-tree-select-branches')){row.setAttribute('aria-selected','false');}
-row.querySelector('.antilia-tree-row')?.style.setProperty('--antilia-tree-level',String(level));setIcon(grid,row);rows.push(row);build(grid,node.children??[],level+1,rows);}
+row.querySelector('.antilia-tree-row')?.style.setProperty('--antilia-tree-level',String(level));keepIcons(row.querySelector('.antilia-tree-icon'),node);setIcon(grid,row);rows.push(row);build(grid,node.children??[],level+1,rows);}
 return rows;}
 function show(grid,changed){let closed=Infinity;for(const row of allRowsOf(grid)){const level=levelOf(row);if(level<=closed){closed=row.getAttribute('aria-expanded')==='false'?level:Infinity;row.hidden=false;}else{if(row===document.activeElement){focus(changed);}
 row.hidden=true;}}

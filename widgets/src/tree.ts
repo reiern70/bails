@@ -9,7 +9,7 @@
  * data-antilia-height, again after each Ajax call.
  */
 
-import { copyPart, fill, isNode, type JsonNode, MOST_LEVEL, MOST_NODES, nodeId, readChildren } from './shared/tree-nodes.ts';
+import { copyPart, drawIcon, fill, isNode, type JsonNode, keepIcons, MOST_LEVEL, MOST_NODES, nodeId, readChildren } from './shared/tree-nodes.ts';
 
 /** A tree, the component's element. */
 const TREE = '[data-antilia-tree]';
@@ -108,9 +108,7 @@ function focus(item: HTMLLIElement | undefined): void {
 
 /** The icon of an item: a leaf, or a branch closed or open. */
 function setIcon(tree: HTMLElement, item: HTMLLIElement): void {
-	const icon = item.querySelector<HTMLElement>(':scope > .antilia-tree-row > .antilia-tree-icon');
-	const expanded = item.getAttribute('aria-expanded');
-	icon?.replaceChildren(copyPart(tree, expanded === null ? 'leaf' : expanded === 'true' ? 'folder-open' : 'folder'));
+	drawIcon(tree, item.querySelector(':scope > .antilia-tree-row > .antilia-tree-icon'), item.getAttribute('aria-expanded'));
 }
 
 /** The item of `node`, at `level`, built from the tree's templates, with its children's if it has them. */
@@ -144,6 +142,7 @@ function build(tree: HTMLElement, node: JsonNode, level: number, count: { nodes:
 	const icon = document.createElement('span');
 	icon.className = 'antilia-tree-icon';
 	icon.setAttribute('aria-hidden', 'true');
+	keepIcons(icon, node);
 	const content = document.createElement('span');
 	content.className = 'antilia-tree-content';
 	const template = copyPart(tree, 'node');

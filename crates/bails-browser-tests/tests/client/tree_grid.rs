@@ -4,7 +4,7 @@
 
 use antilia_widgets::table::{Column, Resizing};
 use antilia_widgets::tree_grid::update_node;
-use antilia_widgets::{TreeGrid, TreeGridState, TreeProvider, WidgetTextsExt, WidgetsExt, fields};
+use antilia_widgets::{Icon, TreeGrid, TreeGridState, TreeProvider, WidgetTextsExt, WidgetsExt, fields};
 use axum::Router;
 use bails::text::Texts;
 use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
@@ -93,6 +93,18 @@ fn children(parent: Option<&str>) -> Vec<Taxon> {
     TAXA.iter().filter(|taxon| taxon.parent == parent).cloned().collect()
 }
 
+/// The icon of a taxon's own: a book, closed and open, of the flowers, and a rose's.
+fn own_icon(_garden: &Garden, taxon: &Taxon, leaf: bool, expanded: bool) -> Option<Icon> {
+    match (taxon.key, leaf, expanded) {
+        ("flowers", false, false) => Some(Icon::font("book")),
+        ("flowers", false, true) => Some(Icon::font("book-open")),
+        ("rose", true, false) => Some(Icon::svg(
+            r#"<svg viewBox="0 0 24 24" width="1em" height="1em"><a href="/away"><path d="M0 0h9"/></a><path class="petal" fill="currentColor" d="M3 3h9v9z"/></svg>"#,
+        )),
+        _ => None,
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Garden {
     taxa: TreeGridState,
@@ -143,6 +155,7 @@ impl Page for GardenPage {
                 })
                 .sorted(|a, b, _| a.name.cmp(b.name))
                 .json()
+                .node_icon(own_icon)
                 .select_branches()
                 .open_on_select()
                 .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
@@ -547,6 +560,56 @@ async fn a_node_rendered_again_alone_keeps_its_focus_and_one_that_is_gone_leaves
         .await;
     tab.wait_for(&format!("{taxa} === 'plants,flowers,ferns,animals'"))
         .await;
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_node_built_from_json_has_an_icon_of_its_own_that_changes_as_it_opens() {
+    let server = serve().await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/garden")).await;
+    ready(&tab).await;
+    tab.run("document.querySelector('#bails-json tr[data-key=plants]').focus()")
+        .await;
+    tab.run("window.before = document.querySelector('meta[name=bails-state]').content")
+        .await;
+    tab.press("ArrowLeft").await;
+    tab.wait_for("document.querySelector('meta[name=bails-state]').content !== window.before")
+        .await;
+    tab.reload().await;
+    ready(&tab).await;
+    assert_eq!(tab.eval::<String>(JSON_ROWS).await, "plants,animals");
+
+    let drawn = |classes: &str| {
+        format!(
+            "[...(document.querySelector('#bails-json tr[data-key=flowers] .antilia-tree-icon')?.children ?? [])]\
+             .map((each) => each.localName + '.' + each.className).join() === 'i.{classes}'"
+        )
+    };
+    tab.run("document.querySelector('#bails-json tr[data-key=plants]').focus()")
+        .await;
+    tab.press("ArrowRight").await;
+    tab.wait_for(&drawn("book")).await;
+    tab.press("ArrowDown").await;
+    tab.press("ArrowRight").await;
+    tab.wait_for(&drawn("book-open")).await;
+    tab.wait_for("document.querySelector('#bails-json tr[data-key=rose]') !== null")
+        .await;
+    assert_eq!(
+        tab.eval::<String>(
+            "(() => { const svg = document.querySelector('#bails-json tr[data-key=rose] .antilia-tree-icon > svg'); \
+             return [svg instanceof SVGSVGElement, svg.getAttribute('viewBox'), svg.children.length, \
+             svg.firstElementChild instanceof SVGPathElement, svg.firstElementChild.getAttribute('class'), \
+             svg.getBoundingClientRect().width > 0].join(); })()"
+        )
+        .await,
+        "true,0 0 24 24,1,true,petal,true",
+        "the shapes are built, and nothing else"
+    );
+    tab.press("ArrowLeft").await;
+    tab.wait_for(&drawn("book")).await;
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
 }

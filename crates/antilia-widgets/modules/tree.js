@@ -1,7 +1,19 @@
 /* Bails' own browser side of the widgets of antilia-widgets, built from widgets/src/tree.ts by widgets/scripts/build.mjs. Apache-2.0. */
-const{copyPart,fill,isNode,MOST_LEVEL,MOST_NODES,nodeId,readChildren}=(()=>{const MOST_NODES=5000;const MOST_LEVEL=64;const MOST_KEY=200;const FIELD_PATTERN=/\{\{\{?\s*(@?[A-Za-z0-9_.-]{1,100})\s*\}?\}\}/g;function isNode(value){if(value===null||typeof value!=='object'){return false;}
-const node=value;return typeof node.key==='string'&&node.key!==''&&node.key.length<=MOST_KEY&&typeof node.leaf==='boolean'&&(node.children===undefined||Array.isArray(node.children));}
+const{copyPart,drawIcon,fill,isNode,keepIcons,MOST_LEVEL,MOST_NODES,nodeId,readChildren}=(()=>{const MOST_NODES=5000;const MOST_LEVEL=64;const MOST_KEY=200;const FIELD_PATTERN=/\{\{\{?\s*(@?[A-Za-z0-9_.-]{1,100})\s*\}?\}\}/g;const ICON='data-antilia-tree-icon';const ICON_OPEN='data-antilia-tree-icon-open';const MOST_ICON=50_000;const MOST_ICON_DEPTH=16;const MOST_ICONS=500;const DRAWN=new Set(['i','span','svg','g','path','circle','ellipse','line','polyline','polygon','rect','text','tspan','title','defs','linearGradient','radialGradient','stop','clipPath','mask']);const DRAWING=new RegExp('^(?:class|id|role|focusable|aria-[a-z]+|viewBox|preserveAspectRatio|width|height|d|x|y|x1|y1|x2|y2|'+'cx|cy|r|rx|ry|fx|fy|dx|dy|points|pathLength|transform|color|opacity|offset|mask|(?:fill|stroke|stop|clip)(?:-[a-z]+)*|'+'font-(?:family|size|style|weight)|text-anchor|dominant-baseline|vector-effect|paint-order|shape-rendering|'+'gradientUnits|gradientTransform|spreadMethod|clipPathUnits|maskUnits|maskContentUnits)$');const FOREIGN_URL=/url\((?!\s*["']?#)|\\/i;const icons=new Map();function isIcon(value){return value===undefined||typeof value==='string';}
+function isNode(value){if(value===null||typeof value!=='object'){return false;}
+const node=value;return typeof node.key==='string'&&node.key!==''&&node.key.length<=MOST_KEY&&typeof node.leaf==='boolean'&&isIcon(node.icon)&&isIcon(node.iconOpen)&&(node.children===undefined||Array.isArray(node.children));}
 function copyPart(host,name){const template=Array.from(host.querySelectorAll(':scope > template.antilia-tree-template')).find((each)=>each.getAttribute('data-antilia-tree-part')===name);return template?document.importNode(template.content,true):document.createDocumentFragment();}
+function keepIcons(icon,node){if(node.icon!==undefined){icon?.setAttribute(ICON,node.icon);}
+if(node.iconOpen!==undefined){icon?.setAttribute(ICON_OPEN,node.iconOpen);}}
+function drawIcon(host,icon,expanded){const own=icon?.getAttribute(expanded==='true'?ICON_OPEN:ICON);icon?.replaceChildren(own!=null
+?ownIcon(own)
+:copyPart(host,expanded===null?'leaf':expanded==='true'?'folder-open':'folder'));}
+function ownIcon(markup){let icon=icons.get(markup);if(!icon){icon=document.createDocumentFragment();if(markup.length<=MOST_ICON){copyDrawn(new DOMParser().parseFromString(markup,'text/html').body,icon,0);}
+if(icons.size>=MOST_ICONS){icons.clear();}
+icons.set(markup,icon);}
+return document.importNode(icon,true);}
+function copyDrawn(from,to,depth){for(const child of Array.from(from.childNodes)){if(child instanceof Text){to.appendChild(document.createTextNode(child.data));}else if(child instanceof Element&&DRAWN.has(child.localName)&&depth<MOST_ICON_DEPTH){const copy=document.createElementNS(child.namespaceURI,child.localName);for(const{name,value}of Array.from(child.attributes)){if(DRAWING.test(name)&&!FOREIGN_URL.test(value)){copy.setAttribute(name,value);}}
+copyDrawn(child,copy,depth+1);to.appendChild(copy);}}}
 function nodeId(host,key){const digits=Array.from(new TextEncoder().encode(key),(byte)=>byte.toString(16).padStart(2,'0')).join('');return`${host.getAttribute('data-antilia-tree-nodes') ?? ''}${digits}`;}
 function valueOf(data,meta,path){if(path.startsWith('@')){return meta[path.slice(1)]??'';}
 let value=data;for(const name of path.split('.')){value=value!==null&&typeof value==='object'&&Object.hasOwn(value,name)
@@ -16,7 +28,7 @@ async function readChildren(url,keys){if(!siteUrl(url)){return null;}
 const address=new URL(url,document.baseURI);const state=document.querySelector('meta[name="bails-state"]')?.getAttribute('content');if(state){address.searchParams.set('s',state);}
 for(const key of keys){address.searchParams.append('key',key);}
 try{const response=await fetch(address.href,{credentials:'same-origin',headers:{Accept:'application/json'}});const answer=response.ok?await response.json():null;return Array.isArray(answer?.nodes)?answer.nodes:null;}catch{return null;}}
-return{copyPart,fill,isNode,MOST_LEVEL,MOST_NODES,nodeId,readChildren};})();const TREE='[data-antilia-tree]';const ITEM='li[role="treeitem"][data-key]';const TOGGLE='.antilia-tree-toggle';const ACTION='[data-antilia-tree-action]';const LINKS='a.antilia-tree-toggle, a.antilia-tree-content';const OWN_CLICK='input, select, textarea, button, label';const LEVEL_PATTERN=/^\d{1,2}$/;const HEIGHT_PATTERN=/^\d{1,5}$/;const UPDATED_CALL='antilia-tree-node-updated';const focused=new Map();function treeOf(element){return element.closest(TREE);}
+return{copyPart,drawIcon,fill,isNode,keepIcons,MOST_LEVEL,MOST_NODES,nodeId,readChildren};})();const TREE='[data-antilia-tree]';const ITEM='li[role="treeitem"][data-key]';const TOGGLE='.antilia-tree-toggle';const ACTION='[data-antilia-tree-action]';const LINKS='a.antilia-tree-toggle, a.antilia-tree-content';const OWN_CLICK='input, select, textarea, button, label';const LEVEL_PATTERN=/^\d{1,2}$/;const HEIGHT_PATTERN=/^\d{1,5}$/;const UPDATED_CALL='antilia-tree-node-updated';const focused=new Map();function treeOf(element){return element.closest(TREE);}
 function isJson(tree){return tree.hasAttribute('data-antilia-tree-children');}
 function itemsOf(tree){return Array.from(tree.querySelectorAll(ITEM)).filter((item)=>{if(treeOf(item)!==tree){return false;}
 for(let parent=parentItem(item);parent;parent=parentItem(parent)){if(parent.getAttribute('aria-expanded')!=='true'){return false;}}
@@ -30,11 +42,11 @@ function send(item,event,fields={}){const tree=treeOf(item);const key=item.getAt
 function focus(item){if(!item){return;}
 const tree=treeOf(item);for(const each of tree?Array.from(tree.querySelectorAll(ITEM)):[]){each.tabIndex=each===item?0:-1;}
 item.focus();}
-function setIcon(tree,item){const icon=item.querySelector(':scope > .antilia-tree-row > .antilia-tree-icon');const expanded=item.getAttribute('aria-expanded');icon?.replaceChildren(copyPart(tree,expanded===null?'leaf':expanded==='true'?'folder-open':'folder'));}
+function setIcon(tree,item){drawIcon(tree,item.querySelector(':scope > .antilia-tree-row > .antilia-tree-icon'),item.getAttribute('aria-expanded'));}
 function build(tree,node,level,count){count.nodes+=1;const branch=!node.leaf;const selectable=!branch||tree.hasAttribute('data-antilia-tree-select-branches');const item=document.createElement('li');item.className=branch?'antilia-tree-item':'antilia-tree-item antilia-tree-item--leaf';item.setAttribute('role','treeitem');item.setAttribute('data-key',node.key);item.setAttribute('aria-level',String(level));item.tabIndex=-1;const expanded=branch&&Array.isArray(node.children);if(branch){item.setAttribute('aria-expanded',String(expanded));}
 if(selectable){item.setAttribute('aria-selected','false');}
 const row=document.createElement('div');row.className='antilia-tree-row';row.id=nodeId(tree,node.key);row.style.setProperty('--antilia-tree-level',String(level));const toggle=document.createElement('span');toggle.className='antilia-tree-toggle';toggle.setAttribute('aria-hidden','true');if(branch){toggle.append(copyPart(tree,'toggle'));}
-const icon=document.createElement('span');icon.className='antilia-tree-icon';icon.setAttribute('aria-hidden','true');const content=document.createElement('span');content.className='antilia-tree-content';const template=copyPart(tree,'node');fill(template,node.data,{key:node.key,level:String(level)});content.append(template);row.append(toggle,icon,content);item.append(row);setIcon(tree,item);if(expanded){item.append(group(tree,node.children??[],level+1,count));}
+const icon=document.createElement('span');icon.className='antilia-tree-icon';icon.setAttribute('aria-hidden','true');keepIcons(icon,node);const content=document.createElement('span');content.className='antilia-tree-content';const template=copyPart(tree,'node');fill(template,node.data,{key:node.key,level:String(level)});content.append(template);row.append(toggle,icon,content);item.append(row);setIcon(tree,item);if(expanded){item.append(group(tree,node.children??[],level+1,count));}
 return item;}
 function group(tree,nodes,level,count){const list=document.createElement('ul');list.className='antilia-tree-group';list.setAttribute('role','group');const valid=nodes.filter((node)=>count.nodes<MOST_NODES&&level<=MOST_LEVEL&&isNode(node));for(const node of valid){if(count.nodes>=MOST_NODES){break;}
 list.append(build(tree,node,level,count));}
