@@ -1,6 +1,7 @@
 /*
  * The tree grids of antilia-widgets (#416), Bails' own module: a click on a branch's toggle sends the grid's toggle
- * and a click on a row its select, and one on a sortable header its sort, by Ajax in place of their links; the keys of a WAI-ARIA tree grid move the focus
+ * and a click on a row its select, and one on a sortable header its sort, by Ajax in place of their links, and a click on an element of a row with
+ * data-antilia-tree-action its action; the keys of a WAI-ARIA tree grid move the focus
  * among the rows, open and close a branch and select a row; the focus stays on its row while the server renders the
  * grid again. A grid made from JSON (#1024) opens and closes its branches itself: it reads a branch's children the
  * first time from the grid's resource, builds their rows from the grid's template with the DOM, filling their fields as
@@ -19,6 +20,9 @@ const ROW = 'tr[data-key]';
 
 /** A branch's toggle. */
 const TOGGLE = '.antilia-tree-toggle';
+
+/** An element of a row that sends one of the grid's actions. */
+const ACTION = '[data-antilia-tree-action]';
 
 /** The links of a row, which the rows stand for. */
 const LINKS = 'a.antilia-tree-toggle, a.antilia-tree-content';
@@ -72,7 +76,7 @@ function levelOf(row: Element): number {
 	return Number(written);
 }
 
-function send(row: HTMLTableRowElement, event: 'toggle' | 'select', fields: Record<string, string> = {}): void {
+function send(row: HTMLTableRowElement, event: 'toggle' | 'select' | 'action', fields: Record<string, string> = {}): void {
 	const grid = gridOf(row);
 	const key = row.getAttribute('data-key');
 	if (grid && key !== null) {
@@ -322,6 +326,12 @@ function click(event: MouseEvent): void {
 	}
 	const row = target.closest<HTMLTableRowElement>(ROW);
 	if (!row || !gridOf(row)) {
+		return;
+	}
+	const action = target.closest(ACTION);
+	if (action && row.contains(action)) {
+		event.preventDefault();
+		send(row, 'action', { action: action.getAttribute('data-antilia-tree-action') ?? '' });
 		return;
 	}
 	const arrow = target.closest(TOGGLE);
