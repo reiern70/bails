@@ -3573,6 +3573,56 @@ async fn the_rich_text_editor_names_the_keys_of_its_tools_and_takes_them() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_rich_text_editor_is_left_with_escape_and_then_tab() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    let content = format!(
+        "{} .antilia-rich-text-content",
+        by_path("cases:article_case:editor_form:editor")
+    );
+    let text = format!("{ARTICLE}.querySelector('.antilia-rich-text-text')");
+    let inside = format!("document.activeElement === {text}");
+    let outside = format!("!{ARTICLE}.querySelector('.antilia-rich-text-content').contains(document.activeElement)");
+    let nested = format!("{text}.querySelector('li li') !== null");
+    tab.click(&content).await;
+    tab.press_ctrl("a").await;
+    tab.press("Backspace").await;
+    tab.type_text("- one").await;
+    tab.press("Enter").await;
+    tab.type_text("two").await;
+    tab.press("Tab").await;
+    tab.wait_for(&format!("{nested} && {inside}")).await;
+    tab.press_shifted("Tab").await;
+    tab.wait_for(&format!("!({nested}) && {inside}")).await;
+
+    // Another key after Escape gives Tab back to the list.
+    tab.press("Escape").await;
+    tab.type_text("s").await;
+    tab.press("Tab").await;
+    tab.wait_for(&format!("{nested} && {inside}")).await;
+    tab.press_shifted("Tab").await;
+    tab.wait_for(&format!("!({nested}) && {inside}")).await;
+
+    let before = tab.eval::<String>(&format!("{text}.innerHTML")).await;
+    tab.press("Escape").await;
+    tab.press("Tab").await;
+    tab.wait_for(&outside).await;
+    assert_eq!(tab.eval::<String>(&format!("{text}.innerHTML")).await, before);
+
+    tab.run(&format!("{text}.focus()")).await;
+    tab.wait_for(&inside).await;
+    tab.press("Escape").await;
+    tab.press_shifted("Tab").await;
+    tab.wait_for(&outside).await;
+    assert_eq!(tab.eval::<String>(&format!("{text}.innerHTML")).await, before);
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_rich_text_editor_takes_the_page_s_own_keys_and_tells_the_outline() {
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))

@@ -494,7 +494,8 @@ const item=target?.closest('.antilia-rich-text-menu-item, .antilia-rich-text-pal
 if(item){choose(rich,item);return;}
 const button=target?.closest('button.antilia-rich-text-tool');if(button){useTool(rich,button);}});bar.addEventListener('input',(event)=>{const form=event.target instanceof HTMLInputElement&&event.target.dataset.field==='query'
 ?event.target.closest('.antilia-rich-text-picker'):null;if(form){findStored(rich,form);}});bar.addEventListener('keydown',(event)=>{const popup=event.target instanceof Element?event.target.closest('.antilia-rich-text-menu'):null;if(popup){popupKey(rich,popup,event);}else{toolbarKey(rich,bar,event);}});}
-rich.content.addEventListener('scroll',()=>{placeBubble(rich);later(host);},{passive:true});}
+rich.content.addEventListener('scroll',()=>{placeBubble(rich);later(host);},{passive:true});let escaped=false;rich.content.addEventListener('keydown',(event)=>{if(event.key==='Tab'&&escaped){event.stopPropagation();}
+if(event.key!=='Shift'){escaped=event.key==='Escape';}},true);}
 function draw(host){if(editors.has(host)){return;}
 const area=host.querySelector(':scope > textarea.antilia-rich-text-editor-loading');const content=host.querySelector(':scope > .antilia-rich-text-scroller > .antilia-rich-text-content');const options=optionsOf(host);const own=options&&ownOf(host,options);if(!area||!content||!options||!own){return;}
 const extensions=[...extensionsOf(options),...Array.from(own.values(),(each)=>each.extension).filter(Boolean)];const text=area.value;const shown=shownOf(host);const writable=!options.readOnly&&!options.disabled;const name=nameOf(area,options);const attributes={class:'antilia-rich-text-text',role:'textbox','aria-multiline':'true'};if(name){attributes['aria-label']=name;}
