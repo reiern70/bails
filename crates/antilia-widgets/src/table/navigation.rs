@@ -91,7 +91,7 @@ impl ToolbarAction {
         self.last
     }
 
-    /// The action's name, which its button sends.
+    /// The action's name, which its link sends.
     pub fn name(&self) -> &str {
         &self.name
     }
