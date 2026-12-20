@@ -58,6 +58,7 @@ import {
 import { highlight } from './shared/code-highlight.ts';
 import { imageSize, imageType } from './shared/image-headers.ts';
 import { countName, counted, countPasted, type Counted, LOSSES, lossesOf, lostOf, type Loss, stylesToElements, withoutInlineAttributes } from './shared/pasted-html.ts';
+import { onlyPicture } from './shared/pasted-picture.ts';
 
 /** An editor's element, its options as JSON. */
 const HOST = '[data-antilia-rich-text-editor]';
@@ -1570,6 +1571,11 @@ function draw(host: HTMLElement): void {
 			handlePaste: (_view: unknown, event: ClipboardEvent) => {
 				const files = filesOf(event.clipboardData);
 				if (!rich || !files.length || !(rich.options.images || rich.options.attachments)) {
+					return false;
+				}
+				// a program of documents puts a picture of what was copied beside its HTML
+				const html = event.clipboardData?.getData('text/html');
+				if (html && !onlyPicture(html)) {
 					return false;
 				}
 				event.preventDefault();
