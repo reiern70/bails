@@ -214,6 +214,12 @@ export const FOCUS_ID_LIMIT = 1024;
 /** The field, with the value `1`, of a call sent beside an upload on its way (#811): it spends no render, makes no version. */
 export const BESIDE_FIELD = 'bails-beside';
 
+/** The field, with the value `1`, of an event sent as the page is left (#1219): it spends no render and saves the page's version in place. */
+export const LEAVING_FIELD = 'bails-leaving';
+
+/** The most bytes the browser lets the requests that outlive a page hold together, with room for their headers. */
+export const LEAVING_LIMIT = 60_000;
+
 /**
  * The attribute of a form that says what becomes of a submit made while another of it waits or is on its way (#1043):
  * `refuse`, the server is sent it and tells the user, or `run`, it runs too. Without it, the client drops it.
