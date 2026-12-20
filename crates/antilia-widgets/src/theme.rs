@@ -13,7 +13,7 @@ use std::sync::Arc;
 use bails::asset::Asset;
 use bails::components::AttributeValue;
 use bails::form::ChoiceRenderer;
-use bails::{Component, ComponentExt, EventContext, Lens, RenderContext};
+use bails::{Component, ComponentExt, EventContext, Lens, Named, RenderContext};
 use serde::de::{self, Deserializer};
 use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
@@ -370,7 +370,7 @@ impl ThemeChoice {
     /// A drop-down of [every theme](Theme::all) on the place `lens` points at, which renders the component at `target`,
     /// the one under the theme, again when the user chooses one.
     #[allow(clippy::new_ret_no_self)]
-    pub fn new<S, L>(lens: L, target: impl Into<Cow<'static, str>>) -> impl Component<S>
+    pub fn new<S, L>(lens: L, target: impl Named) -> Box<dyn Component<S>>
     where
         S: Send + 'static,
         L: Lens<S, Target = Theme> + 'static,
@@ -380,15 +380,12 @@ impl ThemeChoice {
 
     /// A drop-down of `themes` on the place `lens` points at, which renders the component at `target` again when the
     /// user chooses one: Advanced Widgets' themes and an application's own, for one.
-    pub fn of<S, L>(lens: L, themes: Vec<Theme>, target: impl Into<Cow<'static, str>>) -> impl Component<S>
+    pub fn of<S, L>(lens: L, themes: Vec<Theme>, target: impl Named) -> Box<dyn Component<S>>
     where
         S: Send + 'static,
         L: Lens<S, Target = Theme> + 'static,
     {
-        let target = target.into();
-        Self::updating(lens, themes, move |_: &mut S, cx: &mut EventContext<'_>| {
-            cx.add(target.clone())
-        })
+        Box::new(Self::updating(lens, themes, crate::shared::adding(target.address())))
     }
 
     /// A drop-down of `themes` on the place `lens` points at, which calls `update` once the user chose one, with the

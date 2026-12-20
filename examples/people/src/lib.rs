@@ -25,8 +25,9 @@ use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::form::FormTextsExt;
 use bails::table::TableTextsExt;
 use bails::{
-    Answer, App, AppBuilder, Args, Button, Component, ComponentExt, DataPage, Download, EventContext, Form, InState,
-    Keyed, Label, Link, Loaded, Mode, PageContext, Result, Text, TextField, Texts, current, lens, template,
+    Answer, App, AppBuilder, Args, Button, Component, ComponentExt, DataPage, Download, EventContext, Form, Handle,
+    InState, Keyed, Label, Link, Loaded, Mode, PageContext, ResourceName, Result, Text, TextField, Texts, current,
+    lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
@@ -38,6 +39,9 @@ struct PageView;
 
 /// How many people there are.
 pub const COUNT: u32 = 1000;
+
+/// The resource of the people as a spreadsheet, for what has it and what asks for it.
+const CSV: ResourceName = ResourceName::new("csv");
 
 const FIRST_NAMES: [&str; 20] = [
     "Ada",
@@ -279,6 +283,7 @@ impl DataPage for PeoplePage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
+        let export = Handle::new();
         Box::new(PageView {
             site_bar: SiteBar::new(),
             // The search keeps the people it finds, from the first page, whether the button sent it or the Enter
@@ -308,11 +313,12 @@ impl DataPage for PeoplePage {
             count: Link::new(|_page: &mut View, cx| cx.add("selected")),
             selected: Label::new(|page: &View| page.people.selected().len()).with_markup_id(),
             // The people the search keeps, as a spreadsheet the browser saves without leaving the page (#179).
-            export: Link::new(|_page: &mut View, cx| {
-                cx.download(Download::resource("export", "csv"))
+            export: Link::new(move |_page: &mut View, cx| {
+                cx.download(Download::resource(&export, CSV))
                     .expect("the export has its resource");
             })
-            .with_resource("csv", |_params, page: &mut View, _cx| {
+            .handle(export)
+            .with_resource(CSV, |_params, page: &mut View, _cx| {
                 let people = found(page.people.filter());
                 Ok(Answer::bytes("text/csv; charset=utf-8", csv(&people)).download("people.csv"))
             })

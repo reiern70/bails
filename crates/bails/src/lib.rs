@@ -245,7 +245,7 @@ pub use form::{
     RadioChoice, RadioGroup, TextArea, TextField, UploadProgress, UploadedFile,
 };
 pub use given::Given;
-pub use handle::{Handle, Named};
+pub use handle::{Handle, Named, NamedRef};
 pub use head::{Head, HeadItem, HeadKind};
 pub use headers::SecurityHeaders;
 pub use html::{HtmlWriter, TrustedHtml};
@@ -283,8 +283,9 @@ pub enum Mode {
     #[default]
     Production,
     /// For development and tests: the `bails:` attributes stay in the output, each component's element also gets a
-    /// `bails:path` attribute with its [`ComponentPath`], which the tester (#8) finds components by, and error pages
-    /// show details.
+    /// `bails:path` attribute with its [`ComponentPath`], which the tester (#8) finds components by, and a
+    /// `bails:handle` one with the names of the [handles](Handle) it carries, if any (#1376), and error pages show
+    /// details.
     ///
     /// So that those details never face the internet, the application answers only loopback, private and link-local
     /// peers (#272), read from the [`PeerAddress`](crate::app::PeerAddress) a server's adapter puts into each request,

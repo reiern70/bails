@@ -1276,13 +1276,13 @@ impl<S: Send + Sync> Component<S> for Sample<S> {
         self.preview.as_ref().is_some_and(|preview| preview.is_lazy())
     }
 
+    fn carries(&self, handle: bails::Handle) -> bool {
+        self.preview.as_ref().is_some_and(|preview| preview.carries(handle))
+    }
+
     /// Light or dark renders it again.
     fn has_markup_id(&self) -> bool {
         true
-    }
-
-    fn carries(&self, handle: bails::Handle) -> bool {
-        self.preview.as_ref().is_some_and(|preview| preview.carries(handle))
     }
 
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {

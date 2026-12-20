@@ -5,8 +5,9 @@ use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 
+use bails::handle::Address;
 use bails::markup::ElementKind;
-use bails::{Component, ComponentPath, Error, ErrorKind, Head, Markup, RenderContext, Result};
+use bails::{Component, ComponentPath, Error, ErrorKind, Head, Markup, Named, RenderContext, Result};
 use serde::Serialize;
 
 use crate::code_editor::version;
@@ -21,7 +22,7 @@ type Flag<S> = Arc<dyn Fn(&S) -> bool + Send + Sync>;
 /// What a preview shows.
 enum Source<S> {
     /// The text of the editor at this path, as the user types it.
-    Editor(String),
+    Editor(Address),
     /// The server's text.
     Text(Text<S>),
 }
@@ -71,9 +72,10 @@ pub struct MarkdownPreview<S> {
 }
 
 impl<S> MarkdownPreview<S> {
-    /// A preview of the text of the [`CodeEditor`](crate::CodeEditor) at `path`, `form:editor`, in the same page.
-    pub fn following(path: impl Into<String>) -> Self {
-        Self::of_source(Source::Editor(path.into()))
+    /// A preview of the text of `editor`, a [`CodeEditor`](crate::CodeEditor) in the same page, named by its path,
+    /// `form:editor`, or its [`Handle`](bails::Handle) (#1377).
+    pub fn following(editor: impl Named) -> Self {
+        Self::of_source(Source::Editor(editor.address()))
     }
 
     /// A preview of the text `text` gives for the page state.
@@ -134,7 +136,8 @@ where
             ));
         }
         let editor = match &self.source {
-            Source::Editor(path) => Some(
+            Source::Editor(Address::Handle(handle)) => Some(cx.id_of(handle)?),
+            Source::Editor(Address::Path(path)) => Some(
                 ComponentPath::parse(path)
                     .map_err(|error| {
                         Error::new(
@@ -193,12 +196,12 @@ where
 
 impl<S> fmt::Debug for MarkdownPreview<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let source = match &self.source {
-            Source::Editor(path) => path.as_str(),
-            Source::Text(_) => "text",
+        let source: &dyn fmt::Debug = match &self.source {
+            Source::Editor(editor) => editor,
+            Source::Text(_) => &"text",
         };
         f.debug_struct("MarkdownPreview")
-            .field("source", &source)
+            .field("source", source)
             .field("label", &self.label)
             .field("placeholder", &self.placeholder)
             .finish_non_exhaustive()

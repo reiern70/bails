@@ -107,8 +107,8 @@ impl Download {
     /// [`ComponentExt::with_resource`](crate::ComponentExt::with_resource) gave it. It answers from the page's state as
     /// the handler leaves it, read by `GET`, as at its resource URL; the component must be visible and enabled then.
     ///
-    /// The component is named by its path, as `table` or `list:3:rows`, or by its [`Handle`] (#1376), wherever it is: of
-    /// several that carry it, the one nearest to the component whose event runs. The name is a string, or a
+    /// The component is named by its path, as `table` or `list:3:rows`, or by its [`Handle`] (#1376), wherever it is:
+    /// of several that carry it, the one nearest to the component whose event runs. The name is a string, or a
     /// [`ResourceName`] declared once, so neither can be mistyped or left behind:
     ///
     /// ```

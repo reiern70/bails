@@ -69,9 +69,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bails::form::{Level, Message, MessageFilter};
+use bails::handle::Address;
 use bails::html::{HtmlWriter, TrustedHtml};
 use bails::{
-    Announcement, Child, Component, ComponentPath, Error, ErrorKind, EventContext, Form, Head, Markup, Model,
+    Announcement, Child, Component, ComponentPath, Error, ErrorKind, EventContext, Form, Head, Markup, Model, Named,
     RenderContext, Result, Template,
 };
 use serde::{Deserialize, Serialize};
@@ -79,6 +80,7 @@ use serde::{Deserialize, Serialize};
 use crate::assets;
 use crate::look::{Look, Part, WidgetLook};
 use crate::modules;
+use crate::shared::Carrier;
 
 /// Where notifications are stacked: a corner of the browser window, or the middle of one of its edges.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -251,9 +253,10 @@ pub trait NotifyExt {
     /// answer, which it keeps the page for, as [`EventContext::call`] does.
     fn notify_with(&mut self, notification: Notification);
 
-    /// Shows `notification` in the [`Notifications`] at `path`, a path of the page as [`EventContext::add`] takes it,
-    /// in place of the page's: the server writes it in the Ajax answer, which renders that component again (#478).
-    fn notify_in(&mut self, path: impl AsRef<str>, notification: Notification);
+    /// Shows `notification` in the [`Notifications`] `component`, named by its path or its [`Handle`](bails::Handle)
+    /// (#1377) as [`EventContext::add`] takes it, in place of the page's: the server writes it in the Ajax answer,
+    /// which renders that component again (#478).
+    fn notify_in(&mut self, component: impl Named, notification: Notification);
 
     /// Closes every notification the page shows, and those of calls not shown yet, before the Ajax answer shows its
     /// own (#405), and keeps the page, as [`EventContext::prepend_call`] does.
@@ -278,11 +281,15 @@ impl NotifyExt for EventContext<'_> {
         }
     }
 
-    fn notify_in(&mut self, path: impl AsRef<str>, notification: Notification) {
-        let path = path.as_ref();
-        let left = Left::of(notification, Some(path.to_owned()));
+    fn notify_in(&mut self, component: impl Named, notification: Notification) {
+        let component = component.address();
+        let to = match &component {
+            Address::Path(path) => To::Path(path.clone()),
+            Address::Handle(handle) => To::Carrier(Carrier::near(*handle, self)),
+        };
+        let left = Left::of(notification, Some(to));
         self.leave_for_answer(LEFT, serde_json::to_value(left).expect("a notification is JSON"));
-        self.add(path);
+        self.add(component);
     }
 
     fn close_notifications(&mut self) {
@@ -307,11 +314,29 @@ struct Left {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     position: Option<Position>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    to: Option<String>,
+    to: Option<To>,
+}
+
+/// The notifications a notification is for, as the handler named them.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum To {
+    Path(String),
+    Carrier(Carrier),
+}
+
+impl To {
+    /// Whether they are those being rendered.
+    fn is_here(&self, cx: &RenderContext<'_>) -> Result<bool> {
+        Ok(match self {
+            Self::Path(path) => ComponentPath::parse(path).is_ok_and(|path| path == *cx.path()),
+            Self::Carrier(carrier) => carrier.path(cx)? == *cx.path(),
+        })
+    }
 }
 
 impl Left {
-    fn of(notification: Notification, to: Option<String>) -> Self {
+    fn of(notification: Notification, to: Option<To>) -> Self {
         let Notification {
             level,
             kind,
@@ -511,7 +536,7 @@ pub struct Notifications<S> {
     pause_on_hover: bool,
     feedback: Option<Feedback>,
     taken: MessageFilter,
-    without: Vec<String>,
+    without: Vec<Address>,
     showing: Option<Showing<S>>,
     kinds: Vec<Kind>,
     look: Arc<WidgetLook<S>>,
@@ -525,7 +550,7 @@ enum Feedback {
     /// All of the page's.
     All,
     /// Those of the component at the path, from the component's parent, and of every component in it.
-    Within(String),
+    Within(Address),
 }
 
 impl<S> Default for Notifications<S> {
@@ -629,19 +654,20 @@ impl<S> Notifications<S> {
         self
     }
 
-    /// The same, showing as notifications the feedback messages of the component at `path`, from the component's
-    /// parent, and of every component in it, as [`FeedbackPanel::within`](bails::FeedbackPanel::within) does:
-    /// `feedback_within("form")`.
-    pub fn feedback_within(mut self, path: impl Into<String>) -> Self {
-        self.feedback = Some(Feedback::Within(path.into()));
+    /// The same, showing as notifications the feedback messages of `component` and of every component in it, as
+    /// [`FeedbackPanel::within`](bails::FeedbackPanel::within) does: `feedback_within("form")`. It is named by its path
+    /// from the parent of the notifications, or by its [`Handle`](bails::Handle), the nearest to them that carries it
+    /// (#1377).
+    pub fn feedback_within(mut self, component: impl Named) -> Self {
+        self.feedback = Some(Feedback::Within(component.address()));
         self
     }
 
-    /// The same, leaving out the feedback messages of the component at `path`, from the component's parent, and of
-    /// the components in it, also when no [`FeedbackPanel`](bails::FeedbackPanel) shows them (#463); each call leaves
-    /// out one more.
-    pub fn feedback_without(mut self, path: impl Into<String>) -> Self {
-        self.without.push(path.into());
+    /// The same, leaving out the feedback messages of `component`, named as for
+    /// [`feedback_within`](Self::feedback_within), and of the components in it, also when no
+    /// [`FeedbackPanel`](bails::FeedbackPanel) shows them (#463); each call leaves out one more.
+    pub fn feedback_without(mut self, component: impl Named) -> Self {
+        self.without.push(component.address());
         self
     }
 
@@ -710,8 +736,8 @@ impl<S> Notifications<S> {
         let mut shown: Vec<Message> = match &self.feedback {
             None => return Ok(Vec::new()),
             Some(Feedback::All) => messages.to_vec(),
-            Some(Feedback::Within(relative)) => {
-                let target = Self::target(cx, markup, relative, "show the feedback within")?;
+            Some(Feedback::Within(component)) => {
+                let target = Self::target(cx, markup, component, "show the feedback within")?;
                 messages
                     .iter()
                     .filter(|message| message.path().is_within(&target))
@@ -719,15 +745,19 @@ impl<S> Notifications<S> {
                     .collect()
             }
         };
-        for relative in &self.without {
-            let target = Self::target(cx, markup, relative, "leave out the feedback of")?;
+        for component in &self.without {
+            let target = Self::target(cx, markup, component, "leave out the feedback of")?;
             shown.retain(|message| !message.path().is_within(&target));
         }
         shown.retain(|message| self.taken.takes(message));
         cx.messages_no_panel_shows(shown)
     }
 
-    fn target(cx: &RenderContext<'_>, markup: &Markup, relative: &str, what: &str) -> Result<ComponentPath> {
+    fn target(cx: &RenderContext<'_>, markup: &Markup, component: &Address, what: &str) -> Result<ComponentPath> {
+        let relative = match component {
+            Address::Path(relative) => relative,
+            Address::Handle(handle) => return cx.path_of(handle),
+        };
         let mut target = cx.path().parent().unwrap_or_default();
         for segment in relative
             .split(ComponentPath::SEPARATOR)
@@ -961,13 +991,11 @@ impl<S> Notifications<S> {
         let left = cx
             .feedback()
             .left_for_answer(LEFT)
-            .filter_map(|left| serde_json::from_value::<Left>(left.clone()).ok())
-            .filter(|left| {
-                let to = left.to.as_deref().map(ComponentPath::parse);
-                to.is_none_or(|to| to.is_ok_and(|to| to == *cx.path()))
-            });
+            .filter_map(|left| serde_json::from_value::<Left>(left.clone()).ok());
         for left in left {
-            shown.push(self.shown(cx, texts, left.into_notification()));
+            if left.to.as_ref().map_or(Ok(true), |to| to.is_here(cx))? {
+                shown.push(self.shown(cx, texts, left.into_notification()));
+            }
         }
         // Those kept for the next page (#278), text alone: markup never comes from the session.
         let kept = cx

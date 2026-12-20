@@ -55,10 +55,19 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `cx.add(&handle)` and `cx.focus(&handle)` find it wherever it is, the one nearest to the component whose event runs;
   `cx.add_self()` adds that component itself. The partial page answer code without a context reaches
   (`current::target()`), the application's Ajax listeners, the places `cx.insert` and `cx.insert_before` put a new
-  component in, and announcements, to `Reach::Handle` and `Reach::WithinHandle`, take one too (#1374). So do the forms:
-  `Form::default_button`, `Button::submits`, `submit_form_on`, `FeedbackPanel::of` and `within`, and the errors of a
-  form's validators, `ValidationError::at` and `with_label` and the fields `Equal` compares (#1375). A component that
-  wraps a button of a form forwards `Submitter::form_handle`, which the tester's `Probe` checks.
+  component in, and announcements, to `Reach::Handle` and `Reach::WithinHandle`, take one too (#1374). So do the
+  forms: `Form::default_button`, `Button::submits`, `submit_form_on`, `FeedbackPanel::of` and `within`, and the errors
+  of a form's validators, `ValidationError::at` and `with_label` and the fields `Equal` compares (#1375). A component
+  that wraps a button of a form forwards `Submitter::form_handle`, which the tester's `Probe` checks. So do
+  `Download::resource`, whose resource's name can be a `ResourceName` declared once, and every step and assertion of
+  the tester, `tester.click(&SAVE)` (#1376); the indicator, the veils and the throttle's id of `AjaxAttributes`; and
+  the functions of `antilia-widgets` that name a component: `open` and `close` of dialogs and popovers, what a popover
+  points at, `reload`, `row_again`, `rows_again`, `update_node` and `repaint_entry` of tables, trees and lists,
+  `scroll`, the uploads', the feedback a `Notifications` shows or leaves out, `notify_in`,
+  `MarkdownPreview::following` and the target of `ThemeChoice` and `LookChoice` (#1377). `cx.add_inside`, `cx.call_on`
+  and `cx.call_on_inside` add a component inside another and call a function of the page's script with the id of a
+  component's element; `RenderContext::path_of`, `path_near`, `id_of` and `element_id` find them while a component
+  renders. Paths and ids work everywhere as before.
 - **Component visitor** (#1378): `cx.visit_children(&handle, |found, visit| …)` visits the components below one, as
   Wicket's `visitChildren`, once the handler is done: the visitor tells them by type (`found.is::<AddressPanel>()`), by
   handle or as the fields of a form, whether the page shows them and they take events, and adds, focuses or calls a

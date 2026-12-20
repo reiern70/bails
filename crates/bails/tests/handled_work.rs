@@ -36,8 +36,8 @@ impl Component<Work> for Ids {
         let gone = ComponentPath::parse("lines:7:call").expect("a path");
         let found = [
             cx.id_of(&work.handle.expect("the handle the state was made with"))?,
-            format!("{:?}", cx.path_near(&self.0, &row)?.map(|path| path.to_string())),
-            format!("{:?}", cx.path_near(&self.0, &gone)?.map(|path| path.to_string())),
+            cx.path_near(&self.0, &row)?.to_string(),
+            format!("{:?} {:?}", cx.element_id(&row), cx.element_id(&gone)),
         ];
         cx.open_tag(markup);
         cx.out().text(&found.join("|"));
@@ -92,6 +92,8 @@ impl Page for WorkPage {
                     cx.add_inside(&items, "rows:2:row");
                     cx.add_inside("main:items", "rows:1:row");
                     cx.call_on("main:plain", "redraw", |id| vec![json!(id)]);
+                    cx.call_on_inside(&items, "rows:1:row", "redraw", |id| vec![json!(id)]);
+                    cx.call_on_inside("main:items", "rows:2:row", "redraw", |id| vec![json!(id)]);
                 }),
                 lost_call: call(nowhere),
                 export: download(table),
@@ -182,7 +184,15 @@ async fn a_component_inside_another_is_added_by_the_other_s_handle() {
         .assert_updated("main:items:rows:2:row")
         .assert_updated("main:items:rows:1:row")
         .assert_not_updated("main:items");
-    assert_eq!(tester.calls()[0].args, [json!("bails-main:plain")], "by its path");
+    let ids: Vec<_> = tester.calls().into_iter().flat_map(|call| call.args).collect();
+    assert_eq!(
+        ids,
+        [
+            "bails-main:plain",
+            "bails-main:items:rows:1:row",
+            "bails-main:items:rows:2:row"
+        ]
+    );
 }
 
 #[tokio::test]
@@ -243,5 +253,5 @@ async fn the_attributes_of_the_calls_name_the_elements_of_the_components() {
 async fn a_component_finds_the_elements_and_the_nearest_to_another_as_it_renders() {
     page()
         .await
-        .assert_text("ids", r#"own-chart|Some("lines:2:cell")|None"#);
+        .assert_text("ids", r#"own-chart|lines:2:cell|Some("bails-lines:2:call") None"#);
 }

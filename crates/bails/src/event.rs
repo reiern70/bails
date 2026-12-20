@@ -434,11 +434,16 @@ pub(crate) struct Sought {
 /// A call of [`EventContext::call_on`] for a component named by its handle.
 pub(crate) struct CallOn {
     pub(crate) sought: Sought,
+    /// The path below it of the component whose element is meant, in place of its own.
+    pub(crate) inner: Option<String>,
     /// How many of the handler's other calls come before it.
     pub(crate) at: usize,
     pub(crate) name: String,
-    pub(crate) args: Box<dyn Fn(&str) -> Vec<serde_json::Value> + Send + Sync>,
+    pub(crate) args: Arguments,
 }
+
+/// What makes the arguments of a call of the id of an element.
+type Arguments = Box<dyn Fn(&str) -> Vec<serde_json::Value> + Send + Sync>;
 
 impl<'r> EventContext<'r> {
     pub(crate) fn new(
@@ -1033,8 +1038,8 @@ impl<'r> EventContext<'r> {
     ///
     /// A [`Handle`] in place of `path` or `into` names the component that carries it (#1374), as for
     /// [`focus`](Self::focus): `cx.insert(format!("list:{key}"), &list, None)`. Every row of a list carries the same
-    /// handles, so a new row is named by its path. [`insert_before`](Self::insert_before) takes one in place of `before`
-    /// too.
+    /// handles, so a new row is named by its path. [`insert_before`](Self::insert_before) takes one in place of
+    /// `before` too.
     pub fn insert(&mut self, path: impl Named, into: impl Named, before: Option<&str>) {
         self.place(path.address(), into.address(), before.map(Named::address));
     }
@@ -1148,15 +1153,40 @@ impl<'r> EventContext<'r> {
         name: impl Into<String>,
         args: impl Fn(&str) -> Vec<serde_json::Value> + Send + Sync + 'static,
     ) {
-        match component.address() {
-            Address::Path(path) => self.call(name, args(&[ComponentPath::MARKUP_ID_PREFIX, &path].concat())),
+        self.calls_on(component.address(), None, name.into(), Box::new(args));
+    }
+
+    /// [`call_on`](Self::call_on) with the id of the element of the component at `inner` below `component`, as
+    /// [`add_inside`](Self::add_inside) adds it: `cx.call_on_inside(&orders, "rows:12", "flash", |id| vec![json!(id)])`
+    /// (#1377).
+    pub fn call_on_inside(
+        &mut self,
+        component: impl Named,
+        inner: impl AsRef<str>,
+        name: impl Into<String>,
+        args: impl Fn(&str) -> Vec<serde_json::Value> + Send + Sync + 'static,
+    ) {
+        let inner = inner.as_ref().to_owned();
+        self.calls_on(component.address(), Some(inner), name.into(), Box::new(args));
+    }
+
+    fn calls_on(&mut self, component: Address, inner: Option<String>, name: String, args: Arguments) {
+        match component {
+            Address::Path(path) => {
+                let path = match inner {
+                    Some(inner) => format!("{path}{}{inner}", ComponentPath::SEPARATOR),
+                    None => path,
+                };
+                self.call(name, args(&[ComponentPath::MARKUP_ID_PREFIX, &path].concat()));
+            }
             Address::Handle(handle) => {
                 self.keep = true;
                 let call = CallOn {
                     sought: self.sought(handle),
+                    inner,
                     at: self.calls.len(),
-                    name: name.into(),
-                    args: Box::new(args),
+                    name,
+                    args,
                 };
                 self.by_handle.calls.push(call);
             }

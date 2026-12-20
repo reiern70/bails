@@ -21,9 +21,9 @@ use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, Ren
 ///
 /// Its answers, as a component, whatever the state: `false` for [`is_visible`](Component::is_visible) and
 /// [`is_enabled`](Component::is_enabled), `true` for [`placeholder`](Component::placeholder), [`is_lazy`](Component::is_lazy) and so for
-/// [`has_markup_id`](Component::has_markup_id), `true` for whether it [`carries`](Component::carries)
-/// [`Probe::HANDLE`], a panel for [`feedback_panel`](Component::feedback_panel), and [`Probe::BODY`] for the [`resource_body`](Component::resource_body)
-/// of every name; as a form part:
+/// [`has_markup_id`](Component::has_markup_id), `true` for [`carries`](Component::carries) of [`Probe::HANDLE`], a
+/// panel for [`feedback_panel`](Component::feedback_panel), and [`Probe::BODY`] for the
+/// [`resource_body`](Component::resource_body) of every name; as a form part:
 ///
 /// - [`Probe::Form`]: `true` for [`independent`](FormHandler::independent) and
 ///   [`validates_as_typed`](FormHandler::validates_as_typed), and [`SentTwice::Runs`] for

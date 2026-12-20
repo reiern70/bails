@@ -116,7 +116,7 @@ use bails::components::LabelValue;
 use bails::markup::StaticElement;
 use bails::{
     BoxFuture, Child, Children, ClassRules, Component, ComponentPath, Constant, Error, ErrorKind, Event, EventContext,
-    Head, Label, Lens, Markup, Model, RenderContext, Result, Template, Text, WithChildren,
+    Head, Label, Lens, Markup, Model, Named, RenderContext, Result, Template, Text, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
@@ -200,22 +200,23 @@ impl DialogState {
         self.open
     }
 
-    /// Opens the dialog at `path`, such as `edit`, and adds it to the Ajax answer, which shows it with what it holds
-    /// rendered from the state as the handler leaves it. A dialog open already opens anew, as for another person.
-    pub fn open(&mut self, cx: &mut EventContext<'_>, path: impl AsRef<str>) {
+    /// Opens the dialog `dialog`, its path, such as `edit`, or its [`Handle`](bails::Handle) (#1377), and adds it to
+    /// the Ajax answer, which shows it with what it holds rendered from the state as the handler leaves it. A dialog
+    /// open already opens anew, as for another person.
+    pub fn open(&mut self, cx: &mut EventContext<'_>, dialog: impl Named) {
         self.open = true;
         self.opened = self.opened.wrapping_add(1);
-        cx.add(path);
+        cx.add(dialog);
     }
 
-    /// Closes the dialog at `path` and adds it to the Ajax answer, which takes what it showed away, and the dialog it
-    /// asked in ([`Dialog::confirm_discard`]) with it.
-    pub fn close(&mut self, cx: &mut EventContext<'_>, path: impl AsRef<str>) {
+    /// Closes the dialog `dialog`, as [`open`](Self::open) names it, and adds it to the Ajax answer, which takes what
+    /// it showed away, and the dialog it asked in ([`Dialog::confirm_discard`]) with it.
+    pub fn close(&mut self, cx: &mut EventContext<'_>, dialog: impl Named) {
         self.open = false;
         if let Some(asking) = &mut self.asking {
             asking.open = false;
         }
-        cx.add(path);
+        cx.add(dialog);
     }
 }
 
