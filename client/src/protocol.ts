@@ -223,6 +223,9 @@ export const SENT_TWICE_FIELD = 'bails-sent-twice';
 /** The attribute of a form's button whose submit the client leaves to the browser, which posts the page whole (#471). */
 export const PAGE_SUBMIT_ATTRIBUTE = 'data-bails-page-submit';
 
+/** The attribute of an `<a>` that opens a popup window, with the window's features (#1143). */
+export const POPUP_ATTRIBUTE = 'data-bails-popup';
+
 /** The attribute of an element whose content a component draws itself: `data-bails-widget="<version>"`. */
 export const WIDGET_ATTRIBUTE = 'data-bails-widget';
 

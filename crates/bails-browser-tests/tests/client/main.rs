@@ -83,6 +83,7 @@ mod page_submit;
 mod palette;
 mod panics;
 mod popover;
+mod popup;
 mod progress_bar;
 mod push;
 mod queue;
