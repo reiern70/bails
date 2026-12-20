@@ -9,7 +9,7 @@
  * styles away, and leaves the rows the grid's single stop of the Tab key.
  */
 
-import { copyPart, fill, isNode, type JsonNode, MOST_LEVEL, MOST_NODES, readChildren } from './shared/tree-nodes.ts';
+import { copyPart, fill, isNode, type JsonNode, MOST_LEVEL, MOST_NODES, nodeId, readChildren } from './shared/tree-nodes.ts';
 
 /** A tree grid, the component's element. */
 const GRID = '[data-antilia-tree-grid]';
@@ -35,8 +35,14 @@ const LEVEL_PATTERN = /^\d{1,2}$/;
 /** A height in whole pixels. */
 const HEIGHT_PATTERN = /^\d{1,4}$/;
 
+/** The function the server calls once it rendered a row again, alone (#1192). */
+const UPDATED_CALL = 'antilia-tree-grid-node-updated';
+
 /** The key of the row focused while its grid is rendered again, by the grid's id. */
 const focused = new Map<string, string>();
+
+/** The levels of the rows, by their ids. */
+const levels = new Map<string, number>();
 
 function gridOf(element: Element): HTMLElement | null {
 	return element.closest<HTMLElement>(GRID);
@@ -56,9 +62,14 @@ function rowsOf(grid: HTMLElement): HTMLTableRowElement[] {
 	return allRowsOf(grid).filter((row) => !row.hidden);
 }
 
+/** The level of a row, kept for one the server wrote again without it, as it no longer shows its node. */
 function levelOf(row: Element): number {
-	const level = row.getAttribute('aria-level') ?? '';
-	return LEVEL_PATTERN.test(level) ? Number(level) : 1;
+	const written = row.getAttribute('aria-level') ?? '';
+	if (!LEVEL_PATTERN.test(written)) {
+		return levels.get(row.id) ?? 1;
+	}
+	levels.set(row.id, Number(written));
+	return Number(written);
 }
 
 function send(row: HTMLTableRowElement, event: 'toggle' | 'select', fields: Record<string, string> = {}): void {
@@ -121,6 +132,7 @@ function build(grid: HTMLElement, nodes: JsonNode[], level: number, rows: HTMLTa
 		fill(row, node.data, { key: node.key, level: String(level) });
 		const branch = !node.leaf;
 		row.className = branch ? 'antilia-tree-item antilia-tree-grid-row' : 'antilia-tree-item antilia-tree-grid-row antilia-tree-item--leaf';
+		row.id = nodeId(grid, node.key);
 		row.setAttribute('role', 'row');
 		row.setAttribute('data-key', node.key);
 		row.setAttribute('aria-level', String(level));
@@ -248,6 +260,47 @@ function prepare(grid: HTMLElement): void {
 	}
 }
 
+/**
+ * Settles a row rendered again: the stop of the Tab key stays on it if it was there; one the server no longer shows
+ * leaves the grid, or, in a branch closed, the branch forgets its children, which it reads again as it opens.
+ */
+function updated({ id }: { id: string }): void {
+	const row = document.getElementById(id);
+	const grid = row && gridOf(row);
+	if (!(row instanceof HTMLTableRowElement) || !grid) {
+		return;
+	}
+	const focusedRow = document.activeElement === row;
+	if (row.hasAttribute('aria-level')) {
+		if (!rowsOf(grid).some((each) => each.tabIndex === 0)) {
+			row.tabIndex = 0;
+		}
+		return;
+	}
+	const rows = allRowsOf(grid);
+	let closed: HTMLTableRowElement | undefined;
+	let level = levelOf(row);
+	for (const each of rows.slice(0, rows.indexOf(row)).reverse()) {
+		if (levelOf(each) < level) {
+			level = levelOf(each);
+			closed = each.getAttribute('aria-expanded') === 'false' ? each : closed;
+		}
+	}
+	if (closed) {
+		descendantsOf(grid, closed).forEach((each) => each.remove());
+		closed.removeAttribute('data-antilia-tree-loaded');
+		return;
+	}
+	const at = rows.indexOf(row);
+	[row, ...descendantsOf(grid, row)].forEach((each) => each.remove());
+	const next = rowsOf(grid).find((each) => rows.indexOf(each) > at) ?? rowsOf(grid).pop();
+	if (focusedRow) {
+		focus(next);
+	} else if (next && !rowsOf(grid).some((each) => each.tabIndex === 0)) {
+		next.tabIndex = 0;
+	}
+}
+
 function scan(root: ParentNode): void {
 	const grids = Array.from(root.querySelectorAll<HTMLElement>(GRID));
 	if (root instanceof HTMLElement && root.matches(GRID)) {
@@ -353,6 +406,7 @@ function start(): void {
 			focused.set(grid.id, key);
 		}
 	});
+	bails?.register(UPDATED_CALL, updated as (...args: never[]) => unknown);
 	bails?.onNodeAdded((element) => scan(element));
 	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE ?? '/ajax/call/done', () => scan(document));
 	scan(document);

@@ -37,8 +37,8 @@ use std::sync::Arc;
 use bails::ajax::{AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
 use bails::resource::Answer;
 use bails::{
-    BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup, Params, RenderContext,
-    ResourceContext, Result, TrustedHtml,
+    BoxFuture, Child, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup,
+    Params, RenderContext, ResourceContext, Result, TrustedHtml,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -99,6 +99,19 @@ const HEIGHT_ATTRIBUTE: &str = "data-antilia-height";
 /// The attribute of a tree that opens a branch as it selects it.
 const OPEN_ON_SELECT_ATTRIBUTE: &str = "data-antilia-tree-open-on-select";
 
+/// The attribute of a JSON tree or tree grid that the ids of its nodes' elements start with.
+pub(crate) const NODES_ATTRIBUTE: &str = "data-antilia-tree-nodes";
+
+/// The segment of the paths of the nodes of a tree or a tree grid, `<tree>:nodes:<key>`, the key in the hexadecimal
+/// digits of its bytes.
+pub const NODES_SEGMENT: &str = "nodes";
+
+/// The function of the trees' module that settles a node [`update_node`] rendered again.
+const TREE_UPDATED_CALL: &str = "antilia-tree-node-updated";
+
+/// The function of the tree grids' module that does.
+const GRID_UPDATED_CALL: &str = "antilia-tree-grid-node-updated";
+
 /// The class of the template of a node, of the icons and of the texts a JSON tree's module builds items from.
 const TEMPLATE_CLASS: &str = "antilia-tree-template";
 
@@ -155,7 +168,49 @@ impl TreeState {
 
 type NodeHandler<S, N> = Arc<dyn Fn(&mut S, &N, &mut EventContext<'_>) + Send + Sync>;
 
+/// What runs when an event names a node the tree no longer shows, with the event or the action and the key.
+pub(crate) type NotFoundHandler<S> = dyn Fn(&mut S, &str, &str, &mut EventContext<'_>) + Send + Sync;
+
 type Actions<S, N> = Vec<(Cow<'static, str>, NodeHandler<S, N>)>;
+
+#[bails::template("tree_node.html")]
+struct NodeView;
+
+/// The element `id` of `tree_node.html`, which a node renders in alone.
+pub(crate) fn node_markup(id: &str) -> &'static Markup {
+    <NodeView<(), ()> as bails::Template>::markup()
+        .find(id)
+        .unwrap_or_else(|| panic!("tree_node.html has no `{id}`"))
+}
+
+/// What the ids of the elements of the nodes of the tree at `path` start with.
+pub(crate) fn nodes_prefix(path: &str) -> String {
+    let separator = ComponentPath::SEPARATOR;
+    format!(
+        "{}{path}{separator}{NODES_SEGMENT}{separator}",
+        ComponentPath::MARKUP_ID_PREFIX
+    )
+}
+
+/// Renders the node of `key` of the [`Tree`] at `path` again, alone, as its provider gives it now: after its fields
+/// changed. When its children changed, add the tree itself.
+pub fn update_node(cx: &mut EventContext<'_>, path: &str, key: &str) {
+    update(cx, path, key, TREE_UPDATED_CALL);
+}
+
+/// [`update_node`] of a [`TreeGrid`](crate::TreeGrid).
+pub(crate) fn update_row(cx: &mut EventContext<'_>, path: &str, key: &str) {
+    update(cx, path, key, GRID_UPDATED_CALL);
+}
+
+fn update(cx: &mut EventContext<'_>, path: &str, key: &str, call: &str) {
+    if key.is_empty() || key.len() > MOST_KEY {
+        return;
+    }
+    let (key, separator) = (hexadecimal(key), ComponentPath::SEPARATOR);
+    cx.add(format!("{path}{separator}{NODES_SEGMENT}{separator}{key}"));
+    cx.call(call, vec![json!({ "id": nodes_prefix(path) + &key })]);
+}
 
 /// The tree: see the [module](self).
 pub struct Tree<S, P: TreeProvider<S>, L> {
@@ -169,6 +224,7 @@ pub struct Tree<S, P: TreeProvider<S>, L> {
     icons: Box<dyn Fn(&S) -> TreeIcons + Send + Sync>,
     on_select: Option<NodeHandler<S, P::Node>>,
     actions: Actions<S, P::Node>,
+    not_found: Option<Box<NotFoundHandler<S>>>,
 }
 
 impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
@@ -185,6 +241,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
             icons: Box::new(|_| TreeIcons::BUILT_IN),
             on_select: None,
             actions: Vec::new(),
+            not_found: None,
         }
     }
 
@@ -244,6 +301,16 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
         self
     }
 
+    /// The same tree, which runs `handler` with the action, [`SELECT_EVENT`] or [`TOGGLE_EVENT`] for the tree's own,
+    /// and the key when the user acts on a node the tree no longer shows, then renders again.
+    pub fn on_not_found(
+        mut self,
+        handler: impl Fn(&mut S, &str, &str, &mut EventContext<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        self.not_found = Some(Box::new(handler));
+        self
+    }
+
     fn tree<'s>(&self, state: &'s S) -> Result<&'s TreeState> {
         self.state
             .get(state)
@@ -300,17 +367,13 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
         self.select_branches || !branch
     }
 
-    /// The node an event names by its key, among those the tree shows.
-    fn find(&self, key: &str, state: &S) -> Result<Shown<P::Node>> {
-        let refused = || Error::new(ErrorKind::BadRequest, "the tree shows no such node");
-        if key.is_empty() || key.len() > MOST_KEY {
-            return Err(refused());
-        }
+    /// The node of `key`, when the tree shows it.
+    fn find(&self, key: &str, state: &S) -> Result<Option<Shown<P::Node>>> {
         let tree = self.tree(state)?;
-        self.shown_nodes(state, tree)?
+        Ok(self
+            .shown_nodes(state, tree)?
             .into_iter()
-            .find(|shown| shown.key == key)
-            .ok_or_else(refused)
+            .find(|shown| shown.key == key))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -324,15 +387,9 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
         focused: bool,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
-        let data = serde_json::to_value(&shown.node)
-            .map_err(|error| Error::new(ErrorKind::Internal, format!("a node of the tree: {error}")))?;
-        let meta = json!({ "key": shown.key, "level": shown.level });
-        let enabled = cx.is_enabled();
         let selectable = self.is_selectable(shown.branch);
         let selected = selectable && tree.selected.as_deref() == Some(shown.key.as_str());
-        let toggle = (enabled && shown.branch).then(|| cx.link_url(&link_event(TOGGLE_EVENT, &shown.key)));
-        let select = (enabled && selectable).then(|| cx.link_url(&link_event(SELECT_EVENT, &shown.key)));
-        let content = TrustedHtml::trust(fill(template, &data, &meta));
+        let path = cx.path().clone();
         let out = cx.out();
         let mut class = String::from("antilia-tree-item");
         if !shown.branch {
@@ -353,7 +410,33 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
             out.attribute("aria-selected", if selected { "true" } else { "false" });
         }
         out.attribute("tabindex", if focused { "0" } else { "-1" });
-        out.markup("><div class=\"antilia-tree-row\">");
+        out.markup("><div class=\"antilia-tree-row\"");
+        out.attribute("id", &(nodes_prefix(path.as_str()) + &hexadecimal(&shown.key)));
+        out.markup(">");
+        self.write_row(shown, template, icons, texts, &path, cx)?;
+        cx.out().markup("</div>");
+        Ok(())
+    }
+
+    /// Writes what the row of a node holds, whose links send their events to the tree at `path`.
+    fn write_row(
+        &self,
+        shown: &Shown<P::Node>,
+        template: &str,
+        icons: &TreeIcons,
+        texts: &Texts,
+        path: &ComponentPath,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()> {
+        let data = serde_json::to_value(&shown.node)
+            .map_err(|error| Error::new(ErrorKind::Internal, format!("a node of the tree: {error}")))?;
+        let meta = json!({ "key": shown.key, "level": shown.level });
+        let enabled = cx.is_enabled();
+        let link = |event: &str| cx.link_url_at(path, &link_event(event, &shown.key));
+        let toggle = (enabled && shown.branch).then(|| link(TOGGLE_EVENT));
+        let select = (enabled && self.is_selectable(shown.branch)).then(|| link(SELECT_EVENT));
+        let content = TrustedHtml::trust(fill(template, &data, &meta));
+        let out = cx.out();
         match toggle {
             Some(url) => {
                 out.markup("<a class=\"antilia-tree-toggle\"");
@@ -394,30 +477,43 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
                 out.markup("</span>");
             }
         }
-        out.markup("</div>");
         Ok(())
     }
 
     fn handle(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
         let (name, key) = requested(event, cx)?;
-        let shown = self.find(&key, state)?;
-        if name == ACTION_EVENT {
-            let action = cx.param::<String>(ACTION_FIELD)?.unwrap_or_default();
+        if key.is_empty() || key.len() > MOST_KEY {
+            return Err(Error::new(ErrorKind::BadRequest, "the tree has no such key"));
+        }
+        let action = match name {
+            ACTION_EVENT => cx.param::<String>(ACTION_FIELD)?.unwrap_or_default(),
+            _ => name.to_owned(),
+        };
+        let run = if name == ACTION_EVENT {
             let handler = self
                 .actions
                 .iter()
                 .find(|(own, _)| action.len() <= MOST_ACTION && own == &action)
                 .map(|(_, handler)| Arc::clone(handler))
                 .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the tree has no such action"))?;
-            handler(state, &shown.node, cx);
-            return Ok(());
-        }
+            Some(handler)
+        } else {
+            None
+        };
         let expanded = match cx.param::<String>(EXPANDED_FIELD)?.as_deref() {
             None => None,
             Some("true") => Some(true),
             Some("false") => Some(false),
             Some(_) => return Err(Error::new(ErrorKind::BadRequest, "a toggle of the tree is open or not")),
         };
+        let Some(shown) = self.find(&key, state)? else {
+            not_found(self.not_found.as_deref(), &action, &key, state, cx);
+            return Ok(());
+        };
+        if let Some(handler) = run {
+            handler(state, &shown.node, cx);
+            return Ok(());
+        }
         let open_on_select = self.open_on_select && name == SELECT_EVENT && shown.branch;
         let tree = self
             .state
@@ -462,6 +558,105 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
         }
         Ok(())
     }
+}
+
+/// Runs `handler` for `action` on the node `key`, which the tree no longer shows, and renders the tree again.
+pub(crate) fn not_found<S>(
+    handler: Option<&NotFoundHandler<S>>,
+    action: &str,
+    key: &str,
+    state: &mut S,
+    cx: &mut EventContext<'_>,
+) {
+    let path = cx.path().to_string();
+    cx.add(path);
+    if let Some(handler) = handler {
+        handler(state, action, key, cx);
+    }
+}
+
+/// The nodes of a tree, each at its key.
+struct Nodes<'a, S, P: TreeProvider<S>, L> {
+    tree: &'a Tree<S, P, L>,
+    /// The tree's own markup, whose content is the nodes' template.
+    markup: &'a Markup,
+}
+
+impl<S, P, L> Component<S> for Nodes<'_, S, P, L>
+where
+    S: Send + Sync,
+    P: TreeProvider<S>,
+    L: Lens<S, Target = TreeState>,
+{
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
+        Err(Error::new(ErrorKind::Internal, "the nodes of a tree render with it"))
+    }
+
+    fn child<'b>(&'b self, _markup: &'b Markup, _state: &S, id: &str) -> Option<Child<'b, S>> {
+        let node = NodeOf {
+            tree: self.tree,
+            markup: self.markup,
+            key: decode(id)?,
+        };
+        Some(Child::owned(Box::new(node), node_markup("node")))
+    }
+}
+
+/// The row of a node of a tree, at `<tree>:nodes:<key>`, rendered alone.
+struct NodeOf<'a, S, P: TreeProvider<S>, L> {
+    tree: &'a Tree<S, P, L>,
+    markup: &'a Markup,
+    key: String,
+}
+
+impl<S, P, L> Component<S> for NodeOf<'_, S, P, L>
+where
+    S: Send + Sync,
+    P: TreeProvider<S>,
+    L: Lens<S, Target = TreeState>,
+{
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        cx.set_attribute("class", "antilia-tree-row");
+        let Some(shown) = self.tree.find(&self.key, state)? else {
+            cx.set_attribute("hidden", "");
+            cx.open_tag(markup);
+            cx.close_tag(markup);
+            return Ok(());
+        };
+        let template = crate::table::template(self.markup, cx)?;
+        let texts = Texts::of(cx)?;
+        let path = owner(cx.path());
+        cx.open_tag(markup);
+        self.tree
+            .write_row(&shown, &template, &(self.tree.icons)(state), &texts, &path, cx)?;
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+}
+
+/// The path of the tree of the node at `path`.
+pub(crate) fn owner(path: &ComponentPath) -> ComponentPath {
+    path.parent().and_then(|nodes| nodes.parent()).unwrap_or_default()
 }
 
 /// The children of the branch whose lineage, root first, `params` give in [`KEY_FIELD`], as JSON: each node's key,
@@ -577,21 +772,29 @@ struct Shown<N> {
 }
 
 /// The texts of a branch's toggle.
-struct Texts {
-    expand: String,
-    collapse: String,
+pub(crate) struct Texts {
+    pub(crate) expand: String,
+    pub(crate) collapse: String,
+}
+
+impl Texts {
+    pub(crate) fn of(cx: &RenderContext<'_>) -> Result<Self> {
+        Ok(Self {
+            expand: cx.text("antilia-tree-expand")?,
+            collapse: cx.text("antilia-tree-collapse")?,
+        })
+    }
 }
 
 /// The name of the event a link of the tree sends without JavaScript: `<event>-<key>`, the key in the hexadecimal
 /// digits of its bytes, as an event's name holds letters, digits and `-` alone.
-fn link_event(event: &str, key: &str) -> String {
-    let mut name = String::with_capacity(event.len() + 1 + 2 * key.len());
-    name.push_str(event);
-    name.push('-');
-    for byte in key.bytes() {
-        name.push_str(&format!("{byte:02x}"));
-    }
-    name
+pub(crate) fn link_event(event: &str, key: &str) -> String {
+    format!("{event}-{}", hexadecimal(key))
+}
+
+/// The hexadecimal digits of the bytes of `key`, which [`decode`] reads back.
+pub(crate) fn hexadecimal(key: &str) -> String {
+    key.bytes().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The event `event` is, toggle, select or action, and the key it names; an error of kind
@@ -620,7 +823,7 @@ fn requested(event: &Event, cx: &EventContext<'_>) -> Result<(&'static str, Stri
     Err(refused())
 }
 
-fn decode(hex: &str) -> Option<String> {
+pub(crate) fn decode(hex: &str) -> Option<String> {
     if hex.is_empty() || !hex.len().is_multiple_of(2) || hex.len() > 2 * MOST_KEY {
         return None;
     }
@@ -656,10 +859,7 @@ where
         let template = crate::table::template(markup, cx)?;
         let shown = self.shown_nodes(state, tree)?;
         let icons = (self.icons)(state);
-        let texts = Texts {
-            expand: cx.text("antilia-tree-expand")?,
-            collapse: cx.text("antilia-tree-collapse")?,
-        };
+        let texts = Texts::of(cx)?;
         let label = self.label.as_deref().map(|key| cx.text(key)).transpose()?;
         let empty = cx.text("antilia-tree-empty")?;
         let loading = cx.text("antilia-tree-loading")?;
@@ -688,6 +888,8 @@ where
             if self.json {
                 let url = crate::input::without_state(&cx.resource_url(CHILDREN_RESOURCE));
                 cx.set_attribute(CHILDREN_ATTRIBUTE, &url);
+                let prefix = nodes_prefix(cx.path().as_str());
+                cx.set_attribute(NODES_ATTRIBUTE, &prefix);
                 cx.set_ajax_attributes(TOGGLE_EVENT, AjaxAttributes::new().no_veil());
             }
         }
@@ -735,6 +937,11 @@ where
 
     fn has_markup_id(&self) -> bool {
         true
+    }
+
+    /// The nodes, at `nodes:<key>`.
+    fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        (id == NODES_SEGMENT).then(|| Child::owned(Box::new(Nodes { tree: self, markup }), node_markup("node")))
     }
 
     fn on_event<'a>(
@@ -797,6 +1004,8 @@ mod tests {
         assert_eq!(link_event(SELECT_EVENT, "a/b"), "select-612f62");
         assert_eq!(decode("612f62").as_deref(), Some("a/b"));
         assert_eq!(decode("6"), None);
+        assert_eq!(decode("zz"), None);
+        assert_eq!(decode(""), None);
         assert_eq!(decode(&"61".repeat(MOST_KEY + 1)), None);
     }
 }

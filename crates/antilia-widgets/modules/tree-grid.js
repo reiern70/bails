@@ -1,7 +1,8 @@
 /* Bails' own browser side of the widgets of antilia-widgets, built from widgets/src/tree-grid.ts by widgets/scripts/build.mjs. Apache-2.0. */
-const{copyPart,fill,isNode,MOST_LEVEL,MOST_NODES,readChildren}=(()=>{const MOST_NODES=5000;const MOST_LEVEL=64;const MOST_KEY=200;const FIELD_PATTERN=/\{\{\{?\s*(@?[A-Za-z0-9_.-]{1,100})\s*\}?\}\}/g;function isNode(value){if(value===null||typeof value!=='object'){return false;}
+const{copyPart,fill,isNode,MOST_LEVEL,MOST_NODES,nodeId,readChildren}=(()=>{const MOST_NODES=5000;const MOST_LEVEL=64;const MOST_KEY=200;const FIELD_PATTERN=/\{\{\{?\s*(@?[A-Za-z0-9_.-]{1,100})\s*\}?\}\}/g;function isNode(value){if(value===null||typeof value!=='object'){return false;}
 const node=value;return typeof node.key==='string'&&node.key!==''&&node.key.length<=MOST_KEY&&typeof node.leaf==='boolean'&&(node.children===undefined||Array.isArray(node.children));}
 function copyPart(host,name){const template=Array.from(host.querySelectorAll(':scope > template.antilia-tree-template')).find((each)=>each.getAttribute('data-antilia-tree-part')===name);return template?document.importNode(template.content,true):document.createDocumentFragment();}
+function nodeId(host,key){const digits=Array.from(new TextEncoder().encode(key),(byte)=>byte.toString(16).padStart(2,'0')).join('');return`${host.getAttribute('data-antilia-tree-nodes') ?? ''}${digits}`;}
 function valueOf(data,meta,path){if(path.startsWith('@')){return meta[path.slice(1)]??'';}
 let value=data;for(const name of path.split('.')){value=value!==null&&typeof value==='object'&&Object.hasOwn(value,name)
 ?(value)[name]
@@ -15,11 +16,12 @@ async function readChildren(url,keys){if(!siteUrl(url)){return null;}
 const address=new URL(url,document.baseURI);const state=document.querySelector('meta[name="bails-state"]')?.getAttribute('content');if(state){address.searchParams.set('s',state);}
 for(const key of keys){address.searchParams.append('key',key);}
 try{const response=await fetch(address.href,{credentials:'same-origin',headers:{Accept:'application/json'}});const answer=response.ok?await response.json():null;return Array.isArray(answer?.nodes)?answer.nodes:null;}catch{return null;}}
-return{copyPart,fill,isNode,MOST_LEVEL,MOST_NODES,readChildren};})();const GRID='[data-antilia-tree-grid]';const ROW='tr[data-key]';const TOGGLE='.antilia-tree-toggle';const LINKS='a.antilia-tree-toggle, a.antilia-tree-content';const SORT='a.antilia-tree-grid-sort[href]';const OWN_CLICK='input, select, textarea, button, label, .antilia-col-resizer';const LEVEL_PATTERN=/^\d{1,2}$/;const HEIGHT_PATTERN=/^\d{1,4}$/;const focused=new Map();function gridOf(element){return element.closest(GRID);}
+return{copyPart,fill,isNode,MOST_LEVEL,MOST_NODES,nodeId,readChildren};})();const GRID='[data-antilia-tree-grid]';const ROW='tr[data-key]';const TOGGLE='.antilia-tree-toggle';const LINKS='a.antilia-tree-toggle, a.antilia-tree-content';const SORT='a.antilia-tree-grid-sort[href]';const OWN_CLICK='input, select, textarea, button, label, .antilia-col-resizer';const LEVEL_PATTERN=/^\d{1,2}$/;const HEIGHT_PATTERN=/^\d{1,4}$/;const UPDATED_CALL='antilia-tree-grid-node-updated';const focused=new Map();const levels=new Map();function gridOf(element){return element.closest(GRID);}
 function isJson(grid){return grid.hasAttribute('data-antilia-tree-children');}
 function allRowsOf(grid){return Array.from(grid.querySelectorAll(ROW)).filter((row)=>gridOf(row)===grid);}
 function rowsOf(grid){return allRowsOf(grid).filter((row)=>!row.hidden);}
-function levelOf(row){const level=row.getAttribute('aria-level')??'';return LEVEL_PATTERN.test(level)?Number(level):1;}
+function levelOf(row){const written=row.getAttribute('aria-level')??'';if(!LEVEL_PATTERN.test(written)){return levels.get(row.id)??1;}
+levels.set(row.id,Number(written));return Number(written);}
 function send(row,event,fields={}){const grid=gridOf(row);const key=row.getAttribute('data-key');if(grid&&key!==null){window.Bails?.fire(grid,event,{key,...fields});}}
 function focus(row){if(!row){return;}
 const grid=gridOf(row);for(const each of grid?allRowsOf(grid):[]){each.tabIndex=each===row?0:-1;}
@@ -31,7 +33,7 @@ function setIcon(grid,row){const expanded=row.getAttribute('aria-expanded');row.
 ?.replaceChildren(copyPart(grid,expanded===null?'leaf':expanded==='true'?'folder-open':'folder'));}
 function build(grid,nodes,level,rows=[]){for(const node of nodes){if(rows.length>=MOST_NODES||level>MOST_LEVEL){break;}
 const row=isNode(node)?copyPart(grid,'row').querySelector('tr'):null;if(!row){continue;}
-fill(row,node.data,{key:node.key,level:String(level)});const branch=!node.leaf;row.className=branch?'antilia-tree-item antilia-tree-grid-row':'antilia-tree-item antilia-tree-grid-row antilia-tree-item--leaf';row.setAttribute('role','row');row.setAttribute('data-key',node.key);row.setAttribute('aria-level',String(level));row.tabIndex=-1;if(branch){row.setAttribute('aria-expanded',String(Array.isArray(node.children)));row.querySelector(TOGGLE)?.append(copyPart(grid,'toggle'));}
+fill(row,node.data,{key:node.key,level:String(level)});const branch=!node.leaf;row.className=branch?'antilia-tree-item antilia-tree-grid-row':'antilia-tree-item antilia-tree-grid-row antilia-tree-item--leaf';row.id=nodeId(grid,node.key);row.setAttribute('role','row');row.setAttribute('data-key',node.key);row.setAttribute('aria-level',String(level));row.tabIndex=-1;if(branch){row.setAttribute('aria-expanded',String(Array.isArray(node.children)));row.querySelector(TOGGLE)?.append(copyPart(grid,'toggle'));}
 if(!branch||grid.hasAttribute('data-antilia-tree-select-branches')){row.setAttribute('aria-selected','false');}
 row.querySelector('.antilia-tree-row')?.style.setProperty('--antilia-tree-level',String(level));setIcon(grid,row);rows.push(row);build(grid,node.children??[],level+1,rows);}
 return rows;}
@@ -52,6 +54,12 @@ send(row,'select');}
 function prepare(grid){const height=grid.getAttribute('data-antilia-height')??'';if(HEIGHT_PATTERN.test(height)){grid.style.height=`${height}px`;}
 for(const row of rowsOf(grid)){row.querySelector('.antilia-tree-row')?.style.setProperty('--antilia-tree-level',String(levelOf(row)));row.querySelectorAll(LINKS).forEach((link)=>(link.tabIndex=-1));}
 const key=grid.id?focused.get(grid.id):undefined;if(key!==undefined){focused.delete(grid.id);focus(rowsOf(grid).find((row)=>row.getAttribute('data-key')===key));}}
+function updated({id}){const row=document.getElementById(id);const grid=row&&gridOf(row);if(!(row instanceof HTMLTableRowElement)||!grid){return;}
+const focusedRow=document.activeElement===row;if(row.hasAttribute('aria-level')){if(!rowsOf(grid).some((each)=>each.tabIndex===0)){row.tabIndex=0;}
+return;}
+const rows=allRowsOf(grid);let closed;let level=levelOf(row);for(const each of rows.slice(0,rows.indexOf(row)).reverse()){if(levelOf(each)<level){level=levelOf(each);closed=each.getAttribute('aria-expanded')==='false'?each:closed;}}
+if(closed){descendantsOf(grid,closed).forEach((each)=>each.remove());closed.removeAttribute('data-antilia-tree-loaded');return;}
+const at=rows.indexOf(row);[row,...descendantsOf(grid,row)].forEach((each)=>each.remove());const next=rowsOf(grid).find((each)=>rows.indexOf(each)>at)??rowsOf(grid).pop();if(focusedRow){focus(next);}else if(next&&!rowsOf(grid).some((each)=>each.tabIndex===0)){next.tabIndex=0;}}
 function scan(root){const grids=Array.from(root.querySelectorAll(GRID));if(root instanceof HTMLElement&&root.matches(GRID)){grids.unshift(root);}
 grids.forEach(prepare);}
 function click(event){const target=event.target instanceof Element?event.target:null;if(!target||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey){return;}
@@ -65,5 +73,5 @@ break;case'ArrowLeft':if(expanded==='true'){toggle(row);}else{focus(rows.slice(0
 break;case'Enter':case' ':if(row.hasAttribute('aria-selected')){select(row);}else if(expanded!==null){toggle(row);}
 break;default:handled=false;}
 if(handled){event.preventDefault();}}
-function start(){document.addEventListener('click',click);document.addEventListener('keydown',keydown);const bails=window.Bails;bails?.onNodeRemoving((element)=>{const active=document.activeElement;const row=active instanceof HTMLTableRowElement&&element.contains(active)?active:null;const grid=row&&gridOf(row);const key=row?.getAttribute('data-key');if(grid?.id&&key!=null){focused.set(grid.id,key);}});bails?.onNodeAdded((element)=>scan(element));bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',()=>scan(document));scan(document);}
+function start(){document.addEventListener('click',click);document.addEventListener('keydown',keydown);const bails=window.Bails;bails?.onNodeRemoving((element)=>{const active=document.activeElement;const row=active instanceof HTMLTableRowElement&&element.contains(active)?active:null;const grid=row&&gridOf(row);const key=row?.getAttribute('data-key');if(grid?.id&&key!=null){focused.set(grid.id,key);}});bails?.register(UPDATED_CALL,updated);bails?.onNodeAdded((element)=>scan(element));bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',()=>scan(document));scan(document);}
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',start,{once:true});}else{start();}

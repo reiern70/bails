@@ -51,8 +51,8 @@ use bails::data::{Sort, SortOrder};
 use bails::markup::Node;
 use bails::resource::Answer;
 use bails::{
-    BoxFuture, Component, EachChild, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup, Params,
-    RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
+    BoxFuture, Child, Component, ComponentPath, EachChild, Error, ErrorKind, Event, EventContext, Head, HtmlWriter,
+    Lens, Markup, Params, RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -61,7 +61,10 @@ use crate::Icon;
 use crate::table::column::write_resizer;
 use crate::table::template::fill;
 use crate::table::{Column, MIN_WIDTH, MOST_WIDTH, RESIZE_COLUMNS_ACTION, Resizing};
-use crate::tree::{CHILDREN_RESOURCE, EXPANDED_FIELD, branch_children, write_icon_parts, write_part};
+use crate::tree::{
+    CHILDREN_RESOURCE, EXPANDED_FIELD, NODES_ATTRIBUTE, NODES_SEGMENT, NotFoundHandler, Texts, branch_children, decode,
+    hexadecimal, link_event, node_markup, nodes_prefix, not_found, owner, write_icon_parts, write_part,
+};
 use crate::{assets, modules};
 
 /// The event a branch's toggle sends, with [`KEY_FIELD`].
@@ -258,6 +261,12 @@ type SelectHandler<S, N> = Arc<dyn Fn(&mut S, &N, &mut EventContext<'_>) + Send 
 /// Compares two nodes by a key.
 type Compare<N> = Box<dyn Fn(&N, &N, &str) -> Ordering + Send + Sync>;
 
+/// Renders the row of `key` of the [`TreeGrid`] at `path` again, alone, as its provider gives it now: after its fields
+/// changed. When its children changed, add the grid itself.
+pub fn update_node(cx: &mut EventContext<'_>, path: &str, key: &str) {
+    crate::tree::update_row(cx, path, key);
+}
+
 /// The tree grid: see the [module](self).
 pub struct TreeGrid<S, P: TreeProvider<S>, L, C = ()> {
     state: L,
@@ -273,6 +282,7 @@ pub struct TreeGrid<S, P: TreeProvider<S>, L, C = ()> {
     icons: Box<dyn Fn(&S) -> TreeIcons + Send + Sync>,
     on_select: Option<SelectHandler<S, P::Node>>,
     compare: Option<Compare<P::Node>>,
+    not_found: Option<Box<NotFoundHandler<S>>>,
 }
 
 impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>> TreeGrid<S, P, L> {
@@ -292,6 +302,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>> TreeGrid<S, P, L
             icons: Box::new(|_| TreeIcons::BUILT_IN),
             on_select: None,
             compare: None,
+            not_found: None,
         }
     }
 }
@@ -314,6 +325,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
             icons: self.icons,
             on_select: self.on_select,
             compare: self.compare,
+            not_found: self.not_found,
         }
     }
 
@@ -383,6 +395,16 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         handler: impl Fn(&mut S, &P::Node, &mut EventContext<'_>) + Send + Sync + 'static,
     ) -> Self {
         self.on_select = Some(Arc::new(handler));
+        self
+    }
+
+    /// The same grid, which runs `handler` with the event, [`SELECT_EVENT`] or [`TOGGLE_EVENT`], and the key when the
+    /// user acts on a node the grid no longer shows, then renders again.
+    pub fn on_not_found(
+        mut self,
+        handler: impl Fn(&mut S, &str, &str, &mut EventContext<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        self.not_found = Some(Box::new(handler));
         self
     }
 
@@ -616,6 +638,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         Ok(())
     }
 
+    /// Writes a row, whose links send their events to the grid at `path`: into `markup` when it renders alone.
     #[allow(clippy::too_many_arguments)]
     fn write_row(
         &self,
@@ -625,6 +648,8 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         icons: &TreeIcons,
         texts: &Texts,
         focused: bool,
+        path: &ComponentPath,
+        markup: Option<&Markup>,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
         let data = serde_json::to_value(&row.node)
@@ -633,9 +658,8 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         let enabled = cx.is_enabled();
         let selectable = self.is_selectable(row);
         let selected = selectable && grid.selected.as_deref() == Some(row.key.as_str());
-        let toggle = (enabled && row.branch).then(|| cx.link_url(&link_event(TOGGLE_EVENT, &row.key)));
-        let select = (enabled && selectable).then(|| cx.link_url(&link_event(SELECT_EVENT, &row.key)));
-        let out = cx.out();
+        let toggle = (enabled && row.branch).then(|| cx.link_url_at(path, &link_event(TOGGLE_EVENT, &row.key)));
+        let select = (enabled && selectable).then(|| cx.link_url_at(path, &link_event(SELECT_EVENT, &row.key)));
         let mut class = String::from("antilia-tree-item antilia-tree-grid-row");
         if !row.branch {
             class.push_str(" antilia-tree-item--leaf");
@@ -643,19 +667,35 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         if selected {
             class.push_str(" antilia-tree-item--selected");
         }
-        out.markup("<tr");
-        out.attribute("class", &class);
-        out.markup(" role=\"row\"");
-        out.attribute("data-key", &row.key);
-        out.attribute("aria-level", &row.level.to_string());
+        let level = row.level.to_string();
+        let mut attributes = vec![
+            ("class", class.as_str()),
+            ("role", "row"),
+            ("data-key", row.key.as_str()),
+            ("aria-level", level.as_str()),
+        ];
         if row.branch {
-            out.attribute("aria-expanded", if row.expanded { "true" } else { "false" });
+            attributes.push(("aria-expanded", if row.expanded { "true" } else { "false" }));
         }
         if selectable {
-            out.attribute("aria-selected", if selected { "true" } else { "false" });
+            attributes.push(("aria-selected", if selected { "true" } else { "false" }));
         }
-        out.attribute("tabindex", if focused { "0" } else { "-1" });
-        out.markup(">");
+        attributes.push(("tabindex", if focused { "0" } else { "-1" }));
+        if let Some(markup) = markup {
+            for (name, value) in attributes {
+                cx.set_attribute(name, value);
+            }
+            cx.open_tag(markup);
+        } else {
+            let out = cx.out();
+            out.markup("<tr");
+            for (name, value) in attributes {
+                out.attribute(name, value);
+            }
+            out.attribute("id", &(nodes_prefix(path.as_str()) + &hexadecimal(&row.key)));
+            out.markup(">");
+        }
+        let out = cx.out();
         for cell in cells {
             out.markup("<td role=\"gridcell\"");
             write_class(out, cell);
@@ -668,7 +708,10 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
             }
             out.markup("</td>");
         }
-        out.markup("</tr>");
+        match markup {
+            Some(markup) => cx.close_tag(markup),
+            None => out.markup("</tr>"),
+        }
         Ok(())
     }
 
@@ -697,17 +740,10 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         });
     }
 
-    /// The row an event names by its key, among those the grid shows.
-    fn shown(&self, key: &str, state: &S) -> Result<Row<P::Node>> {
-        let refused = || Error::new(ErrorKind::BadRequest, "the tree grid shows no such node");
-        if key.is_empty() || key.len() > MOST_KEY {
-            return Err(refused());
-        }
+    /// The row of `key`, when the grid shows it.
+    fn shown(&self, key: &str, state: &S) -> Result<Option<Row<P::Node>>> {
         let grid = self.grid(state)?;
-        self.rows(state, grid)?
-            .into_iter()
-            .find(|row| row.key == key)
-            .ok_or_else(refused)
+        Ok(self.rows(state, grid)?.into_iter().find(|row| row.key == key))
     }
 
     fn handle(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
@@ -718,7 +754,9 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         if name == SORT_EVENT {
             return self.sort(&key, state, cx);
         }
-        let row = self.shown(&key, state)?;
+        if key.is_empty() || key.len() > MOST_KEY {
+            return Err(Error::new(ErrorKind::BadRequest, "the tree grid has no such key"));
+        }
         let expanded = match cx.param::<String>(EXPANDED_FIELD)?.as_deref() {
             None => None,
             Some("true") => Some(true),
@@ -729,6 +767,10 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
                     "a toggle of the tree grid is open or not",
                 ));
             }
+        };
+        let Some(row) = self.shown(&key, state)? else {
+            not_found(self.not_found.as_deref(), name, &key, state, cx);
+            return Ok(());
         };
         let grid = self
             .state
@@ -823,6 +865,90 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
     }
 }
 
+/// The rows of a grid, each at its key.
+struct Rows<'a, S, P: TreeProvider<S>, L, C> {
+    grid: &'a TreeGrid<S, P, L, C>,
+    /// The grid's own markup, whose children are its columns.
+    markup: &'a Markup,
+}
+
+impl<S, P, L, C> Component<S> for Rows<'_, S, P, L, C>
+where
+    S: Send + Sync,
+    P: TreeProvider<S>,
+    L: Lens<S, Target = TreeGridState>,
+    C: EachChild<Column<P::Node>> + Send + Sync,
+{
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
+        Err(Error::new(
+            ErrorKind::Internal,
+            "the rows of a tree grid render with it",
+        ))
+    }
+
+    fn child<'b>(&'b self, _markup: &'b Markup, _state: &S, id: &str) -> Option<Child<'b, S>> {
+        let row = RowOf {
+            grid: self.grid,
+            markup: self.markup,
+            key: decode(id)?,
+        };
+        Some(Child::owned(Box::new(row), node_markup("row")))
+    }
+}
+
+/// A row of a grid, at `<grid>:nodes:<key>`, rendered alone.
+struct RowOf<'a, S, P: TreeProvider<S>, L, C> {
+    grid: &'a TreeGrid<S, P, L, C>,
+    markup: &'a Markup,
+    key: String,
+}
+
+impl<S, P, L, C> Component<S> for RowOf<'_, S, P, L, C>
+where
+    S: Send + Sync,
+    P: TreeProvider<S>,
+    L: Lens<S, Target = TreeGridState>,
+    C: EachChild<Column<P::Node>> + Send + Sync,
+{
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let Some(row) = self.grid.shown(&self.key, state)? else {
+            // Without its level the module takes it out; focusable until then, so the focus moves on from it.
+            cx.set_attribute("data-key", &self.key);
+            cx.set_attribute("tabindex", "-1");
+            cx.open_tag(markup);
+            cx.close_tag(markup);
+            return Ok(());
+        };
+        let cells = self.grid.cells(self.markup, cx)?;
+        let grid = self.grid.grid(state)?;
+        let icons = (self.grid.icons)(state);
+        let texts = Texts::of(cx)?;
+        let path = owner(cx.path());
+        self.grid
+            .write_row(&row, &cells, grid, &icons, &texts, false, &path, Some(markup), cx)
+    }
+
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+}
+
 /// A row the grid shows.
 struct Row<N> {
     node: N,
@@ -839,12 +965,6 @@ struct Cell<'m, N> {
     template: String,
     css_class: Option<&'static str>,
     tree: bool,
-}
-
-/// The texts of a branch's toggle.
-struct Texts {
-    expand: String,
-    collapse: String,
 }
 
 fn write_class<N>(out: &mut HtmlWriter, cell: &Cell<'_, N>) {
@@ -940,18 +1060,6 @@ fn write_tree_cell<N>(
     out.markup("</div>");
 }
 
-/// The name of the event a link of the grid sends without JavaScript: `<event>-<key>`, the key in the hexadecimal
-/// digits of its bytes, as an event's name holds letters, digits and `-` alone.
-fn link_event(event: &str, key: &str) -> String {
-    let mut name = String::with_capacity(event.len() + 1 + 2 * key.len());
-    name.push_str(event);
-    name.push('-');
-    for byte in key.bytes() {
-        name.push_str(&format!("{byte:02x}"));
-    }
-    name
-}
-
 /// The event `event` is, toggle, select, sort or the columns' widths, and the key it names; an error of kind
 /// [`BadRequest`](ErrorKind::BadRequest) for an event the grid does not take.
 fn requested(event: &Event, cx: &EventContext<'_>) -> Result<(&'static str, String)> {
@@ -977,17 +1085,6 @@ fn requested(event: &Event, cx: &EventContext<'_>) -> Result<(&'static str, Stri
         return Ok((ACTION_EVENT, String::new()));
     }
     Err(refused())
-}
-
-fn decode(hex: &str) -> Option<String> {
-    if hex.is_empty() || !hex.len().is_multiple_of(2) || hex.len() > 2 * MOST_KEY {
-        return None;
-    }
-    let bytes = (0..hex.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok())
-        .collect::<Option<Vec<_>>>()?;
-    String::from_utf8(bytes).ok()
 }
 
 impl<S, P, L, C> Component<S> for TreeGrid<S, P, L, C>
@@ -1019,10 +1116,7 @@ where
         let cells = self.cells(markup, cx)?;
         let rows = self.rows(state, grid)?;
         let icons = (self.icons)(state);
-        let texts = Texts {
-            expand: cx.text("antilia-tree-expand")?,
-            collapse: cx.text("antilia-tree-collapse")?,
-        };
+        let texts = Texts::of(cx)?;
         let label = self.label.as_deref().map(|key| cx.text(key)).transpose()?;
         let empty = rows.is_empty().then(|| cx.text("antilia-tree-empty")).transpose()?;
         cx.append_attribute("class", "antilia-tree-grid", " ");
@@ -1061,6 +1155,8 @@ where
             if self.json {
                 let url = crate::input::without_state(&cx.resource_url(CHILDREN_RESOURCE));
                 cx.set_attribute("data-antilia-tree-children", &url);
+                let prefix = nodes_prefix(cx.path().as_str());
+                cx.set_attribute(NODES_ATTRIBUTE, &prefix);
                 cx.set_ajax_attributes(TOGGLE_EVENT, AjaxAttributes::new().no_veil());
             }
         }
@@ -1088,8 +1184,9 @@ where
             .iter()
             .position(|row| self.is_selectable(row) && grid.selected.as_deref() == Some(row.key.as_str()))
             .unwrap_or(0);
+        let path = cx.path().clone();
         for (index, row) in rows.iter().enumerate() {
-            self.write_row(row, &cells, grid, &icons, &texts, index == focused, cx)?;
+            self.write_row(row, &cells, grid, &icons, &texts, index == focused, &path, None, cx)?;
         }
         if let Some(empty) = empty {
             let out = cx.out();
@@ -1111,6 +1208,11 @@ where
 
     fn has_markup_id(&self) -> bool {
         true
+    }
+
+    /// The rows, at `nodes:<key>`.
+    fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        (id == NODES_SEGMENT).then(|| Child::owned(Box::new(Rows { grid: self, markup }), node_markup("row")))
     }
 
     fn on_event<'a>(
@@ -1174,20 +1276,5 @@ impl<S, P: TreeProvider<S>, L, C> fmt::Debug for TreeGrid<S, P, L, C> {
             .field("height", &self.height)
             .field("resizing", &self.resizing)
             .finish_non_exhaustive()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_links_event_names_its_key_in_hexadecimal_and_back() {
-        assert_eq!(link_event(TOGGLE_EVENT, "a/b"), "toggle-612f62");
-        assert_eq!(decode("612f62").as_deref(), Some("a/b"));
-        assert_eq!(decode("6"), None);
-        assert_eq!(decode("zz"), None);
-        assert_eq!(decode(""), None);
-        assert_eq!(decode(&"61".repeat(MOST_KEY + 1)), None);
     }
 }
