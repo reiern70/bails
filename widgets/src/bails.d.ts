@@ -23,6 +23,9 @@ interface BailsClient {
 	 */
 	fire(element: Element, event: string, fields?: Record<string, unknown>, veil?: Element): boolean;
 
+	/** Sends `event` as `fire`, as the page is left: at once, in a request that outlives the page, whose answer nothing hears. */
+	leave(element: Element, event: string, fields?: Record<string, unknown>): boolean;
+
 	/** The nonce of the page's Content Security Policy, for a style sheet of the application's own code. */
 	readonly nonce?: string;
 

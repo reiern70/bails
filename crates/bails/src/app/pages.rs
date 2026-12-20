@@ -64,6 +64,9 @@ pub(crate) enum EventRender {
     /// Beside an Ajax submit's upload on its way (#811), which spent the render or will: spent by none, and the event
     /// makes no version, so it must leave the page's state as it was. With the token of the version it is of.
     Beside(StateToken),
+    /// As the page is left (#1219): spent by none, and what the event makes is saved over the version it is of, whose
+    /// token this is.
+    Leaving(StateToken),
     /// Spent by a submit sent again (#1043), on the version the submit before it made, for the version of this number;
     /// with the token of the version it is of.
     Next(u32, StateToken),
@@ -466,10 +469,15 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 EventRender::Spent(Spent::First(_), _)
                 | EventRender::Unspent(..)
                 | EventRender::Beside(_)
+                | EventRender::Leaving(_)
                 | EventRender::Next(..) => {}
             }
             let beside = match &render {
                 EventRender::Beside(token) => Some(token.clone()),
+                _ => None,
+            };
+            let leaving = match &render {
+                EventRender::Leaving(token) => Some(token.clone()),
                 _ => None,
             };
             let targets = [target.clone()];
@@ -515,6 +523,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 EventRender::Spent(Spent::First(version), _) => version,
                 EventRender::Spent(Spent::Again(_) | Spent::Clashed, _) => unreachable!("answered above"),
                 EventRender::Beside(_) => stored.key.version,
+                EventRender::Leaving(_) => {
+                    // The browser may drop the connection as the page goes.
+                    app.detach(exchange);
+                    stored.key.version
+                }
                 EventRender::Next(version, _) => version,
                 EventRender::Unspent(id, token) => {
                     let (version, render) = match app.spend(exchange, &stored.key, id).await? {
@@ -664,15 +677,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     version,
                     tab: exchange.tab(),
                 };
-                let went = Outcome::Went(url.clone());
-                let sealed = seal::<P>(app, route, &page.state, &seen, &mut feedback, Some(&went))?;
+                // The browser follows no redirect of a page it left (#1219).
+                let went = leaving.is_none().then(|| Outcome::Went(url.clone()));
+                let sealed = seal::<P>(app, route, &page.state, &seen, &mut feedback, went.as_ref())?;
                 let made = (key.instance, version);
                 if listening(app) {
                     let changed = changed(
                         &stored.state,
                         (&before_feedback, before_outcome.as_ref()),
                         &sealed,
-                        (&feedback, Some(&went)),
+                        (&feedback, went.as_ref()),
                     );
                     let heard = EventInfo::new(&target, event.name(), false);
                     tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
@@ -753,6 +767,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
             app.completing(exchange).await?;
             let kept = if let Some(token) = &beside {
                 Some(token.clone())
+            } else if unchanged && leaving.is_some() {
+                leaving.clone()
             } else if unchanged {
                 app.keep_made(exchange).await?
             } else {
