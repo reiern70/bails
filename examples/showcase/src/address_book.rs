@@ -8,12 +8,14 @@ use antilia_widgets::font_awesome::{
 use antilia_widgets::table::{BodyHeight, Column, Export, Place, Reading, Resizing, Selection, TableData};
 use antilia_widgets::{
     Autocomplete, Button, ButtonOptions, ButtonSize, ButtonVariant, ChoiceProvider, CollapsibleActions,
-    CollapsiblePanel, DatePicker, Dialog, DialogSize, DialogState, Dropdown, SplitPanel, SplitSize, SplitState, fields,
+    CollapsiblePanel, DatePicker, Dialog, DialogSize, DialogState, Dropdown, Scrollbar, ScrollbarAxis, SplitPanel,
+    SplitSize, SplitState, fields,
 };
 use bails::form::{Email, ValidationError};
 use bails::{
     Answer, Args, BoxFuture, CheckBox, Component, ComponentExt, Container, DataPage, Download, DownloadMode,
-    EventContext, Form, InState, Label, Lens, Link, ListView, Loaded, PageContext, Result, TextField, lens, template,
+    EventContext, Form, InState, Label, Lens, Link, ListView, Loaded, PageContext, Result, TextField, TrustedHtml,
+    lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +37,10 @@ struct ContactFacet;
 
 /// The rows a page of the table shows.
 const PER_PAGE: u64 = 25;
+
+/// The row of a value a find bar suggests, with how many contacts have it.
+const SUGGESTION_ROW: &str = "<span class=\"contacts-facet__suggestion\">{{@label}}\
+                              <span class=\"contacts-facet__count\">{{count}}</span></span>";
 
 /// The choices of how many rows a page shows.
 const ROWS_PER_PAGE: [u64; 3] = [25, 50, 100];
@@ -84,7 +90,7 @@ pub struct AddressBook {
 pub struct FacetState {
     pub expanded: bool,
     /// What its find bar picked, which becomes a value chosen at once.
-    pub find: Option<String>,
+    pub find: Option<FacetValue>,
     /// Its values listed with a check box: those chosen, then the most common others.
     pub listed: Vec<Listed>,
 }
@@ -193,7 +199,7 @@ impl AddressBook {
     /// Chooses the value the find bar of `facet` picked, and empties the bar.
     fn picked(&mut self, facet: Facet, cx: &mut EventContext<'_>) {
         if let Some(value) = self.facet_mut(facet).find.take() {
-            self.change(|filter| filter.choose(facet, &value, true), cx);
+            self.change(|filter| filter.choose(facet, &value.id, true), cx);
         }
     }
 
@@ -568,33 +574,37 @@ fn facet(facet: Facet) -> impl Component<View> {
                 }),
                 find: Autocomplete::new(InState(Find(facet)), FacetChoices(facet))
                     .max_choices(MAX_FOUND)
+                    .row(TrustedHtml::trust(SUGGESTION_ROW))
                     .configure(move |options| {
                         options.placeholder = Some(text(&format!("contacts-facet-{}-find", facet.key())));
                         options.min_length = Some(0);
                     })
                     .on_update("change", move |page: &mut View, cx| page.picked(facet, cx)),
-                values: ListView::new(
-                    move |page: &View| page.facet(facet).listed.iter().map(|value| value.id.clone()).collect(),
-                    move |id: String| {
-                        let counted = id.clone();
-                        contact_facet::collapsible::Values {
-                            chosen: CheckBox::new(InState(Chosen(facet, id.clone())))
-                                .on_update("change", move |page: &mut View, cx| page.ticked(facet, cx)),
-                            label: Label::new(move |_: &View| facet.label(&id)),
-                            count: Label::new(move |page: &View| {
-                                page.data().values[index(facet)]
-                                    .iter()
-                                    .find(|value| value.id == counted)
-                                    .map_or(0, |value| value.count)
-                                    .to_string()
-                            }),
-                        }
-                    },
-                ),
-                more: Label::new(move |page: &View| {
-                    text_with("contacts-facet-more", &Args::new().with("count", unlisted(facet, page)))
-                })
-                .visible_when(move |page: &View| unlisted(facet, page) > 0),
+                list: Scrollbar::new(Container::new(contact_facet::collapsible::List {
+                    values: ListView::new(
+                        move |page: &View| page.facet(facet).listed.iter().map(|value| value.id.clone()).collect(),
+                        move |id: String| {
+                            let counted = id.clone();
+                            contact_facet::collapsible::list::Values {
+                                chosen: CheckBox::new(InState(Chosen(facet, id.clone())))
+                                    .on_update("change", move |page: &mut View, cx| page.ticked(facet, cx)),
+                                label: Label::new(move |_: &View| facet.label(&id)),
+                                count: Label::new(move |page: &View| {
+                                    page.data().values[index(facet)]
+                                        .iter()
+                                        .find(|value| value.id == counted)
+                                        .map_or(0, |value| value.count)
+                                        .to_string()
+                                }),
+                            }
+                        },
+                    ),
+                    more: Label::new(move |page: &View| {
+                        text_with("contacts-facet-more", &Args::new().with("count", unlisted(facet, page)))
+                    })
+                    .visible_when(move |page: &View| unlisted(facet, page) > 0),
+                }))
+                .axis(ScrollbarAxis::Y),
             }),
     }
 }
@@ -625,13 +635,13 @@ impl Lens<AddressBook> for Expanded {
 struct Find(Facet);
 
 impl Lens<AddressBook> for Find {
-    type Target = Option<String>;
+    type Target = Option<FacetValue>;
 
-    fn get<'s>(&self, book: &'s AddressBook) -> Option<&'s Option<String>> {
+    fn get<'s>(&self, book: &'s AddressBook) -> Option<&'s Option<FacetValue>> {
         Some(&book.facet(self.0).find)
     }
 
-    fn get_mut<'s>(&self, book: &'s mut AddressBook) -> Option<&'s mut Option<String>> {
+    fn get_mut<'s>(&self, book: &'s mut AddressBook) -> Option<&'s mut Option<FacetValue>> {
         Some(&mut book.facet_mut(self.0).find)
     }
 }
@@ -679,7 +689,7 @@ impl FacetChoices {
 }
 
 impl ChoiceProvider<View> for FacetChoices {
-    type Choice = String;
+    type Choice = FacetValue;
 
     fn search<'a>(
         &'a self,
@@ -687,26 +697,36 @@ impl ChoiceProvider<View> for FacetChoices {
         max: usize,
         page: &'a View,
         cx: &'a PageContext<'_>,
-    ) -> BoxFuture<'a, Result<Vec<String>>> {
+    ) -> BoxFuture<'a, Result<Vec<FacetValue>>> {
         Box::pin(async move {
-            Ok(self
-                .found(term, page, &ContactChanges::of(cx.session()))
-                .into_iter()
-                .take(max)
-                .map(|value| value.id)
-                .collect())
+            let mut found = self.found(term, page, &ContactChanges::of(cx.session()));
+            found.truncate(max);
+            Ok(found)
         })
     }
 
-    fn key(&self, value: &String) -> String {
-        value.clone()
+    fn key(&self, value: &FacetValue) -> String {
+        value.id.clone()
     }
 
-    fn label(&self, value: &String) -> String {
-        self.0.label(value)
+    fn label(&self, value: &FacetValue) -> String {
+        value.label.clone()
     }
 
-    fn choice<'a>(&'a self, key: &'a str, page: &'a View, _cx: &'a PageContext<'_>) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async move { (self.0.holds(key) && !page.filter().is_chosen(self.0, key)).then(|| key.to_owned()) })
+    fn choice<'a>(
+        &'a self,
+        key: &'a str,
+        page: &'a View,
+        cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, Option<FacetValue>> {
+        Box::pin(async move {
+            self.found("", page, &ContactChanges::of(cx.session()))
+                .into_iter()
+                .find(|value| value.id == key)
+        })
+    }
+
+    fn field(&self, value: &FacetValue, name: &str) -> Option<String> {
+        (name == "count").then(|| value.count.to_string())
     }
 }
