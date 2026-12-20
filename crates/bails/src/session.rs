@@ -225,9 +225,12 @@ use crate::{
 };
 
 mod by_expiry;
+mod sign_in;
 mod spill;
 
 use by_expiry::ByExpiry;
+pub(crate) use sign_in::{Answered, Asked, SignInCell, SignIns};
+pub use sign_in::{HOST_SIGN_IN_COOKIE, SIGN_IN_COOKIE, SignInStore, SignedIn, TokenHash};
 use spill::Disk;
 pub use spill::SpillLimits;
 
@@ -1081,6 +1084,8 @@ pub(crate) struct RequestSession {
     /// The user a login renewed the session for (#578), as the application names them: the store claims the new id
     /// for them.
     claim: Option<String>,
+    /// What the handlers asked of the sign-in that outlasts the session (#1127).
+    sign_in: Option<Asked>,
 }
 
 impl RequestSession {
@@ -1114,6 +1119,7 @@ impl RequestSession {
             remembers: false,
             touched: false,
             claim: None,
+            sign_in: None,
         }
     }
 
@@ -1223,6 +1229,17 @@ impl RequestSession {
         self.destination = None;
         self.remembers = false;
         self.claim = None;
+        self.sign_in = Some(Asked::Leave);
+    }
+
+    /// Keeps a sign-in of `user` that outlasts the session (#1127).
+    pub(crate) fn stay_signed_in(&mut self, user: &str) {
+        self.sign_in = Some(Asked::Stay(user.to_owned()));
+    }
+
+    /// What the handlers asked of the sign-in that outlasts the session, once.
+    pub(crate) fn take_sign_in(&mut self) -> Option<Asked> {
+        self.sign_in.take()
     }
 
     /// The id whose record the request found ended, and took from the store, and why (#181), once.
@@ -1436,6 +1453,8 @@ pub(crate) struct SessionCell {
     cookies: crate::cookie::AnswerCookies,
     /// The status and the headers the request's page gives its answer (#1122).
     page_answer: crate::page_answer::PageAnswer,
+    /// What the answer does with the sign-in's cookie (#1127).
+    sign_in: SignInCell,
 }
 
 impl SessionCell {
@@ -1446,6 +1465,7 @@ impl SessionCell {
             keeps_new: false,
             cookies: crate::cookie::AnswerCookies::default(),
             page_answer: Default::default(),
+            sign_in: SignInCell::default(),
         }
     }
 
@@ -1458,6 +1478,17 @@ impl SessionCell {
     /// The cookies the request's handlers set, which its answer gets (#239).
     pub(crate) fn cookies(&self) -> &crate::cookie::AnswerCookies {
         &self.cookies
+    }
+
+    /// The same cell, whose answer does `answered` with the sign-in's cookie (#1127).
+    pub(crate) fn signed_in(mut self, answered: Answered) -> Self {
+        self.sign_in = SignInCell::new(answered);
+        self
+    }
+
+    /// What the answer does with the sign-in's cookie (#1127).
+    pub(crate) fn sign_in(&self) -> &SignInCell {
+        &self.sign_in
     }
 
     /// The status and the headers the request's page gives its answer (#1122).
