@@ -57,6 +57,7 @@ import {
 } from 'tiptap';
 import { highlight } from './shared/code-highlight.ts';
 import { imageSize, imageType } from './shared/image-headers.ts';
+import { onLeave, onTextHeard } from './shared/leaving.ts';
 import { countName, counted, countPasted, type Counted, LOSSES, lossesOf, lostOf, type Loss, stylesToElements, withoutInlineAttributes } from './shared/pasted-html.ts';
 import { onlyPicture } from './shared/pasted-picture.ts';
 
@@ -211,9 +212,13 @@ interface RichEditor {
 	status: HTMLElement | null;
 	options: Options;
 	/** The HTML the server last heard. */
-	text: string;
+	text: string | null;
 	/** The state the server last heard, as its fields. */
 	sent: string;
+	/** The text the server answered it has. */
+	heard: string | null;
+	/** What was last sent as the page was left. */
+	left: string;
 	timer: number;
 	focused: boolean;
 	/** The tool whose menu or form is open. */
@@ -709,9 +714,32 @@ function send(host: HTMLElement, event: string): void {
 	}
 }
 
+/** Sends what the server has not answered it has, as the page is left. */
+function leave(): void {
+	for (const [host, rich] of editors) {
+		const { fields, key, text } = fieldsOf(rich);
+		const left = JSON.stringify([key, text]);
+		if ((text === rich.heard && key === rich.sent) || left === rich.left || rich.options.disabled) {
+			continue;
+		}
+		if (text !== rich.heard) {
+			fields.text = text;
+		}
+		if (window.Bails?.leave(host, 'rich-text-change', fields)) {
+			rich.left = left;
+			// Should the page stay, its version holds this text: the next change tells its own, whatever it is.
+			rich.text = null;
+			rich.heard = null;
+		}
+	}
+}
+
+const leaving = onLeave(leave);
+
 function later(host: HTMLElement): void {
 	const rich = editors.get(host);
 	if (rich) {
+		leaving.armed();
 		window.clearTimeout(rich.timer);
 		rich.timer = window.setTimeout(() => send(host, 'rich-text-change'), WAIT);
 	}
@@ -1646,6 +1674,8 @@ function draw(host: HTMLElement): void {
 		options,
 		text: textOf(editor, options),
 		sent: '',
+		heard: textOf(editor, options),
+		left: '',
 		timer: 0,
 		focused: false,
 		open: null,
@@ -3603,6 +3633,12 @@ function start(): void {
 	bails?.onNodeRemoving((element) => {
 		for (const host of hostsIn(element)) {
 			forget(host);
+		}
+	});
+	onTextHeard((element, text) => {
+		const rich = editors.get(element as HTMLElement);
+		if (rich) {
+			rich.heard = text;
 		}
 	});
 	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE ?? '/ajax/call/done', () => scan(document));

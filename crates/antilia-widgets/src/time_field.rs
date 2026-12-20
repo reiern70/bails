@@ -342,7 +342,7 @@ impl<L, T, K> TimeField<L, T, K> {
     {
         let text = input.first().map_or("", |sent| sent.trim());
         if text.is_empty() {
-            if self.required {
+            if self.required || cx.is_required() {
                 return Err(input::required());
             }
             self.lens.write(state, T::empty().ok_or_else(input::required)?);
