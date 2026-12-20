@@ -8,6 +8,7 @@ use super::{FormPart, STYLE};
 use crate::ajax::{CANCEL_EVENT, EDITOR_ATTRIBUTE, EVENT_ATTRIBUTE_PREFIX, SAVE_EVENT};
 use crate::component::{ChangeKind, no_such_event};
 use crate::components::LabelValue;
+use crate::handler::{Awaited, EventHandler};
 use crate::{
     Answer, Binding, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Given, Head, Markup, Model, Params,
     Place, RenderContext, ResourceBody, ResourceContext, Result,
@@ -26,7 +27,7 @@ const EMPTY_TEXT: &str = "…";
 const KEPT_ATTRIBUTES: [&str; 7] = ["id", "class", "style", "title", "lang", "dir", "hidden"];
 
 type TextFn<S> = Box<dyn Fn(&S, &RenderContext<'_>) -> Result<String> + Send + Sync>;
-type HandlerFn<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
+type HandlerFn<S> = Box<dyn EventHandler<S>>;
 
 /// A label that becomes a field when it is clicked, and a label again once the field is left or Enter is pressed, as
 /// Wicket's `AjaxEditableLabel`, `AjaxEditableMultiLineLabel` and `AjaxEditableChoiceLabel` (#1133). Escape gives up
@@ -159,10 +160,28 @@ impl<S, O, C, K> EditableLabel<S, O, C, K> {
         self
     }
 
+    /// [`on_save`](Self::on_save) with a handler that gives a future (#1318): see [`handler`](crate::handler).
+    pub fn on_save_async<F>(mut self, handler: F) -> Self
+    where
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.on_save = Some(Box::new(Awaited(handler)));
+        self
+    }
+
     /// Runs `handler` when the editor refused its input, once its message was added, as Wicket's `onError`: it adds
     /// the components that show the message. What it changes in the state is dropped with the input.
     pub fn on_error(mut self, handler: impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static) -> Self {
         self.on_error = Some(Box::new(handler));
+        self
+    }
+
+    /// [`on_error`](Self::on_error) with a handler that gives a future (#1318): see [`handler`](crate::handler).
+    pub fn on_error_async<F>(mut self, handler: F) -> Self
+    where
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.on_error = Some(Box::new(Awaited(handler)));
         self
     }
 }
@@ -269,7 +288,7 @@ where
                     }
                     let handler = if saved { &self.on_save } else { &self.on_error };
                     if let Some(handler) = handler {
-                        handler(state, cx);
+                        handler.handle(state, cx).await;
                     }
                     Ok(())
                 });
