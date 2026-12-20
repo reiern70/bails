@@ -133,6 +133,13 @@ pub trait UploadStore: Send + Sync + 'static {
 
     /// The records of all uploads kept.
     fn records(&self) -> io::Result<Vec<UploadRecord>>;
+
+    /// The bytes free where the uploads are kept, of which
+    /// [`min_free_space`](super::UploadsBuilder::min_free_space) stay free; `None`, the default, when the store
+    /// cannot tell. A store around another passes its answer on.
+    fn free_space(&self) -> io::Result<Option<u64>> {
+        Ok(None)
+    }
 }
 
 /// An [`UploadStore`] in a folder: each upload's bytes in a file named after its id, and its record beside it, as
@@ -257,6 +264,10 @@ impl UploadStore for DiskStore {
             }
         }
         Ok(records)
+    }
+
+    fn free_space(&self) -> io::Result<Option<u64>> {
+        fs4::available_space(&self.folder).map(Some)
     }
 }
 

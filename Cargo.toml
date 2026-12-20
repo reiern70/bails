@@ -74,6 +74,8 @@ icu_locale_core = { version = "2.4", default-features = false }
 # rest of an application's logs, rather than to the standard error of a debug build.
 icu_provider = { version = "2.4", default-features = false, features = ["logging"] }
 fluent-bundle = "0.16"
+# The free space of the disk the uploads are kept on (#1178), without unsafe code here.
+fs4 = { version = "1", default-features = false }
 fluent-langneg = "0.13"
 fluent-syntax = "0.12"
 form_urlencoded = "1"
