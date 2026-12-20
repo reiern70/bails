@@ -57,6 +57,7 @@ import {
 } from 'tiptap';
 import { highlight } from './shared/code-highlight.ts';
 import { imageSize, imageType } from './shared/image-headers.ts';
+import { announce, type Sends, sendsOf, tellChange } from './shared/editor-sends.ts';
 import { onLeave, onTextHeard } from './shared/leaving.ts';
 import { countName, counted, countPasted, type Counted, LOSSES, lossesOf, lostOf, type Loss, stylesToElements, withoutInlineAttributes } from './shared/pasted-html.ts';
 import { onlyPicture } from './shared/pasted-picture.ts';
@@ -169,6 +170,7 @@ interface Options {
 	/** Whether the server's proofreader checks the text. */
 	proofread: boolean;
 	suggesters: Suggester[];
+	sends: Sends;
 }
 
 /** The limits of the images the user uploads, as the server gives them. */
@@ -221,6 +223,8 @@ interface RichEditor {
 	left: string;
 	timer: number;
 	focused: boolean;
+	/** The text as the editor took the focus. */
+	entered: string | null;
 	/** The tool whose menu or form is open. */
 	open: HTMLButtonElement | null;
 	/** The uploads running, to cancel as the page takes the editor away. */
@@ -306,7 +310,8 @@ function optionsOf(host: HTMLElement): Options | null {
 		images: imageLimits(raw.images),
 		attachments: attachmentLimits(raw.attachments),
 		proofread: flag('proofread'),
-		suggesters: suggestersOf(raw.suggesters)
+		suggesters: suggestersOf(raw.suggesters),
+		sends: sendsOf(raw.sends, WAIT)
 	};
 }
 
@@ -719,7 +724,7 @@ function leave(): void {
 	for (const [host, rich] of editors) {
 		const { fields, key, text } = fieldsOf(rich);
 		const left = JSON.stringify([key, text]);
-		if ((text === rich.heard && key === rich.sent) || left === rich.left || rich.options.disabled) {
+		if ((text === rich.heard && key === rich.sent) || left === rich.left || rich.options.disabled || !rich.options.sends.leave) {
 			continue;
 		}
 		if (text !== rich.heard) {
@@ -736,12 +741,20 @@ function leave(): void {
 
 const leaving = onLeave(leave);
 
-function later(host: HTMLElement): void {
+/** Sends the state once the user pauses, as the options say for `what` they did. */
+function later(host: HTMLElement, what: 'text' | 'selection' | 'scroll'): void {
 	const rich = editors.get(host);
-	if (rich) {
+	if (!rich) {
+		return;
+	}
+	const sends = rich.options.sends;
+	if (sends.leave) {
 		leaving.armed();
+	}
+	const wait = sends[what];
+	if (wait !== null) {
 		window.clearTimeout(rich.timer);
-		rich.timer = window.setTimeout(() => send(host, 'rich-text-change'), WAIT);
+		rich.timer = window.setTimeout(() => send(host, 'rich-text-change'), wait);
 	}
 }
 
@@ -1529,7 +1542,8 @@ function wire(rich: RichEditor): void {
 		'scroll',
 		() => {
 			placeBubble(rich);
-			later(host);
+			later(host, 'scroll');
+			announce(host, 'antilia-rich-text-editor:scroll', { scroll: { top: rich.content.scrollTop, left: rich.content.scrollLeft } });
 		},
 		{ passive: true }
 	);
@@ -1595,6 +1609,7 @@ function draw(host: HTMLElement): void {
 			handleKeyDown: (_view: unknown, event: KeyboardEvent) => {
 				if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') {
 					event.preventDefault();
+					announce(host, 'antilia-rich-text-editor:save');
 					send(host, 'rich-text-save');
 					return true;
 				}
@@ -1654,10 +1669,17 @@ function draw(host: HTMLElement): void {
 				if (!rich.pasting) {
 					notice(rich, '');
 				}
-				later(host);
+				later(host, 'text');
+				announce(host, 'antilia-rich-text-editor:text', { text: area.value });
 			}
 		},
-		onSelectionUpdate: () => later(host),
+		onSelectionUpdate: ({ transaction }: { transaction: { docChanged: boolean } }) => {
+			if (rich && !transaction.docChanged) {
+				later(host, 'selection');
+				const { anchor, head } = rich.editor.state.selection;
+				announce(host, 'antilia-rich-text-editor:select', { selection: { anchor, head } });
+			}
+		},
 		onTransaction: () => {
 			if (rich) {
 				refresh(rich);
@@ -1692,6 +1714,7 @@ function draw(host: HTMLElement): void {
 		left: '',
 		timer: 0,
 		focused: false,
+		entered: null,
 		open: null,
 		uploads: new Set(),
 		messageTimer: 0,
@@ -1738,6 +1761,7 @@ function draw(host: HTMLElement): void {
 		content.scrollLeft = shown.left;
 		drawn.sent = fieldsOf(drawn).key;
 	});
+	announce(host, 'antilia-rich-text-editor:text', { text: textOf(editor, options) });
 }
 
 /** Where an image or a file goes while it uploads: the marks drawn in the text, by the upload's id. */
@@ -3594,7 +3618,9 @@ function focusin(event: FocusEvent): void {
 		placeBubble(rich);
 		if (!rich.focused) {
 			rich.focused = true;
+			rich.entered = rich.area.value;
 			if (!rich.options.disabled) {
+				announce(host, 'antilia-rich-text-editor:focus');
 				window.Bails?.fire(host, 'rich-text-focus');
 			}
 		}
@@ -3611,7 +3637,13 @@ function focusout(event: FocusEvent): void {
 		if (rich.bubble) {
 			rich.bubble.hidden = true;
 		}
-		send(host, 'rich-text-blur');
+		if (!rich.options.disabled) {
+			tellChange(rich.area, rich.entered);
+			announce(host, 'antilia-rich-text-editor:blur');
+		}
+		if (host.hasAttribute('data-bails-on-rich-text-blur')) {
+			send(host, 'rich-text-blur');
+		}
 	}
 }
 
@@ -3641,6 +3673,7 @@ function start(): void {
 	document.addEventListener('focusout', focusout);
 	document.addEventListener('pointerdown', pointerdown);
 	document.addEventListener('click', click);
+	window.addEventListener('pagehide', () => editors.forEach((_, host) => announce(host, 'antilia-rich-text-editor:leave')));
 	document.addEventListener(EXTENSIONS_ADDED, () => scan(document));
 	const bails = window.Bails;
 	bails?.onNodeAdded((element) => scan(element));

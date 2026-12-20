@@ -17,8 +17,9 @@ use bails::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::editor_sends::SentSends;
 use crate::resizable::{self, Bounds, RESIZE_EVENT};
-use crate::{ResizableSize, ResizeAxis, assets, modules, scrollbar};
+use crate::{EditorSends, ResizableSize, ResizeAxis, assets, modules, scrollbar};
 
 /// The event the module sends, a while after the user typed, selected or scrolled, with the view and, when it
 /// changed, the text.
@@ -273,6 +274,8 @@ pub struct CodeEditorOptions {
     /// does ([`on_save`](CodeEditor::on_save)); no by default. The changes are told against the text
     /// [last saved](CodeEditor::saved).
     pub save_on_blur: bool,
+    /// What makes the editor send its state, and after how long.
+    pub sends: EditorSends,
 }
 
 impl Default for CodeEditorOptions {
@@ -287,6 +290,7 @@ impl Default for CodeEditorOptions {
             tab_size: 4,
             resize: Some(ResizeAxis::Vertical),
             save_on_blur: false,
+            sends: EditorSends::default(),
         }
     }
 }
@@ -318,6 +322,8 @@ struct Sent<'a> {
     tab_size: u8,
     disabled: bool,
     save_on_blur: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sends: Option<SentSends>,
     placeholder: Option<String>,
     label: Option<String>,
     phrases: std::collections::BTreeMap<&'static str, String>,
@@ -373,8 +379,8 @@ fn sent_problems(problems: &[CodeProblem], text: impl Fn(&str, &Args) -> Result<
 /// Its template's element is a `<div>`, which holds the `<textarea>` the component writes, named as the field. The
 /// form posts the text; and the module sends it, with the view, a while after the user typed, selected or scrolled
 /// ([`on_change`](Self::on_change)), as the focus leaves the editor ([`on_blur`](Self::on_blur)) and on Ctrl+S
-/// ([`on_save`](Self::on_save)). The text of an editor [read only](CodeEditorOptions::read_only) stays as the server
-/// has it, whatever is sent.
+/// ([`on_save`](Self::on_save)); [`sends`](CodeEditorOptions::sends) chooses among them, and the wait. The text of an
+/// editor [read only](CodeEditorOptions::read_only) stays as the server has it, whatever is sent.
 ///
 /// The browser keeps its editor while an Ajax update writes it with the same options: a text the server changes
 /// shows once it [resets the view](CodeView::reset).
@@ -777,6 +783,7 @@ where
             tab_size: options.tab_size.clamp(1, 16),
             disabled: !enabled,
             save_on_blur: options.save_on_blur,
+            sends: options.sends.sent(),
             placeholder: self.placeholder.as_deref().map(|key| cx.text(key)).transpose()?,
             label: self.label.as_deref().map(|key| cx.text(key)).transpose()?,
             phrases,
@@ -832,6 +839,9 @@ where
                 cx.default_ajax_attributes(event, bails::ajax::AjaxAttributes::new().no_veil());
             }
             for event in [CHANGE_EVENT, FOCUS_EVENT, BLUR_EVENT, SAVE_EVENT] {
+                if event == BLUR_EVENT && !options.sends.blur && self.on_blur.is_none() && self.check.is_none() {
+                    continue;
+                }
                 let url = cx.event_url(event);
                 cx.set_attribute(format!("{}{event}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
             }
