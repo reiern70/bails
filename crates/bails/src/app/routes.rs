@@ -543,6 +543,9 @@ impl Routes {
     }
 }
 
+/// The parameters of a request's URL: those of its path, and of its query.
+pub(crate) type UrlParams<'a> = (Vec<(String, String)>, &'a [(String, String)]);
+
 impl Route {
     /// The path the page or resource is mounted at, as written: `/customers/{id}`.
     pub(crate) fn pattern(&self) -> &str {

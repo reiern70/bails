@@ -18,12 +18,13 @@ use serde::{Deserialize, Serialize};
 
 use super::base::{self, BasePath};
 use super::downloads::ScriptlessDownload;
+use super::expired::Restarted;
 use super::host::KeptTree;
 use super::noscript;
 use super::push::Mark;
 use super::renders::{Again, Made, Spent, new_render};
 use super::routes::{
-    EVENT_PARAM, MountId, RESOURCE_PARAM, Route, STATE_PARAM, STATEFUL_LINKS_PARAM, push_param, with_param,
+    EVENT_PARAM, MountId, RESOURCE_PARAM, Route, STATE_PARAM, STATEFUL_LINKS_PARAM, UrlParams, push_param, with_param,
 };
 use super::security::{AnswerLinkKeys, LINK_NONCE_LEN, MAX_PUSH_PARAMS, REQUEST_PAD_LEN};
 use super::updates::{Rendering, Wanted};
@@ -128,6 +129,18 @@ pub(crate) trait PageHandler: Send + Sync {
         query: &'a [(String, String)],
         notice: bool,
     ) -> BoxFuture<'a, Result<Response<Body>>>;
+
+    /// The page started again from its URL's parameters as version 0 of `instance`, for an event whose version is gone
+    /// (#1126): guarded as a fresh visit, and not saved.
+    fn restart<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        path: Vec<(String, String)>,
+        query: &'a [(String, String)],
+        instance: InstanceId,
+    ) -> BoxFuture<'a, Result<Restarted>>;
 
     /// A stored version of the page's state, rendered again with its data loaded anew: a reload, or the back button.
     fn show<'a>(
@@ -254,64 +267,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
         Box::pin(async move {
             // Before the page reads its data: what is pushed from now on, its connection gets (#139).
             let mark = app.hub.mark();
-            let params = route.params::<P::Params>(path, query)?;
-            // The page and the application's rule may refuse it, or send the browser to sign in, before anything of it
-            // runs (#160).
-            if let Some(answer) = admit::<P>(app, route, exchange, Some(&params), Requested::Visit)? {
-                return Ok(answer);
-            }
-            // The page listeners may refuse the page before anything of it runs (#181).
-            if listening(app) {
-                let start = PageStart::new(
-                    page_type::<P>(),
-                    route.pattern(),
-                    Some(&params),
-                    &exchange.parts.extensions,
-                );
-                ask_pages(&app.page_listeners, |listener| listener.making(&start))?;
-            }
-            // The page's `init` and `load` may send the browser elsewhere, to another page or on to where an intercept
-            // found it going (#270, #296): nothing of the page is kept or rendered then. Never to the page itself with
-            // the parameters of this visit, as the URL they write tells.
-            let going = std::sync::Mutex::new(None);
-            let page_url = exchange.page_url();
-            let itself = route.url(&params).ok();
-            let cx = PageContext::new(exchange, &app.routes, P::template()).showing(crate::page::Going {
-                to: &going,
-                page_url: &page_url,
-                base: exchange.base_path.as_ref(),
-                route,
-                itself: itself.as_deref(),
-            });
-            let state = P::init(params, &cx).await?;
-            if let Some(url) = sent(&going) {
-                return app.redirect(exchange, &url);
-            }
-            let page = load::<P>(state, &cx).await?;
-            if let Some(url) = sent(&going) {
-                return app.redirect(exchange, &url);
-            }
-            let key = StateKey {
-                session: exchange.session_id(),
-                instance: InstanceId::generate(),
-                version: 0,
-                tab: exchange.tab(),
-            };
-            tell::<P>(
-                app,
-                route,
-                exchange,
-                (key.instance, 0),
-                &page.state,
-                |listener, info| {
-                    listener.made(info);
-                },
-            );
-            // Every component of the page is initialized (#766); the page's render makes their calls.
-            crate::configure::forget();
-            let mut calls = Vec::new();
-            let seen = crate::hooks::made(P::build(&page).as_ref(), &page, &mut calls)?;
-            exchange.session.lock().keep_calls(calls);
+            let (key, page, seen) =
+                match start::<P>(app, route, exchange, (path, query), InstanceId::generate()).await? {
+                    Started::Made(key, page, seen) => (key, page, seen),
+                    Started::Answered(response) => return Ok(response),
+                };
             // The request's work is done: the request listeners commit it before its state is written (#181).
             app.completing(exchange).await?;
             let sealed = seal::<P>(app, route, &page.state, &seen, &mut Feedback::new(), None)?;
@@ -344,6 +304,26 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 feedback.push(Message::new(ComponentPath::root(), Level::Warning, text));
             }
             render::<P>(app, route, exchange, page, &token, (&key, size), &feedback, &mark).await
+        })
+    }
+
+    fn restart<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        path: Vec<(String, String)>,
+        query: &'a [(String, String)],
+        instance: InstanceId,
+    ) -> BoxFuture<'a, Result<Restarted>> {
+        Box::pin(async move {
+            Ok(match start::<P>(app, route, exchange, (path, query), instance).await? {
+                Started::Made(key, page, seen) => Restarted::Made(StoredState {
+                    state: seal::<P>(app, route, &page.state, &seen, &mut Feedback::new(), None)?,
+                    key,
+                }),
+                Started::Answered(response) => Restarted::Answered(response),
+            })
         })
     }
 
@@ -503,6 +483,14 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     app.save_unsaved(exchange).await;
                     return own::<P>(app, route, exchange, &stored, token);
                 }
+                // The page started again does not show what the version that is gone did (#1126).
+                (Err(error), _) if exchange.is_restarted() => {
+                    return Err(Error::new(
+                        ErrorKind::Expired,
+                        "the page's state is gone, and the page started again has no such component",
+                    )
+                    .with_source(error));
+                }
                 (Err(error), _) => return Err(error),
             };
             // The components the page holds before the event, which the event may remove (#766).
@@ -519,7 +507,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 EventRender::Beside(_) => stored.key.version,
                 EventRender::Next(version, _) => version,
                 EventRender::Unspent(id, token) => {
-                    let (version, render) = match app.spend(&stored.key, id).await? {
+                    let (version, render) = match app.spend(exchange, &stored.key, id).await? {
                         Spent::First(version) => {
                             let render = RenderKey {
                                 session: stored.key.session.clone(),
@@ -691,7 +679,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
             }
             // After a login or a logout, the next version is kept under the session's new id, and the whole page
             // renders anew, with the new tokens, as after a change of the language.
-            let anew = exchange.session.lock().moved() || language != exchange.language || restyled;
+            let renewed = exchange.session.lock().moved() || language != exchange.language || restyled;
+            // The browser shows the version that is gone, so the page started again renders whole too (#1126).
+            let anew = renewed || exchange.is_restarted();
             let wanted = requested.filter(|_| !anew).map(Wanted::read).transpose()?.flatten();
             if rejected {
                 // A form refused its input after writing some of it: the state goes back to the stored one.
@@ -777,7 +767,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let base = base_url::<P>(app, route, exchange, &page.state)?;
             let url = version_url(exchange, &base, token.as_str());
             // A redirect, a login, a logout or a change of the language drops the download the handler ordered (#179).
-            let download = download.filter(|_| !anew);
+            let download = download.filter(|_| !renewed);
             let Some(wanted) = wanted else {
                 // The page's new version, which the browser loads, makes the calls that follow it (#63).
                 exchange.session.lock().keep_calls(kept_calls);
@@ -1053,7 +1043,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 let key = StateKey {
                     session: exchange.session_id(),
                     instance: stored.key.instance,
-                    version: app.next_version(&stored.key).await?,
+                    version: app.next_version(exchange, &stored.key).await?,
                     tab: exchange.tab(),
                 };
                 let token = app
@@ -1102,6 +1092,83 @@ fn admit<P: DataPage>(
         Requested::ComponentResource => app.access.answer_resource(app, exchange, access, &cx),
         _ => app.access.answer_page(app, exchange, access, &cx),
     }
+}
+
+/// A page started from its URL's parameters.
+enum Started<P: DataPage> {
+    /// Version 0 of its instance, not saved yet, with the components it was made with.
+    Made(StateKey, Loaded<P::State, P::Data>, crate::hooks::Kept),
+    /// It was refused, or sent the browser elsewhere.
+    Answered(Response<Body>),
+}
+
+/// Starts the page of the URL's parameters, `path` and `query`, as version 0 of `instance`, and loads its data.
+async fn start<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    (path, query): UrlParams<'_>,
+    instance: InstanceId,
+) -> Result<Started<P>> {
+    let params = route.params::<P::Params>(path, query)?;
+    // The page and the application's rule may refuse it, or send the browser to sign in, before anything of it
+    // runs (#160).
+    if let Some(answer) = admit::<P>(app, route, exchange, Some(&params), Requested::Visit)? {
+        return Ok(Started::Answered(answer));
+    }
+    // The page listeners may refuse the page before anything of it runs (#181).
+    if listening(app) {
+        let start = PageStart::new(
+            page_type::<P>(),
+            route.pattern(),
+            Some(&params),
+            &exchange.parts.extensions,
+        );
+        ask_pages(&app.page_listeners, |listener| listener.making(&start))?;
+    }
+    // The page's `init` and `load` may send the browser elsewhere, to another page or on to where an intercept
+    // found it going (#270, #296): nothing of the page is kept or rendered then. Never to the page itself with
+    // the parameters of this visit, as the URL they write tells.
+    let going = std::sync::Mutex::new(None);
+    let page_url = exchange.page_url();
+    let itself = route.url(&params).ok();
+    let cx = PageContext::new(exchange, &app.routes, P::template()).showing(crate::page::Going {
+        to: &going,
+        page_url: &page_url,
+        base: exchange.base_path.as_ref(),
+        route,
+        itself: itself.as_deref(),
+    });
+    let state = P::init(params, &cx).await?;
+    if let Some(url) = sent(&going) {
+        return Ok(Started::Answered(app.redirect(exchange, &url)?));
+    }
+    let page = load::<P>(state, &cx).await?;
+    if let Some(url) = sent(&going) {
+        return Ok(Started::Answered(app.redirect(exchange, &url)?));
+    }
+    let key = StateKey {
+        session: exchange.session_id(),
+        instance,
+        version: 0,
+        tab: exchange.tab(),
+    };
+    tell::<P>(
+        app,
+        route,
+        exchange,
+        (key.instance, 0),
+        &page.state,
+        |listener, info| {
+            listener.made(info);
+        },
+    );
+    // Every component of the page is initialized (#766); the page's render makes their calls.
+    crate::configure::forget();
+    let mut calls = Vec::new();
+    let seen = crate::hooks::made(P::build(&page).as_ref(), &page, &mut calls)?;
+    exchange.session.lock().keep_calls(calls);
+    Ok(Started::Made(key, page, seen))
 }
 
 /// The page's URL for `state` without Bails' own parameters: the URL of the parameters the page gives for it
@@ -1328,7 +1395,7 @@ async fn stale<P: DataPage>(
             let key = StateKey {
                 session: exchange.session_id(),
                 instance: stored.key.instance,
-                version: app.next_version(&stored.key).await?,
+                version: app.next_version(exchange, &stored.key).await?,
                 tab: exchange.tab(),
             };
             let token = app
@@ -1361,7 +1428,7 @@ async fn follow<P: DataPage>(
 ) -> Result<Followed> {
     for _ in 0..SENT_TWICE_LIMIT {
         let next = render.next(made.key.version);
-        let (version, next) = match app.spend(&made.key, next.render).await? {
+        let (version, next) = match app.spend(exchange, &made.key, next.render).await? {
             Spent::First(version) => (version, next),
             Spent::Again(again) => match stale::<P>(app, route, exchange, &made, &token, &again, true, true).await? {
                 Stale::Answered(response) => return Ok(Followed::Answered(response)),
@@ -2442,6 +2509,18 @@ impl PageHandler for () {
         _: bool,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         unreachable!("a route of the routes' tests")
+    }
+
+    fn restart<'a>(
+        &'a self,
+        _: &'a Inner,
+        _: &'a Route,
+        _: &'a Exchange,
+        _: Vec<(String, String)>,
+        _: &'a [(String, String)],
+        _: InstanceId,
+    ) -> BoxFuture<'a, Result<Restarted>> {
+        unreachable!("the tests start no page")
     }
 
     fn show<'a>(
