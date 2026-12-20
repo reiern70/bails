@@ -908,7 +908,7 @@ mod tests {
             columns: Some(ColumnsState {
                 order: vec![String::new(), "name".to_owned()],
                 hidden: None,
-                widths: std::collections::BTreeMap::new(),
+                ..ColumnsState::default()
             }),
         }
     }

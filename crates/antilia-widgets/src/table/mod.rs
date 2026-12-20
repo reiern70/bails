@@ -489,11 +489,14 @@ impl Reading {
 
     /// The sort `table` asks for, as the reading takes it.
     fn sort_of<'t, F>(&self, table: &'t bails::table::TableState<F>) -> Option<&'t Sort> {
-        table.sort().filter(|sort| {
-            self.sortable
-                .as_ref()
-                .is_none_or(|keys| keys.iter().any(|key| *key == sort.key))
-        })
+        table.sort().filter(|sort| self.sorts_by(&sort.key))
+    }
+
+    /// Whether the reading takes a sort by `key`.
+    pub(crate) fn sorts_by(&self, key: &str) -> bool {
+        self.sortable
+            .as_ref()
+            .is_none_or(|keys| keys.iter().any(|own| own == key))
     }
 
     /// Reads the rows `state` asks for from `provider`: how many its filter keeps, then those of its page, the last
@@ -1006,7 +1009,8 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     }
 
     /// The same table, which keeps its columns as the user arranges them in `kept`, beyond the page's state: it reads
-    /// them from there when its state has none, and keeps them there whenever the user chooses, moves or resizes them.
+    /// them from there when its state has none, and keeps them there whenever the user chooses, moves or resizes them,
+    /// with the sort and the rows a page the user chooses, which [`KeptColumns::restore`] gives back to the page.
     pub fn keep_columns(mut self, kept: KeptColumns) -> Self {
         self.arranging.kept = Some(kept);
         self
@@ -1875,6 +1879,21 @@ where
         Ok(())
     }
 
+    /// Keeps what `change` changes of what the user chose in the table's store, when it has one, and in its state.
+    fn remember(&self, change: impl FnOnce(&mut ColumnsState), state: &mut S, cx: &EventContext<'_>) -> Result<()> {
+        let Some(kept) = &self.arranging.kept else {
+            return Ok(());
+        };
+        let mut columns = self.arranged(state, cx)?;
+        change(&mut columns);
+        let columns = columns.checked();
+        kept.save(cx.page_context().session_key().as_ref(), &columns);
+        if let Some(table) = self.table_mut(state)?.selection_mut() {
+            table.set_columns(Some(columns));
+        }
+        Ok(())
+    }
+
     /// Shows the columns that may be hidden whose ids `value` names, separated by commas, and hides the others; one
     /// column at least stays shown.
     fn show_columns(&self, value: Option<&str>, state: &mut S, cx: &EventContext<'_>) -> Result<()> {
@@ -2053,6 +2072,7 @@ where
                 })?;
                 table.set_per_page(rows);
                 table.set_page(first / rows.max(1));
+                self.remember(|columns| columns.rows_per_page = Some(rows), state, cx)?;
                 self.turned(state, cx)?;
                 self.tell(&self.navigating.on_navigation, state, cx);
                 reload(cx, &path);
@@ -2067,6 +2087,8 @@ where
             }
             _ if action.starts_with(SORT_ACTION_PREFIX) => {
                 self.sort(&action[SORT_ACTION_PREFIX.len()..], state)?;
+                let sort = self.table(state)?.table().sort().cloned();
+                self.remember(|columns| columns.sort = sort, state, cx)?;
                 self.deselect_all(state, cx)?;
                 self.tell(&self.navigating.on_navigation, state, cx);
                 cx.add(path);

@@ -350,10 +350,12 @@ impl DataPage for JsonGridPage {
     type Data = Shown;
 
     async fn init(_params: (), cx: &PageContext<'_>) -> Result<JsonGrid> {
-        Ok(JsonGrid {
+        let mut grid = JsonGrid {
             frame: Frame::of(cx),
             ..JsonGrid::default()
-        })
+        };
+        grid_options::restore(&mut grid, cx);
+        Ok(grid)
     }
 
     async fn load(grid: &JsonGrid, cx: &PageContext<'_>) -> Result<Shown> {
