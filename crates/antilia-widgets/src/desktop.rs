@@ -1234,6 +1234,7 @@ where
             cx.set_attribute(attribute, &look.classes(parts));
         }
         if cx.is_enabled() {
+            cx.default_ajax_attributes(CHANGE_EVENT, bails::ajax::AjaxAttributes::new().no_veil());
             for event in [CHANGE_EVENT, LAUNCH_EVENT, DISPOSE_EVENT] {
                 if event == LAUNCH_EVENT && (self.launched.is_none() || self.kinds.is_empty()) {
                     continue;
@@ -1647,6 +1648,10 @@ impl<S> Component<S> for Slot<'_, S> {
 
     fn is_required(&self, state: &S) -> bool {
         self.placed.content.component().is_required(state)
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<bails::form::FormSubmitter<'_, S>> {
+        self.placed.content.component().form_submitter(event)
     }
 
     fn configure(&self, state: &S, configure: &mut bails::configure::Configure) {

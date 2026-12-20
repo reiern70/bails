@@ -243,6 +243,13 @@ const REPORTING_ENDPOINTS: HeaderName = HeaderName::from_static("reporting-endpo
 /// The response header `Cross-Origin-Opener-Policy`.
 const CROSS_ORIGIN_OPENER_POLICY: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
 
+/// The response header `Cross-Origin-Embedder-Policy`.
+const CROSS_ORIGIN_EMBEDDER_POLICY: HeaderName = HeaderName::from_static("cross-origin-embedder-policy");
+
+/// The response header `Cross-Origin-Embedder-Policy-Report-Only`.
+const CROSS_ORIGIN_EMBEDDER_POLICY_REPORT_ONLY: HeaderName =
+    HeaderName::from_static("cross-origin-embedder-policy-report-only");
+
 /// The request header `X-Forwarded-Proto`, with which a proxy says how the browser reached it.
 const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
 
@@ -265,6 +272,9 @@ pub struct SecurityHeaders {
     /// `Content-Security-Policy` are written from (#183).
     framing: Option<Framing>,
     opener_policy: Option<OpenerPolicy>,
+    embedder_policy: Option<EmbedderPolicy>,
+    /// The embedder policy browsers report the breaches of, and do not enforce.
+    embedder_trial: Option<EmbedderPolicy>,
     hsts: Option<Hsts>,
     csp: Option<Csp>,
     /// The policy that only reports, beside `csp` (#1132).
@@ -281,6 +291,8 @@ impl Default for SecurityHeaders {
             referrer_policy: Some(ReferrerPolicy::StrictOriginWhenCrossOrigin),
             framing: Some(Framing::SameOrigin),
             opener_policy: Some(OpenerPolicy::SameOrigin),
+            embedder_policy: None,
+            embedder_trial: None,
             hsts: None,
             csp: Some(Csp::strict()),
             csp_trial: None,
@@ -297,6 +309,8 @@ impl SecurityHeaders {
             referrer_policy: None,
             framing: None,
             opener_policy: None,
+            embedder_policy: None,
+            embedder_trial: None,
             hsts: None,
             csp: None,
             csp_trial: None,
@@ -340,6 +354,21 @@ impl SecurityHeaders {
     /// The `Cross-Origin-Opener-Policy` of HTML answers, or none with `None`; [`OpenerPolicy::SameOrigin`] by default.
     pub fn opener_policy(mut self, policy: impl Into<Option<OpenerPolicy>>) -> Self {
         self.opener_policy = policy.into();
+        self
+    }
+
+    /// The `Cross-Origin-Embedder-Policy` of every answer (#1131), as a worker's script needs it too, or none with
+    /// `None`, as by default. With [`OpenerPolicy::SameOrigin`], it isolates the pages from other sites', which some
+    /// features of browsers ask for, as `SharedArrayBuffer`.
+    pub fn embedder_policy(mut self, policy: impl Into<Option<EmbedderPolicy>>) -> Self {
+        self.embedder_policy = policy.into();
+        self
+    }
+
+    /// The `Cross-Origin-Embedder-Policy-Report-Only` of every answer, beside the enforced one, or none with `None`, as
+    /// by default: browsers report what `policy` would block, and block nothing.
+    pub fn embedder_policy_report_only(mut self, policy: impl Into<Option<EmbedderPolicy>>) -> Self {
+        self.embedder_trial = policy.into();
         self
     }
 
@@ -439,6 +468,14 @@ impl SecurityHeaders {
         }
         if let Some(policy) = self.referrer_policy {
             add(headers, REFERRER_POLICY, HeaderValue::from_static(policy.as_str()));
+        }
+        for (name, policy) in [
+            (CROSS_ORIGIN_EMBEDDER_POLICY, self.embedder_policy),
+            (CROSS_ORIGIN_EMBEDDER_POLICY_REPORT_ONLY, self.embedder_trial),
+        ] {
+            if let Some(policy) = policy {
+                add(headers, name, HeaderValue::from_static(policy.as_str()));
+            }
         }
         if let Some(transport) = transport {
             add(headers, STRICT_TRANSPORT_SECURITY, transport);
@@ -712,6 +749,32 @@ impl fmt::Display for OpenerPolicy {
     }
 }
 
+/// Which resources of other origins a page may load: the `Cross-Origin-Embedder-Policy` header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum EmbedderPolicy {
+    /// `require-corp`: only those that allow it, by CORS or with a `Cross-Origin-Resource-Policy`.
+    RequireCorp,
+    /// `credentialless`: those that do not allow it too, asked for without cookies.
+    Credentialless,
+}
+
+impl EmbedderPolicy {
+    /// The header's value: `require-corp`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RequireCorp => "require-corp",
+            Self::Credentialless => "credentialless",
+        }
+    }
+}
+
+impl fmt::Display for EmbedderPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// The `Strict-Transport-Security` the application sends over HTTPS, when it asks with [`SecurityHeaders::hsts`]:
 /// reach this site only over HTTPS, for `max-age`. See [HSTS](self#hsts).
 ///
@@ -952,6 +1015,38 @@ mod tests {
             let set = std::panic::catch_unwind(|| SecurityHeaders::default().hsts(refused.clone()));
             assert!(set.is_err(), "{refused}");
         }
+    }
+
+    #[test]
+    fn the_embedder_policy_goes_on_every_answer_when_asked() {
+        let mut default = HeaderMap::new();
+        SecurityHeaders::default().apply(&mut default, None, None, false);
+        assert!(!default.contains_key(CROSS_ORIGIN_EMBEDDER_POLICY));
+        assert!(!default.contains_key(CROSS_ORIGIN_EMBEDDER_POLICY_REPORT_ONLY));
+
+        let isolated = SecurityHeaders::default()
+            .embedder_policy(EmbedderPolicy::Credentialless)
+            .embedder_policy_report_only(EmbedderPolicy::RequireCorp);
+        for kind in ["text/html; charset=utf-8", "text/javascript"] {
+            let mut headers = HeaderMap::new();
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static(kind));
+            isolated.apply(&mut headers, None, None, false);
+            assert_eq!(headers[CROSS_ORIGIN_EMBEDDER_POLICY], "credentialless");
+            assert_eq!(headers[CROSS_ORIGIN_EMBEDDER_POLICY_REPORT_ONLY], "require-corp");
+        }
+
+        let mut own = HeaderMap::new();
+        own.insert(CROSS_ORIGIN_EMBEDDER_POLICY, HeaderValue::from_static("unsafe-none"));
+        isolated.apply(&mut own, None, None, false);
+        assert_eq!(own[CROSS_ORIGIN_EMBEDDER_POLICY], "unsafe-none");
+
+        let mut off = HeaderMap::new();
+        isolated
+            .embedder_policy(None)
+            .embedder_policy_report_only(None)
+            .apply(&mut off, None, None, false);
+        assert!(!off.contains_key(CROSS_ORIGIN_EMBEDDER_POLICY));
+        assert!(!off.contains_key(CROSS_ORIGIN_EMBEDDER_POLICY_REPORT_ONLY));
     }
 
     #[test]

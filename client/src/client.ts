@@ -31,6 +31,8 @@ import {
 	DATA_FIELD,
 	DOWNLOAD_FAILED_EVENT,
 	DOWNLOADED_EVENT,
+	ERROR_PAGE_HEADER,
+	ERROR_PATH,
 	DYNAMIC_PARAMS_LIMIT,
 	EVENT_ATTRIBUTE_PREFIX,
 	EVENT_PARAM,
@@ -39,6 +41,7 @@ import {
 	FORK_META,
 	WARNING_META,
 	HEAD_ATTRIBUTE,
+	LABEL_CLASSES,
 	LEAVING_FIELD,
 	LEAVING_LIMIT,
 	LINK_KEY_SEPARATOR,
@@ -1047,7 +1050,7 @@ export class Client {
 			if (this.#leaving) {
 				return;
 			}
-			const request = this.#request(event, source, url, call.f === true);
+			const request = this.#request(event, source, url, call.f);
 			if (child) {
 				request.attrs.ep.push({ name: CHILD_FIELD, value: child.id });
 			}
@@ -1229,8 +1232,8 @@ export class Client {
 	 * The request of `event` from `source` to `url`, with its fields: a submit's form's, or a changed control's; with
 	 * `whole`, the fields of the form `source` is in, or is, but its files, as a validating form's (#186).
 	 */
-	#request(event: Event, source: Element, url: string, whole: boolean): Request {
-		if (event.type === 'submit') {
+	#request(event: Event, source: Element, url: string, whole: boolean | string | undefined): Request {
+		if (event.type === 'submit' && typeof whole !== 'string') {
 			const form = isForm(event.target) ? event.target : source.closest('form');
 			if (form) {
 				const fields = formFields(form, (event as SubmitEvent).submitter ?? null);
@@ -1239,9 +1242,13 @@ export class Client {
 		}
 		const changed = event.type === 'change' || event.type === 'input';
 		const control = changed ? ([event.target, source].find(isNamedControl) ?? undefined) : undefined;
-		const form = whole ? (isForm(source) ? source : source.closest('form')) : null;
+		// A form's id: the call submits it (#1154), with its files.
+		const named = typeof whole === 'string' ? this.#document.getElementById(whole) : null;
+		const around = whole === true ? (isForm(source) ? source : source.closest('form')) : null;
+		const form = isForm(named) ? named : around;
 		if (form) {
-			const fields = formFields(form, null).filter(([, value]) => typeof value === 'string');
+			const all = formFields(form, null);
+			const fields = named ? all : all.filter(([, value]) => typeof value === 'string');
 			return requestOf(url, source, event.type, fields, { form, control, cause: event });
 		}
 		if (control) {
@@ -1564,6 +1571,7 @@ export class Client {
 		controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 		let status = 0;
 		let answer: unknown;
+		let errorPage: unknown = null;
 		if (socket && push) {
 			const sending = push.send(request.url, body.toString(), controller.signal);
 			this.#moment('after', request);
@@ -1574,13 +1582,14 @@ export class Client {
 				}
 				if (typeof reply.error === 'number') {
 					status = reply.error;
+					errorPage = reply.page;
 					throw new Error(`the answer is ${status}: ${String(reply.text ?? '')}`);
 				}
 				status = 200;
 				answer = reply.answer;
 			} catch (error) {
 				if (this.#current === request) {
-					this.#fail(request, status, error);
+					this.#fail(request, status, error, errorPage);
 				}
 				return;
 			} finally {
@@ -1638,6 +1647,7 @@ export class Client {
 		try {
 			const response = await fetching;
 			status = response.status;
+			errorPage = response.headers.get(ERROR_PAGE_HEADER);
 			if (status !== 200 || !isJson(response)) {
 				throw new Error(`the answer is ${status}, not JSON`);
 			}
@@ -1651,7 +1661,7 @@ export class Client {
 				if (request.cancelled) {
 					this.#cancelled(request, error);
 				} else {
-					this.#fail(request, status, error);
+					this.#fail(request, status, error, errorPage);
 				}
 			}
 			return;
@@ -2114,9 +2124,10 @@ export class Client {
 
 	/**
 	 * The call of `request` failed: the requests that wait are dropped, its `failure` runs (#152), then the event
-	 * `bails:error`, whose default shows the message, then its `complete` and `done`, then those of the calls dropped.
+	 * `bails:error`, whose default goes to `errorPage`, the URL of the error's page (#1138), or shows the message without
+	 * one, then its `complete` and `done`, then those of the calls dropped.
 	 */
-	#fail(request: Request, status: number, error: unknown): void {
+	#fail(request: Request, status: number, error: unknown, errorPage: unknown = null): void {
 		console.error(`Bails: the request failed (${status})`, error);
 		if (request.ticking) {
 			request.ticking.failed = true;
@@ -2129,12 +2140,23 @@ export class Client {
 		this.#moment('failure', request, error, status);
 		const window = this.#environment.window;
 		const event = new window.CustomEvent('bails:error', { detail: { status }, cancelable: true });
-		if (this.#document.dispatchEvent(event)) {
+		const page = this.#document.dispatchEvent(event) ? this.#errorPage(errorPage) : null;
+		if (page === null && !event.defaultPrevented) {
 			this.#busy.showMessage(this.options.errorText);
 		}
 		this.#moment('complete', request, status);
 		this.#moment('done', request);
 		this.#drop(dropped);
+		if (page !== null && !this.#leaving && !this.#stopped) {
+			this.#leave();
+			this.#environment.assign(page);
+		}
+	}
+
+	/** `url` when it is that of an error's page (#1138), under the application's own path; else `null`. */
+	#errorPage(url: unknown): string | null {
+		const base = this.#base();
+		return typeof url === 'string' && base !== null && url.startsWith(`${base}${ERROR_PATH}?`) ? url : null;
 	}
 
 	async #apply(
@@ -2208,6 +2230,7 @@ export class Client {
 		for (const update of list<Update>(answer.updates)) {
 			this.#update(update, since, submitted, sent);
 		}
+		syncLabels(this.#document, answer.labels);
 		restoreFocus(this.#document, focus);
 		if (typeof answer.focus === 'string') {
 			(this.#document.getElementById(answer.focus) as HTMLElement | null)?.focus();
@@ -2240,6 +2263,7 @@ export class Client {
 		for (const update of list<Update>(answer.updates)) {
 			this.#update(update, since);
 		}
+		syncLabels(this.#document, answer.labels);
 		restoreFocus(this.#document, focus);
 		for (const call of list<Call>(answer.append)) {
 			this.#call(call);
@@ -2424,6 +2448,24 @@ export class Client {
 	}
 }
 
+/** Gives the labels of each control of `labels` the classes its state has now, and takes the others away (#1158). */
+function syncLabels(document: Document, labels: Record<string, string> | undefined): void {
+	if (typeof labels !== 'object' || labels === null) {
+		return;
+	}
+	for (const label of document.querySelectorAll('label[for]')) {
+		const control = label.getAttribute('for') ?? '';
+		const classes = Object.hasOwn(labels, control) ? labels[control] : undefined;
+		if (typeof classes !== 'string') {
+			continue;
+		}
+		const now = classes.split(' ');
+		for (const name of LABEL_CLASSES) {
+			label.classList.toggle(name, now.includes(name));
+		}
+	}
+}
+
 /** What the browser tells of itself (#186), as the fields of the event `client-info`; what it does not tell is left out. */
 function clientInfo(window: Window): Array<[string, string]> {
 	const fields: Array<[string, string]> = [];
@@ -2569,8 +2611,8 @@ function callOf(element: Element, event: string): CallAttributes {
 	if (Array.isArray(dep)) {
 		call.dep = dep.filter((name): name is string => typeof name === 'string');
 	}
-	if (f === true) {
-		call.f = true;
+	if (f === true || (typeof f === 'string' && f !== '')) {
+		call.f = f;
 	}
 	if (typeof i === 'string') {
 		call.i = i;

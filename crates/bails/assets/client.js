@@ -7,7 +7,7 @@ kept=pair.slice(0,key);events+=1;}
 url+=(first?'?':'&')+kept;first=false;}
 return events===1?url:null;}
 const CALL_LISTENERS_ATTRIBUTE='data-bails-call-listeners';const AJAX_ATTRIBUTE='data-bails-ajax';const CHILD_FIELD='bails-child';const TIMER_EVENT='timer';const TIMER_ATTRIBUTE='data-bails-timer';const CLIENT_INFO_EVENT='client-info';const ClientInfoField={timeZone:'time-zone',utcOffset:'utc-offset',language:'language',screenWidth:'screen-width',screenHeight:'screen-height',windowWidth:'window-width',windowHeight:'window-height',pixelRatio:'pixel-ratio',dark:'dark',reducedMotion:'reduced-motion',touch:'touch',};const CLIENT_INFO_LANGUAGES=8;const SHORTEST_TIMER_INTERVAL=100;const PARAM_VALUE_LIMIT=4096;const DYNAMIC_PARAMS_LIMIT=32;function isReservedParam(name){return name.startsWith('bails-')||['e','s','k','r','t','c'].includes(name)||name.includes(LINK_KEY_SEPARATOR);}
-const VEILS_LIMIT=16;const UPLOAD_PROGRESS_ATTRIBUTE='data-bails-upload-progress';const CALLS_META='bails-calls';const PAGE_META='bails-page';const AWAY_META='bails-away';const FORK_META='bails-fork';const FORK_FIELD='bails-fork';const VEIL_META='bails-veil';const TAB_STATE_META='bails-tab-state';const TAB_FIELD='bails-tab';const FOCUS_FIELD='bails-focus';const FOCUS_ID_LIMIT=1024;const BESIDE_FIELD='bails-beside';const LEAVING_FIELD='bails-leaving';const LEAVING_LIMIT=60_000;const SENT_TWICE_ATTRIBUTE='data-bails-sent-twice';const SENT_TWICE_FIELD='bails-sent-twice';const PAGE_SUBMIT_ATTRIBUTE='data-bails-page-submit';const WIDGET_ATTRIBUTE='data-bails-widget';const REPLACE_ATTRIBUTE='data-bails-replace';const REPLACE_META='bails-replace';const HEAD_ATTRIBUTE='data-bails-head';const DOWNLOAD_PATH='/_bails/download';const DOWNLOAD_COOKIE_PREFIX='bails-download-';const DOWNLOADED_EVENT='downloaded';const DOWNLOAD_FAILED_EVENT='download-failed';const STATUS_FIELD='status';const TEXT_FIELD='text';const FAILURE_TEXT_LIMIT=1024;const PUSH_PATH='/_bails/push';const PUSH_ATTRIBUTE='data-bails-push';const CONNECTED_ATTRIBUTE='data-bails-connected';const PUSH_EVENT='push';const TOPIC_FIELD='topic';const DATA_FIELD='data';const WAITING_PUSHES_LIMIT=64;const TOKEN_PARAM='t';const LAST_PARAM='last';const MARK_PARAM='mark';const MARK_META='bails-push-mark';const EXPIRY_META='bails-session-expiry';const WARNING_META='bails-session-warning';const SESSION_PATH='/_bails/session';const MAX_PUSH_TOKENS=64;const SOCKET_META='bails-socket';const COOKIE_PATH='/_bails/cookie';const COOKIE_FIELD='c';const BASE_META='bails-base';const MAX_BASE_LENGTH=256;function basePath(content){if(content===''){return'';}
+const VEILS_LIMIT=16;const UPLOAD_PROGRESS_ATTRIBUTE='data-bails-upload-progress';const CALLS_META='bails-calls';const PAGE_META='bails-page';const AWAY_META='bails-away';const FORK_META='bails-fork';const FORK_FIELD='bails-fork';const VEIL_META='bails-veil';const TAB_STATE_META='bails-tab-state';const TAB_FIELD='bails-tab';const FOCUS_FIELD='bails-focus';const FOCUS_ID_LIMIT=1024;const BESIDE_FIELD='bails-beside';const LEAVING_FIELD='bails-leaving';const LEAVING_LIMIT=60_000;const SENT_TWICE_ATTRIBUTE='data-bails-sent-twice';const SENT_TWICE_FIELD='bails-sent-twice';const PAGE_SUBMIT_ATTRIBUTE='data-bails-page-submit';const WIDGET_ATTRIBUTE='data-bails-widget';const REPLACE_ATTRIBUTE='data-bails-replace';const REPLACE_META='bails-replace';const HEAD_ATTRIBUTE='data-bails-head';const LABEL_CLASSES=['bails-required','bails-invalid','bails-disabled'];const ERROR_PATH='/_bails/error';const ERROR_PAGE_HEADER='bails-error-page';const DOWNLOAD_PATH='/_bails/download';const DOWNLOAD_COOKIE_PREFIX='bails-download-';const DOWNLOADED_EVENT='downloaded';const DOWNLOAD_FAILED_EVENT='download-failed';const STATUS_FIELD='status';const TEXT_FIELD='text';const FAILURE_TEXT_LIMIT=1024;const PUSH_PATH='/_bails/push';const PUSH_ATTRIBUTE='data-bails-push';const CONNECTED_ATTRIBUTE='data-bails-connected';const PUSH_EVENT='push';const TOPIC_FIELD='topic';const DATA_FIELD='data';const WAITING_PUSHES_LIMIT=64;const TOKEN_PARAM='t';const LAST_PARAM='last';const MARK_PARAM='mark';const MARK_META='bails-push-mark';const EXPIRY_META='bails-session-expiry';const WARNING_META='bails-session-warning';const SESSION_PATH='/_bails/session';const MAX_PUSH_TOKENS=64;const SOCKET_META='bails-socket';const COOKIE_PATH='/_bails/cookie';const COOKIE_FIELD='c';const BASE_META='bails-base';const MAX_BASE_LENGTH=256;function basePath(content){if(content===''){return'';}
 if(content.length>MAX_BASE_LENGTH||!/^(?:\/[A-Za-z0-9_-]+)+$/.test(content)){return null;}
 return content==='/_bails'||content.startsWith('/_bails/')?null:content;}
 function basePathOf(document){return basePath(document.querySelector(`meta[name="${BASE_META}"]`)?.getAttribute('content')??'');}
@@ -402,7 +402,7 @@ const url=eventUrlOf(source,attribute);if(!url){return;}
 if(call.pd||type==='submit'||(type==='click'&&isLinkOrButton(child??source))){event.preventDefault();}
 if(call.sp==='stop'){event.stopPropagation();}else if(call.sp==='stop-immediate'){event.stopImmediatePropagation();}
 if(this.#leaving){return;}
-const request=this.#request(event,source,url,call.f===true);if(child){request.attrs.ep.push({name:CHILD_FIELD,value:child.id});}
+const request=this.#request(event,source,url,call.f);if(child){request.attrs.ep.push({name:CHILD_FIELD,value:child.id});}
 this.#take(request);if(call.sp!=='bubble'){return;}}}
 #take(request){const throttle=request.attrs.tr;if(!throttle){this.#enqueue(request);return;}
 const key=typeof throttle.id==='string'&&throttle.id!==''?`#${throttle.id}`:`${keyOf(request.source)}.${request.event}`;const held=this.#held.get(key);const release=()=>{const now=this.#held.get(key);this.#held.delete(key);if(now&&!this.#leaving&&!this.#stopped){this.#enqueue(now.request);}};const delay=Math.max(0,Number(throttle.d)||0);if(!held){this.#held.set(key,{request,timer:setTimeout(release,delay)});return;}
@@ -427,8 +427,8 @@ this.#held.clear();}
 #enter(event){const target=event.target;if(event.key!=='Enter'||event.defaultPrevented||event.isComposing||!isElement(target)||target.localName!=='input'||!isTyped(target)){return;}
 const form=(target).form;const attribute=EVENT_ATTRIBUTE_PREFIX+'submit';const inner=target.closest(`[${attribute}]`);const url=inner&&eventUrlOf(inner,attribute);if(!form||!inner||!url||inner===form||!form.contains(inner)){return;}
 event.preventDefault();const button=Array.from(form.elements).find((control)=>isSubmitButton(control)&&!(control).disabled&&control.closest(`[${attribute}]`)===inner,);if(button){form.requestSubmit(button);}else if(!this.#leaving){this.#enqueue(requestOf(url,inner,'submit',formFields(form,null),{form,cause:event}));}}
-#request(event,source,url,whole){if(event.type==='submit'){const form=isForm(event.target)?event.target:source.closest('form');if(form){const fields=formFields(form,(event).submitter??null);return requestOf(url,source,event.type,fields,{form,cause:event});}}
-const changed=event.type==='change'||event.type==='input';const control=changed?([event.target,source].find(isNamedControl)??undefined):undefined;const form=whole?(isForm(source)?source:source.closest('form')):null;if(form){const fields=formFields(form,null).filter(([,value])=>typeof value==='string');return requestOf(url,source,event.type,fields,{form,control,cause:event});}
+#request(event,source,url,whole){if(event.type==='submit'&&typeof whole!=='string'){const form=isForm(event.target)?event.target:source.closest('form');if(form){const fields=formFields(form,(event).submitter??null);return requestOf(url,source,event.type,fields,{form,cause:event});}}
+const changed=event.type==='change'||event.type==='input';const control=changed?([event.target,source].find(isNamedControl)??undefined):undefined;const named=typeof whole==='string'?this.#document.getElementById(whole):null;const around=whole===true?(isForm(source)?source:source.closest('form')):null;const form=isForm(named)?named:around;if(form){const all=formFields(form,null);const fields=named?all:all.filter(([,value])=>typeof value==='string');return requestOf(url,source,event.type,fields,{form,control,cause:event});}
 if(control){return requestOf(url,source,event.type,controlFields(control),{control,cause:event});}
 return requestOf(url,source,event.type,[],{cause:event});}
 #enqueue(request,first=false){if(request.event==='submit'&&request.form){const same=(other)=>isRequest(other)&&other.event==='submit'&&other.form===request.form&&other.source===request.source;if(same(this.#current)||this.#queue.some(same)){const twice=request.source.getAttribute(SENT_TWICE_ATTRIBUTE);const refused=(other)=>same(other)&&(other).twice==='refuse';if(twice!=='run'&&(twice!=='refuse'||refused(this.#current)||this.#queue.some(refused))){return;}
@@ -473,9 +473,9 @@ return;}
 if(this.#current!==request){return;}
 const state=meta(this.#document,STATE_FIELD);const token=meta(this.#document,TOKEN_FIELD);const tab=this.#tabId();const fields=sentFields(request.attrs.ep);const files=fields.some(([,value])=>typeof value!=='string');const body=bodyOf(this.#document,fields,[state,token,tab]);if(request.twice==='refuse'){body.append(SENT_TWICE_FIELD,'1');}
 const push=this.#push;const socket=push?.events===true&&!files;request.attrs.socket=socket;this.#moment('beforeSend',request);if(this.#current!==request){return;}
-const since=this.#editCount;const sent=sentControl(this.#document,fields);const controller=new AbortController();this.#controller=controller;const timeout=this.#timeout(request);const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;controller.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});let status=0;let answer;if(socket&&push){const sending=push.send(request.url,body.toString(),controller.signal);this.#moment('after',request);try{const reply=await sending;if(typeof reply.cookie==='string'){await this.#setCookies(reply.cookie,token,controller.signal);}
-if(typeof reply.error==='number'){status=reply.error;throw new Error(`the answer is ${status}: ${String(reply.text ?? '')}`);}
-status=200;answer=reply.answer;}catch(error){if(this.#current===request){this.#fail(request,status,error);}
+const since=this.#editCount;const sent=sentControl(this.#document,fields);const controller=new AbortController();this.#controller=controller;const timeout=this.#timeout(request);const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;controller.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});let status=0;let answer;let errorPage=null;if(socket&&push){const sending=push.send(request.url,body.toString(),controller.signal);this.#moment('after',request);try{const reply=await sending;if(typeof reply.cookie==='string'){await this.#setCookies(reply.cookie,token,controller.signal);}
+if(typeof reply.error==='number'){status=reply.error;errorPage=reply.page;throw new Error(`the answer is ${status}: ${String(reply.text ?? '')}`);}
+status=200;answer=reply.answer;}catch(error){if(this.#current===request){this.#fail(request,status,error,errorPage);}
 return;}finally{clearTimeout(timer);}
 await this.#answered(request,answer,since,controller,status,sent);return;}
 const init={method:'POST',headers:files
@@ -483,8 +483,8 @@ const init={method:'POST',headers:files
 :{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:files?body:body.toString(),credentials:'same-origin',signal:controller.signal};const upload=files?this.#environment.upload:undefined;const bars=upload?progressBars(request.form):[];const letGo=upload?this.#session.hold():null;let fetching;request.uploading=files;try{if(upload){if(bars.length>0){this.#busy.hold();this.#localVeils.hold();showBars(bars);}
 fetching=upload.call(this.#environment,request.url,init,(loaded,total)=>{if(this.#current!==request||controller.signal.aborted){return;}
 fillBars(bars,loaded,total);this.#moment('progress',request,loaded,total);if(total>0&&loaded>=total){this.#busy.release();this.#localVeils.release();}});}else{fetching=this.#environment.fetch(request.url,init);}}catch(error){fetching=Promise.reject(error);}
-this.#moment('after',request);try{const response=await fetching;status=response.status;if(status!==200||!isJson(response)){throw new Error(`the answer is ${status}, not JSON`);}
-answer=await response.json();}catch(error){request.uploading=false;if(this.#current===request){hideBars(bars);this.#busy.release();this.#localVeils.release();if(request.cancelled){this.#cancelled(request,error);}else{this.#fail(request,status,error);}}
+this.#moment('after',request);try{const response=await fetching;status=response.status;errorPage=response.headers.get(ERROR_PAGE_HEADER);if(status!==200||!isJson(response)){throw new Error(`the answer is ${status}, not JSON`);}
+answer=await response.json();}catch(error){request.uploading=false;if(this.#current===request){hideBars(bars);this.#busy.release();this.#localVeils.release();if(request.cancelled){this.#cancelled(request,error);}else{this.#fail(request,status,error,errorPage);}}
 return;}finally{clearTimeout(timer);letGo?.();}
 request.uploading=false;hideBars(bars);this.#busy.release();this.#localVeils.release();if(files&&this.#current===request&&!uploadShown(request)){this.#cancelled(request,new DOMException('The form of the upload left the page','AbortError'));return;}
 await this.#answered(request,answer,since,controller,status,sent);}
@@ -542,9 +542,10 @@ answer=await response.json();if(this.#stopped||this.#leaving){return;}
 await this.#apply(answer,since,controller.signal);}catch(error){console.error(`Bails: the request beside the upload failed (${status})`,error);this.#moment('failure',request,error,status);this.#moment('complete',request,status);this.#moment('done',request);return;}finally{clearTimeout(timer);}
 this.#moment('success',request,answer,status);this.#moment('complete',request,status);this.#moment('done',request);const upload=this.#uploading();if(upload&&!uploadShown(upload)){this.#cancelUpload();}}
 #cancelled(request,error){this.#current=null;this.#controller=null;this.#moment('failure',request,error,0);this.#moment('complete',request,0);this.#moment('done',request);this.#next();}
-#fail(request,status,error){console.error(`Bails: the request failed (${status})`,error);if(request.ticking){request.ticking.failed=true;}
-const dropped=this.#queue;this.#queue=[];this.#current=null;this.#controller=null;this.#busy.stop();this.#moment('failure',request,error,status);const window=this.#environment.window;const event=new window.CustomEvent('bails:error',{detail:{status},cancelable:true});if(this.#document.dispatchEvent(event)){this.#busy.showMessage(this.options.errorText);}
-this.#moment('complete',request,status);this.#moment('done',request);this.#drop(dropped);}
+#fail(request,status,error,errorPage=null){console.error(`Bails: the request failed (${status})`,error);if(request.ticking){request.ticking.failed=true;}
+const dropped=this.#queue;this.#queue=[];this.#current=null;this.#controller=null;this.#busy.stop();this.#moment('failure',request,error,status);const window=this.#environment.window;const event=new window.CustomEvent('bails:error',{detail:{status},cancelable:true});const page=this.#document.dispatchEvent(event)?this.#errorPage(errorPage):null;if(page===null&&!event.defaultPrevented){this.#busy.showMessage(this.options.errorText);}
+this.#moment('complete',request,status);this.#moment('done',request);this.#drop(dropped);if(page!==null&&!this.#leaving&&!this.#stopped){this.#leave();this.#environment.assign(page);}}
+#errorPage(url){const base=this.#base();return typeof url==='string'&&base!==null&&url.startsWith(`${base}${ERROR_PATH}?`)?url:null;}
 async#apply(answer,since,signal,submitted=false,sent=null){if(!isAnswer(answer)){this.#leave();this.#environment.reload();return;}
 if(typeof answer.redirect==='string'){if(isProtocolRelative(answer.redirect)){console.error(`Bails: the answer sends the browser to "${answer.redirect}", another host's URL without a scheme, so the page stays`,);return;}
 const target=webUrl(answer.redirect,this.#document.baseURI);if(target===null){console.error(`Bails: the answer sends the browser to "${answer.redirect}", which is not the URL of a page, so the page stays`,);return;}
@@ -557,14 +558,14 @@ if(typeof answer.url==='string'){const history=this.#environment.window.history;
 await this.#head(list(answer.head),signal);if(signal.aborted){return;}
 for(const call of list(answer.prepend)){this.#call(call);}
 const focus=saveFocus(this.#document);for(const update of list(answer.updates)){this.#update(update,since,submitted,sent);}
-restoreFocus(this.#document,focus);if(typeof answer.focus==='string'){(this.#document.getElementById(answer.focus))?.focus();}
+syncLabels(this.#document,answer.labels);restoreFocus(this.#document,focus);if(typeof answer.focus==='string'){(this.#document.getElementById(answer.focus))?.focus();}
 for(const call of list(answer.append)){this.#call(call);}}
 async#applyLazy(answer,since,signal){if(this.#stopped||this.#leaving){return;}
 if(!isAnswer(answer)||typeof answer.redirect==='string'||answer.reload===true){await this.#apply(answer,since,signal);return;}
 await this.#head(list(answer.head),signal);if(signal.aborted||this.#leaving){return;}
 for(const call of list(answer.prepend)){this.#call(call);}
 const focus=saveFocus(this.#document);for(const update of list(answer.updates)){this.#update(update,since);}
-restoreFocus(this.#document,focus);for(const call of list(answer.append)){this.#call(call);}
+syncLabels(this.#document,answer.labels);restoreFocus(this.#document,focus);for(const call of list(answer.append)){this.#call(call);}
 this.#subscribe();this.#syncTimers();}
 async#head(items,signal){const has=new Set();for(const element of this.#document.querySelectorAll(`[${HEAD_ATTRIBUTE}]`)){has.add(element.getAttribute(HEAD_ATTRIBUTE)??'');}
 const loading=[];for(const item of items){const key=headKey(item);if(key===null||has.has(key)){continue;}
@@ -588,6 +589,9 @@ let calls;try{calls=JSON.parse(content);}catch(error){console.error('Bails: the 
 for(const call of list(calls)){this.#call(call);}}
 #call(call){const name=call?.name;const fn=typeof name==='string'?this.#functions.get(name):undefined;if(!fn){console.error(`Bails: no function is registered as "${String(name)}"`);return;}
 try{fn(...list(call.args));}catch(error){console.error(`Bails: the function "${name}" failed`,error);}}}
+function syncLabels(document,labels){if(typeof labels!=='object'||labels===null){return;}
+for(const label of document.querySelectorAll('label[for]')){const control=label.getAttribute('for')??'';const classes=Object.hasOwn(labels,control)?labels[control]:undefined;if(typeof classes!=='string'){continue;}
+const now=classes.split(' ');for(const name of LABEL_CLASSES){label.classList.toggle(name,now.includes(name));}}}
 function clientInfo(window){const fields=[];try{const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;if(typeof zone==='string'&&zone!==''){fields.push([ClientInfoField.timeZone,zone]);}}catch{}
 fields.push([ClientInfoField.utcOffset,String(-new Date().getTimezoneOffset())]);const navigator=window.navigator;const languages=navigator.languages?.length?navigator.languages:[navigator.language];for(const language of languages.slice(0,CLIENT_INFO_LANGUAGES)){if(language){fields.push([ClientInfoField.language,language]);}}
 const sides=(width,height,names)=>{if(Number.isFinite(width)&&Number.isFinite(height)){fields.push([names[0],String(Math.round(width))],[names[1],String(Math.round(height))]);}};sides(window.screen?.width,window.screen?.height,[ClientInfoField.screenWidth,ClientInfoField.screenHeight]);sides(window.innerWidth,window.innerHeight,[ClientInfoField.windowWidth,ClientInfoField.windowHeight]);if(Number.isFinite(window.devicePixelRatio)){fields.push([ClientInfoField.pixelRatio,String(window.devicePixelRatio)]);}
@@ -609,7 +613,7 @@ if(typeof rt==='number'){call.rt=rt;}
 if(typeof sel==='string'){call.sel=sel;}
 if(Array.isArray(ep)){call.ep=ep.filter((pair)=>Array.isArray(pair)&&typeof pair[0]==='string'&&typeof pair[1]==='string');}
 if(Array.isArray(dep)){call.dep=dep.filter((name)=>typeof name==='string');}
-if(f===true){call.f=true;}
+if(f===true||(typeof f==='string'&&f!=='')){call.f=f;}
 if(typeof i==='string'){call.i=i;}
 if(nv===true){call.nv=true;}
 if(Array.isArray(v)){call.v=v.filter((id)=>typeof id==='string'&&id!=='').slice(0,VEILS_LIMIT);}

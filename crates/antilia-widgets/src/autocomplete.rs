@@ -1412,6 +1412,10 @@ where
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
 {
+    fn always_required(&self) -> bool {
+        self.choices.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -1586,6 +1590,10 @@ where
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
 {
+    fn always_required(&self) -> bool {
+        self.choices.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],

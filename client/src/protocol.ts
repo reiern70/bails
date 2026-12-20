@@ -149,8 +149,11 @@ export interface CallAttributes {
 	ep?: Array<[string, string]>;
 	/** The names of the functions registered with `Bails.parameters` whose parameters the calls send. */
 	dep?: string[];
-	/** Whether the calls send the fields of the form the element is in, or is, but its files (#186). */
-	f?: boolean;
+	/**
+	 * Whether the calls send the fields of the form the element is in, or is, but its files (#186); or the id of the
+	 * form they submit, whose files they send too (#1154).
+	 */
+	f?: boolean | string;
 	/** The id of the element, `hidden` meanwhile, that shows the calls wait or are on their way, in place of the veil. */
 	i?: string;
 	/** Whether the calls neither mark the page busy nor show a veil, the page's or a region's (#487). */
@@ -302,6 +305,9 @@ export interface Download {
 	key?: string;
 }
 
+/** The classes a field's state gives its label (#1158). */
+export const LABEL_CLASSES = ['bails-required', 'bails-invalid', 'bails-disabled'];
+
 /** The answer to an Ajax request. */
 export interface Answer {
 	v: number;
@@ -317,11 +323,19 @@ export interface Answer {
 	/** The functions to call before the updates are applied (#186). */
 	prepend?: Call[];
 	updates?: Update[];
+	/** The classes the labels of the controls in the updates have, of `LABEL_CLASSES`, by the control's id (#1158). */
+	labels?: Record<string, string>;
 	focus?: string;
 	append?: Call[];
 	/** The file to download once the calls are made (#179). */
 	download?: Download;
 }
+
+/** The path of the error page of a failed request (#1138): `/_bails/error?e=<error>`, below `BASE_META`. */
+export const ERROR_PATH = '/_bails/error';
+
+/** The header of a failed answer that gives the URL of its error page (#1138). */
+export const ERROR_PAGE_HEADER = 'bails-error-page';
 
 /**
  * The path of a download's one-time URL (#179): `/_bails/download?t=<ticket>`, below the application's base path

@@ -4,6 +4,8 @@
 //! The examples in `docs/ajax/` are the protocol's fixtures: the tests read them into [`AjaxResponse`], and the
 //! client's tests can use them as fake answers.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 pub use crate::head::{HeadItem, HeadKind};
@@ -236,6 +238,13 @@ pub const BASE_META: &str = "bails-base";
 /// answers as the resource the ticket names, once and for a short while.
 pub const DOWNLOAD_PATH: &str = "/_bails/download";
 
+/// The path of the error page of a failed Ajax request (#1138), `/_bails/error?e=<error>`, with the error sealed.
+pub const ERROR_PATH: &str = "/_bails/error";
+
+/// The header of a failed Ajax answer that gives the URL of its error page (#1138), in an application with
+/// [`AjaxErrors::Page`](crate::app::AjaxErrors::Page).
+pub const ERROR_PAGE_HEADER: &str = "bails-error-page";
+
 /// The query parameter of a download's URL that holds its ticket: `/_bails/download?t=<ticket>` (#179).
 pub const TICKET_PARAM: &str = "t";
 
@@ -314,6 +323,11 @@ pub struct AjaxResponse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub updates: Vec<Update>,
 
+    /// The classes the `<label>`s of the controls in the updates have (#1158), by the id of the control, their `for`:
+    /// `bails-required bails-invalid`, or none. The client gives them these, and takes those of them they lack away.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
+
     /// The markup id of the element to focus once the updates are applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<String>,
@@ -366,6 +380,7 @@ impl Default for AjaxResponse {
             head: Vec::new(),
             prepend: Vec::new(),
             updates: Vec::new(),
+            labels: BTreeMap::new(),
             focus: None,
             append: Vec::new(),
             download: None,

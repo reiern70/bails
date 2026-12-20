@@ -142,6 +142,10 @@ where
     W: Checks<T>,
     G: ChoiceGroups<T>,
 {
+    fn always_required(&self) -> bool {
+        self.choice.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -305,6 +309,10 @@ where
     W: Checks<C>,
     G: ChoiceGroups<T>,
 {
+    fn always_required(&self) -> bool {
+        self.choice.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
