@@ -125,6 +125,10 @@ pub const FOCUS_ID_LIMIT: usize = 1024;
 /// version, so the upload's answer, which does, keeps all of the page's state.
 pub const BESIDE_FIELD: &str = "bails-beside";
 
+/// The field, with the value `1`, of an event the client sends as the page is left (#1219): it spends no render, and
+/// what it changes is saved over the version the page's URL names, as nothing hears the URL of a new one.
+pub const LEAVING_FIELD: &str = "bails-leaving";
+
 /// The attribute of a form that says what becomes of a submit made while another of it waits or is on its way (#1043),
 /// as [`Form::sent_twice`](crate::Form::sent_twice) asks: `refuse` or `run`. Without it, the client drops it.
 pub const SENT_TWICE_ATTRIBUTE: &str = "data-bails-sent-twice";
