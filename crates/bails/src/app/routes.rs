@@ -333,6 +333,21 @@ impl Routes {
         Some((route, params))
     }
 
+    /// The URL `uri` asks for without the `/` at the end of its path, its query kept, when a page or resource is mounted
+    /// there (#1147); never one a browser takes for another host's.
+    pub(crate) fn without_last_slash(&self, uri: &Uri) -> Option<String> {
+        let path = uri.path().strip_suffix('/').filter(|path| !path.is_empty())?;
+        if path.starts_with("//") {
+            return None;
+        }
+        self.find(path)?;
+        let path = on_the_host(path);
+        Some(match uri.query() {
+            Some(query) => format!("{path}?{query}"),
+            None => path.into_owned(),
+        })
+    }
+
     /// The bookmarkable URL of page `P` with `params`, as the URL listeners map it (#181).
     pub(crate) fn url_of<P: DataPage>(&self, params: &P::Params) -> Result<String> {
         self.url(self.mounted::<P>(false)?, params)
