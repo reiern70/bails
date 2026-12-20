@@ -3064,6 +3064,31 @@ async fn the_selection_is_kept_or_cleared_when_the_grid_shows_another_page() {
 }
 
 #[tokio::test]
+async fn a_sort_clears_the_selection_and_tells_its_handler_if_a_row_was_selected() {
+    for select in ["_antilia-select-page", "_antilia-select-all"] {
+        let mut tester = tester();
+        tester.start::<GridPage<true>>(()).await;
+        act(&mut tester, select, "").await;
+        tester.assert_contains("<span role=\"status\">");
+        act(&mut tester, "_bails-sort:name", "").await;
+        tester.assert_updated("people").assert_text("greeted", "0 selected");
+        assert!(!tester.html().contains("<span role=\"status\">"));
+
+        act(&mut tester, "_bails-sort:name", "").await;
+        tester.assert_updated("people").assert_not_updated("greeted");
+    }
+
+    let mut tester = tester();
+    tester.start::<GridPage<false>>(()).await;
+    let first = rows(&tester)[0].key.to_string();
+    act(&mut tester, "_antilia-select", &first).await;
+    tester.assert_contains("<span role=\"status\">1 selected</span>");
+    act(&mut tester, "_bails-sort:name", "").await;
+    tester.assert_text("greeted", "at page 0");
+    assert!(!tester.html().contains("<span role=\"status\">"));
+}
+
+#[tokio::test]
 async fn an_action_of_the_grid_runs_its_handler_and_no_row_takes_it() {
     let mut tester = tester();
     tester.start::<GridPage<false>>(()).await;
