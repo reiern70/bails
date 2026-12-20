@@ -129,6 +129,10 @@ jobs:
   msrv:
     name: Build on the minimum supported Rust version
     runs-on: ubuntu-latest
+    # Without debug information, whose memory may have cost the job its runner (#1313).
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
     steps:
       - uses: actions/checkout@v5
       - name: Read the minimum version from Cargo.toml
