@@ -46,6 +46,7 @@ import {
 	StreamLanguage,
 	syntaxHighlighting
 } from 'codemirror';
+import { onLeave, onTextHeard } from './shared/leaving.ts';
 import type { Diagnostic, Parser, SyntaxNode } from 'codemirror';
 
 declare global {
@@ -149,9 +150,13 @@ interface Editor {
 	invalid: Compartment;
 	options: Options;
 	/** The text the server last heard. */
-	text: string;
+	text: string | null;
 	/** The view the server last heard, as its fields. */
 	sent: string;
+	/** The text the server answered it has. */
+	heard: string | null;
+	/** What was last sent as the page was left. */
+	left: string;
 	/** The text last saved, when the server tells it. */
 	saved: string | null;
 	/** The errors shown. */
@@ -372,9 +377,32 @@ function send(host: HTMLElement, event: string): void {
 	}
 }
 
+/** Sends what the server has not answered it has, as the page is left. */
+function leave(): void {
+	for (const [host, editor] of editors) {
+		const { fields, key, text } = fieldsOf(editor);
+		const left = JSON.stringify([key, text]);
+		if ((text === editor.heard && key === editor.sent) || left === editor.left) {
+			continue;
+		}
+		if (text !== editor.heard) {
+			fields.text = text;
+		}
+		if (window.Bails?.leave(host, 'code-change', fields)) {
+			editor.left = left;
+			// Should the page stay, its version holds this text: the next change tells its own, whatever it is.
+			editor.text = null;
+			editor.heard = null;
+		}
+	}
+}
+
+const leaving = onLeave(leave);
+
 function later(host: HTMLElement): void {
 	const editor = editors.get(host);
 	if (editor) {
+		leaving.armed();
 		window.clearTimeout(editor.timer);
 		editor.timer = window.setTimeout(() => send(host, 'code-change'), WAIT);
 	}
@@ -615,6 +643,8 @@ function draw(host: HTMLElement): void {
 		options,
 		text,
 		sent: '',
+		heard: text,
+		left: '',
 		saved,
 		errors: [],
 		timer: 0,
@@ -1458,6 +1488,12 @@ function start(): void {
 		}
 		for (const preview of previewsIn(element)) {
 			forgetPreview(preview);
+		}
+	});
+	onTextHeard((element, text) => {
+		const editor = editors.get(element as HTMLElement);
+		if (editor) {
+			editor.heard = text;
 		}
 	});
 	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE ?? '/ajax/call/done', () => scan(document));
