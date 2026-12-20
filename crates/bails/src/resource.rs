@@ -437,6 +437,14 @@ impl<'r> ResourceContext<'r> {
         Ok(())
     }
 
+    /// Keeps `user` signed in after the session ends, as
+    /// [`EventContext::stay_signed_in`](crate::EventContext::stay_signed_in) does (#1127). An error of kind
+    /// [`Internal`](ErrorKind::Internal) while a guard of the session lives.
+    pub fn stay_signed_in(&self, user: &str) -> Result<()> {
+        self.session.borrow()?.stay_signed_in(user);
+        Ok(())
+    }
+
     /// Ends the session, as [`EventContext::end_session`](crate::EventContext::end_session) does at logout (#28). An
     /// error of kind [`Internal`](ErrorKind::Internal) while a guard of the session lives.
     pub fn end_session(&self) -> Result<()> {

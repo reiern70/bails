@@ -233,7 +233,8 @@ use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::request_body;
 use crate::session::{
-    RequestSession, SESSION_FORMAT, SESSION_PATH, SessionCell, SessionCookies, SessionType, Sessions,
+    Answered, RequestSession, SESSION_FORMAT, SESSION_PATH, SessionCell, SessionCookies, SessionType, Sessions,
+    SignInStore, SignIns,
 };
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
 use crate::state::{PAGE_STATE_FORMAT, SPENT_MARK_FORMAT};
@@ -505,6 +506,7 @@ pub struct AppBuilder {
     texts: Texts,
     session_store: Option<Box<dyn SessionStore>>,
     session_type: Option<SessionType>,
+    sign_ins: Option<SignIns>,
     session_idle: Duration,
     session_absolute: Duration,
     session_format: u8,
@@ -633,6 +635,7 @@ impl Default for AppBuilder {
             texts: Texts::default(),
             session_store: None,
             session_type: None,
+            sign_ins: None,
             session_idle: Duration::from_secs(30 * 60),
             session_absolute: Duration::from_secs(12 * 60 * 60),
             session_format: SESSION_FORMAT,
@@ -1561,6 +1564,19 @@ impl AppBuilder {
         self
     }
 
+    /// Signs a visitor in again after their session ended (#1127), with the sign-in
+    /// [`EventContext::stay_signed_in`](crate::EventContext::stay_signed_in) kept in `store`: at a `GET` of a page or a
+    /// resource, before the access rule is asked. A sign-in lasts `ttl` from its last use.
+    ///
+    /// # Panics
+    ///
+    /// When `ttl` is less than a second, and in [`build`](Self::build), when the store's session data is not the
+    /// [application's](Self::session).
+    pub fn sign_in_store(mut self, store: impl SignInStore, ttl: Duration) -> Self {
+        self.sign_ins = Some(SignIns::new(store, ttl));
+        self
+    }
+
     /// Writes the sessions' records in `format` (#233), an older one than
     /// [`SESSION_FORMAT`], the newest, which is written by default: for the first
     /// step of a [rolling deploy](crate::session#rolling-deploys) of a version of Bails that brings a new format, so
@@ -2065,6 +2081,9 @@ impl AppBuilder {
         self.security_headers.allow_form_targets(&sites.sources());
         self.routes.set_sites(sites);
         let session_cookies = SessionCookies::new(self.mode == Mode::Production, base.as_ref());
+        let sign_ins = self
+            .sign_ins
+            .map(|sign_ins| sign_ins.built(self.session_type, self.mode == Mode::Production, base.as_ref()));
         self.head.base = base.clone();
         if let Some(base) = &base {
             self.security_headers.under(base);
@@ -2172,6 +2191,7 @@ impl AppBuilder {
                 head: self.head,
                 csp_reports: CspReports::default(),
                 access: access::Guard::new(self.access_rule, sign_in),
+                sign_ins,
                 sessions: Sessions {
                     store: self
                         .session_store
@@ -2340,6 +2360,8 @@ pub(crate) struct Inner {
     /// start, [`Exchange::texts`].
     texts: Shelf,
     sessions: Sessions,
+    /// The sign-ins that outlast the session (#1127).
+    sign_ins: Option<SignIns>,
     /// The assets served under `/_bails/` (#61), the JavaScript client among them.
     assets: Assets,
     /// What [`AppBuilder::extension`] puts into every request's extensions.
@@ -2990,7 +3012,7 @@ impl Inner {
                     .any(|(name, _)| name == RESOURCE_PARAM)
         });
         let started = self.live_reload.as_ref().map(|_| self.hub.mark());
-        let (session, opened) = self.sessions.open(&parts.headers).await;
+        let (mut session, opened) = self.sessions.open(&parts.headers).await;
         let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
         let mut base = routes::base_url(&parts.uri);
         let texts = self.texts.current(self.development_poll());
@@ -3008,6 +3030,16 @@ impl Inner {
             }
             None => (None, opened),
         };
+        // A visitor whose session ended is signed in again before anything asks who they are (#1127).
+        let (signed_in, opened) = match (&self.sign_ins, opened) {
+            (Some(sign_ins), Ok(())) if mounted.is_some() && parts.method == http::Method::GET => {
+                match sign_ins.open(&parts.headers, &mut session).await {
+                    Ok(signed_in) => (signed_in, Ok(())),
+                    Err(error) => (Answered::default(), Err(error)),
+                }
+            }
+            (_, opened) => (Answered::default(), opened),
+        };
         // The URL listeners map the page's URL, which its events, links and resources are written from (#181).
         let opened = match &mounted {
             Some((route, _)) if !route.is_resource() && self.routes.maps_urls() => {
@@ -3021,7 +3053,8 @@ impl Inner {
             session: Arc::new(
                 SessionCell::new(session)
                     .keyed(self.secret, !resource)
-                    .answering(cookies),
+                    .answering(cookies)
+                    .signed_in(signed_in),
             ),
             ajax,
             base,
@@ -3102,7 +3135,7 @@ impl Inner {
         // The request listeners commit what a request answered with a success or a redirect did, when no state of it
         // was written to call them before (#181); should they fail, it failed.
         let answered = match answered {
-            Ok(response) if exchange.tracked.is_some() && is_kept(&response) => {
+            Ok(response) if is_kept(&response) => {
                 match panics::catch(self.completing(exchange), self.forward_panics).await {
                     Ok(Ok(())) => Ok(response),
                     Ok(Err(error)) => Err(error.into()),
@@ -3179,13 +3212,18 @@ impl Inner {
     /// download ticket it spent (#179), and gets the cookies its handlers set (#239); a resource makes no session, so
     /// what it did to one the request did not bring is not kept.
     async fn finish(&self, exchange: &Exchange, mut response: Response<Body>, kept: bool) -> Response<Body> {
+        let signed_in = exchange.session.sign_in().signed_in();
         let set = if kept {
             exchange.session.cookies().take()
         } else {
             exchange.session.cookies().clear();
             Vec::new()
         };
-        let kept = kept && !(exchange.resource && exchange.new_session());
+        let sign_in = self
+            .sign_ins
+            .as_ref()
+            .and_then(|sign_ins| sign_ins.header(exchange.session.sign_in(), kept));
+        let kept = kept && !(exchange.resource && exchange.new_session() && !signed_in);
         // The session listeners (#181) hear of a record the request found ended and took, whatever its answer.
         if !self.session_listeners.is_empty() {
             let found_ended = exchange.session.lock().take_found_ended();
@@ -3219,6 +3257,13 @@ impl Inner {
                 }
                 response = self.failure(exchange, error.into());
             }
+        }
+        // No cache keeps an answer that carries a token.
+        if let Some(cookie) = sign_in {
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response.headers_mut().append(SET_COOKIE, cookie);
         }
         response
     }
