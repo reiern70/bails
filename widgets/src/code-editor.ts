@@ -47,6 +47,7 @@ import {
 	syntaxHighlighting
 } from 'codemirror';
 import { announce, type Sends, sendsOf, tellChange } from './shared/editor-sends.ts';
+import { type KeptScroll, keepScroll } from './shared/kept-scroll.ts';
 import { onLeave, onTextHeard } from './shared/leaving.ts';
 import type { Diagnostic, Parser, SyntaxNode } from 'codemirror';
 
@@ -147,6 +148,7 @@ interface Problem {
 interface Editor {
 	view: EditorView;
 	area: HTMLTextAreaElement;
+	scroll: KeptScroll;
 	language: Compartment;
 	/** The bar of the errors along the bottom, and the attributes of the text while it has errors. */
 	invalid: Compartment;
@@ -374,12 +376,12 @@ function fieldsOf(editor: Editor): { fields: Record<string, string | number>; ke
 		ranges = [all[main], ...all.slice(0, MOST_RANGES - 1)];
 		main = 0;
 	}
-	const scroller = editor.view.scrollDOM;
+	const scroll = editor.scroll.at();
 	const fields: Record<string, string | number> = {
 		ranges: ranges.map((range) => `${range.anchor}:${range.head}`).join(','),
 		main,
-		top: Math.min(Math.round(scroller.scrollTop), MOST_SCROLL),
-		left: Math.min(Math.round(scroller.scrollLeft), MOST_SCROLL)
+		top: Math.min(Math.round(scroll.top), MOST_SCROLL),
+		left: Math.min(Math.round(scroll.left), MOST_SCROLL)
 	};
 	const key = JSON.stringify(fields);
 	const text = state.doc.toString();
@@ -688,9 +690,13 @@ function draw(host: HTMLElement): void {
 	area.addEventListener('click', () => view.focus());
 	host.classList.add(DRAWN);
 	const saved = host.getAttribute(SAVED_ATTRIBUTE) ?? (host.hasAttribute(MODIFIED_ATTRIBUTE) ? text : null);
+	const scroll = keepScroll(view.scrollDOM, { top: shown.top, left: shown.left }, (restore) =>
+		view.requestMeasure({ read: () => null, write: restore })
+	);
 	const editor: Editor = {
 		view,
 		area,
+		scroll,
 		language,
 		invalid,
 		options,
@@ -712,15 +718,17 @@ function draw(host: HTMLElement): void {
 		showErrors(host, editor, errors);
 	}
 	window.requestAnimationFrame(() => {
-		view.scrollDOM.scrollTop = shown.top;
-		view.scrollDOM.scrollLeft = shown.left;
+		scroll.restore();
 		editor.sent = fieldsOf(editor).key;
 	});
 	view.scrollDOM.addEventListener(
 		'scroll',
 		() => {
+			if (!scroll.shown()) {
+				return;
+			}
 			later(host, 'scroll');
-			announce(host, 'antilia-code-editor:scroll', { scroll: { top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft } });
+			announce(host, 'antilia-code-editor:scroll', { scroll: { ...scroll.at() } });
 			previewsFollow(host, false, 'top');
 		},
 		{ passive: true }
@@ -733,6 +741,7 @@ function forget(host: HTMLElement): void {
 	const editor = editors.get(host);
 	if (editor) {
 		window.clearTimeout(editor.timer);
+		editor.scroll.end();
 		editor.view.destroy();
 		editors.delete(host);
 	}

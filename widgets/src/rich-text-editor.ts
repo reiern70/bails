@@ -58,6 +58,7 @@ import {
 import { highlight } from './shared/code-highlight.ts';
 import { imageSize, imageType } from './shared/image-headers.ts';
 import { announce, type Sends, sendsOf, tellChange } from './shared/editor-sends.ts';
+import { type KeptScroll, keepScroll } from './shared/kept-scroll.ts';
 import { onLeave, onTextHeard } from './shared/leaving.ts';
 import { countName, counted, countPasted, type Counted, LOSSES, lossesOf, lostOf, type Loss, stylesToElements, withoutInlineAttributes } from './shared/pasted-html.ts';
 import { onlyPicture } from './shared/pasted-picture.ts';
@@ -209,6 +210,7 @@ interface RichEditor {
 	host: HTMLElement;
 	area: HTMLTextAreaElement;
 	content: HTMLElement;
+	scroll: KeptScroll;
 	toolbar: HTMLElement | null;
 	bubble: HTMLElement | null;
 	status: HTMLElement | null;
@@ -684,11 +686,12 @@ function textOf(editor: Editor, options: Options): string {
 /** The fields of what the editor shows, the text among them when the server has not heard it. */
 function fieldsOf(rich: RichEditor): { fields: Record<string, string | number>; key: string; text: string } {
 	const selection = rich.editor.state.selection;
+	const scroll = rich.scroll.at();
 	const fields: Record<string, string | number> = {
 		anchor: Math.min(selection.anchor, MOST_POSITION),
 		head: Math.min(selection.head, MOST_POSITION),
-		top: Math.min(Math.round(rich.content.scrollTop), MOST_POSITION),
-		left: Math.min(Math.round(rich.content.scrollLeft), MOST_POSITION)
+		top: Math.min(Math.round(scroll.top), MOST_POSITION),
+		left: Math.min(Math.round(scroll.left), MOST_POSITION)
 	};
 	if (!selection.empty) {
 		const selected = rich.editor.state.doc.textBetween(selection.from, selection.to, ' ', ' ');
@@ -1541,12 +1544,22 @@ function wire(rich: RichEditor): void {
 	rich.content.addEventListener(
 		'scroll',
 		() => {
+			if (!rich.scroll.shown()) {
+				return;
+			}
 			placeBubble(rich);
 			later(host, 'scroll');
-			announce(host, 'antilia-rich-text-editor:scroll', { scroll: { top: rich.content.scrollTop, left: rich.content.scrollLeft } });
+			announce(host, 'antilia-rich-text-editor:scroll', { scroll: { ...rich.scroll.at() } });
 		},
 		{ passive: true }
 	);
+	// a press beside the text, below its last line, puts the cursor at its end
+	rich.content.addEventListener('mousedown', (event) => {
+		if (event.button === 0 && event.target === rich.content && rich.editor.isEditable) {
+			event.preventDefault();
+			rich.editor.chain().focus('end').run();
+		}
+	});
 	// Escape, then Tab, leaves the editor, also where Tab indents a list or goes to a cell.
 	let escaped = false;
 	rich.content.addEventListener(
@@ -1704,6 +1717,7 @@ function draw(host: HTMLElement): void {
 		host,
 		area,
 		content,
+		scroll: keepScroll(content, { top: shown.top, left: shown.left }, (restore) => window.requestAnimationFrame(restore)),
 		toolbar,
 		bubble,
 		status: host.querySelector<HTMLElement>(':scope > .antilia-rich-text-status'),
@@ -1757,8 +1771,7 @@ function draw(host: HTMLElement): void {
 	const drawn = rich;
 	drawn.sent = fieldsOf(drawn).key;
 	window.requestAnimationFrame(() => {
-		content.scrollTop = shown.top;
-		content.scrollLeft = shown.left;
+		drawn.scroll.restore();
 		drawn.sent = fieldsOf(drawn).key;
 	});
 	announce(host, 'antilia-rich-text-editor:text', { text: textOf(editor, options) });
@@ -3581,6 +3594,7 @@ function forget(host: HTMLElement): void {
 	const rich = editors.get(host);
 	if (rich) {
 		window.clearTimeout(rich.timer);
+		rich.scroll.end();
 		cancelUploads(rich);
 		endAids(rich);
 		rich.editor.destroy();

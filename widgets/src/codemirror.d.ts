@@ -103,6 +103,7 @@ declare module 'codemirror' {
 		dispatch(transaction: Transaction): void;
 		lineBlockAtHeight(height: number): { readonly from: number; readonly top: number };
 		coordsAtPos(position: number): { readonly top: number; readonly bottom: number } | null;
+		requestMeasure(request: { read: () => null; write: () => void }): void;
 		focus(): void;
 		destroy(): void;
 	}

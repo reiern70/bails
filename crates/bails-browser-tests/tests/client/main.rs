@@ -52,6 +52,7 @@ mod downloads;
 mod dropdown;
 mod duplicate_tabs;
 mod editable_label;
+mod editor_scroll;
 mod editor_sends;
 mod examples;
 mod expired;
