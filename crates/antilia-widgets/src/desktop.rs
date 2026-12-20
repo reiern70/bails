@@ -1234,6 +1234,7 @@ where
             cx.set_attribute(attribute, &look.classes(parts));
         }
         if cx.is_enabled() {
+            cx.default_ajax_attributes(CHANGE_EVENT, bails::ajax::AjaxAttributes::new().no_veil());
             for event in [CHANGE_EVENT, LAUNCH_EVENT, DISPOSE_EVENT] {
                 if event == LAUNCH_EVENT && (self.launched.is_none() || self.kinds.is_empty()) {
                     continue;

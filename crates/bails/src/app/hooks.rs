@@ -13,7 +13,8 @@ use super::routes::Route;
 use super::{Exchange, Failure, Inner, describe, security};
 use crate::current::Answering;
 use crate::lifecycle::{FailureInfo, Mapped, RequestBegun, RequestInfo, Resolved, Tracked};
-use crate::{Body, Mode, Result};
+use crate::session::Asked;
+use crate::{Body, Error, ErrorKind, Mode, Result};
 
 impl Inner {
     /// Whether request listeners follow the application's requests.
@@ -43,8 +44,23 @@ impl Inner {
     }
 
     /// Runs the listeners' `completing` for the request of `exchange`, once, before what it did is written: the first
-    /// error fails the request. Nothing without listeners.
+    /// error fails the request. Before them, the sign-in its handlers asked to keep or to forget (#1127).
     pub(crate) async fn completing(&self, exchange: &Exchange) -> Result<()> {
+        let asked = exchange.session.lock().take_sign_in();
+        match (asked, &self.sign_ins) {
+            (Some(asked), Some(sign_ins)) => {
+                sign_ins
+                    .complete(&exchange.parts.headers, asked, exchange.session.sign_in())
+                    .await?;
+            }
+            (Some(Asked::Stay(_)), None) => {
+                return Err(Error::new(
+                    ErrorKind::Internal,
+                    "a handler keeps its user signed in, but the application has no `AppBuilder::sign_in_store`",
+                ));
+            }
+            _ => {}
+        }
         let Some(tracked) = &exchange.tracked else {
             return Ok(());
         };

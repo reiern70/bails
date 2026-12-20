@@ -35,8 +35,8 @@
 //! no other host of the domain can plant one, and each application's has its own name, `__Host-bails-session.shop`,
 //! so two applications of the host never take or overwrite each other's session.
 //!
-//! The names of Bails' own cookies are refused: the session's (`bails-session…`), the downloads' outcomes
-//! (`bails-download-…`), and any `__Host-bails…` or `__Secure-bails…`. A name or a value must be what RFC 6265 allows,
+//! The names of Bails' own cookies are refused: the session's (`bails-session…`), the sign-in's (`bails-sign-in…`),
+//! the downloads' outcomes (`bails-download-…`), and any `__Host-bails…` or `__Secure-bails…`. A name or a value must be what RFC 6265 allows,
 //! the two at most 4 KiB, and an answer sets at most [`MAX_COOKIES`]. A name that starts with `__Host-` or
 //! `__Secure-` takes the rules browsers hold it to: `Secure`, and for `__Host-` no domain and the path `/`. A cookie
 //! that breaks one of these rules is an error of kind [`Internal`](crate::ErrorKind::Internal) where it is set, a
@@ -61,7 +61,7 @@ use http::request::Parts;
 use http::{HeaderMap, HeaderValue};
 
 use crate::app::base::BasePath;
-use crate::session::SESSION_DATA_COOKIE;
+use crate::session::{SESSION_DATA_COOKIE, SIGN_IN_COOKIE};
 use crate::{Error, ErrorKind, Language, Result};
 
 /// The most cookies one answer sets: more is a mistake of the application's, which browsers would cut anyway.
@@ -311,6 +311,7 @@ fn is_reserved(name: &str) -> bool {
     prefixed.is_some_and(|rest| rest.starts_with("bails"))
         || name.starts_with(crate::state::SESSION_COOKIE)
         || name.starts_with(SESSION_DATA_COOKIE)
+        || name.starts_with(SIGN_IN_COOKIE)
         || name.starts_with(crate::ajax::DOWNLOAD_COOKIE_PREFIX)
 }
 
