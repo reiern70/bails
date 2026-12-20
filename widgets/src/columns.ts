@@ -7,11 +7,27 @@
  * action _antilia-move-column, `<from>,<to>`, and the server renders the table again; the widths of the columns as
  * _antilia-resize-columns, `<id>:<pixels>,…`, by the ids of their header cells, data-dt-column-id. It writes no markup:
  * it makes the elements of the drag, the ghost, the marker and the guide, sets their text, classes and the styles of
- * their places, and the widths of the columns.
+ * their places, and the widths of the columns. A table of the application's own (#1189), data-antilia-columns="own",
+ * gets its handles and edges here too, and the widths its data-antilia-widths says.
  */
 
 /** The data tables, and the tables of the tree grids (#416). */
 const TABLE = 'table[data-antilia-table], table[data-antilia-columns]';
+
+/** A table the application writes itself, and its attributes (#1189). */
+const OWN = 'table[data-antilia-columns="own"]';
+const OWN_WIDTHS = 'data-antilia-widths';
+const KEEP_WIDTHS = 'data-antilia-keep-widths';
+const RESIZE_LABEL = 'data-antilia-resize-label';
+const MOVE_LABEL = 'data-antilia-move-label';
+const FIXED = 'data-antilia-fixed';
+
+/** The drawing of a handle, as the server draws it. */
+const SVG = 'http://www.w3.org/2000/svg';
+const DOTS = 'M2 2h2v2H2zM6 2h2v2H6zM2 7h2v2H2zM6 7h2v2H6zM2 12h2v2H2zM6 12h2v2H6z';
+
+/** The longest text a column's ghost shows. */
+const GHOST_MOST = 100;
 
 /** A table's row of header cells. */
 const HEADERS = 'tr.ant-data-table-headers';
@@ -180,6 +196,11 @@ function tableOf(element: Element): HTMLTableElement | null {
 
 /** The table's header cells, not those of a table in it. */
 function headerCells(table: HTMLTableElement): HTMLTableCellElement[] {
+	if (table.matches(OWN)) {
+		const last = Array.from(table.tHead?.rows ?? []).reverse()
+			.find((each) => Array.from(each.cells).some((cell) => cell.tagName === 'TH'));
+		return last ? Array.from(last.cells) : [];
+	}
 	const row = Array.from(table.querySelectorAll<HTMLTableRowElement>(HEADERS)).find((each) => tableOf(each) === table);
 	return row ? Array.from(row.cells) : [];
 }
@@ -253,7 +274,8 @@ function px(value: number): string {
 function cellsAt(table: HTMLTableElement, index: number): HTMLTableCellElement[] {
 	const rows = Array.from(table.querySelectorAll<HTMLTableRowElement>('tr')).filter((row) => tableOf(row) === table);
 	return rows
-		.filter((row) => row.matches(HEADERS) || row.hasAttribute('data-key'))
+		.filter((row) => row.matches(HEADERS) || row.hasAttribute('data-key')
+			|| (table.matches(OWN) && row.cells.length === headerCells(table).length))
 		.map((row) => row.cells[index])
 		.filter((cell): cell is HTMLTableCellElement => cell !== undefined);
 }
@@ -284,7 +306,8 @@ function dragMove(page: Page, event: PointerEvent): void {
 		const cell = columnCells(table)[move.from];
 		cellsAt(table, cell.cellIndex).forEach((each) => each.classList.add('antilia-col-moving'));
 		move.ghost = made(page, table, 'antilia-col-move-ghost');
-		move.ghost.textContent = cell.querySelector('.ant-data-table-sort-title')?.textContent ?? '';
+		move.ghost.textContent = (cell.querySelector('.ant-data-table-sort-title')
+			?? (table.matches(OWN) ? cell : null))?.textContent?.trim().slice(0, GHOST_MOST) ?? '';
 		move.marker = made(page, table, 'antilia-col-drop-marker');
 	}
 	const view = page.document.defaultView!;
@@ -389,6 +412,9 @@ function leastAt(table: HTMLTableElement, index: number): number {
  * borders leave, which the layout of a table by its content never squeezes, so that the table gets wider instead.
  */
 function held(table: HTMLTableElement): void {
+	if (table.matches(OWN)) {
+		return;
+	}
 	const view = table.ownerDocument.defaultView!;
 	for (const cell of headerCells(table)) {
 		const least = ownLeast(cell);
@@ -406,13 +432,26 @@ function fits(table: HTMLTableElement): boolean {
 	return table.getAttribute(RESIZE) === 'fit';
 }
 
+/** The index of the column that gives the one at `index` its width in a table that keeps its own; -1 for none. */
+function neighbourOf(table: HTMLTableElement, index: number): number {
+	return table.matches(OWN)
+		? headerCells(table).findIndex((cell, each) => each > index && isOwnColumn(cell))
+		: index + 1;
+}
+
+/** Whether a header cell names a column its table arranges. */
+function isOwnColumn(cell: Element): boolean {
+	const id = cell.getAttribute(COLUMN_ID) ?? '';
+	return cell.tagName === 'TH' && ID_PATTERN.test(id) && !id.startsWith('_');
+}
+
 /** The widths `widths` of the table's header cells with the one at `index` changed by `delta`, as the table resizes. */
 function resized(table: HTMLTableElement, widths: number[], index: number, delta: number): number[] {
 	const least = leastAt(table, index);
 	const next = widths.slice();
 	if (fits(table)) {
-		const neighbour = index + 1;
-		if (neighbour >= widths.length) {
+		const neighbour = neighbourOf(table, index);
+		if (neighbour < 0 || neighbour >= widths.length) {
 			return next;
 		}
 		const lowest = Math.min(0, least - widths[index]);
@@ -429,16 +468,17 @@ function resized(table: HTMLTableElement, widths: number[], index: number, delta
 /** The table's own colgroup, made with a column for each of `count` header cells when it has none. */
 function colgroupOf(table: HTMLTableElement, count: number): Element {
 	const found = Array.from(table.children).find((each) => each.matches(COLGROUP));
-	if (found) {
+	if (found && (!table.matches(OWN) || found.children.length === count)) {
 		return found;
 	}
+	found?.remove();
 	const document = table.ownerDocument;
 	const colgroup = document.createElement('colgroup');
 	colgroup.className = COLGROUP.slice(COLGROUP.indexOf('.') + 1);
 	for (let index = 0; index < count; index++) {
 		colgroup.appendChild(document.createElement('col'));
 	}
-	table.insertBefore(colgroup, table.tHead ?? table.tBodies[0] ?? null);
+	table.insertBefore(colgroup, Array.from(table.children).find((each) => each.matches('colgroup')) ?? table.tHead ?? table.tBodies[0] ?? null);
 	return colgroup;
 }
 
@@ -465,6 +505,8 @@ function apply(table: HTMLTableElement, widths: number[]): void {
 	if (cols.length !== widths.length) {
 		return;
 	}
+	const total = widths.reduce((sum, width) => sum + width, 0);
+	const sharing = table.matches(OWN) && fits(table) && total > 0;
 	const filling = table.hasAttribute(FILL) && !fits(table) && endsWithFiller(table);
 	cols.forEach((col, index) => {
 		if (filling && index === cols.length - 1) {
@@ -474,9 +516,14 @@ function apply(table: HTMLTableElement, widths: number[]): void {
 		}
 		const width = `${Math.round(widths[index])}px`;
 		col.setAttribute(WIDTH, width);
-		col.style.width = width;
+		col.style.width = sharing ? `${widths[index] / total * 100}%` : width;
 	});
 	table.style.tableLayout = 'fixed';
+	if (sharing) {
+		table.style.width = '100%';
+		labelled(table);
+		return;
+	}
 	if (!fits(table) && !filling) {
 		table.removeAttribute(FILL);
 	}
@@ -510,6 +557,9 @@ function sendWidths(page: Page, table: HTMLTableElement): void {
 		.filter(([id, width]) => id !== null && ID_PATTERN.test(id) && width > 0)
 		.map(([id, width]) => `${id}:${Math.min(MOST, width)}`)
 		.join(',');
+	if (table.matches(OWN)) {
+		table.setAttribute(OWN_WIDTHS, value);
+	}
 	page.firing = sent;
 	send(table, RESIZE_ACTION, value);
 	page.firing = null;
@@ -723,10 +773,10 @@ function within(base: number[], total: number, least: number[]): number[] {
  */
 function fitted(table: HTMLTableElement, content: Content): number[] {
 	const { widths } = content;
-	if (!content.fill) {
-		return widths.slice();
-	}
 	const cells = headerCells(table);
+	if (!content.fill) {
+		return table.matches(OWN) ? widths.map((width, index) => Math.max(width, ownLeast(cells[index]))) : widths.slice();
+	}
 	const filler = endsWithFiller(table) ? widths.length - 1 : -1;
 	const room = roomOf(table) - spacingOf(table, widths.length) - (filler >= 0 ? FILLER_LEAST : 0);
 	const shared = widths.filter((_, index) => index !== filler);
@@ -761,7 +811,7 @@ function layOut(page: Page, table: HTMLTableElement): void {
 	table.classList.add(STRETCH);
 	refits.set(table, () => layOut(page, table));
 	const columns = headerCells(table).map((cell) => cell.getAttribute(COLUMN_ID));
-	const kept = page.contents.get(table.id);
+	const kept = keepsWidths(table) ? page.contents.get(table.id) : undefined;
 	let content: Content;
 	if (kept && kept.columns.length === columns.length && kept.columns.every((id, index) => id === columns[index])) {
 		content = kept;
@@ -885,6 +935,106 @@ function labelled(table: HTMLTableElement): void {
 	}
 }
 
+/** Whether the table keeps the widths its columns took by their content as it is drawn again. */
+function keepsWidths(table: HTMLTableElement): boolean {
+	return !table.matches(OWN) || table.hasAttribute(KEEP_WIDTHS);
+}
+
+/** Puts the handles and the edges into the header cells of a table of the application's own, where they are missing. */
+function equip(table: HTMLTableElement): void {
+	const move = table.getAttribute(MOVE_LABEL);
+	const resize = table.getAttribute(RESIZE_LABEL);
+	const fixed = (table.getAttribute(FIXED) ?? '').split(',');
+	headerCells(table).forEach((cell, index) => {
+		const moves = move !== null && isOwnColumn(cell) && !fixed.includes(cell.getAttribute(COLUMN_ID)!);
+		const resizes = resize !== null && isOwnColumn(cell) && (!fits(table) || neighbourOf(table, index) >= 0);
+		const mover = Array.from(cell.children).find((each) => each.matches(MOVER));
+		const resizer = Array.from(cell.children).find((each) => each.matches(RESIZER));
+		if (!moves) {
+			mover?.remove();
+		} else if (!mover) {
+			cell.prepend(madeMover(table.ownerDocument, move));
+		}
+		if (!resizes) {
+			resizer?.remove();
+		} else if (!resizer) {
+			cell.append(madeResizer(table.ownerDocument, resize));
+		}
+	});
+}
+
+function madeMover(document: Document, label: string): HTMLElement {
+	const mover = document.createElement('button');
+	mover.type = 'button';
+	mover.className = 'antilia-col-mover';
+	mover.title = label;
+	mover.setAttribute('aria-label', label);
+	const drawing = document.createElementNS(SVG, 'svg');
+	const attributes = { 'aria-hidden': 'true', focusable: 'false', viewBox: '0 0 10 16', width: '8', height: '14' };
+	Object.entries(attributes).forEach(([name, value]) => drawing.setAttribute(name, value));
+	const dots = document.createElementNS(SVG, 'path');
+	dots.setAttribute('fill', 'currentColor');
+	dots.setAttribute('d', DOTS);
+	drawing.append(dots);
+	mover.append(drawing);
+	return mover;
+}
+
+function madeResizer(document: Document, label: string): HTMLElement {
+	const resizer = document.createElement('span');
+	resizer.className = RESIZER.slice(1);
+	resizer.tabIndex = 0;
+	resizer.title = label;
+	const attributes = { role: 'separator', 'aria-orientation': 'vertical', 'aria-label': label };
+	Object.entries(attributes).forEach(([name, value]) => resizer.setAttribute(name, value));
+	return resizer;
+}
+
+/**
+ * Gives the columns of a table of the application's own the widths the user gave them, those without one as wide as
+ * they are; false when the user gave none.
+ */
+function applyOwn(table: HTMLTableElement): boolean {
+	const given = new Map((table.getAttribute(OWN_WIDTHS) ?? '').split(',')
+		.map((pair) => pair.split(':'))
+		.filter(([id, width]) => ID_PATTERN.test(id) && PIXELS_PATTERN.test(width ?? '') && Number(width) > 0)
+		.map(([id, width]) => [id, Number(width)]));
+	const cells = headerCells(table);
+	const widths = cells.map((cell) => given.get(cell.getAttribute(COLUMN_ID) ?? ''));
+	if (widths.every((width) => width === undefined)) {
+		return false;
+	}
+	if (widths.some((width) => width === undefined) && table.getClientRects().length === 0) {
+		// Measured once it is shown.
+		refits.set(table, () => {
+			refits.delete(table);
+			applyOwn(table);
+		});
+		widened(table);
+		return true;
+	}
+	refits.delete(table);
+	apply(table, widths.map((width, index) => width ?? cells[index].getBoundingClientRect().width));
+	return true;
+}
+
+/** Lays a table of the application's own that keeps its width out by the widths its columns have. */
+function layOutFit(page: Page, table: HTMLTableElement): void {
+	const cells = headerCells(table);
+	const columns = cells.map((cell) => cell.getAttribute(COLUMN_ID));
+	const kept = keepsWidths(table) ? page.contents.get(table.id) : undefined;
+	if (kept?.columns.length === columns.length && kept.columns.every((id, index) => id === columns[index])) {
+		apply(table, kept.widths);
+		return;
+	}
+	if (!keepsWidths(table) || cells.length === 0 || table.getClientRects().length === 0) {
+		return;
+	}
+	const widths = cells.map((cell) => cell.getBoundingClientRect().width);
+	page.contents.set(table.id, { columns, widths, fill: false });
+	apply(table, widths);
+}
+
 /**
  * Holds the columns of the tables in `root` at their minimum widths, and makes those whose columns are resized to the
  * pixels of their columns as wide as them.
@@ -895,6 +1045,9 @@ function scan(page: Page, root: ParentNode): void {
 		...Array.from(root.querySelectorAll<HTMLTableElement>(TABLE)),
 	];
 	for (const table of tables) {
+		if (table.matches(OWN)) {
+			equip(table);
+		}
 		held(table);
 		const given = sharesOf(table) ?? (table.classList.contains(LAID_OUT) ? shares.get(table) : undefined);
 		if (!table.hasAttribute(RESIZE)) {
@@ -921,6 +1074,14 @@ function scan(page: Page, root: ParentNode): void {
 			if (columns.length === sent.columns.length && columns.every((id, index) => id === sent.columns[index])) {
 				apply(table, sent.widths);
 				continue;
+			}
+		}
+		if (table.matches(OWN) && page.resize?.table !== table && !page.waiting.has(table)) {
+			if (applyOwn(table)) {
+				continue;
+			}
+			if (fits(table)) {
+				layOutFit(page, table);
 			}
 		}
 		if (!sent && given) {
@@ -1004,6 +1165,13 @@ function start(document: Document): void {
 			keyResize(page, event, target as HTMLElement);
 		}
 	});
+	// A handle's click is not the header cell's own, which may sort the table.
+	document.addEventListener('click', (event) => {
+		const handle = event.target instanceof Element ? event.target.closest(`${MOVER}, ${RESIZER}`) : null;
+		if (handle && tableOf(handle)?.matches(OWN)) {
+			event.stopPropagation();
+		}
+	}, true);
 	const bails = window.Bails;
 	bails?.onNodeAdded((element) => scan(page, element));
 	// Widths still waiting go before another call, whose answer would draw the table with those the server kept (#719).

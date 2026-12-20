@@ -33,7 +33,7 @@
 //! sorting, by the key of one of its columns alone (#151).
 
 pub(crate) mod column;
-mod columns;
+pub(crate) mod columns;
 mod confirm;
 mod export;
 mod json;
@@ -84,7 +84,7 @@ pub use push::{MOST_PUSHED_KEYS, RowsPush};
 pub use state::{AsTableState, TableState};
 
 use column::Tools;
-use columns::{Facts, is_valid_move};
+use columns::Facts;
 use export::{Exporting, Sheet};
 use navigation::{CLEAR, MAX_PAGE_LINKS, Navigating, TableHandler, ToolbarHandler, pages_around};
 use template::{RowActionsOf, Template, fill};
@@ -186,7 +186,7 @@ const MOST_NOT_FOUND: usize = 1024;
 const MOST_CHOSEN: usize = 256;
 
 /// The longest value of the action that tells the widths of the columns.
-const MOST_WIDTHS: usize = 4096;
+pub(crate) const MOST_WIDTHS: usize = 4096;
 
 /// The share of the table's width of the selection's column, when its columns have shares.
 const SELECTION_SHARE: f64 = 0.4;
@@ -1923,33 +1923,13 @@ where
     /// their places.
     fn move_column(&self, value: Option<&str>, state: &mut S, cx: &EventContext<'_>) -> Result<()> {
         let refused = || Error::new(ErrorKind::BadRequest, "the table moves no column so");
-        let (from, to) = value
-            .and_then(|value| value.split_once(','))
-            .and_then(|(from, to)| Some((from.parse::<usize>().ok()?, to.parse::<usize>().ok()?)))
-            .ok_or_else(refused)?;
         let mut columns = self.arranged(state, cx)?;
-        let facts = self.facts();
-        let shown = columns::shown(&facts, Some(&columns));
-        let movable: Vec<bool> = shown.iter().map(|index| facts[*index].movable).collect();
-        if !self.arranging.moving || !is_valid_move(&movable, from, to) {
+        if !self.arranging.moving {
             return Err(refused());
         }
-        let mut order: Vec<&str> = columns::ordered(&facts, Some(&columns))
-            .into_iter()
-            .map(|index| facts[index].id)
-            .collect();
-        let moved = facts[shown[from]].id;
-        order.retain(|id| *id != moved);
-        let place = match shown.get(to) {
-            Some(index) => order.iter().position(|id| *id == facts[*index].id),
-            None => shown
-                .last()
-                .and_then(|last| order.iter().position(|id| *id == facts[*last].id))
-                .map(|place| place + 1),
-        }
-        .unwrap_or(order.len());
-        order.insert(place, moved);
-        columns.order = order.into_iter().map(str::to_owned).collect();
+        columns.order = value
+            .and_then(|value| columns::moved(&self.facts(), &columns, value, |facts| facts.movable))
+            .ok_or_else(refused)?;
         self.keep(columns, state, cx)
     }
 
