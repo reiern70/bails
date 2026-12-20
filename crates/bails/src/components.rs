@@ -800,12 +800,16 @@ impl<S> Component<S> for RepeatingView<S> {
     }
 }
 
-/// A value an attribute behavior can set: text, a [`Text`] in the page's language (#243), a [`Number`], a [`Date`] or a
+/// A value an attribute behavior can set: text, an integer's digits or a `bool` (#1139), which writes the attribute
+/// without a value or leaves it out, a [`Text`] in the page's language (#243), a [`Number`], a [`Date`] or a
 /// [`DateTime`] in the page's locale (#244), the URL of a page, a resource or an asset ([`UrlOf`](crate::UrlOf),
 /// [`SrcSet`](crate::SrcSet), #1125), or `None` for no attribute.
 pub trait AttributeValue {
     /// Whether the value is a [`Text`] of the bundles, which goes only into an attribute people read or hear (#243).
     const TEXT: bool = false;
+
+    /// Whether the value is a `bool`, which writes the attribute without a value, as `hidden` (#1139).
+    const FLAG: bool = false;
 
     /// The value, not yet escaped, for the component being rendered; `None` removes the attribute, or adds nothing. An
     /// error when it is a [`Text`] that cannot be found or formatted.
@@ -823,6 +827,29 @@ impl AttributeValue for &str {
         Ok(Some(self.to_owned()))
     }
 }
+
+/// Writes the attribute without a value while it is true, as `hidden`, `open` or `inert`, and leaves it out while it is
+/// not (#1139).
+impl AttributeValue for bool {
+    const FLAG: bool = true;
+
+    fn into_attribute(self, _cx: &RenderContext<'_>) -> Result<Option<String>> {
+        Ok(self.then(String::new))
+    }
+}
+
+macro_rules! integer_attributes {
+    ($($integer:ty)*) => {$(
+        /// Its digits, as `colspan` or `aria-valuenow` takes them, whatever the page's locale (#1139).
+        impl AttributeValue for $integer {
+            fn into_attribute(self, _cx: &RenderContext<'_>) -> Result<Option<String>> {
+                Ok(Some(self.to_string()))
+            }
+        }
+    )*};
+}
+
+integer_attributes!(u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize);
 
 impl AttributeValue for Text {
     const TEXT: bool = true;
@@ -855,6 +882,7 @@ impl AttributeValue for DateTime {
 
 impl<T: AttributeValue> AttributeValue for Option<T> {
     const TEXT: bool = T::TEXT;
+    const FLAG: bool = T::FLAG;
 
     fn into_attribute(self, cx: &RenderContext<'_>) -> Result<Option<String>> {
         match self {
@@ -1026,7 +1054,8 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// # Panics
     ///
     /// When `value` gives a [`Text`] and `name` is not an attribute people read or hear, as `onclick` or `href`: a
-    /// text is never code, nor a URL. A mistake of the code.
+    /// text is never code, nor a URL. When it gives a `bool` and `name` is an attribute whose value is `true` or `false`,
+    /// as `aria-expanded` or `draggable`. A mistake of the code.
     fn set_attribute<M>(self, name: impl Into<Cow<'static, str>>, value: M) -> Decorated<S, Self>
     where
         S: 'static,
@@ -1083,6 +1112,25 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// [`element_name`](Self::element_name) refuses.
     fn body_only_when(self, body_only: impl Model<S, Value = bool> + 'static) -> Decorated<S, Self> {
         Decorated::new(self).body_only_when(body_only)
+    }
+
+    /// Adds the class `name`, or several separated by spaces, while `on` is true, and takes it out while it is not, the
+    /// template's too, as Wicket's `ClassAttributeModifier` (#1139). The other classes stay as they are.
+    ///
+    /// ```
+    /// # use bails::{ComponentExt, Container};
+    /// # struct Order { paid: bool }
+    /// let badge = Container::empty().class_when("badge-due", |order: &Order| !order.paid);
+    /// ```
+    fn class_when(
+        self,
+        name: impl Into<Cow<'static, str>>,
+        on: impl Model<S, Value = bool> + 'static,
+    ) -> Decorated<S, Self>
+    where
+        S: 'static,
+    {
+        Decorated::new(self).class_when(name, on)
     }
 
     /// Removes the attribute `name`.
@@ -1867,6 +1915,8 @@ struct AttributeBehavior<S> {
     value: Option<Box<AttributeFn<S>>>,
     /// Whether the value is a [`Text`] (#243), whose attribute is checked at render.
     text: bool,
+    /// Whether the value is a `bool`, whose attribute has no value (#1139).
+    flag: bool,
 }
 
 /// What an attribute behavior reads its value with, for the component being rendered.
@@ -1875,6 +1925,8 @@ type AttributeFn<S> = dyn Fn(&S, &RenderContext<'_>) -> Result<Option<String>> +
 enum BehaviorKind {
     Set,
     Append(&'static str),
+    /// The classes its value says whether the element has.
+    Class(Cow<'static, str>),
     Remove,
 }
 
@@ -2140,6 +2192,21 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         self
     }
 
+    /// Adds the class `name` while `on` is true, and takes it out while it is not: see [`ComponentExt::class_when`].
+    pub fn class_when(mut self, name: impl Into<Cow<'static, str>>, on: impl Model<S, Value = bool> + 'static) -> Self
+    where
+        S: 'static,
+    {
+        self.behaviors.push(AttributeBehavior {
+            name: Cow::Borrowed("class"),
+            kind: BehaviorKind::Class(name.into()),
+            value: Some(Box::new(move |state, _| Ok(on.get(state).then(String::new)))),
+            text: false,
+            flag: false,
+        });
+        self
+    }
+
     /// Removes the attribute `name`.
     pub fn remove_attribute(mut self, name: impl Into<Cow<'static, str>>) -> Self {
         self.behaviors.push(AttributeBehavior {
@@ -2147,6 +2214,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             kind: BehaviorKind::Remove,
             value: None,
             text: false,
+            flag: false,
         });
         self
     }
@@ -2610,6 +2678,12 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
                 where_texts_go()
             );
         }
+        let flag = <M::Value as AttributeValue>::FLAG;
+        assert!(
+            !(flag && is_worded(&name)),
+            "a `bool` writes `{name}` without a value, or not at all, but its value is a word, `true` or `false`: give \
+             it as a text"
+        );
         let value = value.map(|model| -> Box<AttributeFn<S>> {
             Box::new(move |state: &S, cx: &RenderContext<'_>| model.get(state).into_attribute(cx))
         });
@@ -2618,9 +2692,16 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             kind,
             value,
             text,
+            flag,
         });
         self
     }
+}
+
+/// Whether the attribute `name` says yes or no with a word, so it means nothing without a value.
+fn is_worded(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with("aria-") || matches!(name.as_str(), "contenteditable" | "draggable" | "spellcheck")
 }
 
 /// Refuses a [`Text`] in the `value` of `markup`'s element unless it is an `<input>` whose `type`, in the template, makes
@@ -2750,6 +2831,8 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                 None => None,
             };
             let change = match (&behavior.kind, value) {
+                (BehaviorKind::Set, Some(_)) if behavior.flag => ChangeKind::Set(None),
+                (BehaviorKind::Class(name), on) => ChangeKind::Class(name.clone(), on.is_some()),
                 (BehaviorKind::Set, Some(value)) => ChangeKind::Set(Some(RenderContext::escape(&value))),
                 (BehaviorKind::Set, None) | (BehaviorKind::Remove, _) => ChangeKind::Remove,
                 (BehaviorKind::Append(separator), Some(value)) => {
