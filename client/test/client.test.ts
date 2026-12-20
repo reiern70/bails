@@ -179,6 +179,24 @@ describe('events', () => {
 		]);
 	});
 
+	test('an event that submits a form sends the fields of the form it names, wherever its element is (#1154)', () => {
+		page(
+			'<form id="other"><input name="title" value="No">' +
+				`<input id="far" name="far" data-bails-on-click="/p?e=form.submit" data-bails-ajax='{"click":{"f":"form","ep":[["~far","click"]]}}'></form>` +
+				'<form id="form" data-bails-on-submit="/p?e=form.submit"><input name="title" value="Trip"></form>'
+		);
+
+		click('#far');
+
+		expect(server.requests.map((request) => request.url)).toEqual(['/p?e=form.submit']);
+		expect(server.body(0)).toEqual([
+			['bails-state', '7f3a.3'],
+			['bails-token', 'tok'],
+			['title', 'Trip'],
+			['~far', 'click']
+		]);
+	});
+
 	test("a submit sends the page's tokens, not the form's hidden ones, which may be older (#131)", () => {
 		page(
 			'<form data-bails-on-submit="/p?e=form.submit">' +
@@ -570,6 +588,26 @@ describe('answers', () => {
 		expect(document.activeElement).toBe(input);
 		expect(calls).toEqual([['scrollToTop'], ['highlight', 'bails-count', 300]]);
 		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
+	});
+
+	test('the labels of an updated control get the classes of its state and keep their own (#1158)', async () => {
+		page(
+			COUNTER +
+				'<label class="wide bails-required" for="bails-a">A</label><label for="bails-b" class="bails-invalid">B</label>' +
+				'<label for="bails-c" class="bails-invalid">C</label>',
+		);
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({ v: 1, labels: { 'bails-a': 'bails-invalid bails-disabled other', 'bails-b': '', toString: 'x' } }),
+		);
+		await settle();
+
+		expect(Array.from(document.querySelectorAll('label'), (label) => label.className)).toEqual([
+			'wide bails-invalid bails-disabled',
+			'',
+			'bails-invalid',
+		]);
 	});
 
 	test('the calls of prepend come before the updates, which they see to come, and before the calls (#186)', async () => {

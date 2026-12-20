@@ -170,6 +170,7 @@ mod renders;
 pub(crate) mod resources;
 pub(crate) mod routes;
 mod running;
+pub(crate) mod sealed_urls;
 pub(crate) mod security;
 mod session_end;
 pub(crate) mod sites;
@@ -199,7 +200,7 @@ use http_body_util::LengthLimitError;
 use tower_service::Service;
 
 pub use detach::Detach;
-pub use development::PeerAddress;
+pub use development::{ClientAddress, PeerAddress};
 pub use document::Document;
 pub(crate) use errors::ShownError;
 pub use errors::{DefaultErrorPages, ErrorPage, ErrorPages};
@@ -235,7 +236,8 @@ use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::request_body;
 use crate::session::{
-    RequestSession, SESSION_FORMAT, SESSION_PATH, SessionCell, SessionCookies, SessionType, Sessions,
+    Answered, RequestSession, SESSION_FORMAT, SESSION_PATH, SessionCell, SessionCookies, SessionType, Sessions,
+    SignInStore, SignIns,
 };
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
 use crate::state::{PAGE_STATE_FORMAT, SPENT_MARK_FORMAT};
@@ -493,6 +495,9 @@ pub struct AppBuilder {
     /// Where a page a second tab shows goes (#180), in the application and for each page that says otherwise.
     duplicate_tabs: DuplicateTabs,
     page_duplicate_tabs: Vec<(TypeId, &'static str, DuplicateTabs)>,
+    /// Whether the URLs of every page are sealed (#1145), and the pages whose are.
+    seal_urls: bool,
+    sealed_pages: Vec<(TypeId, &'static str)>,
     compression: crate::Compression,
     page_compression: Vec<(TypeId, crate::Compression)>,
     /// The pages whose events run on the page started again when its version expired (#1126).
@@ -507,6 +512,7 @@ pub struct AppBuilder {
     texts: Texts,
     session_store: Option<Box<dyn SessionStore>>,
     session_type: Option<SessionType>,
+    sign_ins: Option<SignIns>,
     session_idle: Duration,
     session_absolute: Duration,
     session_format: u8,
@@ -623,6 +629,8 @@ impl Default for AppBuilder {
             fallback: None,
             duplicate_tabs: DuplicateTabs::default(),
             page_duplicate_tabs: Vec::new(),
+            seal_urls: false,
+            sealed_pages: Vec::new(),
             compression: crate::Compression::off(),
             page_compression: Vec::new(),
             expired_events: Vec::new(),
@@ -635,6 +643,7 @@ impl Default for AppBuilder {
             texts: Texts::default(),
             session_store: None,
             session_type: None,
+            sign_ins: None,
             session_idle: Duration::from_secs(30 * 60),
             session_absolute: Duration::from_secs(12 * 60 * 60),
             session_format: SESSION_FORMAT,
@@ -701,6 +710,18 @@ impl AppBuilder {
     pub fn mount<P: DataPage>(mut self, path: &str) -> Self {
         self.routes
             .mount::<P>(path, Target::Page(Box::new(PageType::<P>::new())));
+        self
+    }
+
+    /// Mounts page `P`, mounted already, at `path` too (#1121), as an old URL kept after a rename. The page answers there
+    /// as at its first path, which stays the one every URL Bails writes for it names.
+    ///
+    /// # Panics
+    ///
+    /// When `P` is not mounted yet, and as [`mount`](Self::mount) for `path`.
+    pub fn mount_also<P: DataPage>(mut self, path: &str) -> Self {
+        self.routes
+            .mount_also::<P>(path, Target::Page(Box::new(PageType::<P>::new())));
         self
     }
 
@@ -1425,6 +1446,39 @@ impl AppBuilder {
         self
     }
 
+    /// Whether the URLs of every page are sealed (#1145), as Wicket's `CryptoMapper`: `/orders/~<sealed>` for
+    /// `/orders/7?tab=lines`, so an id is neither read nor guessed. By default they are not; a page alone may ask for it
+    /// with [`seal_urls_of`](Self::seal_urls_of).
+    ///
+    /// Bails encrypts what follows the literal segments the page's path begins with, the query too, with a key made
+    /// from the [`secret`](Self::secret), and opens what [`previous_secrets`](Self::previous_secrets) sealed, so
+    /// bookmarks last as long as the secrets. One page with the same parameters always has the same URL. What an
+    /// application reads, a [URL listener](Self::url_listener) as a page, is the URL in the clear. A resource's own URL is
+    /// not sealed.
+    ///
+    /// A sealed URL that does not open is answered with `404`, and so is a URL with parameters in the clear, in its path
+    /// or its query: code that writes a page's URL by hand does not reach it, so it takes it from
+    /// [`url_of`](crate::RenderContext::url_of) and [`page_url_with`](crate::RenderContext::page_url_with). A URL without
+    /// any parameter stays as it is.
+    ///
+    /// It hides ids, and replaces no access rule: who has a URL may open it or give it away. See
+    /// [`access_rule`](Self::access_rule).
+    pub fn seal_urls(mut self, seal: bool) -> Self {
+        self.seal_urls = seal;
+        self
+    }
+
+    /// Seals the URLs of page `P`, as [`seal_urls`](Self::seal_urls) those of every page (#1145). `P` may be mounted
+    /// before or after.
+    ///
+    /// # Panics
+    ///
+    /// In [`build`](Self::build), when `P` is not mounted as a page: a mistake of the code, found at startup.
+    pub fn seal_urls_of<P: DataPage>(mut self) -> Self {
+        self.sealed_pages.push((TypeId::of::<P>(), std::any::type_name::<P>()));
+        self
+    }
+
     /// How the Ajax answers are compressed (#768), unless a page or a handler says otherwise: by default not at all.
     /// See [`compression`](crate::compression) before turning it on.
     pub fn compression(mut self, compression: crate::Compression) -> Self {
@@ -1560,6 +1614,19 @@ impl AppBuilder {
     /// and in Redis.
     pub fn resumable_pages(mut self, ttl: Duration) -> Self {
         self.resumable_pages = Some(ttl);
+        self
+    }
+
+    /// Signs a visitor in again after their session ended (#1127), with the sign-in
+    /// [`EventContext::stay_signed_in`](crate::EventContext::stay_signed_in) kept in `store`: at a `GET` of a page or a
+    /// resource, before the access rule is asked. A sign-in lasts `ttl` from its last use.
+    ///
+    /// # Panics
+    ///
+    /// When `ttl` is less than a second, and in [`build`](Self::build), when the store's session data is not the
+    /// [application's](Self::session).
+    pub fn sign_in_store(mut self, store: impl SignInStore, ttl: Duration) -> Self {
+        self.sign_ins = Some(SignIns::new(store, ttl));
         self
     }
 
@@ -2020,6 +2087,16 @@ impl AppBuilder {
             getrandom::fill(&mut secret).expect("the operating system gives random bytes");
             secret
         });
+        for (type_id, name) in &self.sealed_pages {
+            assert!(
+                self.routes.mounts_page(*type_id),
+                "seal_urls_of names {name}, which is not mounted as a page"
+            );
+        }
+        let secrets: Vec<[u8; 32]> = std::iter::once(secret).chain(self.previous_secrets).collect();
+        // Before any URL is written, as the sign-in page's below.
+        let sealed: Vec<TypeId> = self.sealed_pages.iter().map(|(type_id, _)| *type_id).collect();
+        self.routes.seal_urls(self.seal_urls, &sealed, &secrets);
         let bus = self.push.bus.clone().unwrap_or_else(|| Arc::new(MemoryPushBus::new()));
         let hub = Arc::new(Hub::new(self.push.per_session, self.push.per_server, self.push.replay));
         let store = self.store.unwrap_or_else(|| Box::new(MemoryStore::new()));
@@ -2067,6 +2144,9 @@ impl AppBuilder {
         self.security_headers.allow_form_targets(&sites.sources());
         self.routes.set_sites(sites);
         let session_cookies = SessionCookies::new(self.mode == Mode::Production, base.as_ref());
+        let sign_ins = self
+            .sign_ins
+            .map(|sign_ins| sign_ins.built(self.session_type, self.mode == Mode::Production, base.as_ref()));
         self.head.base = base.clone();
         if let Some(base) = &base {
             self.security_headers.under(base);
@@ -2175,6 +2255,7 @@ impl AppBuilder {
                 head: self.head,
                 csp_reports: CspReports::default(),
                 access: access::Guard::new(self.access_rule, sign_in),
+                sign_ins,
                 sessions: Sessions {
                     store: self
                         .session_store
@@ -2182,7 +2263,7 @@ impl AppBuilder {
                     ty: self.session_type,
                     idle: self.session_idle,
                     absolute: self.session_absolute,
-                    secrets: std::iter::once(secret).chain(self.previous_secrets).collect(),
+                    secrets,
                     cookies: session_cookies,
                     format: self.session_format,
                     newer_found: AtomicBool::new(false),
@@ -2233,9 +2314,14 @@ where
             };
             // And as the cookies and the downloads judge it, for the policy's reports over the Reporting API (#202).
             let secure = crate::headers::over_https(request.extensions(), request.uri(), request.headers());
+            // The address the request came from, past the proxies the application trusts (#1130).
+            let guard = inner.https.as_ref().map(https::Guard::https);
+            request.extensions_mut().remove::<ClientAddress>();
+            if let Some(client) = https::client_address(&request, guard) {
+                request.extensions_mut().insert(ClientAddress(client));
+            }
             // The origin the request came to, which makes the full URLs its contexts write (#475): over HTTPS as the
             // application's HTTPS judges it, else only by its own scheme or TLS, never by a header anyone may send.
-            let guard = inner.https.as_ref().map(https::Guard::https);
             let tls = over_https.unwrap_or_else(|| {
                 request.uri().scheme() == Some(&http::uri::Scheme::HTTPS)
                     || request.extensions().get::<https::Tls>().is_some()
@@ -2345,6 +2431,8 @@ pub(crate) struct Inner {
     /// start, [`Exchange::texts`].
     texts: Shelf,
     sessions: Sessions,
+    /// The sign-ins that outlast the session (#1127).
+    sign_ins: Option<SignIns>,
     /// The assets served under `/_bails/` (#61), the JavaScript client among them.
     assets: Assets,
     /// What [`AppBuilder::extension`] puts into every request's extensions.
@@ -2624,6 +2712,10 @@ impl Failure {
     }
 }
 
+/// In the extensions of a request whose URL is not one a page with sealed URLs answers (#1145).
+#[derive(Clone, Copy, Debug)]
+struct RefusedUrl;
+
 /// Where a link that left a long state token to the client goes when the client did not load (#999): to its page, whose
 /// links then hold the token, at the version the `Referer`, the address the link was followed from, names.
 fn stateful_page(exchange: &Exchange) -> String {
@@ -2632,7 +2724,7 @@ fn stateful_page(exchange: &Exchange) -> String {
         .headers
         .get(http::header::REFERER)
         .and_then(|referer| referer.to_str().ok()?.parse::<http::Uri>().ok())
-        .filter(|from| from.path().ends_with(exchange.parts.uri.path()))
+        .filter(|from| from.path().ends_with(security::path_of(&exchange.base)))
         .and_then(|from| {
             form_urlencoded::parse(from.query()?.as_bytes())
                 .find(|(name, _)| name == STATE_PARAM)
@@ -2755,12 +2847,19 @@ impl Inner {
         prefix::strip(path, texts.languages())
     }
 
-    /// The page or resource mounted at `path`, which may begin with a language (#184), and its path's parameters.
-    pub(crate) fn find(&self, path: &str) -> Option<(&Route, Vec<(String, String)>)> {
-        match self.url_language(path) {
-            Some((_, path)) => self.routes.find(&path),
-            None => self.routes.find(path),
-        }
+    /// The page or resource a request for `uri` goes to, whose path may begin with a language (#184) and be sealed
+    /// (#1145).
+    pub(crate) fn route_at(&self, uri: &http::Uri) -> Option<&Route> {
+        let path = match self.url_language(uri.path()) {
+            Some((_, path)) => Cow::Owned(path),
+            None => Cow::Borrowed(uri.path()),
+        };
+        let path = match self.routes.open(&path, uri.query()) {
+            routes::Opening::Plain => path,
+            routes::Opening::Opened(url) => Cow::Owned(security::path_of(&url).to_owned()),
+            routes::Opening::Refused => return None,
+        };
+        self.routes.find(&path).map(|(route, _)| route)
     }
 
     /// The path of the cookies that are the whole application's: its base path (#199), or `/` without one.
@@ -2803,8 +2902,8 @@ impl Inner {
         };
         let mounted = self
             .path_within(path)
-            .and_then(|path| self.find(path))
-            .map(|(route, _)| route.type_id());
+            .and_then(|path| self.route_at(&prefix::with_path(request.uri(), path)))
+            .map(Route::type_id);
         guard.requires(mounted).then(|| guard.refuse(request.method(), &public))
     }
 
@@ -2943,6 +3042,19 @@ impl Inner {
             parts.uri = prefix::with_path(&parts.uri, &path);
             parts.extensions.insert(prefix::UrlLanguage(language));
         }
+        // A sealed URL is the one it seals (#1145).
+        match self.routes.open(parts.uri.path(), parts.uri.query()) {
+            routes::Opening::Plain => {}
+            routes::Opening::Opened(url) => match url.parse() {
+                Ok(uri) => parts.uri = uri,
+                Err(_) => {
+                    parts.extensions.insert(RefusedUrl);
+                }
+            },
+            routes::Opening::Refused => {
+                parts.extensions.insert(RefusedUrl);
+            }
+        }
         if !self.listens() {
             return self.dispatch(parts, body, None).await;
         }
@@ -2988,14 +3100,18 @@ impl Inner {
             self.ended(&parts, &tracked, response.status()).await;
             return response;
         }
-        let mounted = self.routes.find(parts.uri.path());
+        let refused = parts.extensions.get::<RefusedUrl>().is_some();
+        let mounted = match refused {
+            true => None,
+            false => self.routes.find(parts.uri.path()),
+        };
         let resource = mounted.as_ref().is_some_and(|(route, _)| {
             route.is_resource()
                 || form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
                     .any(|(name, _)| name == RESOURCE_PARAM)
         });
         let started = self.live_reload.as_ref().map(|_| self.hub.mark());
-        let (session, opened) = self.sessions.open(&parts.headers).await;
+        let (mut session, opened) = self.sessions.open(&parts.headers).await;
         let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
         let mut base = routes::base_url(&parts.uri);
         let texts = self.texts.current(self.development_poll());
@@ -3004,7 +3120,7 @@ impl Inner {
         let (tracked, opened) = match begun {
             Some(begun) => {
                 let resolved = match (&mounted, &self.fallback) {
-                    (None, Some(_)) => Resolved::Fallback,
+                    (None, Some(_)) if !refused => Resolved::Fallback,
                     _ => hooks::resolve(mounted.as_ref().map(|(route, _)| *route), answering.as_ref()),
                 };
                 let (tracked, begun) = begun.tracked(resolved);
@@ -3013,10 +3129,20 @@ impl Inner {
             }
             None => (None, opened),
         };
+        // A visitor whose session ended is signed in again before anything asks who they are (#1127).
+        let (signed_in, opened) = match (&self.sign_ins, opened) {
+            (Some(sign_ins), Ok(())) if mounted.is_some() && parts.method == http::Method::GET => {
+                match sign_ins.open(&parts.headers, &mut session).await {
+                    Ok(signed_in) => (signed_in, Ok(())),
+                    Err(error) => (Answered::default(), Err(error)),
+                }
+            }
+            (_, opened) => (Answered::default(), opened),
+        };
         // The URL listeners map the page's URL, which its events, links and resources are written from (#181).
         let opened = match &mounted {
-            Some((route, _)) if !route.is_resource() && self.routes.maps_urls() => {
-                opened.and_then(|()| self.routes.listened(route, base.clone()).map(|mapped| base = mapped))
+            Some((route, _)) if !route.is_resource() => {
+                opened.and_then(|()| self.routes.page_url(route, base.clone()).map(|mapped| base = mapped))
             }
             _ => opened,
         };
@@ -3026,7 +3152,8 @@ impl Inner {
             session: Arc::new(
                 SessionCell::new(session)
                     .keyed(self.secret, !resource)
-                    .answering(cookies),
+                    .answering(cookies)
+                    .signed_in(signed_in),
             ),
             ajax,
             base,
@@ -3107,7 +3234,7 @@ impl Inner {
         // The request listeners commit what a request answered with a success or a redirect did, when no state of it
         // was written to call them before (#181); should they fail, it failed.
         let answered = match answered {
-            Ok(response) if exchange.tracked.is_some() && is_kept(&response) => {
+            Ok(response) if is_kept(&response) => {
                 match panics::catch(self.completing(exchange), self.forward_panics).await {
                     Ok(Ok(())) => Ok(response),
                     Ok(Err(error)) => Err(error.into()),
@@ -3184,13 +3311,18 @@ impl Inner {
     /// download ticket it spent (#179), and gets the cookies its handlers set (#239); a resource makes no session, so
     /// what it did to one the request did not bring is not kept.
     async fn finish(&self, exchange: &Exchange, mut response: Response<Body>, kept: bool) -> Response<Body> {
+        let signed_in = exchange.session.sign_in().signed_in();
         let set = if kept {
             exchange.session.cookies().take()
         } else {
             exchange.session.cookies().clear();
             Vec::new()
         };
-        let kept = kept && !(exchange.resource && exchange.new_session());
+        let sign_in = self
+            .sign_ins
+            .as_ref()
+            .and_then(|sign_ins| sign_ins.header(exchange.session.sign_in(), kept));
+        let kept = kept && !(exchange.resource && exchange.new_session() && !signed_in);
         // The session listeners (#181) hear of a record the request found ended and took, whatever its answer.
         if !self.session_listeners.is_empty() {
             let found_ended = exchange.session.lock().take_found_ended();
@@ -3225,6 +3357,13 @@ impl Inner {
                 response = self.failure(exchange, error.into());
             }
         }
+        // No cache keeps an answer that carries a token.
+        if let Some(cookie) = sign_in {
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response.headers_mut().append(SET_COOKIE, cookie);
+        }
         response
     }
 
@@ -3241,7 +3380,9 @@ impl Inner {
     {
         let Some((route, path_params)) = mounted else {
             // The application's fallback answers before the page not found (#184).
-            if let Some(fallback) = &self.fallback {
+            if let Some(fallback) = &self.fallback
+                && exchange.parts.extensions.get::<RefusedUrl>().is_none()
+            {
                 let app = App {
                     inner: Arc::clone(self),
                 };

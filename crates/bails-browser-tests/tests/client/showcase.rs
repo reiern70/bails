@@ -2845,6 +2845,35 @@ async fn a_window_the_launcher_opens_comes_in_front_active_over_the_windows_of_i
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_keys_of_the_desktops_panes_are_the_texts_while_the_user_writes_in_a_window() {
+    let (_server, browser, tab) = page("/desktop").await;
+    let bean = desktop_window("bean");
+    tab.wait_for(&format!("!{bean}.hidden && {bean}.hasAttribute('data-active')"))
+        .await;
+    // Whether the page leaves Ctrl+Shift+Right to the browser.
+    let left_alone = |target: &str| {
+        format!(
+            "{target}.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'ArrowRight', ctrlKey: true, \
+             shiftKey: true, bubbles: true, cancelable: true }}))"
+        )
+    };
+    let pane = "document.querySelector('[data-antilia-desktop]').getAttribute('data-pane')";
+
+    let search = format!("{bean}.querySelector(\"input[name$='text']\")");
+    assert!(tab.eval::<bool>(&left_alone(&search)).await);
+    assert_eq!(tab.eval::<String>(pane).await, "0");
+
+    assert!(!tab.eval::<bool>(&left_alone(&bean)).await);
+    assert_eq!(tab.eval::<String>(pane).await, "1");
+
+    tab.run("[...document.querySelectorAll('.antilia-desktop-pane')].slice(1).forEach((button) => button.remove())")
+        .await;
+    assert!(tab.eval::<bool>(&left_alone(&bean)).await);
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn a_desktops_grid_edits_a_user_by_its_last_name_and_asks_before_its_window_closes_with_changes() {
     let (_server, browser, tab) = page("/desktop").await;
     let bean = desktop_window("bean");
@@ -3296,6 +3325,45 @@ async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_serv
     .await;
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_code_editors_search_and_the_message_over_a_mistake_take_the_colors_of_a_dark_theme() {
+    let (_server, browser, tab) = page("/code-editor").await;
+    choose(&tab, "theme", "Dark").await;
+    tab.wait_for("document.documentElement.classList.contains('antilia-theme-dark')")
+        .await;
+    started(&tab).await;
+    show_case(&tab, "json_case").await;
+    tab.wait_for(&format!(
+        "{SETTINGS}?.classList.contains('antilia-code-editor') && {SETTINGS}.offsetHeight > 0"
+    ))
+    .await;
+    let in_editor_colors = |part: &str| {
+        format!(
+            "((part, editor) => part !== null && \
+             getComputedStyle(part).color === getComputedStyle(editor).color && \
+             getComputedStyle(part).backgroundColor === getComputedStyle(editor).backgroundColor)\
+             ({SETTINGS}.querySelector('{part}'), {SETTINGS}.querySelector('.cm-editor'))"
+        )
+    };
+
+    let editor = by_id("code-editor-settings");
+    tab.click(&format!("{editor} .cm-line")).await;
+    tab.press_ctrl("f").await;
+    tab.wait_for(&in_editor_colors(".cm-search .cm-textfield")).await;
+    tab.press("Escape").await;
+
+    tab.press_ctrl("Home").await;
+    tab.press("End").await;
+    tab.type_text(",").await;
+    tab.run("document.activeElement.blur()").await;
+    tab.wait_for(&format!("{SETTINGS}.querySelector('.cm-lintRange-error') !== null"))
+        .await;
+    tab.hover(&format!("{editor} .cm-lintRange-error")).await;
+    tab.wait_for(&in_editor_colors(".cm-tooltip")).await;
+    assert!(browser.take_violations().is_empty());
 }
 
 /// The JavaScript expression of the article's editor.
