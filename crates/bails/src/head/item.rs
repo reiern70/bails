@@ -60,6 +60,16 @@ pub struct HeadItem {
     asynchronous: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     media: Option<String>,
+    /// The language of what a link leads to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hreflang: Option<Box<str>>,
+    /// The content type of what a link leads to.
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    content_type: Option<Box<str>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title: Option<Box<str>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sizes: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     integrity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,6 +100,10 @@ impl HeadItem {
             defer: false,
             asynchronous: false,
             media: None,
+            hreflang: None,
+            content_type: None,
+            title: None,
+            sizes: None,
             integrity: None,
             crossorigin: None,
             body: false,
@@ -187,6 +201,32 @@ impl HeadItem {
     /// With `media="<media>"`: the style sheet, or the link, applies to that media only.
     pub fn media(mut self, media: impl Into<String>) -> Self {
         self.media = Some(media.into());
+        self
+    }
+
+    /// With `hreflang="<language>"`: the language of what the link leads to, as of the page's
+    /// [other languages](LinkRel::Alternate): `es`, `pt-BR`, or `x-default` for the page that lets the visitor choose.
+    /// It is part of the link's [key](Self::key), so one URL may be the page of two languages.
+    pub fn hreflang(mut self, language: impl Into<String>) -> Self {
+        self.hreflang = Some(language.into().into_boxed_str());
+        self
+    }
+
+    /// With `type="<content type>"`: what the link leads to, as a feed's `application/rss+xml`.
+    pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
+        self.content_type = Some(content_type.into().into_boxed_str());
+        self
+    }
+
+    /// With `title="<title>"`: the name of what the link leads to, as a feed's.
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into().into_boxed_str());
+        self
+    }
+
+    /// With `sizes="<sizes>"`: an icon's, `32x32`, several separated by spaces, or `any`.
+    pub fn sizes(mut self, sizes: impl Into<String>) -> Self {
+        self.sizes = Some(sizes.into().into_boxed_str());
         self
     }
 
@@ -292,24 +332,29 @@ impl HeadItem {
     }
 
     /// The item's key, which a page has once, the value of its element's `data-bails-head` ([`HEAD_ATTRIBUTE`]): the
-    /// URL of a script or a style sheet, `<rel> <url>` for a link, `name <name>` or `property <property>` for a
-    /// `<meta>`. A URL holds no space, so the keys of the kinds never meet.
+    /// URL of a script or a style sheet, `<rel> <url>` for a link, with ` <hreflang>` after it when it has one,
+    /// `name <name>` or `property <property>` for a `<meta>`. A URL holds no space, so the keys of the kinds never meet.
     pub fn key(&self) -> Cow<'_, str> {
         match self.key_parts() {
-            (None, value) => Cow::Borrowed(value),
-            (Some(prefix), value) => Cow::Owned(format!("{prefix} {value}")),
+            (None, value, _) => Cow::Borrowed(value),
+            (Some(prefix), value, None) => Cow::Owned(format!("{prefix} {value}")),
+            (Some(prefix), value, Some(language)) => Cow::Owned(format!("{prefix} {value} {language}")),
         }
     }
 
-    /// The key in two parts, without making it.
-    fn key_parts(&self) -> (Option<&str>, &str) {
+    /// The key in its parts, without making it.
+    fn key_parts(&self) -> (Option<&str>, &str, Option<&str>) {
         match self.kind {
-            HeadKind::Script | HeadKind::Style => (None, &self.url),
-            HeadKind::Related => (Some(self.rel.map_or("link", LinkRel::as_str)), &self.url),
+            HeadKind::Script | HeadKind::Style => (None, &self.url, None),
+            HeadKind::Related => (
+                Some(self.rel.map_or("link", LinkRel::as_str)),
+                &self.url,
+                self.hreflang.as_deref(),
+            ),
             HeadKind::Meta => match (&self.name, &self.property) {
-                (Some(name), _) => (Some("name"), name),
-                (None, Some(property)) => (Some("property"), property),
-                (None, None) => (Some("name"), ""),
+                (Some(name), _) => (Some("name"), name, None),
+                (None, Some(property)) => (Some("property"), property, None),
+                (None, None) => (Some("name"), "", None),
             },
         }
     }
@@ -388,7 +433,24 @@ impl HeadItem {
         if let Some(integrity) = &self.integrity {
             check_integrity(integrity)?;
         }
-        for text in [&self.media, &self.content].into_iter().flatten() {
+        let described = [&self.hreflang, &self.content_type, &self.title, &self.sizes];
+        if self.kind != HeadKind::Related && described.iter().any(|text| text.is_some()) {
+            return Err("`hreflang`, `type`, `title` and `sizes` are a link's".into());
+        }
+        let allowed: [(&Option<Box<str>>, &str); 3] =
+            [(&self.hreflang, "-"), (&self.content_type, "/+-._"), (&self.sizes, " ")];
+        for (text, others) in allowed {
+            if let Some(text) = text
+                && (text.is_empty() || !text.chars().all(|c| c.is_ascii_alphanumeric() || others.contains(c)))
+            {
+                return Err(format!(
+                    "`{}` is no language, content type or sizes of a link",
+                    text.escape_debug()
+                ));
+            }
+        }
+        let texts = [self.media.as_deref(), self.content.as_deref(), self.title.as_deref()];
+        for text in texts.into_iter().flatten() {
             if text.chars().any(char::is_control) {
                 return Err(format!("`{}` holds a control character", text.escape_debug()));
             }
@@ -436,6 +498,16 @@ impl HeadItem {
                 out.attribute("href", &self.url);
                 if let Some(what) = self.preload {
                     out.attribute("as", what.as_str());
+                }
+                for (name, value) in [
+                    ("hreflang", &self.hreflang),
+                    ("type", &self.content_type),
+                    ("title", &self.title),
+                    ("sizes", &self.sizes),
+                ] {
+                    if let Some(value) = value {
+                        out.attribute(name, value);
+                    }
                 }
                 matches!(rel, LinkRel::Preload | LinkRel::ModulePreload)
             }
@@ -511,6 +583,21 @@ pub enum LinkRel {
     ModulePreload,
     /// `canonical`: the page's URL to index.
     Canonical,
+    /// `alternate`: the page in another [language](HeadItem::hreflang), or as another
+    /// [type](HeadItem::content_type), as a feed.
+    Alternate,
+    /// `next`: the next page of a series.
+    Next,
+    /// `prev`: the page before in a series.
+    Prev,
+    /// `search`: the description of the site's search, of type `application/opensearchdescription+xml`.
+    Search,
+    /// `license`: the license of the page's content.
+    License,
+    /// `author`: who wrote the page.
+    Author,
+    /// `help`: the page's help.
+    Help,
 }
 
 impl LinkRel {
@@ -525,6 +612,13 @@ impl LinkRel {
             Self::Preload => "preload",
             Self::ModulePreload => "modulepreload",
             Self::Canonical => "canonical",
+            Self::Alternate => "alternate",
+            Self::Next => "next",
+            Self::Prev => "prev",
+            Self::Search => "search",
+            Self::License => "license",
+            Self::Author => "author",
+            Self::Help => "help",
         }
     }
 
@@ -539,6 +633,13 @@ impl LinkRel {
             Self::Preload,
             Self::ModulePreload,
             Self::Canonical,
+            Self::Alternate,
+            Self::Next,
+            Self::Prev,
+            Self::Search,
+            Self::License,
+            Self::Author,
+            Self::Help,
         ]
         .into_iter()
         .find(|known| known.as_str().eq_ignore_ascii_case(rel))
@@ -752,6 +853,46 @@ mod tests {
         let mut out = HtmlWriter::new();
         item.write(&mut out, nonce);
         out.into_string()
+    }
+
+    #[test]
+    fn a_link_says_the_language_the_type_the_title_and_the_sizes_of_what_it_leads_to() {
+        let spanish = HeadItem::link(LinkRel::Alternate, "https://example.com/es").hreflang("es");
+        assert_eq!(
+            written(&spanish, Some("n")),
+            "<link rel=\"alternate\" href=\"https://example.com/es\" hreflang=\"es\" \
+             data-bails-head=\"alternate https://example.com/es es\">"
+        );
+        let default = HeadItem::link(LinkRel::Alternate, "https://example.com/es").hreflang("x-default");
+        assert!(!spanish.same_key(&default));
+        assert!(spanish.same_key(&spanish.clone().title("Inicio")));
+
+        let feed = HeadItem::link(LinkRel::Alternate, "/news.xml")
+            .content_type("application/rss+xml")
+            .title("News & \"offers\"");
+        assert_eq!(feed.check(), Ok(()));
+        assert_eq!(
+            written(&feed, None),
+            "<link rel=\"alternate\" href=\"/news.xml\" type=\"application/rss+xml\" \
+             title=\"News &amp; &quot;offers&quot;\" data-bails-head=\"alternate /news.xml\">"
+        );
+        let icon = HeadItem::link(LinkRel::Icon, "/icon.png").sizes("16x16 32x32");
+        assert_eq!(icon.check(), Ok(()));
+        assert_eq!(
+            serde_json::from_str::<HeadItem>(&serde_json::to_string(&feed).unwrap()).unwrap(),
+            feed
+        );
+
+        for wrong in [
+            icon.clone().hreflang("es es"),
+            icon.clone().hreflang(""),
+            icon.clone().content_type("text/html; x"),
+            icon.clone().sizes("32,32"),
+            icon.title("a\nb"),
+            HeadItem::style("/a.css").title("Dark"),
+        ] {
+            assert!(wrong.check().is_err(), "{wrong:?}");
+        }
     }
 
     #[test]

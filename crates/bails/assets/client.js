@@ -667,12 +667,14 @@ const input=control;if(control.localName==='input'&&(input.type==='checkbox'||in
 return[[name,input.value]];}
 function groupOf(input){if(input.name===''){return[input];}
 const all=input.form?Array.from(input.form.elements):Array.from(input.ownerDocument.querySelectorAll('input'));return all.filter((other)=>other.localName==='input'&&(other).type===input.type&&(other).name===input.name&&!(other).disabled);}
-function headKey(item){const text=(value)=>typeof value==='string'&&value!=='';switch(item?.kind){case'script':case'style':return text(item.url)?item.url:null;case'link':return text(item.url)&&text(item.rel)?`${item.rel} ${item.url}`:null;case'meta':if(text(item.name)){return`name ${item.name}`;}
+function headKey(item){const text=(value)=>typeof value==='string'&&value!=='';switch(item?.kind){case'script':case'style':return text(item.url)?item.url:null;case'link':if(!text(item.url)||!text(item.rel)){return null;}
+return text(item.hreflang)?`${item.rel} ${item.url} ${item.hreflang}`:`${item.rel} ${item.url}`;case'meta':if(text(item.name)){return`name ${item.name}`;}
 return text(item.property)?`property ${item.property}`:null;default:return null;}}
 function headElement(document,item,key,nonce){let element;let fetches=true;if(item.kind==='meta'){const meta=document.createElement('meta');if(typeof item.name==='string'){meta.name=item.name;}else{meta.setAttribute('property',item.property??'');}
 meta.content=item.content??'';element=meta;fetches=false;}else{const url=item.url??'';if(!isWebUrl(document,url)){console.error(`Bails: the head item ${url} is not of the web`);return null;}
 if(item.kind==='script'){const script=document.createElement('script');if(item.classic!==true){script.type='module';}
 script.async=item.async===true;script.defer=item.defer===true;script.src=trustedScriptUrl(document,url);element=script;}else if(item.kind==='style'||item.kind==='link'){const link=document.createElement('link');link.rel=item.kind==='style'?'stylesheet':(item.rel??'');link.href=url;if(typeof item.as==='string'){link.setAttribute('as',item.as);}
+for(const name of['hreflang','type','title','sizes']){const value=item[name];if(item.kind==='link'&&typeof value==='string'){link.setAttribute(name,value);}}
 fetches=item.kind==='style'||item.rel==='preload'||item.rel==='modulepreload';element=link;}else{return null;}}
 if(typeof item.media==='string'){element.setAttribute('media',item.media);}
 if(typeof item.integrity==='string'){element.setAttribute('integrity',item.integrity);}
