@@ -395,10 +395,7 @@ where
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if cx.is_enabled() {
             let url = cx.event_url("click");
-            let link = markup
-                .element()
-                .is_some_and(|element| element.is("a"))
-                .then(|| cx.link_url("click"));
+            let link = cx.writes_element(markup, "a").then(|| cx.link_url("click"));
             match link {
                 // In a page the link's URL holds the event's, with a key (#131): the client takes it from there, so
                 // the page holds it once (#140).
@@ -1088,6 +1085,35 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).append_attribute(name, value, separator)
     }
 
+    /// Names the component's element `name`'s value in place of the template's name, which `None` keeps, as Wicket's
+    /// `ComponentTag.setName` (#1141): a heading's level, or a `<span>` in place of an `<a>` with nowhere to go, which
+    /// loses its link's attributes, as `href`. Its other attributes and its body stay.
+    ///
+    /// Rendering fails when either name is a void element's, as `img`, or one whose body is read in another way, as
+    /// `script`, `textarea`, `select` or `svg`, a `form`, or a part of the page's structure, as `body`.
+    ///
+    /// ```
+    /// # use bails::{ComponentExt, Label};
+    /// # struct Section { title: String, level: u8 }
+    /// let title = Label::new(|section: &Section| section.title.clone())
+    ///     .element_name(|section: &Section| if section.level > 1 { "h3" } else { "h2" });
+    /// ```
+    fn element_name<M>(self, name: M) -> Decorated<S, Self>
+    where
+        M: Model<S> + 'static,
+        M::Value: Into<Option<&'static str>>,
+    {
+        Decorated::new(self).element_name(name)
+    }
+
+    /// Writes the component's body without its element while `body_only` is true, as Wicket's `setRenderBodyOnly`
+    /// (#1141). Rendering fails when it then has Ajax behaviors or needs its markup id, as with
+    /// [`with_markup_id`](Self::with_markup_id) or a field, or when its element is one
+    /// [`element_name`](Self::element_name) refuses.
+    fn body_only_when(self, body_only: impl Model<S, Value = bool> + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).body_only_when(body_only)
+    }
+
     /// Adds the class `name`, or several separated by spaces, while `on` is true, and takes it out while it is not, the
     /// template's too, as Wicket's `ClassAttributeModifier` (#1139). The other classes stay as they are.
     ///
@@ -1756,6 +1782,10 @@ pub struct Decorated<S, C, const PRESENCE: bool = false> {
     inner: C,
     visible: Option<Box<dyn Model<S, Value = bool>>>,
     enabled: Option<Box<dyn Model<S, Value = bool>>>,
+    /// The name of its element in place of the template's (#1141).
+    element_name: Option<Box<NameFn<S>>>,
+    /// Whether its body renders without its element (#1141).
+    body_only: Option<Box<dyn Model<S, Value = bool>>>,
     required: Option<Box<dyn Model<S, Value = bool>>>,
     configures: Vec<Box<ConfigureFn<S>>>,
     loaders: Vec<Box<LoadersFn<S>>>,
@@ -1800,6 +1830,9 @@ type ConfigureFn<S> = dyn Fn(&S, &mut Configure) + Send + Sync;
 type LoadersFn<S> = dyn Fn(&S, &mut Loads<'_>) + Send + Sync;
 /// What [`ComponentExt::on_initialize`], [`ComponentExt::on_remove`] and [`ComponentExt::on_readded`] run.
 type PresenceFn<S> = dyn Fn(&S, &mut HookContext<'_>) + Send + Sync;
+
+/// What [`ComponentExt::element_name`] reads the name with.
+type NameFn<S> = dyn Fn(&S) -> Option<&'static str> + Send + Sync;
 
 /// What [`ComponentExt::on_before_render`] and [`ComponentExt::on_after_render`] run.
 type StageFn<S> = dyn Fn(&S, &mut RenderContext<'_>) + Send + Sync;
@@ -1903,6 +1936,8 @@ impl<S, C> Decorated<S, C> {
             inner,
             visible: None,
             enabled: None,
+            element_name: None,
+            body_only: None,
             required: None,
             configures: Vec::new(),
             loaders: Vec::new(),
@@ -1935,6 +1970,8 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             inner,
             visible,
             enabled,
+            element_name,
+            body_only,
             required,
             configures,
             loaders,
@@ -1961,6 +1998,8 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             inner,
             visible,
             enabled,
+            element_name,
+            body_only,
             required,
             configures,
             loaders,
@@ -2135,6 +2174,22 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         M::Value: AttributeValue,
     {
         self.attribute(name, BehaviorKind::Append(separator), Some(value))
+    }
+
+    /// Names the element `name`'s value in place of the template's name: see [`ComponentExt::element_name`].
+    pub fn element_name<M>(mut self, name: M) -> Self
+    where
+        M: Model<S> + 'static,
+        M::Value: Into<Option<&'static str>>,
+    {
+        self.element_name = Some(Box::new(move |state| name.get(state).into()));
+        self
+    }
+
+    /// Writes the body without the element while `body_only` is true: see [`ComponentExt::body_only_when`].
+    pub fn body_only_when(mut self, body_only: impl Model<S, Value = bool> + 'static) -> Self {
+        self.body_only = Some(Box::new(body_only));
+        self
     }
 
     /// Adds the class `name` while `on` is true, and takes it out while it is not: see [`ComponentExt::class_when`].
@@ -2839,6 +2894,12 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{PUSH_EVENT}");
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
             }
+        }
+        if let Some(name) = self.element_name.as_ref().and_then(|name| name(state)) {
+            cx.name_element(name);
+        }
+        if self.body_only.as_ref().is_some_and(|body_only| body_only.get(state)) {
+            cx.leave_out_element();
         }
         self.inner.render(markup, state, cx)
     }
