@@ -3208,6 +3208,13 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for OnDr
         }
     }
 
+    fn form(&self) -> Option<String> {
+        match self.inner().form_part() {
+            Some(FormPart::Button(button)) => button.form(),
+            _ => None,
+        }
+    }
+
     fn submit(&self, state: &mut T, cx: &mut EventContext<'_>) {
         if let (Some(FormPart::Button(button)), Some(record)) = (self.inner().form_part(), self.draft.get_mut(state)) {
             button.submit(record, cx);
