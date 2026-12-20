@@ -3,12 +3,13 @@
 
 use std::sync::{Arc, LazyLock};
 
-use antilia_widgets::WidgetTextsExt;
 use antilia_widgets::fields;
 use antilia_widgets::table::{
     ACTION_EVENT, AntiliaTable, Column, KeptColumns, MOVE_COLUMN_ACTION, RESIZE_COLUMNS_ACTION, ROWS_PER_PAGE_ACTION,
-    Reading, Resizing, SHOW_COLUMNS_ACTION, SORT_ACTION_PREFIX, Selection, SessionColumnStore, TableData, TableState,
+    Reading, Resizing, SELECT_ACTION, SHOW_COLUMNS_ACTION, SORT_ACTION_PREFIX, Selection, SessionColumnStore,
+    TableData, TableState,
 };
+use antilia_widgets::{Icon, WidgetTextsExt};
 use bails::data::MemoryCrud;
 use bails::{
     App, Component, ComponentExt, DataPage, InState, Keyed, Label, Link, Loaded, Mode, PageContext, Result, Texts,
@@ -77,6 +78,10 @@ struct Data {
 
 type View = Loaded<Shown, Data>;
 
+/// The icons of the column chooser and of the button that clears the selection, for `FIT` true.
+const CHOOSER: Icon = Icon::font("fa-solid fa-table-columns");
+const CLEAR: Icon = Icon::font("fa-solid fa-trash-can");
+
 /// A page of the people whose columns the user arranges: chosen, moved and stretching the table as they are resized
 /// for `FIT` false; keeping the table's width, as wide as the page, by the columns' shares for `FIT` true.
 struct ArrangedPage<const FIT: bool>;
@@ -127,6 +132,7 @@ impl<const FIT: bool> DataPage for ArrangedPage<FIT> {
                     .proportion(share(3.0)),
             })
             .selection(Selection::Many)
+            .selection_count()
             .column_chooser()
             .movable_columns()
             .resizable_columns(Some(if FIT { Resizing::Fit } else { Resizing::Stretch }))
@@ -143,6 +149,14 @@ impl<const FIT: bool> DataPage for ArrangedPage<FIT> {
                 page.heard = format!("resized {:?}", columns.widths);
                 cx.add("heard");
             });
+        let table = if FIT {
+            table
+                .column_chooser_label("choose")
+                .column_chooser_icon(CHOOSER)
+                .selection_clear_icon(CLEAR)
+        } else {
+            table
+        };
         Box::new(ArrangedView {
             people: table,
             heard: Label::new(InState(lens!(Shown => heard))).with_markup_id(),
@@ -183,6 +197,7 @@ name = Name
 number = Number
 city = City
 email = Email
+choose = Choose <columns>
 ";
 
 fn tester() -> Tester {
@@ -366,6 +381,55 @@ async fn the_chooser_shows_the_columns_chosen_and_hides_the_others_it_offers() {
         act(&mut tester, SHOW_COLUMNS_ACTION, &"x,".repeat(129)).await,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[tokio::test]
+async fn the_chooser_and_the_button_that_clears_the_selection_take_other_icons_and_the_chooser_another_label() {
+    async fn drawn(tester: &mut Tester) -> [(String, String); 3] {
+        tester
+            .fire_with("people", ACTION_EVENT, &[("action", SELECT_ACTION), ("key", "1")])
+            .await;
+        let html = Html::parse_document(tester.html());
+        [
+            "details.ant-data-table-column-chooser > summary",
+            "div.ant-data-table-column-chooser-menu",
+            "button.ant-data-table-selection-clear",
+        ]
+        .map(|selector| {
+            let element = select(&html, &format!("#bails-people {selector}"))[0];
+            assert!(
+                element
+                    .attr("title")
+                    .is_none_or(|title| element.attr("aria-label") == Some(title))
+            );
+            (
+                element.attr("aria-label").unwrap_or_default().to_owned(),
+                element.inner_html(),
+            )
+        })
+    }
+
+    let mut tester = tester();
+    tester.start::<ArrangedPage<false>>(()).await;
+    let [chooser, menu, clear] = drawn(&mut tester).await;
+    assert_eq!(
+        [&*chooser.0, &*menu.0, &*clear.0],
+        ["Columns", "Columns", "Clear selection"]
+    );
+    assert!(chooser.1.contains("M3 4h18v16H3z"), "{}", chooser.1);
+    assert!(clear.1.contains("M4 7h16"), "{}", clear.1);
+
+    tester.start::<ArrangedPage<true>>(()).await;
+    let [chooser, menu, clear] = drawn(&mut tester).await;
+    assert_eq!(
+        [&*chooser.0, &*menu.0, &*clear.0],
+        ["Choose <columns>", "Choose <columns>", "Clear selection"]
+    );
+    assert_eq!(
+        chooser.1,
+        r#"<i class="fa-solid fa-table-columns" aria-hidden="true"></i>"#
+    );
+    assert_eq!(clear.1, r#"<i class="fa-solid fa-trash-can" aria-hidden="true"></i>"#);
 }
 
 #[tokio::test]

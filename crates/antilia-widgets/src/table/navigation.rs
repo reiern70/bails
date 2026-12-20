@@ -128,8 +128,11 @@ pub const DOWNLOAD: Icon = Icon::svg(
      5 5-5 M5 20h14\"></path></svg>",
 );
 
-/// The button that clears the selection draws a bin.
-pub(super) const CLEAR: Icon = BIN;
+/// A grid of columns, the icon of the column chooser.
+pub(super) const COLUMNS: Icon = Icon::svg(
+    "<svg aria-hidden=\"true\" focusable=\"false\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\"><path \
+     fill=\"currentColor\" d=\"M3 4h18v16H3zm2 2v12h4V6zm6 0v12h2V6zm4 0v12h4V6z\"></path></svg>",
+);
 
 /// A bin, the icon of a row's action that deletes it.
 pub const BIN: Icon = Icon::svg(
@@ -153,6 +156,8 @@ pub(super) struct Navigating<S> {
     pub(super) toolbar: Vec<(ToolbarAction, Box<ToolbarHandler<S>>)>,
     /// Whether the navigation says how many rows are selected.
     pub(super) count: bool,
+    /// The icon of the button that clears the selection.
+    pub(super) clear_icon: Icon,
     /// Whether the selection is cleared when the table shows another page.
     pub(super) clear_on_turn: bool,
     /// Where the bar of the selection is, if the table has one.
@@ -178,6 +183,7 @@ impl<S> Default for Navigating<S> {
             place: Place::Top,
             toolbar: Vec::new(),
             count: false,
+            clear_icon: BIN,
             clear_on_turn: false,
             bar: None,
             page_links: PAGE_LINKS,

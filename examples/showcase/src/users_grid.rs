@@ -2,7 +2,7 @@
 //! chooses, moves, resizes and resets, exports, footer and texts, whichever cells each page draws and wherever its rows
 //! come from.
 
-use antilia_widgets::table::{AntiliaTable, Column, Export, ToolbarAction};
+use antilia_widgets::table::{AntiliaTable, BIN, Column, Export, ToolbarAction};
 use antilia_widgets::{Dropdown, Icon, NotifyExt, fields};
 use bails::form::Level;
 use bails::{
@@ -52,7 +52,11 @@ where
                 })
             },
         );
-    if options.count { table.selection_count() } else { table }
+    if options.count {
+        table.selection_count().selection_clear_icon(options.icons.clear(BIN))
+    } else {
+        table
+    }
 }
 
 #[template("user_fields.html")]
