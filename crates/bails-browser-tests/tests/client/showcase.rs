@@ -3206,6 +3206,94 @@ async fn the_desktops_windows_move_minimize_tile_and_launch_in_panes_and_the_ser
     assert!(browser.take_violations().is_empty());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_focus_follows_the_desktops_windows_and_the_arrows_open_its_menus() {
+    let (_server, browser, tab) = page("/desktop").await;
+    let json = desktop_window("json");
+    let bean = desktop_window("bean");
+    let active = |window: &str| format!("{window}.hasAttribute('data-active')");
+    let focused = |target: &str| format!("document.activeElement === {target}");
+    tab.wait_for(&format!("!{bean}.hidden && {}", active(&bean))).await;
+
+    // The focus come into the window behind brings it to the front.
+    let maximize = format!("{json}.querySelector('[data-action=maximize]')");
+    let minimize = format!("{json}.querySelector('[data-action=minimize]')");
+    tab.run(&format!("{minimize}.focus()")).await;
+    tab.wait_for(&active(&json)).await;
+    tab.press("Tab").await;
+    tab.wait_for(&focused(&maximize)).await;
+
+    // Ctrl+Tab goes round the windows, and each gets its focus back.
+    tab.run(&format!(
+        "{maximize}.dispatchEvent(new KeyboardEvent('keydown', \
+         {{ key: 'Tab', ctrlKey: true, bubbles: true, cancelable: true }}))"
+    ))
+    .await;
+    tab.wait_for(&format!(
+        "!{} && !{json}.contains(document.activeElement)",
+        active(&json)
+    ))
+    .await;
+    tab.click(".antilia-desktop-task[data-window=json]").await;
+    tab.wait_for(&format!("{} && {}", active(&json), focused(&maximize)))
+        .await;
+
+    // The arrows open the menus, and Escape gives the focus back.
+    for button in [
+        in_window("json", "[data-action=pane]"),
+        "[data-action=menu]".to_owned(),
+        "[data-action=launcher]".to_owned(),
+    ] {
+        let opener = format!("document.querySelector({button:?})");
+        for key in ["ArrowDown", "ArrowUp"] {
+            tab.run(&format!("{opener}.focus()")).await;
+            tab.press(key).await;
+            tab.wait_for(&format!(
+                "{opener}.getAttribute('aria-expanded') === 'true' && \
+                 document.activeElement.getAttribute('role') === 'menuitem'"
+            ))
+            .await;
+            tab.press("Escape").await;
+            tab.wait_for(&format!(
+                "{opener}.getAttribute('aria-expanded') === 'false' && {}",
+                focused(&opener)
+            ))
+            .await;
+        }
+    }
+
+    // A window minimized, moved to another pane or closed leaves the focus to the one in front.
+    tab.run(&format!("{minimize}.focus()")).await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!("{json}.hidden && {bean}.contains(document.activeElement)"))
+        .await;
+    tab.click(".antilia-desktop-task[data-window=json]").await;
+    tab.wait_for(&focused(&minimize)).await;
+    tab.run(&format!("{json}.querySelector('[data-action=pane]').focus()"))
+        .await;
+    tab.press("ArrowDown").await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!(
+        "{json}.hidden && {json}.getAttribute('data-pane') === '1' && {bean}.contains(document.activeElement)"
+    ))
+    .await;
+    tab.click(".antilia-desktop-pane[data-pane='1']").await;
+    tab.click("[data-action=launcher]").await;
+    tab.click("[data-launcher] [data-kind=notes]").await;
+    let notes = desktop_window("notes-1");
+    tab.wait_for(&format!("{notes} !== null && {}", active(&notes))).await;
+    tab.run(&format!("{notes}.querySelector('[data-action=close]').focus()"))
+        .await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!(
+        "{notes} === null && document.querySelector('section[data-window][data-active]:not([hidden])')\
+         ?.contains(document.activeElement)"
+    ))
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
 /// The JavaScript expression of the code editor page's editor.
 const CODE_EDITOR: &str = "byPath('cases:editor_case:editor_form:editor')";
 
