@@ -1424,7 +1424,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
     }
 
     /// The dialog that edits a record asks before it closes over changes, as [`Dialog::confirm_discard`] does (#1026);
-    /// a [floating](Self::floating) panel does not.
+    /// a [floating](Self::floating) panel does not, but Escape leaves it open over changes.
     pub fn confirm_discard(mut self) -> Self {
         self.confirm_discard = true;
         self
@@ -2362,6 +2362,18 @@ fn ancestor(path: &ComponentPath, up: usize) -> ComponentPath {
     path
 }
 
+/// Whether the component being rendered, or one in it, has an error message.
+fn has_errors(cx: &RenderContext<'_>) -> bool {
+    let depth = cx.path().depth();
+    cx.feedback().messages().iter().any(|message| {
+        let mut at = message.path().clone();
+        while at.depth() > depth {
+            at = at.parent().unwrap_or_default();
+        }
+        message.level() == Level::Error && at == *cx.path()
+    })
+}
+
 /// The key the panel's state keeps, as the records take it.
 fn parse_key<P>(key: &str) -> Result<P::Id>
 where
@@ -2759,6 +2771,10 @@ where
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
+        // The fields of a form refused are written with what was typed, so the browser sees no change in them (#1187).
+        if has_errors(cx) {
+            cx.set_attribute("data-modified", "true");
+        }
         self.form.render(markup, state, cx)
     }
 
@@ -2978,6 +2994,12 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
                 .is_some_and(|record| self.inner().is_enabled(record))
     }
 
+    fn is_required(&self, state: &T) -> bool {
+        self.draft
+            .get(state)
+            .is_some_and(|record| self.inner().is_required(record))
+    }
+
     fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, T>> {
         let submitter = self.inner().form_submitter(event)?;
         Some(FormSubmitter::new(SubmitterOnDraft(submitter, self.draft)))
@@ -3151,6 +3173,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for On
 /// A field of the record: it writes into the record, and the forms around it see what it is, one that takes files or
 /// that takes at most so many characters (#384).
 impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Field<T> for OnDraft<'_, T, R, F> {
+    fn always_required(&self) -> bool {
+        matches!(self.inner().form_part(), Some(FormPart::Field(field)) if field.always_required())
+    }
+
     fn update<'b>(
         &'b self,
         input: &'b [String],

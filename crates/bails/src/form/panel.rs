@@ -272,6 +272,10 @@ where
     P: Clone + Default + Send + Sync + 'static,
     C: Component<P>,
 {
+    fn always_required(&self) -> bool {
+        self.required
+    }
+
     /// Joins the parts the fields inside wrote, which the form read before it; the panel has no input of its own.
     fn update<'a>(
         &'a self,
@@ -332,6 +336,10 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Component<S> for Inside<'_, S, P
 
     fn is_enabled(&self, _state: &S) -> bool {
         self.child.component().is_enabled(&self.parts)
+    }
+
+    fn is_required(&self, _state: &S) -> bool {
+        self.child.component().is_required(&self.parts)
     }
 
     fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, S>> {
@@ -489,6 +497,10 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Submitter<S> for SubmitterInside
 
 /// A field inside a panel: it writes into the parts the form keeps while it reads the panel.
 impl<S: Send, P: Clone + Send + Sync + 'static> Field<S> for Inside<'_, S, P> {
+    fn always_required(&self) -> bool {
+        self.field().is_some_and(Field::always_required)
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],

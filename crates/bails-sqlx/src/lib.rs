@@ -979,6 +979,10 @@ pub(crate) fn random() -> u64 {
 }
 
 impl<D: Dialect> StateStore for DatabaseStore<D> {
+    fn instance_of(&self, _session: &SessionId, token: &StateToken) -> Option<InstanceId> {
+        parse(token).map(|(instance, _)| instance)
+    }
+
     fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, bails::Result<StateToken>> {
         Box::pin(self.save_now(key, state, ttl))
     }

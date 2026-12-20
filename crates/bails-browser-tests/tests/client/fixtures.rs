@@ -146,7 +146,8 @@ async fn the_update_fixture_is_applied_under_a_strict_content_security_policy() 
         click.fields,
         [
             ("bails-state".into(), "7f3a.3".into()),
-            ("bails-token".into(), "the-token".into())
+            ("bails-token".into(), "the-token".into()),
+            ("bails-focus".into(), "update".into())
         ]
     );
     browser.close().await;

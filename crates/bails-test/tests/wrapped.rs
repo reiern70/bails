@@ -40,6 +40,10 @@ impl<C: Component<Note>> Component<Note> for Around<C> {
         self.0.is_enabled(state)
     }
 
+    fn is_required(&self, state: &Note) -> bool {
+        self.0.is_required(state)
+    }
+
     fn form_submitter(&self, event: &str) -> Option<bails::form::FormSubmitter<'_, Note>> {
         self.0.form_submitter(event)
     }

@@ -436,6 +436,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         self.0.is_enabled(&page.state)
     }
 
+    fn is_required(&self, page: &Loaded<S, D>) -> bool {
+        self.0.is_required(&page.state)
+    }
+
     fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, Loaded<S, D>>> {
         self.0
             .form_submitter(event)
@@ -629,6 +633,10 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
 
 /// A field written for the state, in the tree of a [`DataPage`]: it writes into the state.
 impl<S, D, C: Component<S>> Field<Loaded<S, D>> for InState<C> {
+    fn always_required(&self) -> bool {
+        matches!(self.0.form_part(), Some(FormPart::Field(field)) if field.always_required())
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -782,6 +790,10 @@ impl<S> Component<S> for Held<'_, S> {
         self.child.component().is_enabled(state)
     }
 
+    fn is_required(&self, state: &S) -> bool {
+        self.child.component().is_required(state)
+    }
+
     fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, S>> {
         self.child.component().form_submitter(event)
     }
@@ -930,6 +942,8 @@ pub struct PageContext<'r> {
     field_markup: Option<&'r Markup>,
     /// The parts of the panels around that field, which it writes into (#948).
     reading: Option<crate::form::Reading<'r>>,
+    /// Whether a rule of the state requires that field (#1155).
+    required: bool,
     /// Where the validators that await leave their checks, while a form asks them (#1151).
     later: Option<&'r crate::form::Later>,
     /// What the components around that field give, its own included (#347).
@@ -997,6 +1011,14 @@ impl<'r> PageContext<'r> {
             .unwrap_or_default()
     }
 
+    /// Takes the values at `places` among those kept under `key` for the next page the browser shows, as the request
+    /// shows them.
+    pub(crate) fn take_next_page(&self, key: &str, places: &[usize]) {
+        if let Ok(mut session) = self.session.borrow() {
+            session.take_next_page(key, places);
+        }
+    }
+
     /// The values kept under `key` for the next page the browser shows (#278), which stay kept; none while a handler
     /// holds the session's guard.
     pub(crate) fn peek_next_page(&self, key: &str) -> Vec<serde_json::Value> {
@@ -1028,6 +1050,7 @@ impl<'r> PageContext<'r> {
             field: None,
             field_markup: None,
             reading: None,
+            required: false,
             later: None,
             given: &[],
             files: None,
@@ -1060,6 +1083,7 @@ impl<'r> PageContext<'r> {
 
     /// The text of `message` in the request's language (#361).
     pub(crate) fn message_text(&self, message: &crate::form::Message) -> Result<String> {
+        crate::form::note_shown(message);
         match (self.texts, message.text().plain()) {
             (Some(texts), _) => message.text_in(texts, self.language, self.locale),
             (None, Some(text)) => Ok(text.to_owned()),
@@ -1167,6 +1191,17 @@ impl<'r> PageContext<'r> {
             later: Some(later),
             ..self
         }
+    }
+
+    /// The same context, for a field a rule of the state requires (#1155).
+    pub(crate) fn requiring(self) -> Self {
+        PageContext { required: true, ..self }
+    }
+
+    /// Whether a rule of the state [requires](crate::Component::is_required) the field whose input is being read, which
+    /// then refuses input that is missing, as one that is always required does (#1155).
+    pub fn is_required(&self) -> bool {
+        self.required
     }
 
     pub(crate) fn later(&self) -> Option<&'r crate::form::Later> {
@@ -1485,6 +1520,28 @@ impl<'r> PageContext<'r> {
     /// a path or a domain.
     pub fn remove_cookie(&self, name: &str) -> Result<()> {
         self.set_cookie(crate::cookie::Cookie::removal(name))
+    }
+
+    /// Answers with `status` where the page is shown (#1122), as Wicket's `WebResponse.setStatus`: `410 Gone` for a
+    /// product no longer sold, with the page's own markup. The page is kept and takes events, as with a `200`. Set in
+    /// [`load`](DataPage::load) it holds for each time the page is shown; in `init`, for the first alone. An Ajax
+    /// answer keeps its own, and so does a page shown for an [error](Self::error_page).
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) for a status that carries no page, a redirect's among
+    /// them: see [`redirect`](Self::redirect).
+    pub fn set_status(&self, status: http::StatusCode) -> Result<()> {
+        self.session.page_answer().set_status(status)
+    }
+
+    /// Sets the header `name` of the page's answer, in place of the value it had (#1122), as Wicket's
+    /// `WebPage.setHeaders`: `X-Robots-Tag: noindex`; from where [`set_status`](Self::set_status) does.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) for a header Bails answers for, as `Set-Cookie`,
+    /// `Location`, `Content-Type`, the [security headers](crate::headers) and `Access-Control-…`, and for a
+    /// `Cache-Control` without `private` or `no-store`, or with `public` or `s-maxage`: a page holds its session's
+    /// tokens.
+    pub fn set_header(&self, name: http::HeaderName, value: http::HeaderValue) -> Result<()> {
+        self.session.page_answer().set_header(name, value)
     }
 
     /// The value of the cookie `name` the request brings; the first, when it brings several

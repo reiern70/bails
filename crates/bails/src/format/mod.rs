@@ -440,6 +440,57 @@ impl From<chrono::NaiveDateTime> for DateTime {
     }
 }
 
+/// How a locale names the months and the days and writes the dates of a calendar (#457), for a component that draws one.
+///
+/// The patterns are the CLDR's: letters such as `y`, `MM` and `EEEE` are fields, text between apostrophes is itself.
+///
+/// ```
+/// use bails::Language;
+/// use bails::format::CalendarTexts;
+///
+/// let japanese = CalendarTexts::of(&Language::parse("ja-JP").unwrap(), false).unwrap();
+/// assert_eq!(japanese.months[11], "12月");
+/// assert_eq!(japanese.date, "y/MM/dd");
+/// ```
+#[cfg(feature = "formats")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CalendarTexts {
+    /// The months' names, from January.
+    pub months: Vec<String>,
+    /// The months' short names, from January.
+    pub months_short: Vec<String>,
+    /// The days' names, from Sunday.
+    pub weekdays: Vec<String>,
+    /// The days' short names, from Sunday.
+    pub weekdays_short: Vec<String>,
+    /// The word of the morning on a clock of 12 hours.
+    pub am: String,
+    /// The word of the afternoon on a clock of 12 hours.
+    pub pm: String,
+    /// The pattern of a date in numbers, with the year in full.
+    pub date: String,
+    /// The pattern of a date in numbers and a time.
+    pub date_time: String,
+    /// The pattern of a date in words, with its day of the week.
+    pub full_date: String,
+    /// The pattern of a month and its year in words.
+    pub month: String,
+}
+
+#[cfg(feature = "formats")]
+impl CalendarTexts {
+    /// The texts of `locale`, on a clock of 12 hours when `hour12`, else of 24.
+    pub fn of(locale: &Language, hour12: bool) -> Result<Self> {
+        engine::calendar_texts(locale, hour12).map_err(|problem| {
+            Error::new(
+                ErrorKind::Internal,
+                format!("the calendar of {locale} cannot be written: {problem}"),
+            )
+        })
+    }
+}
+
 /// The first day of the week in `language`'s region, 0 for Sunday to 6 for Saturday.
 pub(crate) fn first_day_of_week(language: &Language) -> u8 {
     engine::first_day_of_week(language)

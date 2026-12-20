@@ -860,8 +860,10 @@ impl Page for ContractPage {
                     .min("2027-01-01T09:00")
                     .max("2027-12-31")
                     .configure(|options| options.minute_step = Some(15)),
-                meeting: DatePicker::new(lens!(Fixed => meeting))
-                    .configure(|options| options.locale = Some("en-GB".into())),
+                meeting: DatePicker::new(lens!(Fixed => meeting)).configure(|options| {
+                    options.first_day_of_week = Some(1);
+                    options.hour12 = Some(false);
+                }),
                 locked: DatePicker::new(lens!(Fixed => locked)).enabled_when(|_: &Fixed| false),
                 save: Button::new(|_: &mut Fixed, _cx| {}),
             }),

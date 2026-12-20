@@ -750,7 +750,18 @@ async fn the_dates_are_told_below_the_form() {
     tester
         .fire_with("form:calendar_locale", "change", &[("calendar_locale", "de-DE")])
         .await;
-    tester.assert_updated("form");
+    tester
+        .assert_updated("form")
+        .assert_contains("value=\"17.05.1990\"")
+        .assert_contains("<li>Dezember</li>");
+
+    tester
+        .fire_with("form:calendar_locale", "change", &[("calendar_locale", "ja-JP")])
+        .await;
+    tester
+        .assert_updated("form")
+        .assert_contains("value=\"1990/05/17\"")
+        .assert_contains("<li>12月</li>");
 }
 
 /// A page that fails as its path says.

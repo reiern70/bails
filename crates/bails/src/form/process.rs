@@ -332,6 +332,13 @@ async fn process<S: Send + Sync>(
             forms.mark(&mut refused, part.form);
         }
     }
+    for part in reader
+        .require(parts.iter().filter(read), state, page, &input, &mut refusals)
+        .await?
+    {
+        forms.mark(&mut fields_refused, part.form);
+        forms.mark(&mut refused, part.form);
+    }
     // Each form's own checks, once its fields passed, those of the forms inside it too.
     for &index in &forms.innermost_first {
         if fields_refused[index] {
@@ -367,7 +374,7 @@ async fn process<S: Send + Sync>(
                 .map_or_else(|| within.scope.clone(), |part| part.scope.clone());
             Ok((path, scope))
         };
-        for error in errors {
+        for error in errors.into_iter().flat_map(ValidationError::split) {
             let (path, scope) = match error.path() {
                 None => (forms.path(index)?, within.scope.clone()),
                 Some(relative) => named(relative)?,
@@ -492,17 +499,18 @@ impl<S: Send> Reader<'_, S> {
             }
         };
         let refused = if let Some(Err(error)) = result {
-            refusals.push(Refusal {
+            let shown = if keeps_input {
+                shown_input(&values)
+            } else {
+                String::new()
+            };
+            refusals.extend(error.split().into_iter().map(|error| Refusal {
                 path: path.clone(),
                 scope: part.scope.clone(),
                 error,
-                input: Some(if keeps_input {
-                    shown_input(&values)
-                } else {
-                    String::new()
-                }),
+                input: Some(shown.clone()),
                 labels: Vec::new(),
-            });
+            }));
             true
         } else {
             false
@@ -515,6 +523,81 @@ impl<S: Send> Reader<'_, S> {
             });
         }
         Ok(refused)
+    }
+
+    /// Asks again, as required, the fields of `parts` that a rule of the state requires now that each wrote its input
+    /// (#1155), and adds those that have none to `refusals`, in the order of `parts`; gives them.
+    async fn require<'p>(
+        &self,
+        parts: impl Iterator<Item = &'p Part> + Clone,
+        state: &mut S,
+        page: PageContext<'_>,
+        input: &[Kept],
+        refusals: &mut Vec<Refusal>,
+    ) -> Result<Vec<&'p Part>> {
+        let mut missing = Vec::new();
+        let at = self.base.to_string();
+        for part in parts.clone() {
+            let Kind::Field { panel, .. } = part.kind else {
+                continue;
+            };
+            let required = with_part(
+                self.root,
+                self.markup,
+                &at,
+                state,
+                &part.segments,
+                &mut |component, state| component.is_required(state),
+            );
+            if required != Some(true) {
+                continue;
+            }
+            let path = path_of(self.base, &part.segments)?;
+            if refusals.iter().any(|refusal| refusal.path.is_within(&path)) {
+                continue;
+            }
+            let error = if panel {
+                // Its value was made of the fields inside it, which it does not read again.
+                let mut inside = input.iter().filter(|kept| kept.path.is_within(&path)).peekable();
+                let none = inside.peek().is_some()
+                    && inside.all(|kept| kept.values.iter().all(|value| value.trim().is_empty()));
+                none.then(ValidationError::required)
+            } else {
+                let values: Vec<String> = self.event.form().get_all(&part.name).map(str::to_owned).collect();
+                // Its validators that await did so already.
+                let later = Later::default();
+                let cx = page
+                    .for_field(&path, self.event.files())
+                    .with_reading(Reading {
+                        kept: &self.kept,
+                        around: &part.panels,
+                    })
+                    .with_given(part.field_given.as_deref().unwrap_or_default())
+                    .with_later(&later)
+                    .requiring();
+                let segments = &part.segments;
+                let result = update(self.root, self.markup, at.clone(), state, segments, &values, &cx).await;
+                result.and_then(std::result::Result::err)
+            };
+            if let Some(error) = error {
+                refusals.push(Refusal {
+                    path,
+                    scope: part.scope.clone(),
+                    error,
+                    input: Some(String::new()),
+                    labels: Vec::new(),
+                });
+                missing.push(part);
+            }
+        }
+        if !missing.is_empty() {
+            let mut places = Vec::new();
+            for part in parts {
+                places.push(path_of(self.base, &part.segments)?);
+            }
+            refusals.sort_by_key(|refusal| places.iter().position(|path| *path == refusal.path));
+        }
+        Ok(missing)
     }
 }
 
@@ -612,6 +695,7 @@ pub(crate) async fn update_field<S: Send>(
         for part in &parts {
             reader.read(part, state, page, &mut input, &mut refusals).await?;
         }
+        reader.require(parts.iter(), state, page, &input, &mut refusals).await?;
     }
     if refusals.is_empty() {
         return Ok(true);
@@ -1008,6 +1092,9 @@ fn message(cx: &mut EventContext<'_>, refusal: &Refusal) -> Result<String> {
     let outer = cx.enter(refusal.path.clone(), refusal.scope.clone(), None);
     let text = text_of(cx, refusal, &labels);
     cx.leave(outer);
+    if let Some(key) = refusal.error.key() {
+        super::unshown::note_key(&refusal.path, key);
+    }
     text
 }
 

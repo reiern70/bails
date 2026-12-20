@@ -3,7 +3,8 @@
 //! (`antilia-datepicker-…`), which an application overrides or adds languages to with its own; and the first day of
 //! the week and whether the clock has 12 hours, by the locale's region, as Bails' [`Language::first_day_of_week`] and
 //! [`Language::uses_12_hours`] tell (#375). A locale without a region takes its language's likely one: `en` that of
-//! the United States, `es` Spain's.
+//! the United States, `es` Spain's. A locale of the picker's own also gives the names, the words and how a date is
+//! written, from the CLDR (#457).
 //!
 //! The patterns that write a date are the widgets' own, the same for the server and the module: `yyyy` the year, `MM`
 //! the month and `dd` the day, of two digits, `HH` the hour of 24 and `hh` of 12, `mm` the minute, and `a` the word
@@ -13,6 +14,7 @@
 
 use std::fmt::Write as _;
 
+use bails::format::CalendarTexts;
 use bails::{Args, Error, ErrorKind, Language, Result};
 
 /// The tokens of a pattern, the longest first.
@@ -206,6 +208,27 @@ impl Calendar {
         })
     }
 
+    /// The calendar with the names, the words and the patterns of `locale` (#457), in place of the texts'; the symbols and
+    /// the title of the years stay.
+    pub(crate) fn in_locale(self, locale: &Language) -> Result<Self> {
+        let texts = CalendarTexts::of(locale, self.hour12)?;
+        let day_label = once(&rewrite(&texts.full_date, marked), &texts.months);
+        let month_title = once(&rewrite(&texts.month, marked), &texts.months);
+        Ok(Self {
+            months: texts.months,
+            months_short: texts.months_short,
+            weekdays: texts.weekdays,
+            weekdays_short: texts.weekdays_short,
+            am: spaced(&texts.am),
+            pm: spaced(&texts.pm),
+            date_pattern: rewrite(&texts.date, widened),
+            time_pattern: rewrite(&texts.date_time, widened),
+            day_label,
+            month_title,
+            ..self
+        })
+    }
+
     /// The pattern of a date, or of a date and a `time`.
     pub(crate) fn pattern(&self, time: bool) -> &str {
         if time { &self.time_pattern } else { &self.date_pattern }
@@ -257,6 +280,76 @@ impl Calendar {
         });
         out
     }
+}
+
+/// The token of the widgets' patterns for the field `letter` of the CLDR's.
+fn widened(letter: char) -> &'static str {
+    match letter {
+        'y' | 'u' => "yyyy",
+        'M' | 'L' => "MM",
+        'd' => "dd",
+        'h' | 'K' => "hh",
+        'H' | 'k' => "HH",
+        'm' => "mm",
+        'a' | 'b' | 'B' => "a",
+        _ => "",
+    }
+}
+
+/// The mark of the module's templates for the field `letter` of the CLDR's patterns.
+fn marked(letter: char) -> &'static str {
+    match letter {
+        'E' | 'c' => "{weekday}",
+        'd' => "{day}",
+        'M' | 'L' => "{month}",
+        'y' | 'u' => "{year}",
+        _ => "",
+    }
+}
+
+/// `pattern`, one of the CLDR's, with each field written as `field` says of its letter, and its text as it is.
+fn rewrite(pattern: &str, field: fn(char) -> &'static str) -> String {
+    let mut out = String::new();
+    let mut quoted = false;
+    let mut last = None;
+    let mut rest = pattern.chars().peekable();
+    while let Some(next) = rest.next() {
+        if next == '\'' {
+            if rest.next_if_eq(&'\'').is_some() {
+                out.push('\'');
+            } else {
+                quoted = !quoted;
+            }
+            last = None;
+        } else if !quoted && next.is_ascii_alphabetic() {
+            if last != Some(next) {
+                out.push_str(field(next));
+            }
+            last = Some(next);
+        } else {
+            out.push(next);
+            last = None;
+        }
+    }
+    spaced(&out).trim().to_owned()
+}
+
+/// `template` without the character after its month that the names of `months` end with: Japanese writes the month `M月`,
+/// and its names are `12月` already.
+fn once(template: &str, months: &[String]) -> String {
+    if let Some((before, after)) = template.split_once("{month}")
+        && let Some(next) = after.chars().next()
+        && !next.is_whitespace()
+        && months.iter().all(|month| month.ends_with(next))
+    {
+        return format!("{before}{{month}}{}", &after[next.len_utf8()..]);
+    }
+    template.to_owned()
+}
+
+/// `text` with plain spaces in place of the CLDR's no-break ones, as people type them.
+fn spaced(text: &str) -> String {
+    text.replace(['\u{a0}', '\u{202f}'], " ")
 }
 
 /// Calls `each` with the tokens of `pattern`, and its other characters.
@@ -313,6 +406,40 @@ mod tests {
             let calendar = Calendar::of(english, &locale(tag), None, None).unwrap();
             assert_eq!((calendar.first_day, calendar.hour12), (first, hour12), "{tag}");
         }
+    }
+
+    #[test]
+    fn a_locale_of_its_own_writes_the_calendar() {
+        let of = |tag: &str| {
+            let locale = locale(tag);
+            Calendar::of(english, &locale, None, None)
+                .and_then(|calendar| calendar.in_locale(&locale))
+                .unwrap()
+        };
+        let moment = Moment::parse("2026-12-08T14:05", true).unwrap();
+        for (tag, date, time, placeholder) in [
+            ("en-US", "12/08/2026", "12/08/2026, 02:05 PM", "mm/dd/yyyy"),
+            ("en-GB", "08/12/2026", "08/12/2026, 14:05", "dd/mm/yyyy"),
+            ("de-DE", "08.12.2026", "08.12.2026, 14:05", "dd.mm.yyyy"),
+            ("es-ES", "08/12/2026", "08/12/2026, 14:05", "dd/mm/yyyy"),
+            ("fr-FR", "08/12/2026", "08/12/2026 14:05", "dd/mm/yyyy"),
+            ("ja-JP", "2026/12/08", "2026/12/08 14:05", "yyyy/mm/dd"),
+        ] {
+            let calendar = of(tag);
+            assert_eq!(calendar.format(&moment, false), date, "{tag}");
+            assert_eq!(calendar.format(&moment, true), time, "{tag}");
+            assert_eq!(calendar.placeholder(false), placeholder, "{tag}");
+        }
+        let japanese = of("ja-JP");
+        assert_eq!(
+            (japanese.months[11].as_str(), japanese.weekdays[0].as_str()),
+            ("12月", "日曜日")
+        );
+        assert_eq!(japanese.day_label, "{year}年{month}{day}日{weekday}");
+        assert_eq!(japanese.month_title, "{year}年{month}");
+        assert_eq!(of("ko-KR").month_title, "{year}년 {month}");
+        assert_eq!(of("es-ES").day_label, "{weekday}, {day} de {month} de {year}");
+        assert_eq!(of("es-ES").month_title, "{month} de {year}");
     }
 
     #[test]
