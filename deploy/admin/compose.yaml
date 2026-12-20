@@ -1,8 +1,11 @@
-# The admin demos (#864) on one's own machine: an application per sample database, and their PostgreSQL server. demo.sh
-# starts them. The applications publish their ports on this machine alone, and the server none, so that the passwords
+# The admin demos (#864) on one's own machine: an application per sample database, and their PostgreSQL server.
+# `docker compose up` takes the images publish.sh published, for linux/amd64; demo.sh builds them too. The applications publish their ports on this machine alone, and the server none, so that the passwords
 # here are no secrets.
 
 name: bails-admin
+
+x-platform: &platform
+  platform: ${DEMO_PLATFORM:-linux/amd64}
 
 x-admin: &admin
   init: true
@@ -23,7 +26,8 @@ x-build: &build
 
 services:
   pagila:
-    <<: *admin
+    <<: [*admin, *platform]
+    image: ghcr.io/reiern70/crudifier-demo-pagila:${DEMO_TAG:-latest}
     build:
       <<: *build
       target: pagila
@@ -35,7 +39,8 @@ services:
       - 127.0.0.1:${PAGILA_PORT:-3101}:3000
 
   adventureworks:
-    <<: *admin
+    <<: [*admin, *platform]
+    image: ghcr.io/reiern70/crudifier-demo-adventureworks:${DEMO_TAG:-latest}
     build:
       <<: *build
       target: adventureworks
@@ -47,6 +52,8 @@ services:
       - 127.0.0.1:${ADVENTUREWORKS_PORT:-3102}:3000
 
   database:
+    <<: *platform
+    image: ghcr.io/reiern70/crudifier-demo-database:${DEMO_TAG:-latest}
     build:
       <<: *build
       target: database

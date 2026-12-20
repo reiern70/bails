@@ -16,26 +16,19 @@ The demo runs two applications as Crudifier wrote them, with their databases:
 - **Pagila**, a film rental: films, actors, customers, rentals and payments, some 20 tables.
 - **AdventureWorks**, a bicycle maker: people, production, purchasing and sales, some 70 tables in five schemas.
 
-You need [Docker](https://docs.docker.com/get-docker/) with Compose 2.17 or later, Git, and some 15 GB of free disk for
-the build. You do not need Rust or PostgreSQL: everything is built and runs in containers.
+You need [Docker](https://docs.docker.com/get-docker/) with Compose 2.17 or later, and nothing else: no Rust, no
+PostgreSQL, no checkout of this repository. Put the file that describes the demo into a folder of its own, and start
+it:
 
 ```sh
-git clone https://github.com/reiern70/bails
-cd bails
+mkdir crudifier-demo
+cd crudifier-demo
+curl -fLO https://raw.githubusercontent.com/reiern70/bails/main/deploy/admin/compose.yaml
+docker compose up --wait
 ```
 
-Then start Pagila alone, or both:
-
-| Command | Starts | Memory Docker needs to build it | The first time |
-|---|---|---|---|
-| `deploy/admin/demo.sh pagila` | Pagila | 6 GB | some 10 minutes |
-| `deploy/admin/demo.sh` | Pagila and AdventureWorks | 16 GB | some 20 minutes |
-
-The first time, the script downloads the databases, generates the applications and compiles them; after that they start
-in seconds, and take some 100 MB of memory together. Docker Desktop's memory is under *Settings, Resources*. If the
-build ends with `signal: 9` or `Killed`, it had too little: give it more, or start Pagila alone.
-
-The applications are then at:
+The first time, Docker downloads the images, some @SIZE@, and the databases are loaded, which takes a minute or so. The
+applications are then at:
 
 | Application | Address |
 |---|---|
@@ -46,18 +39,40 @@ Sign in as `demo`, with the password `demo`. Change what you like: only your own
 the data can be put back.
 
 ```sh
-deploy/admin/demo.sh reset    # puts the data back as it was loaded
-deploy/admin/demo.sh stop     # stops the demo, keeping the data
-deploy/admin/demo.sh          # starts it again
-deploy/admin/demo.sh remove   # removes it, with its data and its images
+docker compose exec database reset.sh     # puts the data back as it was loaded
+docker compose stop                       # stops the demo, keeping the data
+docker compose up --wait                  # starts it again
+docker compose down --volumes --rmi all   # removes it, with its data and its images
+docker compose pull                       # gets newer images
 ```
 
-Docker keeps what it built for the next time; `docker builder prune` frees that disk, of your other builds too.
+If a port is taken, choose others in a file `.env` beside `compose.yaml`: `PAGILA_PORT=8101` and
+`ADVENTUREWORKS_PORT=8102`, a line each.
 
-If a port is taken, choose others: `PAGILA_PORT=8101 ADVENTUREWORKS_PORT=8102 deploy/admin/demo.sh`.
+The images are for Intel and AMD processors (`linux/amd64`); on a Mac with Apple's processors, Docker Desktop runs them
+by emulation.
 
-On Windows, run the script in WSL or Git Bash, or call Compose itself:
-`docker compose -f deploy/admin/compose.yaml up --build pagila`.
+### The images
+
+| Image | What is in it |
+|---|---|
+| `ghcr.io/reiern70/crudifier-demo-pagila` | The application of Pagila |
+| `ghcr.io/reiern70/crudifier-demo-adventureworks` | The application of AdventureWorks |
+| `ghcr.io/reiern70/crudifier-demo-database` | PostgreSQL 17 with both databases |
+
+They are a demo: their passwords are public, so do not put them on a server.
+
+### Build them yourself
+
+From a checkout of this repository, a script generates and compiles the applications instead of downloading them:
+
+| Command | Builds and starts | Memory Docker needs | The first time |
+|---|---|---|---|
+| `deploy/admin/demo.sh build pagila` | Pagila | 6 GB | some 10 minutes |
+| `deploy/admin/demo.sh build` | Pagila and AdventureWorks | 16 GB | some 20 minutes |
+
+It takes some 15 GB of disk. Docker Desktop's memory is under *Settings, Resources*. If the build ends with `signal: 9`
+or `Killed`, it had too little: give it more, or build Pagila alone. On Windows, run the script in WSL or Git Bash.
 
 ## What the applications do
 
@@ -140,9 +155,9 @@ Some options of `cargo bails admin`; `cargo bails admin --help` lists them all:
 
 ## The sample databases
 
-[Pagila](https://github.com/devrimgunduz/pagila) is under the PostgreSQL License. AdventureWorks is
+[Pagila](https://github.com/devrimgunduz/pagila) is under the MIT License. AdventureWorks is
 [Microsoft's](https://github.com/microsoft/sql-server-samples), with the schema of
 [AdventureWorks for Postgres](https://github.com/lorint/AdventureWorks-for-Postgres), both under the MIT License. They
-are downloaded when the demo is built and are not part of this repository.
+are in the demo's images, with their licenses, and not in this repository.
 
 [The repository](https://github.com/reiern70/bails) · Licensed under the Apache License, Version 2.0.

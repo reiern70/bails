@@ -27,4 +27,4 @@ for sample in pagila adventureworks; do
 		DATABASE_URL="postgres://demo:demo@$server/$sample" cargo test -- --nocapture
 	)
 done
-docker exec "$container" env PGUSER=postgres reset.sh
+docker exec "$container" reset.sh
