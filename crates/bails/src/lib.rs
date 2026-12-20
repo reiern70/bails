@@ -168,9 +168,11 @@ pub mod error;
 pub mod event;
 #[cfg(test)]
 mod fixtures;
+pub mod folder;
 pub mod form;
 pub mod format;
 pub mod given;
+pub mod handler;
 pub mod head;
 pub mod headers;
 pub mod hooks;

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::{FormPart, outside::FormPlace};
 use crate::component::{Child, shown};
 use crate::path::PathError;
 use crate::text::Scope as TextScope;
@@ -800,6 +801,40 @@ pub(crate) trait PagePanels: Sync {
 
     /// What all the visible panels show, wherever they are.
     fn all(&self) -> Result<Vec<Shown>>;
+
+    /// Where the form at `path` is (#1153); `None` when the page has no form there.
+    fn form(&self, path: &ComponentPath) -> Option<FormPlace>;
+}
+
+/// The form at `rest` from `component`, on the way to the one at `path`, inside the `<form>` of the id `outermost`.
+fn form_at<S>(
+    component: &dyn Component<S>,
+    markup: &Markup,
+    path: &ComponentPath,
+    rest: &[&str],
+    state: &S,
+    outermost: Option<String>,
+) -> Option<FormPlace> {
+    let here = path.prefix(path.depth() - rest.len());
+    let is_form = matches!(component.form_part(), Some(FormPart::Form(_)));
+    let Some((id, rest)) = rest.split_first() else {
+        return is_form.then(|| FormPlace {
+            inner: outermost.is_some(),
+            id: outermost.unwrap_or_else(|| id_of(markup, here)),
+        });
+    };
+    let outermost = outermost.or_else(|| is_form.then(|| id_of(markup, here)));
+    let child = configure::asking(markup, here, || component.child(markup, state, id))?;
+    form_at(child.component(), child.markup(), path, rest, state, outermost)
+}
+
+/// The id of the element of `markup`, that of the component at `path`.
+fn id_of(markup: &Markup, path: &str) -> String {
+    let own = markup.element().and_then(|element| element.attribute("id"));
+    own.map_or_else(
+        || [ComponentPath::MARKUP_ID_PREFIX, path].concat(),
+        crate::component::unescape,
+    )
 }
 
 /// The feedback panels of the page at `root`, built with `state`.
@@ -958,6 +993,12 @@ impl<S: Sync> PagePanels for Panels<'_, S> {
         let mut panels = Vec::new();
         self.walk_all(self.root, Markup::empty(), &ComponentPath::root(), &mut panels)?;
         Ok(panels)
+    }
+
+    fn form(&self, path: &ComponentPath) -> Option<FormPlace> {
+        let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
+        let segments: Vec<&str> = path.segments().collect();
+        form_at(self.root, Markup::empty(), path, &segments, self.state, None)
     }
 }
 
