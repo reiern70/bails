@@ -1,6 +1,8 @@
 //! The infinite list (#116): its entries a page at a time, the next ones by Ajax or by its link, its actions by key,
 //! its status, and what it refuses.
 
+use std::time::Duration;
+
 use antilia_widgets::WidgetTextsExt;
 use antilia_widgets::infinite_list::{InfiniteList, TOP_CALL, repaint_entry};
 use antilia_widgets::table::{MORE_ACTION, Reading, RowsPush, TableData, TableState};
@@ -174,8 +176,10 @@ impl DataPage for ListsPage {
                     page.chosen = format!("gone {action} {key}");
                     cx.add("chosen");
                 }),
-            few: InfiniteList::new(InState(lens!(Shown => few)), |page: &View| &page.data().few),
+            few: InfiniteList::new(InState(lens!(Shown => few)), |page: &View| &page.data().few)
+                .poll(Duration::from_secs(5)),
             named: InfiniteList::new(InState(lens!(Shown => named)), |page: &View| &page.data().named)
+                .poll(Duration::ZERO)
                 .action("rename", |_: &mut View, named: &Named, cx| {
                     repaint_entry(cx, "named", &named.name)
                 }),
@@ -556,4 +560,29 @@ async fn a_push_repaints_alone_the_entries_it_names_that_the_list_shows() {
         !written(&few, "few").contains("data-bails-push"),
         "a list without a topic"
     );
+}
+
+#[tokio::test]
+async fn a_polled_list_renders_the_entries_it_shows_again() {
+    let mut tester = page().await;
+    for (path, every) in [("few", "5000"), ("named", "1000")] {
+        let html = written(&tester, path);
+        for part in [
+            format!(r#" data-bails-timer="{every}""#),
+            format!(r#" data-bails-on-timer="/lists?e={path}.timer""#),
+        ] {
+            assert!(html.contains(&part), "{part} in {html}");
+        }
+    }
+    assert!(
+        !written(&tester, "users").contains("data-bails-timer"),
+        "a list without a poll"
+    );
+
+    let more = [("action", MORE_ACTION), ("shown", "10"), ("last", "10")];
+    tester.fire_with("few", "action", &more).await;
+    tester.fire("few", "timer").await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(updated(&tester), ["bails-few"]);
+    assert_eq!(keys(&tester, "few"), numbers(1, 15), "the pages loaded stay");
 }

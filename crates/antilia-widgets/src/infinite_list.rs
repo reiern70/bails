@@ -3,8 +3,9 @@
 use std::borrow::Cow;
 use std::fmt::{self, Display};
 use std::marker::PhantomData;
+use std::time::Duration;
 
-use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
+use bails::ajax::{EVENT_ATTRIBUTE_PREFIX, TIMER_ATTRIBUTE, TIMER_EVENT};
 use bails::markup::Node;
 use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic};
 use bails::{
@@ -16,7 +17,9 @@ use serde_json::json;
 
 use crate::look::{Look, Part, WidgetLook};
 use crate::table::template::{RowActionsOf, Template, fill, lookup};
-use crate::table::{AsTableState, MORE_ACTION, RowsPush, TableData, Via, add_after, link_event, requested};
+use crate::table::{
+    AsTableState, MORE_ACTION, RowsPush, TableData, Via, add_after, link_event, poll_millis, requested,
+};
 use crate::{assets, modules};
 
 pub use crate::table::ACTION_EVENT;
@@ -86,6 +89,7 @@ pub struct InfiniteList<S, R, L> {
     label: Option<Cow<'static, str>>,
     scrolling: bool,
     pushed: Option<Topic>,
+    poll: Option<u128>,
     look: WidgetLook<S>,
     kind: PhantomData<fn() -> R>,
 }
@@ -109,6 +113,7 @@ where
             label: None,
             scrolling: false,
             pushed: None,
+            poll: None,
             look: WidgetLook::default(),
             kind: PhantomData,
         }
@@ -166,6 +171,12 @@ impl<S, R, L> InfiniteList<S, R, L> {
     /// As [`Topic::new`], when `topic` is no topic's name: a mistake of the code.
     pub fn pushed(mut self, topic: impl Into<Cow<'static, str>>) -> Self {
         self.pushed = Some(Topic::new(topic));
+        self
+    }
+
+    /// The browser asks for the entries shown again every `every`, from a second up to 9,999,999 milliseconds.
+    pub fn poll(mut self, every: Duration) -> Self {
+        self.poll = Some(poll_millis(every));
         self
     }
 
@@ -659,6 +670,11 @@ where
         if cx.is_enabled() {
             let url = cx.event_url(ACTION_EVENT);
             cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{ACTION_EVENT}"), &url);
+            if let Some(every) = self.poll {
+                let url = cx.event_url(TIMER_EVENT);
+                cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{TIMER_EVENT}"), &url);
+                cx.set_attribute(TIMER_ATTRIBUTE, &every.to_string());
+            }
         }
         if let Some(token) = self.pushed.as_ref().and_then(|topic| cx.push_token(topic)) {
             cx.append_attribute(PUSH_ATTRIBUTE, &token, " ");
@@ -693,6 +709,11 @@ where
         let path = cx.path().as_str().to_owned();
         let handled = match &self.pushed {
             Some(topic) if event.name() == PUSH_EVENT => self.on_push(event, topic, state, cx),
+            _ if event.name() == TIMER_EVENT && self.poll.is_some() => {
+                cx.keep_page();
+                cx.add(path);
+                Ok(())
+            }
             _ => self.handle(event, &path, state, cx),
         };
         Box::pin(std::future::ready(handled))
