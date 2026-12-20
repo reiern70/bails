@@ -204,6 +204,10 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
         self.inner.is_required(state)
     }
 
+    fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
+        self.inner.form_submitter(event)
+    }
+
     /// Its content loads with it, in its own request.
     fn loaders(&self, state: &S, loads: &mut crate::load::Loads<'_>) {
         if loads.lazily() {

@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 use super::base::{self, BasePath};
 use super::pages::PageHandler;
 use super::resources::ResourceHandler;
+use super::sealed_urls::{MARK, UrlSeal};
 use super::sites::Sites;
 use crate::ajax::RESOURCES_PATH;
 use crate::lifecycle::{MappedUrl, UrlListener};
@@ -91,6 +92,18 @@ pub(crate) struct Routes {
     /// The other sites the browser may be sent to (#372), set at build, which every redirect is checked against
     /// (#374).
     sites: Arc<Sites>,
+    /// What seals the URLs of the pages that ask for it (#1145); none when no page does.
+    seal: Option<UrlSeal>,
+}
+
+/// What a request's path and query are, with the URLs of some pages sealed (#1145).
+pub(crate) enum Opening {
+    /// As they are.
+    Plain,
+    /// Sealed: the path with its query they stand for.
+    Opened(String),
+    /// Neither a sealed URL that opens nor one the page may be asked for in the clear: nothing is there.
+    Refused,
 }
 
 /// A page mounted under a name (#159).
@@ -122,6 +135,8 @@ pub(crate) struct Route {
     /// The size of the HTML its page answered with last, at most [`MAX_SIZE_HINT`]: what the buffer of its next
     /// render starts at, so that it rarely grows (#141).
     rendered: AtomicUsize,
+    /// Whether its page's URLs are sealed (#1145).
+    sealed: bool,
 }
 
 /// What the push tokens of a page name its mount by (#297): the first 64 bits of a SHA-256 of the page's type name
@@ -255,6 +270,7 @@ impl Routes {
             mount,
             target,
             rendered: AtomicUsize::new(0),
+            sealed: false,
         });
         index
     }
@@ -396,16 +412,11 @@ impl Routes {
         self.routes.iter().any(|route| route.is_under(prefix))
     }
 
-    /// Whether URL listeners map the URLs (#181).
-    pub(crate) fn maps_urls(&self) -> bool {
-        !self.url_listeners.is_empty()
-    }
-
     /// `url`, a URL of the page or resource at `route` without Bails' own parameters, as the URL listeners map it
     /// (#181), itself when there are none, with the language the current request's URLs begin with, when its path
     /// began with one (#184), and the base path in front (#199).
     pub(crate) fn mapped(&self, route: &Route, url: String) -> Result<String> {
-        let url = self.listened(route, url)?;
+        let url = self.page_url(route, url)?;
         Ok(match crate::current::answered() {
             Some(scope) => scope.exchange.prefixed(&url),
             None => base::join(self.base.as_ref(), &url),
@@ -459,6 +470,134 @@ impl Routes {
         Ok(mapped.url())
     }
 
+    /// `url` as [`listened`](Self::listened) gives it, sealed when the page at `route` asks for it (#1145).
+    pub(crate) fn page_url(&self, route: &Route, url: String) -> Result<String> {
+        Ok(self.sealed(route, self.listened(route, url)?))
+    }
+
+    /// Seals the URLs of the pages of `types`, or of every page, with the first of `secrets` (#1145).
+    pub(crate) fn seal_urls(&mut self, all: bool, types: &[TypeId], secrets: &[[u8; 32]]) {
+        for route in &mut self.routes {
+            route.sealed = !route.is_resource() && (all || types.contains(&route.type_id));
+        }
+        self.seal = self
+            .routes
+            .iter()
+            .any(|route| route.sealed)
+            .then(|| UrlSeal::new(secrets));
+    }
+
+    /// `params`, the URL-encoded ones a push token of the page at `route` carries, sealed when its URLs are (#1145).
+    pub(crate) fn sealed_push_params(&self, route: &Route, params: &str) -> Option<String> {
+        let seal = self.seal.as_ref().filter(|_| route.sealed)?;
+        Some(seal.seal(super::security::PUSH_PARAMS_PURPOSE, params))
+    }
+
+    /// `url`, a path with its query of the page at `route`, without the language and the base path, sealed when the
+    /// page asks for it (#1145): `/orders/~<sealed>` for `/orders/7?tab=lines`. A URL without any parameter stays as
+    /// it is.
+    pub(crate) fn sealed(&self, route: &Route, url: String) -> String {
+        let Some(seal) = self.seal.as_ref().filter(|_| route.sealed) else {
+            return url;
+        };
+        let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+        let rest = after_segments(path, route.literals().count());
+        if rest.is_empty() && query.is_empty() {
+            return url;
+        }
+        let mut hidden = rest.to_owned();
+        if !query.is_empty() {
+            hidden.push('?');
+            hidden.push_str(query);
+        }
+        format!("{}/{MARK}{}", route.literal_path(), seal.seal(&route.pattern, &hidden))
+    }
+
+    /// The page a sealed `path` is of, where the literal segments of its route begin in it, and what the path seals;
+    /// `None` when it is not sealed, or does not open.
+    fn unsealed(&self, path: &str) -> Option<(&Route, usize, String)> {
+        let seal = self.seal.as_ref()?;
+        let (before, last) = path.rsplit_once('/')?;
+        let token = last.strip_prefix(MARK)?;
+        self.routes.iter().filter(|route| route.sealed).find_map(|route| {
+            let front = before.strip_suffix(&*route.literal_path())?;
+            Some((route, front.len(), seal.open(&route.pattern, token)?))
+        })
+    }
+
+    /// `url`, a URL Bails wrote, with what it seals in the clear (#1145): for comparing it, never to write it.
+    pub(crate) fn clear<'u>(&self, url: &'u str) -> Cow<'u, str> {
+        let path = url.split_once('?').map_or(url, |(path, _)| path);
+        match self.unsealed(path) {
+            Some((route, front, hidden)) => Cow::Owned(format!("{}{}", &path[..front], route.clear_url(&hidden))),
+            None => Cow::Borrowed(url),
+        }
+    }
+
+    /// What a request for `path` with `query` asks for (#1145), without the language and the base path.
+    pub(crate) fn open(&self, path: &str, query: Option<&str>) -> Opening {
+        if self.seal.is_none() {
+            return Opening::Plain;
+        }
+        let pairs = || query.unwrap_or_default().split('&').filter(|pair| !pair.is_empty());
+        let name = |pair: &str| {
+            let name = form_urlencoded::parse(pair.as_bytes()).next();
+            name.map(|(name, _)| name.into_owned()).unwrap_or_default()
+        };
+        // What a component's script asks its resource for is the resource's, never the page's parameters.
+        let shows = pairs().any(|pair| !is_reserved(&name(pair))) && !pairs().any(|pair| name(pair) == RESOURCE_PARAM);
+        if let Some((route, front, hidden)) = self.unsealed(path) {
+            let mut url = route.clear_url(&hidden);
+            let found = self.find(url.split_once('?').map_or(&*url, |(path, _)| path));
+            if front != 0 || shows || !found.is_some_and(|(found, _)| std::ptr::eq(found, route)) {
+                return Opening::Refused;
+            }
+            for pair in pairs() {
+                url.push(if url.contains('?') { '&' } else { '?' });
+                url.push_str(pair);
+            }
+            return Opening::Opened(url);
+        }
+        match self.find(path) {
+            Some((route, params)) if route.sealed && (shows || !params.is_empty()) => Opening::Refused,
+            Some(_) => Opening::Plain,
+            None => {
+                let sealed = path.rsplit_once('/').is_some_and(|(before, last)| {
+                    last.starts_with(MARK)
+                        && self
+                            .routes
+                            .iter()
+                            .any(|route| route.sealed && route.literal_path() == before)
+                });
+                if sealed { Opening::Refused } else { Opening::Plain }
+            }
+        }
+    }
+
+    /// `url`, the URL of the page of type `page` as Bails wrote it, with its query's parameter `name` set to `value`, in
+    /// place of those it had, and sealed again when the page's URLs are (#1145).
+    pub(crate) fn with_query(&self, page: Option<TypeId>, url: &str, name: &str, value: &str) -> String {
+        let path = url.split_once('?').map_or(url, |(path, _)| path);
+        let sealed = || {
+            self.routes
+                .iter()
+                .filter(|route| route.sealed && Some(route.type_id) == page)
+        };
+        let shown = match self.unsealed(path) {
+            Some((route, front, hidden)) => Some((route, &path[..front], route.clear_url(&hidden))),
+            // Without any parameter, it is the literal segments of one of the page's paths.
+            None => sealed().find_map(|route| {
+                let literal = route.literal_path();
+                let front = path.strip_suffix(if literal.is_empty() { "/" } else { &*literal })?;
+                Some((route, front, route.clear_url("")))
+            }),
+        };
+        let Some((route, front, local)) = shown else {
+            return with_query(url, name, value);
+        };
+        format!("{front}{}", self.sealed(route, with_query(&local, name, value)))
+    }
+
     /// The page whose mount `id` names (#297); `None` when no page is mounted so in this application, as after a
     /// deploy that moved it.
     pub(crate) fn page_by_mount(&self, id: MountId) -> Option<&Route> {
@@ -499,7 +638,7 @@ impl Routes {
     /// URL does not lead to it or to parameters that convert.
     pub(crate) fn error_page_of<P: DataPage>(&self, pairs: &[(String, String)]) -> Result<Home> {
         let url = self.mounted::<P>(false)?.url(&pairs)?;
-        self.params_of::<P>(&url)?;
+        self.clear_params_of::<P>(&url)?;
         Ok(Home {
             route: self.by_type[&TypeId::of::<P>()],
             url,
@@ -547,6 +686,24 @@ impl Routes {
     /// error of kind [`NotFound`](ErrorKind::NotFound) when such a request would not go to `P`, and of kind
     /// [`BadRequest`](ErrorKind::BadRequest) when the parameters do not convert.
     pub(crate) fn params_of<P: DataPage>(&self, url: &str) -> Result<P::Params> {
+        let (path, query) = url
+            .split_once('?')
+            .map_or((url, None), |(path, query)| (path, Some(query)));
+        let opened = match self.open(path, query) {
+            Opening::Plain => Cow::Borrowed(url),
+            Opening::Opened(opened) => Cow::Owned(opened),
+            Opening::Refused => {
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    format!("`{url}` is no sealed URL of a page"),
+                ));
+            }
+        };
+        self.clear_params_of::<P>(&opened)
+    }
+
+    /// As [`params_of`](Self::params_of), for `url` in the clear, sealed or not when written (#1145).
+    fn clear_params_of<P: DataPage>(&self, url: &str) -> Result<P::Params> {
         let other = || {
             Error::new(
                 ErrorKind::NotFound,
@@ -613,7 +770,34 @@ impl Route {
             mount: MountId::of(type_name::<T>(), pattern),
             target: Target::Page(Box::new(())),
             rendered: AtomicUsize::new(0),
+            sealed: false,
         }
+    }
+
+    /// The literal segments its pattern begins with.
+    fn literals(&self) -> impl Iterator<Item = &str> {
+        self.segments.iter().map_while(|segment| match segment {
+            Segment::Literal(literal) => Some(literal.as_str()),
+            _ => None,
+        })
+    }
+
+    /// The path of its [`literals`](Self::literals), as [`url`](Self::url) writes it: `/orders`, and nothing without any.
+    fn literal_path(&self) -> String {
+        self.literals()
+            .flat_map(|literal| ["/".into(), utf8_percent_encode(literal, SEGMENT).to_string()])
+            .collect()
+    }
+
+    /// The URL of its page that `hidden` is the rest of, after its [`literals`](Self::literals) (#1145).
+    fn clear_url(&self, hidden: &str) -> String {
+        let literal = self.literal_path();
+        let slash = if literal.is_empty() && !hidden.starts_with('/') {
+            "/"
+        } else {
+            ""
+        };
+        format!("{literal}{slash}{hidden}")
     }
 
     /// The type of the page or resource, as a [`TypeId`].
@@ -967,6 +1151,30 @@ fn on_the_host(path: &str) -> Cow<'_, str> {
     }
 }
 
+/// What `path` has after its first `count` segments: `/7/lines` of `/orders/7/lines` after one; nothing for `/`.
+fn after_segments(path: &str, count: usize) -> &str {
+    let rest = path.match_indices('/').nth(count).map_or("", |(at, _)| &path[at..]);
+    if rest == "/" { "" } else { rest }
+}
+
+/// `url` with its query's parameter `name` set to `value`, in place of those it had.
+pub(crate) fn with_query(url: &str, name: &str, value: &str) -> String {
+    let (path, query) = url.split_once('?').unwrap_or((url, ""));
+    let mut out = path.to_owned();
+    let kept = query.split('&').filter(|pair| {
+        let own = form_urlencoded::parse(pair.as_bytes()).next();
+        own.is_some_and(|(own, _)| own != name)
+    });
+    let set = form_urlencoded::Serializer::new(String::new())
+        .append_pair(name, value)
+        .finish();
+    for (index, pair) in kept.chain([&*set]).enumerate() {
+        out.push(if index == 0 { '?' } else { '&' });
+        out.push_str(pair);
+    }
+    out
+}
+
 /// `url` with one of Bails' own query parameters added.
 pub(crate) fn with_param(url: &str, name: &str, value: &str) -> String {
     let mut out = String::with_capacity(url.len() + name.len() + value.len() + 2);
@@ -1072,6 +1280,29 @@ mod tests {
 
     fn route(pattern: &str) -> Route {
         Route::for_test::<()>(pattern)
+    }
+
+    #[test]
+    fn a_query_s_parameter_is_set_and_the_others_kept() {
+        for (url, name, value, set) in [
+            ("", "tab", "billing", "?tab=billing"),
+            ("/settings", "tab", "billing", "/settings?tab=billing"),
+            (
+                "/settings?tab=profile&q=a%20b",
+                "tab",
+                "billing",
+                "/settings?q=a%20b&tab=billing",
+            ),
+            (
+                "/settings?tabs=1&tab&tab=x",
+                "tab",
+                "history",
+                "/settings?tabs=1&tab=history",
+            ),
+            ("/settings", "q", "a&b=c", "/settings?q=a%26b%3Dc"),
+        ] {
+            assert_eq!(with_query(url, name, value), set);
+        }
     }
 
     #[test]
@@ -1199,6 +1430,7 @@ mod tests {
     #[test]
     fn literal_segments_win_over_parameters() {
         let routes = Routes {
+            seal: None,
             has_more_paths: false,
             routes: vec![
                 route("/customers/{id}"),
@@ -1335,6 +1567,7 @@ mod tests {
     #[test]
     fn no_page_answers_under_bails_own_path() {
         let routes = Routes {
+            seal: None,
             has_more_paths: false,
             routes: vec![route("/{page}"), route("/{kind}/{name}")],
             by_type: HashMap::new(),
