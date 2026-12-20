@@ -465,12 +465,13 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
 }
 
 /// The children of the branch whose lineage, root first, `params` give in [`KEY_FIELD`], as JSON: each node's key,
-/// whether it is a leaf, its fields and, for a branch `open`, its own children.
+/// whether it is a leaf, its fields and, for a branch `open`, its own children, those of each parent as `order` puts them.
 pub(crate) fn branch_children<S, P: TreeProvider<S>>(
     provider: &P,
     open: &BTreeSet<String>,
     params: &Params,
     state: &S,
+    order: &dyn Fn(&mut [P::Node]),
 ) -> Result<Answer> {
     let refused = || Error::new(ErrorKind::BadRequest, "the tree has no such branch");
     let lineage: Vec<&str> = params.get_all(KEY_FIELD).take(MOST_LEVEL).collect();
@@ -487,19 +488,31 @@ pub(crate) fn branch_children<S, P: TreeProvider<S>>(
         nodes = provider.children(state, &node)?;
     }
     let (mut count, mut seen) = (0, HashSet::new());
-    let nodes = nodes_json(provider, open, state, nodes, lineage.len() + 1, &mut count, &mut seen)?;
+    let nodes = nodes_json(
+        provider,
+        open,
+        state,
+        order,
+        nodes,
+        lineage.len() + 1,
+        &mut count,
+        &mut seen,
+    )?;
     Answer::json(&json!({ "nodes": nodes }))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn nodes_json<S, P: TreeProvider<S>>(
     provider: &P,
     open: &BTreeSet<String>,
     state: &S,
-    nodes: Vec<P::Node>,
+    order: &dyn Fn(&mut [P::Node]),
+    mut nodes: Vec<P::Node>,
     level: usize,
     count: &mut usize,
     seen: &mut HashSet<String>,
 ) -> Result<Vec<Value>> {
+    order(&mut nodes);
     let mut out = Vec::new();
     for node in nodes {
         if *count >= MOST_NODES {
@@ -516,7 +529,16 @@ fn nodes_json<S, P: TreeProvider<S>>(
         let mut entry = json!({ "key": key, "leaf": leaf, "data": data });
         if !leaf && level < MOST_LEVEL && open.contains(&key) {
             let children = provider.children(state, &node)?;
-            entry["children"] = Value::Array(nodes_json(provider, open, state, children, level + 1, count, seen)?);
+            entry["children"] = Value::Array(nodes_json(
+                provider,
+                open,
+                state,
+                order,
+                children,
+                level + 1,
+                count,
+                seen,
+            )?);
         }
         out.push(entry);
     }
@@ -733,7 +755,7 @@ where
     ) -> BoxFuture<'a, Result<Answer>> {
         let answer = if self.json && name == CHILDREN_RESOURCE {
             self.tree(state)
-                .and_then(|tree| branch_children(&self.provider, &tree.expanded, params, state))
+                .and_then(|tree| branch_children(&self.provider, &tree.expanded, params, state, &|_| {}))
         } else {
             Err(Error::new(
                 ErrorKind::NotFound,

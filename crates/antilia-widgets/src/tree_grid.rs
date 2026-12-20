@@ -20,6 +20,9 @@
 //! </div>
 //! ```
 //!
+//! A [`sortable`](Column::sortable) column's header sorts the nodes of each level by its key, up and then down, in the
+//! order [`sorted`](TreeGrid::sorted) compares them by; a grid with such a column and no order does not render (#1190).
+//!
 //! # Rendered on the server or from JSON
 //!
 //! By default a branch's toggle renders the grid again. A grid made [`json`](TreeGrid::json) is rendered on the server
@@ -37,12 +40,14 @@
 //! keys of a WAI-ARIA tree grid, and its columns are resized as a table's are.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
 use bails::ajax::AjaxAttributes;
 use bails::asset::Asset;
+use bails::data::{Sort, SortOrder};
 use bails::markup::Node;
 use bails::resource::Answer;
 use bails::{
@@ -65,7 +70,10 @@ pub const TOGGLE_EVENT: &str = "toggle";
 /// The event a row sends when the user selects it, with [`KEY_FIELD`].
 pub const SELECT_EVENT: &str = "select";
 
-/// The field of a node's key.
+/// The event a sortable column's header sends, with the key it sorts by in [`KEY_FIELD`].
+pub const SORT_EVENT: &str = "sort";
+
+/// The field of a node's key, or of the key a header sorts by.
 pub const KEY_FIELD: &str = "key";
 
 /// The event of the columns' widths, the table's ([`RESIZE_COLUMNS_ACTION`]).
@@ -124,8 +132,8 @@ pub trait TreeProvider<S>: Send + Sync {
     fn key(&self, node: &Self::Node) -> String;
 }
 
-/// What a [`TreeGrid`] keeps in the page's state: the branches open, the row selected and the widths of the
-/// columns the user resized, by their ids.
+/// What a [`TreeGrid`] keeps in the page's state: the branches open, the row selected, the widths of the columns the
+/// user resized, by their ids, and the sort.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TreeGridState {
     #[serde(default)]
@@ -134,6 +142,8 @@ pub struct TreeGridState {
     selected: Option<String>,
     #[serde(default)]
     widths: BTreeMap<String, u32>,
+    #[serde(default)]
+    sort: Option<Sort>,
 }
 
 impl TreeGridState {
@@ -173,6 +183,22 @@ impl TreeGridState {
     /// The widths the user gave the columns, in pixels, by their ids.
     pub fn widths(&self) -> &BTreeMap<String, u32> {
         &self.widths
+    }
+
+    /// The order of the nodes of each level; `None` for the provider's own.
+    pub fn sort(&self) -> Option<&Sort> {
+        self.sort.as_ref()
+    }
+
+    /// Sorts the nodes of each level by `sort`, or leaves them in the provider's own order.
+    pub fn set_sort(&mut self, sort: Option<Sort>) {
+        self.sort = sort;
+    }
+
+    /// Sorts the nodes as a click on the header of the column sorted by `key` does: up, or the other way when they are
+    /// sorted by `key` already.
+    pub fn sort_by(&mut self, key: &str) {
+        self.sort = Some(Sort::toggled(self.sort.as_ref(), key));
     }
 }
 
@@ -229,6 +255,9 @@ impl Default for TreeIcons {
 
 type SelectHandler<S, N> = Arc<dyn Fn(&mut S, &N, &mut EventContext<'_>) + Send + Sync>;
 
+/// Compares two nodes by a key.
+type Compare<N> = Box<dyn Fn(&N, &N, &str) -> Ordering + Send + Sync>;
+
 /// The tree grid: see the [module](self).
 pub struct TreeGrid<S, P: TreeProvider<S>, L, C = ()> {
     state: L,
@@ -243,6 +272,7 @@ pub struct TreeGrid<S, P: TreeProvider<S>, L, C = ()> {
     resizing: Option<Resizing>,
     icons: Box<dyn Fn(&S) -> TreeIcons + Send + Sync>,
     on_select: Option<SelectHandler<S, P::Node>>,
+    compare: Option<Compare<P::Node>>,
 }
 
 impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>> TreeGrid<S, P, L> {
@@ -261,6 +291,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>> TreeGrid<S, P, L
             resizing: Some(Resizing::Fit),
             icons: Box::new(|_| TreeIcons::BUILT_IN),
             on_select: None,
+            compare: None,
         }
     }
 }
@@ -282,6 +313,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
             resizing: self.resizing,
             icons: self.icons,
             on_select: self.on_select,
+            compare: self.compare,
         }
     }
 
@@ -354,6 +386,39 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         self
     }
 
+    /// The same grid, whose sortable columns sort the nodes of each level as `compare` orders two of them by a column's
+    /// key ([`Column::sortable`]), from the smallest up; equal ones stay in the provider's order.
+    pub fn sorted(mut self, compare: impl Fn(&P::Node, &P::Node, &str) -> Ordering + Send + Sync + 'static) -> Self {
+        self.compare = Some(Box::new(compare));
+        self
+    }
+
+    /// Whether one of the grid's columns sorts its nodes by `key`.
+    fn sorts_by(&self, key: &str) -> bool {
+        let mut sorts = false;
+        self.columns
+            .each_child(&mut |_, column| sorts |= column.sort() == Some(key));
+        sorts
+    }
+
+    /// The sort the state keeps, when one of the grid's columns sorts by its key.
+    fn sort_of<'g>(&self, grid: &'g TreeGridState) -> Option<&'g Sort> {
+        grid.sort.as_ref().filter(|sort| self.sorts_by(&sort.key))
+    }
+
+    /// Puts the nodes of one parent in the grid's order.
+    fn order(&self, grid: &TreeGridState, nodes: &mut [P::Node]) {
+        if let (Some(compare), Some(sort)) = (&self.compare, self.sort_of(grid)) {
+            nodes.sort_by(|a, b| {
+                let order = compare(a, b, &sort.key);
+                match sort.order {
+                    SortOrder::Ascending => order,
+                    SortOrder::Descending => order.reverse(),
+                }
+            });
+        }
+    }
+
     fn grid<'s>(&self, state: &'s S) -> Result<&'s TreeGridState> {
         self.state
             .get(state)
@@ -372,11 +437,12 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         &self,
         state: &S,
         grid: &TreeGridState,
-        nodes: Vec<P::Node>,
+        mut nodes: Vec<P::Node>,
         level: usize,
         seen: &mut HashSet<String>,
         rows: &mut Vec<Row<P::Node>>,
     ) -> Result<()> {
+        self.order(grid, &mut nodes);
         for node in nodes {
             if rows.len() >= MOST_ROWS {
                 break;
@@ -438,6 +504,17 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
                     ),
                 )
             })?;
+            if let (Some(key), None) = (column.sort(), &self.compare) {
+                return Err(Error::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "the tree grid's column `{}`, at {}, sorts by `{key}`, but the grid has no order: give it one \
+                         with `TreeGrid::sorted`",
+                        child.id(),
+                        child.location()
+                    ),
+                ));
+            }
             cells.push(Cell {
                 id: child.id(),
                 column,
@@ -468,7 +545,13 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         Ok(cells)
     }
 
-    fn write_head(&self, cells: &[Cell<'_, P::Node>], grid: &TreeGridState, cx: &mut RenderContext<'_>) -> Result<()> {
+    fn write_head(
+        &self,
+        id: &str,
+        cells: &[Cell<'_, P::Node>],
+        grid: &TreeGridState,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()> {
         let resize = match self.resizing {
             Some(_) => Some(cx.text("antilia-table-resize-column")?),
             None => None,
@@ -477,6 +560,15 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
             .iter()
             .map(|cell| cx.text(cell.column.header_key(cell.id)))
             .collect::<Result<Vec<_>>>()?;
+        let enabled = cx.is_enabled();
+        let links: Vec<_> = cells
+            .iter()
+            .map(|cell| {
+                let key = cell.column.sort().filter(|_| enabled)?;
+                Some(cx.link_url(&link_event(SORT_EVENT, key)))
+            })
+            .collect();
+        let sort = self.sort_of(grid);
         let out = cx.out();
         if self.resizing.is_some() && cells.iter().any(|cell| grid.widths.contains_key(cell.id)) {
             out.markup("<colgroup class=\"ant-data-table-colgroup\">");
@@ -491,12 +583,27 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         }
         out.markup("<thead><tr class=\"ant-data-table-headers\">");
         let last = cells.len() - 1;
-        for (index, (cell, header)) in cells.iter().zip(headers).enumerate() {
+        for (index, ((cell, header), link)) in cells.iter().zip(headers).zip(links).enumerate() {
             out.markup("<th scope=\"col\"");
             write_class(out, cell);
             out.attribute("data-dt-column-id", cell.id);
-            out.markup(">");
-            out.text(&header);
+            match cell.column.sort() {
+                Some(key) => {
+                    let order = sort.filter(|sort| sort.key == key).map(|sort| sort.order);
+                    write_sort_link(
+                        out,
+                        &format!("{id}-sort-{}", cell.id),
+                        key,
+                        order,
+                        link.as_deref(),
+                        &header,
+                    );
+                }
+                None => {
+                    out.markup(">");
+                    out.text(&header);
+                }
+            }
             if let Some(label) = &resize
                 && (self.resizing == Some(Resizing::Stretch) || index < last)
                 && cell.column.is_resizable()
@@ -608,6 +715,9 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         if name == ACTION_EVENT {
             return self.resize(state, cx);
         }
+        if name == SORT_EVENT {
+            return self.sort(&key, state, cx);
+        }
         let row = self.shown(&key, state)?;
         let expanded = match cx.param::<String>(EXPANDED_FIELD)?.as_deref() {
             None => None,
@@ -663,6 +773,24 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         {
             handler(state, &row.node, cx);
         }
+        Ok(())
+    }
+
+    /// Sorts the nodes by `key`, a sortable column's, and refuses any other.
+    fn sort(&self, key: &str, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        if !self.sorts_by(key) {
+            return Err(Error::new(
+                ErrorKind::BadRequest,
+                "the tree grid has no column that sorts by this key",
+            ));
+        }
+        self.state
+            .get_mut(state)
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "the state of the tree grid is not there"))?
+            .sort_by(key);
+        cx.keep_page();
+        let path = cx.path().to_string();
+        cx.add(path);
         Ok(())
     }
 
@@ -729,6 +857,37 @@ fn write_class<N>(out: &mut HtmlWriter, cell: &Cell<'_, N>) {
     out.attribute("class", &class);
 }
 
+/// Writes the rest of a sortable column's `<th>` tag and its link, of the id `id` the focus comes back to.
+fn write_sort_link(
+    out: &mut HtmlWriter,
+    id: &str,
+    key: &str,
+    order: Option<SortOrder>,
+    url: Option<&str>,
+    header: &str,
+) {
+    out.attribute(
+        "aria-sort",
+        match order {
+            Some(SortOrder::Ascending) => "ascending",
+            Some(SortOrder::Descending) => "descending",
+            None => "none",
+        },
+    );
+    out.markup("><a class=\"antilia-tree-grid-sort\"");
+    out.attribute("id", id);
+    if let Some(url) = url {
+        out.attribute("href", url);
+    }
+    out.attribute("data-antilia-sort", key);
+    out.markup("><span>");
+    out.text(header);
+    out.markup(
+        "</span><span class=\"antilia-tree-grid-sort-arrows\" aria-hidden=\"true\"><span>&#9650;</span>\
+         <span>&#9660;</span></span></a>",
+    );
+}
+
 /// Writes the cell holding the tree: the toggle of a branch, a link without JavaScript, the node's icon and its
 /// content, a link that selects it.
 fn write_tree_cell<N>(
@@ -793,7 +952,7 @@ fn link_event(event: &str, key: &str) -> String {
     name
 }
 
-/// The event `event` is, toggle, select or the columns' widths, and the key it names; an error of kind
+/// The event `event` is, toggle, select, sort or the columns' widths, and the key it names; an error of kind
 /// [`BadRequest`](ErrorKind::BadRequest) for an event the grid does not take.
 fn requested(event: &Event, cx: &EventContext<'_>) -> Result<(&'static str, String)> {
     let refused = || {
@@ -803,7 +962,7 @@ fn requested(event: &Event, cx: &EventContext<'_>) -> Result<(&'static str, Stri
         )
     };
     let name = event.name();
-    for known in [TOGGLE_EVENT, SELECT_EVENT] {
+    for known in [TOGGLE_EVENT, SELECT_EVENT, SORT_EVENT] {
         if name == known {
             let key = cx
                 .param::<String>(KEY_FIELD)?
@@ -847,12 +1006,15 @@ where
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        if cx.markup_id(markup).is_none() || markup.element().is_none() {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!("a TreeGrid needs an element of its own, at {}", markup.location()),
-            ));
-        }
+        let id = cx
+            .markup_id(markup)
+            .filter(|_| markup.element().is_some())
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::Internal,
+                    format!("a TreeGrid needs an element of its own, at {}", markup.location()),
+                )
+            })?;
         let grid = self.grid(state)?;
         let cells = self.cells(markup, cx)?;
         let rows = self.rows(state, grid)?;
@@ -889,6 +1051,9 @@ where
             if self.resizing.is_some() {
                 events.push(ACTION_EVENT);
             }
+            if cells.iter().any(|cell| cell.column.sort().is_some()) {
+                events.push(SORT_EVENT);
+            }
             for event in events {
                 let url = cx.event_url(event);
                 cx.set_attribute(format!("{}{event}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
@@ -917,7 +1082,7 @@ where
             out.attribute("data-dt-min-width", &MIN_WIDTH.to_string());
         }
         out.markup(">");
-        self.write_head(&cells, grid, cx)?;
+        self.write_head(&id, &cells, grid, cx)?;
         cx.out().markup("<tbody>");
         let focused = rows
             .iter()
@@ -965,8 +1130,11 @@ where
         _cx: &'a ResourceContext<'_>,
     ) -> BoxFuture<'a, Result<Answer>> {
         let answer = if self.json && name == CHILDREN_RESOURCE {
-            self.grid(state)
-                .and_then(|grid| branch_children(&self.provider, &grid.expanded, params, state))
+            self.grid(state).and_then(|grid| {
+                branch_children(&self.provider, &grid.expanded, params, state, &|nodes| {
+                    self.order(grid, nodes);
+                })
+            })
         } else {
             Err(Error::new(
                 ErrorKind::NotFound,

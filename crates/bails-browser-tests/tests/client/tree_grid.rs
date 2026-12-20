@@ -112,9 +112,10 @@ impl Page for GardenPage {
         Box::new(TreeGridView {
             taxa: TreeGrid::new(lens!(Garden => taxa), Taxa)
                 .columns(tree_grid_view::Taxa {
-                    name: Column::new(fields!(Taxon: name)).header("name"),
+                    name: Column::new(fields!(Taxon: name)).header("name").sortable("name"),
                     rank: Column::new(fields!(Taxon: rank)).header("rank"),
                 })
+                .sorted(|a, b, _| a.name.cmp(b.name))
                 .label("taxa")
                 .select_branches()
                 .height(HEIGHT)
@@ -125,9 +126,10 @@ impl Page for GardenPage {
                 }),
             json: TreeGrid::new(lens!(Garden => json), Taxa)
                 .columns(tree_grid_view::Json {
-                    name: Column::new(fields!(Taxon: name)).header("name"),
+                    name: Column::new(fields!(Taxon: name)).header("name").sortable("name"),
                     rank: Column::new(fields!(Taxon: rank)).header("rank"),
                 })
+                .sorted(|a, b, _| a.name.cmp(b.name))
                 .json()
                 .select_branches()
                 .open_on_select()
@@ -414,4 +416,36 @@ async fn a_json_grid_loads_a_branchs_children_once_builds_their_rows_as_text_and
     );
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_header_sorts_the_rows_by_ajax_and_keeps_the_focus() {
+    let server = serve().await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/garden")).await;
+    ready(&tab).await;
+
+    tab.run("window.kept = true; document.querySelector('#bails-taxa a.antilia-tree-grid-sort').focus()")
+        .await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!("{ROWS} === 'animals,plants,ferns,flowers'"))
+        .await;
+    tab.wait_for("document.activeElement?.matches('#bails-taxa th[aria-sort=ascending] a')")
+        .await;
+    tab.click("#bails-taxa a.antilia-tree-grid-sort").await;
+    tab.wait_for(&format!("{ROWS} === 'plants,flowers,ferns,animals'"))
+        .await;
+    let ajax = server.wait_for_answers(2).await;
+    assert_eq!(ajax[0].event().as_deref(), Some("taxa.sort"));
+    assert_eq!(ajax[0].field("key"), Some("name"));
+
+    tab.click("#bails-json a.antilia-tree-grid-sort").await;
+    tab.wait_for(&format!("{JSON_ROWS} === 'animals,plants,ferns,flowers'"))
+        .await;
+    tab.click("#bails-json tr[data-key=animals] .antilia-tree-toggle").await;
+    tab.wait_for(&format!("{JSON_ROWS} === 'animals,cat,plants,ferns,flowers'"))
+        .await;
+    assert!(tab.eval::<bool>("window.kept === true").await, "no link was followed");
+    assert!(browser.take_violations().is_empty());
 }

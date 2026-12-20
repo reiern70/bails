@@ -1,6 +1,6 @@
 /*
  * The tree grids of antilia-widgets (#416), Bails' own module: a click on a branch's toggle sends the grid's toggle
- * and a click on a row its select, by Ajax in place of their links; the keys of a WAI-ARIA tree grid move the focus
+ * and a click on a row its select, and one on a sortable header its sort, by Ajax in place of their links; the keys of a WAI-ARIA tree grid move the focus
  * among the rows, open and close a branch and select a row; the focus stays on its row while the server renders the
  * grid again. A grid made from JSON (#1024) opens and closes its branches itself: it reads a branch's children the
  * first time from the grid's resource, builds their rows from the grid's template with the DOM, filling their fields as
@@ -22,6 +22,9 @@ const TOGGLE = '.antilia-tree-toggle';
 
 /** The links of a row, which the rows stand for. */
 const LINKS = 'a.antilia-tree-toggle, a.antilia-tree-content';
+
+/** The link of a sortable column's header, which names the key it sorts by. */
+const SORT = 'a.antilia-tree-grid-sort[href]';
 
 /** What a click on a row leaves to itself. */
 const OWN_CLICK = 'input, select, textarea, button, label, .antilia-col-resizer';
@@ -255,8 +258,18 @@ function scan(root: ParentNode): void {
 
 function click(event: MouseEvent): void {
 	const target = event.target instanceof Element ? event.target : null;
-	const row = target?.closest<HTMLTableRowElement>(ROW);
-	if (!target || !row || !gridOf(row) || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) {
+	if (!target || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) {
+		return;
+	}
+	const header = target.closest(SORT);
+	const sorted = header && gridOf(header);
+	if (sorted) {
+		event.preventDefault();
+		window.Bails?.fire(sorted, 'sort', { key: header.getAttribute('data-antilia-sort') ?? '' });
+		return;
+	}
+	const row = target.closest<HTMLTableRowElement>(ROW);
+	if (!row || !gridOf(row)) {
 		return;
 	}
 	const arrow = target.closest(TOGGLE);
