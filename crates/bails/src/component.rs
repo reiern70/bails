@@ -2806,6 +2806,14 @@ impl<'r> RenderContext<'r> {
         })
     }
 
+    /// The text the template gives the attribute `name` of `element`, written or of a `bails:message-…`.
+    pub(crate) fn written_text(&self, element: &Element, name: &str) -> Result<Option<String>> {
+        if let Some(message) = element.messages().iter().find(|attribute| attribute.name() == name) {
+            return self.attribute_text(message).map(Some);
+        }
+        Ok(element.attribute(name).map(unescape))
+    }
+
     /// Renders `enclosure` (#158), whose ids are among `children`: while its child shows, its element, when it has
     /// one, and what it holds; else nothing, or its element's placeholder. Gives the `id` of its element.
     ///
@@ -3237,6 +3245,11 @@ impl<'r> RenderContext<'r> {
     /// An enabled `<input type="file">` makes the forms around it take files ([`takes_files`](Self::takes_files)).
     pub fn open_tag(&mut self, markup: &Markup) {
         self.write_open_tag(markup);
+    }
+
+    /// [`open_tag`](Self::open_tag), the element named `name` in place of its own.
+    pub(crate) fn open_tag_as(&mut self, markup: &Markup, name: &str) {
+        self.write_open_tag_as(markup, Some(name));
     }
 
     /// [`open_tag`](Self::open_tag); gives where the start tag ends, when it wrote one.
