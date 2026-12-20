@@ -1598,6 +1598,10 @@ impl<'a> ComponentTag<'a> {
                     Some(old) if !old.is_empty() => Cow::Owned(format!("{old}{separator}{appended}")),
                     _ => Cow::Borrowed(appended.as_str()),
                 })),
+                ChangeKind::Class(names, on) => {
+                    let classes = crate::component::with_classes(value.flatten().as_deref(), names, *on);
+                    classes.map(|classes| Some(Cow::Owned(classes)))
+                }
                 ChangeKind::Remove => None,
             };
         }
@@ -1639,7 +1643,7 @@ impl<'a> ComponentTag<'a> {
                 Some(old) if !old.is_empty() => unescape(&format!("{old}{separator}{appended}")),
                 _ => unescape(appended),
             },
-            ChangeKind::Set(None) | ChangeKind::Remove => return Ok(()),
+            ChangeKind::Set(None) | ChangeKind::Class(..) | ChangeKind::Remove => return Ok(()),
         };
         match list {
             UrlList::One => check_attribute_url(&value, image),

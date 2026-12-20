@@ -396,10 +396,7 @@ where
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if cx.is_enabled() {
             let url = cx.event_url("click");
-            let link = markup
-                .element()
-                .is_some_and(|element| element.is("a"))
-                .then(|| cx.link_url("click"));
+            let link = cx.writes_element(markup, "a").then(|| cx.link_url("click"));
             match link {
                 // In a page the link's URL holds the event's, with a key (#131): the client takes it from there, so
                 // the page holds it once (#140).
@@ -804,12 +801,16 @@ impl<S> Component<S> for RepeatingView<S> {
     }
 }
 
-/// A value an attribute behavior can set: text, a [`Text`] in the page's language (#243), a [`Number`], a [`Date`] or a
+/// A value an attribute behavior can set: text, an integer's digits or a `bool` (#1139), which writes the attribute
+/// without a value or leaves it out, a [`Text`] in the page's language (#243), a [`Number`], a [`Date`] or a
 /// [`DateTime`] in the page's locale (#244), the URL of a page, a resource or an asset ([`UrlOf`](crate::UrlOf),
 /// [`SrcSet`](crate::SrcSet), #1125), or `None` for no attribute.
 pub trait AttributeValue {
     /// Whether the value is a [`Text`] of the bundles, which goes only into an attribute people read or hear (#243).
     const TEXT: bool = false;
+
+    /// Whether the value is a `bool`, which writes the attribute without a value, as `hidden` (#1139).
+    const FLAG: bool = false;
 
     /// The value, not yet escaped, for the component being rendered; `None` removes the attribute, or adds nothing. An
     /// error when it is a [`Text`] that cannot be found or formatted.
@@ -827,6 +828,29 @@ impl AttributeValue for &str {
         Ok(Some(self.to_owned()))
     }
 }
+
+/// Writes the attribute without a value while it is true, as `hidden`, `open` or `inert`, and leaves it out while it is
+/// not (#1139).
+impl AttributeValue for bool {
+    const FLAG: bool = true;
+
+    fn into_attribute(self, _cx: &RenderContext<'_>) -> Result<Option<String>> {
+        Ok(self.then(String::new))
+    }
+}
+
+macro_rules! integer_attributes {
+    ($($integer:ty)*) => {$(
+        /// Its digits, as `colspan` or `aria-valuenow` takes them, whatever the page's locale (#1139).
+        impl AttributeValue for $integer {
+            fn into_attribute(self, _cx: &RenderContext<'_>) -> Result<Option<String>> {
+                Ok(Some(self.to_string()))
+            }
+        }
+    )*};
+}
+
+integer_attributes!(u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize);
 
 impl AttributeValue for Text {
     const TEXT: bool = true;
@@ -859,6 +883,7 @@ impl AttributeValue for DateTime {
 
 impl<T: AttributeValue> AttributeValue for Option<T> {
     const TEXT: bool = T::TEXT;
+    const FLAG: bool = T::FLAG;
 
     fn into_attribute(self, cx: &RenderContext<'_>) -> Result<Option<String>> {
         match self {
@@ -1030,7 +1055,8 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// # Panics
     ///
     /// When `value` gives a [`Text`] and `name` is not an attribute people read or hear, as `onclick` or `href`: a
-    /// text is never code, nor a URL. A mistake of the code.
+    /// text is never code, nor a URL. When it gives a `bool` and `name` is an attribute whose value is `true` or `false`,
+    /// as `aria-expanded` or `draggable`. A mistake of the code.
     fn set_attribute<M>(self, name: impl Into<Cow<'static, str>>, value: M) -> Decorated<S, Self>
     where
         S: 'static,
@@ -1077,6 +1103,54 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// ```
     fn opens_popup(self, popup: Popup) -> Decorated<S, Self> {
         Decorated::new(self).opens_popup(popup)
+    }
+
+    /// Names the component's element `name`'s value in place of the template's name, which `None` keeps, as Wicket's
+    /// `ComponentTag.setName` (#1141): a heading's level, or a `<span>` in place of an `<a>` with nowhere to go, which
+    /// loses its link's attributes, as `href`. Its other attributes and its body stay.
+    ///
+    /// Rendering fails when either name is a void element's, as `img`, or one whose body is read in another way, as
+    /// `script`, `textarea`, `select` or `svg`, a `form`, or a part of the page's structure, as `body`.
+    ///
+    /// ```
+    /// # use bails::{ComponentExt, Label};
+    /// # struct Section { title: String, level: u8 }
+    /// let title = Label::new(|section: &Section| section.title.clone())
+    ///     .element_name(|section: &Section| if section.level > 1 { "h3" } else { "h2" });
+    /// ```
+    fn element_name<M>(self, name: M) -> Decorated<S, Self>
+    where
+        M: Model<S> + 'static,
+        M::Value: Into<Option<&'static str>>,
+    {
+        Decorated::new(self).element_name(name)
+    }
+
+    /// Writes the component's body without its element while `body_only` is true, as Wicket's `setRenderBodyOnly`
+    /// (#1141). Rendering fails when it then has Ajax behaviors or needs its markup id, as with
+    /// [`with_markup_id`](Self::with_markup_id) or a field, or when its element is one
+    /// [`element_name`](Self::element_name) refuses.
+    fn body_only_when(self, body_only: impl Model<S, Value = bool> + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).body_only_when(body_only)
+    }
+
+    /// Adds the class `name`, or several separated by spaces, while `on` is true, and takes it out while it is not, the
+    /// template's too, as Wicket's `ClassAttributeModifier` (#1139). The other classes stay as they are.
+    ///
+    /// ```
+    /// # use bails::{ComponentExt, Container};
+    /// # struct Order { paid: bool }
+    /// let badge = Container::empty().class_when("badge-due", |order: &Order| !order.paid);
+    /// ```
+    fn class_when(
+        self,
+        name: impl Into<Cow<'static, str>>,
+        on: impl Model<S, Value = bool> + 'static,
+    ) -> Decorated<S, Self>
+    where
+        S: 'static,
+    {
+        Decorated::new(self).class_when(name, on)
     }
 
     /// Removes the attribute `name`.
@@ -1728,6 +1802,10 @@ pub struct Decorated<S, C, const PRESENCE: bool = false> {
     inner: C,
     visible: Option<Box<dyn Model<S, Value = bool>>>,
     enabled: Option<Box<dyn Model<S, Value = bool>>>,
+    /// The name of its element in place of the template's (#1141).
+    element_name: Option<Box<NameFn<S>>>,
+    /// Whether its body renders without its element (#1141).
+    body_only: Option<Box<dyn Model<S, Value = bool>>>,
     required: Option<Box<dyn Model<S, Value = bool>>>,
     configures: Vec<Box<ConfigureFn<S>>>,
     loaders: Vec<Box<LoadersFn<S>>>,
@@ -1774,6 +1852,9 @@ type ConfigureFn<S> = dyn Fn(&S, &mut Configure) + Send + Sync;
 type LoadersFn<S> = dyn Fn(&S, &mut Loads<'_>) + Send + Sync;
 /// What [`ComponentExt::on_initialize`], [`ComponentExt::on_remove`] and [`ComponentExt::on_readded`] run.
 type PresenceFn<S> = dyn Fn(&S, &mut HookContext<'_>) + Send + Sync;
+
+/// What [`ComponentExt::element_name`] reads the name with.
+type NameFn<S> = dyn Fn(&S) -> Option<&'static str> + Send + Sync;
 
 /// What [`ComponentExt::on_before_render`] and [`ComponentExt::on_after_render`] run.
 type StageFn<S> = dyn Fn(&S, &mut RenderContext<'_>) + Send + Sync;
@@ -1856,6 +1937,8 @@ struct AttributeBehavior<S> {
     value: Option<Box<AttributeFn<S>>>,
     /// Whether the value is a [`Text`] (#243), whose attribute is checked at render.
     text: bool,
+    /// Whether the value is a `bool`, whose attribute has no value (#1139).
+    flag: bool,
 }
 
 /// What an attribute behavior reads its value with, for the component being rendered.
@@ -1864,6 +1947,8 @@ type AttributeFn<S> = dyn Fn(&S, &RenderContext<'_>) -> Result<Option<String>> +
 enum BehaviorKind {
     Set,
     Append(&'static str),
+    /// The classes its value says whether the element has.
+    Class(Cow<'static, str>),
     Remove,
 }
 
@@ -1873,6 +1958,8 @@ impl<S, C> Decorated<S, C> {
             inner,
             visible: None,
             enabled: None,
+            element_name: None,
+            body_only: None,
             required: None,
             configures: Vec::new(),
             loaders: Vec::new(),
@@ -1906,6 +1993,8 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             inner,
             visible,
             enabled,
+            element_name,
+            body_only,
             required,
             configures,
             loaders,
@@ -1933,6 +2022,8 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             inner,
             visible,
             enabled,
+            element_name,
+            body_only,
             required,
             configures,
             loaders,
@@ -2116,6 +2207,37 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         self
     }
 
+    /// Names the element `name`'s value in place of the template's name: see [`ComponentExt::element_name`].
+    pub fn element_name<M>(mut self, name: M) -> Self
+    where
+        M: Model<S> + 'static,
+        M::Value: Into<Option<&'static str>>,
+    {
+        self.element_name = Some(Box::new(move |state| name.get(state).into()));
+        self
+    }
+
+    /// Writes the body without the element while `body_only` is true: see [`ComponentExt::body_only_when`].
+    pub fn body_only_when(mut self, body_only: impl Model<S, Value = bool> + 'static) -> Self {
+        self.body_only = Some(Box::new(body_only));
+        self
+    }
+
+    /// Adds the class `name` while `on` is true, and takes it out while it is not: see [`ComponentExt::class_when`].
+    pub fn class_when(mut self, name: impl Into<Cow<'static, str>>, on: impl Model<S, Value = bool> + 'static) -> Self
+    where
+        S: 'static,
+    {
+        self.behaviors.push(AttributeBehavior {
+            name: Cow::Borrowed("class"),
+            kind: BehaviorKind::Class(name.into()),
+            value: Some(Box::new(move |state, _| Ok(on.get(state).then(String::new)))),
+            text: false,
+            flag: false,
+        });
+        self
+    }
+
     /// Removes the attribute `name`.
     pub fn remove_attribute(mut self, name: impl Into<Cow<'static, str>>) -> Self {
         self.behaviors.push(AttributeBehavior {
@@ -2123,6 +2245,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             kind: BehaviorKind::Remove,
             value: None,
             text: false,
+            flag: false,
         });
         self
     }
@@ -2586,6 +2709,12 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
                 where_texts_go()
             );
         }
+        let flag = <M::Value as AttributeValue>::FLAG;
+        assert!(
+            !(flag && is_worded(&name)),
+            "a `bool` writes `{name}` without a value, or not at all, but its value is a word, `true` or `false`: give \
+             it as a text"
+        );
         let value = value.map(|model| -> Box<AttributeFn<S>> {
             Box::new(move |state: &S, cx: &RenderContext<'_>| model.get(state).into_attribute(cx))
         });
@@ -2594,6 +2723,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             kind,
             value,
             text,
+            flag,
         });
         self
     }
@@ -2630,6 +2760,12 @@ fn write_popup(popup: &Popup, markup: &Markup, cx: &mut RenderContext<'_>) -> Re
         );
     }
     Ok(())
+}
+
+/// Whether the attribute `name` says yes or no with a word, so it means nothing without a value.
+fn is_worded(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with("aria-") || matches!(name.as_str(), "contenteditable" | "draggable" | "spellcheck")
 }
 
 /// Refuses a [`Text`] in the `value` of `markup`'s element unless it is an `<input>` whose `type`, in the template, makes
@@ -2759,6 +2895,8 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                 None => None,
             };
             let change = match (&behavior.kind, value) {
+                (BehaviorKind::Set, Some(_)) if behavior.flag => ChangeKind::Set(None),
+                (BehaviorKind::Class(name), on) => ChangeKind::Class(name.clone(), on.is_some()),
                 (BehaviorKind::Set, Some(value)) => ChangeKind::Set(Some(RenderContext::escape(&value))),
                 (BehaviorKind::Set, None) | (BehaviorKind::Remove, _) => ChangeKind::Remove,
                 (BehaviorKind::Append(separator), Some(value)) => {
@@ -2823,6 +2961,12 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         }
         if let Some(popup) = &self.popup {
             write_popup(popup, markup, cx)?;
+        }
+        if let Some(name) = self.element_name.as_ref().and_then(|name| name(state)) {
+            cx.name_element(name);
+        }
+        if self.body_only.as_ref().is_some_and(|body_only| body_only.get(state)) {
+            cx.leave_out_element();
         }
         self.inner.render(markup, state, cx)
     }
