@@ -1044,6 +1044,25 @@ async fn the_looks_change_framework_and_a_column_tells_its_button_and_opens_its_
         .await;
     tab.click(&by_path("mixed:sample:open_dialog")).await;
     tab.wait_for(&opened("mixed:sample:dialog")).await;
+    tab.press("Escape").await;
+    tab.wait_for(&format!("!({}) && {IDLE}", opened("mixed:sample:dialog")))
+        .await;
+
+    // The parts of the dialog its template writes are the framework's (#1202): the cross a round daisyUI button, the
+    // footer its actions.
+    tab.click(&by_path("framework:sample:open_dialog")).await;
+    tab.wait_for(&opened("framework:sample:dialog")).await;
+    tab.wait_for(
+        "byPath('framework:sample:dialog').querySelector('.modal-dialog-close.btn-circle') !== null && \
+         byPath('framework:sample:dialog').querySelector('.modal-dialog-footer.modal-action') !== null && \
+         getComputedStyle(byPath('framework:sample:dialog').querySelector('.modal-dialog-header')).backgroundColor \
+         === 'rgba(0, 0, 0, 0)'",
+    )
+    .await;
+    tab.click(&format!("{} .modal-dialog-close", by_path("framework:sample:dialog")))
+        .await;
+    tab.wait_for(&format!("!({}) && {IDLE}", opened("framework:sample:dialog")))
+        .await;
     assert!(browser.take_violations().is_empty());
 }
 

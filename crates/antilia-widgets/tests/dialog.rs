@@ -9,8 +9,8 @@ mod markup_contract;
 use std::collections::BTreeSet;
 
 use antilia_widgets::{
-    ConfirmDiscard, Dialog, DialogClose, DialogSize, DialogState, Look, Notifications, NotifyExt, WidgetTextsExt,
-    WidgetsExt,
+    ConfirmDiscard, Dialog, DialogClose, DialogSize, DialogState, Look, LookExt, Notifications, NotifyExt,
+    WidgetTextsExt, WidgetsExt,
 };
 use bails::form::{FeedbackPanel, Level};
 use bails::{
@@ -468,6 +468,107 @@ async fn the_dialog_writes_its_options_its_size_and_its_look() {
         ),
         "{styled}"
     );
+}
+
+#[template("templates/dialog_looks.html")]
+struct LooksView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Looks {
+    look: Look,
+    edit: DialogState,
+    ask: DialogState,
+}
+
+/// A dialog and a confirm in the look of the state, which the dialog's form changes.
+struct LooksPage;
+
+impl Page for LooksPage {
+    type Params = ();
+    type State = Looks;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Looks> {
+        Ok(Looks::default())
+    }
+
+    fn build(_looks: &Looks) -> Box<dyn Component<Looks>> {
+        Box::new(LooksView {
+            open: Link::new(|looks: &mut Looks, cx| {
+                looks.edit.open(cx, "edit");
+                looks.ask.open(cx, "ask");
+            }),
+            edit: Dialog::new(lens!(Looks => edit))
+                .look(|looks: &Looks| looks.look)
+                .with_children(looks_view::Edit {
+                    title: Label::new(Constant("Edit")),
+                    form: Form::new(looks_view::edit::Form {
+                        restyle: Link::new(|looks: &mut Looks, cx| {
+                            looks.look = Look::BOOTSTRAP;
+                            cx.add("edit:form");
+                        }),
+                    }),
+                }),
+            ask: ConfirmDiscard::new(lens!(Looks => ask)).look(|_: &Looks| Look::DAISYUI),
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_parts_a_template_writes_take_the_classes_of_the_look() {
+    let mut tester = Tester::new(
+        App::builder()
+            .mode(Mode::Development)
+            .mount::<LooksPage>("/looks")
+            .widgets()
+            .texts(bails::Texts::builder().widget_texts(&["en"]).build().unwrap())
+            .build(),
+    );
+    tester.start::<LooksPage>(()).await;
+    tester.click("open").await;
+    tester.assert_status(StatusCode::OK);
+
+    // In Antilia's look, the template as it is.
+    let html = tester.element("edit").unwrap().html().to_owned();
+    for part in [
+        "<div class=\"modal-dialog-header\">",
+        "class=\"modal-dialog-title\"",
+        "class=\"own modal-dialog-close\"",
+        "class=\"modal-dialog-body\"",
+        "<div class=\"modal-dialog-footer\">",
+    ] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+
+    // An update of the form alone follows the look chosen since.
+    tester.click("edit:form:restyle").await;
+    let form = tester.element("edit:form").unwrap().html().to_owned();
+    for part in [
+        "class=\"modal-dialog-body modal-body\"",
+        "<div class=\"modal-dialog-footer modal-footer\">class=\"modal-dialog-footer\"",
+    ] {
+        assert!(form.contains(part), "{part}: {form}");
+    }
+
+    // Opened again, the whole dialog: its static elements and its components'.
+    tester.click("open").await;
+    let html = tester.element("edit").unwrap().html().to_owned();
+    for part in [
+        "<div class=\"modal-dialog-header modal-header\">",
+        "class=\"modal-dialog-title modal-title fs-5\"",
+        "class=\"own modal-dialog-close btn-close\"",
+    ] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+
+    // A confirm's own markup too, in daisyUI's, which dresses the cross and the footer only.
+    let ask = tester.element("ask").unwrap().html().to_owned();
+    for part in [
+        "<div class=\"modal-dialog-header\">",
+        "class=\"modal-dialog-close btn btn-sm btn-circle btn-ghost\"",
+        "<div class=\"modal-dialog-footer modal-action\">",
+    ] {
+        assert!(ask.contains(part), "{part}: {ask}");
+    }
 }
 
 // The contract of `@antilia/rendered`.
