@@ -436,7 +436,7 @@ where
         };
         let options = self.configured(DatePickerOptions::with_texts(cx, time)?);
         let picked = Picked {
-            required: self.required,
+            required: self.required || cx.is_required(),
             time,
             set_type: kind.is_none().then_some("date"),
             zone: None,
@@ -549,7 +549,7 @@ impl<L, T, K> DatePicker<L, T, K> {
     {
         let text = input.first().map_or("", |sent| sent.trim());
         if text.is_empty() {
-            if self.required {
+            if self.required || cx.is_required() {
                 return Err(input::required());
             }
             self.lens.write(state, T::empty().ok_or_else(input::required)?);

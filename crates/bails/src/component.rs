@@ -71,6 +71,13 @@ pub trait Component<S>: Send + Sync {
         true
     }
 
+    /// Whether the component, a field, must be filled now by a rule of the state, besides its own `required()`
+    /// (#1155): see [`ComponentExt::required_when`](crate::ComponentExt::required_when).
+    fn is_required(&self, state: &S) -> bool {
+        let _ = state;
+        false
+    }
+
     /// The configure step (#765), once per component per request tree, after `is_visible` and `is_enabled`.
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
         let _ = (state, configure);
@@ -536,6 +543,10 @@ where
         self.inner.is_enabled(state)
     }
 
+    fn is_required(&self, state: &S) -> bool {
+        self.inner.is_required(state)
+    }
+
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
         self.inner.configure(state, configure);
     }
@@ -678,6 +689,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn is_enabled(&self, state: &S) -> bool {
         (**self).is_enabled(state)
+    }
+
+    fn is_required(&self, state: &S) -> bool {
+        (**self).is_required(state)
     }
 
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
@@ -1116,6 +1131,8 @@ pub struct RenderContext<'r> {
     urls: &'r dyn EventUrls,
     out: HtmlWriter,
     enabled: bool,
+    /// Whether a rule of the state requires the component being rendered (#1155).
+    required: bool,
     changes: Vec<AttributeChange>,
     /// What goes before the body of the next element opened (#1028).
     lead: String,
@@ -1267,6 +1284,7 @@ impl<'r> RenderContext<'r> {
             urls,
             out: HtmlWriter::new(),
             enabled: true,
+            required: false,
             changes: Vec::new(),
             lead: String::new(),
             label: None,
@@ -2154,6 +2172,12 @@ impl<'r> RenderContext<'r> {
         self.enabled
     }
 
+    /// Whether a rule of the state [requires](Component::is_required) the component being rendered, a field, which then
+    /// marks itself as one that is always required does (#1155).
+    pub fn is_required(&self) -> bool {
+        self.required
+    }
+
     /// The `id` the element of `markup` gets when the component being rendered writes it: the template's own, else
     /// the markup id of the path. `None` when the markup writes no element.
     ///
@@ -2227,6 +2251,7 @@ impl<'r> RenderContext<'r> {
             self.tag_written = false;
             let enabled = self.enabled;
             self.enabled = enabled && configured.is_enabled();
+            let required = std::mem::replace(&mut self.required, component.is_required(state));
             if let Some(FormPart::Button(_)) = component.form_part()
                 && let Some(action) = self.inner_form_action()
             {
@@ -2255,6 +2280,7 @@ impl<'r> RenderContext<'r> {
             }
             self.given.truncate(around);
             self.enabled = enabled;
+            self.required = required;
             let late = self.late_id.get();
             let unwritten = markup.is_labelled() && !row && !self.tag_written && self.mode == Mode::Development;
             let (id_wanted, tag_written, late_id) = outer_id;

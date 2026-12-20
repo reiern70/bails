@@ -229,7 +229,7 @@ where
         let zone = (self.zone)(state);
         let options = self.configured(DatePickerOptions::with_texts(cx, true)?, &zone);
         let picked = Picked {
-            required: self.required,
+            required: self.required || cx.is_required(),
             time: true,
             set_type: kind.is_none().then_some("datetime-local"),
             zone: Some(zone.to_string()),
@@ -288,7 +288,7 @@ impl<L, T, F, K> ZonedDatePicker<L, T, F, K> {
     {
         let text = input.first().map_or("", |sent| sent.trim());
         if text.is_empty() {
-            if self.required {
+            if self.required || cx.is_required() {
                 return Err(input::required());
             }
             self.lens.write(state, T::empty().ok_or_else(input::required)?);

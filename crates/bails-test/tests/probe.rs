@@ -35,6 +35,10 @@ impl Component<()> for Wrapper {
         !self.shows || self.inner.is_enabled(state)
     }
 
+    fn is_required(&self, state: &()) -> bool {
+        self.shows && self.inner.is_required(state)
+    }
+
     fn placeholder(&self) -> bool {
         self.shows && Component::<()>::placeholder(&self.inner)
     }

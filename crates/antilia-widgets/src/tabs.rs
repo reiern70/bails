@@ -1516,6 +1516,10 @@ impl<S> Component<S> for Panel<'_, S> {
         self.inner.component().is_enabled(state)
     }
 
+    fn is_required(&self, state: &S) -> bool {
+        self.inner.component().is_required(state)
+    }
+
     fn loaders(&self, state: &S, loads: &mut bails::load::Loads<'_>) {
         self.inner.component().loaders(state, loads);
     }
