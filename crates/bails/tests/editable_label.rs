@@ -60,7 +60,7 @@ impl Page for PersonPage {
             notes: EditableLabel::new(
                 lens!(Person => editing_notes),
                 |person: &Person| person.notes.clone(),
-                TextArea::new(lens!(Person => notes)),
+                TextArea::new(lens!(Person => notes)).required_when(|person: &Person| person.size == 3),
             )
             .empty_text(|_: &Person| "Add notes"),
             size: EditableLabel::new(
@@ -157,6 +157,11 @@ async fn a_text_area_and_a_drop_down_edit_too() {
     assert_eq!(tag(&tester, "size"), "select", "no choice is refused");
     tester.fire_with("size", "save", &[("size", "3")]).await;
     tester.assert_text("size", "size 3");
+
+    tester.click("notes").await;
+    tester.assert_attribute("notes", "aria-required", "true");
+    tester.fire_with("notes", "save", &[("notes", "")]).await;
+    assert_eq!(tag(&tester, "notes"), "textarea", "a rule of the state requires it");
 }
 
 #[tokio::test]

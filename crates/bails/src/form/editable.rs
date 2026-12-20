@@ -194,6 +194,10 @@ where
         self.editor.is_enabled(state)
     }
 
+    fn is_required(&self, state: &S) -> bool {
+        self.editor.is_required(state)
+    }
+
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
         self.editor.configure(state, configure);
     }
