@@ -5212,7 +5212,7 @@ async fn the_trees_show_the_tree_of_life_open_to_the_dinosaurs_and_the_card_of_w
     assert_eq!(nodes(&tester, "json"), open);
     tester
         .assert_contains(r#"aria-label="Tree of life""#)
-        .assert_contains(r#"data-antilia-height="480""#)
+        .assert_contains(r#"data-antilia-height="480px""#)
         .assert_contains(r#"data-antilia-tree-children="/tree?r=json.children""#)
         .assert_visible("details:none")
         .assert_invisible("details:group")
