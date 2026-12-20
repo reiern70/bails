@@ -239,9 +239,9 @@ pub struct DownloadFailure {
 }
 
 impl DownloadFailure {
-    /// The failure the fields of a `download-failed` event tell: an error of kind
+    /// The failure the fields of a [`DOWNLOAD_FAILED_EVENT`](crate::ajax::DOWNLOAD_FAILED_EVENT) tell: an error of kind
     /// [`BadRequest`](ErrorKind::BadRequest) when its status is missing or is no number from 0 to 999.
-    pub(crate) fn of(params: &Params) -> Result<Self> {
+    pub fn of(params: &Params) -> Result<Self> {
         let status = params
             .get(STATUS_FIELD)
             .filter(|status| !status.is_empty() && status.len() <= 3 && status.bytes().all(|b| b.is_ascii_digit()))

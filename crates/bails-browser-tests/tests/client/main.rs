@@ -48,6 +48,7 @@ mod date_picker;
 mod debug;
 mod default_button;
 mod dialog;
+mod download_button;
 mod downloads;
 mod dropdown;
 mod duplicate_tabs;

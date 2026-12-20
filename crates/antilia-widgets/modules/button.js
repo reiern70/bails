@@ -21,7 +21,7 @@ function bailsAdapter(client=pageClient){return{name:"bails",fire(element,event,
 const stops=CALL_TOPICS.map(([phase,key,topic])=>events.subscribe(events.Topic?.[key]??topic,(_event,kept)=>{const call=callOf(kept,readCall);if(call){listener(call,phase);}}));return()=>stops.forEach((stop)=>stop());},register(name,fn){checkCallName(name);const bails=client();if(!bails?.register){return()=>void 0;}
 const names=registered.get(bails)??new Set();registered.set(bails,names);if(names.has(name)){throw new Error(`@antilia/rendered: a function is registered as "${name}" already`);}
 names.add(name);let live=true;bails.register(name,(args)=>{if(live){fn(args);}});return()=>{if(live){live=false;names.delete(name);}};},resourceUrl(url,fields={}){const own=sameOrigin(url,document);const state=meta(BAILS_STATE);return own===null?null:withQuery(own,state===null?fields:{...fields,[BAILS_STATE_PARAM]:state});},token(){return meta(BAILS_TOKEN);},headers(){const token=meta(BAILS_TOKEN);const headers=token===null?{}:{[BAILS_TOKEN_HEADER]:token};return Object.freeze(headers);}};}
-return{bailsAdapter};})();const{startButtons}=(()=>{var BUSY_CLASS="ant-button--busy";var BUSY_ON="data-antilia-busy";var BUSY_CALL="antilia.button.busy";var MAX_ID=256;var running=new WeakMap();var started=new WeakMap();function setButtonBusy(button,busy){if(!button){return;}
+return{bailsAdapter};})();const{BUSY_ON,setButtonBusy,startButtons}=(()=>{var BUSY_CLASS="ant-button--busy";var BUSY_ON="data-antilia-busy";var BUSY_CALL="antilia.button.busy";var MAX_ID=256;var running=new WeakMap();var started=new WeakMap();function setButtonBusy(button,busy){if(!button){return;}
 button.classList.toggle(BUSY_CLASS,busy);if(busy){button.setAttribute("aria-busy","true");}else{button.removeAttribute("aria-busy");}}
 function isButtonBusy(button){return!!button?.classList.contains(BUSY_CLASS);}
 function guard(event){const target=event.target instanceof Element?event.target:null;if(isButtonBusy(target?.closest(`.${BUSY_CLASS}`))){event.preventDefault();event.stopImmediatePropagation();}}
@@ -32,4 +32,6 @@ const calls=Math.max(0,(running.get(button)??0)+(phase==="start"?1:-1));if(calls
 setButtonBusy(button,calls>0);}
 function startButtons(adapter,page=document){const before=started.get(page);if(before){return before;}
 page.addEventListener("click",guard,true);const unsubscribe=[adapter.register(BUSY_CALL,(sent)=>busySent(page,sent)),adapter.onCall(onCall)];const stop=()=>{if(started.get(page)===stop){started.delete(page);page.removeEventListener("click",guard,true);unsubscribe.forEach((each)=>each());}};started.set(page,stop);return stop;}
-return{startButtons};})();startButtons(bailsAdapter());
+return{BUSY_ON,setButtonBusy,startButtons};})();function downloading(busy){return(_event,_attrs,{id})=>{const button=typeof id==='string'?document.getElementById(id):null;if(button?.classList.contains('ant-button')&&button.hasAttribute(BUSY_ON)){setButtonBusy(button,busy);}};}
+const bails=window.Bails;if(bails){const{Topic}=bails.Event;bails.Event.subscribe(Topic.DOWNLOAD_BEFORE??'/download/before',downloading(true));bails.Event.subscribe(Topic.DOWNLOAD_SUCCESS??'/download/success',downloading(false));bails.Event.subscribe(Topic.DOWNLOAD_FAILURE??'/download/failure',downloading(false));}
+startButtons(bailsAdapter());
