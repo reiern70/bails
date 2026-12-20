@@ -1059,7 +1059,8 @@ async fn the_looks_change_framework_and_a_column_tells_its_button_and_opens_its_
          === 'rgba(0, 0, 0, 0)'",
     )
     .await;
-    tab.click(&format!("{} .modal-dialog-close", by_path("framework:sample:dialog")))
+    // By script: the notification above may cover it.
+    tab.run("byPath('framework:sample:dialog').querySelector('.modal-dialog-close').click()")
         .await;
     tab.wait_for(&format!("!({}) && {IDLE}", opened("framework:sample:dialog")))
         .await;
