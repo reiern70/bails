@@ -10,14 +10,15 @@ mod markup_contract;
 
 use std::collections::BTreeSet;
 use std::future::poll_fn;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use antilia_widgets::upload::{
-    Design, FileType, GRANT_SUFFIX, Owner, Upload, UploadField, UploadId, UploadRecord, Uploads, pause_uploads,
-    resume_uploads,
+    Design, FileType, GRANT_SUFFIX, Owner, Upload, UploadField, UploadId, UploadRecord, UploadStore, Uploads,
+    pause_uploads, resume_uploads,
 };
 use antilia_widgets::upload::{DiskStore, UploadsExt};
 use antilia_widgets::{WidgetTextsExt, WidgetsExt};
@@ -937,6 +938,104 @@ async fn an_owners_uploads_unfinished_hold_so_many_bytes_and_all_uploads_so_many
         &["The server has no room for the file now: try again later."],
     );
     assert_eq!(setup.uploads.store().records().unwrap().len(), 1);
+}
+
+/// A store on a disk with so many bytes free.
+struct OnDisk {
+    store: DiskStore,
+    free: Arc<AtomicU64>,
+}
+
+impl UploadStore for OnDisk {
+    fn create(&self, record: &UploadRecord) -> io::Result<()> {
+        self.store.create(record)
+    }
+
+    fn record(&self, id: &UploadId) -> io::Result<Option<UploadRecord>> {
+        self.store.record(id)
+    }
+
+    fn update(&self, record: &UploadRecord) -> io::Result<()> {
+        self.store.update(record)
+    }
+
+    fn write(&self, id: &UploadId, offset: u64, bytes: &[u8]) -> io::Result<()> {
+        self.free.fetch_sub(bytes.len() as u64, Ordering::Relaxed);
+        self.store.write(id, offset, bytes)
+    }
+
+    fn read(&self, id: &UploadId, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        self.store.read(id, offset, len)
+    }
+
+    fn open(&self, id: &UploadId) -> io::Result<Box<dyn Read + Send>> {
+        self.store.open(id)
+    }
+
+    fn persist(&self, id: &UploadId, to: &Path) -> io::Result<()> {
+        self.store.persist(id, to)
+    }
+
+    fn delete(&self, id: &UploadId) -> io::Result<()> {
+        self.store.delete(id)
+    }
+
+    fn records(&self) -> io::Result<Vec<UploadRecord>> {
+        self.store.records()
+    }
+
+    fn free_space(&self) -> io::Result<Option<u64>> {
+        Ok(Some(self.free.load(Ordering::Relaxed)))
+    }
+}
+
+#[tokio::test]
+async fn no_upload_starts_that_leaves_less_than_the_reserve_free_on_the_disk() {
+    let free = Arc::new(AtomicU64::new(1100));
+    let disk = free.clone();
+    let setup = setup("reserve", |store| {
+        Uploads::builder(OnDisk { store, free: disk })
+            .min_free_space(1000)
+            .build()
+    });
+    let mut tester = visit(&setup).await;
+    let mut photos = Uploader::of(&tester, "form:photos");
+    let mut notes = Uploader::of(&tester, "form:notes");
+
+    let refused = photos.start(101, "1.png").await;
+    assert_eq!(refused.status, StatusCode::INSUFFICIENT_STORAGE);
+    assert_eq!(refused.header("antilia-upload-error"), Some("antilia-upload-no-room"));
+
+    // What is still to come of an upload started counts, and what came only once.
+    let first = photos.started(60, "1.png").await;
+    assert_eq!(notes.start(41, "a.txt").await.status, StatusCode::INSUFFICIENT_STORAGE);
+    let png = [PNG, &[0; 27]].concat();
+    assert_eq!(photos.patch(&first, 0, &png).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(notes.start(41, "a.txt").await.status, StatusCode::INSUFFICIENT_STORAGE);
+    notes.started(40, "a.txt").await;
+
+    // A file the form sends whole.
+    tester
+        .form("form")
+        .fill("title", "Summer")
+        .attach("photos", "big.png", "image/png", &png)
+        .submit_with("save")
+        .await;
+    tester.assert_feedback(
+        "messages",
+        &["The server has no room for the file now: try again later."],
+    );
+}
+
+#[tokio::test]
+async fn a_folders_free_space_is_its_disks() {
+    let setup = setup("disk", |store| {
+        Uploads::builder(store).min_free_space(u64::MAX / 2).build()
+    });
+    assert!(setup.uploads.store().free_space().unwrap().is_some_and(|free| free > 0));
+    let tester = visit(&setup).await;
+    let refused = Uploader::of(&tester, "form:photos").start(10, "1.png").await;
+    assert_eq!(refused.status, StatusCode::INSUFFICIENT_STORAGE);
 }
 
 #[tokio::test]

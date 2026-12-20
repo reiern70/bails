@@ -360,6 +360,10 @@ impl UploadStore for BoundedStore {
     fn records(&self) -> io::Result<Vec<UploadRecord>> {
         self.inner.records()
     }
+
+    fn free_space(&self) -> io::Result<Option<u64>> {
+        self.inner.free_space()
+    }
 }
 
 /// The middleware that lets a limited number of forms with files, `multipart/form-data`, in at once, whose files wait

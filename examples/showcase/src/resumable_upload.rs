@@ -392,4 +392,8 @@ impl UploadStore for Breaking {
     fn records(&self) -> io::Result<Vec<UploadRecord>> {
         self.store.records()
     }
+
+    fn free_space(&self) -> io::Result<Option<u64>> {
+        self.store.free_space()
+    }
 }

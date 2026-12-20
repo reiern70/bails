@@ -196,6 +196,7 @@ struct Inner {
     max_unfinished: usize,
     max_unfinished_bytes: u64,
     max_total_bytes: u64,
+    min_free_space: u64,
     /// The uploads a request is writing or deleting now: another one waits.
     busy: Mutex<HashSet<UploadId>>,
     /// When the expired uploads were last looked for, in seconds since 1970.
@@ -231,6 +232,7 @@ impl Uploads {
             max_unfinished: 10,
             max_unfinished_bytes: 1024 * 1024 * 1024,
             max_total_bytes: 10 * 1024 * 1024 * 1024,
+            min_free_space: 512 * 1024 * 1024,
         }
     }
 
@@ -369,9 +371,17 @@ impl Uploads {
             .map(|record| record.reserved())
             .fold(0, u64::saturating_add);
         let filled: u64 = records.iter().map(UploadRecord::reserved).fold(0, u64::saturating_add);
+        let mut total = self.inner.max_total_bytes.saturating_sub(filled);
+        if let Some(free) = self.store().free_space()? {
+            let coming = records
+                .iter()
+                .map(|record| record.reserved().saturating_sub(record.offset))
+                .fold(self.inner.min_free_space, u64::saturating_add);
+            total = total.min(free.saturating_sub(coming));
+        }
         let room = Room {
             owner: self.inner.max_unfinished_bytes.saturating_sub(held),
-            total: self.inner.max_total_bytes.saturating_sub(filled),
+            total,
         };
         let length = length.unwrap_or(1);
         if length > room.owner {
@@ -459,7 +469,7 @@ pub(crate) enum Refusal {
     TooMuchTogether(u64),
     /// The owner's unfinished uploads would hold too many bytes.
     TooMuch,
-    /// All uploads would hold too many bytes.
+    /// All uploads would hold too many bytes, or leave too few free on the disk.
     NoRoom,
 }
 
@@ -485,6 +495,7 @@ pub struct UploadsBuilder {
     max_unfinished: usize,
     max_unfinished_bytes: u64,
     max_total_bytes: u64,
+    min_free_space: u64,
 }
 
 impl fmt::Debug for UploadsBuilder {
@@ -539,6 +550,14 @@ impl UploadsBuilder {
         self
     }
 
+    /// The bytes that stay free on the disk the uploads are kept on: 512 MiB by default. No upload starts that would
+    /// leave less, counting what is still to come of the ones started, when the store tells its
+    /// [free space](UploadStore::free_space).
+    pub fn min_free_space(mut self, bytes: u64) -> Self {
+        self.min_free_space = bytes;
+        self
+    }
+
     /// The uploads.
     pub fn build(self) -> Uploads {
         let key = self.key.unwrap_or_else(|| {
@@ -556,6 +575,7 @@ impl UploadsBuilder {
                 max_unfinished: self.max_unfinished,
                 max_unfinished_bytes: self.max_unfinished_bytes,
                 max_total_bytes: self.max_total_bytes,
+                min_free_space: self.min_free_space,
                 busy: Mutex::new(HashSet::new()),
                 swept: AtomicU64::new(0),
             }),
