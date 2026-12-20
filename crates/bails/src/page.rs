@@ -597,15 +597,17 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
         }
     }
 
-    fn submit(&self, page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
-        if let Some(FormPart::Form(form)) = self.0.form_part() {
-            form.submit(&mut page.state, cx);
+    fn submit<'a>(&'a self, page: &'a mut Loaded<S, D>, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match self.0.form_part() {
+            Some(FormPart::Form(form)) => form.submit(&mut page.state, cx),
+            _ => Box::pin(std::future::ready(())),
         }
     }
 
-    fn refuse(&self, page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
-        if let Some(FormPart::Form(form)) = self.0.form_part() {
-            form.refuse(&mut page.state, cx);
+    fn refuse<'a>(&'a self, page: &'a mut Loaded<S, D>, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match self.0.form_part() {
+            Some(FormPart::Form(form)) => form.refuse(&mut page.state, cx),
+            _ => Box::pin(std::future::ready(())),
         }
     }
 
@@ -624,9 +626,10 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
         matches!(self.0.form_part(), Some(FormPart::Form(form)) if form.validates_as_typed())
     }
 
-    fn validated(&self, page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
-        if let Some(FormPart::Form(form)) = self.0.form_part() {
-            form.validated(&mut page.state, cx);
+    fn validated<'a>(&'a self, page: &'a mut Loaded<S, D>, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match self.0.form_part() {
+            Some(FormPart::Form(form)) => form.validated(&mut page.state, cx),
+            _ => Box::pin(std::future::ready(())),
         }
     }
 }
@@ -677,12 +680,12 @@ impl<S, D> Submitter<Loaded<S, D>> for SubmitterInState<'_, S> {
         self.0.form()
     }
 
-    fn submit(&self, state: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
-        self.0.submit(&mut state.state, cx);
+    fn submit<'a>(&'a self, state: &'a mut Loaded<S, D>, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        self.0.submit(&mut state.state, cx)
     }
 
-    fn refuse(&self, state: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
-        self.0.refuse(&mut state.state, cx);
+    fn refuse<'a>(&'a self, state: &'a mut Loaded<S, D>, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        self.0.refuse(&mut state.state, cx)
     }
 }
 
@@ -702,15 +705,17 @@ impl<S, D, C: Component<S>> Submitter<Loaded<S, D>> for InState<C> {
         }
     }
 
-    fn submit(&self, page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
-        if let Some(FormPart::Button(button)) = self.0.form_part() {
-            button.submit(&mut page.state, cx);
+    fn submit<'a>(&'a self, page: &'a mut Loaded<S, D>, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match self.0.form_part() {
+            Some(FormPart::Button(button)) => button.submit(&mut page.state, cx),
+            _ => Box::pin(std::future::ready(())),
         }
     }
 
-    fn refuse(&self, page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
-        if let Some(FormPart::Button(button)) = self.0.form_part() {
-            button.refuse(&mut page.state, cx);
+    fn refuse<'a>(&'a self, page: &'a mut Loaded<S, D>, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match self.0.form_part() {
+            Some(FormPart::Button(button)) => button.refuse(&mut page.state, cx),
+            _ => Box::pin(std::future::ready(())),
         }
     }
 }

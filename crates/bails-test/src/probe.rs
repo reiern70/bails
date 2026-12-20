@@ -207,7 +207,9 @@ impl<S> FormHandler<S> for Probe {
         Vec::new()
     }
 
-    fn submit(&self, _state: &mut S, _cx: &mut EventContext<'_>) {}
+    fn submit<'a>(&'a self, _state: &'a mut S, _cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::ready(()))
+    }
 
     fn independent(&self) -> bool {
         true
@@ -258,5 +260,7 @@ impl<S> Submitter<S> for Probe {
         false
     }
 
-    fn submit(&self, _state: &mut S, _cx: &mut EventContext<'_>) {}
+    fn submit<'a>(&'a self, _state: &'a mut S, _cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::ready(()))
+    }
 }

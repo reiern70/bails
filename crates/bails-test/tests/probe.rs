@@ -93,7 +93,9 @@ impl FormHandler<()> for Wrapper {
         Vec::new()
     }
 
-    fn submit(&self, _state: &mut (), _cx: &mut EventContext<'_>) {}
+    fn submit<'a>(&'a self, _state: &'a mut (), _cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::ready(()))
+    }
 
     fn independent(&self) -> bool {
         matches!(self.part(), FormPart::Form(form) if self.forwards && form.independent())
@@ -156,7 +158,9 @@ impl Submitter<()> for Wrapper {
         }
     }
 
-    fn submit(&self, _state: &mut (), _cx: &mut EventContext<'_>) {}
+    fn submit<'a>(&'a self, _state: &'a mut (), _cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(std::future::ready(()))
+    }
 }
 
 fn check(probe: Probe, forwards: bool, shows: bool, names: bool) {
