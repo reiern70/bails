@@ -114,6 +114,29 @@
 //! [`TabsAt::remove`]. A tab the handler closed is taken out of the browser; the tab after it is chosen there if it was
 //! the one chosen.
 //!
+//! The tabs [`closable`](Tabs::closable) says ask by themselves: a tab with changes not saved, or with a
+//! [question](Tabs::question), is closed once the user confirms it in a small dialog of the tabs', and any other at
+//! once. What they ask is kept in the state, in a [`TabsAsking`]. A tab `closing` says too is left to its handler.
+//!
+//! ```
+//! use antilia_widgets::Tabs;
+//! use antilia_widgets::tabs::TabsAsking;
+//! use bails::{Text, lens};
+//!
+//! #[derive(Default)]
+//! struct Desk {
+//!     chosen: String,
+//!     open: Vec<String>,
+//!     asking: TabsAsking,
+//! }
+//!
+//! let tabs = Tabs::new("tab", lens!(Desk => chosen))
+//!     .closable(|_: &Desk, _| true, lens!(Desk => asking), |desk: &mut Desk, _cx, key| {
+//!         desk.open.retain(|open| open != key);
+//!     })
+//!     .question(|_: &Desk, key| (key == "notes").then(|| Text::new("notes-question")));
+//! ```
+//!
 //! Such a tab has a mark of changes not saved, which the module shows while its panel has them: a field in it the user
 //! changed, or an element in it whose `data-modified` says so, as a [`CodeEditor`](crate::CodeEditor) with a text
 //! [saved](crate::CodeEditor::saved) does. Its name is the widget text `antilia-tabs-modified`. `data-modified` empty
@@ -161,22 +184,27 @@
 
 use std::borrow::Cow;
 use std::future::ready;
+use std::sync::Arc;
 
 use bails::ajax::{AjaxAttributes, EVENT_ATTRIBUTE_PREFIX, WIDGET_ATTRIBUTE};
+use bails::components::LabelValue;
 use bails::form::FormPart;
 use bails::html::HtmlWriter;
 use bails::markup::{Element, ElementKind};
 use bails::{
-    Announcement, Answer, Args, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event,
-    EventContext, Given, Head, Lens, Markup, Model, Params, RenderContext, ResourceContext, Result, WithChildren,
+    Announcement, Answer, Args, BoxFuture, Child, Children, Component, ComponentPath, Constant, Error, ErrorKind,
+    Event, EventContext, Given, Head, Lens, Markup, Model, Params, RenderContext, ResourceContext, Result,
+    WithChildren,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::assets;
+use crate::dialog::{self, ConfirmDiscard, DialogState};
 use crate::icon::Icon;
 use crate::look::{Look, Part, WidgetLook};
 use crate::modules;
+use crate::shared::Shared;
 
 /// The tabs' event that chooses a tab, with the fields [`TAB_FIELD`] and [`FROM_FIELD`].
 pub const SELECT_EVENT: &str = "select";
@@ -210,6 +238,14 @@ const CLOSE_TAB_TEXT: &str = "antilia-tabs-close-tab";
 /// The name of the mark of a tab whose panel has changes not saved.
 const MODIFIED_TEXT: &str = "antilia-tabs-modified";
 
+/// The title and the message of the dialog that asks before a tab with changes closes, with the tab's title as `$tab`.
+const ASK_TITLE_TEXT: &str = "antilia-tabs-close-modified-title";
+const ASK_TEXT: &str = "antilia-tabs-close-modified";
+
+/// The buttons of that dialog: the one closing a tab with changes, and the one keeping it.
+const DISCARD_TEXT: &str = "antilia-tabs-discard";
+const KEEP_TEXT: &str = "antilia-tabs-keep";
+
 /// The attribute of the tabs' element, which the module starts.
 const HOST: &str = "data-antilia-tabs";
 
@@ -236,6 +272,9 @@ const ACTION_BUTTONS: &str = ".antilia-tab-actions > button[id]";
 /// The child of the tabs that is their list of tabs, with the menu of all tabs: no template id begins with `-`.
 const LIST: &str = "-list";
 
+/// The child of the tabs that asks before a tab closes.
+const CONFIRM: &str = "-confirm";
+
 /// What names the element of the tabs' panels, `<tabs' path>:-panels`, into which an inserted tab's panel goes.
 const PANELS: &str = "-panels";
 
@@ -245,6 +284,14 @@ static LIST_MARKUP: Markup = Markup::new(
     Element::new("div", &[], ElementKind::Normal),
     &[],
     "the list of tabs of antilia-widgets' tabs",
+);
+
+/// The element of the dialog that asks before a tab closes.
+static CONFIRM_MARKUP: Markup = Markup::new(
+    "",
+    Element::new("div", &[], ElementKind::Normal),
+    &[],
+    "the confirm of antilia-widgets' tabs",
 );
 
 /// The element of a tab's panel the tabs no longer show, of which an update writes the placeholder.
@@ -278,6 +325,8 @@ pub struct Tabs<S, C = ()> {
     listed: Vec<&'static str>,
     title: Option<Title<S>>,
     closer: Option<Closer<S>>,
+    asker: Option<Asker<S>>,
+    question: Option<Box<QuestionOf<S>>>,
     at_once: Option<AtOnce<S>>,
     on_select: Option<Box<OnTab<S>>>,
     icon: Option<Box<IconOf<S>>>,
@@ -294,6 +343,54 @@ pub struct Tabs<S, C = ()> {
 struct Closer<S> {
     closable: Box<TabTest<S>>,
     closing: Box<OnClosing<S>>,
+}
+
+/// The tabs that ask by themselves before they close: see [`Tabs::closable`].
+struct Asker<S> {
+    closable: Box<TabTest<S>>,
+    asking: Box<dyn Lens<S, Target = TabsAsking>>,
+    close: Box<OnTab<S>>,
+    confirm: Box<dyn Fn(AskTexts) -> Box<dyn Component<S>> + Send + Sync>,
+}
+
+/// The texts of the dialog that asks before a tab closes.
+#[derive(Default)]
+struct AskTexts {
+    title: String,
+    message: String,
+    keep: String,
+    close: String,
+}
+
+/// What the page state keeps of the question [`Tabs::closable`] asks before a tab closes: the tab, while it is asked.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabsAsking {
+    dialog: DialogState,
+    tab: String,
+    modified: bool,
+}
+
+impl TabsAsking {
+    /// The key of the tab asked about, while the dialog is open.
+    pub fn tab(&self) -> Option<&str> {
+        self.dialog.is_open().then_some(self.tab.as_str())
+    }
+}
+
+/// The dialog of a [`TabsAsking`].
+#[derive(Clone, Copy)]
+struct AskingDialog;
+
+impl Lens<TabsAsking> for AskingDialog {
+    type Target = DialogState;
+
+    fn get<'s>(&self, asking: &'s TabsAsking) -> Option<&'s DialogState> {
+        Some(&asking.dialog)
+    }
+
+    fn get_mut<'s>(&self, asking: &'s mut TabsAsking) -> Option<&'s mut DialogState> {
+        Some(&mut asking.dialog)
+    }
 }
 
 /// The tabs the browser closes at once while they have no changes, and the handler of the event `close`.
@@ -314,6 +411,11 @@ type IconOf<S> = dyn Fn(&S, &str) -> Option<Icon> + Send + Sync;
 
 type ModifiedOf<S> = dyn Fn(&S, &str) -> Option<bool> + Send + Sync;
 
+/// A question, written in the page's language as it is rendered.
+type Question = Box<dyn FnOnce(&RenderContext<'_>) -> Result<String>>;
+
+type QuestionOf<S> = dyn Fn(&S, &str) -> Option<Question> + Send + Sync;
+
 type TabTest<S> = dyn Fn(&S, &str) -> bool + Send + Sync;
 
 type OnClosing<S> = dyn Fn(&mut S, &mut EventContext<'_>, Closing<'_>) + Send + Sync;
@@ -333,6 +435,8 @@ impl<S> Tabs<S> {
             listed: Vec::new(),
             title: None,
             closer: None,
+            asker: None,
+            question: None,
             at_once: None,
             on_select: None,
             icon: None,
@@ -359,6 +463,8 @@ impl<S, C> Tabs<S, C> {
             listed: self.listed,
             title: self.title,
             closer: self.closer,
+            asker: self.asker,
+            question: self.question,
             at_once: self.at_once,
             on_select: self.on_select,
             icon: self.icon,
@@ -422,7 +528,50 @@ impl<S, C> Tabs<S, C> {
         self
     }
 
-    /// The same tabs, whose tabs [`closing`](Self::closing) closes and `at_once` says the browser closes at once
+    /// The same tabs, whose tabs `closable` says have a button that closes them, asking the user first over changes not
+    /// saved, or with the tab's [question](Self::question); `close` takes the tab out of the state. What is asked is
+    /// kept where `asking` points: see [closing](self#closing).
+    pub fn closable<L>(
+        mut self,
+        closable: impl Fn(&S, &str) -> bool + Send + Sync + 'static,
+        asking: L,
+        close: impl Fn(&mut S, &mut EventContext<'_>, &str) + Send + Sync + 'static,
+    ) -> Self
+    where
+        S: Send + Sync + 'static,
+        L: Lens<S, Target = TabsAsking> + 'static,
+    {
+        let asking = Shared(Arc::new(asking));
+        let dialog = asking.clone();
+        self.asker = Some(Asker {
+            closable: Box::new(closable),
+            asking: Box::new(asking),
+            close: Box::new(close),
+            confirm: Box::new(move |texts| {
+                Box::new(
+                    ConfirmDiscard::new(dialog.clone().then(AskingDialog))
+                        .title(Constant(texts.title))
+                        .message(Constant(texts.message))
+                        .buttons(texts.keep, texts.close),
+                )
+            }),
+        });
+        self
+    }
+
+    /// The same tabs, whose [closable](Self::closable) tab asks the question `question` gives for its key before it
+    /// closes, with changes or without; `None` asks over changes alone.
+    pub fn question<V>(mut self, question: impl Fn(&S, &str) -> Option<V> + Send + Sync + 'static) -> Self
+    where
+        V: LabelValue + 'static,
+    {
+        self.question = Some(Box::new(move |state, key| {
+            question(state, key).map(|value| -> Question { Box::new(move |cx| value.into_label(cx)) })
+        }));
+        self
+    }
+
+    /// The same tabs, whose tabs [`closing`](Self::closing) or [`closable`](Self::closable) closes and `at_once` says the browser closes at once
     /// while their panel has no changes, then tells the server with the event `close`, which `closed` hears with the
     /// tab's key to take it out of the state; with changes they ask the server, as the others.
     pub fn closed(
@@ -825,15 +974,44 @@ impl<S, C: Children<S>> Tabs<S, C> {
         Ok(())
     }
 
-    /// Whether the tabs show tab `key`: a child they have and is visible, or a visible row of a visible list.
+    /// The handler of the event `closing` of tab `key`, which the server decides about.
+    fn closer_of(&self, key: &str, state: &S) -> Option<&Closer<S>> {
+        self.closer.as_ref().filter(|closer| (closer.closable)(state, key))
+    }
+
+    /// What asks before tab `key` closes, unless the server decides about it.
+    fn asker_of(&self, key: &str, state: &S) -> Option<&Asker<S>> {
+        self.asker
+            .as_ref()
+            .filter(|asker| self.closer_of(key, state).is_none() && (asker.closable)(state, key))
+    }
+
+    /// Whether tab `key` has a button that closes it.
+    fn is_closable(&self, key: &str, state: &S) -> bool {
+        self.closer_of(key, state).is_some() || self.asker_of(key, state).is_some()
+    }
+
+    /// Whether some tab may have a button that closes it.
+    fn closes(&self) -> bool {
+        self.closer.is_some() || self.asker.is_some()
+    }
+
+    /// The question tab `key` asks before it closes, changes or not.
+    fn question_of(&self, key: &str, state: &S) -> Option<Question> {
+        self.question.as_ref().and_then(|question| question(state, key))
+    }
+
+    /// Whether the browser closes tab `key` at once while it has no changes.
     fn closes_at_once(&self, key: &str, state: &S) -> bool {
-        self.closer.as_ref().is_some_and(|closer| (closer.closable)(state, key))
+        (self.closer_of(key, state).is_some()
+            || self.asker_of(key, state).is_some() && self.question_of(key, state).is_none())
             && self
                 .at_once
                 .as_ref()
                 .is_some_and(|at_once| (at_once.at_once)(state, key))
     }
 
+    /// Whether the tabs show tab `key`: a child they have and is visible, or a visible row of a visible list.
     fn shows(&self, at: &ComponentPath, key: &str, state: &S) -> bool {
         let at = Some(at);
         let listed = |id: &str| self.listed.contains(&id);
@@ -889,7 +1067,7 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         if cx.is_enabled() {
             let url = cx.event_url(SELECT_EVENT);
             cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{SELECT_EVENT}"), &url);
-            if self.closer.is_some() {
+            if self.closes() {
                 let url = cx.event_url(CLOSING_EVENT);
                 cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{CLOSING_EVENT}"), &url);
                 if self.at_once.is_some() {
@@ -916,6 +1094,10 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
             cx.render_child(&key, panel.component(), at, state)?;
         }
         cx.out().markup("</div>");
+        if let Some(asker) = &self.asker {
+            let confirm = Confirm { tabs: self, asker };
+            cx.render_child(CONFIRM, &confirm, markup, state)?;
+        }
         cx.close_tag(markup);
         Ok(())
     }
@@ -925,10 +1107,16 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         true
     }
 
-    /// Its list of tabs, `-list`, a tab's panel, or the placeholder of a panel it no longer shows.
+    /// Its list of tabs, `-list`, the dialog it asks in, `-confirm`, a tab's panel, or the placeholder of a panel it no longer shows.
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         if id == LIST {
             return Some(Child::owned(Box::new(List { tabs: self, markup }), markup));
+        }
+        if id == CONFIRM {
+            return self.asker.as_ref().map(|asker| {
+                let confirm = Confirm { tabs: self, asker };
+                Child::owned(Box::new(confirm), markup)
+            });
         }
         let at = bails::configure::path_of(markup);
         let shown = self.shown(at.as_ref(), markup, state);
@@ -967,8 +1155,8 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
     ) -> BoxFuture<'a, Result<()>> {
         let result = match event.name() {
             SELECT_EVENT => self.select(event, state, cx),
-            CLOSING_EVENT if self.closer.is_some() => self.close(event, state, cx),
-            CLOSE_EVENT if self.closer.is_some() && self.at_once.is_some() => self.close_at_once(event, state, cx),
+            CLOSING_EVENT if self.closes() => self.close(event, state, cx),
+            CLOSE_EVENT if self.closes() && self.at_once.is_some() => self.close_at_once(event, state, cx),
             name => Err(Error::new(
                 ErrorKind::NotFound,
                 format!("the tabs take no `{name}` events"),
@@ -977,10 +1165,13 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         Box::pin(ready(result))
     }
 
-    fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::TABS_JS.url());
         for style in [&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::TABS_CSS] {
             head.style(style.url());
+        }
+        if let Some(asker) = &self.asker {
+            (asker.confirm)(AskTexts::default()).head(state, head)?;
         }
         Ok(())
     }
@@ -1034,11 +1225,10 @@ impl<S, C: Children<S>> Component<S> for List<'_, S, C> {
         let mut written = Vec::with_capacity(shown.len());
         for tab in &shown {
             let title = tabs.title_of(state, cx, &tab.key)?;
-            let close = match &tabs.closer {
-                Some(closer) if (closer.closable)(state, &tab.key) => {
-                    Some(cx.text_with(CLOSE_TAB_TEXT, &Args::new().with("tab", title.clone()))?)
-                }
-                _ => None,
+            let close = if tabs.is_closable(&tab.key, state) {
+                Some(cx.text_with(CLOSE_TAB_TEXT, &Args::new().with("tab", title.clone()))?)
+            } else {
+                None
             };
             let mut actions = Vec::new();
             for action in tabs.actions.iter().filter(|action| (action.offered)(state, &tab.key)) {
@@ -1445,9 +1635,6 @@ impl<S, C: Children<S>> Tabs<S, C> {
 
     /// Handles the event `closing`: see [closing](self#closing).
     fn close(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
-        let Some(closer) = &self.closer else {
-            return Err(Error::new(ErrorKind::NotFound, "the tabs close no tabs"));
-        };
         cx.keep_page();
         let fields = event.form();
         let key = fields
@@ -1455,20 +1642,175 @@ impl<S, C: Children<S>> Tabs<S, C> {
             .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the tabs' event names no tab"))?
             .to_owned();
         let at = cx.path().clone();
-        if !self.shows(&at, &key, state) || !(closer.closable)(state, &key) {
+        if !self.shows(&at, &key, state) || !self.is_closable(&key, state) {
             return Err(Error::new(
                 ErrorKind::NotFound,
                 format!("the tabs close no tab `{key}`"),
             ));
         }
         let modified = fields.get(MODIFIED_FIELD) == Some("true");
-        (closer.closing)(state, cx, Closing { tab: &key, modified });
+        if let Some(asker) = self.asker_of(&key, state) {
+            return self.ask(asker, key, modified, state, cx);
+        }
+        if let Some(closer) = &self.closer {
+            (closer.closing)(state, cx, Closing { tab: &key, modified });
+        }
         bails::configure::forget();
         if !self.shows(&at, &key, state) {
             let tabs = at.as_str().to_owned();
             TabsAt::new(&tabs).remove(cx, &key);
         }
         Ok(())
+    }
+}
+
+impl<S, C: Children<S>> Tabs<S, C> {
+    /// Asks before tab `key` closes, over changes the state or else the browser (`modified`) says it has, or with its
+    /// question; closes it when there is nothing to ask.
+    fn ask(
+        &self,
+        asker: &Asker<S>,
+        key: String,
+        modified: bool,
+        state: &mut S,
+        cx: &mut EventContext<'_>,
+    ) -> Result<()> {
+        let at = cx.path().clone();
+        let modified = self
+            .modified
+            .as_ref()
+            .and_then(|said| said(state, &key))
+            .unwrap_or(modified);
+        if !modified && self.question_of(&key, state).is_none() {
+            self.close_now(asker, &at, &key, state, cx);
+            return Ok(());
+        }
+        let asking = asker
+            .asking
+            .get_mut(state)
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "the lens of what the tabs ask points at nothing"))?;
+        asking.tab = key;
+        asking.modified = modified;
+        asking
+            .dialog
+            .open(cx, format!("{at}{}{CONFIRM}", ComponentPath::SEPARATOR));
+        Ok(())
+    }
+
+    /// Closes tab `key` of the tabs at `at` in the state, and in the browser once the state no longer shows it.
+    fn close_now(&self, asker: &Asker<S>, at: &ComponentPath, key: &str, state: &mut S, cx: &mut EventContext<'_>) {
+        (asker.close)(state, cx, key);
+        bails::configure::forget();
+        if !self.shows(at, key, state) {
+            TabsAt::new(at.as_str()).remove(cx, key);
+        }
+    }
+}
+
+/// The dialog that asks before a tab closes: the tabs' child `-confirm`, rendered into the tabs' markup, whose texts
+/// are theirs.
+struct Confirm<'a, S, C> {
+    tabs: &'a Tabs<S, C>,
+    asker: &'a Asker<S>,
+}
+
+impl<S, C: Children<S>> Confirm<'_, S, C> {
+    /// The texts of the dialog that asks about the tab of `asking`.
+    fn texts(&self, asking: &TabsAsking, state: &S, cx: &RenderContext<'_>) -> Result<AskTexts> {
+        let title = self.tabs.title_of(state, cx, &asking.tab)?;
+        let tab = Args::new().with("tab", title);
+        let question = self.tabs.question_of(&asking.tab, state);
+        Ok(AskTexts {
+            title: cx.text_with(ASK_TITLE_TEXT, &tab)?,
+            keep: cx.text(KEEP_TEXT)?,
+            close: cx.text(if asking.modified { DISCARD_TEXT } else { CLOSE_TEXT })?,
+            message: match question {
+                Some(question) => question(cx)?,
+                None => cx.text_with(ASK_TEXT, &tab)?,
+            },
+        })
+    }
+
+    /// Closes the dialog, then the tab it asked about when the user chose so and the tabs still close it.
+    fn answer(&self, close: bool, state: &mut S, cx: &mut EventContext<'_>) {
+        cx.keep_page();
+        let path = cx.path().to_string();
+        let at = cx.path().parent().unwrap_or_else(ComponentPath::root);
+        let Some(asking) = self
+            .asker
+            .asking
+            .get_mut(state)
+            .filter(|asking| asking.dialog.is_open())
+        else {
+            return;
+        };
+        asking.dialog.close(cx, path);
+        let key = std::mem::take(&mut asking.tab);
+        if close && self.tabs.shows(&at, &key, state) && self.tabs.asker_of(&key, state).is_some() {
+            self.tabs.close_now(self.asker, &at, &key, state, cx);
+        }
+    }
+}
+
+impl<S, C: Children<S>> Component<S> for Confirm<'_, S, C> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn render(&self, _markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let at = cx.path().parent().unwrap_or_else(ComponentPath::root);
+        let asking = self.asker.asking.get(state).filter(|asking| asking.dialog.is_open());
+        let texts = match asking {
+            // A tab gone meanwhile has no title to ask with.
+            Some(asking) if !self.tabs.shows(&at, &asking.tab, state) => {
+                cx.open_tag(&CONFIRM_MARKUP);
+                cx.close_tag(&CONFIRM_MARKUP);
+                return Ok(());
+            }
+            Some(asking) => {
+                let look = self.tabs.look.get(state, cx);
+                cx.append_attribute("class", &look.classes(&[Part::TABS_CONFIRM]), " ");
+                self.texts(asking, state, cx)?
+            }
+            None => AskTexts::default(),
+        };
+        (self.asker.confirm)(texts).render(&CONFIRM_MARKUP, state, cx)
+    }
+
+    /// Opening and closing it renders it again (#140).
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        let result = match event.name() {
+            dialog::CLOSE_EVENT => {
+                self.answer(false, state, cx);
+                Ok(())
+            }
+            dialog::DISCARD_EVENT => {
+                self.answer(true, state, cx);
+                Ok(())
+            }
+            name => Err(Error::new(
+                ErrorKind::NotFound,
+                format!("the confirm of the tabs takes no `{name}` events"),
+            )),
+        };
+        Box::pin(ready(result))
+    }
+
+    fn provide(&self, state: &S, given: &mut Given<'_>) {
+        (self.asker.confirm)(AskTexts::default()).provide(state, given);
     }
 }
 

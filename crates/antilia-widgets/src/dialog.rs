@@ -950,7 +950,8 @@ fn confirm_markup() -> &'static Markup {
 }
 
 /// The components of a [`ConfirmDiscard`].
-type ConfirmChildren<S> = confirm_view::Confirm<Box<dyn Component<S>>, Box<dyn Component<S>>, DiscardButton>;
+type ConfirmChildren<S> =
+    confirm_view::Confirm<Box<dyn Component<S>>, Box<dyn Component<S>>, Box<dyn Component<S>>, DiscardButton<S>>;
 
 /// A small dialog that asks whether to discard changes not saved (#513), as Advanced Widgets' confirm of a dialog or a
 /// tab closed over changes: its title, its message, and two buttons, Keep, which closes it, and Discard, which closes
@@ -992,7 +993,12 @@ where
         let children = confirm_view::Confirm {
             title: text("antilia-dialog-discard-title"),
             message: text("antilia-dialog-discard-message"),
-            discard: DiscardButton,
+            keep: text("antilia-dialog-keep"),
+            discard: DiscardButton {
+                children: confirm_view::confirm::Discard {
+                    label: text("antilia-dialog-discard"),
+                },
+            },
         };
         let mut dialog = Dialog::new(state)
             .with_children(children)
@@ -1020,6 +1026,13 @@ where
         M::Value: LabelValue,
     {
         self.dialog.children.message = Box::new(Label::new(message));
+        self
+    }
+
+    /// The same confirm, whose buttons say `keep` and `discard`.
+    pub(crate) fn buttons(mut self, keep: String, discard: String) -> Self {
+        self.dialog.children.keep = Box::new(Label::new(Constant(keep)));
+        self.dialog.children.discard.children.label = Box::new(Label::new(Constant(discard)));
         self
     }
 
@@ -1106,9 +1119,15 @@ impl<S, L> fmt::Debug for ConfirmDiscard<S, L> {
 
 /// The button Discard of a [`ConfirmDiscard`], which sends its event to the dialog around it that has one: the
 /// confirm, or the dialog that asked in it.
-struct DiscardButton;
+struct DiscardButton<S> {
+    children: confirm_view::confirm::Discard<Box<dyn Component<S>>>,
+}
 
-impl<S> Component<S> for DiscardButton {
+impl<S> WithChildren for DiscardButton<S> {
+    type Children = confirm_view::confirm::Discard<Box<dyn Component<S>>>;
+}
+
+impl<S> Component<S> for DiscardButton<S> {
     fn deaf() -> bool {
         true
     }
@@ -1130,6 +1149,19 @@ impl<S> Component<S> for DiscardButton {
         } else {
             cx.set_attribute("aria-disabled", "true");
         }
-        cx.render_element(markup, &(), state)
+        cx.render_element(markup, &self.children, state)
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        child_of(markup, &self.children, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        for_each_child_of(markup, &self.children, visit)
     }
 }

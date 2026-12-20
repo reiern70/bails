@@ -202,6 +202,10 @@ antilia-tabs-all = Todas las pestañas
 antilia-tabs-close = Cerrar
 antilia-tabs-close-tab = Cerrar { $tab }
 antilia-tabs-modified = Cambios sin guardar
+antilia-tabs-close-modified-title = ¿Cerrar { $tab }?
+antilia-tabs-close-modified = Los cambios en { $tab } no se han guardado. ¿Cerrar la pestaña y perderlos?
+antilia-tabs-discard = Cerrar y perderlos
+antilia-tabs-keep = Dejarla abierta
 
 antilia-tree-expand = Expandir
 antilia-tree-collapse = Contraer
