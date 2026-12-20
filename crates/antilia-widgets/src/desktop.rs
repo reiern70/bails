@@ -1650,6 +1650,10 @@ impl<S> Component<S> for Slot<'_, S> {
         self.placed.content.component().is_required(state)
     }
 
+    fn form_submitter(&self, event: &str) -> Option<bails::form::FormSubmitter<'_, S>> {
+        self.placed.content.component().form_submitter(event)
+    }
+
     fn configure(&self, state: &S, configure: &mut bails::configure::Configure) {
         self.placed.content.component().configure(state, configure);
     }

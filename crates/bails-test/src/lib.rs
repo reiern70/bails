@@ -2546,6 +2546,24 @@ impl<'t> FormTester<'t> {
         self.press(Some(at))
     }
 
+    /// Submits the form as `event` of the component at `path`, from the page's root, which
+    /// [submits](bails::ComponentExt::submit_on) it (#1154), does by Ajax.
+    ///
+    /// # Panics
+    ///
+    /// When the page has no such component, or its `event` submits another form.
+    #[track_caller]
+    pub fn submit_by(self, path: &str, event: &str) -> impl Future<Output = &'t mut Tester> {
+        match self.tester.try_event_url(path, event) {
+            Ok(url) if url == self.url => {}
+            Ok(_) => self.fail(format_args!("`{event}` of `{path}` submits another form")),
+            Err(why) => self.fail(format_args!("cannot send `{event}` to `{path}`: {why}")),
+        }
+        let mut fields = self.fields(None);
+        fields.push(Entry::Text(format!("~{path}"), event.to_owned()));
+        self.send(fields, None)
+    }
+
     /// Submits the form with the button at `at` among the controls, or with none.
     #[track_caller]
     fn press(self, at: Option<usize>) -> impl Future<Output = &'t mut Tester> {

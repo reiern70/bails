@@ -4,7 +4,7 @@
 use std::future::ready;
 use std::sync::LazyLock;
 
-use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, SentTwice, Submitter, ValidationError};
+use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError};
 use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, ResourceBody, Result};
 
 /// A form part whose every answer that needs no context differs from the trait's default: a component that wraps it
@@ -63,7 +63,10 @@ impl Probe {
     /// Every probe.
     pub const ALL: [Probe; 3] = [Probe::Form, Probe::Field, Probe::Button];
 
-    /// The form [`Probe::Button`] submits.
+    /// The event of every probe that submits [`Probe::FORM`].
+    pub const EVENT: &str = "probe";
+
+    /// The form [`Probe::Button`] submits, and every probe on [`Probe::EVENT`].
     pub const FORM: &str = "probe:form";
 
     /// The most characters each value of [`Probe::Field`] may have.
@@ -110,6 +113,9 @@ impl Probe {
         self.check("Component::is_visible", wrapper.is_visible(state), false);
         self.check("Component::is_enabled", wrapper.is_enabled(state), false);
         self.check("Component::is_required", wrapper.is_required(state), true);
+        let submitter = wrapper.form_submitter(Self::EVENT);
+        let form = submitter.as_ref().and_then(|submitter| submitter.form());
+        self.check("Component::form_submitter", form.as_deref(), Some(Self::FORM));
         self.check("Component::placeholder", wrapper.placeholder(), true);
         self.check("Component::is_lazy", wrapper.is_lazy(), true);
         self.check("Component::has_markup_id", wrapper.has_markup_id(), true);
@@ -156,6 +162,10 @@ impl<S> Component<S> for Probe {
 
     fn is_required(&self, _state: &S) -> bool {
         true
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, S>> {
+        (event == Self::EVENT).then(|| FormSubmitter::new(*self))
     }
 
     fn placeholder(&self) -> bool {

@@ -335,7 +335,7 @@ pub use groups::{Check, CheckGroup, CheckGroupSelector, Radio, RadioGroup};
 pub use lists::{ListChoice, ListMultipleChoice};
 pub use option_groups::{ChoiceGroup, ChoiceGroups, Ungrouped};
 pub use optional_choice::OptionalChoice;
-pub(crate) use outside::{Outside, find as outside_button, path as outside_path};
+pub(crate) use outside::{Outside, find as outside_button, path as outside_path, write_submits};
 pub use panel::FieldPanel;
 pub(crate) use panel::{AroundParts, Reading};
 pub use text_choices::{ChoiceKey, TextChoices};
@@ -520,6 +520,25 @@ pub trait Submitter<S>: Send + Sync {
     /// dropped with the input (#1152). Nothing by default.
     fn refuse(&self, state: &mut S, cx: &mut EventContext<'_>) {
         let _ = (state, cx);
+    }
+}
+
+/// What an event of a component submits a form with (#1154): see
+/// [`Component::form_submitter`].
+pub struct FormSubmitter<'a, S: 'a>(Box<dyn Submitter<S> + 'a>);
+
+impl<'a, S: 'a> FormSubmitter<'a, S> {
+    /// One that does what `submitter` does.
+    pub fn new(submitter: impl Submitter<S> + 'a) -> Self {
+        Self(Box::new(submitter))
+    }
+}
+
+impl<'a, S: 'a> std::ops::Deref for FormSubmitter<'a, S> {
+    type Target = dyn Submitter<S> + 'a;
+
+    fn deref(&self) -> &Self::Target {
+        &*self.0
     }
 }
 

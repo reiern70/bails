@@ -3,7 +3,7 @@
 
 use std::future::ready;
 
-use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, SentTwice, Submitter, ValidationError};
+use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError};
 use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, ResourceBody, Result};
 use bails_test::Probe;
 
@@ -29,6 +29,10 @@ impl Component<()> for Wrapper {
 
     fn is_visible(&self, state: &()) -> bool {
         !self.shows || self.inner.is_visible(state)
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, ()>> {
+        self.inner.form_submitter(event).filter(|_| self.shows)
     }
 
     fn is_enabled(&self, state: &()) -> bool {

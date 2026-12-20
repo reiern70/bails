@@ -61,6 +61,8 @@ pub struct AjaxAttributes {
     /// Whether the calls send the fields of the form the element is in, or is, as a submit would but without its files.
     /// See [`form_fields`](Self::form_fields).
     pub form_fields: bool,
+    /// The id of the `<form>` whose fields the calls send, its files too (#1154): they submit it.
+    pub(crate) submits: Option<String>,
     /// The id of the element that shows the calls wait or are on their way, in place of the page's veil. See
     /// [`indicator`](Self::indicator).
     pub indicator: Option<String>,
@@ -341,6 +343,9 @@ impl AjaxAttributes {
             }
         }
         self.form_fields |= other.form_fields;
+        if other.submits.is_some() {
+            self.submits.clone_from(&other.submits);
+        }
         if other.indicator.is_some() {
             self.indicator.clone_from(&other.indicator);
         }
@@ -384,7 +389,9 @@ impl Serialize for AjaxAttributes {
         if !self.dynamic_params.is_empty() {
             map.serialize_entry("dep", &self.dynamic_params)?;
         }
-        if self.form_fields {
+        if let Some(form) = &self.submits {
+            map.serialize_entry("f", form)?;
+        } else if self.form_fields {
             map.serialize_entry("f", &true)?;
         }
         if let Some(indicator) = &self.indicator {

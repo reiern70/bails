@@ -1130,6 +1130,61 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_update_error(handler)
     }
 
+    /// Submits the form around the component, or the component itself when it is one, when the browser sends `event`,
+    /// or one of the events it names, separated by spaces, by Ajax (#1154): a filter form that applies as soon as a
+    /// choice changes. The form is processed as with a [button](crate::Button) of its own, whose handler is `handler`:
+    /// it runs once the form took its input, before the forms' own, and [`on_submit_error`](Self::on_submit_error)'s
+    /// when it refused it. The event is then the form's `submit`, whichever fired it.
+    ///
+    /// [`ajax_attributes`](Self::ajax_attributes) tunes the calls: a debounce, a channel, a veil. Without the
+    /// JavaScript client nothing is sent: give the form a button too.
+    ///
+    /// ```no_run
+    /// # use bails::{ComponentExt, TextField, lens};
+    /// # struct Search { term: String }
+    /// let term = TextField::new(lens!(Search => term)).submit_on("change", |_: &mut Search, cx| cx.add("found"));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// As [`on`](Self::on).
+    fn submit_on<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).submit_on(event, handler)
+    }
+
+    /// [`submit_on`](Self::submit_on) for the form at `form`, a path from the page's root, wherever the component is.
+    ///
+    /// # Panics
+    ///
+    /// As [`on`](Self::on).
+    fn submit_form_on<F>(
+        self,
+        form: impl Into<String>,
+        event: impl Into<Cow<'static, str>>,
+        handler: F,
+    ) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).submit_form_on(form, event, handler)
+    }
+
+    /// Runs `handler` when the form a [`submit_on`](Self::submit_on) event submitted refused its input, once its
+    /// messages were added and before the forms' own `on_error`: it adds the components that show them. What it changes
+    /// in the state is dropped with the input.
+    fn on_submit_error<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_submit_error(handler)
+    }
+
     /// Sends the field's input by Ajax each time the user changes it, which the field takes before `handler` runs, as
     /// Wicket's `OnChangeAjaxBehavior` (#186): [`on_update`](Self::on_update) of the event `input`, which the browser
     /// fires as the user types into a text field or a text area, picks an option, or checks a box or a radio button,
@@ -1536,6 +1591,8 @@ pub struct Decorated<S, C, const PRESENCE: bool = false> {
     handlers: Vec<Handler<S>>,
     /// What runs when the field refused the input of an event that updates it.
     update_error: Option<Box<HandlerFn<S>>>,
+    /// What runs when the form a `submit_on` event submitted refused its input.
+    submit_error: Option<Box<HandlerFn<S>>>,
     resources: Vec<(Cow<'static, str>, Box<ResourceHandler<S>>)>,
     /// The topics the page subscribes to while the component is on it, each with the handler of its pushes (#13).
     topics: Vec<(Topic, Option<Box<PushHandler<S>>>)>,
@@ -1577,6 +1634,33 @@ struct Handler<S> {
     updates: bool,
     /// Whether the client waits for the user to stop typing into the element before it sends its `input` (#186).
     debounced: bool,
+    /// The form the events submit (#1154), by its path, or `None` for the one around the component.
+    submits: Option<Option<String>>,
+}
+
+/// A behavior that submits a form (#1154), as a button of it.
+struct Submitting<'a, S> {
+    form: Option<&'a str>,
+    run: &'a HandlerFn<S>,
+    refused: Option<&'a HandlerFn<S>>,
+}
+
+impl<S> crate::form::Submitter<S> for Submitting<'_, S> {
+    fn form(&self) -> Option<String> {
+        self.form.map(str::to_owned)
+    }
+
+    fn submit(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        cx.keep_page();
+        (self.run)(state, cx);
+    }
+
+    fn refuse(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        if let Some(refused) = self.refused {
+            cx.keep_page();
+            refused(state, cx);
+        }
+    }
 }
 
 /// The handler of an Ajax behavior, as [`Link`]'s.
@@ -1631,6 +1715,7 @@ impl<S, C> Decorated<S, C> {
             attached: Vec::new(),
             handlers: Vec::new(),
             update_error: None,
+            submit_error: None,
             resources: Vec::new(),
             topics: Vec::new(),
             download_failed: None,
@@ -1662,6 +1747,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             attached,
             handlers,
             update_error,
+            submit_error,
             resources,
             topics,
             download_failed,
@@ -1687,6 +1773,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             attached,
             handlers,
             update_error,
+            submit_error,
             resources,
             topics,
             download_failed,
@@ -1887,6 +1974,42 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         self.handler(event.into(), Box::new(handler), true)
     }
 
+    /// Submits the form around the component on `event`: see [`ComponentExt::submit_on`].
+    ///
+    /// # Panics
+    ///
+    /// When `event` names no event, or one with characters other than ASCII letters, digits and `-`.
+    pub fn submit_on<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.submitting(event.into(), None, Box::new(handler))
+    }
+
+    /// Submits the form at `form` on `event`: see [`ComponentExt::submit_form_on`].
+    ///
+    /// # Panics
+    ///
+    /// When `event` names no event, or one with characters other than ASCII letters, digits and `-`.
+    pub fn submit_form_on<F>(self, form: impl Into<String>, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.submitting(event.into(), Some(form.into()), Box::new(handler))
+    }
+
+    /// Runs `handler` when the form refused its input: see [`ComponentExt::on_submit_error`].
+    pub fn on_submit_error<F>(mut self, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.submit_error = Some(Box::new(handler));
+        self
+    }
+
     /// Sends the field's input by Ajax each time the user changes it, which the field takes before `handler` runs: see
     /// [`ComponentExt::on_change`].
     pub fn on_change<F>(self, handler: F) -> Self
@@ -1945,6 +2068,14 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         self
     }
 
+    fn submitting(self, event: Cow<'static, str>, form: Option<String>, run: Box<HandlerFn<S>>) -> Self {
+        let mut decorated = self.handler(event, run, false);
+        if let Some(handler) = decorated.handlers.last_mut() {
+            handler.submits = Some(form);
+        }
+        decorated
+    }
+
     fn handler(mut self, event: Cow<'static, str>, run: Box<HandlerFn<S>>, updates: bool) -> Self {
         let events = event_names(event);
         // An event answered before goes to the new handler; a handler left with none goes.
@@ -1957,6 +2088,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             run,
             updates,
             debounced: false,
+            submits: None,
         });
         self
     }
@@ -2288,7 +2420,14 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
             attached.behavior.tag(state, &mut Tag::new(markup, cx))?;
         }
         if cx.is_enabled() {
-            let own = self.handlers.iter().flat_map(|handler| &handler.events);
+            for handler in &self.handlers {
+                if let Some(form) = &handler.submits {
+                    let own = matches!(self.inner.form_part(), Some(FormPart::Form(_)));
+                    crate::form::write_submits(form.as_deref(), own, &handler.events, markup, cx)?;
+                }
+            }
+            let own = self.handlers.iter().filter(|handler| handler.submits.is_none());
+            let own = own.flat_map(|handler| &handler.events);
             for event in own.chain(self.acting(state).flat_map(|attached| &attached.events)) {
                 let url = escape_owned(cx.event_url(event));
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{event}");
@@ -2347,6 +2486,23 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
 
     fn is_required(&self, state: &S) -> bool {
         self.required.as_ref().is_some_and(|required| required.get(state)) || self.inner.is_required(state)
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
+        let own = self
+            .handlers
+            .iter()
+            .find(|handler| handler.events.iter().any(|own| own == event));
+        match own {
+            Some(handler) => handler.submits.as_ref().map(|form| {
+                crate::form::FormSubmitter::new(Submitting {
+                    form: form.as_deref(),
+                    run: &*handler.run,
+                    refused: self.submit_error.as_deref(),
+                })
+            }),
+            None => self.inner.form_submitter(event),
+        }
     }
 
     fn configure(&self, state: &S, configure: &mut Configure) {
@@ -2516,6 +2672,10 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                 }
                 Ok(())
             }),
+            Some(handler) if handler.submits.is_some() => Box::pin(ready(Err(Error::new(
+                ErrorKind::BadRequest,
+                format!("`{}` of the component at `{}` submits a form", event.name(), cx.path()),
+            )))),
             Some(handler) => {
                 cx.keep_page();
                 (handler.run)(state, cx);
