@@ -831,7 +831,7 @@ where
         }
         if let Some(axis) = options.resize {
             let label = cx.text("antilia-code-editor-resize")?;
-            resizable::mark_resizable(cx, axis, self.width, self.height, view.size, &label);
+            resizable::mark_resizable(cx, axis, self.width, self.height, view.size, &label, true);
         }
         if enabled {
             // A save, which the user asked for, veils the page (#1233).
