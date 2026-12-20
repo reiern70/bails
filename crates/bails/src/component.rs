@@ -28,6 +28,7 @@ use crate::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
 use crate::app::document::Outside;
 use crate::app::panics;
 use crate::app::routes::{Route, Routes};
+use crate::class_rules::ClassRules;
 use crate::form::{Feedback, FeedbackPanel, FormPart, PagePanels, no_panel_shows};
 use crate::given::{self, Gifts, Given};
 use crate::html::{escape, escape_owned};
@@ -2686,9 +2687,10 @@ impl<'r> RenderContext<'r> {
             ));
         };
         self.render_nodes(markup, &body[..node], children, state)?;
-        self.out.markup(before);
+        let in_tag = node > 0 && body[node - 1].is_in_tag();
+        self.write_static(before, in_tag);
         self.out.attribute(attribute.0, attribute.1);
-        self.out.markup(after);
+        self.write_static(after, true);
         self.render_nodes(markup, &body[node + 1..], children, state)
     }
 
@@ -2768,13 +2770,27 @@ impl<'r> RenderContext<'r> {
         Ok(())
     }
 
+    /// Writes the static HTML `html` of a template, dressed by the [`ClassRules`] given around it (#1202).
+    fn write_static(&mut self, html: &'static str, in_tag: bool) {
+        let dressed = self
+            .given::<ClassRules>()
+            .and_then(|rules| rules.dress(self, html, in_tag));
+        match dressed {
+            Some(html) => self.out.push_raw(&html),
+            None => self.out.markup(html),
+        }
+    }
+
     /// Renders `body`, nodes at the level of `markup`, whose ids are among `children`.
     fn render_nodes<S>(&mut self, markup: &Markup, body: &[Node], children: &dyn Children<S>, state: &S) -> Result<()> {
         let mut index = 0;
         while let Some(node) = body.get(index) {
             index += 1;
             match node {
-                Node::Text(text) => self.out.markup(text),
+                Node::Text(text) => {
+                    let in_tag = index > 1 && body.get(index - 2).is_some_and(Node::is_in_tag);
+                    self.write_static(text, in_tag);
+                }
                 Node::Nonce => Self::write_nonce(&mut self.out, self.nonce),
                 Node::Body => {
                     return Err(Error::new(
@@ -3074,6 +3090,14 @@ impl<'r> RenderContext<'r> {
                 if let Some(class) = class {
                     self.out.push_raw(" ");
                     self.out.push_raw(class);
+                }
+                let added = self
+                    .given::<ClassRules>()
+                    .filter(|_| attribute.name().eq_ignore_ascii_case("class"))
+                    .and_then(|rules| rules.added_to(self, attribute.value().unwrap_or_default()));
+                if let Some(added) = added {
+                    self.out.push_raw(" ");
+                    self.out.push_raw(&added);
                 }
                 self.out.push_raw("\"");
             }
@@ -3517,6 +3541,12 @@ impl<'r> RenderContext<'r> {
         }
         if !(ajax.is_empty() && self.listeners.is_empty()) {
             self.write_ajax_attributes(&mut attributes, &ajax);
+        }
+        if let Some(rules) = self.given::<ClassRules>()
+            && let Some((_, Some(class))) = attributes.iter().find(|(name, _)| name.eq_ignore_ascii_case("class"))
+            && let Some(added) = rules.added_to(self, class)
+        {
+            apply_change(&mut attributes, Cow::Borrowed("class"), ChangeKind::Append(added, " "));
         }
         if !self.components.is_empty() {
             self.tell_tag(name.unwrap_or(element.name()), &mut attributes, &owned);

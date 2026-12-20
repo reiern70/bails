@@ -154,6 +154,7 @@ pub mod asset;
 pub mod behavior;
 pub mod body;
 mod border;
+mod class_rules;
 pub mod client_info;
 mod clock;
 pub mod component;
@@ -222,6 +223,7 @@ pub use bails_macros::{asset, lens, template};
 pub use behavior::Behavior;
 pub use body::Body;
 pub use border::Border;
+pub use class_rules::ClassRules;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub use clock::set_clock;
 pub use component::{

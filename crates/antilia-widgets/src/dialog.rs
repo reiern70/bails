@@ -29,8 +29,8 @@
 //!
 //! In a look of a framework of CSS ([`Dialog::look`]), the backdrop, the dialog and its content take the look's
 //! classes too, `modal-content` in Bootstrap's: [`Part::DIALOG_CONTENT`](crate::Part::DIALOG_CONTENT), and the dialog
-//! those of its [size](Dialog::size). The template gives its own elements the look's classes it wants,
-//! `modal-dialog-header modal-header`.
+//! those of its [size](Dialog::size). So do the elements of the template, and of the templates of the components in it,
+//! with the classes above: a `modal-dialog-header` is written `modal-dialog-header modal-header` in Bootstrap's (#1202).
 //!
 //! ```
 //! use bails::{Link, lens};
@@ -115,8 +115,8 @@ use bails::component::{child_of, for_each_child_of};
 use bails::components::LabelValue;
 use bails::markup::StaticElement;
 use bails::{
-    BoxFuture, Child, Children, Component, ComponentPath, Constant, Error, ErrorKind, Event, EventContext, Head, Label,
-    Lens, Markup, Model, RenderContext, Result, Template, Text, WithChildren,
+    BoxFuture, Child, Children, ClassRules, Component, ComponentPath, Constant, Error, ErrorKind, Event, EventContext,
+    Head, Label, Lens, Markup, Model, RenderContext, Result, Template, Text, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
@@ -153,6 +153,27 @@ const TITLE: &str = "modal-dialog-title";
 
 /// The class of the dialog's cross.
 const CROSS: &str = "modal-dialog-close";
+
+/// The classes of the dialog's parts a template writes, and the part of the look each is (#1202).
+const PARTS: [(&str, Part); 5] = [
+    ("modal-dialog-header", Part::DIALOG_HEADER),
+    (TITLE, Part::DIALOG_TITLE),
+    (CROSS, Part::DIALOG_CLOSE),
+    ("modal-dialog-body", Part::DIALOG_BODY),
+    ("modal-dialog-footer", Part::DIALOG_FOOTER),
+];
+
+/// The classes of [`PARTS`].
+const PART_CLASSES: &[&str] = &[PARTS[0].0, PARTS[1].0, PARTS[2].0, PARTS[3].0, PARTS[4].0];
+
+/// The classes the look around adds to the dialog's part of the class `class`.
+fn part_classes(cx: &RenderContext<'_>, class: &str) -> String {
+    PARTS
+        .iter()
+        .find(|(name, _)| *name == class)
+        .map(|(_, part)| Look::around(cx).added_classes(&[*part]))
+        .unwrap_or_default()
+}
 
 /// What the page state keeps of a [`Dialog`]: whether it is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -852,10 +873,12 @@ where
         Box::pin(std::future::ready(result))
     }
 
-    /// Gives the widgets inside it its own look, if it has one (#301), its closers their dialog (#327), and the
+    /// Gives the widgets inside it its own look, if it has one (#301), its template's parts their classes of the look
+    /// (#1202), its closers their dialog (#327), and the
     /// button Discard of a confirm the dialog it closes (#513).
     fn provide(&self, state: &S, given: &mut bails::Given<'_>) {
         self.look.provide(state, given);
+        given.give(ClassRules::new(PART_CLASSES, part_classes));
         given.give(Around);
         if !matches!(self.discard, Discard::No) {
             given.give(Discarding);

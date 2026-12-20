@@ -202,6 +202,20 @@ pub enum Node {
     Body,
 }
 
+impl Node {
+    /// Whether it writes an attribute, so what follows it is in a start tag.
+    pub(crate) fn is_in_tag(&self) -> bool {
+        matches!(
+            self,
+            Node::MessageAttribute(_)
+                | Node::PathAttribute(_)
+                | Node::PageAttribute(_)
+                | Node::LabelFor(_)
+                | Node::Nonce
+        )
+    }
+}
+
 /// A `<bails:message key="…">` of a template: written as the text `key` of the component whose markup holds it, in the
 /// page's language, escaped (#11). What the template wrote inside it only previews the template, but for its children
 /// with a `bails:id`, or plain elements with an `id` (#263): the nodes after the message in its body are theirs, which
