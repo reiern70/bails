@@ -318,6 +318,10 @@ where
         self.inner.is_enabled(state)
     }
 
+    fn is_required(&self, state: &S) -> bool {
+        self.inner.is_required(state)
+    }
+
     fn loaders(&self, state: &S, loads: &mut bails::load::Loads<'_>) {
         self.inner.loaders(state, loads);
     }

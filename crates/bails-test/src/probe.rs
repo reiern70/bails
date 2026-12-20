@@ -103,6 +103,7 @@ impl Probe {
         }
         self.check("Component::is_visible", wrapper.is_visible(state), false);
         self.check("Component::is_enabled", wrapper.is_enabled(state), false);
+        self.check("Component::is_required", wrapper.is_required(state), true);
         self.check("Component::placeholder", wrapper.placeholder(), true);
         self.check("Component::is_lazy", wrapper.is_lazy(), true);
         self.check("Component::has_markup_id", wrapper.has_markup_id(), true);
@@ -145,6 +146,10 @@ impl<S> Component<S> for Probe {
 
     fn is_enabled(&self, _state: &S) -> bool {
         false
+    }
+
+    fn is_required(&self, _state: &S) -> bool {
+        true
     }
 
     fn placeholder(&self) -> bool {

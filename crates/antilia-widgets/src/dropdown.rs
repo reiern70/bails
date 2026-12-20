@@ -324,7 +324,7 @@ impl<M, R, G, D> Choices<M, R, G, D> {
             entries: &entries,
             shown: &shown,
             multiple,
-            required: self.required,
+            required: self.required || cx.is_required(),
             enabled: cx.is_enabled(),
             invalid: cx.is_invalid(),
         };
@@ -908,15 +908,16 @@ where
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.choose(input, state)))
+        Box::pin(ready(self.choose(input, state, cx.is_required())))
     }
 }
 
 impl<L, M, R, G, D, K> Dropdown<L, M, R, G, D, K> {
     /// Writes the choice whose option's value is the first of `input` into `state`.
-    fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
+    /// `required` as a rule of the state says, besides the field's own.
+    fn choose<S, T>(&self, input: &[String], state: &mut S, required: bool) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = T>,
         M: Model<S, Value = Vec<T>>,
@@ -926,7 +927,7 @@ impl<L, M, R, G, D, K> Dropdown<L, M, R, G, D, K> {
         let choices = self.list.choices.get(state);
         let disabled = DisabledValues::of(&choices, state, &self.list.renderer, &self.list.disabled);
         let held = self.lens.read(state, |value| self.list.renderer.value(value));
-        let Some(sent) = disabled.take_one(input, held.as_deref(), self.list.required)? else {
+        let Some(sent) = disabled.take_one(input, held.as_deref(), required || self.list.required)? else {
             return Ok(());
         };
         let choice = choices
@@ -1116,9 +1117,9 @@ where
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.choose(input, state)))
+        Box::pin(ready(self.choose(input, state, cx.is_required())))
     }
 }
 
@@ -1137,7 +1138,8 @@ impl<L, M, R, G, D, K> MultiDropdown<L, M, R, G, D, K> {
     }
 
     /// Writes the choices whose options' values `input` holds into `state`, in the order of the choices.
-    fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
+    /// `required` as a rule of the state says, besides the field's own.
+    fn choose<S, T>(&self, input: &[String], state: &mut S, required: bool) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = Vec<T>>,
         M: Model<S, Value = Vec<T>>,
@@ -1149,7 +1151,7 @@ impl<L, M, R, G, D, K> MultiDropdown<L, M, R, G, D, K> {
         let held = self.held(state);
         let sent = input.iter().map(String::as_str).filter(|value| !value.is_empty());
         let taken = disabled.take_several(sent.collect(), &held)?;
-        if taken.is_empty() && self.list.required {
+        if taken.is_empty() && (required || self.list.required) {
             return Err(input::required());
         }
         let values: Vec<String> = choices.iter().map(|choice| self.list.renderer.value(choice)).collect();
