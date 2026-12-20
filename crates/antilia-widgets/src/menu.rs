@@ -103,9 +103,9 @@
 //! # Looks
 //!
 //! The menu takes the classes of its look, [its own](Menu::look), else [the one around it](crate::Look::around), on
-//! its element, its bar and its current items, as Advanced Widgets' menu gives them: Bootstrap's `nav nav-pills` on
-//! the bar of [`Design::Pills`], `active` on the current item; daisyUI's `menu bg-base-200 rounded-box` and
-//! `menu-active` (#301).
+//! each of its parts, as Advanced Widgets' menu gives them: Bootstrap's `nav nav-pills` on the bar of
+//! [`Design::Pills`], `nav-link` on its links, `dropdown-menu` on a submenu, `active` on the current item; daisyUI's
+//! `menu bg-base-200 rounded-box` and `menu-active` (#301, #1203).
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -534,8 +534,10 @@ impl MenuIcon {
         Self(IconKind::Svg(svg))
     }
 
-    fn write(&self, out: &mut HtmlWriter) {
-        out.markup("<span class=\"antilia-menu-icon\" aria-hidden=\"true\">");
+    fn write(&self, out: &mut HtmlWriter, look: &Look) {
+        out.markup("<span");
+        out.attribute("class", &look.classes(&[Part::MENU_ICON]));
+        out.markup(" aria-hidden=\"true\">");
         match &self.0 {
             IconKind::Class(classes) => {
                 out.markup("<i");
@@ -777,13 +779,13 @@ impl<S> Menu<S> {
         state: &S,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
-        let antilia = Look::ANTILIA;
+        let look = lists.look;
         let (item_class, link_class) = if bar {
-            (antilia.classes(&[Part::MENU_ITEM]), antilia.classes(&[Part::MENU_LINK]))
+            (look.classes(&[Part::MENU_ITEM]), look.classes(&[Part::MENU_LINK]))
         } else {
             (
-                antilia.classes(&[Part::MENU_SUBMENU_ITEM]),
-                antilia.classes(&[Part::MENU_SUBMENU_LINK]),
+                look.classes(&[Part::MENU_SUBMENU_ITEM]),
+                look.classes(&[Part::MENU_SUBMENU_LINK]),
             )
         };
         for entry in entries {
@@ -807,7 +809,7 @@ impl<S> Menu<S> {
                     "horizontal"
                 };
                 cx.out().markup("<li");
-                cx.out().attribute("class", &antilia.classes(&[Part::MENU_SEPARATOR]));
+                cx.out().attribute("class", &look.classes(&[Part::MENU_SEPARATOR]));
                 cx.out().markup(" role=\"separator\"");
                 cx.out().attribute("aria-orientation", across);
                 cx.out().markup("></li>");
@@ -817,7 +819,7 @@ impl<S> Menu<S> {
             for (on, part) in [(*current, Part::MENU_CURRENT), (*parent, Part::MENU_CURRENT_PARENT)] {
                 if on {
                     class.push(' ');
-                    class.push_str(&lists.look.classes(&[part]));
+                    class.push_str(&look.classes(&[part]));
                 }
             }
             let submenu = matches!(item.kind, Kind::Submenu(_)).then(|| Submenu {
@@ -825,6 +827,7 @@ impl<S> Menu<S> {
                 open: lists.inline && *parent && *enabled,
             });
             let drawn = Drawn {
+                look,
                 class,
                 id: format!("{}-item-{key}", lists.id),
                 key,
@@ -852,7 +855,7 @@ impl<S> Menu<S> {
             }
             if let Some(submenu) = &drawn.submenu {
                 cx.out().markup("<ul");
-                cx.out().attribute("class", &antilia.classes(&[Part::MENU_SUBMENU]));
+                cx.out().attribute("class", &look.classes(&[Part::MENU_SUBMENU]));
                 cx.out().attribute("id", &submenu.id);
                 cx.out().markup(" role=\"menu\"");
                 cx.out().attribute("aria-labelledby", &drawn.id);
@@ -1056,8 +1059,10 @@ struct Submenu {
 
 /// How an item's link is drawn.
 struct Drawn<'a> {
-    /// `antilia-menu-link` on the bar, `antilia-menu-submenu-link` in a submenu, with the look's classes of the current
-    /// item and of the items whose submenus hold it.
+    /// The menu's look.
+    look: &'a Look,
+    /// The look's classes of a link of the bar or of a submenu, with those of the current item and of the items whose
+    /// submenus hold it.
     class: String,
     id: String,
     key: &'a str,
@@ -1121,9 +1126,11 @@ impl Drawn<'_> {
         }
         out.markup(">");
         if let Some(icon) = &item.icon {
-            icon.write(out);
+            icon.write(out, self.look);
         }
-        out.markup("<span class=\"antilia-menu-label\">");
+        out.markup("<span");
+        out.attribute("class", &self.look.classes(&[Part::MENU_LABEL]));
+        out.markup(">");
         out.text(self.label);
         out.markup("</span></a>");
     }
