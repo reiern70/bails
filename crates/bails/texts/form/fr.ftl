@@ -12,6 +12,7 @@ not-a-date-time = « { $label } » doit être une date et une heure, comme 202
 not-a-uuid = « { $label } » doit être un UUID, comme 67e55044-10b1-426f-9247-bb680e5fe0c8.
 not-json = « { $label } » doit être du JSON, et cesse de l’être à la ligne { $line }, colonne { $column }.
 not-a-choice = « { $label } » doit être l’un des choix proposés.
+empty-choice = Choisissez
 too-short = « { $label } » doit comporter au moins { $min } { $min ->
     [one] caractère
    *[other] caractères
@@ -27,9 +28,11 @@ count-out-of-range = « { $label } » demande entre { $min } et { $max } choix
 too-small = « { $label } » doit être au moins { $min }.
 too-large = « { $label } » doit être au plus { $max }.
 out-of-range = « { $label } » doit être entre { $min } et { $max }.
+off-step = « { $label } » doit aller par pas de { $step } à partir de { $min }.
 no-match = « { $label } » n’a pas la forme attendue.
 not-an-email = « { $label } » doit être une adresse e-mail, comme name@example.com.
 not-a-url = « { $label } » doit être une adresse web, comme https://example.com.
+not-a-card-number = « { $label } » doit être un numéro de carte valide.
 not-equal = « { $label } » doit être identique à « { $other } ».
 not-the-same = « { $label } » doit être identique au champ qu’il répète.
 input-not-kept = Le formulaire contenait trop de données pour conserver « { $label } » : saisissez ce champ à nouveau.

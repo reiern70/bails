@@ -66,6 +66,28 @@ fn a_multi_line_label_writes_paragraphs_and_line_breaks_escaped() {
 }
 
 #[test]
+fn a_label_writes_the_urls_of_its_text_as_links() {
+    let view = CounterView {
+        count: Label::new(|shop: &Shop| shop.title.clone()).multi_line().links(),
+        increment: Link::new(|_: &mut Shop, _| {}),
+    };
+    let shop = Shop {
+        title: "See <https://a.example>.\nana@a.example".into(),
+        ..Shop::default()
+    };
+
+    let html = render(&view, &shop, Mode::Production);
+
+    assert!(
+        html.contains(
+            "<p>See &lt;<a href=\"https://a.example\" rel=\"nofollow noopener noreferrer\">https://a.example</a>&gt;.\
+             <br><a href=\"mailto:ana@a.example\">ana@a.example</a></p>"
+        ),
+        "{html}"
+    );
+}
+
+#[test]
 fn a_trusted_label_writes_its_html_as_it_is() {
     let view = CounterView {
         count: TrustedLabel::new(Constant(TrustedHtml::trust("<b>5</b>"))),

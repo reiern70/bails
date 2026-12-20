@@ -7,7 +7,7 @@
 //! client does.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -158,6 +158,7 @@ impl Inner {
             resource: true,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked,
@@ -349,6 +350,7 @@ impl Inner {
             resource: exchange.resource,
             instance: Some(instance),
             unsaved: std::sync::Mutex::new(None),
+            restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked: None,

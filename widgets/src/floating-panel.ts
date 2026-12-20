@@ -1,10 +1,12 @@
 /*
  * The floating panels of antilia-widgets (#414), Bails' own module: a panel whose element is marked
  * data-antilia-floating-draggable moves with its window while its header is dragged by a pointer, a pen or a finger,
- * its header kept inside the browser's window; Escape follows the close link of the panel last opened; and a panel
- * opened takes the focus to its first field, else to its close link. It writes no markup: it moves a window by the
- * translate of its style.
+ * its header kept inside the browser's window; Escape follows the close link of the panel last opened, unless it has
+ * changes not saved (#1187); and a panel opened takes the focus to its first field, else to its close link. It writes
+ * no markup: it moves a window by the translate of its style.
  */
+
+import { modifiedIn } from './shared/unsaved.ts';
 
 /** A floating panel's frame, the component's element, while open. */
 const FRAME = '.antilia-floating-overlay';
@@ -99,10 +101,13 @@ function start(): void {
 			return;
 		}
 		const frames = document.querySelectorAll(FRAME);
-		const close = frames[frames.length - 1]?.querySelector<HTMLElement>(CLOSE);
-		if (close) {
+		const frame = frames[frames.length - 1];
+		const close = frame?.querySelector<HTMLElement>(CLOSE);
+		if (frame && close) {
 			event.preventDefault();
-			close.click();
+			if (!modifiedIn(frame)) {
+				close.click();
+			}
 		}
 	});
 	window.Bails?.onNodeAdded((element) => {

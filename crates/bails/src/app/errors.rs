@@ -221,6 +221,7 @@ impl Inner {
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            restarted: std::sync::atomic::AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked: None,

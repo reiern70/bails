@@ -1,6 +1,16 @@
 //! What a request for a page whose version expired is answered with (#184): the "page expired" error page, or the page
 //! started again from its URL.
 
+use std::sync::atomic::Ordering;
+
+use http::Response;
+
+use super::pages::PageHandler;
+use super::routes::{Route, UrlParams};
+use super::{Exchange, Inner};
+use crate::lifecycle::{PageStart, tell_pages};
+use crate::{Body, Error, ErrorKind, Result, StateToken, StoredState};
+
 /// What a request for a version of a page whose state is gone is answered with, set with
 /// [`AppBuilder::expired_pages`](crate::AppBuilder::expired_pages): a page left open past the
 /// [state's time to live](crate::AppBuilder::state_ttl), evicted from the store, of a session that ended or was renewed,
@@ -26,8 +36,9 @@ pub enum ExpiredPages {
     ///
     /// - A version asked for by `GET` or `HEAD`, a reload or a bookmark of a page's `?s=` URL, renders the page started
     ///   again, at once.
-    /// - An event never runs on the page started again, as Wicket's `callListenerAfterExpiry` is off by default: its
-    ///   handler is for a state that is gone. An event without the client, a form's post or a link, is answered with a
+    /// - An event never runs on the page started again, unless the application
+    ///   [runs the page's](crate::AppBuilder::run_expired_events_of), as Wicket's `callListenerAfterExpiry` is off by
+    ///   default: its handler is for a state that is gone. An event without the client, a form's post or a link, is answered with a
     ///   `303` to the page's bookmarkable URL with the state token it brought, which starts the page again, as above;
     ///   without that token, one that is not made as Bails' tokens are, or one longer than 2 KiB, as a
     ///   [`SealedStore`](crate::SealedStore)'s of a large state, to the bookmarkable URL alone, a fresh visit without
@@ -62,6 +73,52 @@ pub(crate) fn is_token_text(token: &str) -> bool {
         && token
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
+
+/// A page started again for an event whose version was gone (#1126).
+pub(crate) enum Restarted {
+    /// The version the event runs on, which no store keeps: the one the event makes is the first saved.
+    Made(StoredState),
+    /// The page was refused, or sent the browser elsewhere.
+    Answered(Response<Body>),
+}
+
+impl Inner {
+    /// Whether an event of `page` that `error` stopped runs on the page started again (#1126).
+    pub(super) fn restarts(&self, page: &dyn PageHandler, error: &Error) -> bool {
+        error.kind() == ErrorKind::Expired && self.expired_events.contains(&page.page_type().1)
+    }
+
+    /// Starts `page` again for the event of `render`, of the version of `token`, which is gone (#1126). Its instance is
+    /// derived from the two, so an event sent twice spends one render of one page, and runs once.
+    pub(super) async fn restart(
+        &self,
+        page: &dyn PageHandler,
+        route: &Route,
+        exchange: &Exchange,
+        (path, query): UrlParams<'_>,
+        (token, render): (&StateToken, u64),
+    ) -> Result<Restarted> {
+        tracing::debug!(
+            path = exchange.parts.uri.path(),
+            "an event of a page whose version expired runs on the page started again"
+        );
+        self.tell_expired(page, route, exchange);
+        exchange.restarted.store(true, Ordering::Relaxed);
+        let instance = exchange.session.render_keys().restarted(token.as_str(), render);
+        page.restart(self, route, exchange, path, query, instance).await
+    }
+
+    /// Tells the page listeners of a page whose state is gone (#181).
+    pub(super) fn tell_expired(&self, page: &dyn PageHandler, route: &Route, exchange: &Exchange) {
+        if self.page_listeners.is_empty() {
+            return;
+        }
+        let start = PageStart::new(page.page_type(), route.pattern(), None, &exchange.parts.extensions);
+        tell_pages(&self.page_listeners, self.forward_panics, |listener| {
+            listener.expired(&start)
+        });
+    }
 }
 
 #[cfg(test)]

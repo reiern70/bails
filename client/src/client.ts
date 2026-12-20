@@ -39,6 +39,7 @@ import {
 	FORK_META,
 	WARNING_META,
 	HEAD_ATTRIBUTE,
+	LABEL_CLASSES,
 	LINK_KEY_SEPARATOR,
 	MARK_META,
 	PAGE_META,
@@ -53,6 +54,8 @@ import {
 	STATE_PARAM,
 	STATUS_FIELD,
 	TAB_FIELD,
+	FOCUS_FIELD,
+	FOCUS_ID_LIMIT,
 	TAB_STATE_META,
 	VEIL_META,
 	REPLACE_META,
@@ -2150,6 +2153,7 @@ export class Client {
 		for (const update of list<Update>(answer.updates)) {
 			this.#update(update, since, submitted, sent);
 		}
+		syncLabels(this.#document, answer.labels);
 		restoreFocus(this.#document, focus);
 		if (typeof answer.focus === 'string') {
 			(this.#document.getElementById(answer.focus) as HTMLElement | null)?.focus();
@@ -2182,6 +2186,7 @@ export class Client {
 		for (const update of list<Update>(answer.updates)) {
 			this.#update(update, since);
 		}
+		syncLabels(this.#document, answer.labels);
 		restoreFocus(this.#document, focus);
 		for (const call of list<Call>(answer.append)) {
 			this.#call(call);
@@ -2362,6 +2367,24 @@ export class Client {
 			fn(...list<unknown>(call.args));
 		} catch (error) {
 			console.error(`Bails: the function "${name}" failed`, error);
+		}
+	}
+}
+
+/** Gives the labels of each control of `labels` the classes its state has now, and takes the others away (#1158). */
+function syncLabels(document: Document, labels: Record<string, string> | undefined): void {
+	if (typeof labels !== 'object' || labels === null) {
+		return;
+	}
+	for (const label of document.querySelectorAll('label[for]')) {
+		const control = label.getAttribute('for') ?? '';
+		const classes = Object.hasOwn(labels, control) ? labels[control] : undefined;
+		if (typeof classes !== 'string') {
+			continue;
+		}
+		const now = classes.split(' ');
+		for (const name of LABEL_CLASSES) {
+			label.classList.toggle(name, now.includes(name));
 		}
 	}
 }
@@ -3050,7 +3073,7 @@ function hideBars(bars: HTMLProgressElement[]): void {
 
 /**
  * The body of a call that sends `fields` after the page's `tokens`, its state, its token and its tab's id when it has
- * one. One with a file goes as multipart/form-data (#66), the tokens first, so the server knows where it comes from
+ * one, and the id of the focused element, when that has one (#1164). One with a file goes as multipart/form-data (#66), the tokens first, so the server knows where it comes from
  * before the files' bytes; the browser writes its Content-Type, with the boundary.
  */
 function bodyOf(
@@ -3065,6 +3088,10 @@ function bodyOf(
 	body.append(TOKEN_FIELD, token);
 	if (tab !== '') {
 		body.append(TAB_FIELD, tab);
+	}
+	const focused = saveFocus(document)?.element.id ?? '';
+	if (focused !== '' && focused.length <= FOCUS_ID_LIMIT) {
+		body.append(FOCUS_FIELD, focused);
 	}
 	for (const [name, value] of fields) {
 		if (body instanceof URLSearchParams) {

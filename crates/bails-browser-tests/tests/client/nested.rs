@@ -105,10 +105,15 @@ async fn with_the_client_a_form_inside_a_form_submits_its_own_fields() {
         ["outer:inner.submit", "outer.submit", "outer:inner.submit"],
         "{ajax:?}"
     );
-    let fields = ["bails-state", "bails-token", "name", "inner:name", "after"];
-    assert_eq!(names(&ajax[0]), [&fields[..], &["inner:add"]].concat());
-    assert_eq!(names(&ajax[1]), [&fields[..], &["save"]].concat());
-    assert_eq!(names(&ajax[2]), [&fields[..], &["inner:add"]].concat());
+    let tokens = ["bails-state", "bails-token"];
+    let fields = ["name", "inner:name", "after"];
+    // The buttons have no id to tell the focus by; the field has.
+    assert_eq!(names(&ajax[0]), [&tokens[..], &fields, &["inner:add"]].concat());
+    assert_eq!(names(&ajax[1]), [&tokens[..], &fields, &["save"]].concat());
+    assert_eq!(
+        names(&ajax[2]),
+        [&tokens[..], &["bails-focus"], &fields, &["inner:add"]].concat()
+    );
     assert_eq!(ajax[1].field("after"), Some("Lee"));
     browser.close().await;
 }

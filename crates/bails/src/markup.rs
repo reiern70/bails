@@ -337,13 +337,44 @@ impl PageAttribute {
 #[derive(Debug)]
 pub struct LabelFor {
     target: &'static [&'static str],
+    class: Option<&'static str>,
     location: &'static str,
 }
 
 impl LabelFor {
     /// The `bails:for` at `location` that names the component at `target`.
     pub const fn new(target: &'static [&'static str], location: &'static str) -> Self {
-        Self { target, location }
+        Self {
+            target,
+            class: None,
+            location,
+        }
+    }
+
+    /// The same one, of a plain element with the `class` given, escaped (#1158).
+    pub const fn with_class(self, class: &'static str) -> Self {
+        Self {
+            class: Some(class),
+            ..self
+        }
+    }
+
+    /// Writes the `for` and the `class` of its plain element, with those of the control's state (#1158).
+    pub(crate) fn write(&self, out: &mut crate::HtmlWriter, control: Option<&Control>) {
+        let own = self.class.unwrap_or_default();
+        let state = control.map_or("", |control| control.class.as_str());
+        if self.class.is_some() || !state.is_empty() {
+            out.markup(" class=\"");
+            out.markup(own);
+            if !own.is_empty() && !state.is_empty() {
+                out.markup(" ");
+            }
+            out.text(state);
+            out.markup("\"");
+        }
+        if let Some(control) = control {
+            out.attribute("for", &control.id);
+        }
     }
 
     /// The path of the component it names, from the level its element is at.
@@ -355,6 +386,15 @@ impl LabelFor {
     pub fn location(&self) -> &'static str {
         self.location
     }
+}
+
+/// The control a `bails:for` names, for its label.
+#[derive(Clone, Debug)]
+pub(crate) struct Control {
+    /// The id of its element.
+    pub(crate) id: String,
+    /// The classes its state gives the label (#1158), one after the other: `bails-required bails-invalid`.
+    pub(crate) class: String,
 }
 
 /// An enclosure of a template (#158): a `<bails:enclosure child="…">`, which writes no element, or an element with

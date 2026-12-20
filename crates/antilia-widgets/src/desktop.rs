@@ -1645,6 +1645,10 @@ impl<S> Component<S> for Slot<'_, S> {
         self.placed.content.component().is_enabled(state)
     }
 
+    fn is_required(&self, state: &S) -> bool {
+        self.placed.content.component().is_required(state)
+    }
+
     fn configure(&self, state: &S, configure: &mut bails::configure::Configure) {
         self.placed.content.component().configure(state, configure);
     }

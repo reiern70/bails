@@ -29,7 +29,12 @@ async fn a_click_updates_just_the_components_it_adds() {
     );
     assert_eq!(click.field("bails-state"), Some(state.as_str()));
     assert!(click.field("bails-token").is_some_and(|token| !token.is_empty()));
-    assert_eq!(click.fields.len(), 2, "a click sends the tokens alone: {click:?}");
+    assert_eq!(click.field("bails-focus"), Some("bails-increment"));
+    assert_eq!(
+        click.fields.len(),
+        3,
+        "a click sends the tokens and the focus alone: {click:?}"
+    );
 
     assert_eq!(
         test.tab.eval::<String>("window.marker").await,
@@ -109,7 +114,8 @@ async fn typing_while_a_request_is_on_its_way_sends_the_last_value_alone() {
     let events: Vec<_> = ajax.iter().map(|exchange| exchange.event().unwrap()).collect();
     assert_eq!(events, ["increment.click", "search:query.input"]);
     assert_eq!(ajax[1].field("q"), Some("abc"));
-    assert_eq!(ajax[1].fields.len(), 3, "an input sends its field alone: {:?}", ajax[1]);
+    assert_eq!(ajax[1].field("bails-focus"), Some("bails-search:query"));
+    assert_eq!(ajax[1].fields.len(), 4, "an input sends its field alone: {:?}", ajax[1]);
     assert_eq!(test.text("bails-count").await, "1");
     moment().await;
     assert_eq!(test.server.ajax().len(), 2);
