@@ -4678,6 +4678,30 @@ async fn a_control_of_the_article_changed_while_the_editor_s_change_is_on_its_wa
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_slow_change_of_the_code_editor_leaves_the_page_unveiled() {
+    let (_server, browser, tab) = page("/code-editor").await;
+    tab.wait_for(&format!("{CODE_EDITOR}?.querySelector('.cm-content') !== null"))
+        .await;
+    tab.run(&holding("code-change")).await;
+
+    tab.click(&format!(
+        "{} .cm-content",
+        by_path("cases:editor_case:editor_form:editor")
+    ))
+    .await;
+    tab.type_text("x").await;
+    tab.wait_for("window.held === 1 && performance.now() - window.heldAt > 600")
+        .await;
+    assert!(!tab.eval::<bool>("document.querySelector('.bails-veil') !== null").await);
+    tab.run("window.release()").await;
+    tab.wait_for(IDLE).await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_click_the_veil_catches_between_the_press_and_the_release_goes_to_the_control_once_it_is_down() {
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
