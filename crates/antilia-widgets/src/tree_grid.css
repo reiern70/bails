@@ -9,6 +9,31 @@
 	text-decoration: none;
 }
 
+.antilia-tree-grid a.antilia-tree-grid-sort {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3em;
+	color: inherit;
+	text-decoration: none;
+}
+
+.antilia-tree-grid-sort-arrows {
+	display: inline-flex;
+	flex-direction: column;
+	font-size: 0.6em;
+	line-height: 1;
+}
+
+.antilia-tree-grid-sort-arrows > span {
+	opacity: 0.35;
+}
+
+.antilia-tree-grid th[aria-sort="ascending"] .antilia-tree-grid-sort-arrows > :first-child,
+.antilia-tree-grid th[aria-sort="descending"] .antilia-tree-grid-sort-arrows > :last-child {
+	opacity: 1;
+	font-weight: 700;
+}
+
 .antilia-tree-grid-row[hidden] {
 	display: none;
 }

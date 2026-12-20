@@ -1,6 +1,8 @@
 //! The tree grid (#416): its rows, a branch's children following it once open, the toggles and the selection the
 //! browser sends by Ajax or follows as links, the widths of its columns, and what it refuses.
 
+use std::cmp::Ordering;
+
 use antilia_widgets::table::{Column, RESIZE_COLUMNS_ACTION};
 use antilia_widgets::{TreeGrid, TreeGridState, TreeProvider, WidgetTextsExt, fields};
 use bails::text::Texts;
@@ -89,12 +91,19 @@ fn children(parent: Option<&str>) -> Vec<Taxon> {
     TAXA.iter().filter(|taxon| taxon.parent == parent).cloned().collect()
 }
 
+fn by(a: &Taxon, b: &Taxon, key: &str) -> Ordering {
+    assert_eq!(key, "by-name");
+    a.name.cmp(b.name)
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Garden {
     taxa: TreeGridState,
     leaves: TreeGridState,
     bare: TreeGridState,
     json: TreeGridState,
+    sorted: TreeGridState,
+    sorted_json: TreeGridState,
     chosen: String,
 }
 
@@ -109,6 +118,7 @@ impl Page for TreeGridsPage {
             taxa: TreeGridState::expanded(["plants"]),
             leaves: TreeGridState::expanded(["animals"]),
             json: TreeGridState::expanded(["animals", "flowers"]),
+            sorted: TreeGridState::expanded(["plants"]),
             ..Garden::default()
         })
     }
@@ -145,6 +155,18 @@ impl Page for TreeGridsPage {
                 .json()
                 .select_branches()
                 .open_on_select(),
+            sorted: TreeGrid::new(lens!(Garden => sorted), Taxa { empty: false })
+                .columns(tree_grids_view::Sorted {
+                    name: Column::new(fields!(Taxon: name)).header("name").sortable("by-name"),
+                    rank: Column::new(fields!(Taxon: rank)).header("rank"),
+                })
+                .sorted(by),
+            sorted_json: TreeGrid::new(lens!(Garden => sorted_json), Taxa { empty: false })
+                .columns(tree_grids_view::SortedJson {
+                    name: Column::new(fields!(Taxon: name)).header("name").sortable("by-name"),
+                })
+                .json()
+                .sorted(by),
             chosen: Label::new(|garden: &Garden| garden.chosen.clone()).with_markup_id(),
         })
     }
@@ -164,6 +186,7 @@ fn tester() -> Tester {
         .expect("the texts read");
     let app = App::builder()
         .mount::<TreeGridsPage>("/trees")
+        .mount::<UnsortedPage>("/unsorted")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -468,4 +491,98 @@ async fn a_json_grids_resource_gives_a_branchs_children_alone() {
     }
     let (status, _) = fetch_children(&mut tester, "taxa", &["plants"]).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_sortable_header_sorts_the_nodes_of_each_level_up_and_down() {
+    let mut tester = page().await;
+    assert_eq!(keys(&tester, "sorted"), ["plants", "flowers", "ferns", "animals"]);
+    let html = written(&tester, "sorted");
+    assert!(
+        html.contains(r#"data-dt-column-id="name" aria-sort="none"><a class="antilia-tree-grid-sort""#),
+        "{html}"
+    );
+    assert_eq!(
+        html.matches("aria-sort").count(),
+        1,
+        "the other column does not sort: {html}"
+    );
+    tester.fire_with("sorted", "sort", &[("key", "by-name")]).await;
+    tester.assert_updated("sorted");
+    assert_eq!(keys(&tester, "sorted"), ["animals", "plants", "ferns", "flowers"]);
+    assert!(written(&tester, "sorted").contains(r#"aria-sort="ascending""#));
+    tester.fire_with("sorted", "sort", &[("key", "by-name")]).await;
+    assert_eq!(keys(&tester, "sorted"), ["plants", "flowers", "ferns", "animals"]);
+    assert!(written(&tester, "sorted").contains(r#"aria-sort="descending""#));
+    tester.fire_with("sorted", "toggle", &[("key", "animals")]).await;
+    assert_eq!(
+        keys(&tester, "sorted"),
+        ["plants", "flowers", "ferns", "animals", "cat"]
+    );
+}
+
+#[tokio::test]
+async fn a_header_sorts_without_javascript() {
+    let mut tester = page().await;
+    let url = link(&tester, "sorted", "sort", "by-name");
+    tester.get(&url).await;
+    tester.reload().await;
+    assert_eq!(keys(&tester, "sorted"), ["animals", "plants", "ferns", "flowers"]);
+}
+
+#[tokio::test]
+async fn a_sort_by_no_columns_key_is_refused() {
+    for key in ["name", "", "rank"] {
+        let mut tester = page().await;
+        tester.fire_with("sorted", "sort", &[("key", key)]).await;
+        tester.assert_status(StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
+async fn a_json_grid_renders_again_sorted_and_gives_the_children_in_its_order() {
+    let mut tester = page().await;
+    tester.fire_with("sorted_json", "sort", &[("key", "by-name")]).await;
+    tester.assert_updated("sorted_json");
+    assert_eq!(keys(&tester, "sorted_json"), ["animals", "plants"]);
+    let (status, answer) = fetch_children(&mut tester, "sorted_json", &["plants"]).await;
+    assert_eq!(status, StatusCode::OK);
+    let children: Vec<_> = answer["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| &node["key"])
+        .collect();
+    assert_eq!(children, ["ferns", "flowers"]);
+}
+
+#[template("templates/tree_grid_unsorted.html")]
+struct UnsortedView;
+
+struct UnsortedPage;
+
+impl Page for UnsortedPage {
+    type Params = ();
+    type State = Garden;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Garden> {
+        Ok(Garden::default())
+    }
+
+    fn build(_garden: &Garden) -> Box<dyn Component<Garden>> {
+        Box::new(UnsortedView {
+            taxa: TreeGrid::new(lens!(Garden => taxa), Taxa { empty: false }).columns(unsorted_view::Taxa {
+                name: Column::new(fields!(Taxon: name)).header("name").sortable("by-name"),
+            }),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_sortable_column_of_a_grid_without_an_order_tells_the_developer() {
+    let mut tester = tester();
+    tester.start::<UnsortedPage>(()).await;
+    tester
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_contains("TreeGrid::sorted");
 }
