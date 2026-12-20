@@ -597,6 +597,13 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
         }
     }
 
+    fn validate_for(&self, button: Option<&str>, page: &Loaded<S, D>, cx: &PageContext<'_>) -> Vec<ValidationError> {
+        match self.0.form_part() {
+            Some(FormPart::Form(form)) => form.validate_for(button, &page.state, cx),
+            _ => Vec::new(),
+        }
+    }
+
     fn submit<'a>(&'a self, page: &'a mut Loaded<S, D>, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         match self.0.form_part() {
             Some(FormPart::Form(form)) => form.submit(&mut page.state, cx),

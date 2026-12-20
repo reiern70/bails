@@ -1061,6 +1061,186 @@ async fn a_step_s_own_button_runs_its_handler_without_reading_the_step() {
     tester.assert_value("wizard:form:body:where:city", "Lima");
 }
 
+// The buttons a step shows and enables (#1205).
+
+#[derive(Default, Serialize, Deserialize)]
+struct Ruled {
+    wizard: WizardState,
+    name: String,
+    city: String,
+    date: String,
+    said: String,
+}
+
+/// A trip whose `where` may finish once a city is there, whose `when` lets no one go back, cancel or go on without a
+/// date; with every button, or with those of a wizard without `buttons`.
+struct RuledPage<const ALL: bool>;
+
+impl<const ALL: bool> Page for RuledPage<ALL> {
+    type Params = ();
+    type State = Ruled;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Ruled> {
+        Ok(Ruled::default())
+    }
+
+    fn build(_state: &Ruled) -> Box<dyn Component<Ruled>> {
+        let wizard = Wizard::new(lens!(Ruled => wizard));
+        let wizard = if ALL {
+            wizard.buttons(&WizardButton::ALL)
+        } else {
+            wizard
+        };
+        Box::new(TripView {
+            wizard: wizard
+                .trail(TrailPosition::AboveTitle)
+                .validator("who", |state: &Ruled| {
+                    if state.name == "Ana" && state.city == "Lima" {
+                        Err(ValidationError::new("not-there"))
+                    } else {
+                        Ok(())
+                    }
+                })
+                .validator("when", |state: &Ruled| {
+                    if state.date.is_empty() {
+                        Err(ValidationError::new("no-date"))
+                    } else {
+                        Ok(())
+                    }
+                })
+                .show_when("where", WizardButton::Finish, |_: &Ruled| true)
+                .enable_when("where", WizardButton::Next, |state: &Ruled| state.name != "Eva")
+                .show_when("when", WizardButton::Cancel, |_: &Ruled| false)
+                .enable_when("when", WizardButton::First, |_: &Ruled| false)
+                .enable_when("when", WizardButton::Previous, |_: &Ruled| false)
+                .enable_when("when", WizardButton::Next, |state: &Ruled| !state.date.is_empty())
+                .on_cancel(|state: &mut Ruled, _| "Cancelled.".clone_into(&mut state.said))
+                .on_finish(|state: &mut Ruled, cx| {
+                    state.said = format!("{} goes to {}.", state.name, state.city);
+                    cx.add("said");
+                })
+                .with_children(trip_view::Wizard {
+                    who: Container::new(trip_view::wizard::Who {
+                        name: TextField::new(lens!(Ruled => name)).required(),
+                    }),
+                    r#where: Container::new(trip_view::wizard::Where {
+                        city: TextField::new(lens!(Ruled => city)).required(),
+                    }),
+                    when: Container::new(trip_view::wizard::When {
+                        date: TextField::new(lens!(Ruled => date)),
+                    }),
+                    check: Container::new(trip_view::wizard::Check {
+                        summary: Label::new(|state: &Ruled| state.name.clone()),
+                    }),
+                }),
+            said: Label::new(|state: &Ruled| state.said.clone()).with_markup_id(),
+        })
+    }
+}
+
+/// A ruled wizard on its step `where`, `name` going.
+async fn ruled<const ALL: bool>(javascript: bool, name: &str) -> Tester {
+    let texts = Texts::builder()
+        .add(
+            "en",
+            "who = Who\nwhere = Where\nwhen = When\ncheck = Check\nnot-there = Not there.\nno-date = No date.\n",
+        )
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<RuledPage<ALL>>("/ruled")
+        .widgets()
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.set_javascript(javascript);
+    tester.start::<RuledPage<ALL>>(()).await;
+    tester.assert_status(StatusCode::OK);
+    assert!(!has_button(&tester, "finish"));
+    tester
+        .form("wizard:form")
+        .fill("body:who:name", name)
+        .submit_with("next")
+        .await;
+    assert_eq!(trip_step(&tester), "where");
+    tester
+}
+
+#[tokio::test]
+async fn a_step_shows_finish_before_the_last_one_which_checks_the_steps_up_to_it() {
+    for javascript in [true, false] {
+        for all in [true, false] {
+            let mut tester = if all {
+                ruled::<true>(javascript, "Ana").await
+            } else {
+                ruled::<false>(javascript, "Ana").await
+            };
+            assert!(has_button(&tester, "finish") && !disabled(&tester, "next"));
+            tester.assert_attribute("wizard:form:default", "name", "next");
+            // Refused by the step's field, then by the validator of the step before.
+            tester.form("wizard:form").submit_with("finish").await;
+            tester.assert_feedback("wizard:form:feedback", &["city is required."]);
+            tester
+                .form("wizard:form")
+                .fill("body:where:city", "Lima")
+                .submit_with("finish")
+                .await;
+            tester
+                .assert_feedback("wizard:form:feedback", &["Not there."])
+                .assert_text("said", "");
+            // The validator of the step after, which is optional, is not asked.
+            tester
+                .form("wizard:form")
+                .fill("body:where:city", "Quito")
+                .submit_with("finish")
+                .await;
+            tester.assert_text("said", "Ana goes to Quito.");
+        }
+    }
+}
+
+#[tokio::test]
+async fn next_beside_finish_checks_the_step_shown_alone() {
+    let mut tester = ruled::<true>(true, "Ana").await;
+    tester
+        .form("wizard:form")
+        .fill("body:where:city", "Lima")
+        .submit_with("next")
+        .await;
+    assert_eq!(trip_step(&tester), "when");
+}
+
+#[tokio::test]
+async fn enter_presses_finish_where_next_is_disabled() {
+    let tester = ruled::<true>(true, "Eva").await;
+    assert!(disabled(&tester, "next") && !disabled(&tester, "finish"));
+    tester.assert_attribute("wizard:form:default", "name", "finish");
+}
+
+#[tokio::test]
+async fn a_step_hides_cancel_and_disables_the_ways_back_and_on() {
+    let mut tester = ruled::<true>(true, "Ana").await;
+    assert!(has_button(&tester, "cancel") && !disabled(&tester, "previous"));
+    let crumb = tester.element("wizard:form:before:crumb:who:link").unwrap();
+    assert!(crumb.attribute("aria-disabled").is_none());
+    tester
+        .form("wizard:form")
+        .fill("body:where:city", "Quito")
+        .submit_with("next")
+        .await;
+    assert_eq!(trip_step(&tester), "when");
+    assert!(!has_button(&tester, "cancel") && !has_button(&tester, "finish"));
+    for kind in ["first", "previous", "next", "default"] {
+        assert!(disabled(&tester, kind), "{kind} is disabled");
+    }
+    assert!(!disabled(&tester, "last"));
+    for key in ["who", "where"] {
+        tester.assert_attribute(&format!("wizard:form:before:crumb:{key}:link"), "aria-disabled", "true");
+    }
+}
+
 // The wizard in a dialog (#408).
 
 #[template("templates/wizard_in_dialog.html")]

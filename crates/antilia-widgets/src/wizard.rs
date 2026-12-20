@@ -32,12 +32,15 @@
 //!   kept in the wizard's state, as it was typed, and shown again when the user comes back to the step.
 //! - **Finish**, on the last step in place of Next, submits it as Next does, checks the state with the validators of
 //!   every step shown, and runs the wizard's [handler](Wizard::on_finish).
+//! - A step says which buttons it shows and enables with [`Wizard::show_when`] and [`Wizard::enable_when`]: Finish shown
+//!   before the last step checks the state with the validators of the steps up to the one shown.
 //! - With [`Wizard::buttons`], also **Cancel**, which starts again and runs [`Wizard::on_cancel`]; **First**, as
 //!   Previous to the first step; **Last**, as Next to the last step; and the step's own ([`Wizard::button`]).
 //!
-//! The key Enter in a field presses Next, or Finish on the last step. The Ajax answer of each button updates the
-//! wizard and puts the focus on the title of the step it shows; when the form refuses the input, it updates the wizard
-//! with the messages and the input refused (#63). Without JavaScript the browser loads the page's new version.
+//! The key Enter in a field presses Next, or Finish where Next is not shown or not enabled. The Ajax answer of each
+//! button updates the wizard and puts the focus on the title of the step it shows; when the form refuses the input, it
+//! updates the wizard with the messages and the input refused (#63). Without JavaScript the browser loads the page's
+//! new version.
 //!
 //! # The state
 //!
@@ -199,7 +202,7 @@ pub enum WizardButton {
     Next,
     /// Submits the step shown and goes to the last one.
     Last,
-    /// Submits the last step and finishes.
+    /// Submits the step shown and finishes.
     Finish,
 }
 
@@ -323,7 +326,8 @@ pub struct Wizard<S, C = ()> {
     dialog: bool,
     title_args: Option<TitleArgs<S>>,
     variants: Vec<(WizardButton, ButtonVariant)>,
-    last_when: Vec<(Cow<'static, str>, Condition<S>)>,
+    shown_when: Vec<Rule<S>>,
+    enabled_when: Vec<Rule<S>>,
     own: Vec<(Cow<'static, str>, OwnButton<S>)>,
     look: WidgetLook<S>,
     children: C,
@@ -332,6 +336,23 @@ pub struct Wizard<S, C = ()> {
 type TitleArgs<S> = Box<dyn Fn(&S) -> Args + Send + Sync>;
 
 type Condition<S> = Box<dyn Fn(&S) -> bool + Send + Sync>;
+
+/// What a step says of a button of the wizard.
+struct Rule<S> {
+    step: Cow<'static, str>,
+    button: WizardButton,
+    holds: Condition<S>,
+}
+
+/// Whether every one of `rules` about `button` on step `step` holds; `None` without any.
+fn ruled<S>(rules: &[Rule<S>], step: &str, button: WizardButton, state: &S) -> Option<bool> {
+    let mut about = rules
+        .iter()
+        .filter(|rule| rule.step == step && rule.button == button)
+        .peekable();
+    about.peek()?;
+    Some(about.all(|rule| (rule.holds)(state)))
+}
 
 impl<S> Wizard<S> {
     /// A wizard that keeps its step, and the input it keeps, where `state` points in the page state.
@@ -348,7 +369,8 @@ impl<S> Wizard<S> {
             dialog: false,
             title_args: None,
             variants: Vec::new(),
-            last_when: Vec::new(),
+            shown_when: Vec::new(),
+            enabled_when: Vec::new(),
             own: Vec::new(),
             look: WidgetLook::default(),
             children: (),
@@ -371,7 +393,8 @@ impl<S, C> Wizard<S, C> {
             dialog: self.dialog,
             title_args: self.title_args,
             variants: self.variants,
-            last_when: self.last_when,
+            shown_when: self.shown_when,
+            enabled_when: self.enabled_when,
             own: self.own,
             look: self.look,
             children,
@@ -379,8 +402,9 @@ impl<S, C> Wizard<S, C> {
     }
 
     /// The same wizard, which checks the state with `validator` once the fields of step `step` wrote their input into
-    /// it, when the user presses Next on the step, and on Finish, while the step is shown. Its error is about the
-    /// form, or about the field of the step its [`at`](ValidationError::at) names from the step: `.at("email")`.
+    /// it, when the user presses Next on the step, and on Finish, while the step is shown and not after the one
+    /// finished on. Its error is about the form, or about the field of the step its [`at`](ValidationError::at) names
+    /// from the step: `.at("email")`.
     pub fn validator(mut self, step: impl Into<Cow<'static, str>>, validator: impl Validator<S> + 'static) -> Self {
         self.validators.push((step.into(), Box::new(validator)));
         self
@@ -409,7 +433,8 @@ impl<S, C> Wizard<S, C> {
     }
 
     /// The same wizard, with `buttons` as Advanced Widgets has them: each shown, disabled where it has nothing to do,
-    /// Finish on the last step alone, each with its icon; [`WizardButton::ALL`] for all of them.
+    /// Finish on the last step alone, each with its icon; [`WizardButton::ALL`] for all of them. A step shows others with
+    /// [`show_when`](Self::show_when).
     pub fn buttons(mut self, buttons: &[WizardButton]) -> Self {
         self.buttons = Some(buttons.to_vec());
         self
@@ -462,11 +487,44 @@ impl<S, C> Wizard<S, C> {
     /// The same wizard, whose Last is enabled on step `step` only while `enabled` says so of the state, as when the
     /// steps after it depend on what is not chosen yet.
     pub fn last_when(
-        mut self,
+        self,
         step: impl Into<Cow<'static, str>>,
         enabled: impl Fn(&S) -> bool + Send + Sync + 'static,
     ) -> Self {
-        self.last_when.push((step.into(), Box::new(enabled)));
+        self.enable_when(step, WizardButton::Last, enabled)
+    }
+
+    /// The same wizard, which shows `button` on step `step` while `shown` says so of the state (#1205), and only then,
+    /// whatever its [`buttons`](Self::buttons) are: Finish before the last step, when the rest is optional, or no Cancel.
+    /// Of several for the same button and step, all must say so.
+    pub fn show_when(
+        mut self,
+        step: impl Into<Cow<'static, str>>,
+        button: WizardButton,
+        shown: impl Fn(&S) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.shown_when.push(Rule {
+            step: step.into(),
+            button,
+            holds: Box::new(shown),
+        });
+        self
+    }
+
+    /// The same wizard, whose `button` is enabled on step `step` only while `enabled` says so of the state (#1205), and
+    /// where it has something to do. The trail's links back are enabled as Previous is: a step that lets no one go back
+    /// disables both First and Previous.
+    pub fn enable_when(
+        mut self,
+        step: impl Into<Cow<'static, str>>,
+        button: WizardButton,
+        enabled: impl Fn(&S) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.enabled_when.push(Rule {
+            step: step.into(),
+            button,
+            holds: Box::new(enabled),
+        });
         self
     }
 
@@ -542,16 +600,43 @@ impl<S, C: Children<S>> Wizard<S, C> {
             .map(|(_, button)| button)
     }
 
-    /// Whether Last goes on from the step shown: it is not the last, and its conditions hold.
-    fn goes_last(&self, markup: &Markup, state: &S) -> bool {
-        self.shown(markup, state).is_some_and(|(step, last)| {
-            !last
-                && self
-                    .last_when
-                    .iter()
-                    .filter(|(at, _)| at == step.key)
-                    .all(|(_, enabled)| enabled(state))
+    /// Whether the step shown shows `button`: as the step says, or else the wizard's buttons.
+    fn shows(&self, button: WizardButton, markup: &Markup, state: &S) -> bool {
+        let steps = self.steps(markup, state);
+        let Some(current) = self.current(&steps, state) else {
+            return false;
+        };
+        let last = current + 1 == steps.len();
+        ruled(&self.shown_when, steps[current].key, button, state).unwrap_or_else(|| match &self.buttons {
+            None => match button {
+                WizardButton::Previous => current > 0,
+                WizardButton::Next => !last,
+                WizardButton::Finish => last,
+                _ => false,
+            },
+            Some(buttons) => buttons.contains(&button) && (button != WizardButton::Finish || last),
         })
+    }
+
+    /// Whether `button` is enabled on the step shown: it has something to do, and the step lets it.
+    fn enables(&self, button: WizardButton, markup: &Markup, state: &S) -> bool {
+        let steps = self.steps(markup, state);
+        let Some(current) = self.current(&steps, state) else {
+            return false;
+        };
+        let acts = match button {
+            WizardButton::First | WizardButton::Previous => current > 0,
+            WizardButton::Next | WizardButton::Last => current + 1 < steps.len(),
+            WizardButton::Cancel | WizardButton::Finish => true,
+        };
+        acts && ruled(&self.enabled_when, steps[current].key, button, state).unwrap_or(true)
+    }
+
+    /// The button Enter presses on the step shown.
+    fn default_button(&self, markup: &Markup, state: &S) -> Option<WizardButton> {
+        [WizardButton::Next, WizardButton::Finish]
+            .into_iter()
+            .find(|button| self.shows(*button, markup, state) && self.enables(*button, markup, state))
     }
 
     /// The own buttons of the step shown.
@@ -860,6 +945,18 @@ impl<S, C: Children<S>> FormHandler<S> for WizardForm<'_, S, C> {
         self.wizard.validate(&checked, state, cx)
     }
 
+    /// Finish before the last step checks the steps up to the one shown: those after it are optional.
+    fn validate_for(&self, button: Option<&str>, state: &S, cx: &PageContext<'_>) -> Vec<ValidationError> {
+        let steps = self.wizard.steps(self.steps, state);
+        match self.wizard.current(&steps, state) {
+            Some(current) if button == Some(WizardButton::Finish.id()) && current + 1 < steps.len() => {
+                let checked: Vec<&str> = steps[..=current].iter().map(|step| step.key).collect();
+                self.wizard.validate(&checked, state, cx)
+            }
+            _ => self.validate(state, cx),
+        }
+    }
+
     fn submit<'a>(&'a self, _state: &'a mut S, _cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         Box::pin(std::future::ready(()))
     }
@@ -1020,6 +1117,10 @@ impl<S, C: Children<S>> Component<S> for Crumbs<'_, S, C> {
         Ok(())
     }
 
+    fn is_enabled(&self, state: &S) -> bool {
+        self.wizard.enables(WizardButton::Previous, self.steps, state)
+    }
+
     fn child<'b>(&'b self, markup: &'b Markup, state: &S, id: &str) -> Option<Child<'b, S>> {
         let before = self.wizard.before(self.steps, state);
         let index = before.iter().position(|key| *key == id)?;
@@ -1112,7 +1213,8 @@ impl<S> Children<S> for LabelPart {
     }
 }
 
-/// The form's first button, which Enter presses: Next, or Finish on the last step.
+/// The form's first button, which Enter presses: Next, or Finish where Next cannot be pressed. Disabled where neither can,
+/// so that Enter does not press the button after it, Cancel.
 struct DefaultButton<'a, S, C> {
     wizard: &'a Wizard<S, C>,
     steps: &'a Markup,
@@ -1128,10 +1230,11 @@ impl<S, C: Children<S>> Component<S> for DefaultButton<'_, S, C> {
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        let last = self.wizard.shown(self.steps, state).is_some_and(|(_, last)| last);
-        let default = if last { WizardButton::Finish } else { WizardButton::Next };
-        // Named as the form names its buttons: in a form inside another, from the outermost one (#142).
-        cx.set_attribute("name", &sibling_name(&cx.field_name(), default.id()));
+        match self.wizard.default_button(self.steps, state) {
+            // Named as the form names its buttons: in a form inside another, from the outermost one (#142).
+            Some(default) => cx.set_attribute("name", &sibling_name(&cx.field_name(), default.id())),
+            None => cx.set_flag("disabled"),
+        }
         if let Some(action) = cx.inner_form_action() {
             cx.set_attribute("formaction", &action);
         }
@@ -1252,31 +1355,11 @@ impl<S, C: Children<S>> Component<S> for Button<'_, S, C> {
     }
 
     fn is_visible(&self, state: &S) -> bool {
-        let Some((current, count)) = self.wizard.place(self.steps, state) else {
-            return false;
-        };
-        let last = current + 1 == count;
-        match &self.wizard.buttons {
-            None => match self.kind {
-                WizardButton::Previous => current > 0,
-                WizardButton::Next => !last,
-                WizardButton::Finish => last,
-                _ => false,
-            },
-            Some(buttons) => buttons.contains(&self.kind) && (self.kind != WizardButton::Finish || last),
-        }
+        self.wizard.shows(self.kind, self.steps, state)
     }
 
     fn is_enabled(&self, state: &S) -> bool {
-        let Some((current, count)) = self.wizard.place(self.steps, state) else {
-            return false;
-        };
-        match self.kind {
-            WizardButton::First | WizardButton::Previous => current > 0,
-            WizardButton::Next => current + 1 < count,
-            WizardButton::Last => self.wizard.goes_last(self.steps, state),
-            WizardButton::Cancel | WizardButton::Finish => true,
-        }
+        self.wizard.enables(self.kind, self.steps, state)
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
