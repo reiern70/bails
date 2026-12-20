@@ -151,6 +151,7 @@ pub struct UploadToResourceField<S> {
     max_size: Option<u64>,
     max_total: Option<u64>,
     types: Vec<FileType>,
+    accept: Option<String>,
     design: Design,
     variant: Option<ButtonVariant>,
     size: Option<ButtonSize>,
@@ -177,6 +178,7 @@ impl<S> UploadToResourceField<S> {
             max_size: None,
             max_total: None,
             types: Vec::new(),
+            accept: None,
             design: Design::Button,
             variant: None,
             size: None,
@@ -216,6 +218,14 @@ impl<S> UploadToResourceField<S> {
     /// The same field, which takes files of `types` alone, as their bytes show them.
     pub fn types(mut self, types: &[FileType]) -> Self {
         self.types = types.to_vec();
+        self
+    }
+
+    /// The same field, whose file dialog offers, and whose drop takes, the files `accept` says, as the attribute of an
+    /// input: `video/*`, `.docx,.odt`. It wins over what [`types`](Self::types) offers, and is a hint for the browser
+    /// alone: the server checks the types.
+    pub fn accept(mut self, accept: impl Into<String>) -> Self {
+        self.accept = Some(accept.into());
         self
     }
 
@@ -493,7 +503,9 @@ impl<S: Send + Sync> Component<S> for UploadToResourceField<S> {
         } else {
             cx.remove_attribute("multiple");
         }
-        if !self.types.is_empty() {
+        if let Some(accept) = &self.accept {
+            cx.set_attribute("accept", accept);
+        } else if !self.types.is_empty() {
             let accept: Vec<&str> = self.types.iter().map(|kind| kind.accept()).collect();
             cx.set_attribute("accept", &accept.join(","));
         }

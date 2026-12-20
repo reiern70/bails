@@ -281,6 +281,34 @@ impl Page for ButtonPage {
     }
 }
 
+/// The album whose fields say what their file dialogs offer.
+struct AcceptPage;
+
+impl Page for AcceptPage {
+    type Params = ();
+    type State = Album;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Album> {
+        Ok(Album::default())
+    }
+
+    fn build(_album: &Album) -> Box<dyn Component<Album>> {
+        Box::new(AlbumView {
+            saved: Label::new(|album: &Album| album.saved.join(", ")),
+            logout: Link::new(|_: &mut Album, cx| cx.end_session()),
+            messages: FeedbackPanel::new(),
+            form: Form::new(album_view::Form {
+                title: TextField::new(lens!(Album => title)),
+                photos: UploadField::new(lens!(Album => photos))
+                    .types(&[FileType::Png, FileType::Jpeg])
+                    .accept("image/*"),
+                notes: UploadField::new(lens!(Album => notes)).accept(".docx,\"><b>"),
+                save: Button::new(|_: &mut Album, _| {}),
+            }),
+        })
+    }
+}
+
 /// The album of a trip, whose fields go on with and take each other's uploads: its photos, as the album's, and its
 /// notes, any number of them of 40 bytes together at most.
 struct TripPage;
@@ -411,6 +439,7 @@ fn setup(name: &str, uploads: impl FnOnce(DiskStore) -> Uploads) -> Setup {
         .mount::<SettingsPage>("/settings")
         .mount::<ButtonPage>("/button")
         .mount::<TripPage>("/trip")
+        .mount::<AcceptPage>("/accept")
         .mount::<HeardPage>("/heard")
         .texts(texts)
         .widgets()
@@ -708,6 +737,17 @@ async fn the_field_writes_the_uploader_with_its_limits_texts_and_grant() {
     let mut again = visit(&setup).await;
     again.reload().await;
     assert_eq!(widget_version(&again, "form:photos"), version);
+}
+
+#[tokio::test]
+async fn a_field_offers_the_files_its_accept_says_whatever_its_types() {
+    let setup = setup("accept", Uploads::new);
+    let mut tester = Tester::new(setup.app.clone());
+    tester.start::<AcceptPage>(()).await;
+    tester
+        .assert_contains(r#"<input type="file" name="photos" accept="image/*" class="#)
+        .assert_contains(r#"<input type="file" name="notes" accept=".docx,&quot;"#);
+    assert!(!tester.html().contains("\"><b>"), "{}", tester.html());
 }
 
 #[tokio::test]

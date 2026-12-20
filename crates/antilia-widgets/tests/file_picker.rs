@@ -124,7 +124,11 @@ impl Page for DeskPage {
                     cx.add("told");
                 }),
             sent_progress: UploadProgressBar::of("sent-files"),
-            dropped: UploadToResourceField::new().design(Design::DropZone).at_once(),
+            dropped: UploadToResourceField::new()
+                .types(&[FileType::Zip])
+                .accept(".docx")
+                .design(Design::DropZone)
+                .at_once(),
             start: WidgetButton::labelled(|_: &Desk| "Start".to_owned())
                 .on("click", |_: &mut Desk, cx| start_upload(cx, "sent-files", true, false)),
             stop: WidgetButton::labelled(|_: &Desk| "Stop".to_owned())
@@ -319,6 +323,11 @@ async fn the_field_names_its_resource_its_event_and_its_bar() {
     assert_eq!(dropped.attribute("data-antilia-upload-at-once"), Some(""));
     assert_eq!(dropped.attribute("data-bails-on-chosen"), None);
     assert!(!input(dropped.html()).contains(" multiple"), "{}", dropped.html());
+    assert!(
+        input(dropped.html()).contains(r#"accept=".docx""#),
+        "{}",
+        dropped.html()
+    );
 
     let bar = tester.element("sent_progress").expect("the bar");
     assert_eq!(bar.attribute("data-antilia-upload-progress"), Some("sent-files"));
