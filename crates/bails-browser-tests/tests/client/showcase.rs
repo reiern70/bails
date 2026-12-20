@@ -3323,6 +3323,62 @@ fn article_shown(html: &str) -> String {
 const ARTICLE_TOOLS: &str = "[...byPath('cases:article_case:editor_form:editor').querySelectorAll(':scope > .antilia-rich-text-toolbar \
      [data-tool]')].map((tool) => tool.dataset.tool)";
 
+/// Waits until the server answered every event sent as a page was left, at least one.
+async fn left(server: &Server) {
+    bails_browser_tests::eventually(
+        "the event sent as the page was left is answered",
+        async || {
+            let sent = server.ajax();
+            let mut leaving = sent
+                .iter()
+                .filter(|exchange| exchange.field("bails-leaving") == Some("1"))
+                .peekable();
+            (leaving.peek().is_some() && leaving.all(|exchange| exchange.status.is_some())).then_some(())
+        },
+        String::new,
+    )
+    .await;
+}
+
+/// The text typed less than the pause before a page is left is there when the user comes back (#1219).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_editors_send_the_last_typing_as_the_page_is_left() {
+    let (server, browser, tab) = page("/code-editor").await;
+    let code = format!("{} .cm-content", by_path("cases:editor_case:editor_form:editor"));
+    tab.wait_for(&format!("{CODE_EDITOR}?.classList.contains('antilia-code-editor')"))
+        .await;
+    tab.click(&code).await;
+    tab.wait_for(&code_heard("The server heard you entered Order.java."))
+        .await;
+    tab.press_ctrl("a").await;
+    tab.type_text("class Back {}").await;
+    tab.go(&server.url("/rich-text-editor")).await;
+    left(&server).await;
+    tab.run("history.back()").await;
+    tab.wait_for(&code_shown("class Back {}")).await;
+
+    tab.go(&server.url("/rich-text-editor")).await;
+    tab.click("[data-tab=\"notes_case\"] > [role=\"tab\"]").await;
+    let content = format!("{MARKDOWN_NOTES}?.querySelector('.antilia-rich-text-content')");
+    tab.wait_for(&format!("{content}?.querySelector('h1') !== null")).await;
+    tab.click(&format!(
+        "{} .antilia-rich-text-content",
+        by_path("cases:notes_case:notes_form:editor")
+    ))
+    .await;
+    tab.wait_for(&format!("{content}.contains(document.activeElement)"))
+        .await;
+    tab.press_ctrl("a").await;
+    tab.type_text("Low tide at six").await;
+    tab.go(&server.url("/code-editor")).await;
+    left(&server).await;
+    tab.run("history.back()").await;
+    tab.wait_for(&format!("{content}?.textContent === 'Low tide at six'"))
+        .await;
+    browser.close().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_rich_text_editor_highlights_the_code_in_the_language_its_menu_chooses() {
