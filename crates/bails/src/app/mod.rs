@@ -198,7 +198,7 @@ use http_body_util::LengthLimitError;
 use tower_service::Service;
 
 pub use detach::Detach;
-pub use development::PeerAddress;
+pub use development::{ClientAddress, PeerAddress};
 pub use document::Document;
 pub(crate) use errors::ShownError;
 pub use errors::{DefaultErrorPages, ErrorPage, ErrorPages};
@@ -2230,9 +2230,14 @@ where
             };
             // And as the cookies and the downloads judge it, for the policy's reports over the Reporting API (#202).
             let secure = crate::headers::over_https(request.extensions(), request.uri(), request.headers());
+            // The address the request came from, past the proxies the application trusts (#1130).
+            let guard = inner.https.as_ref().map(https::Guard::https);
+            request.extensions_mut().remove::<ClientAddress>();
+            if let Some(client) = https::client_address(&request, guard) {
+                request.extensions_mut().insert(ClientAddress(client));
+            }
             // The origin the request came to, which makes the full URLs its contexts write (#475): over HTTPS as the
             // application's HTTPS judges it, else only by its own scheme or TLS, never by a header anyone may send.
-            let guard = inner.https.as_ref().map(https::Guard::https);
             let tls = over_https.unwrap_or_else(|| {
                 request.uri().scheme() == Some(&http::uri::Scheme::HTTPS)
                     || request.extensions().get::<https::Tls>().is_some()
