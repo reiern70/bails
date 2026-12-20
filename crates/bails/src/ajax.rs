@@ -140,6 +140,16 @@ pub const SENT_TWICE_FIELD: &str = "bails-sent-twice";
 /// page whole: [`Button::posts_page`](crate::Button::posts_page).
 pub const PAGE_SUBMIT_ATTRIBUTE: &str = "data-bails-page-submit";
 
+/// The attribute of the control of an open [`EditableLabel`](crate::EditableLabel) (#1133): the client sends its value
+/// with [`SAVE_EVENT`] once it is left or Enter is pressed, and [`CANCEL_EVENT`] at Escape.
+pub const EDITOR_ATTRIBUTE: &str = "data-bails-editor";
+
+/// The event with the value of an open [`EditableLabel`](crate::EditableLabel)'s editor (#1133).
+pub const SAVE_EVENT: &str = "save";
+
+/// The event that closes an [`EditableLabel`](crate::EditableLabel) without taking its editor's value (#1133).
+pub const CANCEL_EVENT: &str = "cancel";
+
 /// The attribute of an element whose content a component draws itself in the browser (#23):
 /// `data-bails-widget="<version>"`. An update leaves the element alone while the version stays the same, and replaces it
 /// whole when the version changes; it never morphs it.
@@ -237,6 +247,13 @@ pub const BASE_META: &str = "bails-base";
 /// [`download`](AjaxResponse::download) gives the client: a `GET` of it, by the session the ticket was made for,
 /// answers as the resource the ticket names, once and for a short while.
 pub const DOWNLOAD_PATH: &str = "/_bails/download";
+
+/// The path of the error page of a failed Ajax request (#1138), `/_bails/error?e=<error>`, with the error sealed.
+pub const ERROR_PATH: &str = "/_bails/error";
+
+/// The header of a failed Ajax answer that gives the URL of its error page (#1138), in an application with
+/// [`AjaxErrors::Page`](crate::app::AjaxErrors::Page).
+pub const ERROR_PAGE_HEADER: &str = "bails-error-page";
 
 /// The query parameter of a download's URL that holds its ticket: `/_bails/download?t=<ticket>` (#179).
 pub const TICKET_PARAM: &str = "t";
@@ -348,6 +365,20 @@ pub struct AjaxResponse {
     /// [`AppBuilder::debug_bar`](crate::AppBuilder::debug_bar), never in production.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub debug: Option<DebugSizes>,
+
+    /// The application's own figures in the debug bar after the event (#1149), in order: the ones of
+    /// [`AppBuilder::debug_figure`](crate::AppBuilder::debug_figure), with `debug` alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub figures: Vec<DebugFigure>,
+}
+
+/// A figure of the application's own in the debug bar (#1149), both shown as text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DebugFigure {
+    /// What it is: `queries`.
+    pub name: String,
+    /// Its value: `12`.
+    pub value: String,
 }
 
 /// What the debug bar of an application in development shows of a page (#184): sizes and its version, never an id, a
@@ -380,6 +411,7 @@ impl Default for AjaxResponse {
             redirect: None,
             reload: false,
             debug: None,
+            figures: Vec::new(),
         }
     }
 }

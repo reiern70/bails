@@ -36,6 +36,12 @@ export interface Sizes {
 	version: number;
 }
 
+/** A figure of the application's own (#1149): its name and its value, shown as text. */
+export interface Figure {
+	name: string;
+	value: string;
+}
+
 /**
  * The parameters of a URL whose values are tokens: the page's state (`s`), a push token or a download's ticket (`t`),
  * a download's key (`k`), a push mark (`mark`) and the socket's cookie (`c`); and the link key of an event, after its
@@ -227,6 +233,21 @@ export function sizesOf(value: unknown): Sizes | null {
 	return state === null || session === null || version === null ? null : { state, session, version };
 }
 
+/** The figures of `value`, an answer's `figures` or the JSON the page's `<meta>` holds; none when it holds none. */
+export function figuresOf(value: unknown): Figure[] {
+	let figures = value;
+	if (typeof value === 'string') {
+		try {
+			figures = JSON.parse(value);
+		} catch {
+			return [];
+		}
+	}
+	return Array.isArray(figures)
+		? figures.filter((figure): figure is Figure => isObject(figure) && typeof figure.name === 'string' && typeof figure.value === 'string')
+		: [];
+}
+
 /** The debug bar: an element of its own at the end of the page's body, which shows the sizes it is given. */
 export class Bar {
 	readonly element: HTMLElement;
@@ -248,22 +269,26 @@ export class Bar {
 		this.element.append(title, this.#sizes, hide);
 	}
 
-	/** Shows `sizes`. */
-	show(sizes: Sizes): void {
-		this.#sizes.textContent = `state ${formatBytes(sizes.state)} · session ${formatBytes(sizes.session)} · version ${sizes.version}`;
+	/** Shows `sizes`, then the application's `figures`. */
+	show(sizes: Sizes, figures: readonly Figure[] = []): void {
+		const shown = [`state ${formatBytes(sizes.state)}`, `session ${formatBytes(sizes.session)}`, `version ${sizes.version}`];
+		this.#sizes.textContent = [...shown, ...figures.map(({ name, value }) => `${name} ${value}`)].join(' · ');
 	}
 }
 
-/** Shows the debug bar in `document`, with the page's `sizes`, and the sizes of each event's answer after. */
-export function startBar(document: Document, events: Events, sizes: Sizes | null): Bar {
+/** Shows the debug bar in `document`, with the page's `sizes` and `figures`, and those of each event's answer after. */
+export function startBar(document: Document, events: Events, sizes: Sizes | null, figures: readonly Figure[] = []): Bar {
 	const bar = new Bar(document);
 	if (sizes) {
-		bar.show(sizes);
+		bar.show(sizes, figures);
 	}
 	events.subscribe(events.Topic.AJAX_CALL_SUCCESS, (_: TopicEvent, _attrs: Attributes, answer: unknown) => {
-		const debug = isObject(answer) ? sizesOf(answer.debug) : null;
+		if (!isObject(answer)) {
+			return;
+		}
+		const debug = sizesOf(answer.debug);
 		if (debug) {
-			bar.show(debug);
+			bar.show(debug, figuresOf(answer.figures));
 		}
 	});
 	const place = (): void => {
@@ -299,7 +324,8 @@ export function startDebug(window: Window): void {
 		startLog(events, console);
 	}
 	if (aids.has('bar')) {
-		startBar(document, events, sizesOf({ state: meta.getAttribute('data-state'), session: meta.getAttribute('data-session'), version: meta.getAttribute('data-version') }));
+		const sizes = sizesOf({ state: meta.getAttribute('data-state'), session: meta.getAttribute('data-session'), version: meta.getAttribute('data-version') });
+		startBar(document, events, sizes, figuresOf(meta.getAttribute('data-figures')));
 	}
 }
 

@@ -12,8 +12,11 @@ import { morph, parse, remember, replaces } from './morph.ts';
 import { isWebUrl, trustedScriptUrl } from './trusted.ts';
 import {
 	AJAX_ATTRIBUTE,
+	CANCEL_EVENT,
+	EDITOR_ATTRIBUTE,
 	PAGE_SUBMIT_ATTRIBUTE,
 	POPUP_ATTRIBUTE,
+	SAVE_EVENT,
 	SENT_TWICE_ATTRIBUTE,
 	SENT_TWICE_FIELD,
 	AJAX_HEADER,
@@ -32,6 +35,8 @@ import {
 	DATA_FIELD,
 	DOWNLOAD_FAILED_EVENT,
 	DOWNLOADED_EVENT,
+	ERROR_PAGE_HEADER,
+	ERROR_PATH,
 	DYNAMIC_PARAMS_LIMIT,
 	EVENT_ATTRIBUTE_PREFIX,
 	EVENT_PARAM,
@@ -455,6 +460,8 @@ export class Client {
 	readonly #held = new Map<string, { request: Request; timer: ReturnType<typeof setTimeout> }>();
 	/** When each form control was last changed by the user, by the count of changes. */
 	readonly #edits = new WeakMap<Element, number>();
+	/** The editors of editable labels whose save or cancel waits or is on its way (#1133). */
+	readonly #closing = new WeakSet<Element>();
 	/** The ids of the updates whose control matched by place and renamed was warned of (#857). */
 	readonly #renamedWarned = new Set<string>();
 	#editCount = 0;
@@ -585,6 +592,9 @@ export class Client {
 		for (const type of LINK_EVENTS) {
 			this.#document.addEventListener(type, linked, true);
 		}
+		const editor = (event: Event): void => this.#editor(event);
+		this.#document.addEventListener('keydown', editor, true);
+		this.#document.addEventListener('focusout', editor, true);
 		this.#document.addEventListener('input', edited, true);
 		this.#document.addEventListener('change', edited, true);
 		for (const type of EVENTS) {
@@ -630,6 +640,8 @@ export class Client {
 			for (const type of LINK_EVENTS) {
 				this.#document.removeEventListener(type, linked, true);
 			}
+			this.#document.removeEventListener('keydown', editor, true);
+			this.#document.removeEventListener('focusout', editor, true);
 			this.#document.removeEventListener('input', edited, true);
 			this.#document.removeEventListener('change', edited, true);
 			for (const type of EVENTS) {
@@ -1193,6 +1205,38 @@ export class Client {
 	}
 
 	/**
+	 * Saves the editor of an editable label once it is left or Enter is pressed, Ctrl+Enter in a text area, and cancels
+	 * it at Escape (#1133): once, until its call is done. The keys go no further, to a form or a dialog around it.
+	 */
+	#editor(event: Event): void {
+		const target = event.target;
+		if (!isElement(target) || !target.hasAttribute(EDITOR_ATTRIBUTE)) {
+			return;
+		}
+		let name = SAVE_EVENT;
+		if (event.type === 'keydown') {
+			const { key, isComposing, ctrlKey, metaKey } = event as KeyboardEvent;
+			const enter = key === 'Enter' && (target.localName !== 'textarea' || ctrlKey || metaKey);
+			if (isComposing || !(enter || key === 'Escape')) {
+				return;
+			}
+			event.preventDefault();
+			event.stopPropagation();
+			name = enter ? SAVE_EVENT : CANCEL_EVENT;
+		} else if (!target.isConnected || this.#document.activeElement === target) {
+			// The answer took it away, or the window lost the focus, not the editor.
+			return;
+		}
+		const url = eventUrlOf(target, EVENT_ATTRIBUTE_PREFIX + name);
+		if (!url || this.#leaving || this.#closing.has(target)) {
+			return;
+		}
+		this.#closing.add(target);
+		const fields = name === SAVE_EVENT ? controlFields(target) : [];
+		this.#enqueue(requestOf(url, target, name, fields, { control: target, cause: event }));
+	}
+
+	/**
 	 * Enter in a text field of a form inside a form, which renders as a `<div>` (#142): the browser would submit the
 	 * outer `<form>` with its first button, which may be the outer form's, so the client submits the inner form, with
 	 * its first button, as a browser does a form of its own, or without one when it has none.
@@ -1450,6 +1494,9 @@ export class Client {
 			request.indicated = false;
 			this.#indicators.hide(request.attrs.i ?? '', request.source);
 		}
+		if (moment === 'done') {
+			this.#closing.delete(request.source);
+		}
 		const ticking = moment === 'done' ? request.ticking : undefined;
 		if (ticking) {
 			request.ticking = undefined;
@@ -1573,6 +1620,7 @@ export class Client {
 		controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 		let status = 0;
 		let answer: unknown;
+		let errorPage: unknown = null;
 		if (socket && push) {
 			const sending = push.send(request.url, body.toString(), controller.signal);
 			this.#moment('after', request);
@@ -1583,13 +1631,14 @@ export class Client {
 				}
 				if (typeof reply.error === 'number') {
 					status = reply.error;
+					errorPage = reply.page;
 					throw new Error(`the answer is ${status}: ${String(reply.text ?? '')}`);
 				}
 				status = 200;
 				answer = reply.answer;
 			} catch (error) {
 				if (this.#current === request) {
-					this.#fail(request, status, error);
+					this.#fail(request, status, error, errorPage);
 				}
 				return;
 			} finally {
@@ -1647,6 +1696,7 @@ export class Client {
 		try {
 			const response = await fetching;
 			status = response.status;
+			errorPage = response.headers.get(ERROR_PAGE_HEADER);
 			if (status !== 200 || !isJson(response)) {
 				throw new Error(`the answer is ${status}, not JSON`);
 			}
@@ -1660,7 +1710,7 @@ export class Client {
 				if (request.cancelled) {
 					this.#cancelled(request, error);
 				} else {
-					this.#fail(request, status, error);
+					this.#fail(request, status, error, errorPage);
 				}
 			}
 			return;
@@ -2123,9 +2173,10 @@ export class Client {
 
 	/**
 	 * The call of `request` failed: the requests that wait are dropped, its `failure` runs (#152), then the event
-	 * `bails:error`, whose default shows the message, then its `complete` and `done`, then those of the calls dropped.
+	 * `bails:error`, whose default goes to `errorPage`, the URL of the error's page (#1138), or shows the message without
+	 * one, then its `complete` and `done`, then those of the calls dropped.
 	 */
-	#fail(request: Request, status: number, error: unknown): void {
+	#fail(request: Request, status: number, error: unknown, errorPage: unknown = null): void {
 		console.error(`Bails: the request failed (${status})`, error);
 		if (request.ticking) {
 			request.ticking.failed = true;
@@ -2138,12 +2189,23 @@ export class Client {
 		this.#moment('failure', request, error, status);
 		const window = this.#environment.window;
 		const event = new window.CustomEvent('bails:error', { detail: { status }, cancelable: true });
-		if (this.#document.dispatchEvent(event)) {
+		const page = this.#document.dispatchEvent(event) ? this.#errorPage(errorPage) : null;
+		if (page === null && !event.defaultPrevented) {
 			this.#busy.showMessage(this.options.errorText);
 		}
 		this.#moment('complete', request, status);
 		this.#moment('done', request);
 		this.#drop(dropped);
+		if (page !== null && !this.#leaving && !this.#stopped) {
+			this.#leave();
+			this.#environment.assign(page);
+		}
+	}
+
+	/** `url` when it is that of an error's page (#1138), under the application's own path; else `null`. */
+	#errorPage(url: unknown): string | null {
+		const base = this.#base();
+		return typeof url === 'string' && base !== null && url.startsWith(`${base}${ERROR_PATH}?`) ? url : null;
 	}
 
 	async #apply(

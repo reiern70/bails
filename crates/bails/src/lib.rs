@@ -236,9 +236,9 @@ pub use download::{Download, DownloadFailure, DownloadMode};
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Event, EventContext, PageReference, Params};
 pub use form::{
-    Button, Check, CheckBox, CheckBoxMultipleChoice, CheckGroup, CheckGroupSelector, DropDownChoice, FeedbackPanel,
-    FieldPanel, FileField, FilesField, Form, ListChoice, ListMultipleChoice, PasswordField, Radio, RadioChoice,
-    RadioGroup, TextArea, TextField, UploadProgress, UploadedFile,
+    Button, Check, CheckBox, CheckBoxMultipleChoice, CheckGroup, CheckGroupSelector, DropDownChoice, EditableLabel,
+    FeedbackPanel, FieldPanel, FileField, FilesField, Form, ListChoice, ListMultipleChoice, PasswordField, Radio,
+    RadioChoice, RadioGroup, TextArea, TextField, UploadProgress, UploadedFile,
 };
 pub use given::Given;
 pub use head::{Head, HeadItem, HeadKind};

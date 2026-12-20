@@ -235,6 +235,18 @@ export const PAGE_SUBMIT_ATTRIBUTE = 'data-bails-page-submit';
 /** The attribute of an `<a>` that opens a popup window, with the window's features (#1143). */
 export const POPUP_ATTRIBUTE = 'data-bails-popup';
 
+/**
+ * The attribute of the control of an open editable label (#1133), which sends {@link SAVE_EVENT} with its value once it
+ * is left or Enter is pressed, and {@link CANCEL_EVENT} at Escape.
+ */
+export const EDITOR_ATTRIBUTE = 'data-bails-editor';
+
+/** The event with the value of an editable label's editor (#1133). */
+export const SAVE_EVENT = 'save';
+
+/** The event that closes an editable label without taking its editor's value (#1133). */
+export const CANCEL_EVENT = 'cancel';
+
 /** The attribute of an element whose content a component draws itself: `data-bails-widget="<version>"`. */
 export const WIDGET_ATTRIBUTE = 'data-bails-widget';
 
@@ -333,6 +345,12 @@ export interface Answer {
 	/** The file to download once the calls are made (#179). */
 	download?: Download;
 }
+
+/** The path of the error page of a failed request (#1138): `/_bails/error?e=<error>`, below `BASE_META`. */
+export const ERROR_PATH = '/_bails/error';
+
+/** The header of a failed answer that gives the URL of its error page (#1138). */
+export const ERROR_PAGE_HEADER = 'bails-error-page';
 
 /**
  * The path of a download's one-time URL (#179): `/_bails/download?t=<ticket>`, below the application's base path

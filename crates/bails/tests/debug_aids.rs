@@ -3,6 +3,9 @@
 //! bar shows sizes and the version only; and their script is a request as any other, which development answers only
 //! from the machines near it (#272).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use bails::ajax::AJAX_HEADER;
 use bails::app::PeerAddress;
 use bails::{App, AppBuilder, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, template};
@@ -276,6 +279,54 @@ async fn each_event_s_answer_tells_the_bar_the_page_s_sizes_and_version() {
         Some(after.session.to_string().as_str()),
         "{meta}"
     );
+}
+
+#[tokio::test]
+async fn the_bar_shows_the_application_s_own_figures_renewed_with_each_event() {
+    let asked = Arc::new(AtomicU32::new(0));
+    let counted = Arc::clone(&asked);
+    let figures = move |mode| {
+        let counted = Arc::clone(&counted);
+        builder(mode)
+            .debug_figure("queries", |_| "replaced")
+            .debug_figure("<b>path</b>", |_| format!("\"{}\"", "é".repeat(300)))
+            .debug_figure("queries", move |_| counted.fetch_add(1, Ordering::Relaxed) + 1)
+    };
+    let mut tester = Tester::new(figures(Mode::Development).debug_bar(true).build());
+    tester.start::<CounterPage>(()).await;
+    let html = tester.html().to_owned();
+    let meta = debug_meta(&html).expect("the aids' meta");
+    assert!(
+        meta.contains("[{&quot;name&quot;:&quot;queries&quot;,&quot;value&quot;:&quot;1&quot;}"),
+        "{meta}"
+    );
+    assert!(!html.contains("<b>path"), "{html}");
+
+    tester.click("add").await;
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    assert_eq!(answer.figures.len(), 2);
+    assert_eq!(
+        (answer.figures[0].name.as_str(), answer.figures[0].value.as_str()),
+        ("queries", "2")
+    );
+    assert_eq!(answer.figures[1].value.chars().count(), 200);
+
+    // Neither without the bar nor in production.
+    let mut without = Tester::new(figures(Mode::Development).client_log(true).build());
+    without.start::<CounterPage>(()).await;
+    assert!(!without.html().contains("data-figures"));
+    without.click("add").await;
+    assert!(without.ajax_answer().expect("an Ajax answer").figures.is_empty());
+    let mut production = Tester::new(figures(Mode::Production).debug_bar(true).build());
+    production.start::<CounterPage>(()).await;
+    assert!(!production.html().contains("queries"));
+    assert_eq!(asked.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+#[should_panic(expected = "cannot name a figure of the debug bar")]
+fn a_figure_has_a_name() {
+    let _ = App::builder().debug_figure("", |_| 1);
 }
 
 /// The status of `app`'s answer to a `GET` of `url` from `peer`.

@@ -51,6 +51,7 @@ mod dialog;
 mod downloads;
 mod dropdown;
 mod duplicate_tabs;
+mod editable_label;
 mod examples;
 mod expired;
 mod file_fields;
