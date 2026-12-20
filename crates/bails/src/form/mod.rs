@@ -420,6 +420,13 @@ pub trait FormHandler<S>: Send + Sync {
     /// submit came (#1085).
     fn validate(&self, state: &S, cx: &PageContext<'_>) -> Vec<ValidationError>;
 
+    /// The checks of a submit by the form's own button at the path `button` from it, `None` for any other submit (#1205):
+    /// those of [`validate`](Self::validate) by default.
+    fn validate_for(&self, button: Option<&str>, state: &S, cx: &PageContext<'_>) -> Vec<ValidationError> {
+        let _ = button;
+        self.validate(state, cx)
+    }
+
     /// Runs when the input passed every check, after the handler of the button that submitted the form.
     fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()>;
 

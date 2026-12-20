@@ -361,16 +361,22 @@ async fn process<S: Send + Sync>(
         forms.mark(&mut fields_refused, part.form);
         forms.mark(&mut refused, part.form);
     }
+    // A button outside the form has no path from it.
+    let pressed = match (&button, outside) {
+        (Some(button), None) => Some(button.segments.join(&ComponentPath::SEPARATOR.to_string())),
+        _ => None,
+    };
     // Each form's own checks, once its fields passed, those of the forms inside it too.
     for &index in &forms.innermost_first {
         if fields_refused[index] {
             continue;
         }
+        let pressed = pressed.as_deref().filter(|_| index == 0);
         let mut errors = Vec::new();
         let later = Later::default();
         forms.check(index, state, cx, &mut |handler, state, cx| {
             let page = cx.page_context().with_given(cx.gifts());
-            errors = handler.validate(state, &page.with_later(&later));
+            errors = handler.validate_for(pressed, state, &page.with_later(&later));
         })?;
         if errors.is_empty() {
             for check in later.take() {

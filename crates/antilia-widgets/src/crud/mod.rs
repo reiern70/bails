@@ -3140,6 +3140,13 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for On
         }
     }
 
+    fn validate_for(&self, button: Option<&str>, state: &T, cx: &PageContext<'_>) -> Vec<ValidationError> {
+        match (self.inner().form_part(), self.draft.get(state)) {
+            (Some(FormPart::Form(form)), Some(record)) => form.validate_for(button, record, cx),
+            _ => Vec::new(),
+        }
+    }
+
     fn submit<'a>(&'a self, state: &'a mut T, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         match (self.inner().form_part(), self.draft.get_mut(state)) {
             (Some(FormPart::Form(form)), Some(record)) => form.submit(record, cx),
