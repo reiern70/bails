@@ -701,6 +701,9 @@ struct Served;
 impl Resource for Served {
     type Params = ServedName;
 
+    /// The texts keep the URLs, which must outlast the application's secrets.
+    const SEALABLE: bool = false;
+
     async fn respond(params: ServedName, cx: &ResourceContext<'_>) -> Result<Answer> {
         let files = cx
             .extension::<RichTextFiles>()

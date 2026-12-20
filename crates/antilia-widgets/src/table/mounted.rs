@@ -90,6 +90,9 @@ impl RowsQuery {
 impl<M: MountedRows> Resource for JsonRowsResource<M> {
     type Params = RowsQuery;
 
+    /// The window of rows the table's script asks for.
+    const CLEAR_QUERY: &'static [&'static str] = &["first", "count", "key"];
+
     async fn respond(query: RowsQuery, cx: &ResourceContext<'_>) -> Result<Answer> {
         let asked = json::asked(&query.params())?;
         let rows: Json<RowOf<M>, FilterOf<M>> = M::rows().into();

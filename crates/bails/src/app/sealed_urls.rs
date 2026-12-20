@@ -1,5 +1,6 @@
-//! The URLs of pages sealed (#1145), with [`AppBuilder::seal_urls`](crate::AppBuilder::seal_urls): the literal
-//! segments the page's route begins with, then one segment, `~` and the rest of the path with the query, encrypted:
+//! The URLs of pages sealed (#1145), with [`AppBuilder::seal_urls`](crate::AppBuilder::seal_urls), and of resources
+//! (#1308), with [`AppBuilder::seal_resource_urls`](crate::AppBuilder::seal_resource_urls): the literal segments the
+//! route begins with, then one segment, `~` and the rest of the path with the query, encrypted:
 //! `/orders/~<sealed>` for `/orders/7?tab=lines`.
 
 use base64::Engine;
