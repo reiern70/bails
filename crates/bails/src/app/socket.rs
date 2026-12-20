@@ -20,8 +20,8 @@ use serde::Deserialize;
 
 use super::push::{Connection, Entry, Pulse, Pulsed, plain};
 use super::routes::{EVENT_PARAM, RESOURCE_PARAM};
-use super::{Inner, security};
-use crate::ajax::{AJAX_HEADER, PROTOCOL_VERSION, TOKEN_FIELD};
+use super::{Inner, errors, security};
+use crate::ajax::{AJAX_HEADER, ERROR_PAGE_HEADER, PROTOCOL_VERSION, TOKEN_FIELD};
 use crate::lifecycle::OverSocket;
 use crate::session::SessionCookies;
 use crate::socket::{Accepted, COOKIE_FIELD, Close, Outgoing, Upgrades};
@@ -62,7 +62,7 @@ struct Handled {
 impl Handled {
     fn refused(re: u64, status: StatusCode) -> Self {
         Self {
-            frame: error_frame(re, status, status.canonical_reason().unwrap_or("Error"), None),
+            frame: error_frame(re, status, status.canonical_reason().unwrap_or("Error"), None, None),
             cookies: Vec::new(),
         }
     }
@@ -236,7 +236,19 @@ impl Socket {
                     ),
                     None => format!(r#"{{"re":{re},"answer":{answer}}}"#),
                 },
-                _ => error_frame(re, parts.status, &String::from_utf8_lossy(&body), sealed.as_deref()),
+                _ => {
+                    let page = parts
+                        .headers
+                        .get(ERROR_PAGE_HEADER)
+                        .and_then(|value| value.to_str().ok());
+                    error_frame(
+                        re,
+                        parts.status,
+                        &String::from_utf8_lossy(&body),
+                        sealed.as_deref(),
+                        page,
+                    )
+                }
             };
             Handled { frame, cookies }
         })
@@ -357,15 +369,16 @@ fn push_frame(entry: &Entry) -> String {
     }
 }
 
-/// The frame of an event that failed with `status`: `{"re":7,"error":403,"text":"Forbidden"}`.
-fn error_frame(re: u64, status: StatusCode, text: &str, sealed: Option<&str>) -> String {
-    let mut end = text.len().min(MAX_ERROR_TEXT);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    let mut frame = serde_json::json!({ "re": re, "error": status.as_u16(), "text": &text[..end] });
+/// The frame of an event that failed with `status`: `{"re":7,"error":403,"text":"Forbidden"}`, with the URL of its error
+/// `page`, if it has one (#1138).
+fn error_frame(re: u64, status: StatusCode, text: &str, sealed: Option<&str>, page: Option<&str>) -> String {
+    let mut frame =
+        serde_json::json!({ "re": re, "error": status.as_u16(), "text": errors::up_to(text, MAX_ERROR_TEXT) });
     if let Some(sealed) = sealed {
         frame["cookie"] = sealed.into();
+    }
+    if let Some(page) = page {
+        frame["page"] = page.into();
     }
     frame.to_string()
 }

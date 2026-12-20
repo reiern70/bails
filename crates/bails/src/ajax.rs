@@ -232,6 +232,13 @@ pub const BASE_META: &str = "bails-base";
 /// answers as the resource the ticket names, once and for a short while.
 pub const DOWNLOAD_PATH: &str = "/_bails/download";
 
+/// The path of the error page of a failed Ajax request (#1138), `/_bails/error?e=<error>`, with the error sealed.
+pub const ERROR_PATH: &str = "/_bails/error";
+
+/// The header of a failed Ajax answer that gives the URL of its error page (#1138), in an application with
+/// [`AjaxErrors::Page`](crate::app::AjaxErrors::Page).
+pub const ERROR_PAGE_HEADER: &str = "bails-error-page";
+
 /// The query parameter of a download's URL that holds its ticket: `/_bails/download?t=<ticket>` (#179).
 pub const TICKET_PARAM: &str = "t";
 

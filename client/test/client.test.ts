@@ -1620,6 +1620,43 @@ describe('errors and the veil', () => {
 		expect(document.querySelector('.bails-error')).toBeNull();
 	});
 
+	test('an error with a page of its own goes there, once bails:error was heard (#1138)', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(COUNTER);
+		const statuses: number[] = [];
+		document.addEventListener('bails:error', (event) => statuses.push((event as CustomEvent).detail.status), { once: true });
+		click('#bails-increment');
+		server.requests[0].answer(new Response('', { status: 500, headers: { 'bails-error-page': '/_bails/error?e=sealed' } }));
+		await settle();
+		expect(statuses).toEqual([500]);
+		expect(environment.assign).toHaveBeenCalledWith('/_bails/error?e=sealed');
+		expect(document.querySelector('.bails-error')).toBeNull();
+	});
+
+	test.each(['https://evil.example/_bails/error?e=1', '//evil.example', 'javascript:alert(1)', '/orders'])(
+		'an error page at %s is not gone to, and the message is shown',
+		async (url) => {
+			vi.spyOn(console, 'error').mockImplementation(() => undefined);
+			page(COUNTER);
+			click('#bails-increment');
+			server.requests[0].answer(new Response('', { status: 500, headers: { 'bails-error-page': url } }));
+			await settle();
+			expect(environment.assign).not.toHaveBeenCalled();
+			expect(document.querySelector('.bails-error')).not.toBeNull();
+		}
+	);
+
+	test('a listener that cancels bails:error keeps the page from its error page (#1138)', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(COUNTER);
+		document.addEventListener('bails:error', (event) => event.preventDefault(), { once: true });
+		click('#bails-increment');
+		server.requests[0].answer(new Response('', { status: 500, headers: { 'bails-error-page': '/_bails/error?e=1' } }));
+		await settle();
+		expect(environment.assign).not.toHaveBeenCalled();
+		expect(document.querySelector('.bails-error')).toBeNull();
+	});
+
 	test('no answer at all is an error with status 0', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		page(COUNTER);

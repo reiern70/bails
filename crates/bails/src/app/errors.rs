@@ -5,9 +5,11 @@ use std::sync::Arc;
 use http::header::{ACCEPT, ALLOW, RETRY_AFTER, SET_COOKIE};
 use http::request::Parts;
 use http::uri::PathAndQuery;
-use http::{Method, Response, StatusCode, Uri};
+use http::{HeaderName, HeaderValue, Method, Response, StatusCode, Uri};
+use serde::{Deserialize, Serialize};
 
-use super::{Exchange, Failure, Inner, answering, panics, prefix, routes, security};
+use super::{Asks, Exchange, Failure, Inner, answering, base, html_response, panics, prefix, push, routes, security};
+use crate::ajax::{ERROR_PAGE_HEADER, ERROR_PATH};
 use crate::current::{self, Scope};
 use crate::headers::CspNonce;
 use crate::session::SessionCell;
@@ -80,6 +82,59 @@ impl<'a> ErrorPage<'a> {
     }
 }
 
+/// What the client shows when an Ajax request fails (#1138), set with
+/// [`AppBuilder::ajax_errors`](crate::AppBuilder::ajax_errors). The failure handlers of the call and the event
+/// `bails:error` hear of it first, and a listener that cancels the event shows its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum AjaxErrors {
+    /// A message on the page, which stays.
+    #[default]
+    Message,
+    /// The application's error page, with the error's status, as for a request without Ajax. A request that got no
+    /// answer shows the message.
+    Page,
+}
+
+/// The most bytes of an error's details in the URL of its page, which only development writes.
+const MAX_DETAILS: usize = 2000;
+
+/// `text`, cut at a character within `limit` bytes.
+pub(super) fn up_to(text: &str, limit: usize) -> &str {
+    let mut end = text.len().min(limit);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// The parameter of [`ERROR_PATH`] that holds the sealed error.
+const ERROR_PARAM: &str = "e";
+
+/// The kinds of errors, by what a [`SealedError`] writes for each: a new one goes at the end.
+const KINDS: [ErrorKind; 9] = [
+    ErrorKind::NotFound,
+    ErrorKind::BadRequest,
+    ErrorKind::Forbidden,
+    ErrorKind::Expired,
+    ErrorKind::Internal,
+    ErrorKind::TooLarge,
+    ErrorKind::TimedOut,
+    ErrorKind::Unsupported,
+    ErrorKind::Unavailable,
+];
+
+/// The error of a failed Ajax request, in the URL of its page (#1138).
+#[derive(Serialize, Deserialize)]
+struct SealedError<'a> {
+    status: u16,
+    kind: u8,
+    #[serde(borrow)]
+    details: Option<&'a str>,
+    /// The language the request's path began with (#184).
+    language: Option<String>,
+}
+
 /// The error a mounted page shows (#1029), in the extensions of the request the page is made for.
 #[derive(Clone, Debug)]
 pub(crate) struct ShownError {
@@ -94,18 +149,95 @@ impl ShownError {
     /// The error of the request of `parts`; none unless the request is made for an error.
     pub(crate) fn of(parts: &Parts) -> Option<ErrorPage<'_>> {
         let shown = parts.extensions.get::<Self>()?;
-        Some(ErrorPage {
-            status: shown.status,
-            kind: shown.kind,
-            details: shown.details.as_deref(),
-            restart: shown.restart.as_deref(),
-            home: shown.home.as_deref(),
-            nonce: parts.extensions.get::<CspNonce>().map(CspNonce::value),
-        })
+        Some(shown.page(parts.extensions.get::<CspNonce>().map(CspNonce::value)))
+    }
+
+    fn page<'a>(&'a self, nonce: Option<&'a str>) -> ErrorPage<'a> {
+        ErrorPage {
+            status: self.status,
+            kind: self.kind,
+            details: self.details.as_deref(),
+            restart: self.restart.as_deref(),
+            home: self.home.as_deref(),
+            nonce,
+        }
     }
 }
 
 impl Inner {
+    /// Gives `response`, the answer to a failed Ajax request, the URL of the error's page (#1138), when the application
+    /// shows one.
+    pub(super) fn with_error_page(
+        &self,
+        response: &mut Response<Body>,
+        kind: ErrorKind,
+        details: &str,
+        language: Option<&prefix::UrlLanguage>,
+    ) {
+        if self.ajax_errors != AjaxErrors::Page {
+            return;
+        }
+        let error = SealedError {
+            status: response.status().as_u16(),
+            kind: KINDS.iter().position(|known| *known == kind).unwrap_or_default() as u8,
+            details: (self.mode == Mode::Development).then(|| up_to(details, MAX_DETAILS)),
+            language: language.map(|language| language.0.to_string()),
+        };
+        let payload = postcard::to_allocvec(&error).expect("an error is written in memory");
+        let url = format!(
+            "{}?{ERROR_PARAM}={}",
+            base::join(self.base.as_ref(), ERROR_PATH),
+            security::seal_error(&self.secret, &payload)
+        );
+        response.headers_mut().insert(
+            HeaderName::from_static(ERROR_PAGE_HEADER),
+            HeaderValue::try_from(url).expect("the URL is ASCII"),
+        );
+    }
+
+    /// Answers [`ERROR_PATH`] (#1138): the error page of the failed Ajax request whose error the URL holds, sealed, with
+    /// its status; a `404` for any other URL.
+    pub(super) async fn asked_error(self: &Arc<Self>, parts: &Parts) -> Response<Body> {
+        if !matches!(parts.method, Method::GET | Method::HEAD) {
+            let mut response = push::plain(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed");
+            response
+                .headers_mut()
+                .insert(ALLOW, HeaderValue::from_static("GET, HEAD"));
+            return response;
+        }
+        let sealed = form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
+            .find(|(name, _)| name == ERROR_PARAM)
+            .and_then(|(_, sealed)| security::open_error(&self.secret, &sealed));
+        let error = sealed.as_deref().and_then(|payload| {
+            let error: SealedError<'_> = postcard::from_bytes(payload).ok()?;
+            let kind = *KINDS.get(usize::from(error.kind))?;
+            Some((StatusCode::from_u16(error.status).ok()?, kind, error))
+        });
+        let Some((status, kind, error)) = error else {
+            let error = Error::new(ErrorKind::NotFound, "the URL holds no error of this application");
+            return self.refused(&Asks::of_parts(parts), parts, error);
+        };
+        let shown = ShownError {
+            status,
+            kind,
+            details: error.details.map(str::to_owned),
+            restart: None,
+            home: self.error_home(),
+        };
+        let plain = html_response(
+            status,
+            self.error_page(&shown.page(parts.extensions.get::<CspNonce>().map(CspNonce::value))),
+        );
+        if !self.mounted_error_pages.contains_key(&kind) {
+            return plain;
+        }
+        let mut parts = parts.clone();
+        if let Some(language) = error.language.as_deref().and_then(crate::Language::parse) {
+            parts.extensions.insert(prefix::UrlLanguage(language));
+        }
+        Box::pin(self.show_error(&parts, shown, plain)).await
+    }
+
     /// The error of `failure` for the application's mounted page of its kind (#1029): none without one, and for a
     /// request that shows no page. A browser sends another site's post without the session's cookie, so a page for it
     /// would give the visitor a new session in place of theirs.

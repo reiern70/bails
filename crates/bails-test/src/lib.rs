@@ -180,8 +180,9 @@ use std::future::{Future, poll_fn};
 
 use bails::ajax::{
     AJAX_HEADER, BASE_META, CALLS_META, Call, DOWNLOAD_COOKIE_PREFIX, DOWNLOAD_FAILED_EVENT, DOWNLOAD_PATH,
-    DOWNLOADED_EVENT, DownloadMode, DownloadOrder, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, LINK_KEY_SEPARATOR,
-    PAGE_SUBMIT_ATTRIBUTE, PROTOCOL_VERSION, STATE_FIELD, STATUS_FIELD, TEXT_FIELD, TOKEN_FIELD, link_event_url,
+    DOWNLOADED_EVENT, DownloadMode, DownloadOrder, ERROR_PAGE_HEADER, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE,
+    LINK_KEY_SEPARATOR, PAGE_SUBMIT_ATTRIBUTE, PROTOCOL_VERSION, STATE_FIELD, STATUS_FIELD, TEXT_FIELD, TOKEN_FIELD,
+    link_event_url,
 };
 use bails::form::DEFAULT_BUTTON_CLASS;
 use bails::head::{CrossOrigin, LinkRel, Preload};
@@ -1465,8 +1466,9 @@ impl Tester {
             Some(socket::Reply::Answer(answer, _)) => serde_json::from_value(answer).unwrap_or_else(|error| {
                 panic!("the socket's answer to `{url}` is no answer of the Ajax protocol: {error}")
             }),
-            Some(socket::Reply::Error(status, text)) => {
+            Some(socket::Reply::Error(status, text, page)) => {
                 self.current = Some(Answer::new(url, status, HeaderMap::new(), text));
+                self.show_error_page(page).await;
                 return None;
             }
             None => {
@@ -1482,7 +1484,10 @@ impl Tester {
                     .get(CONTENT_TYPE)
                     .is_some_and(|value| value.as_bytes().starts_with(b"application/json"));
                 if answer.status != StatusCode::OK || !is_json {
+                    let page = answer.headers.get(ERROR_PAGE_HEADER);
+                    let page = page.and_then(|url| url.to_str().ok()).map(str::to_owned);
                     self.current = Some(answer);
+                    self.show_error_page(page).await;
                     return None;
                 }
                 serde_json::from_str(&answer.body).unwrap_or_else(|error| {
@@ -1500,6 +1505,13 @@ impl Tester {
             .filter(|_| ajax.redirect.is_none() && !ajax.reload);
         self.answered(&url, ajax).await;
         download
+    }
+
+    /// Goes to `page`, the error page a failed event names, as the client does (#1138); stays without one.
+    async fn show_error_page(&mut self, page: Option<String>) {
+        if let Some(page) = page {
+            self.navigate(Method::GET, page, None).await;
+        }
     }
 
     /// Fetches the download `order` as the client does (#179), and keeps the file, or how it failed: from its URL, which
