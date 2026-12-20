@@ -234,6 +234,7 @@
 //! | `count-out-of-range` | `$min`, `$max` | Topics takes between 2 and 4 choices. |
 //! | `too-small`, `too-large` | `$min`, `$max` | Name must be at least 18. |
 //! | `out-of-range` | `$min`, `$max` | Name must be between 1 and 9. |
+//! | `off-step` | `$step`, `$min` | Name must go in steps of 5 from 1. |
 //! | `no-match` | `$pattern` | Name is not in the expected form. |
 //! | `not-an-email` | | Name must be an email address, such as `name@example.com`. |
 //! | `not-a-url` | `$schemes` | Name must be a web address, such as `https://example.com`. |
@@ -281,6 +282,7 @@
 //! messages, by Ajax and without JavaScript, whatever it was sent: only a page whose state, without the input, takes
 //! more than the limit is an error.
 
+mod bounds;
 mod choices;
 mod convert;
 mod disabled;
@@ -309,6 +311,7 @@ use crate::{
     WithChildren,
 };
 
+pub use bounds::Bounds;
 pub use choices::{CHOICE_CLASS, CheckBoxMultipleChoice, LabelPosition, RadioChoice};
 pub use convert::{Convert, Converter, TypeConverter};
 #[doc(hidden)]
@@ -334,7 +337,7 @@ pub(crate) use validate::Later;
 pub use validate::Pattern;
 pub use validate::{
     Awaiting, CardNetwork, Checked, Checks, Count, CreditCard, Email, Equal, EqualValue, FormTextsExt, Length, Range,
-    Unchecked, Url, ValidationError, Validator, form_text_languages, validate_within,
+    StepRange, Steps, Unchecked, Url, ValidationError, Validator, form_text_languages, validate_within,
 };
 
 pub(crate) use file_fields::GRANT_SEPARATOR;

@@ -27,6 +27,7 @@ count-out-of-range = « { $label } » demande entre { $min } et { $max } choix
 too-small = « { $label } » doit être au moins { $min }.
 too-large = « { $label } » doit être au plus { $max }.
 out-of-range = « { $label } » doit être entre { $min } et { $max }.
+off-step = « { $label } » doit aller par pas de { $step } à partir de { $min }.
 no-match = « { $label } » n’a pas la forme attendue.
 not-an-email = « { $label } » doit être une adresse e-mail, comme name@example.com.
 not-a-url = « { $label } » doit être une adresse web, comme https://example.com.
