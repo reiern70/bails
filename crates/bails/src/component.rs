@@ -1331,6 +1331,8 @@ pub(crate) enum ChangeKind {
     Set(Option<String>),
     /// Append the value, escaped already, after a separator; set it if the attribute is not there.
     Append(String, &'static str),
+    /// Add the classes, not escaped, or take them out (#1139).
+    Class(Cow<'static, str>, bool),
     Remove,
 }
 
@@ -3298,7 +3300,7 @@ impl<'r> RenderContext<'r> {
         for change in changes {
             if !change.behavior
                 && self.mode == Mode::Development
-                && !matches!(change.kind, ChangeKind::Append(..))
+                && !matches!(change.kind, ChangeKind::Append(..) | ChangeKind::Class(..))
                 && let Some(attribute) = element
                     .messages()
                     .iter()
@@ -3529,6 +3531,20 @@ impl<'r> RenderContext<'r> {
     }
 }
 
+/// The classes `written`, escaped, with `names` among them, or without them; `None` when none are left.
+pub(crate) fn with_classes(written: Option<&str>, names: &str, on: bool) -> Option<String> {
+    let written = written.map(unescape).unwrap_or_default();
+    let mut classes: Vec<&str> = written.split_ascii_whitespace().collect();
+    for name in names.split_ascii_whitespace() {
+        if !on {
+            classes.retain(|class| *class != name);
+        } else if !classes.contains(&name) {
+            classes.push(name);
+        }
+    }
+    (!classes.is_empty()).then(|| escape(&classes.join(" ")))
+}
+
 /// Makes the change `kind` to the attribute `name` of `attributes`.
 fn apply_change(
     attributes: &mut Vec<(Cow<'static, str>, Option<Cow<'static, str>>)>,
@@ -3547,6 +3563,17 @@ fn apply_change(
             attributes[at].1 = Some(Cow::Owned(joined));
         }
         (ChangeKind::Append(value, _), None) => attributes.push((name, Some(Cow::Owned(value)))),
+        (ChangeKind::Class(names, on), at) => {
+            let written = at.and_then(|at| attributes[at].1.as_deref());
+            match (with_classes(written, &names, on), at) {
+                (Some(classes), Some(at)) => attributes[at].1 = Some(Cow::Owned(classes)),
+                (Some(classes), None) => attributes.push((name, Some(Cow::Owned(classes)))),
+                (None, Some(at)) => {
+                    attributes.remove(at);
+                }
+                (None, None) => {}
+            }
+        }
         (ChangeKind::Remove, Some(at)) => {
             attributes.remove(at);
         }
