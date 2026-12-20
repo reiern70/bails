@@ -50,6 +50,9 @@ const THRESHOLD = 4;
 /** What in a title bar neither moves nor folds its window. */
 const CONTROLS = 'button, a[href], input, select, textarea, [contenteditable]';
 
+/** The buttons that open a menu. */
+const MENU_BUTTONS = '[data-action="menu"], [data-action="launcher"], [data-action="pane"]';
+
 /** What the user writes in, or chooses from, with the keyboard. */
 const WRITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
 
@@ -107,6 +110,9 @@ let drag: Drag | null = null;
 let taskbarDrag: TaskbarDrag | null = null;
 let openMenu: OpenMenu | null = null;
 const pending = new Set<HTMLElement>();
+
+/** What had the focus last in each window, which gets it back. */
+const lastFocused = new WeakMap<HTMLElement, HTMLElement>();
 let flushing = 0;
 
 /** Sends `event` of the desktop to the server, with `fields`. */
@@ -352,6 +358,34 @@ function raise(desktop: HTMLElement, window: HTMLElement): void {
 	windowsOf(desktop).forEach((each) => toggle(each, 'data-active', each === window));
 }
 
+function hasFocus(element: HTMLElement | null): boolean {
+	return element?.contains(document.activeElement) === true;
+}
+
+/** Gives the focus back to what had it last in the window, or to the window itself. */
+function focusWindow(window: HTMLElement): void {
+	if (hasFocus(window)) {
+		return;
+	}
+	const last = lastFocused.get(window);
+	if (last && window.contains(last)) {
+		last.focus({ preventScroll: true });
+	}
+	if (!hasFocus(window)) {
+		window.focus({ preventScroll: true });
+	}
+}
+
+/** Gives the focus to the window in front, or to `otherwise` when no window is shown. */
+function focusFront(desktop: HTMLElement, otherwise: HTMLElement | null | undefined): void {
+	const front = frontOf(desktop);
+	if (front) {
+		focusWindow(front);
+	} else {
+		otherwise?.focus({ preventScroll: true });
+	}
+}
+
 /** Brings the window to the front: opened again, restored, its pane shown; maximized if the front one was. */
 function activate(desktop: HTMLElement, window: HTMLElement, focus: boolean): void {
 	const before = frontOf(desktop);
@@ -366,8 +400,8 @@ function activate(desktop: HTMLElement, window: HTMLElement, focus: boolean): vo
 	}
 	raise(desktop, window);
 	refresh(desktop);
-	if (focus && !window.contains(document.activeElement)) {
-		window.focus({ preventScroll: true });
+	if (focus) {
+		focusWindow(window);
 	}
 	send(desktop);
 }
@@ -376,9 +410,13 @@ function minimize(desktop: HTMLElement, window: HTMLElement): void {
 	if (!can(window, 'minimizable')) {
 		return;
 	}
+	const focused = hasFocus(window);
 	window.setAttribute('data-minimized', '');
 	window.removeAttribute('data-active');
 	refresh(desktop);
+	if (focused) {
+		focusFront(desktop, taskOf(desktop, keyOf(window)));
+	}
 	send(desktop);
 }
 
@@ -414,18 +452,25 @@ async function close(desktop: HTMLElement, window: HTMLElement): Promise<void> {
 		}
 		discard(window);
 	}
+	const focused = hasFocus(window);
 	window.removeAttribute('data-active');
 	if (window.hasAttribute('data-launched')) {
 		const key = keyOf(window);
 		taskOf(desktop, key)?.remove();
 		window.remove();
 		refresh(desktop);
+		if (focused) {
+			focusFront(desktop, null);
+		}
 		flush();
 		fire(desktop, 'dispose', { window: key });
 		return;
 	}
 	window.setAttribute('data-closed', '');
 	refresh(desktop);
+	if (focused) {
+		focusFront(desktop, null);
+	}
 	send(desktop);
 }
 
@@ -549,14 +594,22 @@ function showPane(desktop: HTMLElement, pane: string): void {
 	if (!PANE_PATTERN.test(pane) || pane === shownPane(desktop)) {
 		return;
 	}
+	const focused = hasFocus(areaOf(desktop));
 	desktop.setAttribute('data-pane', pane);
 	closeMenu(false);
 	refresh(desktop);
+	if (focused) {
+		focusFront(desktop, paneButtonOf(desktop, pane));
+	}
 	send(desktop);
 }
 
 function paneButtons(desktop: HTMLElement): HTMLElement[] {
 	return Array.from(taskbarOf(desktop)?.querySelectorAll<HTMLElement>('.antilia-desktop-pane[data-pane]') ?? []);
+}
+
+function paneButtonOf(desktop: HTMLElement, pane: string): HTMLElement | undefined {
+	return paneButtons(desktop).find((button) => button.getAttribute('data-pane') === pane);
 }
 
 function cleanName(name: string): string {
@@ -634,9 +687,13 @@ function nextPane(desktop: HTMLElement, by: number): void {
 }
 
 function moveToPane(desktop: HTMLElement, window: HTMLElement, pane: string): void {
+	const focused = hasFocus(window);
 	window.setAttribute('data-pane', pane);
 	window.removeAttribute('data-active');
 	refresh(desktop);
+	if (focused) {
+		focusFront(desktop, paneButtonOf(desktop, pane));
+	}
 	send(desktop);
 }
 
@@ -902,10 +959,10 @@ function launch(desktop: HTMLElement, kind: string): void {
 
 async function menuChosen(open: OpenMenu, item: HTMLElement): Promise<void> {
 	const { desktop, menu } = open;
-	closeMenu(false);
 	const key = item.getAttribute('data-window');
 	const kind = item.getAttribute('data-kind');
 	const pane = item.getAttribute('data-move-to');
+	closeMenu(pane !== null);
 	if (key !== null) {
 		const window = windowsOf(desktop).find((each) => keyOf(each) === key);
 		if (window) {
@@ -1070,6 +1127,7 @@ function pointerdown(event: PointerEvent): void {
 			return;
 		}
 		event.preventDefault();
+		focusWindow(window);
 		drag = {
 			desktop,
 			window,
@@ -1256,6 +1314,20 @@ function writing(target: Element | null): boolean {
 	return !!field && !(field instanceof HTMLInputElement && TEXTLESS.includes(field.type));
 }
 
+/** The focus come into a window, by Tab for example, brings it to the front. */
+function focusin(event: FocusEvent): void {
+	const target = event.target instanceof HTMLElement ? event.target : null;
+	const window = windowOf(target);
+	const desktop = desktopOf(window);
+	if (!target || !window || !desktop) {
+		return;
+	}
+	lastFocused.set(window, target);
+	if (window !== frontOf(desktop)) {
+		activate(desktop, window, false);
+	}
+}
+
 function keydown(event: KeyboardEvent): void {
 	if ((drag || taskbarDrag) && event.key === 'Escape') {
 		event.preventDefault();
@@ -1278,7 +1350,14 @@ function keydown(event: KeyboardEvent): void {
 		maximize(desktop, window);
 		return;
 	}
-	if (event.key === 'F6' && event.ctrlKey && !event.altKey && !event.metaKey) {
+	const opener = target?.closest<HTMLElement>(MENU_BUTTONS);
+	if (opener && !openMenu && (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+		!event.ctrlKey && !event.altKey && !event.metaKey && (!window || opener.closest('header')?.parentElement === window)) {
+		event.preventDefault();
+		void action(desktop, opener, opener.getAttribute('data-action') ?? '');
+		return;
+	}
+	if ((event.key === 'F6' || event.key === 'Tab') && event.ctrlKey && !event.altKey && !event.metaKey) {
 		event.preventDefault();
 		cycle(desktop, event.shiftKey ? -1 : 1);
 		return;
@@ -1377,6 +1456,7 @@ function start(): void {
 	document.addEventListener('pointerup', pointerup);
 	document.addEventListener('pointercancel', pointerup);
 	document.addEventListener('keydown', keydown);
+	document.addEventListener('focusin', focusin);
 	guardPage(unsaved);
 	const bails = window.Bails;
 	bails?.register('antilia-desktop-activate', activateCall as (...args: never[]) => unknown);

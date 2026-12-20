@@ -13,7 +13,7 @@ function modifiedIn(part){if(says(part)){return true;}
 for(const mark of Array.from(part.querySelectorAll(`[${MODIFIED_ATTRIBUTE}]`))){if(says(mark)&&counts(mark.parentElement,part)){return true;}}
 return Array.from(part.querySelectorAll(FIELDS)).some((field)=>counts(field,part)&&edited(field));}
 function guardPage(modified){let sent=null;let sentAt=0;document.addEventListener('submit',(event)=>{sent=event;sentAt=performance.now();},true);window.addEventListener('beforeunload',(event)=>{const sending=sent!==null&&!sent.defaultPrevented&&performance.now()-sentAt<SENDING_MS;if(!sending&&modified()){event.preventDefault();event.returnValue='';}});}
-return{guardPage,modifiedIn};})();const DESKTOP='[data-antilia-desktop]';const SIDES=['bottom','top','left','right'];const PIXELS_PATTERN=/^\d{1,5}$/;const PANE_PATTERN=/^\d{1,4}$/;const MOST_PIXELS=10000;const MOST_PANES=12;const MOST_PANE_NAME=40;const DEFAULT_PANE='0';const PANE_KEYS=new Map([['ArrowLeft',-1],['ArrowUp',-1],['ArrowRight',1],['ArrowDown',1]]);const WIDTH=420;const HEIGHT=280;const CASCADE=28;const VISIBLE=80;const THRESHOLD=4;const CONTROLS='button, a[href], input, select, textarea, [contenteditable]';const WRITABLE='input, textarea, select, [contenteditable]:not([contenteditable="false"])';const TEXTLESS=['button','checkbox','color','file','image','radio','range','reset','submit'];const FIELDS='input, textarea, select';const PLACEHOLDER='{window}';const PANE_PLACEHOLDER='{pane}';const NUMBER_PLACEHOLDER='{number}';const MOVING='antilia-desktop-moving';const EXPANDED='antilia-desktop-expanded';const DISCARD_EVENT='antilia-desktop:discard';let drag=null;let taskbarDrag=null;let openMenu=null;const pending=new Set();let flushing=0;function fire(desktop,event,fields){globalThis.window.Bails?.fire(desktop,event,fields);}
+return{guardPage,modifiedIn};})();const DESKTOP='[data-antilia-desktop]';const SIDES=['bottom','top','left','right'];const PIXELS_PATTERN=/^\d{1,5}$/;const PANE_PATTERN=/^\d{1,4}$/;const MOST_PIXELS=10000;const MOST_PANES=12;const MOST_PANE_NAME=40;const DEFAULT_PANE='0';const PANE_KEYS=new Map([['ArrowLeft',-1],['ArrowUp',-1],['ArrowRight',1],['ArrowDown',1]]);const WIDTH=420;const HEIGHT=280;const CASCADE=28;const VISIBLE=80;const THRESHOLD=4;const CONTROLS='button, a[href], input, select, textarea, [contenteditable]';const MENU_BUTTONS='[data-action="menu"], [data-action="launcher"], [data-action="pane"]';const WRITABLE='input, textarea, select, [contenteditable]:not([contenteditable="false"])';const TEXTLESS=['button','checkbox','color','file','image','radio','range','reset','submit'];const FIELDS='input, textarea, select';const PLACEHOLDER='{window}';const PANE_PLACEHOLDER='{pane}';const NUMBER_PLACEHOLDER='{number}';const MOVING='antilia-desktop-moving';const EXPANDED='antilia-desktop-expanded';const DISCARD_EVENT='antilia-desktop:discard';let drag=null;let taskbarDrag=null;let openMenu=null;const pending=new Set();const lastFocused=new WeakMap();let flushing=0;function fire(desktop,event,fields){globalThis.window.Bails?.fire(desktop,event,fields);}
 function text(desktop,name,fallback){return desktop.getAttribute(`data-text-${name}`)??fallback;}
 function pixels(element,name){const value=element.getAttribute(name)??'';return PIXELS_PATTERN.test(value)?Number(value):null;}
 function px(value){return`${Math.round(Math.min(MOST_PIXELS, Math.max(-MOST_PIXELS, value)))}px`;}
@@ -49,12 +49,18 @@ pending.add(desktop);if(!flushing){flushing=window.setTimeout(flush,0);}}
 function flush(){flushing=0;const desktops=Array.from(pending);pending.clear();for(const desktop of desktops){if(!desktop.isConnected){continue;}
 const front=frontOf(desktop);const windows=stacked(desktop).map((window)=>({key:keyOf(window),x:pixels(window,'data-x'),y:pixels(window,'data-y'),width:pixels(window,'data-width'),height:pixels(window,'data-height'),minimized:window.hasAttribute('data-minimized'),maximized:window.hasAttribute('data-maximized'),folded:window.hasAttribute('data-folded'),closed:window.hasAttribute('data-closed'),pane:window.getAttribute('data-pane')||DEFAULT_PANE,}));fire(desktop,'change',{windows:JSON.stringify(windows),panes:JSON.stringify(panesOf(desktop)),pane:shownPane(desktop),front:front?keyOf(front):'',taskbar:sideOf(desktop),expanded:String(desktop.hasAttribute('data-expanded')),});}}
 function raise(desktop,window){const order=stacked(desktop).filter((each)=>each!==window);order.push(window);order.forEach((each,index)=>{each.setAttribute('data-z',String(index+1));place(each);});windowsOf(desktop).forEach((each)=>toggle(each,'data-active',each===window));}
+function hasFocus(element){return element?.contains(document.activeElement)===true;}
+function focusWindow(window){if(hasFocus(window)){return;}
+const last=lastFocused.get(window);if(last&&window.contains(last)){last.focus({preventScroll:true});}
+if(!hasFocus(window)){window.focus({preventScroll:true});}}
+function focusFront(desktop,otherwise){const front=frontOf(desktop);if(front){focusWindow(front);}else{otherwise?.focus({preventScroll:true});}}
 function activate(desktop,window,focus){const before=frontOf(desktop);window.removeAttribute('data-closed');window.removeAttribute('data-minimized');const pane=window.getAttribute('data-pane')||DEFAULT_PANE;if(pane!==shownPane(desktop)){desktop.setAttribute('data-pane',pane);}
 if(before&&before!==window&&before.hasAttribute('data-maximized')&&can(window,'maximizable')){window.setAttribute('data-maximized','');}
-raise(desktop,window);refresh(desktop);if(focus&&!window.contains(document.activeElement)){window.focus({preventScroll:true});}
+raise(desktop,window);refresh(desktop);if(focus){focusWindow(window);}
 send(desktop);}
 function minimize(desktop,window){if(!can(window,'minimizable')){return;}
-window.setAttribute('data-minimized','');window.removeAttribute('data-active');refresh(desktop);send(desktop);}
+const focused=hasFocus(window);window.setAttribute('data-minimized','');window.removeAttribute('data-active');refresh(desktop);if(focused){focusFront(desktop,taskOf(desktop,keyOf(window)));}
+send(desktop);}
 function maximize(desktop,window){if(!can(window,'maximizable')){return;}
 toggle(window,'data-maximized',!window.hasAttribute('data-maximized'));window.removeAttribute('data-folded');raise(desktop,window);refresh(desktop);send(desktop);}
 function fold(desktop,window){if(!can(window,'foldable')||window.hasAttribute('data-maximized')){return;}
@@ -62,8 +68,10 @@ toggle(window,'data-folded',!window.hasAttribute('data-folded'));refresh(desktop
 async function close(desktop,window){if(!can(window,'closable')){return;}
 if(window.hasAttribute('data-asks')&&modifiedIn(window)){const title=window.querySelector(':scope > header .antilia-window-title')?.textContent??'';if((await ask(desktop,'confirm',null,title))===null){return;}
 discard(window);}
-window.removeAttribute('data-active');if(window.hasAttribute('data-launched')){const key=keyOf(window);taskOf(desktop,key)?.remove();window.remove();refresh(desktop);flush();fire(desktop,'dispose',{window:key});return;}
-window.setAttribute('data-closed','');refresh(desktop);send(desktop);}
+const focused=hasFocus(window);window.removeAttribute('data-active');if(window.hasAttribute('data-launched')){const key=keyOf(window);taskOf(desktop,key)?.remove();window.remove();refresh(desktop);if(focused){focusFront(desktop,null);}
+flush();fire(desktop,'dispose',{window:key});return;}
+window.setAttribute('data-closed','');refresh(desktop);if(focused){focusFront(desktop,null);}
+send(desktop);}
 function discard(window){window.querySelectorAll(FIELDS).forEach((field)=>{if(field instanceof HTMLInputElement){if(field.type==='checkbox'||field.type==='radio'){field.checked=field.defaultChecked;}else if(field.type!=='file'){field.value=field.defaultValue;}}else if(field instanceof HTMLTextAreaElement){field.value=field.defaultValue;}else if(field instanceof HTMLSelectElement){Array.from(field.options).forEach((option)=>{option.selected=option.defaultSelected;});}});window.dispatchEvent(new CustomEvent(DISCARD_EVENT,{bubbles:true}));}
 function task(desktop,key){const window=windowsOf(desktop).find((each)=>keyOf(each)===key);if(!window){return;}
 if(window===frontOf(desktop)&&isShown(window,shownPane(desktop))&&can(window,'minimizable')){minimize(desktop,window);}else{activate(desktop,window,true);}}
@@ -83,8 +91,10 @@ for(const each of SIDES){desktop.classList.toggle(`antilia-desktop-taskbar-${eac
 desktop.setAttribute('data-antilia-desktop',side);taskbarOf(desktop)?.setAttribute('aria-orientation',side==='left'||side==='right'?'vertical':'horizontal');keepInside(desktop);send(desktop);}
 function expand(desktop,expanded){toggle(desktop,'data-expanded',expanded);refresh(desktop);window.requestAnimationFrame(()=>keepInside(desktop));send(desktop);}
 function showPane(desktop,pane){if(!PANE_PATTERN.test(pane)||pane===shownPane(desktop)){return;}
-desktop.setAttribute('data-pane',pane);closeMenu(false);refresh(desktop);send(desktop);}
+const focused=hasFocus(areaOf(desktop));desktop.setAttribute('data-pane',pane);closeMenu(false);refresh(desktop);if(focused){focusFront(desktop,paneButtonOf(desktop,pane));}
+send(desktop);}
 function paneButtons(desktop){return Array.from(taskbarOf(desktop)?.querySelectorAll('.antilia-desktop-pane[data-pane]')??[]);}
+function paneButtonOf(desktop,pane){return paneButtons(desktop).find((button)=>button.getAttribute('data-pane')===pane);}
 function cleanName(name){return Array.from(name.replace(/\p{Cc}/gu,'').trim()).slice(0,MOST_PANE_NAME).join('');}
 function suggestedName(desktop){return text(desktop,'new-pane-name',`Pane ${NUMBER_PLACEHOLDER}`).replace(/[\u2068\u2069]/g,'').split(NUMBER_PLACEHOLDER).join(String(paneButtons(desktop).length+1));}
 function addPane(desktop,name){const buttons=paneButtons(desktop);if(buttons.length>=MOST_PANES||!buttons.length){return null;}
@@ -97,7 +107,8 @@ const button=paneButtons(desktop).find((each)=>each.getAttribute('data-pane')===
 const index=paneButtons(desktop).indexOf(button);const previous=paneButtons(desktop)[index-1];button.remove();windowsOf(desktop).filter((window)=>window.getAttribute('data-pane')===pane).forEach((window)=>window.setAttribute('data-pane',DEFAULT_PANE));if(shownPane(desktop)===pane){desktop.setAttribute('data-pane',DEFAULT_PANE);}
 refresh(desktop);previous?.focus();send(desktop);}
 function nextPane(desktop,by){const panes=paneButtons(desktop).map((button)=>button.getAttribute('data-pane')??DEFAULT_PANE);const index=panes.indexOf(shownPane(desktop));if(panes.length>1){showPane(desktop,panes[(index+by+panes.length)%panes.length]);}}
-function moveToPane(desktop,window,pane){window.setAttribute('data-pane',pane);window.removeAttribute('data-active');refresh(desktop);send(desktop);}
+function moveToPane(desktop,window,pane){const focused=hasFocus(window);window.setAttribute('data-pane',pane);window.removeAttribute('data-active');refresh(desktop);if(focused){focusFront(desktop,paneButtonOf(desktop,pane));}
+send(desktop);}
 function ask(desktop,kind,title,value){const dialog=desktop.querySelector(`:scope > [data-desktop-dialog="${kind}"]`);if(!dialog){return Promise.resolve(kind==='confirm'?'':null);}
 const input=dialog.querySelector('input');const heading=dialog.querySelector('h1');if(title!==null&&heading){heading.textContent=title;}
 dialog.querySelectorAll('[data-text]').forEach((words)=>{words.textContent=(words.getAttribute('data-text')??'').split(PLACEHOLDER).join(value);});const before=document.activeElement instanceof HTMLElement?document.activeElement:null;dialog.hidden=false;return new Promise((resolve)=>{const focusable=()=>Array.from(dialog.querySelectorAll('input, button'));const finish=(answer)=>{dialog.hidden=true;dialog.removeEventListener('click',clicked);dialog.removeEventListener('keydown',keyed);before?.focus({preventScroll:true});resolve(answer);};const clicked=(event)=>{const button=(event.target).closest('[data-confirm]');const name=button?.getAttribute('data-confirm');if(name==='ok'||name==='discard'){finish(input?input.value:'');}else if(name==='cancel'||name==='keep'){finish(null);}};const keyed=(event)=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();finish(null);}else if(event.key==='Enter'&&input&&event.target===input&&!event.isComposing){event.preventDefault();finish(input.value);}else if(event.key==='Tab'){const all=focusable();const at=all.indexOf(document.activeElement);const next=at<0?0:(at+(event.shiftKey?all.length-1:1))%all.length;event.preventDefault();all[next]?.focus();}};dialog.addEventListener('click',clicked);dialog.addEventListener('keydown',keyed);if(input){input.value=value;input.focus();input.select();}else{dialog.querySelector('[data-confirm="keep"]')?.focus();}});}
@@ -135,7 +146,7 @@ if(desktop.hasAttribute('data-editable-panes')&&paneButtons(desktop).length<MOST
 menu.setAttribute('data-for',keyOf(window));showMenu(desktop,anchor,menu,true);}
 function launcherMenu(desktop,anchor){const menu=taskbarOf(desktop)?.querySelector('[data-launcher]');if(menu){showMenu(desktop,anchor,menu,false);}}
 function launch(desktop,kind){flush();fire(desktop,'launch',{kind,pane:shownPane(desktop)});}
-async function menuChosen(open,item){const{desktop,menu}=open;closeMenu(false);const key=item.getAttribute('data-window');const kind=item.getAttribute('data-kind');const pane=item.getAttribute('data-move-to');if(key!==null){const window=windowsOf(desktop).find((each)=>keyOf(each)===key);if(window){activate(desktop,window,true);}}else if(kind!==null){launch(desktop,kind);}else if(pane!==null){const window=windowsOf(desktop).find((each)=>keyOf(each)===menu.getAttribute('data-for'));if(!window){return;}
+async function menuChosen(open,item){const{desktop,menu}=open;const key=item.getAttribute('data-window');const kind=item.getAttribute('data-kind');const pane=item.getAttribute('data-move-to');closeMenu(pane!==null);if(key!==null){const window=windowsOf(desktop).find((each)=>keyOf(each)===key);if(window){activate(desktop,window,true);}}else if(kind!==null){launch(desktop,kind);}else if(pane!==null){const window=windowsOf(desktop).find((each)=>keyOf(each)===menu.getAttribute('data-for'));if(!window){return;}
 const target=pane===''?await newPane(desktop):pane;if(target!==null&&PANE_PATTERN.test(target)){moveToPane(desktop,window,target);}}}
 async function action(desktop,button,name){const window=windowOf(button);switch(name){case'minimize':if(window){minimize(desktop,window);}
 break;case'maximize':if(window){maximize(desktop,window);}
@@ -160,7 +171,7 @@ function pointerdown(event){const target=event.target instanceof Element?event.t
 const desktop=desktopOf(target);if(!desktop||event.button!==0||drag||taskbarDrag||target?.closest('[data-desktop-dialog]')){return;}
 const window=windowOf(target);if(window){if(window!==frontOf(desktop)||!window.hasAttribute('data-active')){activate(desktop,window,false);}
 const handle=target?.closest('[data-handle]');const header=target?.closest('header');const onHandle=handle?.parentElement===window&&can(window,'resizable');const onHeader=header?.parentElement===window&&!target?.closest(CONTROLS);if((!onHandle&&!onHeader)||window.hasAttribute('data-maximized')){return;}
-event.preventDefault();drag={desktop,window,pointer:event.pointerId,startX:event.clientX,startY:event.clientY,from:boxOf(window),handle:onHandle?handle?.getAttribute('data-handle')??null:null,moved:false,};try{(target).setPointerCapture(event.pointerId);}catch{}
+event.preventDefault();focusWindow(window);drag={desktop,window,pointer:event.pointerId,startX:event.clientX,startY:event.clientY,from:boxOf(window),handle:onHandle?handle?.getAttribute('data-handle')??null:null,moved:false,};try{(target).setPointerCapture(event.pointerId);}catch{}
 return;}
 const taskbar=taskbarOf(desktop);if(!taskbar||!desktop.hasAttribute('data-movable-taskbar')){return;}
 const onGrip=target?.closest('[data-action="grip"]')!==null;const onBar=target===taskbar||target?.classList.contains('antilia-desktop-tasks')===true;if((onGrip||onBar)&&taskbar.contains(target)){event.preventDefault();taskbarDrag={desktop,pointer:event.pointerId,startX:event.clientX,startY:event.clientY,moved:false};}}
@@ -188,11 +199,14 @@ const front=frontOf(desktop);const index=front?windows.indexOf(front):-1;activat
 function menuKeys(event,open){const items=menuItems(open.menu);const at=items.indexOf(document.activeElement);let next=-1;switch(event.key){case'ArrowDown':next=(at+1)%items.length;break;case'ArrowUp':next=(at-1+items.length)%items.length;break;case'Home':next=0;break;case'End':next=items.length-1;break;case'Escape':event.preventDefault();closeMenu(true);return;case'Tab':closeMenu(false);return;default:return;}
 event.preventDefault();items[next]?.focus();}
 function writing(target){const field=target?.closest(WRITABLE);return!!field&&!(field instanceof HTMLInputElement&&TEXTLESS.includes(field.type));}
+function focusin(event){const target=event.target instanceof HTMLElement?event.target:null;const window=windowOf(target);const desktop=desktopOf(window);if(!target||!window||!desktop){return;}
+lastFocused.set(window,target);if(window!==frontOf(desktop)){activate(desktop,window,false);}}
 function keydown(event){if((drag||taskbarDrag)&&event.key==='Escape'){event.preventDefault();endDrag(true);endTaskbarDrag(false);return;}
 if(openMenu&&openMenu.menu.contains(event.target)){menuKeys(event,openMenu);return;}
 const target=event.target instanceof Element?event.target:null;const desktop=desktopOf(target);if(!desktop||target?.closest('[data-desktop-dialog]')){return;}
 const window=windowOf(target);if(event.key==='F11'&&window&&!event.ctrlKey&&!event.altKey&&!event.metaKey){event.preventDefault();maximize(desktop,window);return;}
-if(event.key==='F6'&&event.ctrlKey&&!event.altKey&&!event.metaKey){event.preventDefault();cycle(desktop,event.shiftKey?-1:1);return;}
+const opener=target?.closest(MENU_BUTTONS);if(opener&&!openMenu&&(event.key==='ArrowDown'||event.key==='ArrowUp')&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&(!window||opener.closest('header')?.parentElement===window)){event.preventDefault();void action(desktop,opener,opener.getAttribute('data-action')??'');return;}
+if((event.key==='F6'||event.key==='Tab')&&event.ctrlKey&&!event.altKey&&!event.metaKey){event.preventDefault();cycle(desktop,event.shiftKey?-1:1);return;}
 const step=PANE_KEYS.get(event.key);if(step&&event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&!writing(target)&&paneButtons(desktop).length>1){event.preventDefault();nextPane(desktop,step);return;}
 const taskbar=taskbarOf(desktop);if(!taskbar?.contains(target)){return;}
 const arrows={ArrowUp:'top',ArrowDown:'bottom',ArrowLeft:'left',ArrowRight:'right'};if(target?.closest('[data-action="grip"]')&&arrows[event.key]&&!event.ctrlKey&&!event.altKey&&!event.metaKey){event.preventDefault();setSide(desktop,arrows[event.key]);taskbarOf(desktop)?.querySelector('[data-action="grip"]')?.focus();return;}
@@ -208,5 +222,5 @@ function scan(root){if(root instanceof HTMLElement){const desktop=root.matches(D
 root.querySelectorAll(DESKTOP).forEach(setUp);}
 function activateCall(id,key){const desktop=document.getElementById(String(id));if(!desktop?.matches(DESKTOP)){return;}
 const window=windowsOf(desktop).find((each)=>keyOf(each)===String(key));if(window){activate(desktop,window,true);}}
-function start(){document.addEventListener('click',click);document.addEventListener('dblclick',dblclick);document.addEventListener('pointerdown',pointerdown);document.addEventListener('pointermove',pointermove);document.addEventListener('pointerup',pointerup);document.addEventListener('pointercancel',pointerup);document.addEventListener('keydown',keydown);guardPage(unsaved);const bails=window.Bails;bails?.register('antilia-desktop-activate',activateCall);bails?.onNodeAdded((added)=>scan(added));bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',()=>scan(document));scan(document);}
+function start(){document.addEventListener('click',click);document.addEventListener('dblclick',dblclick);document.addEventListener('pointerdown',pointerdown);document.addEventListener('pointermove',pointermove);document.addEventListener('pointerup',pointerup);document.addEventListener('pointercancel',pointerup);document.addEventListener('keydown',keydown);document.addEventListener('focusin',focusin);guardPage(unsaved);const bails=window.Bails;bails?.register('antilia-desktop-activate',activateCall);bails?.onNodeAdded((added)=>scan(added));bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',()=>scan(document));scan(document);}
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',start,{once:true});}else{start();}
