@@ -23,6 +23,12 @@ impl Icon {
         Self(Kind::Font(classes))
     }
 
+    pub(crate) fn markup(&self) -> String {
+        let mut out = HtmlWriter::new();
+        self.write(&mut out);
+        out.into_string()
+    }
+
     pub(crate) fn write(&self, out: &mut HtmlWriter) {
         match self.0 {
             Kind::Svg(markup) => out.markup(markup),

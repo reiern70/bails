@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 
 use antilia_widgets::table::{Column, RESIZE_COLUMNS_ACTION};
 use antilia_widgets::tree_grid::update_node;
-use antilia_widgets::{TreeGrid, TreeGridState, TreeProvider, WidgetTextsExt, fields};
+use antilia_widgets::{Icon, TreeGrid, TreeGridState, TreeProvider, WidgetTextsExt, fields};
 use bails::text::Texts;
 use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_test::{StatusCode, Tester};
@@ -97,6 +97,16 @@ fn by(a: &Taxon, b: &Taxon, key: &str) -> Ordering {
     a.name.cmp(b.name)
 }
 
+/// The icon of a taxon's own: a book, closed and open, of the flowers, and a cat's.
+fn own_icon(_garden: &Garden, taxon: &Taxon, leaf: bool, expanded: bool) -> Option<Icon> {
+    match (taxon.key, leaf, expanded) {
+        ("flowers", false, false) => Some(Icon::font("book")),
+        ("flowers", false, true) => Some(Icon::font("book-open")),
+        ("cat", true, false) => Some(Icon::font("paw")),
+        _ => None,
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Garden {
     taxa: TreeGridState,
@@ -134,6 +144,7 @@ impl Page for TreeGridsPage {
                     rank: Column::new(fields!(Taxon: rank)).header("rank"),
                 })
                 .label("taxa")
+                .node_icon(own_icon)
                 .select_branches()
                 .height(240)
                 .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
@@ -160,6 +171,7 @@ impl Page for TreeGridsPage {
                     rank: Column::new(fields!(Taxon: rank)).header("rank"),
                 })
                 .json()
+                .node_icon(own_icon)
                 .select_branches()
                 .open_on_select(),
             sorted: TreeGrid::new(lens!(Garden => sorted), Taxa { empty: false })
@@ -589,6 +601,8 @@ async fn a_json_grids_resource_gives_a_branchs_children_alone() {
                 "key": "flowers",
                 "leaf": false,
                 "data": { "key": "flowers", "parent": "plants", "name": "Flowering plants", "rank": "phylum" },
+                "icon": r#"<i class="book" aria-hidden="true"></i>"#,
+                "iconOpen": r#"<i class="book-open" aria-hidden="true"></i>"#,
                 "children": [
                     { "key": "rose", "leaf": true, "data": { "key": "rose", "parent": "flowers", "name": "Rose", "rank": "species" } }
                 ]
@@ -696,4 +710,33 @@ async fn a_sortable_column_of_a_grid_without_an_order_tells_the_developer() {
     tester
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
         .assert_contains("TreeGrid::sorted");
+}
+
+#[tokio::test]
+async fn a_node_has_an_icon_of_its_own() {
+    let mut tester = page().await;
+    let icon = |classes: &str| format!(r#"<span class="antilia-tree-icon" aria-hidden="true"><i class="{classes}""#);
+    assert!(written(&tester, "taxa").contains(&icon("book")));
+    tester.fire_with("taxa", "toggle", &[("key", "flowers")]).await;
+    let html = written(&tester, "taxa");
+    assert!(
+        html.contains(&icon("book-open")) && !html.contains(&icon("book")),
+        "{html}"
+    );
+    assert!(!html.contains("data-antilia-tree-icon"), "{html}");
+
+    let html = written(&tester, "json");
+    assert!(html.contains(&icon("paw")), "{html}");
+    tester
+        .fire_with("json", "toggle", &[("key", "plants"), ("expanded", "true")])
+        .await;
+    tester.reload().await;
+    let html = written(&tester, "json");
+    let both =
+        r#"<span class="antilia-tree-icon" aria-hidden="true" data-antilia-tree-icon="&lt;i class=&quot;book&quot;"#;
+    assert!(html.contains(both), "{html}");
+    assert!(
+        html.contains(r#"data-antilia-tree-icon-open="&lt;i class=&quot;book-open&quot;"#),
+        "{html}"
+    );
 }

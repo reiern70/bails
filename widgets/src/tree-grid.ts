@@ -10,7 +10,7 @@
  * styles away, and leaves the rows the grid's single stop of the Tab key.
  */
 
-import { copyPart, fill, isNode, type JsonNode, MOST_LEVEL, MOST_NODES, nodeId, readChildren } from './shared/tree-nodes.ts';
+import { copyPart, drawIcon, fill, isNode, type JsonNode, keepIcons, MOST_LEVEL, MOST_NODES, nodeId, readChildren } from './shared/tree-nodes.ts';
 
 /** A tree grid, the component's element. */
 const GRID = '[data-antilia-tree-grid]';
@@ -118,9 +118,7 @@ function lineageOf(grid: HTMLElement, row: HTMLTableRowElement): string[] {
 
 /** The icon of a row: a leaf, or a branch closed or open. */
 function setIcon(grid: HTMLElement, row: HTMLTableRowElement): void {
-	const expanded = row.getAttribute('aria-expanded');
-	row.querySelector('.antilia-tree-icon')
-		?.replaceChildren(copyPart(grid, expanded === null ? 'leaf' : expanded === 'true' ? 'folder-open' : 'folder'));
+	drawIcon(grid, row.querySelector('.antilia-tree-icon'), row.getAttribute('aria-expanded'));
 }
 
 /** The rows of `nodes`, at `level`, built from the grid's template, each followed by its children's. */
@@ -149,6 +147,7 @@ function build(grid: HTMLElement, nodes: JsonNode[], level: number, rows: HTMLTa
 			row.setAttribute('aria-selected', 'false');
 		}
 		row.querySelector<HTMLElement>('.antilia-tree-row')?.style.setProperty('--antilia-tree-level', String(level));
+		keepIcons(row.querySelector('.antilia-tree-icon'), node);
 		setIcon(grid, row);
 		rows.push(row);
 		build(grid, node.children ?? [], level + 1, rows);

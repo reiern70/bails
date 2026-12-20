@@ -3,7 +3,7 @@
 //! refuses.
 
 use antilia_widgets::tree::update_node;
-use antilia_widgets::{Tree, TreeProvider, TreeState, WidgetTextsExt};
+use antilia_widgets::{Icon, Tree, TreeProvider, TreeState, WidgetTextsExt};
 use bails::text::Texts;
 use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_test::{StatusCode, Tester};
@@ -90,6 +90,16 @@ fn children(parent: Option<&str>) -> Vec<Taxon> {
     TAXA.iter().filter(|taxon| taxon.parent == parent).cloned().collect()
 }
 
+/// The icon of a taxon's own: a book, closed and open, of the flowers, and a cat's.
+fn own_icon(_garden: &Garden, taxon: &Taxon, leaf: bool, expanded: bool) -> Option<Icon> {
+    match (taxon.key, leaf, expanded) {
+        ("flowers", false, false) => Some(Icon::font("book")),
+        ("flowers", false, true) => Some(Icon::font("book-open")),
+        ("cat", true, false) => Some(Icon::font("paw")),
+        _ => None,
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Garden {
     taxa: TreeState,
@@ -116,6 +126,7 @@ impl Page for TreesPage {
         Box::new(TreesView {
             taxa: Tree::new(lens!(Garden => taxa), Taxa { empty: false })
                 .label("taxa")
+                .node_icon(own_icon)
                 .select_branches()
                 .open_on_select()
                 .height(240)
@@ -135,7 +146,9 @@ impl Page for TreesPage {
                     garden.chosen = format!("{action} {key} is gone");
                     cx.add("chosen");
                 }),
-            json: Tree::new(lens!(Garden => json), Taxa { empty: false }).json(),
+            json: Tree::new(lens!(Garden => json), Taxa { empty: false })
+                .json()
+                .node_icon(own_icon),
             bare: Tree::new(lens!(Garden => bare), Taxa { empty: true }),
             chosen: Label::new(|garden: &Garden| garden.chosen.clone()).with_markup_id(),
         })
@@ -413,6 +426,8 @@ async fn a_json_trees_resource_gives_a_branchs_children_with_those_open() {
                 "key": "flowers",
                 "leaf": false,
                 "data": { "key": "flowers", "parent": "plants", "name": "Flowering plants", "rank": "phylum" },
+                "icon": r#"<i class="book" aria-hidden="true"></i>"#,
+                "iconOpen": r#"<i class="book-open" aria-hidden="true"></i>"#,
                 "children": [
                     { "key": "rose", "leaf": true, "data": { "key": "rose", "parent": "flowers", "name": "Rose", "rank": "species" } }
                 ]
@@ -450,6 +465,35 @@ async fn a_tree_of_no_nodes_says_so() {
     let html = written(&tester, "bare");
     assert!(
         html.contains(r#"<ul class="antilia-tree-group" role="tree"></ul><p class="antilia-tree-status" data-antilia-tree-empty="Nothing to show" data-antilia-tree-loading="Loading…">Nothing to show</p>"#),
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn a_node_has_an_icon_of_its_own() {
+    let mut tester = page().await;
+    let icon = |classes: &str| format!(r#"<span class="antilia-tree-icon" aria-hidden="true"><i class="{classes}""#);
+    assert!(written(&tester, "taxa").contains(&icon("book")));
+    tester.fire_with("taxa", "toggle", &[("key", "flowers")]).await;
+    let html = written(&tester, "taxa");
+    assert!(
+        html.contains(&icon("book-open")) && !html.contains(&icon("book")),
+        "{html}"
+    );
+    assert!(!html.contains("data-antilia-tree-icon"), "{html}");
+
+    let html = written(&tester, "json");
+    assert!(html.contains(&icon("paw")), "{html}");
+    tester
+        .fire_with("json", "toggle", &[("key", "plants"), ("expanded", "true")])
+        .await;
+    tester.reload().await;
+    let html = written(&tester, "json");
+    let both =
+        r#"<span class="antilia-tree-icon" aria-hidden="true" data-antilia-tree-icon="&lt;i class=&quot;book&quot;"#;
+    assert!(html.contains(both), "{html}");
+    assert!(
+        html.contains(r#"data-antilia-tree-icon-open="&lt;i class=&quot;book-open&quot;"#),
         "{html}"
     );
 }

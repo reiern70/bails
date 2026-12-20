@@ -15,12 +15,44 @@ const MOST_KEY = 200;
 /** A field of a template: `{{name}}`, `{{{name}}}`, `{{@key}}` or `{{a.b}}`. */
 const FIELD_PATTERN = /\{\{\{?\s*(@?[A-Za-z0-9_.-]{1,100})\s*\}?\}\}/g;
 
+/** The attributes of the markup of a node's own icon, and of a branch's open, on the element of its icon. */
+const ICON = 'data-antilia-tree-icon';
+const ICON_OPEN = 'data-antilia-tree-icon-open';
+
+/** The most characters of an icon's markup, the most elements in one another in it, and the most icons kept built. */
+const MOST_ICON = 50_000;
+const MOST_ICON_DEPTH = 16;
+const MOST_ICONS = 500;
+
+/** The elements an icon is built of. */
+const DRAWN = new Set(['i', 'span', 'svg', 'g', 'path', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'rect', 'text',
+	'tspan', 'title', 'defs', 'linearGradient', 'radialGradient', 'stop', 'clipPath', 'mask']);
+
+/** The attributes of an icon's elements: none that runs script, names an address or is a style. */
+const DRAWING = new RegExp('^(?:class|id|role|focusable|aria-[a-z]+|viewBox|preserveAspectRatio|width|height|d|x|y|x1|y1|x2|y2|' +
+	'cx|cy|r|rx|ry|fx|fy|dx|dy|points|pathLength|transform|color|opacity|offset|mask|(?:fill|stroke|stop|clip)(?:-[a-z]+)*|' +
+	'font-(?:family|size|style|weight)|text-anchor|dominant-baseline|vector-effect|paint-order|shape-rendering|' +
+	'gradientUnits|gradientTransform|spreadMethod|clipPathUnits|maskUnits|maskContentUnits)$');
+
+/** An address in a value but one of the icon itself. */
+const FOREIGN_URL = /url\((?!\s*["']?#)|\\/i;
+
+/** The icons built, by their markup. */
+const icons = new Map<string, DocumentFragment>();
+
 /** A node as the resource gives it. */
 export interface JsonNode {
 	key: string;
 	leaf: boolean;
 	data: unknown;
+	/** The markup of an icon of the node's own, and of a branch's as it is open (#1193). */
+	icon?: string;
+	iconOpen?: string;
 	children?: JsonNode[];
+}
+
+function isIcon(value: unknown): boolean {
+	return value === undefined || typeof value === 'string';
 }
 
 export function isNode(value: unknown): value is JsonNode {
@@ -29,7 +61,7 @@ export function isNode(value: unknown): value is JsonNode {
 	}
 	const node = value as Record<string, unknown>;
 	return typeof node.key === 'string' && node.key !== '' && node.key.length <= MOST_KEY &&
-		typeof node.leaf === 'boolean' && (node.children === undefined || Array.isArray(node.children));
+		typeof node.leaf === 'boolean' && isIcon(node.icon) && isIcon(node.iconOpen) && (node.children === undefined || Array.isArray(node.children));
 }
 
 /** A copy of the component's template `part`. */
@@ -37,6 +69,57 @@ export function copyPart(host: HTMLElement, name: string): DocumentFragment {
 	const template = Array.from(host.querySelectorAll<HTMLTemplateElement>(':scope > template.antilia-tree-template'))
 		.find((each) => each.getAttribute('data-antilia-tree-part') === name);
 	return template ? document.importNode(template.content, true) : document.createDocumentFragment();
+}
+
+/** Keeps the icons of a node's own on its element `icon`, as the server writes a branch's. */
+export function keepIcons(icon: Element | null, node: JsonNode): void {
+	if (node.icon !== undefined) {
+		icon?.setAttribute(ICON, node.icon);
+	}
+	if (node.iconOpen !== undefined) {
+		icon?.setAttribute(ICON_OPEN, node.iconOpen);
+	}
+}
+
+/** Draws the icon of a node whose `aria-expanded` is `expanded`: its own, or a leaf's, or a branch's closed or open. */
+export function drawIcon(host: HTMLElement, icon: Element | null | undefined, expanded: string | null): void {
+	const own = icon?.getAttribute(expanded === 'true' ? ICON_OPEN : ICON);
+	icon?.replaceChildren(own != null
+		? ownIcon(own)
+		: copyPart(host, expanded === null ? 'leaf' : expanded === 'true' ? 'folder-open' : 'folder'));
+}
+
+/** The icon of `markup`, built from the elements and the attributes that draw one alone. */
+function ownIcon(markup: string): DocumentFragment {
+	let icon = icons.get(markup);
+	if (!icon) {
+		icon = document.createDocumentFragment();
+		if (markup.length <= MOST_ICON) {
+			copyDrawn(new DOMParser().parseFromString(markup, 'text/html').body, icon, 0);
+		}
+		if (icons.size >= MOST_ICONS) {
+			icons.clear();
+		}
+		icons.set(markup, icon);
+	}
+	return document.importNode(icon, true);
+}
+
+function copyDrawn(from: Element, to: Node, depth: number): void {
+	for (const child of Array.from(from.childNodes)) {
+		if (child instanceof Text) {
+			to.appendChild(document.createTextNode(child.data));
+		} else if (child instanceof Element && DRAWN.has(child.localName) && depth < MOST_ICON_DEPTH) {
+			const copy = document.createElementNS(child.namespaceURI, child.localName);
+			for (const { name, value } of Array.from(child.attributes)) {
+				if (DRAWING.test(name) && !FOREIGN_URL.test(value)) {
+					copy.setAttribute(name, value);
+				}
+			}
+			copyDrawn(child, copy, depth + 1);
+			to.appendChild(copy);
+		}
+	}
 }
 
 /** The id of the element of the node `key` of a tree or a tree grid made from JSON, as the server writes it. */

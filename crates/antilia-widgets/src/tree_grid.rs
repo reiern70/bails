@@ -64,8 +64,8 @@ use crate::table::template::fill;
 use crate::table::{Column, MIN_WIDTH, MOST_WIDTH, RESERVED_ACTION_PREFIX, RESIZE_COLUMNS_ACTION, Resizing};
 use crate::tree::{
     ACTION_EVENT, ACTION_FIELD, CHILDREN_RESOURCE, EXPANDED_FIELD, MOST_ACTION, NODES_ATTRIBUTE, NODES_SEGMENT,
-    NotFoundHandler, Texts, branch_children, decode, hexadecimal, link_event, node_markup, nodes_prefix, not_found,
-    owner, write_icon_parts, write_part,
+    NodeIcon, NodeIcons, NotFoundHandler, Texts, branch_children, decode, hexadecimal, link_event, node_markup,
+    nodes_prefix, not_found, owner, write_icon_parts, write_part,
 };
 use crate::{assets, modules};
 
@@ -281,6 +281,7 @@ pub struct TreeGrid<S, P: TreeProvider<S>, L, C = ()> {
     height: Option<u32>,
     resizing: Option<Resizing>,
     icons: Box<dyn Fn(&S) -> TreeIcons + Send + Sync>,
+    node_icon: Option<Box<NodeIcon<S, P::Node>>>,
     on_select: Option<NodeHandler<S, P::Node>>,
     actions: Actions<S, P::Node>,
     compare: Option<Compare<P::Node>>,
@@ -302,6 +303,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>> TreeGrid<S, P, L
             height: None,
             resizing: Some(Resizing::Fit),
             icons: Box::new(|_| TreeIcons::BUILT_IN),
+            node_icon: None,
             on_select: None,
             actions: Vec::new(),
             compare: None,
@@ -326,6 +328,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
             height: self.height,
             resizing: self.resizing,
             icons: self.icons,
+            node_icon: self.node_icon,
             on_select: self.on_select,
             actions: self.actions,
             compare: self.compare,
@@ -391,6 +394,26 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
     pub fn icons(mut self, icons: impl Fn(&S) -> TreeIcons + Send + Sync + 'static) -> Self {
         self.icons = Box::new(icons);
         self
+    }
+
+    /// The same grid, whose nodes have the icon `icon` gives for the state, the node, whether it is a leaf and whether
+    /// it is a branch open, or, for `None`, the grid's own ([`icons`](Self::icons)). A branch the browser opens keeps
+    /// of an SVG the shapes and what draws them alone.
+    pub fn node_icon(
+        mut self,
+        icon: impl Fn(&S, &P::Node, bool, bool) -> Option<Icon> + Send + Sync + 'static,
+    ) -> Self {
+        self.node_icon = Some(Box::new(icon));
+        self
+    }
+
+    fn icons_of<'a>(&'a self, state: &'a S) -> NodeIcons<'a, S, P::Node> {
+        NodeIcons {
+            own: (self.icons)(state),
+            node: self.node_icon.as_deref(),
+            state,
+            json: self.json,
+        }
     }
 
     /// The same grid, which runs `handler` with the node the user selected, once the state keeps it.
@@ -670,7 +693,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         row: &Row<P::Node>,
         cells: &[Cell<'_, P::Node>],
         grid: &TreeGridState,
-        icons: &TreeIcons,
+        icons: &NodeIcons<'_, S, P::Node>,
         texts: &Texts,
         focused: bool,
         path: &ComponentPath,
@@ -984,7 +1007,7 @@ where
         };
         let cells = self.grid.cells(self.markup, cx)?;
         let grid = self.grid.grid(state)?;
-        let icons = (self.grid.icons)(state);
+        let icons = self.grid.icons_of(state);
         let texts = Texts::of(cx)?;
         let path = owner(cx.path());
         self.grid
@@ -1057,10 +1080,10 @@ fn write_sort_link(
 
 /// Writes the cell holding the tree: the toggle of a branch, a link without JavaScript, the node's icon and its
 /// content, a link that selects it.
-fn write_tree_cell<N>(
+fn write_tree_cell<S, N>(
     out: &mut HtmlWriter,
     row: &Row<N>,
-    icons: &TreeIcons,
+    icons: &NodeIcons<'_, S, N>,
     texts: &Texts,
     toggle: Option<&str>,
     select: Option<&str>,
@@ -1073,23 +1096,17 @@ fn write_tree_cell<N>(
             out.attribute("href", url);
             out.attribute("aria-label", if row.expanded { &texts.collapse } else { &texts.expand });
             out.markup(">");
-            icons.toggle.write(out);
+            icons.own.toggle.write(out);
             out.markup("</a>");
         }
         None if row.branch => {
             out.markup("<span class=\"antilia-tree-toggle\" aria-hidden=\"true\">");
-            icons.toggle.write(out);
+            icons.own.toggle.write(out);
             out.markup("</span>");
         }
         None => out.markup("<span class=\"antilia-tree-toggle\" aria-hidden=\"true\"></span>"),
     }
-    out.markup("<span class=\"antilia-tree-icon\" aria-hidden=\"true\">");
-    match (row.branch, row.expanded) {
-        (false, _) => icons.leaf.write(out),
-        (true, false) => icons.folder.write(out),
-        (true, true) => icons.folder_open.write(out),
-    }
-    out.markup("</span>");
+    icons.write(out, &row.node, row.branch, row.expanded);
     match select {
         Some(url) => {
             out.markup("<a class=\"antilia-tree-content\"");
@@ -1162,7 +1179,7 @@ where
         let grid = self.grid(state)?;
         let cells = self.cells(markup, cx)?;
         let rows = self.rows(state, grid)?;
-        let icons = (self.icons)(state);
+        let icons = self.icons_of(state);
         let texts = Texts::of(cx)?;
         let label = self.label.as_deref().map(|key| cx.text(key)).transpose()?;
         let empty = rows.is_empty().then(|| cx.text("antilia-tree-empty")).transpose()?;
@@ -1247,7 +1264,7 @@ where
         out.markup("</tbody></table>");
         if self.json {
             self.write_row_part(&cells, out);
-            write_icon_parts(out, &icons);
+            write_icon_parts(out, &icons.own);
         }
         cx.close_tag(markup);
         Ok(())
@@ -1280,9 +1297,15 @@ where
     ) -> BoxFuture<'a, Result<Answer>> {
         let answer = if self.json && name == CHILDREN_RESOURCE {
             self.grid(state).and_then(|grid| {
-                branch_children(&self.provider, &grid.expanded, params, state, &|nodes| {
-                    self.order(grid, nodes);
-                })
+                branch_children(
+                    &self.provider,
+                    &grid.expanded,
+                    params,
+                    &self.icons_of(state),
+                    &|nodes| {
+                        self.order(grid, nodes);
+                    },
+                )
             })
         } else {
             Err(Error::new(
