@@ -2,6 +2,7 @@
 //! actions the browser sends by Ajax or follows as links, a JSON tree's children read from its resource, and what it
 //! refuses.
 
+use antilia_widgets::tree::update_node;
 use antilia_widgets::{Tree, TreeProvider, TreeState, WidgetTextsExt};
 use bails::text::Texts;
 use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
@@ -125,6 +126,14 @@ impl Page for TreesPage {
                 .action("info", |garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = format!("info {}", taxon.rank);
                     cx.add("chosen");
+                })
+                .action("update", |_: &mut Garden, taxon: &Taxon, cx| {
+                    update_node(cx, "taxa", taxon.key);
+                    update_node(cx, "json", taxon.key);
+                })
+                .on_not_found(|garden: &mut Garden, action, key, cx| {
+                    garden.chosen = format!("{action} {key} is gone");
+                    cx.add("chosen");
                 }),
             json: Tree::new(lens!(Garden => json), Taxa { empty: false }).json(),
             bare: Tree::new(lens!(Garden => bare), Taxa { empty: true }),
@@ -221,7 +230,7 @@ async fn the_tree_writes_its_nodes_a_branch_open_holding_its_children() {
         r#"data-bails-on-toggle="/trees?e=taxa.toggle""#,
         r#"data-bails-on-action="/trees?e=taxa.action""#,
         r#"<ul class="antilia-tree-group" role="tree" aria-label="The taxa">"#,
-        r#"<li class="antilia-tree-item" role="treeitem" data-key="plants" aria-level="1" aria-expanded="true" aria-selected="false" tabindex="0"><div class="antilia-tree-row"><a class="antilia-tree-toggle""#,
+        r#"<li class="antilia-tree-item" role="treeitem" data-key="plants" aria-level="1" aria-expanded="true" aria-selected="false" tabindex="0"><div class="antilia-tree-row" id="bails-taxa:nodes:706c616e7473"><a class="antilia-tree-toggle""#,
         r#"aria-label="Collapse"><svg"#,
         r#"Plants &lt;&amp;&gt; <small class="rank-kingdom">kingdom</small> <button type="button" data-antilia-tree-action="info">i</button></a></div><ul class="antilia-tree-group" role="group"><li class="antilia-tree-item" role="treeitem" data-key="flowers" aria-level="2" aria-expanded="false""#,
         r#"Ferns <small class="rank-phylum">phylum</small> <button type="button" data-antilia-tree-action="info">i</button></a></div></li></ul></li><li class="antilia-tree-item" role="treeitem" data-key="animals" aria-level="1" aria-expanded="false""#,
@@ -290,6 +299,43 @@ async fn an_action_runs_its_handler_with_the_node() {
 }
 
 #[tokio::test]
+async fn a_node_the_tree_no_longer_shows_runs_the_handler_and_renders_the_tree_again() {
+    for (event, fields, told) in [
+        ("toggle", vec![("key", "nowhere")], "toggle nowhere is gone"),
+        ("select", vec![("key", "cat")], "select cat is gone"),
+        ("action", vec![("key", "rose"), ("action", "info")], "info rose is gone"),
+    ] {
+        let mut tester = page().await;
+        tester.fire_with("taxa", event, &fields).await;
+        tester
+            .assert_status(StatusCode::OK)
+            .assert_updated("taxa")
+            .assert_text("chosen", told);
+        assert_eq!(keys(&tester, "taxa"), ["plants", "flowers", "ferns", "animals"]);
+    }
+    let mut tester = page().await;
+    tester.fire_with("json", "select", &[("key", "nowhere")]).await;
+    tester.assert_status(StatusCode::OK).assert_updated("json");
+}
+
+#[tokio::test]
+async fn a_node_is_rendered_again_alone() {
+    let mut tester = page().await;
+    tester
+        .fire_with("taxa", "action", &[("key", "plants"), ("action", "update")])
+        .await;
+    tester.assert_status(StatusCode::OK);
+    tester
+        .assert_not_updated("taxa")
+        .assert_updated("taxa:nodes:706c616e7473")
+        .assert_updated("json:nodes:706c616e7473");
+    let html = written(&tester, "taxa:nodes:706c616e7473");
+    assert!(html.contains("Plants &lt;&amp;&gt;"), "{html}");
+    assert!(html.contains("e=taxa.toggle-706c616e7473~"), "{html}");
+    assert!(!html.contains("Ferns") && !html.contains("<li"), "{html}");
+}
+
+#[tokio::test]
 async fn the_links_toggle_and_select_without_javascript() {
     let mut tester = page().await;
     let url = link(&tester, "taxa", "toggle", "animals");
@@ -305,14 +351,12 @@ async fn the_links_toggle_and_select_without_javascript() {
 #[tokio::test]
 async fn what_the_tree_does_not_show_or_take_is_refused() {
     for (path, event, fields) in [
-        ("taxa", "toggle", vec![("key", "rose")]),
         ("taxa", "toggle", vec![("key", "ferns")]),
-        ("taxa", "toggle", vec![("key", "nowhere")]),
         ("taxa", "toggle", vec![("key", "")]),
         ("taxa", "toggle", vec![("key", "plants"), ("expanded", "maybe")]),
-        ("taxa", "select", vec![("key", "cat")]),
         ("taxa", "action", vec![("key", "ferns"), ("action", "delete")]),
-        ("taxa", "action", vec![("key", "rose"), ("action", "info")]),
+        ("taxa", "action", vec![("key", "nowhere"), ("action", "delete")]),
+        ("taxa", "toggle", vec![("key", "nowhere"), ("expanded", "maybe")]),
         ("taxa", "action", vec![("key", "ferns")]),
         ("json", "select", vec![("key", "animals")]),
     ] {

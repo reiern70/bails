@@ -9,7 +9,7 @@
  * data-antilia-height, again after each Ajax call.
  */
 
-import { copyPart, fill, isNode, type JsonNode, MOST_LEVEL, MOST_NODES, readChildren } from './shared/tree-nodes.ts';
+import { copyPart, fill, isNode, type JsonNode, MOST_LEVEL, MOST_NODES, nodeId, readChildren } from './shared/tree-nodes.ts';
 
 /** A tree, the component's element. */
 const TREE = '[data-antilia-tree]';
@@ -34,6 +34,9 @@ const LEVEL_PATTERN = /^\d{1,2}$/;
 
 /** A height in whole pixels. */
 const HEIGHT_PATTERN = /^\d{1,5}$/;
+
+/** The function the server calls once it rendered a node again, alone (#1192). */
+const UPDATED_CALL = 'antilia-tree-node-updated';
 
 /** The key of the node focused while its tree is rendered again, by the tree's id. */
 const focused = new Map<string, string>();
@@ -130,6 +133,7 @@ function build(tree: HTMLElement, node: JsonNode, level: number, count: { nodes:
 	}
 	const row = document.createElement('div');
 	row.className = 'antilia-tree-row';
+	row.id = nodeId(tree, node.key);
 	row.style.setProperty('--antilia-tree-level', String(level));
 	const toggle = document.createElement('span');
 	toggle.className = 'antilia-tree-toggle';
@@ -301,6 +305,38 @@ function prepare(tree: HTMLElement): void {
 	}
 }
 
+/**
+ * Settles a node rendered again: one the server no longer shows leaves the tree, or, in a branch closed, the branch
+ * forgets its children, which it reads again as it opens.
+ */
+function updated({ id }: { id: string }): void {
+	const row = document.getElementById(id);
+	const item = row?.closest<HTMLLIElement>(ITEM);
+	const tree = item && treeOf(item);
+	if (!row || !item || !tree || !row.hidden) {
+		return;
+	}
+	let closed: HTMLLIElement | null = null;
+	for (let parent = parentItem(item); parent; parent = parentItem(parent)) {
+		if (parent.getAttribute('aria-expanded') === 'false') {
+			closed = parent;
+		}
+	}
+	if (closed) {
+		groupOf(closed)?.remove();
+		return;
+	}
+	const items = itemsOf(tree);
+	const next = items.slice(items.indexOf(item)).find((each) => !item.contains(each)) ?? items[items.indexOf(item) - 1];
+	const stop = item.tabIndex === 0 || item.querySelector('[tabindex="0"]') !== null;
+	if (item.contains(document.activeElement)) {
+		focus(next);
+	} else if (stop && next) {
+		next.tabIndex = 0;
+	}
+	item.remove();
+}
+
 function scan(root: ParentNode): void {
 	const trees = Array.from(root.querySelectorAll<HTMLElement>(TREE));
 	if (root instanceof HTMLElement && root.matches(TREE)) {
@@ -397,6 +433,7 @@ function start(): void {
 			focused.set(tree.id, key);
 		}
 	});
+	bails?.register(UPDATED_CALL, updated as (...args: never[]) => unknown);
 	bails?.onNodeAdded((element) => scan(element));
 	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE ?? '/ajax/call/done', () => scan(document));
 	scan(document);

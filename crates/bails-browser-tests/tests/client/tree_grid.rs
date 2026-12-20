@@ -3,6 +3,7 @@
 //! kept by the server.
 
 use antilia_widgets::table::{Column, Resizing};
+use antilia_widgets::tree_grid::update_node;
 use antilia_widgets::{TreeGrid, TreeGridState, TreeProvider, WidgetTextsExt, WidgetsExt, fields};
 use axum::Router;
 use bails::text::Texts;
@@ -70,8 +71,13 @@ impl TreeProvider<Garden> for Taxa {
         Ok(children(None))
     }
 
-    fn children(&self, _state: &Garden, node: &Taxon) -> Result<Vec<Taxon>> {
-        Ok(children(Some(node.key)))
+    fn children(&self, state: &Garden, node: &Taxon) -> Result<Vec<Taxon>> {
+        let mut taxa = children(Some(node.key));
+        taxa.retain(|taxon| !state.gone.iter().any(|key| key == taxon.key));
+        for taxon in taxa.iter_mut().filter(|taxon| taxon.key == "rose") {
+            taxon.name = [taxon.name, "Dog rose", "Damask rose"][state.renamed];
+        }
+        Ok(taxa)
     }
 
     fn has_children(&self, _state: &Garden, node: &Taxon) -> bool {
@@ -92,6 +98,8 @@ struct Garden {
     taxa: TreeGridState,
     json: TreeGridState,
     chosen: String,
+    renamed: usize,
+    gone: Vec<String>,
 }
 
 struct GardenPage;
@@ -124,6 +132,10 @@ impl Page for GardenPage {
                     cx.add("chosen");
                 })
                 .resizable(Some(Resizing::Fit))
+                .on_not_found(|garden: &mut Garden, event, key, cx| {
+                    garden.chosen = format!("{event} {key} is gone");
+                    cx.add("chosen");
+                })
                 .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = taxon.name.to_owned();
                     cx.add("chosen");
@@ -145,7 +157,17 @@ impl Page for GardenPage {
                     garden.chosen = taxon.name.to_owned();
                     cx.add("chosen");
                 }),
-            chosen: Label::new(|garden: &Garden| garden.chosen.clone()).with_markup_id(),
+            chosen: Label::new(|garden: &Garden| garden.chosen.clone())
+                .on("rename", |garden: &mut Garden, cx| {
+                    garden.renamed += 1;
+                    update_node(cx, "taxa", "rose");
+                    update_node(cx, "json", "rose");
+                })
+                .on("lose", |garden: &mut Garden, cx| {
+                    garden.gone.push("rose".to_owned());
+                    update_node(cx, "json", "rose");
+                })
+                .with_markup_id(),
         })
     }
 }
@@ -456,6 +478,85 @@ async fn a_header_sorts_the_rows_by_ajax_and_keeps_the_focus() {
         .await;
     assert!(tab.eval::<bool>("window.kept === true").await, "no link was followed");
     assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_node_rendered_again_alone_keeps_its_focus_and_one_that_is_gone_leaves() {
+    let server = serve().await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/garden")).await;
+    ready(&tab).await;
+    let name =
+        |id: &str| format!("document.querySelector('#bails-{id} tr[data-key=rose] .antilia-tree-content').textContent");
+    let fire = |event: &str| format!("Bails.fire(document.getElementById('bails-chosen'), '{event}')");
+    let stops =
+        "[...document.querySelectorAll('#bails-json tr[tabindex=\"0\"]')].map((item) => item.dataset.key).join()";
+    let (taxa, json) = (ROWS, JSON_ROWS);
+
+    for id in ["taxa", "json"] {
+        tab.run(&format!(
+            "document.querySelector('#bails-{id} tr[data-key=flowers]').focus()"
+        ))
+        .await;
+        tab.press("ArrowRight").await;
+        tab.wait_for(&format!(
+            "document.querySelector('#bails-{id} tr[data-key=rose]') !== null"
+        ))
+        .await;
+    }
+    tab.press("ArrowRight").await;
+    focused(&tab, "rose").await;
+    tab.run("window.kept = document.querySelector('#bails-json tr[data-key=flowers]')")
+        .await;
+    tab.run(&fire("rename")).await;
+    for id in ["taxa", "json"] {
+        tab.wait_for(&format!("{}.startsWith('Dog rose')", name(id))).await;
+    }
+    focused(&tab, "rose").await;
+    assert_eq!(tab.eval::<String>(stops).await, "rose", "one stop of the Tab key");
+    tab.wait_for(
+        "document.querySelector('#bails-json tr[data-key=rose] .antilia-tree-row').style\
+         .getPropertyValue('--antilia-tree-level') === '3'",
+    )
+    .await;
+    assert!(
+        tab.eval::<bool>("window.kept === document.querySelector('#bails-json tr[data-key=flowers]')")
+            .await,
+        "the other nodes are left alone"
+    );
+
+    // A node in a branch closed: the branch reads its children again as it opens.
+    tab.press("ArrowLeft").await;
+    focused(&tab, "flowers").await;
+    tab.press("ArrowLeft").await;
+    tab.wait_for(&format!("{json} === 'plants,flowers,ferns,animals'"))
+        .await;
+    tab.run(&fire("rename")).await;
+    tab.wait_for(&format!("{}.startsWith('Damask rose')", name("taxa")))
+        .await;
+    tab.wait_for("document.querySelector('#bails-json tr[data-key=rose]') === null")
+        .await;
+    tab.press("ArrowRight").await;
+    tab.wait_for(&format!("{json} === 'plants,flowers,rose,ferns,animals'"))
+        .await;
+    assert!(tab.eval::<String>(&name("json")).await.starts_with("Damask rose"));
+
+    // A node that is gone leaves a tree that updates it, and another tells so once the user selects it.
+    tab.press("ArrowRight").await;
+    focused(&tab, "rose").await;
+    tab.run(&fire("lose")).await;
+    tab.wait_for(&format!("{json} === 'plants,flowers,ferns,animals'"))
+        .await;
+    focused(&tab, "ferns").await;
+    assert_eq!(tab.eval::<String>(taxa).await, "plants,flowers,rose,ferns,animals");
+    tab.click("#bails-taxa tr[data-key=rose] a.antilia-tree-content").await;
+    tab.wait_for("document.getElementById('bails-chosen').textContent === 'select rose is gone'")
+        .await;
+    tab.wait_for(&format!("{taxa} === 'plants,flowers,ferns,animals'"))
+        .await;
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

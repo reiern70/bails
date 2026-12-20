@@ -39,6 +39,12 @@ export function copyPart(host: HTMLElement, name: string): DocumentFragment {
 	return template ? document.importNode(template.content, true) : document.createDocumentFragment();
 }
 
+/** The id of the element of the node `key` of a tree or a tree grid made from JSON, as the server writes it. */
+export function nodeId(host: HTMLElement, key: string): string {
+	const digits = Array.from(new TextEncoder().encode(key), (byte) => byte.toString(16).padStart(2, '0')).join('');
+	return `${host.getAttribute('data-antilia-tree-nodes') ?? ''}${digits}`;
+}
+
 /** The value at `path` of a node's fields, as text. */
 function valueOf(data: unknown, meta: Record<string, string>, path: string): string {
 	if (path.startsWith('@')) {
