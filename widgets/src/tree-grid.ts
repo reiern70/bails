@@ -36,8 +36,8 @@ const OWN_CLICK = 'input, select, textarea, button, label, .antilia-col-resizer'
 /** A level, as the server writes them. */
 const LEVEL_PATTERN = /^\d{1,2}$/;
 
-/** A height in whole pixels. */
-const HEIGHT_PATTERN = /^\d{1,4}$/;
+/** A height, as the server writes them: `240px`, `100%` or `80vh`. */
+const HEIGHT_PATTERN = /^\d{1,4}(px|%|vh)$/;
 
 /** The function the server calls once it rendered a row again, alone (#1192). */
 const UPDATED_CALL = 'antilia-tree-grid-node-updated';
@@ -250,7 +250,7 @@ function select(row: HTMLTableRowElement): void {
 function prepare(grid: HTMLElement): void {
 	const height = grid.getAttribute('data-antilia-height') ?? '';
 	if (HEIGHT_PATTERN.test(height)) {
-		grid.style.height = `${height}px`;
+		grid.style.height = height;
 	}
 	for (const row of rowsOf(grid)) {
 		row.querySelector<HTMLElement>('.antilia-tree-row')?.style.setProperty('--antilia-tree-level', String(levelOf(row)));

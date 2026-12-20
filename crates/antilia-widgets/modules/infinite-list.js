@@ -1,5 +1,5 @@
 /* Bails' own browser side of the widgets of antilia-widgets, built from widgets/src/infinite-list.ts by widgets/scripts/build.mjs. Apache-2.0. */
-const LIST='[data-antilia-infinite-list]';const ENTRY='article[data-key]';const MORE='a.json-infinite-list-more';const STATUS='[role="status"]';const ACTION='[data-dt-action]';const OWN_CLICK='a[href], button, input, select, textarea, label, summary, [contenteditable]';const SCROLLING='json-infinite-list--scrolling';const LOADING='json-infinite-list-loading';const MORE_ACTION='_antilia-more';const TOP_CALL='antilia-infinite-list-top';const ADDED_CALL='antilia-infinite-list-added';const TIMER_EVENT='timer';const MOST_SENT=1024;const loading=new Set();const failed=new WeakSet();let scanning=false;const observers=new Map();function listOf(element){return element.closest(LIST);}
+const LIST='[data-antilia-infinite-list]';const ENTRY='article[data-key]';const MORE='a.json-infinite-list-more';const STATUS='[role="status"]';const ACTION='[data-dt-action]';const OWN_CLICK='a[href], button, input, select, textarea, label, summary, [contenteditable]';const SCROLLING='json-infinite-list--scrolling';const HEIGHT_PATTERN=/^\d{1,4}(px|%|vh)$/;const LOADING='json-infinite-list-loading';const MORE_ACTION='_antilia-more';const TOP_CALL='antilia-infinite-list-top';const ADDED_CALL='antilia-infinite-list-added';const TIMER_EVENT='timer';const MOST_SENT=1024;const loading=new Set();const failed=new WeakSet();let scanning=false;const observers=new Map();function listOf(element){return element.closest(LIST);}
 function entriesOf(list){return Array.from(list.querySelectorAll(ENTRY)).filter((entry)=>listOf(entry)===list);}
 function send(list,action,key){if(action.length>MOST_SENT||(key!==null&&key.length>MOST_SENT)){return false;}
 const fields={action};if(key!==null){fields.key=key;}
@@ -13,7 +13,8 @@ function done(list){loading.delete(list);list.setAttribute('aria-busy','false');
 function seen(entries){for(const entry of entries){const list=entry.isIntersecting?listOf(entry.target):null;if(list){more(list,false);}}}
 function observer(root){let found=observers.get(root);if(!found){found=new IntersectionObserver(seen,{root,rootMargin:'0px 0px 80px 0px'});observers.set(root,found);}
 return found;}
-function scan(){scanning=false;if(typeof IntersectionObserver!=='function'){return;}
+function scan(){scanning=false;for(const list of document.querySelectorAll(`${LIST}[data-antilia-height]`)){const height=list.getAttribute('data-antilia-height')??'';if(HEIGHT_PATTERN.test(height)){list.style.height=height;}}
+if(typeof IntersectionObserver!=='function'){return;}
 for(const each of observers.values()){each.disconnect();}
 observers.clear();for(const list of document.querySelectorAll(LIST)){const link=list.querySelector(`:scope > ${MORE}`);if(link){observer(list.classList.contains(SCROLLING)?list:null).observe(link);}}}
 function rescan(){if(!scanning){scanning=true;queueMicrotask(scan);}}

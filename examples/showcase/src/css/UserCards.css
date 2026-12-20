@@ -1,8 +1,4 @@
-/* What Advanced Widgets' demo sets by its list's height and draws with buttons, which are links here. */
-.user-list-demo__cards {
-	height: 70vh;
-}
-
+/* What Advanced Widgets' demo draws with buttons, which are links here. */
 .user-list-demo__toolbar .ant-data-table-button {
 	text-decoration: none;
 }

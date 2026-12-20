@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use antilia_widgets::infinite_list::{self, InfiniteList, repaint_entry};
-use antilia_widgets::table::{self, Reading, TableData, TableState};
+use antilia_widgets::table::{self, BodyHeight, Reading, TableData, TableState};
 use antilia_widgets::{Dialog, DialogState, Dropdown};
 use bails::ajax::AjaxAttributes;
 use bails::data::{DataProvider, Query, Sort, Written};
@@ -270,7 +270,7 @@ impl DataPage for JsonListPage {
             .on_submit(|page: &mut View, cx| page.start_over(cx)),
             users: InfiniteList::new(InState(lens!(JsonList => users)), |page: &View| &page.data().users)
                 .label("list-users")
-                .scrolling()
+                .height(BodyHeight::Window(70))
                 .pushed(progress::TOPIC)
                 .entry_action("details")
                 .action("details", |page: &mut View, card: &Card, cx| {

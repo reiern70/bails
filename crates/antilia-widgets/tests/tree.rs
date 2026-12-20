@@ -2,6 +2,7 @@
 //! actions the browser sends by Ajax or follows as links, a JSON tree's children read from its resource, and what it
 //! refuses.
 
+use antilia_widgets::table::BodyHeight;
 use antilia_widgets::tree::update_node;
 use antilia_widgets::{Icon, Tree, TreeProvider, TreeState, WidgetTextsExt};
 use bails::text::Texts;
@@ -148,6 +149,7 @@ impl Page for TreesPage {
                 }),
             json: Tree::new(lens!(Garden => json), Taxa { empty: false })
                 .json()
+                .height_of(BodyHeight::Parent(100))
                 .node_icon(own_icon),
             bare: Tree::new(lens!(Garden => bare), Taxa { empty: true }),
             chosen: Label::new(|garden: &Garden| garden.chosen.clone()).with_markup_id(),
@@ -238,7 +240,7 @@ async fn the_tree_writes_its_nodes_a_branch_open_holding_its_children() {
     let html = written(&tester, "taxa");
     for part in [
         r#"class="antilia-tree antilia-tree--scrolling""#,
-        r#"data-antilia-height="240""#,
+        r#"data-antilia-height="240px""#,
         r#"data-antilia-tree-open-on-select="" data-antilia-tree-select-branches="""#,
         r#"data-bails-on-toggle="/trees?e=taxa.toggle""#,
         r#"data-bails-on-action="/trees?e=taxa.action""#,
@@ -390,6 +392,7 @@ async fn a_json_tree_writes_its_templates_and_where_its_children_are() {
     for part in [
         r#"data-antilia-tree-expand="Expand" data-antilia-tree-collapse="Collapse""#,
         r#"data-antilia-tree-children="/trees?r=json.children""#,
+        r#"data-antilia-height="100%""#,
         r#"Cat (2)</a>"#,
         r#"<template class="antilia-tree-template" data-antilia-tree-part="node">{{name}} ({{@level}})</template>"#,
         r#"<template class="antilia-tree-template" data-antilia-tree-part="folder-open"><svg"#,

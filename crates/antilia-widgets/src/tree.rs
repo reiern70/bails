@@ -43,6 +43,7 @@ use bails::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::table::BodyHeight;
 use crate::table::template::fill;
 use crate::tree_grid::{TreeIcons, TreeProvider};
 use crate::{Icon, assets, modules};
@@ -93,7 +94,7 @@ const TREE_ATTRIBUTE: &str = "data-antilia-tree";
 /// The attribute of the URL of a JSON tree's children.
 const CHILDREN_ATTRIBUTE: &str = "data-antilia-tree-children";
 
-/// The attribute of a tree's height in pixels, which its module sets.
+/// The attribute of a tree's height, `240px`, `100%` or `80vh`, which its module sets.
 const HEIGHT_ATTRIBUTE: &str = "data-antilia-height";
 
 /// The attribute of a tree that opens a branch as it selects it.
@@ -226,7 +227,7 @@ pub struct Tree<S, P: TreeProvider<S>, L> {
     select_branches: bool,
     open_on_select: bool,
     json: bool,
-    height: Option<u32>,
+    height: Option<BodyHeight>,
     icons: Box<dyn Fn(&S) -> TreeIcons + Send + Sync>,
     node_icon: Option<Box<NodeIcon<S, P::Node>>>,
     on_select: Option<NodeHandler<S, P::Node>>,
@@ -278,8 +279,16 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
     }
 
     /// The same tree, `pixels` high, whose nodes scroll in Advanced Widgets' scroll bars.
-    pub fn height(mut self, pixels: u32) -> Self {
-        self.height = Some(pixels.min(MOST_HEIGHT));
+    pub fn height(self, pixels: u32) -> Self {
+        self.height_of(BodyHeight::Pixels(
+            u16::try_from(pixels.min(MOST_HEIGHT)).unwrap_or(u16::MAX),
+        ))
+    }
+
+    /// The same tree, `height` high, in pixels or hundredths of its parent's or the window's height, whose nodes
+    /// scroll in Advanced Widgets' scroll bars.
+    pub fn height_of(mut self, height: BodyHeight) -> Self {
+        self.height = Some(height);
         self
     }
 
@@ -934,7 +943,7 @@ where
         cx.set_attribute(TREE_ATTRIBUTE, "");
         if let Some(height) = self.height {
             cx.append_attribute("class", "antilia-tree--scrolling", " ");
-            cx.set_attribute(HEIGHT_ATTRIBUTE, &height.to_string());
+            cx.set_attribute(HEIGHT_ATTRIBUTE, &height.value());
             cx.set_attribute(crate::scrollbar::SCROLLBAR_ATTRIBUTE, "");
         }
         if self.open_on_select {
