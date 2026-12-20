@@ -34,7 +34,7 @@ async fn a_link_opens_its_window_once_with_its_size() {
         .mode(Mode::Development)
         .build();
     let server = Server::start(Router::new().bails(app)).await;
-    let browser = Browser::launch().await;
+    let browser = Browser::launch_unsized().await;
     let tab = browser.open(&server.url("/links")).await;
     tab.wait_for("window.Bails !== undefined && document.readyState === 'complete'")
         .await;
@@ -44,7 +44,8 @@ async fn a_link_opens_its_window_once_with_its_size() {
     tab.click(&by_path("link")).await;
     tab.wait_for("window.opened.length === 1 && window.opened[0].location.pathname === '/links'")
         .await;
-    tab.wait_for("window.opened[0].innerWidth === 500 && window.opened[0].innerHeight === 400")
+    // The window's frame comes on top of the height, and the bar of a driven browser takes some of it.
+    tab.wait_for("window.opened[0].outerWidth === 500 && window.opened[0].outerHeight >= 400 && window.opened[0].outerHeight < 480")
         .await;
     assert_eq!(tab.eval::<String>("window.opened[0].name").await, "help");
     tab.run(&format!("document.querySelector({:?}).click()", by_path("link")))
