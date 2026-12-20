@@ -333,7 +333,7 @@ const CLASS: &str = "antilia-crud";
 const TABLE_CLASS: &str = "antilia-crud-table";
 
 /// The rows a page shows when the panel is not told otherwise.
-const ROWS_PER_PAGE: u64 = 10;
+const ROWS_PER_PAGE: u64 = 25;
 
 /// The texts of the panel's messages; those of a record that [`Crud::describe`] names end with `-record`.
 const ADDED: &str = "antilia-crud-added";

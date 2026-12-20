@@ -450,6 +450,7 @@ impl DataPage for ShopInFormPage {
                 products: Crud::new(PRODUCTS, InState(lens!(Order => products)), |page: &OrderView| {
                     &page.data().products
                 })
+                .rows_per_page(PER_PAGE)
                 .with_children(shop_in_form_view::page::Products {
                     columns: Columns::new(shop_in_form_view::page::products::Columns {
                         name: Column::new(fields!(Product: name)),

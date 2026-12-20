@@ -98,7 +98,7 @@ impl DataPage for ShopPage {
     }
 
     async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<TableData<Item>> {
-        shop.items.rows(&ITEMS, 10, cx).await
+        shop.items.rows(&ITEMS, 25, cx).await
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
@@ -143,7 +143,7 @@ impl DataPage for LargeShopPage {
     }
 
     async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<TableData<Item>> {
-        shop.items.rows(&ITEMS, 10, cx).await
+        shop.items.rows(&ITEMS, 25, cx).await
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {

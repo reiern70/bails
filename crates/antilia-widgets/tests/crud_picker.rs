@@ -157,14 +157,14 @@ impl DataPage for ShopPage {
 
     async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Rows> {
         Ok(Rows {
-            items: shop.items.rows(&ITEMS, 10, cx).await?,
+            items: shop.items.rows(&ITEMS, 25, cx).await?,
             makers: if shop.makers.is_picking() {
-                shop.makers.rows(&MAKER_ROWS, 10, cx).await?
+                shop.makers.rows(&MAKER_ROWS, 25, cx).await?
             } else {
                 TableData::default()
             },
             countries: if shop.countries.is_picking() {
-                shop.countries.rows(&COUNTRY_ROWS, 10, cx).await?
+                shop.countries.rows(&COUNTRY_ROWS, 25, cx).await?
             } else {
                 TableData::default()
             },
