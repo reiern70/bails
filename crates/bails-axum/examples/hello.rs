@@ -15,8 +15,8 @@ use std::net::SocketAddr;
 
 use axum::Router;
 use bails::{
-    Answer, App, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Resource, ResourceContext, Result,
-    template,
+    Answer, App, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Resource, ResourceContext,
+    Result, template,
 };
 use bails_axum::RouterExt;
 use serde::{Deserialize, Serialize};
