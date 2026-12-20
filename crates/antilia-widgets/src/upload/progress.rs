@@ -27,7 +27,7 @@ const TEXTS: &[(&str, &str, &[&str])] = &[
     ("blocked", "antilia-uploader-blocked", &[]),
 ];
 
-/// The bar of the uploads of its form, sent by an Ajax submit, or of an
+/// The bar of the uploads of its form, or of an
 /// [`UploadToResourceField`](super::UploadToResourceField): on a `<div>`, hidden until an upload starts.
 #[derive(Clone, Debug, Default)]
 pub struct UploadProgressBar {

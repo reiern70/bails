@@ -819,6 +819,65 @@ async fn the_files_chosen_and_the_images_dropped_are_received() {
     assert!(browser.take_violations().is_empty());
 }
 
+/// Chooses a text file of `size` bytes in the picker of the form the page posts.
+async fn choose_sized(tab: &Tab, size: usize) {
+    tab.run(&format!(
+        "(() => {{
+            const files = new DataTransfer();
+            files.items.add(new File([new Uint8Array({size})], 'notes.txt', {{ type: 'text/plain' }}));
+            const input = document.querySelector('#upload-files-control');
+            input.files = files.files;
+            input.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        }})()"
+    ))
+    .await;
+    tab.wait_for("byPath('cases:form_case:form:selection')?.textContent.startsWith('Chosen: 1 · ')")
+        .await;
+    tab.wait_for(IDLE).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_form_posted_whole_stays_while_its_files_break_a_limit_and_shows_its_bar_while_they_go() {
+    let (server, browser, tab) = page("/upload").await;
+    let posts = || {
+        server
+            .exchanges()
+            .iter()
+            .filter(|exchange| exchange.method == http::Method::POST && !exchange.is_ajax())
+            .count()
+    };
+    let bar = "byPath('cases:form_case:form:progress')";
+    tab.run("window.unloaded = false").await;
+
+    choose_sized(&tab, 11 * 1024 * 1024).await;
+    tab.click(&by_path("cases:form_case:form:submit")).await;
+    tab.wait_for(&format!(
+        "{bar}.hidden === false && {bar}.getAttribute('data-state') === 'failed' && \
+         {bar}.textContent.includes('notes.txt')"
+    ))
+    .await;
+    assert_eq!(posts(), 0, "no byte of the file went");
+    assert!(tab.eval::<bool>("window.unloaded === false").await, "the page stays");
+
+    choose_sized(&tab, 400_000).await;
+    crate::uploads::throttle(&tab, Some(100_000.0)).await;
+    tab.click(&by_path("cases:form_case:form:submit")).await;
+    tab.wait_for(&format!(
+        "window.unloaded === false && {bar}.getAttribute('data-state') === 'running' && \
+         !{bar}.querySelector('progress').hasAttribute('value')"
+    ))
+    .await;
+    crate::uploads::throttle(&tab, None).await;
+    tab.wait_for("window.unloaded === undefined && document.readyState === 'complete'")
+        .await;
+    started(&tab).await;
+    tab.wait_for("byPath('received').querySelectorAll('tbody tr').length === 1")
+        .await;
+    assert_eq!(posts(), 1);
+    assert!(browser.take_violations().is_empty());
+}
+
 /// The JavaScript expression of the hooks the log shows, by their names.
 const HOOKS: &str = "[...document.querySelectorAll('#upload-hook-log li code')].map((hook) => hook.textContent).join()";
 
