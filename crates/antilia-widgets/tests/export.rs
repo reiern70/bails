@@ -169,6 +169,49 @@ impl DataPage for SelectedPage {
     }
 }
 
+/// The page of an Excel export with a title and a caption, whose filter keeps the names with an `n`.
+struct CaptionedPage;
+
+impl DataPage for CaptionedPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown {
+            people: TableState::new("n".to_owned()),
+        })
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        AllPage::load(shown, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let table = AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people)
+            .columns(exported_view::People {
+                number: Column::new(fields!(Person: id)).header("number"),
+                name: Column::new(fields!(Person: name)).header("name"),
+                city: Column::new(fields!(Person: city)).header("city"),
+                born: Column::new(fields!(Person: born)).header("born"),
+                score: Column::new(fields!(Person: score)).header("score"),
+                tags: Column::new(fields!(Person: tags)).header("tags"),
+            })
+            .export(
+                Export::xlsx(PEOPLE.clone())
+                    .title(|filter, cx| Ok(format!("{}: {filter}", cx.text("name")?)))
+                    .caption(|filter, _| {
+                        Ok(vec![
+                            "=People".to_owned(),
+                            String::new(),
+                            format!("Names with {filter}"),
+                        ])
+                    }),
+            );
+        Box::new(ExportedView { people: table })
+    }
+}
+
 const TEXTS: &str = "
 name = Name
 number = Number
@@ -188,6 +231,7 @@ fn tester() -> Tester {
         .mount::<AllPage>("/people")
         .mount::<ExportedPage<2>>("/two")
         .mount::<SelectedPage>("/selected")
+        .mount::<CaptionedPage>("/captioned")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -414,6 +458,25 @@ async fn an_excel_workbook_types_its_cells_with_a_header_frozen_and_filtering() 
     assert!(!strings.contains("'=Cid"), "a text is never escaped in Excel");
     assert!(styles.contains("formatCode=\"0.0\""), "{styles}");
     assert!(styles.contains("<b/>"), "the header and the footer are bold: {styles}");
+}
+
+#[tokio::test]
+async fn a_title_names_the_sheet_and_a_caption_goes_above_the_header() {
+    let mut tester = tester();
+    tester.start::<CaptionedPage>(()).await;
+
+    let (_, _, bytes) = export(&mut tester, "xlsx").await;
+    let (workbook, sheet, strings, _) = unzipped(&bytes);
+    assert!(workbook.contains("name=\"Name  n\""), "{workbook}");
+    for text in ["=People", "Names with n"] {
+        assert!(strings.contains(&format!(">{text}<")), "{text}: {strings}");
+    }
+    assert!(!sheet.contains("<f>"), "no formula: {sheet}");
+    assert!(sheet.contains("<c r=\"A1\" s="), "the first line has a format: {sheet}");
+    assert!(sheet.contains("<c r=\"A3\" t="), "the other lines have none: {sheet}");
+    assert!(!sheet.contains("r=\"A2\"") && !sheet.contains("r=\"A4\""), "{sheet}");
+    assert!(sheet.contains("ySplit=\"5\""), "the header is frozen: {sheet}");
+    assert!(sheet.contains("<autoFilter ref=\"A5:F7\"/>"), "{sheet}");
 }
 
 #[tokio::test]
