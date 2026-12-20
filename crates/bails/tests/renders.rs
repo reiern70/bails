@@ -705,27 +705,19 @@ async fn an_event_sent_as_the_page_is_left_saves_over_its_version_and_spends_no_
             ("bails-leaving", "1"),
         ];
         let ajax = [("bails-ajax", "1")];
-        // A store in the page keeps nothing for the URL to find.
-        let kept = |count| {
-            if matches!(kind, Kind::Spending | Kind::Forgetful) {
-                count
-            } else {
-                0
-            }
-        };
 
         let left = browser.post("/renders?e=bump.click", &form, &ajax).await;
         assert_eq!(left.status, StatusCode::OK, "{kind:?}: {}", left.body);
-        assert_eq!(browser.count(&url).await, kept(1), "{kind:?}");
+        assert_eq!(browser.count(&url).await, 1, "{kind:?}");
 
         // The page stayed after all: its render is not spent.
         let added = browser.fire(&page, "add.click").await;
-        assert_eq!(browser.count(added.location()).await, kept(1) + 1, "{kind:?}");
+        assert_eq!(browser.count(added.location()).await, 2, "{kind:?}");
         assert_eq!(runs.count(), 2, "{kind:?}");
 
         // The call on its way as the page was left spent the render: what goes after it is kept all the same.
         browser.post("/renders?e=bump.click", &form, &ajax).await;
-        assert_eq!(browser.count(&url).await, kept(2), "{kind:?}");
+        assert_eq!(browser.count(&url).await, 2, "{kind:?}");
 
         let forged = [
             ("bails-state", state.as_str()),
@@ -738,38 +730,72 @@ async fn an_event_sent_as_the_page_is_left_saves_over_its_version_and_spends_no_
         // Where its handler sends the browser is nobody's to follow, and the page stays what its URL shows.
         let away = browser.post("/renders?e=away.click", &form, &ajax).await;
         assert_eq!(away.status, StatusCode::OK, "{kind:?}: {}", away.body);
-        assert_eq!(browser.count(&url).await, kept(1002), "{kind:?}");
+        assert_eq!(browser.count(&url).await, 1002, "{kind:?}");
     }
 }
 
 #[tokio::test]
 async fn a_page_asked_for_again_waits_for_the_event_sent_as_it_was_left() {
-    let (browser, _, lights) = app(Kind::Spending, WAIT);
-    let page = browser.get("/renders").await;
-    let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
-    let url = format!("/renders?s={}", without_renders(&state));
-    let form = [
-        ("bails-state", state.as_str()),
-        ("bails-token", token.as_str()),
-        ("bails-leaving", "1"),
-    ];
-    lights.arm();
+    for kind in KINDS {
+        let (browser, _, lights) = app(kind, WAIT);
+        let page = browser.get("/renders").await;
+        let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
+        let url = format!("/renders?s={}", without_renders(&state));
+        let form = [
+            ("bails-state", state.as_str()),
+            ("bails-token", token.as_str()),
+            ("bails-leaving", "1"),
+        ];
+        lights.arm();
 
-    let (left, count, ()) = tokio::join!(
-        browser.post("/renders?e=bump.click", &form, &[("bails-ajax", "1")]),
-        async {
-            lights.holding().await;
-            browser.count(&url).await
-        },
-        async {
-            lights.holding().await;
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            lights.release();
-        },
-    );
+        let (left, count, ()) = tokio::join!(
+            browser.post("/renders?e=bump.click", &form, &[("bails-ajax", "1")]),
+            async {
+                lights.holding().await;
+                browser.count(&url).await
+            },
+            async {
+                lights.holding().await;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                lights.release();
+            },
+        );
 
-    assert_eq!(left.status, StatusCode::OK, "{}", left.body);
-    assert_eq!(count, 1);
+        assert_eq!(left.status, StatusCode::OK, "{kind:?}: {}", left.body);
+        assert_eq!(count, 1, "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_left_again_and_again_shows_the_last_of_it_under_each_of_its_urls() {
+    for kind in KINDS {
+        let (browser, _, _) = app(kind, WAIT);
+        let ajax = [("bails-ajax", "1")];
+        let state = browser.get("/renders").await.meta("bails-state");
+        let url = format!("/renders?s={}", without_renders(&state));
+        let mut urls = vec![url.clone()];
+        // More than the versions left that a session keeps, each from the page as the reload before showed it.
+        for count in 1..=20 {
+            let page = browser.get(urls.last().unwrap()).await;
+            let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
+            let form = [
+                ("bails-state", state.as_str()),
+                ("bails-token", token.as_str()),
+                ("bails-leaving", "1"),
+            ];
+            let left = browser.post("/renders?e=bump.click", &form, &ajax).await;
+            assert_eq!(left.status, StatusCode::OK, "{kind:?}: {}", left.body);
+            if count <= 10 {
+                assert_eq!(browser.count(&url).await, count, "{kind:?}");
+            }
+            let shown = browser.get(urls.last().unwrap()).await;
+            assert_eq!(shown.count(), count, "{kind:?}");
+            urls.push(format!("/renders?s={}", without_renders(&shown.meta("bails-state"))));
+        }
+        for url in &urls[10..] {
+            assert_eq!(browser.count(url).await, 20, "{kind:?}");
+        }
+    }
 }
 
 /// The id of the render the state token of an event carries: the first 8 bytes of the base64url after its `~`.

@@ -135,6 +135,9 @@ fn derive(secret: &[u8; 32], purpose: &[u8]) -> [u8; 32] {
 /// [`AppBuilder::spent_set`](crate::AppBuilder::spent_set) (#198), such as Redis's or a SQL database's: else a double
 /// submit whose two requests reach two servers runs twice.
 ///
+/// What an event sent as its page is left saves (#1219) has a token the page's URL does not name: the application
+/// remembers it in the server's memory, bounded, so a reload or the back button finds it there (#1289).
+///
 /// It [keeps](StateStore::keep) the version an event left as it was (#218) by giving back its token, the same, while
 /// the first key sealed it and more than half the time to live is left in it; else the application seals it anew.
 #[derive(Debug)]

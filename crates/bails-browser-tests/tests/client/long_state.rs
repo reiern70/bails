@@ -103,3 +103,41 @@ async fn when_the_client_does_not_load_the_first_click_brings_links_that_work() 
     }
     browser.close().await;
 }
+
+/// What an event sent as the page is left saves is there after a reload and on the way back (#1289).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_state_saved_as_the_page_is_left_is_there_on_reload_and_back() {
+    let server = Server::start(router()).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/")).await;
+    tab.wait_for(&format!("{} === 'Loaded 0'", text_of("lazy"))).await;
+    tab.click(&by_path("more")).await;
+    tab.wait_for(&format!("{} === '1'", text_of("count"))).await;
+
+    // Twice: the second time from what the first saved, which the address does not name.
+    for (left, count) in [(1, 11), (2, 21)] {
+        tab.run("addEventListener('pagehide', () => Bails.leave(byPath('other'), 'click'))")
+            .await;
+        tab.go(&server.url("/?elsewhere")).await;
+        bails_browser_tests::eventually(
+            "the event sent as the page was left is answered",
+            async || {
+                let answered = |sent: &bails_browser_tests::Exchange| {
+                    sent.field("bails-leaving") == Some("1") && sent.status.is_some()
+                };
+                (server.ajax().iter().filter(|sent| answered(sent)).count() == left).then_some(())
+            },
+            String::new,
+        )
+        .await;
+        tab.run("history.back()").await;
+        tab.wait_for(&format!("{} === '{count}'", text_of("count"))).await;
+        tab.wait_for(&format!("{} === 'Loaded {count}'", text_of("lazy"))).await;
+        tab.run("window.before = true; location.reload()").await;
+        tab.wait_for(&format!("!window.before && {} === '{count}'", text_of("count")))
+            .await;
+        tab.wait_for(&format!("{} === 'Loaded {count}'", text_of("lazy"))).await;
+    }
+    browser.close().await;
+}
