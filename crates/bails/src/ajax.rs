@@ -238,6 +238,13 @@ pub const BASE_META: &str = "bails-base";
 /// answers as the resource the ticket names, once and for a short while.
 pub const DOWNLOAD_PATH: &str = "/_bails/download";
 
+/// The path of the error page of a failed Ajax request (#1138), `/_bails/error?e=<error>`, with the error sealed.
+pub const ERROR_PATH: &str = "/_bails/error";
+
+/// The header of a failed Ajax answer that gives the URL of its error page (#1138), in an application with
+/// [`AjaxErrors::Page`](crate::app::AjaxErrors::Page).
+pub const ERROR_PAGE_HEADER: &str = "bails-error-page";
+
 /// The query parameter of a download's URL that holds its ticket: `/_bails/download?t=<ticket>` (#179).
 pub const TICKET_PARAM: &str = "t";
 
@@ -348,6 +355,20 @@ pub struct AjaxResponse {
     /// [`AppBuilder::debug_bar`](crate::AppBuilder::debug_bar), never in production.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub debug: Option<DebugSizes>,
+
+    /// The application's own figures in the debug bar after the event (#1149), in order: the ones of
+    /// [`AppBuilder::debug_figure`](crate::AppBuilder::debug_figure), with `debug` alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub figures: Vec<DebugFigure>,
+}
+
+/// A figure of the application's own in the debug bar (#1149), both shown as text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DebugFigure {
+    /// What it is: `queries`.
+    pub name: String,
+    /// Its value: `12`.
+    pub value: String,
 }
 
 /// What the debug bar of an application in development shows of a page (#184): sizes and its version, never an id, a
@@ -380,6 +401,7 @@ impl Default for AjaxResponse {
             redirect: None,
             reload: false,
             debug: None,
+            figures: Vec::new(),
         }
     }
 }

@@ -540,6 +540,8 @@ pub enum Resolved {
     Download,
     /// One of Bails' assets, as the JavaScript client (#61).
     Asset,
+    /// The error page of a failed Ajax request (#1138).
+    AjaxError,
     /// A page's stream of pushes (#13).
     Push,
     /// A page's socket (#14).
