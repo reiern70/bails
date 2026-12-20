@@ -2905,7 +2905,16 @@ async fn a_desktops_grid_edits_a_user_by_its_last_name_and_asks_before_its_windo
     assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
     tab.click(".user-edit input").await;
     tab.type_text("Zoe").await;
-    assert!(tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
+    let asks = tab.eval::<bool>(ASKS_BEFORE_LEAVING).await;
+    // It failed twice in CI only (#1259): a failure tells whether the text or the question was lost.
+    let seen: String = tab
+        .eval(&format!(
+            "JSON.stringify({{ value: {field}?.value, written: {field}?.defaultValue, \
+             focused: document.activeElement?.outerHTML.slice(0, 200), \
+             window: {bean}.cloneNode(false).outerHTML }})"
+        ))
+        .await;
+    assert!(asks, "the page does not ask: {seen}");
 
     // The form covers the page: the window closes by its own button, as the keyboard presses it.
     tab.run(&format!("{bean}.querySelector('[data-action=close]').click()"))
