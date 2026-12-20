@@ -159,3 +159,24 @@ fn a_symbolic_link_is_followed_only_inside_the_folder() {
     }
     assert!(folder.find("manual/a b.html").is_ok());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_symbolic_link_to_a_hidden_file_is_found_only_when_asked() {
+    use std::os::unix::fs::symlink;
+
+    let disk = Disk::new("hidden-links");
+    let served = disk.0.join("served");
+    symlink(".env", served.join("shown.txt")).unwrap();
+    symlink("guide/.git", served.join("history")).unwrap();
+    // The folder itself may be below a hidden one.
+    fs::create_dir(disk.0.join(".private")).unwrap();
+    fs::write(disk.0.join(".private/page.txt"), "page").unwrap();
+
+    for path in ["shown.txt", "history/config"] {
+        let error = disk.folder().find(path).expect_err(path);
+        assert_eq!(error.kind(), ErrorKind::NotFound, "`{path}`");
+        assert!(disk.folder().with_hidden().find(path).is_ok(), "`{path}`");
+    }
+    assert!(Folder::new(disk.0.join(".private")).find("page.txt").is_ok());
+}

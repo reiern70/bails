@@ -40,7 +40,8 @@ const YEAR_10_000: Duration = Duration::from_secs(253_402_300_800);
 /// Wicket's `FileSystemResourceReference`.
 ///
 /// Only a file below the folder is served: a path with `..`, an absolute one, one through a symbolic link that leaves
-/// the folder, and one of a hidden file, whose name or folder starts with a dot, are not found, as a missing file is.
+/// the folder, and one of a hidden file, whose name or folder starts with a dot, also when a symbolic link of another
+/// name leads to it (#1316), are not found, as a missing file is.
 /// The content type is that of the extension.
 ///
 /// A browser shows a file as a page of the application, so an `.html` or an `.svg` from the users runs its scripts as
@@ -82,7 +83,7 @@ impl Folder {
     }
 
     /// The same folder, whose hidden files are found too: those whose name, or a folder's on the way, starts with a
-    /// dot.
+    /// dot. A volume Kubernetes mounts from a ConfigMap needs it, as its files are symbolic links into a hidden folder.
     pub fn with_hidden(mut self) -> Self {
         self.hidden = true;
         self
@@ -105,7 +106,10 @@ impl Folder {
             .canonicalize()
             .map_err(|error| not_found().with_source(error))?;
         // Never opens what is no file, as a pipe, which would wait for its writer.
-        if found.starts_with(&root) && found.is_file() {
+        let below = found
+            .strip_prefix(&root)
+            .is_ok_and(|below| self.hidden || !is_hidden(below));
+        if below && found.is_file() {
             Ok(found)
         } else {
             Err(not_found())
@@ -131,6 +135,12 @@ impl Folder {
         let plain = matches!((parts.next(), parts.next()), (Some(Part::Normal(name)), None) if name == part);
         plain && !part.contains(['\\', '\0', ':']) && (self.hidden || !part.starts_with('.'))
     }
+}
+
+/// Whether a name on `path` starts with a dot.
+fn is_hidden(path: &Path) -> bool {
+    path.components()
+        .any(|part| part.as_os_str().as_encoded_bytes().starts_with(b"."))
 }
 
 /// Whether HTTP can write `time` as a date.
