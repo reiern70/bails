@@ -167,6 +167,9 @@ interface Editor {
 
 const editors = new Map<HTMLElement, Editor>();
 
+/** The property of a theme that says whether it is dark. */
+const COLOR_SCHEME = '--antilia-theme-color-scheme';
+
 /** The editor's look: the colors code-editor.css makes of the theme's. */
 const THEME = EditorView.theme({
 	'&': {
@@ -196,7 +199,27 @@ const THEME = EditorView.theme({
 	'&.cm-focused .cm-matchingBracket': { backgroundColor: 'var(--antilia-code-editor-bracket)' },
 	'&.cm-focused .cm-nonmatchingBracket': { color: 'var(--antilia-code-editor-invalid)' },
 	'.cm-panels': { backgroundColor: 'var(--antilia-code-editor-panel-background)', color: 'inherit' },
-	'.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--antilia-code-editor-panel-button)' },
+	'.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--antilia-code-editor-border)' },
+	'.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--antilia-code-editor-border)' },
+	'.cm-placeholder': { color: 'var(--antilia-code-editor-gutter-text)' },
+	'.cm-textfield': {
+		backgroundColor: 'var(--antilia-code-editor-background)',
+		color: 'var(--antilia-code-editor-text)',
+		border: '1px solid var(--antilia-code-editor-border)',
+		borderRadius: '0.25em'
+	},
+	'.cm-button': {
+		backgroundImage: 'none',
+		backgroundColor: 'var(--antilia-code-editor-panel-button)',
+		color: 'var(--antilia-code-editor-text)',
+		border: '1px solid var(--antilia-code-editor-border)',
+		borderRadius: '0.25em'
+	},
+	'.cm-tooltip': {
+		backgroundColor: 'var(--antilia-code-editor-background)',
+		color: 'var(--antilia-code-editor-text)',
+		border: '1px solid var(--antilia-code-editor-border)'
+	},
 	'.cm-foldPlaceholder': {
 		backgroundColor: 'var(--antilia-code-editor-panel-button)',
 		border: 'none',
@@ -207,7 +230,8 @@ const THEME = EditorView.theme({
 		textDecoration: 'underline wavy var(--antilia-code-editor-invalid)',
 		textDecorationSkipInk: 'none'
 	},
-	'.cm-lintPoint-error:after': { borderBottomColor: 'var(--antilia-code-editor-invalid)' }
+	'.cm-lintPoint-error:after': { borderBottomColor: 'var(--antilia-code-editor-invalid)' },
+	'.cm-diagnostic-error': { borderLeftColor: 'var(--antilia-code-editor-invalid)' }
 });
 
 /** Text typed over a selection, put in by CodeMirror: Chrome's own edit writes a style attribute the CSP blocks (#552). */
@@ -566,6 +590,7 @@ function draw(host: HTMLElement): void {
 		EditorView.scrollMargins.of(coveredByBars),
 		EditorView.contentAttributes.of(name ? { 'aria-label': name } : {}),
 		THEME,
+		EditorView.darkTheme.of(getComputedStyle(host).getPropertyValue(COLOR_SCHEME).trim() === 'dark'),
 		keymap.of([
 			{ key: 'Mod-s', preventDefault: true, run: () => (send(host, 'code-save'), true) },
 			...closeBracketsKeymap,

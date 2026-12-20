@@ -312,6 +312,10 @@ where
     L: Binding<S, K, Value = T>,
     T: Convert + Send + Sync,
 {
+    fn always_required(&self) -> bool {
+        self.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],

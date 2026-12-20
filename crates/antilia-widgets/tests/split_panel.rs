@@ -119,6 +119,7 @@ async fn a_panel_writes_its_panes_its_divider_and_its_limits() {
         r#"data-antilia-collapse-first="Collapse the left pane""#,
         r#"data-antilia-restore="Restore both panes""#,
         "data-bails-on-split=",
+        r#"data-bails-ajax="{&quot;split&quot;:{&quot;nv&quot;:true}}""#,
     ] {
         assert!(html.contains(attribute), "{attribute} in {html}");
     }

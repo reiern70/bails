@@ -790,10 +790,14 @@ fn page_attribute(attribute: &bails_template::template::PageAttribute) -> PageAt
 
 /// The `LabelFor` of a `bails:for` (#316).
 fn label_for(label: &bails_template::template::LabelFor) -> LabelFor {
-    LabelFor::new(
+    let read = LabelFor::new(
         leak_slice(label.target.iter().map(|id| leak_str(id)).collect()),
         leak_str(&format!("{}:{}:{}", label.label, label.line, label.column)),
-    )
+    );
+    match &label.class {
+        Some(class) => read.with_class(leak_str(class)),
+        None => read,
+    }
 }
 
 /// The `MessageAttribute` of a `bails:message-…` attribute (#242).

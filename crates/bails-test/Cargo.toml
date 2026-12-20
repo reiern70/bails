@@ -22,6 +22,8 @@ http.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
 percent-encoding.workspace = true
+# The state of a component tested alone (#1140).
+postcard.workspace = true
 scraper.workspace = true
 serde.workspace = true
 serde_json.workspace = true
