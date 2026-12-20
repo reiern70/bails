@@ -673,6 +673,12 @@ impl<S, D, C: Component<S>> Submitter<Loaded<S, D>> for InState<C> {
             button.submit(&mut page.state, cx);
         }
     }
+
+    fn refuse(&self, page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
+        if let Some(FormPart::Button(button)) = self.0.form_part() {
+            button.refuse(&mut page.state, cx);
+        }
+    }
 }
 
 /// A child, held as a component of its own, so [`InState`] can wrap it, or so that it and those inside it are in the

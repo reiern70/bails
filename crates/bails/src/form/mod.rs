@@ -506,6 +506,13 @@ pub trait Submitter<S>: Send + Sync {
     /// Runs when the button submitted the form: when the input passed every check, or at once when the button does
     /// not [validate](Self::validates).
     fn submit(&self, state: &mut S, cx: &mut EventContext<'_>);
+
+    /// Runs when the form the button submitted refused the input, once its messages were added and before the forms'
+    /// own [`refuse`](FormHandler::refuse), with the state as the fields left it; what it changes in the state is
+    /// dropped with the input (#1152). Nothing by default.
+    fn refuse(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        let _ = (state, cx);
+    }
 }
 
 /// A handler of a form or a button.
@@ -831,8 +838,9 @@ impl<S, C: Children<S>> FormHandler<S> for Form<S, C> {
 ///
 /// It gets its name, which the browser sends when it submits the form, and `disabled` when it is disabled. Its body
 /// may hold other components, with [`with_children`](Self::with_children).
-pub struct Button<F, C = ()> {
+pub struct Button<F, C = (), E = NoRefusal> {
     handler: F,
+    refused: E,
     validates: bool,
     whole_page: bool,
     children: C,
@@ -847,6 +855,7 @@ impl<F> Button<F> {
     {
         Self {
             handler,
+            refused: NoRefusal,
             validates: true,
             whole_page: false,
             children: (),
@@ -854,7 +863,62 @@ impl<F> Button<F> {
     }
 }
 
-impl<F, C> Button<F, C> {
+/// What a button does when its form refuses the input: see [`Button::on_error`].
+pub trait OnRefusal<S>: Send + Sync {
+    /// Runs when the form the button submitted refused the input.
+    fn refused(&self, state: &mut S, cx: &mut EventContext<'_>);
+}
+
+/// The [`OnRefusal`] of a button without [`Button::on_error`]: nothing.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoRefusal;
+
+impl<S> OnRefusal<S> for NoRefusal {
+    fn refused(&self, _state: &mut S, _cx: &mut EventContext<'_>) {}
+}
+
+/// The [`OnRefusal`] of a button with [`Button::on_error`]: its handler.
+#[derive(Clone, Copy, Debug)]
+pub struct Refusal<H>(H);
+
+impl<S, H> OnRefusal<S> for Refusal<H>
+where
+    H: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
+{
+    fn refused(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        (self.0)(state, cx);
+    }
+}
+
+impl<F, C, E> Button<F, C, E> {
+    /// The same button, which runs `handler` when the form it submitted refused the input, before the forms'
+    /// [`on_error`](Form::on_error), as Wicket's `AjaxButton#onError` (#1152): two buttons of a form may each react in
+    /// their own way. The context acts for the button, and a handler that adds components keeps the page, as a form's
+    /// does. What it changes in the state is dropped with the input.
+    ///
+    /// ```
+    /// # use bails::Button;
+    /// # struct Person { name: String }
+    /// let save = Button::new(|_: &mut Person, _| {}).on_error(|_: &mut Person, cx| {
+    ///     cx.warning("Nothing was saved.");
+    ///     cx.add("feedback");
+    /// });
+    /// # fn of<C: bails::Component<Person>>(_: C) {}
+    /// # of(save);
+    /// ```
+    pub fn on_error<S, H>(self, handler: H) -> Button<F, C, Refusal<H>>
+    where
+        H: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
+    {
+        Button {
+            handler: self.handler,
+            refused: Refusal(handler),
+            validates: self.validates,
+            whole_page: self.whole_page,
+            children: self.children,
+        }
+    }
+
     /// The same button, which runs its handler at once, without reading, checking or writing the form's input: a
     /// Cancel button. The fields lose what the user typed.
     pub fn skip_validation(mut self) -> Self {
@@ -872,9 +936,10 @@ impl<F, C> Button<F, C> {
     }
 
     /// The same button, with `children` for the nested ids of its element.
-    pub fn with_children<D>(self, children: D) -> Button<F, D> {
+    pub fn with_children<D>(self, children: D) -> Button<F, D, E> {
         Button {
             handler: self.handler,
+            refused: self.refused,
             validates: self.validates,
             whole_page: self.whole_page,
             children,
@@ -882,13 +947,14 @@ impl<F, C> Button<F, C> {
     }
 }
 
-impl<F, C> WithChildren for Button<F, C> {
+impl<F, C, E> WithChildren for Button<F, C, E> {
     type Children = C;
 }
 
-impl<S, F, C> Component<S> for Button<F, C>
+impl<S, F, C, E> Component<S> for Button<F, C, E>
 where
     F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
+    E: OnRefusal<S>,
     C: Children<S>,
 {
     fn deaf() -> bool {
@@ -930,9 +996,10 @@ where
     }
 }
 
-impl<S, F, C> Submitter<S> for Button<F, C>
+impl<S, F, C, E> Submitter<S> for Button<F, C, E>
 where
     F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
+    E: OnRefusal<S>,
     C: Children<S>,
 {
     fn validates(&self) -> bool {
@@ -941,6 +1008,10 @@ where
 
     fn submit(&self, state: &mut S, cx: &mut EventContext<'_>) {
         (self.handler)(state, cx);
+    }
+
+    fn refuse(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        self.refused.refused(state, cx);
     }
 }
 
