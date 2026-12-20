@@ -2131,6 +2131,31 @@ impl<'r> RenderContext<'r> {
         self.urls.page_url()
     }
 
+    /// The [URL of the page](Self::page_url) with its query's parameter `name` set to `value`, in place of those it had:
+    /// `/settings?tab=billing`. It is sealed as every URL of the page when its URLs are
+    /// ([`AppBuilder::seal_urls`](crate::AppBuilder::seal_urls)), which a query written by hand after it is not.
+    pub fn page_url_with(&self, name: &str, value: &str) -> String {
+        let page = crate::current::answered().and_then(|scope| {
+            let target = scope.answering.as_ref()?.target.as_ref()?;
+            Some(target.type_id)
+        });
+        match self.routes {
+            Some(routes) => routes.with_query(page, self.page_url(), name, value),
+            None => crate::app::routes::with_query(self.page_url(), name, value),
+        }
+    }
+
+    /// Whether `url`, a URL this context wrote, has the path of the page being rendered, whatever the query of each.
+    /// Sealed URLs ([`AppBuilder::seal_urls`](crate::AppBuilder::seal_urls)) are compared by what they seal.
+    pub fn is_page_path(&self, url: &str) -> bool {
+        let clear = |url| match self.routes {
+            Some(routes) => routes.clear(url),
+            None => std::borrow::Cow::Borrowed(url),
+        };
+        let path = |url: &str| url.split(['?', '#']).next().unwrap_or_default().to_owned();
+        path(&clear(url)) == path(&clear(self.page_url()))
+    }
+
     /// The token of the page's subscription to `topic` (#13), for the component to write into the
     /// [`PUSH_ATTRIBUTE`](crate::push::PUSH_ATTRIBUTE) of its element, as
     /// [`ComponentExt::subscribe`](crate::ComponentExt::subscribe) does: the page gets the pushes to the topic while
@@ -2189,11 +2214,12 @@ impl<'r> RenderContext<'r> {
     /// The URL of the page at `route` that writes `written`, and whether the page being rendered is at it.
     fn current_link(&self, routes: &Routes, route: &Route, written: String) -> Result<(String, bool)> {
         let url = routes.mapped(route, written.clone())?;
-        let mut current = crate::app::routes::is_shown(&written, &url, self.page_url());
+        let page = routes.clear(self.page_url());
+        let mut current = crate::app::routes::is_shown(&written, &routes.clear(&url), &page);
         // The page shown may be at another of its paths (#1121).
         for other in routes.written_elsewhere(route, &written) {
-            current =
-                current || crate::app::routes::is_shown(&other, &routes.mapped(route, other.clone())?, self.page_url());
+            let mapped = routes.mapped(route, other.clone())?;
+            current = current || crate::app::routes::is_shown(&other, &routes.clear(&mapped), &page);
         }
         Ok((self.mounted_url(url), current))
     }
