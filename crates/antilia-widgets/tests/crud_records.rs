@@ -103,8 +103,8 @@ impl DataPage for LibraryPage {
 
     async fn load(library: &Library, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
-            books: library.books.rows(&BOOKS, 10, cx).await?,
-            tags: library.tags.rows(&TAGS, 10, cx).await?,
+            books: library.books.rows(&BOOKS, 25, cx).await?,
+            tags: library.tags.rows(&TAGS, 25, cx).await?,
         })
     }
 

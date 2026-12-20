@@ -90,10 +90,10 @@ impl DataPage for ShopPage {
 
     async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
-            customers: shop.customers.rows(&CUSTOMERS, 10, cx).await?,
+            customers: shop.customers.rows(&CUSTOMERS, 25, cx).await?,
             rentals: shop
                 .rentals
-                .detail_rows(&RENTALS, 10, &CUSTOMERS, shop.chosen.as_ref(), cx)
+                .detail_rows(&RENTALS, 25, &CUSTOMERS, shop.chosen.as_ref(), cx)
                 .await?,
         })
     }

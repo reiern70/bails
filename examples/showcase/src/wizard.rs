@@ -3,10 +3,8 @@
 use std::io::Read;
 
 use antilia_widgets::upload::{FileType, Upload, UploadField, Uploads};
-use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardButton, WizardState, title_id};
-use antilia_widgets::{
-    ButtonExt, ButtonOptions, ButtonVariant, Dialog, DialogSize, DialogState, Dropdown, Wizard, font_awesome,
-};
+use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardState, title_id};
+use antilia_widgets::{ButtonExt, ButtonOptions, Dialog, DialogSize, DialogState, Dropdown, Wizard, font_awesome};
 use bails::form::{ChoiceRenderer, Level};
 use bails::{
     Answer, Args, Component, ComponentExt, ComponentPath, Error, ErrorKind, EventContext, Form, Label, Link, Markup,
@@ -385,11 +383,9 @@ impl Page for WizardPage {
     }
 }
 
-/// A wizard of the page, with all its buttons, where the settings put them and the trail.
+/// A wizard of the page, its buttons and trail where the settings put them.
 fn styled(wizard: Wizard<WizardDemo>, state: &WizardDemo) -> Wizard<WizardDemo> {
     wizard
-        .buttons(&WizardButton::ALL)
-        .button_variant(WizardButton::Cancel, ButtonVariant::Ghost)
         .buttons_position(if state.buttons == "top" {
             ButtonsPosition::Top
         } else {

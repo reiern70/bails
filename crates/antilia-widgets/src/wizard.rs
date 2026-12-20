@@ -5,8 +5,8 @@
 //!
 //! The steps are the children of the wizard's element in the template, each a step, in their order: its `bails:id` is
 //! the step's key, and its element holds the step's fields and any other components. The wizard writes its form around
-//! the step shown: the title, the messages of the form ([`FeedbackPanel`]), the step and the buttons Previous, Next and
-//! Finish.
+//! the step shown: the trail of the steps visited, the title, the messages of the form ([`FeedbackPanel`]), the step and
+//! the buttons, as Advanced Widgets' (#1207).
 //!
 //! ```html
 //! <div bails:id="wizard">
@@ -18,7 +18,7 @@
 //!
 //! A step's title is the text of its key (#11), looked up as the wizard's texts are: `account = Your account` in the
 //! application's texts, or `wizard-account = Your account` in the bundle of the page's template. The buttons' texts are
-//! `antilia-wizard-previous`, `antilia-wizard-next` and `antilia-wizard-finish`. A step whose component is hidden
+//! `antilia-wizard-cancel`, `antilia-wizard-first`, `antilia-wizard-previous` and so on. A step whose component is hidden
 //! ([`ComponentExt::visible_when`]) is skipped: so steps are conditional, on what the steps before took.
 //!
 //! [`ComponentExt::visible_when`]: bails::ComponentExt::visible_when
@@ -34,8 +34,9 @@
 //!   every step shown, and runs the wizard's [handler](Wizard::on_finish).
 //! - A step says which buttons it shows and enables with [`Wizard::show_when`] and [`Wizard::enable_when`]: Finish shown
 //!   before the last step checks the state with the validators of the steps up to the one shown.
-//! - With [`Wizard::buttons`], also **Cancel**, which starts again and runs [`Wizard::on_cancel`]; **First**, as
-//!   Previous to the first step; **Last**, as Next to the last step; and the step's own ([`Wizard::button`]).
+//! - **Cancel**, a ghost button, starts again and runs [`Wizard::on_cancel`]; **First**, as Previous to the first step;
+//!   **Last**, as Next to the last step; and the step's own ([`Wizard::button`]). [`Wizard::buttons`] picks fewer,
+//!   [`Wizard::plain`] shows Previous, Next and Finish alone, where they have something to do.
 //!
 //! The key Enter in a field presses Next, or Finish where Next is not shown or not enabled. The Ajax answer of each
 //! button updates the wizard and puts the focus on the title of the step it shows; when the form refuses the input, it
@@ -267,9 +268,9 @@ pub enum ButtonsPosition {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TrailPosition {
     /// Nowhere.
-    #[default]
     None,
-    /// Above the step's title.
+    /// Above the step's title, as Advanced Widgets has it.
+    #[default]
     AboveTitle,
     /// In place of the step's title, which only screen readers read then.
     InTitle,
@@ -367,13 +368,13 @@ impl<S> Wizard<S> {
             on_finish: None,
             on_cancel: None,
             on_step_changed: None,
-            buttons: None,
+            buttons: Some(WizardButton::ALL.to_vec()),
             position: ButtonsPosition::Bottom,
-            trail: TrailPosition::None,
+            trail: TrailPosition::AboveTitle,
             title_level: 2,
             dialog: false,
             title_args: None,
-            variants: Vec::new(),
+            variants: vec![(WizardButton::Cancel, ButtonVariant::Ghost)],
             shown_when: Vec::new(),
             enabled_when: Vec::new(),
             own: Vec::new(),
@@ -451,16 +452,24 @@ impl<S, C> Wizard<S, C> {
         self
     }
 
-    /// The same wizard, with `buttons` as Advanced Widgets has them: each shown, disabled where it has nothing to do,
-    /// Finish on the last step alone, each with its icon; [`WizardButton::ALL`] for all of them. A step shows others with
+    /// The same wizard, with `buttons` in place of [`WizardButton::ALL`], as Advanced Widgets has them: each shown,
+    /// disabled where it has nothing to do, Finish on the last step alone, each with its icon. A step shows others with
     /// [`show_when`](Self::show_when).
     pub fn buttons(mut self, buttons: &[WizardButton]) -> Self {
         self.buttons = Some(buttons.to_vec());
         self
     }
 
-    /// The same wizard, whose button `button` is drawn as `variant` (#1053), as Advanced Widgets draws Cancel as a ghost
-    /// button; Next and Finish are primary buttons otherwise.
+    /// The same wizard, plain: Previous, Next and Finish without icons, each shown only where it has something to do, and
+    /// no trail, as Advanced Widgets' with those buttons alone.
+    pub fn plain(mut self) -> Self {
+        self.buttons = None;
+        self.trail = TrailPosition::None;
+        self
+    }
+
+    /// The same wizard, whose button `button` is drawn as `variant` (#1053); Cancel is a ghost button, as Advanced
+    /// Widgets draws it, Next and Finish are primary buttons and the rest plain otherwise.
     pub fn button_variant(mut self, button: WizardButton, variant: ButtonVariant) -> Self {
         self.variants.retain(|(other, _)| *other != button);
         self.variants.push((button, variant));

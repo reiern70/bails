@@ -123,7 +123,7 @@ impl DataPage for BookPage {
 
     async fn load(book: &Book, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
-            codes: book.codes.rows(&CODES, 10, cx).await?,
+            codes: book.codes.rows(&CODES, 25, cx).await?,
         })
     }
 

@@ -165,7 +165,7 @@ impl DataPage for ClubPage {
 
     async fn load(club: &Club, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
-            members: club.members.rows(&MEMBERS, 10, cx).await?,
+            members: club.members.rows(&MEMBERS, 25, cx).await?,
         })
     }
 
