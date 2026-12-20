@@ -113,7 +113,8 @@ impl<S, C: Component<S>> LookExt<S> for C {}
 ///   [name](Look::name);
 /// - Bootstrap's color mode, [`BOOTSTRAP_MODE_ATTRIBUTE`], `light` or `dark`: a theme of Bootstrap's colors gives its
 ///   own, and in a look made of Bootstrap's the theme's darkness gives it, as Advanced Widgets does; none under
-///   [`Theme::BROWSER`], whose darkness only the browser knows.
+///   [`Theme::BROWSER`], whose darkness only the browser knows;
+/// - the color modes of the application's own looks ([`Look::modes`]).
 ///
 /// It asks for the style sheets the application [brings](Self::brings), first, so the widgets' and the page's win
 /// over them; then the themes' and the look's.
@@ -201,6 +202,9 @@ where
         if let Some(look) = &look {
             cx.append_attribute("class", &look.element_classes(), " ");
             cx.set_attribute(LOOK_ATTRIBUTE, &look.name());
+            for (attribute, mode) in look.modes(theme.as_ref()) {
+                cx.set_attribute(attribute, mode);
+            }
         }
         if let Some(mode) = bootstrap_mode(theme.as_ref(), look.as_ref()) {
             cx.set_attribute(BOOTSTRAP_MODE_ATTRIBUTE, mode);
