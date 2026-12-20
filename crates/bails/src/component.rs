@@ -1925,6 +1925,13 @@ impl<'r> RenderContext<'r> {
         message.text_in(self.texts, &language, locale)
     }
 
+    /// The text `key`, as [`text`](Self::text); `None` when there is no such text.
+    pub(crate) fn try_text(&self, key: &str) -> Result<Option<String>> {
+        let (language, locale) = self.texts.of_component(self.given(), &self.language, self.locale());
+        self.texts
+            .try_find(&language, locale, &self.scope, &self.path, key, None)
+    }
+
     fn find_text(&self, key: &str, args: Option<&Args>) -> Result<String> {
         let (language, locale) = self.texts.of_component(self.given(), &self.language, self.locale());
         self.texts.find(&language, locale, &self.scope, &self.path, key, args)

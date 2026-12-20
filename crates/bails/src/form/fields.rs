@@ -6,8 +6,8 @@ use std::marker::PhantomData;
 
 use super::{
     Bounds, Checked, Checks, ChoiceGroup, ChoiceGroups, Convert, Converter, DisabledValues, DisabledWhen, Field,
-    FormPart, INVALID_CLASS, MessageText, NeverDisabled, RESERVED_NAMES, TypeConverter, Unchecked, Ungrouped,
-    ValidationError, Validator, bounds, option_groups::DisabledOrGrouped,
+    FormPart, INVALID_CLASS, MessageText, NeverDisabled, OptionalChoice, RESERVED_NAMES, TypeConverter, Unchecked,
+    Ungrouped, ValidationError, Validator, bounds, option_groups::DisabledOrGrouped,
 };
 use crate::{
     Binding, BoxFuture, Component, Error, ErrorKind, Markup, Model, PageContext, Place, RenderContext, Result,
@@ -775,7 +775,8 @@ where
 /// It replaces the element's body with an `<option>` for each choice, the one equal to the state's value (by its
 /// option's value) selected. Input that is none of the choices is the error `not-a-choice`. A choice that may be left
 /// empty is an `Option`, with `None` among the choices as the option of value `""`: required, the field refuses it.
-/// [`groups`](Self::groups) puts its choices into `<optgroup>`s.
+/// [`groups`](Self::groups) puts its choices into `<optgroup>`s. An [`optional`](Self::optional) one writes the empty
+/// option itself.
 ///
 /// ```
 /// use bails::{DropDownChoice, lens};
@@ -804,13 +805,13 @@ where
 /// # of(country);
 /// ```
 pub struct DropDownChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place, W = Unchecked, G = Ungrouped> {
-    lens: L,
-    choices: M,
-    renderer: R,
-    disabled: D,
-    required: bool,
-    checks: W,
-    groups: G,
+    pub(super) lens: L,
+    pub(super) choices: M,
+    pub(super) renderer: R,
+    pub(super) disabled: D,
+    pub(super) required: bool,
+    pub(super) checks: W,
+    pub(super) groups: G,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -828,6 +829,12 @@ impl<L, M, K> DropDownChoice<L, M, DisplayChoices, NeverDisabled, K> {
             groups: Ungrouped,
             _kind: PhantomData,
         }
+    }
+
+    /// A drop-down choice of an `Option<T>` at the place `lens` points at, among the choices `choices` gives, of `T`,
+    /// which writes the empty option itself (#1157): see [`OptionalChoice`].
+    pub fn optional(lens: L, choices: M) -> OptionalChoice<L, M, DisplayChoices, NeverDisabled, K> {
+        OptionalChoice::new(lens, choices)
     }
 }
 
@@ -960,7 +967,7 @@ where
 }
 
 /// Writes the `<select>` of `markup` with an `<option>` for each of `choices`, selected when `chosen` holds its value, in
-/// the `<optgroup>`s of `groups`.
+/// the `<optgroup>`s of `groups`, after one of value `""` with the label `empty`, if any.
 #[expect(
     clippy::too_many_arguments,
     reason = "what the fields of one choice and of several share"
@@ -974,6 +981,7 @@ pub(super) fn render_select<T, R: ChoiceRenderer<T>>(
     renderer: &R,
     groups: &impl ChoiceGroups<T>,
     required: bool,
+    empty: Option<&str>,
 ) -> Result<()> {
     let name = control_name(cx, markup)?;
     let mut options = Vec::with_capacity(choices.len());
@@ -997,6 +1005,15 @@ pub(super) fn render_select<T, R: ChoiceRenderer<T>>(
     mark(cx, required);
     cx.open_tag(markup);
     let out = cx.out();
+    if let Some(label) = empty {
+        out.markup("<option value=\"\"");
+        if chosen.iter().all(String::is_empty) {
+            out.markup(" selected");
+        }
+        out.markup(">");
+        out.text(label);
+        out.markup("</option>");
+    }
     let mut grouped = false;
     for (starts, value, label) in &options {
         if let Some(group) = starts {
@@ -1066,6 +1083,7 @@ impl<L, M, R, D, K, W, G> DropDownChoice<L, M, R, D, K, W, G> {
             &self.renderer,
             &self.groups,
             self.required,
+            None,
         )
     }
 

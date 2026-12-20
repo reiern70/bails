@@ -285,6 +285,7 @@ where
             &self.choice.renderer,
             &self.groups,
             self.choice.required,
+            None,
         )
     }
 

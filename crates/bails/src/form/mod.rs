@@ -226,6 +226,7 @@
 //! | `not-a-uuid` | `$example` | Name must be a UUID, such as 67e55044-10b1-426f-9247-bb680e5fe0c8. |
 //! | `not-json` | `$line`, `$column` | Name must be JSON, which it stops being at line 2, column 8. |
 //! | `not-a-choice` | | Name must be one of the choices. |
+//! | `empty-choice` | | Choose one: no message, but the label of an [`OptionalChoice`]'s empty option. |
 //! | `too-short`, `too-long` | `$min`, `$max` | Name must be at least 2 characters long. |
 //! | `already-sent` | | This form was already sent. Check it before you send it again. |
 //! | `input-not-kept` | | Name could not be kept, as the form held too much: type it again. |
@@ -294,6 +295,7 @@ mod files;
 mod groups;
 mod lists;
 mod option_groups;
+mod optional_choice;
 mod panel;
 mod process;
 pub(crate) mod room;
@@ -331,6 +333,7 @@ pub use files::{FilePart, FileParts, FileSink};
 pub use groups::{Check, CheckGroup, CheckGroupSelector, Radio, RadioGroup};
 pub use lists::{ListChoice, ListMultipleChoice};
 pub use option_groups::{ChoiceGroup, ChoiceGroups, Ungrouped};
+pub use optional_choice::OptionalChoice;
 pub use panel::FieldPanel;
 pub(crate) use panel::{AroundParts, Reading};
 pub use text_choices::{ChoiceKey, TextChoices};
