@@ -250,16 +250,16 @@ antilia-breadcrumb-label = Breadcrumb
 antilia-breadcrumb-more = Show the whole path ({ $count } more)
 ## The split panel (#115): its divider and the buttons on it.
 
-antilia-split-divider = Resize the panes
-antilia-split-collapse-left = Collapse the left pane
-antilia-split-collapse-right = Collapse the right pane
-antilia-split-collapse-top = Collapse the top pane
-antilia-split-collapse-bottom = Collapse the bottom pane
-antilia-split-restore = Restore both panes
+antilia-split-divider = Drag, or use the arrow keys, to resize the panes
+antilia-split-collapse-left = Hide the left pane
+antilia-split-collapse-right = Hide the right pane
+antilia-split-collapse-top = Hide the top pane
+antilia-split-collapse-bottom = Hide the bottom pane
+antilia-split-restore = Show both panes
 
 ## The resizable elements (#417): the handle.
 
-antilia-resizable-handle = Resize
+antilia-resizable-handle = Drag, or use the arrow keys, to resize
 
 ## The throttle (#419): a session's slowdown, and the button that opens it.
 

@@ -2518,7 +2518,15 @@ async fn the_resizables_are_dragged_keyed_reset_and_their_sizes_kept_by_the_serv
              handle.getAttribute('aria-label'), String(handle.tabIndex)]; })()"
         )
         .await,
-        ["separator", "horizontal", "120", "80", "480", "Resize", "0"]
+        [
+            "separator",
+            "horizontal",
+            "120",
+            "80",
+            "480",
+            "Drag, or use the arrow keys, to resize",
+            "0"
+        ]
     );
     let note = size_of("note");
 
@@ -4860,9 +4868,9 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
         [
             "separator",
             "vertical",
-            "Resize the panes",
+            "Drag, or use the arrow keys, to resize the panes",
             "0",
-            "Collapse the left pane"
+            "Hide the left pane"
         ]
     );
 
@@ -4905,8 +4913,38 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
             format!("{} > .antilia-split-collapse-second", divider("files_split"))
         ))
         .await,
-        "Restore both panes"
+        "Show both panes"
     );
+    let pointer = |moves: &str| {
+        format!(
+            "(() => {{ const divider = document.querySelector({:?}); const box = divider.getBoundingClientRect(); \
+             const at = (type, x) => divider.dispatchEvent(new PointerEvent(type, {{ bubbles: true, cancelable: true, \
+             pointerId: 1, button: 0, clientX: box.left + 1 + x, clientY: box.top + 5 }})); \
+             at('pointerdown', 0); {moves} }})()",
+            divider("files_split")
+        )
+    };
+    tab.run(&pointer("at('pointermove', 0); at('pointerup', 0);")).await;
+    assert_eq!(tab.eval::<i32>(files).await, 0, "a press alone restores nothing");
+    tab.press("ArrowRight").await;
+    tab.wait_for(&format!(
+        "{files} === 140 && {}",
+        known("140 px of the width, the editor 20 % of the height")
+    ))
+    .await;
+    tab.run(&pointer("at('pointermove', 160); at('pointerup', 160);")).await;
+    tab.wait_for(&format!(
+        "{files} === 300 && {}",
+        known("300 px of the width, the editor 20 % of the height")
+    ))
+    .await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!("{files} === 0 && {IDLE}")).await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!("{files} === 300 && {IDLE}")).await;
+    tab.click(&format!("{} > .antilia-split-collapse-first", divider("files_split")))
+        .await;
+    tab.wait_for(&format!("{files} === 0 && {IDLE}")).await;
     tab.click(&format!("{} > .antilia-split-collapse-second", divider("files_split")))
         .await;
     tab.wait_for(&format!(

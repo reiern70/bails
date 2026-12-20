@@ -224,16 +224,16 @@ antilia-breadcrumb-label = Brotkrümelnavigation
 antilia-breadcrumb-more = Den ganzen Pfad zeigen ({ $count } weitere)
 ## The split panel (#115): its divider and the buttons on it.
 
-antilia-split-divider = Größe der Bereiche ändern
-antilia-split-collapse-left = Linken Bereich einklappen
-antilia-split-collapse-right = Rechten Bereich einklappen
-antilia-split-collapse-top = Oberen Bereich einklappen
-antilia-split-collapse-bottom = Unteren Bereich einklappen
-antilia-split-restore = Beide Bereiche wiederherstellen
+antilia-split-divider = Ziehen oder die Pfeiltasten benutzen, um die Bereiche anzupassen
+antilia-split-collapse-left = Linken Bereich ausblenden
+antilia-split-collapse-right = Rechten Bereich ausblenden
+antilia-split-collapse-top = Oberen Bereich ausblenden
+antilia-split-collapse-bottom = Unteren Bereich ausblenden
+antilia-split-restore = Beide Bereiche zeigen
 
 ## The resizable elements (#417): the handle.
 
-antilia-resizable-handle = Größe ändern
+antilia-resizable-handle = Ziehen oder die Pfeiltasten benutzen, um die Größe anzupassen
 
 ## The throttle (#419): a session's slowdown, and the button that opens it.
 

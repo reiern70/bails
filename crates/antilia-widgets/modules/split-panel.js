@@ -15,6 +15,8 @@ function room(panel){const divider=dividerOf(panel);const inner=horizontal(panel
 function pixelsOf(size,total){return size.unit==='px'?size.value:(size.value/100)*total;}
 function position(panel){return length(panel.getAttribute('data-antilia-shown'))??length(panel.getAttribute('data-antilia-position'))??{value:50,unit:'%'};}
 function collapsed(panel){const value=panel.getAttribute('data-antilia-collapsed-shown')??panel.getAttribute('data-antilia-collapsed');return value==='first'||value==='second'?value:null;}
+function shownAt(panel){const size=position(panel);const pane=collapsed(panel);if(pane===null){return size;}
+return{value:pane==='first'?0:size.unit==='px'?room(panel):100,unit:size.unit};}
 function clamp(panel,size){const total=room(panel);if(total<=0){return size;}
 const min=length(panel.getAttribute('data-antilia-min'));const max=length(panel.getAttribute('data-antilia-max'));const minSecond=length(panel.getAttribute('data-antilia-min-second'));let pixels=pixelsOf(size,total);const highest=Math.min(max?pixelsOf(max,total):total,total-(minSecond?pixelsOf(minSecond,total):0));pixels=Math.min(pixels,highest);pixels=Math.max(pixels,min?pixelsOf(min,total):0,0);return size.unit==='px'
 ?{value:Math.round(pixels),unit:'px'}
@@ -34,21 +36,21 @@ const width=panel.getBoundingClientRect().width;const stacked=width>0?width<Numb
 function send(panel){const initial=length(panel.getAttribute('data-antilia-initial'));const shown=position(panel);const sent=initial&&written(initial)===written(shown)?'':written(shown);const pane=collapsed(panel)??'';const kept=panel.getAttribute('data-antilia-position')??'';const keptPosition=initial&&kept===written(initial)?'':kept;if(sent===keptPosition&&pane===(panel.getAttribute('data-antilia-collapsed')??'')){return;}
 panel.setAttribute('data-antilia-position',sent===''&&initial?written(initial):sent);if(collapsible(panel)){panel.setAttribute('data-antilia-collapsed',pane);}
 window.Bails?.fire(panel,'split',{position:sent,collapsed:pane});}
-function move(panel,size){apply(panel,clamp(panel,size),collapsed(panel));}
 function toggle(panel,pane){const now=collapsed(panel);apply(panel,position(panel),now!==null&&now!==pane?null:pane);send(panel);}
 function collapseCall(sent){const panel=typeof sent?.id==='string'?document.getElementById(sent.id):null;const pane=sent?.pane;if(!panel?.matches(PANEL)||!collapsible(panel)||(pane!=='first'&&pane!=='second'&&pane!==null)){return;}
 panel.setAttribute('data-antilia-collapsed',pane??'');apply(panel,position(panel),pane);}
 function pointerdown(event){const panel=panelOf(event.target);if(!panel||event.button!==0||!(event.target instanceof Element)||event.target.closest('.antilia-split-collapse')){return;}
-if(!resizable(panel)){return;}
-event.preventDefault();drag={panel,pointer:event.pointerId};panel.classList.add('antilia-split-dragging');if(collapsed(panel)){apply(panel,position(panel),null);}}
+const divider=dividerOf(panel);if(!divider||!resizable(panel)){return;}
+event.preventDefault();const rect=divider.getBoundingClientRect();const from=horizontal(panel)?event.clientX:event.clientY;drag={panel,pointer:event.pointerId,grip:from-(horizontal(panel)?rect.left:rect.top),from};divider.focus({preventScroll:true});panel.classList.add('antilia-split-dragging');}
 function pointermove(event){if(!drag||event.pointerId!==drag.pointer){return;}
-const panel=drag.panel;const rect=panel.getBoundingClientRect();const divider=dividerOf(panel);const half=divider?(horizontal(panel)?divider.offsetWidth:divider.offsetHeight)/2:0;const border=horizontal(panel)?panel.clientLeft:panel.clientTop;const offset=(horizontal(panel)?event.clientX-rect.left:event.clientY-rect.top)-border-half;const total=room(panel);const unit=position(panel).unit;move(panel,unit==='px'?{value:offset,unit}:{value:total>0?(offset/total)*100:50,unit});}
+const panel=drag.panel;const at=horizontal(panel)?event.clientX:event.clientY;const total=room(panel);if(at===drag.from||total<=0){return;}
+drag.from=null;const rect=panel.getBoundingClientRect();const start=horizontal(panel)?rect.left+panel.clientLeft:rect.top+panel.clientTop;const offset=at-start-drag.grip;const unit=position(panel).unit;apply(panel,clamp(panel,{value:unit==='px'?offset:(offset/total)*100,unit}),null);}
 function pointerup(event){if(!drag||event.pointerId!==drag.pointer){return;}
 const panel=drag.panel;drag=null;panel.classList.remove('antilia-split-dragging');send(panel);}
-function keydown(event){const panel=panelOf(event.target);if(!panel||event.target!==dividerOf(panel)){return;}
-if(event.key==='Enter'&&collapsible(panel)){event.preventDefault();toggle(panel,'first');return;}
+function keydown(event){const panel=panelOf(event.target);if(!panel||event.target!==dividerOf(panel)||event.altKey||event.ctrlKey||event.metaKey){return;}
+if(event.key==='Enter'&&collapsible(panel)){event.preventDefault();apply(panel,position(panel),collapsed(panel)?null:'first');send(panel);return;}
 if(!resizable(panel)){return;}
-const backward=horizontal(panel)?'ArrowLeft':'ArrowUp';const forward=horizontal(panel)?'ArrowRight':'ArrowDown';const now=position(panel);const total=room(panel);const step=length(panel.getAttribute('data-antilia-step'))??{value:STEP,unit:'%'};const by=now.unit===step.unit?step.value:now.unit==='px'?pixelsOf(step,total):total>0?(step.value/total)*100:STEP;let next;switch(event.key){case backward:next={value:now.value-by,unit:now.unit};break;case forward:next={value:now.value+by,unit:now.unit};break;case'Home':next={value:0,unit:now.unit};break;case'End':next={value:now.unit==='px'?total:100,unit:now.unit};break;default:return;}
+const backward=horizontal(panel)?'ArrowLeft':'ArrowUp';const forward=horizontal(panel)?'ArrowRight':'ArrowDown';const now=shownAt(panel);const total=room(panel);const step=length(panel.getAttribute('data-antilia-step'))??{value:STEP,unit:'%'};const by=now.unit===step.unit?step.value:now.unit==='px'?pixelsOf(step,total):total>0?(step.value/total)*100:STEP;let next;switch(event.key){case backward:next={value:now.value-by,unit:now.unit};break;case forward:next={value:now.value+by,unit:now.unit};break;case'Home':next={value:0,unit:now.unit};break;case'End':next={value:now.unit==='px'?total:100,unit:now.unit};break;default:return;}
 event.preventDefault();apply(panel,clamp(panel,next),null);send(panel);}
 function click(event){const button=event.target instanceof Element?event.target.closest('.antilia-split-collapse'):null;const panel=panelOf(button);if(!button||!panel||!collapsible(panel)){return;}
 event.preventDefault();toggle(panel,button.classList.contains('antilia-split-collapse-second')?'second':'first');}

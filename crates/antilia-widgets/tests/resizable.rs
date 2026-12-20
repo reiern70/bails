@@ -135,7 +135,7 @@ async fn each_element_tells_the_module_its_axis_bounds_size_and_event() {
     for part in [
         r#"class="note antilia-resizable antilia-resizable-vertical""#,
         r#"data-antilia-resizable="vertical""#,
-        r#"data-antilia-handle-label="Resize""#,
+        r#"data-antilia-handle-label="Drag, or use the arrow keys, to resize""#,
         r#"data-antilia-min-height="80""#,
         r#"data-antilia-max-height="480""#,
         r#"data-bails-on-resize="/resizables?e=note.resize""#,
