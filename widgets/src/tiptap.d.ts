@@ -154,7 +154,7 @@ declare module 'tiptap' {
 			injectCSS: boolean;
 			editorProps: Record<string, unknown>;
 			onUpdate?: () => void;
-			onSelectionUpdate?: () => void;
+			onSelectionUpdate?: (props: { transaction: { docChanged: boolean } }) => void;
 			onTransaction?: () => void;
 		});
 		readonly view: EditorView;

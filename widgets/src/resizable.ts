@@ -145,6 +145,7 @@ function send(element: HTMLElement): void {
 	}
 	element.setAttribute('data-antilia-width', String(size.width ?? ''));
 	element.setAttribute('data-antilia-height', String(size.height ?? ''));
+	element.dispatchEvent(new CustomEvent('antilia-resizable:resize', { bubbles: true, detail: { size } }));
 	window.Bails?.fire(element, 'resize', { width: size.width ?? '', height: size.height ?? '' });
 }
 

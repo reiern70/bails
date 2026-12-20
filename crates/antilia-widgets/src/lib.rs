@@ -265,6 +265,7 @@ pub mod date_picker;
 pub mod desktop;
 pub mod dialog;
 pub mod dropdown;
+mod editor_sends;
 mod field;
 pub mod floating_panel;
 #[cfg(feature = "font-awesome")]
@@ -328,6 +329,7 @@ pub use date_picker::{DatePicker, DatePickerOptions};
 pub use desktop::{Desktop, DesktopState, DesktopWindow, TaskbarSide};
 pub use dialog::{ConfirmDiscard, Dialog, DialogClose, DialogSize, DialogState};
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups, TextGroups};
+pub use editor_sends::{EditorSends, EditorWait};
 pub use field::{DrawnAsField, FieldExt};
 pub use floating_panel::{FloatingPanel, Placement};
 pub use icon::Icon;

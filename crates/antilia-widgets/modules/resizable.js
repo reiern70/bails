@@ -17,7 +17,7 @@ const dimension=own[0];const{min,max}=bounds(element,dimension);handle.setAttrib
 handle.setAttribute('aria-valuetext',`${shown[dimension]} px`);}
 function kept(element){return{width:pixels(element,'data-antilia-width'),height:pixels(element,'data-antilia-height')};}
 function send(element){const size=given(element);if(same(kept(element),size)){return;}
-element.setAttribute('data-antilia-width',String(size.width??''));element.setAttribute('data-antilia-height',String(size.height??''));window.Bails?.fire(element,'resize',{width:size.width??'',height:size.height??''});}
+element.setAttribute('data-antilia-width',String(size.width??''));element.setAttribute('data-antilia-height',String(size.height??''));element.dispatchEvent(new CustomEvent('antilia-resizable:resize',{bubbles:true,detail:{size}}));window.Bails?.fire(element,'resize',{width:size.width??'',height:size.height??''});}
 function same(one,other){return one.width===other.width&&one.height===other.height;}
 function setUp(element){let handle=handleOf(element);if(!handle){handle=document.createElement('span');handle.className=HANDLE;element.append(handle);}
 const disabled=element.classList.contains(DISABLED);handle.setAttribute('role','separator');if(element.id){handle.setAttribute('aria-controls',element.id);}

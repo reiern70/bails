@@ -46,6 +46,7 @@ import {
 	StreamLanguage,
 	syntaxHighlighting
 } from 'codemirror';
+import { announce, type Sends, sendsOf, tellChange } from './shared/editor-sends.ts';
 import { onLeave, onTextHeard } from './shared/leaving.ts';
 import type { Diagnostic, Parser, SyntaxNode } from 'codemirror';
 
@@ -117,6 +118,7 @@ interface Options {
 	tabSize: number;
 	disabled: boolean;
 	saveOnBlur: boolean;
+	sends: Sends;
 	placeholder: string | null;
 	label: string | null;
 	phrases: Record<string, string>;
@@ -163,6 +165,8 @@ interface Editor {
 	errors: Problem[];
 	timer: number;
 	focused: boolean;
+	/** The text as the editor took the focus. */
+	entered: string | null;
 }
 
 const editors = new Map<HTMLElement, Editor>();
@@ -302,6 +306,7 @@ function optionsOf(host: HTMLElement): Options | null {
 		tabSize: typeof tab === 'number' && Number.isInteger(tab) && tab >= 1 && tab <= 16 ? tab : 4,
 		disabled: flag('disabled', false),
 		saveOnBlur: flag('saveOnBlur', false),
+		sends: sendsOf(raw.sends, WAIT),
 		placeholder: text('placeholder'),
 		label: text('label'),
 		phrases
@@ -401,12 +406,18 @@ function send(host: HTMLElement, event: string): void {
 	}
 }
 
+/** Tells the page and the server that the user asked to save. */
+function save(host: HTMLElement): void {
+	announce(host, 'antilia-code-editor:save');
+	send(host, 'code-save');
+}
+
 /** Sends what the server has not answered it has, as the page is left. */
 function leave(): void {
 	for (const [host, editor] of editors) {
 		const { fields, key, text } = fieldsOf(editor);
 		const left = JSON.stringify([key, text]);
-		if ((text === editor.heard && key === editor.sent) || left === editor.left) {
+		if ((text === editor.heard && key === editor.sent) || left === editor.left || !editor.options.sends.leave) {
 			continue;
 		}
 		if (text !== editor.heard) {
@@ -423,12 +434,20 @@ function leave(): void {
 
 const leaving = onLeave(leave);
 
-function later(host: HTMLElement): void {
+/** Sends the state once the user pauses, as the options say for `what` they did. */
+function later(host: HTMLElement, what: 'text' | 'selection' | 'scroll'): void {
 	const editor = editors.get(host);
-	if (editor) {
+	if (!editor) {
+		return;
+	}
+	const sends = editor.options.sends;
+	if (sends.leave) {
 		leaving.armed();
+	}
+	const wait = sends[what];
+	if (wait !== null) {
 		window.clearTimeout(editor.timer);
-		editor.timer = window.setTimeout(() => send(host, 'code-change'), WAIT);
+		editor.timer = window.setTimeout(() => send(host, 'code-change'), wait);
 	}
 }
 
@@ -509,7 +528,12 @@ function showErrors(host: HTMLElement, editor: Editor, errors: Problem[]): void 
 /** Tells whether the text has changes not saved, as data-modified on the editor's element, when the server tracks it. */
 function showModified(host: HTMLElement, editor: Editor): void {
 	if (editor.saved !== null) {
-		host.setAttribute(MODIFIED_ATTRIBUTE, String(editor.view.state.doc.toString() !== editor.saved));
+		const modified = editor.view.state.doc.toString() !== editor.saved;
+		const told = host.getAttribute(MODIFIED_ATTRIBUTE);
+		host.setAttribute(MODIFIED_ATTRIBUTE, String(modified));
+		if (told !== String(modified)) {
+			announce(host, 'antilia-code-editor:modified', { modified });
+		}
 	}
 }
 
@@ -592,7 +616,7 @@ function draw(host: HTMLElement): void {
 		THEME,
 		EditorView.darkTheme.of(getComputedStyle(host).getPropertyValue(COLOR_SCHEME).trim() === 'dark'),
 		keymap.of([
-			{ key: 'Mod-s', preventDefault: true, run: () => (send(host, 'code-save'), true) },
+			{ key: 'Mod-s', preventDefault: true, run: () => (save(host), true) },
 			...closeBracketsKeymap,
 			...defaultKeymap,
 			...searchKeymap,
@@ -613,9 +637,13 @@ function draw(host: HTMLElement): void {
 					showModified(host, editor);
 				}
 				area.dispatchEvent(new Event('input', { bubbles: true }));
+				announce(host, 'antilia-code-editor:text', { text: area.value });
+			} else if (update.selectionSet) {
+				const { anchor, head } = update.state.selection.main;
+				announce(host, 'antilia-code-editor:select', { selection: { anchor, head } });
 			}
 			if (update.docChanged || update.selectionSet) {
-				later(host);
+				later(host, update.docChanged ? 'text' : 'selection');
 				previewsFollow(host, update.docChanged);
 			}
 		})
@@ -673,7 +701,8 @@ function draw(host: HTMLElement): void {
 		saved,
 		errors: [],
 		timer: 0,
-		focused: false
+		focused: false,
+		entered: null
 	};
 	editors.set(host, editor);
 	editor.sent = fieldsOf(editor).key;
@@ -690,12 +719,14 @@ function draw(host: HTMLElement): void {
 	view.scrollDOM.addEventListener(
 		'scroll',
 		() => {
-			later(host);
+			later(host, 'scroll');
+			announce(host, 'antilia-code-editor:scroll', { scroll: { top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft } });
 			previewsFollow(host, false, 'top');
 		},
 		{ passive: true }
 	);
 	previewsFollow(host, true);
+	announce(host, 'antilia-code-editor:text', { text });
 }
 
 function forget(host: HTMLElement): void {
@@ -1456,6 +1487,8 @@ function focusin(event: FocusEvent): void {
 	const editor = host && editors.get(host);
 	if (host && editor && !editor.focused) {
 		editor.focused = true;
+		editor.entered = editor.area.value;
+		announce(host, 'antilia-code-editor:focus');
 		window.Bails?.fire(host, 'code-focus');
 	}
 }
@@ -1465,11 +1498,15 @@ function focusout(event: FocusEvent): void {
 	const editor = host && editors.get(host);
 	if (host && editor && !(event.relatedTarget instanceof Node && host.contains(event.relatedTarget))) {
 		editor.focused = false;
-		send(host, 'code-blur');
+		tellChange(editor.area, editor.entered);
+		announce(host, 'antilia-code-editor:blur');
+		if (host.hasAttribute('data-bails-on-code-blur')) {
+			send(host, 'code-blur');
+		}
 		const writable = editor.options.selectable && !editor.options.readOnly && !editor.options.disabled;
 		const modified = editor.saved !== null && editor.view.state.doc.toString() !== editor.saved;
 		if (editor.options.saveOnBlur && writable && (modified || editor.errors.length > 0)) {
-			send(host, 'code-save');
+			save(host);
 		}
 	}
 }
@@ -1502,6 +1539,7 @@ function start(): void {
 	document.addEventListener('focusin', focusin);
 	document.addEventListener('focusout', focusout);
 	document.addEventListener('click', click);
+	window.addEventListener('pagehide', () => editors.forEach((_, host) => announce(host, 'antilia-code-editor:leave')));
 	document.addEventListener(LANGUAGES_ADDED, languagesAdded);
 	const bails = window.Bails;
 	bails?.onNodeAdded((element) => scan(element));

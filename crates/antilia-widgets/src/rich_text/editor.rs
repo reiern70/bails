@@ -28,8 +28,9 @@ use super::{
     RichTextPolicy, RichTextProofreader, RichTextScan, RichTextScanner, RichTextSuggester, RichTextSuggestionInsert,
     RichTextUploadKind, RichTextUploads,
 };
+use crate::editor_sends::SentSends;
 use crate::resizable::{self, Bounds, RESIZE_EVENT};
-use crate::{ResizableSize, ResizeAxis, assets, modules, scrollbar};
+use crate::{EditorSends, ResizableSize, ResizeAxis, assets, modules, scrollbar};
 
 /// The event the module sends, a while after the user typed, moved the cursor or scrolled, with the state and, when
 /// it changed, the text.
@@ -471,6 +472,8 @@ pub struct RichTextEditorOptions {
     /// What the user uploads, with a [store](RichTextEditor::files): its limits, and when what is taken out of the
     /// text is deleted.
     pub uploads: RichTextUploadOptions,
+    /// What makes the editor send its state, and after how long.
+    pub sends: EditorSends,
 }
 
 /// When the images and the files the user took out of a text are deleted.
@@ -584,6 +587,7 @@ impl Default for RichTextEditorOptions {
             resize: Some(ResizeAxis::Vertical),
             cleaning: RichTextCleaning::Silent,
             uploads: RichTextUploadOptions::default(),
+            sends: EditorSends::default(),
         }
     }
 }
@@ -759,6 +763,8 @@ struct Sent<'a> {
     proofread: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     suggesters: Vec<SentSuggester<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sends: Option<SentSends>,
 }
 
 /// What the count under the text says, `{0}` in the place of the number, as the module reads it.
@@ -2757,6 +2763,7 @@ where
             attachments,
             proofread,
             suggesters,
+            sends: options.sends.sent(),
         };
         let json = serde_json::to_string(&sent)
             .map_err(|error| Error::internal("cannot write the options of a rich text editor", error))?;
@@ -2877,6 +2884,9 @@ where
                 cx.default_ajax_attributes(event, bails::ajax::AjaxAttributes::new().no_veil());
             }
             for event in [CHANGE_EVENT, FOCUS_EVENT, BLUR_EVENT, SAVE_EVENT] {
+                if event == BLUR_EVENT && !options.sends.blur && self.on_blur.is_none() {
+                    continue;
+                }
                 let url = cx.event_url(event);
                 cx.set_attribute(format!("{}{event}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
             }
