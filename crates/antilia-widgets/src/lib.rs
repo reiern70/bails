@@ -251,6 +251,7 @@ macro_rules! assets {
     };
 }
 
+pub mod arranged_columns;
 mod assets;
 pub mod autocomplete;
 pub mod breadcrumb;
@@ -313,6 +314,7 @@ use bails::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+pub use arranged_columns::ArrangedColumns;
 pub use autocomplete::{
     Autocomplete, AutocompleteAction, AutocompleteOptions, ChoiceItem, ChoiceProvider, FindAutocomplete,
     MultiAutocomplete, NoAction, NoChoose, OnAction, OnChoose, SearchAutocomplete,

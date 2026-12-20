@@ -88,6 +88,15 @@ pub struct ColumnsState {
 }
 
 impl ColumnsState {
+    /// Those of `columns` to show, in the order the user put them, the ones this state does not know after the others;
+    /// all of them when it hides every one. A table of the application's own writes its header and data cells in it.
+    pub fn shown<'a>(&self, columns: &[&'a str]) -> Vec<&'a str> {
+        shown(&own_facts(columns), Some(self))
+            .into_iter()
+            .map(|index| columns[index])
+            .collect()
+    }
+
     /// The same state without what no table keeps: ids too long, too many, and widths of no pixels or wider than
     /// [`MOST_WIDTH`], and more rows a page than a table shows. A store reads its states through it.
     pub fn checked(mut self) -> Self {
@@ -298,6 +307,18 @@ pub(crate) struct Facts<'a> {
     pub(crate) movable: bool,
 }
 
+/// The facts of the columns `ids` of a table of the application's own, any of which may be hidden and take any place.
+pub(crate) fn own_facts<'a>(ids: &[&'a str]) -> Vec<Facts<'a>> {
+    ids.iter()
+        .map(|id| Facts {
+            id,
+            hideable: true,
+            hidden: false,
+            movable: true,
+        })
+        .collect()
+}
+
 /// The indexes of `columns` in the order `state` gives them: the movable ones in the state's order among the places of
 /// the movable ones, those it does not know after those it does; the others in their places.
 pub(crate) fn ordered(columns: &[Facts<'_>], state: Option<&ColumnsState>) -> Vec<usize> {
@@ -341,6 +362,39 @@ pub(crate) fn shown(columns: &[Facts<'_>], state: Option<&ColumnsState>) -> Vec<
         .filter(|index| !is_hidden(&columns[*index], state))
         .collect();
     if shown.is_empty() { order } else { shown }
+}
+
+/// The ids of `columns` in their order once the move `value`, `<from>,<to>` among those shown, is made, if it moves a
+/// column `movable` tells may move and leaves those that may not in their places.
+pub(crate) fn moved(
+    columns: &[Facts<'_>],
+    state: &ColumnsState,
+    value: &str,
+    movable: impl Fn(&Facts<'_>) -> bool,
+) -> Option<Vec<String>> {
+    let (from, to) = value.split_once(',')?;
+    let (from, to) = (from.parse::<usize>().ok()?, to.parse::<usize>().ok()?);
+    let shown = shown(columns, Some(state));
+    let moving: Vec<bool> = shown.iter().map(|index| movable(&columns[*index])).collect();
+    if !is_valid_move(&moving, from, to) {
+        return None;
+    }
+    let mut order: Vec<&str> = ordered(columns, Some(state))
+        .into_iter()
+        .map(|index| columns[index].id)
+        .collect();
+    let moved = columns[shown[from]].id;
+    order.retain(|id| *id != moved);
+    let place = match shown.get(to) {
+        Some(index) => order.iter().position(|id| *id == columns[*index].id),
+        None => shown
+            .last()
+            .and_then(|last| order.iter().position(|id| *id == columns[*last].id))
+            .map(|place| place + 1),
+    }
+    .unwrap_or(order.len());
+    order.insert(place, moved);
+    Some(order.into_iter().map(str::to_owned).collect())
 }
 
 /// Whether moving the column at `from` in front of the one at `to`, or to the end when `to` is their number, moves a
