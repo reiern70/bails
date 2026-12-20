@@ -891,6 +891,22 @@ async fn the_tabs_show_users_orders_and_products_on_one_page() {
 }
 
 #[tokio::test]
+async fn the_rows_show_the_records_they_point_at_by_name() {
+    let (mut tester, pool) = shop().await;
+    let (_, customer, _, product, _) = orders(&pool).await.remove(0);
+    tester
+        .assert_contains(&format!("<td data-dt-field=\"customer.label\">{customer}</td>"))
+        .assert_contains(&format!("<td data-dt-field=\"product.label\">{product}</td>"));
+
+    sqlx::query("UPDATE product SET warehouse_id = 1, warehouse_name = 'North' WHERE id = 1")
+        .execute(&pool)
+        .await
+        .expect("SQLite answers");
+    tester.get("/crud?tab=products").await;
+    tester.assert_contains("<td data-dt-field=\"warehouse.label\">North</td>");
+}
+
+#[tokio::test]
 async fn an_order_picks_its_user_and_product_by_name_or_key() {
     let (mut tester, pool) = shop().await;
     open_new(&mut tester, "orders").await;

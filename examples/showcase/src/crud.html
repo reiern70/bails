@@ -29,8 +29,8 @@
 <div bails:id="crud">
   <table bails:id="columns">
     <td bails:id="number">{{@number}}</td>
-    <td bails:id="customer">{{customer.name}}</td>
-    <td bails:id="product">{{product.name}}</td>
+    <td bails:id="customer">{{customer.label}}</td>
+    <td bails:id="product">{{product.label}}</td>
     <td bails:id="quantity" class="number">{{quantity}}</td>
   </table>
   <div bails:id="form" class="shop-form">
@@ -51,7 +51,7 @@
     <td bails:id="category">{{category}}</td>
     <td bails:id="price" class="number">{{price}}</td>
     <td bails:id="added" class="date">{{added}}</td>
-    <td bails:id="warehouse">{{warehouse.name}}</td>
+    <td bails:id="warehouse">{{warehouse.label}}</td>
   </table>
   <div bails:id="form" class="shop-form">
     <div class="field"><label><bails:message key="name">Name</bails:message>
