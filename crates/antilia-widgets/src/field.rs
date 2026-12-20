@@ -53,6 +53,7 @@ pub struct DrawnAsField<C> {
     inner: C,
 }
 
+/// The kinds of fields, in the order of [`Look::own_fields`].
 #[derive(Clone, Copy)]
 enum Kind {
     Text,
@@ -117,6 +118,11 @@ where
         };
         let look = Look::around(cx);
         cx.append_attribute("class", kind.classes(&look), " ");
+        if let Some(own) = look.own_fields().map(|fields| &fields[kind as usize])
+            && !own.is_empty()
+        {
+            cx.append_attribute("class", own, " ");
+        }
         self.inner.render(markup, state, cx)
     }
 

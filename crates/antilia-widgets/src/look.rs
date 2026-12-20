@@ -2,9 +2,9 @@
 //! a framework of CSS.
 //!
 //! A [`Look`] is [`Look::ANTILIA`], the widgets' own style sheets and the default; [`Look::BOOTSTRAP`], the classes of
-//! Bootstrap 5.3; [`Look::DAISYUI`], those of daisyUI 5; or one made of them, an [aspect](Aspect) from each
-//! ([`Look::with`]). The look changes the classes, not the behavior, and works with every [`Theme`](crate::Theme),
-//! which gives the colors. A page puts it on an element with [`LookExt::look`](crate::LookExt::look), as the class
+//! Bootstrap 5.3; [`Look::DAISYUI`], those of daisyUI 5; an application's own ([`Look::custom`]); or one made of them,
+//! an [aspect](Aspect) from each ([`Look::with`]). The look changes the classes, not the behavior, and works
+//! with every [`Theme`], which gives the colors. A page puts it on an element with [`LookExt::look`](crate::LookExt::look), as the class
 //! `antilia-look-<name>` of each look it is made of and the attribute `data-antilia-look`, by which the widgets'
 //! scripts draw their parts in it; the parts the server writes take its classes from [`Look::classes`]. The page
 //! brings the framework's own style sheet: this crate serves only the sheets that bridge it to the widgets
@@ -41,7 +41,11 @@ use bails::{
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::dropdown::Dropdown;
-use crate::tables;
+use crate::{Theme, tables};
+
+mod custom;
+
+pub use custom::{LookBuilder, LookError};
 
 /// The attribute that names the look of an element and of what is inside it, as [`Look::name`] writes it, which the
 /// widgets' scripts read: `data-antilia-look`.
@@ -124,10 +128,10 @@ impl Aspect {
 /// Bootstrap's classes but Antilia's colors.
 ///
 /// A look is kept by its [name](Self::name), and [read back](Self::named) only from the names of the looks and the
-/// aspects: anything else comes back as [`Look::ANTILIA`].
+/// aspects, an application's own ([`Look::custom`]) among them: anything else comes back as [`Look::ANTILIA`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Look {
-    /// The look the parts take their classes from, by its place in [`tables::LOOKS`].
+    /// The look the parts take their classes from, by its place in [`tables::LOOKS`], the application's own after them.
     base: u8,
     /// For each aspect, the look of its parts, where it is not `base`.
     aspects: [Option<u8>; 4],
@@ -174,7 +178,75 @@ impl Look {
     /// Tailwind; never a script.
     pub const DAISYUI: Look = simple("daisyui");
 
-    /// The looks a [`LookChoice`] offers by default: Advanced Widgets' three, in their order.
+    /// A look of the application's own, named `name`, for another framework of CSS: the classes each part takes beside
+    /// Antilia's, registered once as the application starts. The name is made of lowercase ASCII letters, digits and
+    /// `-`; the text `antilia-look-<name>` labels it in a [`LookChoice`].
+    ///
+    /// ```
+    /// use antilia_widgets::{Look, Part};
+    ///
+    /// let bulma = Look::custom("bulma")
+    ///     .part(Part::BUTTON, "button")
+    ///     .part(Part::BUTTON_PRIMARY, "is-primary")
+    ///     .text_field("input")
+    ///     .mode_attribute("data-theme")
+    ///     .register()?;
+    /// assert_eq!(bulma.added_classes(&[Part::BUTTON, Part::BUTTON_PRIMARY]), "button is-primary");
+    /// assert_eq!(Look::named("bulma"), bulma);
+    /// # Ok::<(), antilia_widgets::look::LookError>(())
+    /// ```
+    pub fn custom(name: &str) -> LookBuilder {
+        LookBuilder::new(name)
+    }
+
+    /// The application's own look in the place `index` of those registered.
+    fn registered(index: usize) -> Look {
+        Look {
+            base: (tables::LOOKS.len() + index) as u8,
+            aspects: [None; 4],
+        }
+    }
+
+    /// What the application's own look in the place `base` is made of; none for one of [`tables::LOOKS`].
+    fn definition(base: u8) -> Option<&'static custom::Definition> {
+        custom::registered(usize::from(base).checked_sub(tables::LOOKS.len())?)
+    }
+
+    fn base_name(base: u8) -> &'static str {
+        match Look::definition(base) {
+            Some(own) => &own.name,
+            None => tables::LOOKS[usize::from(base)].0,
+        }
+    }
+
+    fn base_classes(base: u8, part: Part) -> &'static str {
+        match Look::definition(base) {
+            Some(own) => &own.classes[usize::from(part.0)],
+            None => tables::LOOKS[usize::from(base)].2[usize::from(part.0)],
+        }
+    }
+
+    /// The classes an application's own look gives a text field, a text area and a check box; none for the others.
+    pub(crate) fn own_fields(&self) -> Option<&'static [String; 3]> {
+        Look::definition(self.of(Aspect::Base).base).map(|own| &own.fields)
+    }
+
+    /// The attributes the application's own looks it is made of write on an element under `theme`, each with `light`
+    /// or `dark` ([`LookBuilder::mode_attribute`]); none under [`Theme::BROWSER`] or without a theme. Bootstrap's is
+    /// [`bootstrap_mode`](crate::style::bootstrap_mode).
+    pub fn modes(&self, theme: Option<&Theme>) -> Vec<(&'static str, &'static str)> {
+        let Some(dark) = theme.and_then(Theme::is_dark) else {
+            return Vec::new();
+        };
+        self.looks()
+            .iter()
+            .filter_map(|look| Look::definition(look.base)?.mode_attribute)
+            .map(|attribute| (attribute, if dark { "dark" } else { "light" }))
+            .collect()
+    }
+
+    /// The looks a [`LookChoice`] offers by default: Advanced Widgets' three, in their order, without the
+    /// application's own.
     pub fn all() -> Vec<Look> {
         (0..tables::LOOKS.len())
             .map(|index| Look {
@@ -205,6 +277,7 @@ impl Look {
         Look::all()
             .into_iter()
             .find(|look| tables::LOOKS[usize::from(look.base)].0 == name)
+            .or_else(|| custom::position(name).map(Look::registered))
     }
 
     /// The look with the parts of `aspect` taken from `other`, from the look `other` takes them from where it is made
@@ -218,13 +291,13 @@ impl Look {
     /// The look's name, the value of [`LOOK_ATTRIBUTE`]: `bootstrap`, or `bootstrap color:antilia` for one made of
     /// others, the aspects in [their order](Aspect::ALL).
     pub fn name(&self) -> String {
-        let mut name = tables::LOOKS[usize::from(self.base)].0.to_owned();
+        let mut name = Look::base_name(self.base).to_owned();
         for aspect in Aspect::ALL {
             if let Some(other) = self.aspects[aspect as usize] {
                 name.push(' ');
                 name.push_str(aspect.name());
                 name.push(':');
-                name.push_str(tables::LOOKS[usize::from(other)].0);
+                name.push_str(Look::base_name(other));
             }
         }
         name
@@ -269,7 +342,7 @@ impl Look {
     pub fn element_classes(&self) -> String {
         self.looks()
             .iter()
-            .map(|look| format!("{LOOK_CLASS_PREFIX}{}", tables::LOOKS[usize::from(look.base)].0))
+            .map(|look| format!("{LOOK_CLASS_PREFIX}{}", Look::base_name(look.base)))
             .collect::<Vec<_>>()
             .join(" ")
     }
@@ -279,14 +352,15 @@ impl Look {
     /// `ant-button ant-button--primary`; under [`Look::BOOTSTRAP`], `ant-button btn ant-button--primary btn-primary`,
     /// part by part, as the widgets' scripts give them.
     pub fn classes(&self, parts: &[Part]) -> String {
-        let antilia = usize::from(Look::ANTILIA.base);
         let mut classes: Vec<&'static str> = Vec::new();
         for part in parts {
-            let index = usize::from(part.0);
-            let look = usize::from(self.aspects[part.aspect() as usize].unwrap_or(self.base));
-            for class in [tables::LOOKS[antilia].2[index], tables::LOOKS[look].2[index]]
-                .into_iter()
-                .flat_map(str::split_whitespace)
+            let look = self.of(part.aspect()).base;
+            for class in [
+                Look::base_classes(Look::ANTILIA.base, *part),
+                Look::base_classes(look, *part),
+            ]
+            .into_iter()
+            .flat_map(str::split_whitespace)
             {
                 if !classes.contains(&class) {
                     classes.push(class);
@@ -310,14 +384,20 @@ impl Look {
     }
 
     /// The style sheets that bridge the frameworks of the looks it is made of to the widgets: `look-bootstrap.css`,
-    /// `look-daisyui.css`, then that of their buttons; none for [`Look::ANTILIA`]. The page brings the frameworks' own.
+    /// `look-daisyui.css`, those of an application's own ([`LookBuilder::style`]), then that of the first two's buttons;
+    /// none for [`Look::ANTILIA`]. The page brings the frameworks' own.
     pub fn styles(&self) -> Vec<&'static Asset> {
-        let mut styles: Vec<_> = self
-            .looks()
-            .iter()
-            .filter_map(|look| tables::LOOKS[usize::from(look.base)].1)
-            .collect();
-        if !styles.is_empty() {
+        let mut styles = Vec::new();
+        let mut buttons = false;
+        for look in self.looks() {
+            if let Some(own) = Look::definition(look.base) {
+                styles.extend(own.styles.iter().copied());
+            } else if let Some(bridge) = tables::LOOKS[usize::from(look.base)].1 {
+                styles.push(bridge);
+                buttons = true;
+            }
+        }
+        if buttons {
             styles.push(&BUTTONS_CSS);
         }
         styles

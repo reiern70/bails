@@ -1238,7 +1238,11 @@ impl<S: Send + Sync> Component<S> for Sample<S> {
         let class = draft_class(&editor);
         let theme = Theme::custom(&class, &class, dark).unwrap_or_default();
         cx.append_attribute("class", &theme.classes(), " ");
-        if let Some(mode) = bootstrap_mode(Some(&theme), Some(&Look::around(cx))) {
+        let look = Look::around(cx);
+        for (attribute, mode) in look.modes(Some(&theme)) {
+            cx.set_attribute(attribute, mode);
+        }
+        if let Some(mode) = bootstrap_mode(Some(&theme), Some(&look)) {
             cx.set_attribute(crate::theme::BOOTSTRAP_MODE_ATTRIBUTE, mode);
         }
         preview.render(markup, state, cx)

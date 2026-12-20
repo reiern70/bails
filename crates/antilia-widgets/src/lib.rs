@@ -158,7 +158,7 @@
 //!
 //! The widgets draw their parts, a button, a primary button, a table's header, with the classes of the [`Look`] of the
 //! element they are in, as in Advanced Widgets (#223): [`Look::ANTILIA`], their own, the default; [`Look::BOOTSTRAP`],
-//! which adds Bootstrap's classes, `btn btn-primary`; [`Look::DAISYUI`], daisyUI's; or a look made of others, aspect by
+//! which adds Bootstrap's classes, `btn btn-primary`; [`Look::DAISYUI`], daisyUI's; an application's own, [`Look::custom`]; or a look made of others, aspect by
 //! aspect, `Look::BOOTSTRAP.with(Aspect::Color, Look::ANTILIA)`. [`LookExt::look`] puts a look on an element from the
 //! page's state, with its classes and its name in [`LOOK_ATTRIBUTE`](look::LOOK_ATTRIBUTE), where the widgets drawn in
 //! the browser read it, and asks for the style sheet that bridges the look's framework to the widgets; `.theme(…)`

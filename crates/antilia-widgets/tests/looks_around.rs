@@ -4,9 +4,13 @@
 //! page, without JavaScript; in an Ajax update of the widget alone; and after the look changed by Ajax, which renders
 //! the component in it again with the widgets inside it (#104). Under Bootstrap's look and daisyUI's.
 
-use antilia_widgets::{Look, LookChoice, LookExt, Notifications, Part, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{
+    FieldExt, Look, LookChoice, LookExt, Notifications, Part, Theme, ThemeExt, WidgetTextsExt, WidgetsExt,
+};
+use bails::asset::Asset;
 use bails::{
-    App, AppBuilder, Component, ComponentExt, Container, Link, Mode, Page, PageContext, Result, Texts, lens, template,
+    App, AppBuilder, Component, ComponentExt, Container, Link, Mode, Page, PageContext, Result, TextField, Texts, lens,
+    template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
@@ -248,4 +252,81 @@ async fn a_look_changed_by_ajax_renders_the_component_in_it_again_with_the_widge
         .await
         .assert_attribute("styled", "data-antilia-look", "antilia");
     assert_eq!(shown_in(&tester, "styled:inside"), Look::ANTILIA);
+}
+
+/// The style sheet that bridges the test's own look to the widgets.
+static OWN_CSS: Asset = Asset::new(
+    "test/look-own.css",
+    "text/css; charset=utf-8",
+    b".antilia-look-own .own-close { color: red; }",
+);
+
+/// A look of the test's own (#1214), with a class that HTML has to escape.
+fn own_look() -> Look {
+    Look::custom("own")
+        .part(Part::NOTIFICATION, "own-box")
+        .part(Part::NOTIFICATION_CLOSE, "own-close [&>svg]:x\"y")
+        .text_field("own-input")
+        .style(&OWN_CSS)
+        .mode_attribute("data-theme")
+        .register()
+        .expect("the look registers")
+}
+
+#[template("templates/own_look.html")]
+struct OwnView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Person {
+    name: String,
+}
+
+struct OwnPage;
+
+impl Page for OwnPage {
+    type Params = ();
+    type State = Person;
+
+    async fn init(_: (), _cx: &PageContext<'_>) -> Result<Person> {
+        Ok(Person::default())
+    }
+
+    fn build(_person: &Person) -> Box<dyn Component<Person>> {
+        Box::new(OwnView {
+            styled: Container::new(own_view::Styled {
+                name: TextField::new(lens!(Person => name)).drawn_as_field(),
+            })
+            .theme(|_: &Person| Theme::DARK)
+            .look(|_: &Person| own_look()),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_look_of_the_applications_own_dresses_the_widgets_and_is_kept_by_its_name() {
+    let look = own_look();
+    for javascript in [false, true] {
+        let mut tester = looks(plain(), look, None, javascript).await;
+        tester.click("greet").await;
+        tester.assert_attribute("styled", "data-antilia-look", "own");
+        let inside = tester.element("styled:inside").expect("it shows").html().to_owned();
+        assert!(inside.contains(" own-box"), "{inside}");
+        assert!(inside.contains("own-close [&amp;&gt;svg]:x&quot;y\""), "{inside}");
+        assert_eq!(shown_in(&tester, "own"), Look::DAISYUI);
+        assert_eq!(shown_in(&tester, "outside"), Look::ANTILIA);
+    }
+}
+
+#[tokio::test]
+async fn an_element_in_a_look_of_the_applications_own_brings_its_sheet_its_color_mode_and_its_fields() {
+    let app = builder().mount::<OwnPage>("/own").assets([&OWN_CSS]).build();
+    let mut tester = Tester::new(app);
+    tester.start::<OwnPage>(()).await;
+    tester.assert_attribute("styled", "data-theme", "dark");
+    assert!(tester.html().contains(OWN_CSS.url()), "{}", tester.html());
+    assert!(
+        tester.html().contains("class=\"antilia-input own-input\""),
+        "{}",
+        tester.html()
+    );
 }
