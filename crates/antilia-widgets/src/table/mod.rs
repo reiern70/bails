@@ -2540,6 +2540,8 @@ where
             .map(|(id, column)| cx.text(column.header_key(id)))
             .collect::<Result<Vec<_>>>()?;
         let kept = self.table(state)?;
+        let filter = kept.table().filter();
+        let (name, caption) = (export.sheet_name(filter, &page)?, export.caption(filter, &page)?);
         let read = match self.selected_keys(kept) {
             Some(keys) => export.selected(keys, &page),
             None => {
@@ -2570,6 +2572,8 @@ where
             })
             .collect();
         let sheet = Sheet {
+            name,
+            caption,
             headers,
             formats: columns
                 .iter()

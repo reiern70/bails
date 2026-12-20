@@ -23,6 +23,12 @@ const MOST_ROWS: u64 = 100_000;
 /// The rows of a sheet of Excel, its header and footer among them.
 const SHEET_ROWS: u64 = 1_048_576;
 
+/// The lines of a caption above the header of a sheet, at most.
+const CAPTION_LINES: usize = 100;
+
+/// The characters the name of a sheet of Excel holds, in UTF-16.
+const SHEET_NAME_UNITS: usize = 31;
+
 /// The characters a cell of Excel holds.
 const CELL_CHARS: usize = 32_767;
 
@@ -250,9 +256,12 @@ pub(super) fn joined(values: impl IntoIterator<Item = ExportValue>) -> String {
     texts.join(", ")
 }
 
+/// What an export reads from the table's filter and the page when its file is written.
+type Written<F, T> = Box<dyn Fn(&F, &PageContext<'_>) -> Result<T> + Send + Sync>;
+
 /// An export of a table's rows read from `P`, a [`DataProvider`] of the table's rows and filter, as a file of a
 /// format: [`AntiliaTable::export`](super::AntiliaTable::export).
-pub struct Export<P> {
+pub struct Export<P: DataProvider> {
     format: ExportFormat,
     provider: P,
     file_name: Option<Cow<'static, str>>,
@@ -261,9 +270,11 @@ pub struct Export<P> {
     delimiter: char,
     escape: bool,
     most: u64,
+    title: Option<Written<P::Filter, String>>,
+    caption: Option<Written<P::Filter, Vec<String>>>,
 }
 
-impl<P> Export<P> {
+impl<P: DataProvider> Export<P> {
     /// The rows of `provider` as CSV, `export.csv`: every field quoted, lines ending in CRLF.
     pub fn csv(provider: P) -> Self {
         Self::new(ExportFormat::Csv, provider)
@@ -284,6 +295,8 @@ impl<P> Export<P> {
             delimiter: ',',
             escape: true,
             most: MOST_ROWS,
+            title: None,
+            caption: None,
         }
     }
 
@@ -330,6 +343,26 @@ impl<P> Export<P> {
     /// link's label says how many the file holds. Rows selected one by one are all exported.
     pub fn most(mut self, rows: u64) -> Self {
         self.most = rows.max(1);
+        self
+    }
+
+    /// The same export, whose Excel sheet is named by `title`, from the table's filter, when the file is written: as
+    /// Excel takes it, without `\ / ? * [ ] :` and cut to 31 characters; after the file by default. A CSV has none.
+    pub fn title(
+        mut self,
+        title: impl Fn(&P::Filter, &PageContext<'_>) -> Result<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.title = Some(Box::new(title));
+        self
+    }
+
+    /// The same export, whose Excel sheet has the lines of `caption` above its header, made from the table's filter
+    /// when the file is written: the first in bold, an empty row under them, a hundred at most. A CSV has none.
+    pub fn caption(
+        mut self,
+        caption: impl Fn(&P::Filter, &PageContext<'_>) -> Result<Vec<String>> + Send + Sync + 'static,
+    ) -> Self {
+        self.caption = Some(Box::new(caption));
         self
     }
 }
@@ -405,6 +438,8 @@ pub(super) struct Exporting<R, F> {
     delimiter: char,
     escape: bool,
     most: u64,
+    title: Option<Written<F, String>>,
+    caption: Option<Written<F, Vec<String>>>,
     reader: Box<dyn ReadRows<R, F>>,
 }
 
@@ -422,6 +457,8 @@ where
             delimiter: export.delimiter,
             escape: export.escape,
             most: export.most,
+            title: export.title,
+            caption: export.caption,
             reader: Box::new(export.provider),
         }
     }
@@ -448,12 +485,40 @@ impl<R, F> Exporting<R, F> {
         self.footer
     }
 
-    /// The rows it holds at most: within a sheet of Excel, with its header and footer.
+    /// The rows it holds at most: within a sheet of Excel, with its caption, header and footer.
     pub(super) fn most(&self) -> u64 {
         match self.format {
             ExportFormat::Csv => self.most,
-            ExportFormat::Xlsx => self.most.min(SHEET_ROWS - 2),
+            ExportFormat::Xlsx => self.most.min(self.sheet_rows()),
         }
+    }
+
+    /// The rows a sheet of Excel holds under its caption and header and above its footer.
+    fn sheet_rows(&self) -> u64 {
+        let caption = if self.caption.is_some() {
+            CAPTION_LINES as u64 + 1
+        } else {
+            0
+        };
+        SHEET_ROWS - 2 - caption
+    }
+
+    /// The name of its sheet for `filter`: its title, else its file's name without the extension.
+    pub(super) fn sheet_name(&self, filter: &F, cx: &PageContext<'_>) -> Result<String> {
+        Ok(match (&self.title, self.format) {
+            (Some(title), ExportFormat::Xlsx) => sheet_name(&title(filter, cx)?),
+            _ => sheet_name(file_stem(&self.file_name)),
+        })
+    }
+
+    /// The lines above the header of its sheet for `filter`.
+    pub(super) fn caption(&self, filter: &F, cx: &PageContext<'_>) -> Result<Vec<String>> {
+        let mut lines = match (&self.caption, self.format) {
+            (Some(caption), ExportFormat::Xlsx) => caption(filter, cx)?,
+            _ => Vec::new(),
+        };
+        lines.truncate(CAPTION_LINES);
+        Ok(lines)
     }
 
     /// Reads the rows that `filter` keeps, in `sort`, up to `most`.
@@ -470,7 +535,7 @@ impl<R, F> Exporting<R, F> {
     pub(super) fn selected<'a>(&'a self, keys: &'a [String], cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Vec<R>>> {
         let held = match self.format {
             ExportFormat::Csv => keys.len(),
-            ExportFormat::Xlsx => keys.len().min(usize::try_from(SHEET_ROWS - 2).unwrap_or(usize::MAX)),
+            ExportFormat::Xlsx => keys.len().min(usize::try_from(self.sheet_rows()).unwrap_or(usize::MAX)),
         };
         self.reader.read_keys(&keys[..held], cx)
     }
@@ -479,14 +544,16 @@ impl<R, F> Exporting<R, F> {
     pub(super) fn file(&self, sheet: &Sheet) -> Result<Vec<u8>> {
         match self.format {
             ExportFormat::Csv => Ok(sheet.csv(self.delimiter, self.escape).into_bytes()),
-            ExportFormat::Xlsx => sheet.xlsx(&self.file_name),
+            ExportFormat::Xlsx => sheet.xlsx(),
         }
     }
 }
 
-/// What an export holds: the headers of its columns and their Excel number formats, its rows and its footer.
+/// What an export holds: the name of its sheet and the lines above its header, in Excel, the headers of its columns and their Excel number formats, its rows and its footer.
 #[derive(Debug, Default)]
 pub(super) struct Sheet {
+    pub(super) name: String,
+    pub(super) caption: Vec<String>,
     pub(super) headers: Vec<String>,
     pub(super) formats: Vec<Option<String>>,
     pub(super) rows: Vec<Vec<ExportValue>>,
@@ -521,19 +588,23 @@ impl Sheet {
         out
     }
 
-    /// The sheet as an Excel workbook of one sheet named after `file_name`.
-    pub(super) fn xlsx(&self, file_name: &str) -> Result<Vec<u8>> {
-        self.workbook(file_name)
+    /// The sheet as an Excel workbook of one sheet.
+    pub(super) fn xlsx(&self) -> Result<Vec<u8>> {
+        self.workbook()
             .map_err(|error| Error::new(ErrorKind::Internal, format!("the workbook cannot be written: {error}")))
     }
 
-    fn workbook(&self, file_name: &str) -> std::result::Result<Vec<u8>, XlsxError> {
+    fn workbook(&self) -> std::result::Result<Vec<u8>, XlsxError> {
         let mut workbook = Workbook::new();
         let sheet = workbook.add_worksheet();
-        sheet.set_name(sheet_name(file_name))?;
+        sheet.set_name(&self.name)?;
+        let top = match u32::try_from(self.caption.len()).unwrap_or(u32::MAX) {
+            0 => 0,
+            lines => lines.saturating_add(1),
+        };
+        let bold = Format::new().set_bold();
         let columns = u16::try_from(self.headers.len()).unwrap_or(u16::MAX);
         if columns > 0 {
-            let bold = Format::new().set_bold();
             let formats: Vec<(Formats, Formats)> = (0..self.headers.len())
                 .map(|column| {
                     let code = self.formats.get(column).and_then(Option::as_deref);
@@ -541,17 +612,17 @@ impl Sheet {
                 })
                 .collect();
             for (column, header) in (0..columns).zip(&self.headers) {
-                write_text(sheet, 0, column, header, Some(&bold))?;
+                write_text(sheet, top, column, header, Some(&bold))?;
             }
-            let mut row: u32 = 0;
+            let mut row = top;
             for values in &self.rows {
                 row = row.saturating_add(1);
                 for ((column, value), (plain, _)) in (0..columns).zip(values).zip(&formats) {
                     write(sheet, row, column, value, plain)?;
                 }
             }
-            sheet.set_freeze_panes(1, 0)?;
-            sheet.autofilter(0, 0, row, columns - 1)?;
+            sheet.set_freeze_panes(top.saturating_add(1), 0)?;
+            sheet.autofilter(top, 0, row, columns - 1)?;
             if let Some(footer) = &self.footer {
                 for ((column, value), (_, bold)) in (0..columns).zip(footer).zip(&formats) {
                     write(sheet, row.saturating_add(1), column, value, bold)?;
@@ -559,6 +630,12 @@ impl Sheet {
             }
             sheet.set_autofit_max_width(WIDEST);
             sheet.autofit();
+        }
+        // After the columns are fitted, so that the lines run over them instead of widening the first.
+        for (row, line) in (0..top).zip(&self.caption) {
+            if !line.is_empty() {
+                write_text(sheet, row, 0, line, (row == 0).then_some(&bold))?;
+            }
         }
         workbook.save_to_buffer()
     }
@@ -687,15 +764,31 @@ fn excel_date(year: i32, month: u8, day: u8) -> Option<ExcelDateTime> {
     ExcelDateTime::from_ymd(year, month, day).ok()
 }
 
-/// The name of the sheet of the file `file_name`: its name without its extension, as Excel takes it.
-pub(super) fn sheet_name(file_name: &str) -> String {
-    let stem = file_name.rsplit_once('.').map_or(file_name, |(stem, _)| stem);
-    let name: String = stem
+/// `file_name` without its extension.
+fn file_stem(file_name: &str) -> &str {
+    file_name.rsplit_once('.').map_or(file_name, |(stem, _)| stem)
+}
+
+/// `title` as Excel takes the name of a sheet.
+fn sheet_name(title: &str) -> String {
+    let trimmed = |c: char| c.is_whitespace() || c == '\'';
+    let spaced: String = title
         .chars()
-        .filter(|c| !matches!(c, '[' | ']' | ':' | '*' | '?' | '/' | '\\') && !c.is_control())
-        .take(31)
+        .map(|c| {
+            let refused = matches!(c, '[' | ']' | ':' | '*' | '?' | '/' | '\\') || c.is_control();
+            if refused { ' ' } else { c }
+        })
         .collect();
-    let name = name.trim().trim_matches('\'').trim();
+    let mut units = 0;
+    let name: String = spaced
+        .trim_matches(trimmed)
+        .chars()
+        .take_while(|c| {
+            units += c.len_utf16();
+            units <= SHEET_NAME_UNITS
+        })
+        .collect();
+    let name = name.trim_end_matches(trimmed);
     if name.is_empty() || name.eq_ignore_ascii_case("history") {
         "Sheet1".to_owned()
     } else {
@@ -782,6 +875,7 @@ mod tests {
                 vec![ExportValue::from("=1+1"), ExportValue::from("-2.5")],
             ],
             footer: Some(vec![ExportValue::from("2 rows"), ExportValue::Empty]),
+            ..Sheet::default()
         };
         assert_eq!(
             sheet.csv(',', true),
@@ -791,12 +885,15 @@ mod tests {
     }
 
     #[test]
-    fn sheets_are_named_after_their_files_as_excel_takes_them() {
-        assert_eq!(sheet_name("users.xlsx"), "users");
-        assert_eq!(sheet_name("a/b:c*d?.xlsx"), "abcd");
-        assert_eq!(sheet_name("'x'"), "x");
-        assert_eq!(sheet_name(".xlsx"), "Sheet1");
-        assert_eq!(sheet_name("History.xlsx"), "Sheet1");
+    fn sheets_are_named_as_excel_takes_them() {
+        assert_eq!(sheet_name(file_stem("users.xlsx")), "users");
+        assert_eq!(sheet_name(file_stem(".xlsx")), "Sheet1");
+        assert_eq!(sheet_name(file_stem("History.xlsx")), "Sheet1");
+        assert_eq!(sheet_name("Sales 1.5"), "Sales 1.5");
+        assert_eq!(sheet_name("a/b:c*d?"), "a b c d");
+        assert_eq!(sheet_name("' 'x''"), "x");
         assert_eq!(sheet_name(&"n".repeat(40)).len(), 31);
+        assert_eq!(sheet_name(&"\u{1f600}".repeat(40)).chars().count(), 15);
+        assert_eq!(sheet_name(&format!("{} 'x", "n".repeat(29))), "n".repeat(29));
     }
 }
