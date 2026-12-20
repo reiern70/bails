@@ -460,6 +460,7 @@ pub struct AppBuilder {
     client_log: bool,
     /// Whether the pages show the debug bar, in development (#184).
     debug_bar: bool,
+    debug_figures: Vec<debug::Figure>,
     secret: Option<[u8; 32]>,
     previous_secrets: Vec<[u8; 32]>,
     state_ttl: Duration,
@@ -605,6 +606,7 @@ impl Default for AppBuilder {
             live_reload: false,
             client_log: false,
             debug_bar: false,
+            debug_figures: Vec::new(),
             secret: None,
             previous_secrets: Vec::new(),
             state_ttl: Duration::from_secs(30 * 60),
@@ -920,6 +922,59 @@ impl AppBuilder {
     /// [`Mode::Production`] never writes them, even when asked: the build logs a warning.
     pub fn debug_bar(mut self, bar: bool) -> Self {
         self.debug_bar = bar;
+        self
+    }
+
+    /// Shows the figure `name` in the [debug bar](Self::debug_bar) after Bails' own (#1149), with what `value` gives for
+    /// the request that renders the page, and for each event answered by Ajax: as text, at most 200 characters, in the
+    /// order they were added. A figure whose name was added already takes its place. `value` runs only where the bar
+    /// shows, never in [`Mode::Production`].
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use std::sync::atomic::{AtomicU32, Ordering};
+    /// use bails::App;
+    ///
+    /// /// The queries of a request, put into its extensions by a layer in front of the application.
+    /// #[derive(Clone)]
+    /// struct Queries(Arc<AtomicU32>);
+    ///
+    /// let app = App::builder().debug_bar(true).debug_figure("queries", |request| {
+    ///     let queries = request.extension::<Queries>();
+    ///     queries.map_or(0, |Queries(count)| count.load(Ordering::Relaxed))
+    /// });
+    /// # drop(app);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When `name` is empty or longer than 40 characters, or there are 20 figures already.
+    pub fn debug_figure<V: fmt::Display>(
+        mut self,
+        name: impl Into<String>,
+        value: impl Fn(&crate::current::CurrentRequest) -> V + Send + Sync + 'static,
+    ) -> Self {
+        let name = name.into();
+        assert!(
+            (1..=40).contains(&name.chars().count()),
+            "`{}` cannot name a figure of the debug bar: 1 to 40 characters",
+            name.escape_debug()
+        );
+        let figure = debug::Figure {
+            name,
+            value: Box::new(move |request| value(request).to_string()),
+        };
+        match self.debug_figures.iter_mut().find(|other| other.name == figure.name) {
+            Some(other) => *other = figure,
+            None => {
+                assert!(
+                    self.debug_figures.len() < debug::MAX_FIGURES,
+                    "the debug bar shows {} figures of the application's at most",
+                    debug::MAX_FIGURES
+                );
+                self.debug_figures.push(figure);
+            }
+        }
         self
     }
 
@@ -2195,6 +2250,7 @@ impl AppBuilder {
                 poll_interval: self.poll_interval,
                 live_reload,
                 debug,
+                debug_figures: self.debug_figures,
                 secret,
                 state_ttl: match self.resumable_pages {
                     // The sweep finds the pages of a session that ended on its own before they expire (#578).
@@ -2378,6 +2434,8 @@ pub(crate) struct Inner {
     pub(crate) live_reload: Option<LiveReload>,
     /// The development aids it turned on (#184), never in production.
     pub(crate) debug: Option<debug::DebugAids>,
+    /// The application's own figures in the debug bar (#1149).
+    pub(crate) debug_figures: Vec<debug::Figure>,
     pub(crate) secret: [u8; 32],
     state_ttl: Duration,
     pub(crate) state_limit: usize,
