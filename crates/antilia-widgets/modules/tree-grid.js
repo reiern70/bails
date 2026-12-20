@@ -15,7 +15,7 @@ async function readChildren(url,keys){if(!siteUrl(url)){return null;}
 const address=new URL(url,document.baseURI);const state=document.querySelector('meta[name="bails-state"]')?.getAttribute('content');if(state){address.searchParams.set('s',state);}
 for(const key of keys){address.searchParams.append('key',key);}
 try{const response=await fetch(address.href,{credentials:'same-origin',headers:{Accept:'application/json'}});const answer=response.ok?await response.json():null;return Array.isArray(answer?.nodes)?answer.nodes:null;}catch{return null;}}
-return{copyPart,fill,isNode,MOST_LEVEL,MOST_NODES,readChildren};})();const GRID='[data-antilia-tree-grid]';const ROW='tr[data-key]';const TOGGLE='.antilia-tree-toggle';const LINKS='a.antilia-tree-toggle, a.antilia-tree-content';const SORT='a.antilia-tree-grid-sort[href]';const OWN_CLICK='input, select, textarea, button, label, .antilia-col-resizer';const LEVEL_PATTERN=/^\d{1,2}$/;const HEIGHT_PATTERN=/^\d{1,4}$/;const focused=new Map();function gridOf(element){return element.closest(GRID);}
+return{copyPart,fill,isNode,MOST_LEVEL,MOST_NODES,readChildren};})();const GRID='[data-antilia-tree-grid]';const ROW='tr[data-key]';const TOGGLE='.antilia-tree-toggle';const ACTION='[data-antilia-tree-action]';const LINKS='a.antilia-tree-toggle, a.antilia-tree-content';const SORT='a.antilia-tree-grid-sort[href]';const OWN_CLICK='input, select, textarea, button, label, .antilia-col-resizer';const LEVEL_PATTERN=/^\d{1,2}$/;const HEIGHT_PATTERN=/^\d{1,4}$/;const focused=new Map();function gridOf(element){return element.closest(GRID);}
 function isJson(grid){return grid.hasAttribute('data-antilia-tree-children');}
 function allRowsOf(grid){return Array.from(grid.querySelectorAll(ROW)).filter((row)=>gridOf(row)===grid);}
 function rowsOf(grid){return allRowsOf(grid).filter((row)=>!row.hidden);}
@@ -57,6 +57,7 @@ grids.forEach(prepare);}
 function click(event){const target=event.target instanceof Element?event.target:null;if(!target||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey){return;}
 const header=target.closest(SORT);const sorted=header&&gridOf(header);if(sorted){event.preventDefault();window.Bails?.fire(sorted,'sort',{key:header.getAttribute('data-antilia-sort')??''});return;}
 const row=target.closest(ROW);if(!row||!gridOf(row)){return;}
+const action=target.closest(ACTION);if(action&&row.contains(action)){event.preventDefault();send(row,'action',{action:action.getAttribute('data-antilia-tree-action')??''});return;}
 const arrow=target.closest(TOGGLE);if(arrow&&row.hasAttribute('aria-expanded')&&(arrow instanceof HTMLAnchorElement||isJson(gridOf(row)))){event.preventDefault();if(isJson(gridOf(row))){focus(row);}
 toggle(row);}else if(row.hasAttribute('aria-selected')&&!target.closest(OWN_CLICK)){event.preventDefault();select(row);}}
 function keydown(event){const row=event.target instanceof HTMLTableRowElement&&event.target.matches(ROW)?event.target:null;const grid=row&&gridOf(row);if(!row||!grid||event.altKey||event.ctrlKey||event.metaKey){return;}

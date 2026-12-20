@@ -119,6 +119,10 @@ impl Page for GardenPage {
                 .label("taxa")
                 .select_branches()
                 .height(HEIGHT)
+                .action("info", |garden: &mut Garden, taxon: &Taxon, cx| {
+                    garden.chosen = format!("info {}", taxon.rank);
+                    cx.add("chosen");
+                })
                 .resizable(Some(Resizing::Fit))
                 .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = taxon.name.to_owned();
@@ -133,6 +137,10 @@ impl Page for GardenPage {
                 .json()
                 .select_branches()
                 .open_on_select()
+                .action("info", |garden: &mut Garden, taxon: &Taxon, cx| {
+                    garden.chosen = format!("info {}", taxon.rank);
+                    cx.add("chosen");
+                })
                 .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = taxon.name.to_owned();
                     cx.add("chosen");
@@ -362,7 +370,7 @@ async fn a_json_grid_loads_a_branchs_children_once_builds_their_rows_as_text_and
              row.querySelector('.antilia-tree-icon svg') !== null].join(); })()"
         )
         .await,
-        "Rose i,genus,rank,3,genus,false,true",
+        "Rose i i,genus,rank,3,genus,false,true",
         "every column is filled, as text"
     );
     let ajax = server.wait_for_answers(1).await;
@@ -447,5 +455,37 @@ async fn a_header_sorts_the_rows_by_ajax_and_keeps_the_focus() {
     tab.wait_for(&format!("{JSON_ROWS} === 'animals,cat,plants,ferns,flowers'"))
         .await;
     assert!(tab.eval::<bool>("window.kept === true").await, "no link was followed");
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_click_on_an_action_sends_it_for_its_row_and_selects_nothing() {
+    let server = serve().await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/garden")).await;
+    ready(&tab).await;
+
+    tab.click("#bails-taxa tr[data-key=ferns] button").await;
+    tab.wait_for("document.getElementById('bails-chosen').textContent === 'info class'")
+        .await;
+    // A row the browser built, and a click within the action's element.
+    tab.click("#bails-json tr[data-key=animals] .antilia-tree-toggle").await;
+    tab.wait_for(&format!("{JSON_ROWS} === 'plants,flowers,ferns,animals,cat'"))
+        .await;
+    tab.click("#bails-json tr[data-key=cat] button b").await;
+    tab.wait_for("document.getElementById('bails-chosen').textContent === 'info species'")
+        .await;
+    let ajax = server.wait_for_answers(3).await;
+    assert_eq!(ajax[0].event().as_deref(), Some("taxa.action"));
+    assert_eq!(ajax[0].field("key"), Some("ferns"));
+    assert_eq!(ajax[0].field("action"), Some("info"));
+    assert_eq!(ajax[2].event().as_deref(), Some("json.action"));
+    assert_eq!(ajax.len(), 3, "{:?}", server.ajax());
+    assert_eq!(
+        tab.eval::<u32>("document.querySelectorAll('tr[aria-selected=true]').length")
+            .await,
+        0
+    );
     assert!(browser.take_violations().is_empty());
 }

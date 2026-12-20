@@ -4,10 +4,10 @@
 <body>
 <div bails:id="taxa">
 <td bails:id="name">{{name}}</td>
-<td bails:id="rank">{{rank}}</td>
+<td bails:id="rank">{{rank}} <button type="button" data-antilia-tree-action="info"><b>i</b></button></td>
 </div>
 <div bails:id="json">
-<td bails:id="name">{{name}} <i title="{{rank}}" lang="{{rank}}">i</i></td>
+<td bails:id="name">{{name}} <button type="button" data-antilia-tree-action="info"><b>i</b></button> <i title="{{rank}}" lang="{{rank}}">i</i></td>
 <td bails:id="rank" class="rank">{{rank}}</td>
 </div>
 <span bails:id="chosen"></span>

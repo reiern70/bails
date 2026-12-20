@@ -34,10 +34,11 @@
 //! # Events
 //!
 //! A branch's toggle sends the grid's event [`TOGGLE_EVENT`] and a row the event [`SELECT_EVENT`], each with the
-//! node's key in [`KEY_FIELD`]; without JavaScript, both are links. The grid finds the node among the rows it shows,
-//! never from the key alone, and refuses a node it does not show, a leaf's toggle, and the selection of a branch
-//! unless [`select_branches`](TreeGrid::select_branches) lets it. Its module moves the focus among the rows by the
-//! keys of a WAI-ARIA tree grid, and its columns are resized as a table's are.
+//! node's key in [`KEY_FIELD`]; without JavaScript, both are links. An element of a column's template with
+//! `data-antilia-tree-action` sends the [`action`](TreeGrid::action) it names. The grid finds the node among the rows
+//! it shows, never from the key alone, and refuses a node it does not show, a leaf's toggle, and the selection of a
+//! branch unless [`select_branches`](TreeGrid::select_branches) lets it. Its module moves the focus among the rows by
+//! the keys of a WAI-ARIA tree grid, and its columns are resized as a table's are.
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -60,8 +61,11 @@ use serde_json::json;
 use crate::Icon;
 use crate::table::column::write_resizer;
 use crate::table::template::fill;
-use crate::table::{Column, MIN_WIDTH, MOST_WIDTH, RESIZE_COLUMNS_ACTION, Resizing};
-use crate::tree::{CHILDREN_RESOURCE, EXPANDED_FIELD, branch_children, write_icon_parts, write_part};
+use crate::table::{Column, MIN_WIDTH, MOST_WIDTH, RESERVED_ACTION_PREFIX, RESIZE_COLUMNS_ACTION, Resizing};
+use crate::tree::{
+    ACTION_EVENT, ACTION_FIELD, CHILDREN_RESOURCE, EXPANDED_FIELD, MOST_ACTION, branch_children, write_icon_parts,
+    write_part,
+};
 use crate::{assets, modules};
 
 /// The event a branch's toggle sends, with [`KEY_FIELD`].
@@ -75,9 +79,6 @@ pub const SORT_EVENT: &str = "sort";
 
 /// The field of a node's key, or of the key a header sorts by.
 pub const KEY_FIELD: &str = "key";
-
-/// The event of the columns' widths, the table's ([`RESIZE_COLUMNS_ACTION`]).
-const ACTION_EVENT: &str = "action";
 
 /// The most bytes a node's key has.
 pub const MOST_KEY: usize = 200;
@@ -102,6 +103,12 @@ const HEAD_SELECTOR: &str = ":scope > table > thead";
 
 /// The attribute of a table whose columns the columns' module resizes.
 const COLUMNS_ATTRIBUTE: &str = "data-antilia-columns";
+
+/// Why the grid refuses an event of a node it does not show.
+const NO_NODE: &str = "the tree grid shows no such node";
+
+/// Why the grid refuses an action it was not given.
+const NO_ACTION: &str = "the tree grid has no such action";
 
 /// The class of the cells of the column holding the tree.
 const TREE_CELL: &str = "antilia-tree-grid-tree-cell";
@@ -253,7 +260,12 @@ impl Default for TreeIcons {
     }
 }
 
-type SelectHandler<S, N> = Arc<dyn Fn(&mut S, &N, &mut EventContext<'_>) + Send + Sync>;
+type NodeHandler<S, N> = Arc<dyn Fn(&mut S, &N, &mut EventContext<'_>) + Send + Sync>;
+
+type Actions<S, N> = Vec<(Cow<'static, str>, NodeHandler<S, N>)>;
+
+/// What [`TreeGrid::on_not_found_action`] runs.
+type NotFoundHandler<S, N> = Box<dyn Fn(&mut S, &str, &str, Option<&N>, &mut EventContext<'_>) + Send + Sync>;
 
 /// Compares two nodes by a key.
 type Compare<N> = Box<dyn Fn(&N, &N, &str) -> Ordering + Send + Sync>;
@@ -271,7 +283,9 @@ pub struct TreeGrid<S, P: TreeProvider<S>, L, C = ()> {
     height: Option<u32>,
     resizing: Option<Resizing>,
     icons: Box<dyn Fn(&S) -> TreeIcons + Send + Sync>,
-    on_select: Option<SelectHandler<S, P::Node>>,
+    on_select: Option<NodeHandler<S, P::Node>>,
+    actions: Actions<S, P::Node>,
+    not_found: Option<NotFoundHandler<S, P::Node>>,
     compare: Option<Compare<P::Node>>,
 }
 
@@ -291,6 +305,8 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>> TreeGrid<S, P, L
             resizing: Some(Resizing::Fit),
             icons: Box::new(|_| TreeIcons::BUILT_IN),
             on_select: None,
+            actions: Vec::new(),
+            not_found: None,
             compare: None,
         }
     }
@@ -313,6 +329,8 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
             resizing: self.resizing,
             icons: self.icons,
             on_select: self.on_select,
+            actions: self.actions,
+            not_found: self.not_found,
             compare: self.compare,
         }
     }
@@ -383,6 +401,39 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         handler: impl Fn(&mut S, &P::Node, &mut EventContext<'_>) + Send + Sync + 'static,
     ) -> Self {
         self.on_select = Some(Arc::new(handler));
+        self
+    }
+
+    /// The same grid, which runs `handler` with the node whose element `data-antilia-tree-action="<name>"` the user
+    /// clicked, in place of the action `name` it had.
+    ///
+    /// # Panics
+    ///
+    /// If `name` is empty, longer than [`MOST_ACTION`] bytes, or starts with [`RESERVED_ACTION_PREFIX`].
+    pub fn action(
+        mut self,
+        name: impl Into<Cow<'static, str>>,
+        handler: impl Fn(&mut S, &P::Node, &mut EventContext<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        let name = name.into();
+        assert!(
+            !name.is_empty() && name.len() <= MOST_ACTION && !name.starts_with(RESERVED_ACTION_PREFIX),
+            "`{name}` cannot be the name of a tree grid's action: it is empty, too long, or the grid's own"
+        );
+        self.actions.retain(|(own, _)| *own != name);
+        self.actions.push((name, Arc::new(handler)));
+        self
+    }
+
+    /// The same grid, which runs `handler` with the action, the key and the node, if the grid still shows it, when an
+    /// action or a selection ([`SELECT_EVENT`]) cannot run, rather than refuse it: the grid shows no such node, has no
+    /// such action, or does not select its branches. The action and the key are the browser's own words, of at most
+    /// [`MOST_ACTION`] and [`MOST_KEY`] bytes.
+    pub fn on_not_found_action(
+        mut self,
+        handler: impl Fn(&mut S, &str, &str, Option<&P::Node>, &mut EventContext<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        self.not_found = Some(Box::new(handler));
         self
     }
 
@@ -698,27 +749,73 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
     }
 
     /// The row an event names by its key, among those the grid shows.
-    fn shown(&self, key: &str, state: &S) -> Result<Row<P::Node>> {
-        let refused = || Error::new(ErrorKind::BadRequest, "the tree grid shows no such node");
+    fn shown(&self, key: &str, state: &S) -> Result<Option<Row<P::Node>>> {
         if key.is_empty() || key.len() > MOST_KEY {
-            return Err(refused());
+            return Ok(None);
         }
         let grid = self.grid(state)?;
-        self.rows(state, grid)?
-            .into_iter()
-            .find(|row| row.key == key)
-            .ok_or_else(refused)
+        Ok(self.rows(state, grid)?.into_iter().find(|row| row.key == key))
+    }
+
+    /// Runs the handler of the actions that cannot run, or refuses `action` for `reason`.
+    fn not_found(
+        &self,
+        action: &str,
+        key: &str,
+        node: Option<&P::Node>,
+        reason: &'static str,
+        state: &mut S,
+        cx: &mut EventContext<'_>,
+    ) -> Result<()> {
+        match &self.not_found {
+            Some(handler) if key.len() <= MOST_KEY => {
+                handler(state, action, key, node, cx);
+                Ok(())
+            }
+            _ => Err(Error::new(ErrorKind::BadRequest, reason)),
+        }
+    }
+
+    /// Runs a node's action, or resizes the columns, which the same event asks for.
+    fn act(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        let action = cx.param::<String>(ACTION_FIELD)?.unwrap_or_default();
+        if action == RESIZE_COLUMNS_ACTION {
+            return self.resize(state, cx);
+        }
+        if action.is_empty() || action.len() > MOST_ACTION || action.starts_with(RESERVED_ACTION_PREFIX) {
+            return Err(Error::new(ErrorKind::BadRequest, NO_ACTION));
+        }
+        let key = cx.param::<String>(KEY_FIELD)?.unwrap_or_default();
+        let Some(row) = self.shown(&key, state)? else {
+            return self.not_found(&action, &key, None, NO_NODE, state, cx);
+        };
+        match self.actions.iter().find(|(own, _)| *own == action) {
+            Some((_, handler)) => {
+                handler(state, &row.node, cx);
+                Ok(())
+            }
+            None => self.not_found(&action, &key, Some(&row.node), NO_ACTION, state, cx),
+        }
     }
 
     fn handle(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
         let (name, key) = requested(event, cx)?;
         if name == ACTION_EVENT {
-            return self.resize(state, cx);
+            return self.act(state, cx);
         }
         if name == SORT_EVENT {
             return self.sort(&key, state, cx);
         }
-        let row = self.shown(&key, state)?;
+        let Some(row) = self.shown(&key, state)? else {
+            if name == SELECT_EVENT {
+                return self.not_found(name, &key, None, NO_NODE, state, cx);
+            }
+            return Err(Error::new(ErrorKind::BadRequest, NO_NODE));
+        };
+        if name == SELECT_EVENT && !self.is_selectable(&row) {
+            let reason = "the tree grid does not select its branches";
+            return self.not_found(name, &key, Some(&row.node), reason, state, cx);
+        }
         let expanded = match cx.param::<String>(EXPANDED_FIELD)?.as_deref() {
             None => None,
             Some("true") => Some(true),
@@ -755,12 +852,6 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
             }
         }
         if name == SELECT_EVENT {
-            if !self.is_selectable(&row) {
-                return Err(Error::new(
-                    ErrorKind::BadRequest,
-                    "the tree grid does not select its branches",
-                ));
-            }
             grid.selected = Some(key);
         }
         cx.keep_page();
@@ -796,7 +887,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
 
     fn resize(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
         let refused = || Error::new(ErrorKind::BadRequest, "the tree grid has no such widths of columns");
-        if self.resizing.is_none() || cx.param::<String>("action")?.as_deref() != Some(RESIZE_COLUMNS_ACTION) {
+        if self.resizing.is_none() {
             return Err(refused());
         }
         let value = cx.param::<String>("value")?.unwrap_or_default();
@@ -952,7 +1043,7 @@ fn link_event(event: &str, key: &str) -> String {
     name
 }
 
-/// The event `event` is, toggle, select, sort or the columns' widths, and the key it names; an error of kind
+/// The event `event` is, toggle, select, sort or an action, and the key it names; an error of kind
 /// [`BadRequest`](ErrorKind::BadRequest) for an event the grid does not take.
 fn requested(event: &Event, cx: &EventContext<'_>) -> Result<(&'static str, String)> {
     let refused = || {
@@ -1048,7 +1139,7 @@ where
         }
         if cx.is_enabled() {
             let mut events = vec![TOGGLE_EVENT, SELECT_EVENT];
-            if self.resizing.is_some() {
+            if self.resizing.is_some() || !self.actions.is_empty() || self.not_found.is_some() {
                 events.push(ACTION_EVENT);
             }
             if cells.iter().any(|cell| cell.column.sort().is_some()) {

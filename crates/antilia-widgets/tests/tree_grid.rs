@@ -104,6 +104,7 @@ struct Garden {
     json: TreeGridState,
     sorted: TreeGridState,
     sorted_json: TreeGridState,
+    acted: TreeGridState,
     chosen: String,
 }
 
@@ -119,6 +120,7 @@ impl Page for TreeGridsPage {
             leaves: TreeGridState::expanded(["animals"]),
             json: TreeGridState::expanded(["animals", "flowers"]),
             sorted: TreeGridState::expanded(["plants"]),
+            acted: TreeGridState::expanded(["animals"]),
             ..Garden::default()
         })
     }
@@ -167,6 +169,23 @@ impl Page for TreeGridsPage {
                 })
                 .json()
                 .sorted(by),
+            acted: TreeGrid::new(lens!(Garden => acted), Taxa { empty: false })
+                .columns(tree_grids_view::Acted {
+                    name: Column::new(fields!(Taxon: name)).header("name"),
+                    rank: Column::new(fields!(Taxon: rank)).header("rank"),
+                })
+                .resizable(None)
+                .action("info", |_: &mut Garden, _: &Taxon, _| {
+                    panic!("a later action of its name replaces it")
+                })
+                .action("info", |garden: &mut Garden, taxon: &Taxon, cx| {
+                    garden.chosen = format!("info {}", taxon.rank);
+                    cx.add("chosen");
+                })
+                .on_not_found_action(|garden: &mut Garden, action, key, taxon: Option<&Taxon>, cx| {
+                    garden.chosen = format!("no {action} {key} {}", taxon.map_or("-", |taxon| taxon.name));
+                    cx.add("chosen");
+                }),
             chosen: Label::new(|garden: &Garden| garden.chosen.clone()).with_markup_id(),
         })
     }
@@ -336,6 +355,7 @@ async fn what_the_grid_does_not_show_or_take_is_refused() {
         ("taxa", "toggle", "nowhere"),
         ("taxa", "select", "cat"),
         ("leaves", "select", "animals"),
+        ("leaves", "toggle", "nowhere"),
         ("taxa", "toggle", ""),
     ] {
         let mut tester = page().await;
@@ -349,6 +369,62 @@ async fn what_the_grid_does_not_show_or_take_is_refused() {
     let url = link(&tester, "taxa", "toggle", "plants").replace("toggle-706c616e7473", "toggle-616e696d616c73");
     tester.get(&url).await;
     tester.assert_status(StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_action_runs_its_handler_with_the_node_and_renders_nothing_else() {
+    let mut tester = page().await;
+    let html = written(&tester, "acted");
+    assert!(
+        html.contains(r#"data-bails-on-action="/trees?e=acted.action""#),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"species <button type="button" data-antilia-tree-action="info">i</button></td>"#),
+        "{html}"
+    );
+    tester
+        .fire_with("acted", "action", &[("key", "cat"), ("action", "info")])
+        .await;
+    tester.assert_updated("chosen").assert_text("chosen", "info species");
+    tester.assert_not_updated("acted");
+}
+
+#[tokio::test]
+async fn what_cannot_run_is_told_to_the_handler() {
+    for (event, fields, told) in [
+        (
+            "action",
+            vec![("key", "cat"), ("action", "delete")],
+            "no delete cat Cat",
+        ),
+        ("action", vec![("key", "rose"), ("action", "info")], "no info rose -"),
+        ("action", vec![("action", "info")], "no info -"),
+        ("select", vec![("key", "rose")], "no select rose -"),
+        ("select", vec![("key", "animals")], "no select animals Animals"),
+    ] {
+        let mut tester = page().await;
+        tester.fire_with("acted", event, &fields).await;
+        tester.assert_updated("chosen").assert_text("chosen", told);
+    }
+}
+
+#[tokio::test]
+async fn an_action_the_grid_does_not_take_is_refused() {
+    let long = "x".repeat(201);
+    for (path, fields) in [
+        ("taxa", vec![("key", "ferns"), ("action", "info")]),
+        ("taxa", vec![("key", "rose"), ("action", "info")]),
+        ("acted", vec![("key", "cat")]),
+        ("acted", vec![("key", "cat"), ("action", long.as_str())]),
+        ("acted", vec![("key", long.as_str()), ("action", "info")]),
+        ("acted", vec![("key", "cat"), ("action", "_own")]),
+        ("acted", vec![("action", RESIZE_COLUMNS_ACTION), ("value", "name:320")]),
+    ] {
+        let mut tester = page().await;
+        tester.fire_with(path, "action", &fields).await;
+        tester.assert_status(StatusCode::BAD_REQUEST);
+    }
 }
 
 #[tokio::test]
