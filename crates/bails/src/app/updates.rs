@@ -18,9 +18,10 @@ use std::sync::Mutex;
 use crate::ajax::{AjaxResponse, Call, Place, Update};
 use crate::app::routes::Routes;
 use crate::component::{Beside, OwnId, shows, unescape, warn_once};
-use crate::event::Requested;
+use crate::event::{Placed, Requested};
 use crate::form::{Feedback, FormPart, PagePanels, Panels};
 use crate::given::{Gifts, Given};
+use crate::handle::{Address, Handle};
 use crate::markup::Enclosure;
 use crate::text::Scope;
 use crate::{
@@ -90,16 +91,13 @@ impl Wanted {
         }
         let focus = requested.focus.as_deref().map(read).transpose()?;
         let mut places = HashMap::with_capacity(requested.places.len());
-        for (path, into, before) in &requested.places {
-            let path = read(path)?;
-            let place = Place {
-                into: read(into)?.markup_id(),
-                before: before
-                    .as_deref()
-                    .map(read)
-                    .transpose()?
-                    .map(|before| before.markup_id()),
-            };
+        for placed in &requested.places {
+            let (path, place) = place(placed, &|handle| {
+                Err(Error::new(
+                    ErrorKind::Internal,
+                    format!("in the Ajax answer: {handle:?} was not looked for"),
+                ))
+            })?;
             places.entry(path).or_insert(place);
         }
         let mut wanted = Self {
@@ -147,6 +145,14 @@ impl Wanted {
         }
         self.positions.insert(text.to_owned(), self.updates.len());
         self.updates.push(Some(Target { path, lenient }));
+    }
+
+    /// Puts the element of the component `placed` names where it says, unless a place was asked for before for it;
+    /// `find` gives the path of the component that carries a handle.
+    pub(crate) fn place(&mut self, placed: &Placed, find: &dyn Fn(Handle) -> Result<ComponentPath>) -> Result<()> {
+        let (path, place) = place(placed, find)?;
+        self.places.entry(path).or_insert(place);
+        Ok(())
     }
 
     /// Moves the focus to the component at `path`, in place of the one asked for before.
@@ -226,6 +232,24 @@ impl Wanted {
             ..AjaxResponse::default()
         }))
     }
+}
+
+/// The path of the component `placed` places, and where its element goes.
+fn place(placed: &Placed, find: &dyn Fn(Handle) -> Result<ComponentPath>) -> Result<(ComponentPath, Place)> {
+    let at = |address: &Address| match address {
+        Address::Path(path) => read(path),
+        Address::Handle(handle) => find(*handle),
+    };
+    let place = Place {
+        into: at(&placed.into)?.markup_id(),
+        before: placed
+            .before
+            .as_ref()
+            .map(at)
+            .transpose()?
+            .map(|before| before.markup_id()),
+    };
+    Ok((at(&placed.component)?, place))
 }
 
 fn read(path: &str) -> Result<ComponentPath> {

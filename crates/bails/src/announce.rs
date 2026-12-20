@@ -106,6 +106,11 @@
 //! | [`Descendants`](Reach::Descendants) | The components inside the announcer, as [`Page`](Reach::Page) orders them |
 //! | [`Within`](Reach::Within) | The component at a path and those inside it, as [`Page`](Reach::Page) orders them |
 //! | [`Component`](Reach::Component) | The component at a path alone; none when there is none |
+//! | [`WithinHandle`](Reach::WithinHandle) | The component that carries a [`Handle`] and those inside it, as [`Page`](Reach::Page) orders them |
+//! | [`Handle`](Reach::Handle) | The component that carries a [`Handle`] alone |
+//!
+//! Of several components that carry the handle, as the rows of a list, those nearest to the one that announces hear
+//! (#1374); when none does, the event fails, as [adding](EventContext::add) it would.
 //!
 //! A component that is hidden or disabled hears nothing, nor do the components inside it: the rule of their own events.
 //! The rows of a [`ListView`](crate::ListView), a [`RepeatingView`](crate::RepeatingView) or a data table hear as any
@@ -146,6 +151,8 @@ use std::collections::VecDeque;
 use crate::component::shown;
 use crate::form::FormPart;
 use crate::given::{Gifts, Given};
+use crate::handle::Handle;
+use crate::hooks::carriers_of;
 use crate::text::Scope;
 use crate::{Component, ComponentPath, Error, ErrorKind, EventContext, Markup, Result};
 
@@ -177,6 +184,24 @@ pub enum Reach {
     Within(ComponentPath),
     /// The component at the path alone: Wicket's `Broadcast.EXACT`.
     Component(ComponentPath),
+    /// [`Within`](Self::Within), by a handle (#1374): the component that carries it, wherever it is, and those inside
+    /// it.
+    WithinHandle(Handle),
+    /// [`Component`](Self::Component), by a handle (#1374): the component that carries it alone, wherever it is.
+    ///
+    /// ```
+    /// use bails::{Handle, Link, Reach};
+    ///
+    /// # struct Shop;
+    /// struct Saved;
+    ///
+    /// // Given to the summary with `.handle(summary)`.
+    /// let summary = Handle::new();
+    /// let save = Link::new(move |_: &mut Shop, cx| cx.announce_to(Reach::Handle(summary), Saved));
+    /// # fn of<C: bails::Component<Shop>>(_: C) {}
+    /// # of(save);
+    /// ```
+    Handle(Handle),
 }
 
 /// An announcement as a component's [`on_announcement`](Component::on_announcement) gets it: the component calls
@@ -510,6 +535,20 @@ fn hearers<S>(root: &dyn Component<S>, state: &S, queued: &Queued, app: &[AppLis
         Reach::Descendants => within(root, state, &queued.by, payload, false, &mut found)?,
         Reach::Within(path) => within(root, state, path, payload, true, &mut found)?,
         Reach::Component(path) => found.push(Hearer::Component(path.clone())),
+        Reach::WithinHandle(handle) => {
+            let nearest = handle.nearest(&carriers_of(root, state, *handle)?, &queued.by)?;
+            // One inside another hears with it, once.
+            for path in nearest
+                .iter()
+                .filter(|path| !nearest.iter().any(|around| around != *path && path.is_within(around)))
+            {
+                within(root, state, path, payload, true, &mut found)?;
+            }
+        }
+        Reach::Handle(handle) => {
+            let nearest = handle.nearest(&carriers_of(root, state, *handle)?, &queued.by)?;
+            found.extend(nearest.into_iter().map(Hearer::Component));
+        }
     }
     Ok(found)
 }

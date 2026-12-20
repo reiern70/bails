@@ -297,8 +297,8 @@ pub struct EventContext<'r> {
     updates: Vec<String>,
     /// The components added by their handles (#1373).
     handles: Vec<Handle>,
-    /// Where the components added the page lacks go (#409): their paths, the paths they go into and before.
-    places: Vec<(String, String, Option<String>)>,
+    /// Where the components added the page lacks go (#409).
+    places: Vec<Placed>,
     focus: Option<String>,
     /// The handle of the component to focus, in place of its path.
     focus_handle: Option<Handle>,
@@ -371,6 +371,35 @@ pub(crate) struct Entered {
     given: Option<Gifts>,
 }
 
+/// Where a component the page may lack goes (#409): into the element of one, before that of another.
+pub(crate) struct Placed {
+    pub(crate) component: Address,
+    pub(crate) into: Address,
+    pub(crate) before: Option<Address>,
+}
+
+impl Placed {
+    /// The handles it names components by (#1374).
+    pub(crate) fn handles(&self) -> impl Iterator<Item = Handle> {
+        [Some(&self.component), Some(&self.into), self.before.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter_map(|address| match address {
+                Address::Handle(handle) => Some(*handle),
+                Address::Path(_) => None,
+            })
+    }
+}
+
+/// What a handler asked the Ajax answer for by [handles](Handle) (#1373), which the tree of the page resolves.
+#[derive(Default)]
+pub(crate) struct ByHandle {
+    pub(crate) updates: Vec<Handle>,
+    pub(crate) focus: Option<Handle>,
+    /// The places at least one component of is named by a handle.
+    pub(crate) places: Vec<Placed>,
+}
+
 /// What a handler that keeps the page asked the Ajax answer for (#10): the paths of the components to render again,
 /// as the handler gave them, the component to focus and the functions to call, before the updates and after.
 pub(crate) struct Requested {
@@ -378,11 +407,26 @@ pub(crate) struct Requested {
     /// The components added by their handles (#1373), and the one focused so.
     pub(crate) handles: Vec<Handle>,
     pub(crate) focus_handle: Option<Handle>,
-    /// Where the components the page lacks go, by their paths: into a path's element, before another's (#409).
-    pub(crate) places: Vec<(String, String, Option<String>)>,
+    /// Where the components the page lacks go (#409).
+    pub(crate) places: Vec<Placed>,
     pub(crate) focus: Option<String>,
     pub(crate) prepended: Vec<Call>,
     pub(crate) calls: Vec<Call>,
+}
+
+impl Requested {
+    /// Takes what names a component by a handle, and leaves the rest.
+    pub(crate) fn take_by_handle(&mut self) -> ByHandle {
+        let (places, paths) = std::mem::take(&mut self.places)
+            .into_iter()
+            .partition(|place| place.handles().next().is_some());
+        self.places = paths;
+        ByHandle {
+            updates: std::mem::take(&mut self.handles),
+            focus: self.focus_handle.take(),
+            places,
+        }
+    }
 }
 
 impl<'r> EventContext<'r> {
@@ -953,13 +997,28 @@ impl<'r> EventContext<'r> {
     /// markup ids of their paths ([`ComponentPath::markup_id`]), which their components write, or the components
     /// around them write for them. A malformed path is an error of kind [`Internal`](crate::ErrorKind::Internal)
     /// when the answer is written.
-    pub fn insert(&mut self, path: impl AsRef<str>, into: impl AsRef<str>, before: Option<&str>) {
-        self.add(path.as_ref());
-        self.places.push((
-            path.as_ref().to_owned(),
-            into.as_ref().to_owned(),
-            before.map(str::to_owned),
-        ));
+    ///
+    /// A [`Handle`] in place of `path` or `into` names the component that carries it (#1374), as for
+    /// [`focus`](Self::focus): `cx.insert(format!("list:{key}"), &list, None)`. Every row of a list carries the same
+    /// handles, so a new row is named by its path. [`insert_before`](Self::insert_before) takes one in place of `before`
+    /// too.
+    pub fn insert(&mut self, path: impl Named, into: impl Named, before: Option<&str>) {
+        self.place(path.address(), into.address(), before.map(Named::address));
+    }
+
+    /// [`insert`](Self::insert), before the element of the component `before` names, by its path or its [`Handle`]
+    /// (#1374).
+    pub fn insert_before(&mut self, path: impl Named, into: impl Named, before: impl Named) {
+        self.place(path.address(), into.address(), Some(before.address()));
+    }
+
+    fn place(&mut self, component: Address, into: Address, before: Option<Address>) {
+        self.add(component.clone());
+        self.places.push(Placed {
+            component,
+            into,
+            before,
+        });
     }
 
     /// Compresses the Ajax answer to the event as `compression` says (#768), in place of what the page or the
@@ -1327,7 +1386,7 @@ impl<'r> EventContext<'r> {
     }
 
     /// Announces `payload` to the components `reach` names (#185): the page, the components around the one the
-    /// context acts for, those inside it, or those at a path. See [`announce`](Self::announce).
+    /// context acts for, those inside it, or those at a path or that carry a handle. See [`announce`](Self::announce).
     pub fn announce_to<T: Send + Sync + 'static>(&mut self, reach: Reach, payload: T) {
         self.announcements.push(reach, payload, &self.path);
     }
@@ -1530,14 +1589,14 @@ impl<'r> EventContext<'r> {
 
     /// Adds what was queued through [`current::target`](crate::current::target) (#781), after what the handler asked.
     pub(crate) fn targeted(&mut self, queued: crate::current::Queued) {
-        for path in queued.updates {
-            self.add(path);
+        for component in queued.updates {
+            self.add(component);
         }
         for call in queued.calls {
             self.call(call.name, call.args);
         }
-        if let Some(path) = queued.focus {
-            self.focus(path);
+        if let Some(component) = queued.focus {
+            self.focus(component);
         }
     }
 
