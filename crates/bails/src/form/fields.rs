@@ -5,9 +5,9 @@ use std::future::ready;
 use std::marker::PhantomData;
 
 use super::{
-    Checked, Checks, ChoiceGroup, ChoiceGroups, Convert, Converter, DisabledValues, DisabledWhen, Field, FormPart,
-    INVALID_CLASS, MessageText, NeverDisabled, RESERVED_NAMES, TypeConverter, Unchecked, Ungrouped, ValidationError,
-    Validator, option_groups::DisabledOrGrouped,
+    Bounds, Checked, Checks, ChoiceGroup, ChoiceGroups, Convert, Converter, DisabledValues, DisabledWhen, Field,
+    FormPart, INVALID_CLASS, MessageText, NeverDisabled, RESERVED_NAMES, TypeConverter, Unchecked, Ungrouped,
+    ValidationError, Validator, bounds, option_groups::DisabledOrGrouped,
 };
 use crate::{
     Binding, BoxFuture, Component, Error, ErrorKind, Markup, Model, PageContext, Place, RenderContext, Result,
@@ -84,21 +84,33 @@ fn limit_length(markup: &Markup, cx: &mut RenderContext<'_>, max: usize) {
     }
 }
 
+/// The spaces of its input a text input drops.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Trim {
+    /// Those around it.
+    Around,
+    /// Those of an input of nothing else, which is then empty.
+    Blank,
+    Nothing,
+}
+
 /// What a text field and a text area share: their lens, whether they are required, their validators, whether they
 /// trim their input, what converts it, and the most characters they take.
 struct TextInput<L, T, C = TypeConverter> {
     lens: L,
     required: bool,
     validators: Vec<Box<dyn Validator<T>>>,
-    trim: bool,
+    trim: Trim,
     converter: C,
     /// Whether the text is the one people type in the request's locale, which some inputs never send.
     localized: bool,
     max_length: usize,
+    /// Whether the text is the type's own, not that of a converter given.
+    own_text: bool,
 }
 
 impl<L, T> TextInput<L, T> {
-    fn new(lens: L, trim: bool, max_length: usize) -> Self {
+    fn new(lens: L, trim: Trim, max_length: usize) -> Self {
         Self {
             lens,
             required: false,
@@ -107,6 +119,7 @@ impl<L, T> TextInput<L, T> {
             converter: TypeConverter::default(),
             localized: false,
             max_length,
+            own_text: true,
         }
     }
 }
@@ -122,6 +135,7 @@ impl<L, T, C> TextInput<L, T, C> {
             converter,
             localized: false,
             max_length: self.max_length,
+            own_text: false,
         }
     }
 
@@ -140,6 +154,27 @@ impl<L, T, C> TextInput<L, T, C> {
         }
     }
 
+    /// Writes the bounds of the validators into the next element, whose value is `text` (#1159).
+    fn write_bounds(&self, markup: &Markup, cx: &mut RenderContext<'_>, text: &str)
+    where
+        C: Converter<T>,
+    {
+        let bounds: Vec<Bounds<String>> = self
+            .validators
+            .iter()
+            .map(|validator| {
+                let Bounds { min, max, step } = validator.bounds();
+                Bounds {
+                    min: min.map(|min| self.converter.write(&min, cx)),
+                    max: max.map(|max| self.converter.write(&max, cx)),
+                    // A converter of the field's own may show the value in another unit than the step's.
+                    step: step.filter(|_| self.own_text),
+                }
+            })
+            .collect();
+        bounds::write(markup, cx, text, self.converter.whole(), bounds.into_iter());
+    }
+
     fn update<S, K>(
         &self,
         input: &[String],
@@ -151,11 +186,15 @@ impl<L, T, C> TextInput<L, T, C> {
         C: Converter<T>,
     {
         let sent = input.first().map_or("", String::as_str);
-        let text = if self.trim { sent.trim() } else { sent };
-        let value = if text.trim().is_empty() {
-            if self.required || cx.is_required() {
-                return Err(ValidationError::required());
-            }
+        let text = match self.trim {
+            Trim::Around => sent.trim(),
+            Trim::Blank if sent.trim().is_empty() => "",
+            Trim::Blank | Trim::Nothing => sent,
+        };
+        if (self.required || cx.is_required()) && text.trim().is_empty() {
+            return Err(ValidationError::required());
+        }
+        let value = if text.is_empty() {
             self.converter.empty().ok_or_else(ValidationError::required)?
         } else {
             let value = self.converter.read(text, cx)?;
@@ -173,14 +212,17 @@ impl<L, T, C> TextInput<L, T, C> {
 /// in the state, through a lens, converted as [`Convert`] says.
 ///
 /// It sets the element's `name` and `value`, `aria-required="true"` when it is [required](Self::required), and
-/// `disabled` when it is disabled. Its input is trimmed. Empty input is missing when the field is required, and else
-/// the type's [empty value](Convert::empty): the empty text, `None`; the validators check only input that is there.
+/// `disabled` when it is disabled. Its input is trimmed, unless [`trim`](Self::trim) says otherwise. Empty input is
+/// missing when the field is required, and else the type's [empty value](Convert::empty): the empty text, `None`; the
+/// validators check only input that is there.
 ///
 /// It takes at most [`TEXT_FIELD_MAX_LENGTH`] characters, 4 096, unless [`max_length`](Self::max_length) says
 /// another number: longer input is refused with `too-long` before it is converted, and is not kept, so the field shows
 /// empty with its message (#379). It writes the number as the element's `maxlength`, so the browser stops the user
 /// first, on an `<input>` of text (no `type`, or `text`, `search`, `url`, `tel`, `email` or `password`); a smaller
 /// `maxlength` in the template stays.
+///
+/// The bounds of its [`Range`](super::Range) and its step go to the element's `min`, `max` and `step` (#1159).
 ///
 /// Its text is that of HTML's inputs, `1234.5`, `2026-12-31`, whatever the request's language; a
 /// [localized](Self::localized) field reads and writes it as people type it in the request's locale, `1234,5` and
@@ -204,7 +246,7 @@ impl<L, T, K> TextField<L, T, K> {
     /// A text field of the place `lens` points at.
     pub fn new(lens: L) -> Self {
         Self {
-            input: TextInput::new(lens, true, TEXT_FIELD_MAX_LENGTH),
+            input: TextInput::new(lens, Trim::Around, TEXT_FIELD_MAX_LENGTH),
             _kind: PhantomData,
         }
     }
@@ -224,6 +266,21 @@ impl<L, T, K, C> TextField<L, T, K, C> {
     /// ```
     pub fn max_length(mut self, max: usize) -> Self {
         self.input.max_length = max;
+        self
+    }
+
+    /// The same field, whose input is trimmed of the spaces around it, as by default, or kept as it was sent (#1165).
+    /// Spaces alone are missing in a required field either way; an optional one that does not trim keeps them.
+    ///
+    /// ```
+    /// # use bails::{TextField, lens};
+    /// # #[derive(Default)] struct Csv { separator: String }
+    /// let separator = TextField::new(lens!(Csv => separator)).trim(false);
+    /// # fn of<C: bails::Component<Csv>>(_: C) {}
+    /// # of(separator);
+    /// ```
+    pub fn trim(mut self, trim: bool) -> Self {
+        self.input.trim = if trim { Trim::Around } else { Trim::Nothing };
         self
     }
 
@@ -313,6 +370,7 @@ where
         if kind.is_none_or(|kind| LIMITED_INPUTS.iter().any(|limited| kind.eq_ignore_ascii_case(limited))) {
             limit_length(markup, cx, self.input.max_length);
         }
+        self.input.write_bounds(markup, cx, &text);
         mark(cx, self.input.required);
         cx.open_tag(markup);
         cx.close_tag(markup);
@@ -344,7 +402,7 @@ where
 }
 
 /// A text area: a `<textarea>` whose text is a `T` in the state, through a lens, as a [`TextField`]'s is; its input
-/// is not trimmed.
+/// is not trimmed, unless [`trim`](Self::trim) says so.
 ///
 /// It takes at most [`TEXT_AREA_MAX_LENGTH`] characters, 16 384, unless [`max_length`](Self::max_length) says another
 /// number, and writes it as its `maxlength`, as a [`TextField`] does (#379). A text area that takes more needs a
@@ -358,7 +416,7 @@ impl<L, T, K> TextArea<L, T, K> {
     /// A text area of the place `lens` points at.
     pub fn new(lens: L) -> Self {
         Self {
-            input: TextInput::new(lens, false, TEXT_AREA_MAX_LENGTH),
+            input: TextInput::new(lens, Trim::Nothing, TEXT_AREA_MAX_LENGTH),
             _kind: PhantomData,
         }
     }
@@ -369,6 +427,13 @@ impl<L, T, K, C> TextArea<L, T, K, C> {
     /// break counting as one.
     pub fn max_length(mut self, max: usize) -> Self {
         self.input.max_length = max;
+        self
+    }
+
+    /// The same area, whose input is kept as it was sent, as by default, or trimmed of the spaces around it (#1165).
+    /// Spaces alone are missing in a required area either way; an optional one that does not trim keeps them.
+    pub fn trim(mut self, trim: bool) -> Self {
+        self.input.trim = if trim { Trim::Around } else { Trim::Nothing };
         self
     }
 
@@ -470,7 +535,7 @@ pub struct PasswordField<L, T, K = Place> {
 impl<L, T, K> PasswordField<L, T, K> {
     /// A required password field of the place `lens` points at.
     pub fn new(lens: L) -> Self {
-        let mut input = TextInput::new(lens, false, TEXT_FIELD_MAX_LENGTH);
+        let mut input = TextInput::new(lens, Trim::Blank, TEXT_FIELD_MAX_LENGTH);
         input.required = true;
         Self {
             input,

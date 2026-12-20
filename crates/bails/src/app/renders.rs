@@ -153,7 +153,9 @@ impl Inner {
     /// have forgotten it, while its version lives on. So is one that reads as made later than that from now, the
     /// all-random id of an older Bails or the render of a server whose clock runs ahead: a store that forgot it would
     /// refuse every render of its page made before.
-    pub(crate) async fn spend(&self, stored: &StateKey, render: u64) -> Result<Spent> {
+    ///
+    /// The render of a page started again for `exchange`'s event (#1126) may be older: its instance is the render's own.
+    pub(crate) async fn spend(&self, exchange: &Exchange, stored: &StateKey, render: u64) -> Result<Spent> {
         let render = RenderKey {
             session: stored.session.clone(),
             instance: stored.instance,
@@ -161,7 +163,7 @@ impl Inner {
             render,
         };
         let ttl = u64::try_from(self.state_ttl.as_millis()).unwrap_or(u64::MAX);
-        if !in_time(render.minted(), ttl, now_millis()) {
+        if !exchange.is_restarted() && !in_time(render.minted(), ttl, now_millis()) {
             return Err(forgotten());
         }
         Ok(match &self.renders {
@@ -195,7 +197,7 @@ impl Inner {
 
     /// The number of a version made without an event, by a resource's `POST` or in a double submit's stead, from a
     /// render of its own, which nothing else spends.
-    pub(crate) async fn next_version(&self, stored: &StateKey) -> Result<u32> {
+    pub(crate) async fn next_version(&self, exchange: &Exchange, stored: &StateKey) -> Result<u32> {
         if let Renders::Shared(shared) = &self.renders {
             // Nothing else brings the render: the set need not know it.
             return shared.numbers.next(&RenderKey {
@@ -206,7 +208,7 @@ impl Inner {
             });
         }
         loop {
-            if let Spent::First(version) = self.spend(stored, new_render()).await? {
+            if let Spent::First(version) = self.spend(exchange, stored, new_render()).await? {
                 return Ok(version);
             }
         }

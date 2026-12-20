@@ -346,7 +346,7 @@ async fn process<S: Send + Sync>(
                 .map_or_else(|| within.scope.clone(), |part| part.scope.clone());
             Ok((path, scope))
         };
-        for error in errors {
+        for error in errors.into_iter().flat_map(ValidationError::split) {
             let (path, scope) = match error.path() {
                 None => (forms.path(index)?, within.scope.clone()),
                 Some(relative) => named(relative)?,
@@ -468,17 +468,18 @@ impl<S: Send> Reader<'_, S> {
             }
         };
         let refused = if let Some(Err(error)) = result {
-            refusals.push(Refusal {
+            let shown = if keeps_input {
+                shown_input(&values)
+            } else {
+                String::new()
+            };
+            refusals.extend(error.split().into_iter().map(|error| Refusal {
                 path: path.clone(),
                 scope: part.scope.clone(),
                 error,
-                input: Some(if keeps_input {
-                    shown_input(&values)
-                } else {
-                    String::new()
-                }),
+                input: Some(shown.clone()),
                 labels: Vec::new(),
-            });
+            }));
             true
         } else {
             false
@@ -1029,6 +1030,9 @@ fn message(cx: &mut EventContext<'_>, refusal: &Refusal) -> Result<String> {
     let outer = cx.enter(refusal.path.clone(), refusal.scope.clone(), None);
     let text = text_of(cx, refusal, &labels);
     cx.leave(outer);
+    if let Some(key) = refusal.error.key() {
+        super::unshown::note_key(&refusal.path, key);
+    }
     text
 }
 
