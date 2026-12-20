@@ -100,6 +100,41 @@ impl Page for ClaimPage {
     }
 }
 
+#[template("templates/accepts.html")]
+struct AcceptsView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Accepts {
+    letter: Option<UploadedFile>,
+    clips: Vec<UploadedFile>,
+    other: Option<UploadedFile>,
+}
+
+struct AcceptsPage;
+
+impl Page for AcceptsPage {
+    type Params = ();
+    type State = Accepts;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Accepts> {
+        Ok(Accepts::default())
+    }
+
+    fn build(_state: &Accepts) -> Box<dyn Component<Accepts>> {
+        Box::new(AcceptsView {
+            messages: FeedbackPanel::new(),
+            form: Form::new(accepts_view::Form {
+                letter: FileField::new(lens!(Accepts => letter))
+                    .types(&[FileType::Zip])
+                    .accept(".docx"),
+                clips: FilesField::new(lens!(Accepts => clips)).accept("video/*"),
+                other: FileField::new(lens!(Accepts => other)),
+                save: Button::new(|_: &mut Accepts, _cx| {}),
+            }),
+        })
+    }
+}
+
 /// A directory of its own for a test, deleted at its end: the uploads' and the kept files'.
 struct Scratch(PathBuf);
 
@@ -154,6 +189,7 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 fn app(scratch: &Scratch) -> App {
     App::builder()
         .mount::<ClaimPage>("/claim")
+        .mount::<AcceptsPage>("/accepts")
         .upload_dir(scratch.uploads())
         .upload_memory_limit(16)
         .file_count_limit(5)
@@ -240,6 +276,31 @@ async fn a_field_writes_its_control_with_its_grant_and_the_kinds_it_takes() {
     assert_eq!(sent.attribute("value"), None);
     assert_eq!(sent.attribute("aria-label"), Some("Sending"));
     tester.assert_text("form:sent", "Sending the files");
+}
+
+#[tokio::test]
+async fn a_field_offers_the_files_its_accept_says_and_still_checks_its_types() {
+    let scratch = Scratch::new();
+    let mut tester = Tester::new(app(&scratch));
+    tester.start::<AcceptsPage>(()).await;
+    tester
+        .assert_attribute("form:letter", "accept", ".docx")
+        .assert_attribute("form:clips", "accept", "video/*")
+        .assert_attribute("form:other", "accept", ".odt");
+
+    tester
+        .form("form")
+        .attach("letter", "letter.docx", "application/zip", PNG)
+        .submit_with("save")
+        .await;
+    tester.assert_text("messages", "letter does not take files of the kind of letter.docx.");
+    tester
+        .form("form")
+        .attach("letter", "letter.docx", "application/zip", b"PK\x03\x04\x14\0\x06\0")
+        .attach("clips", "clip.mp4", "video/mp4", b"\0\0\0\x18ftypmp42\0\0\0\0")
+        .submit_with("save")
+        .await;
+    tester.assert_text("messages", "");
 }
 
 /// Files attached to fields: each the field's name, the file's name and its bytes.

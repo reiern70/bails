@@ -49,9 +49,10 @@ impl FileTextsExt for TextsBuilder {
     }
 }
 
-/// What the two file fields share: whether they are required, and what files they take.
+/// What the two file fields share: whether they are required, what their file dialog offers, and what files they take.
 struct FileInput {
     required: bool,
+    accept: Option<String>,
     limits: FileLimits,
 }
 
@@ -59,6 +60,7 @@ impl FileInput {
     fn new(max_files: Option<u32>) -> Self {
         Self {
             required: false,
+            accept: None,
             limits: FileLimits {
                 max_files,
                 ..FileLimits::default()
@@ -90,7 +92,9 @@ impl FileInput {
             cx.remove_attribute("multiple");
         }
         let types = self.limits.types();
-        if !types.is_empty() {
+        if let Some(accept) = &self.accept {
+            cx.set_attribute("accept", accept);
+        } else if !types.is_empty() {
             let accept: Vec<&str> = types.into_iter().map(FileType::accept).collect();
             cx.set_attribute("accept", &accept.join(","));
         }
@@ -230,6 +234,14 @@ impl<L, K> FileField<L, K> {
         self
     }
 
+    /// The same field, whose file dialog offers, and whose drop takes, the files `accept` says, as the attribute of an
+    /// input: `video/*`, `.docx,.odt`. It wins over what [`types`](Self::types) offers, and is a hint for the browser
+    /// alone: the server checks the types and the validators.
+    pub fn accept(mut self, accept: impl Into<String>) -> Self {
+        self.input.accept = Some(accept.into());
+        self
+    }
+
     /// The same field, which also checks its file with `validator`, after those it has, as one that reads an image's
     /// size; the first that fails gives the field's error.
     pub fn validator(mut self, validator: impl Validator<UploadedFile> + 'static) -> Self {
@@ -360,6 +372,14 @@ impl<L, K> FilesField<L, K> {
     /// The same field, which takes files of the kinds `types` alone: see [`FileField::types`].
     pub fn types(mut self, types: &[FileType]) -> Self {
         self.input.limits.types = types.iter().fold(0, |bits, kind| bits | kind.bit());
+        self
+    }
+
+    /// The same field, whose file dialog offers, and whose drop takes, the files `accept` says, as the attribute of an
+    /// input: `video/*`, `.docx,.odt`. It wins over what [`types`](Self::types) offers, and is a hint for the browser
+    /// alone: the server checks the types and the validators.
+    pub fn accept(mut self, accept: impl Into<String>) -> Self {
+        self.input.accept = Some(accept.into());
         self
     }
 

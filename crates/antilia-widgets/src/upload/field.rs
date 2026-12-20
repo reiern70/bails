@@ -55,6 +55,7 @@ pub struct UploadField<S, L, K = Place> {
     max_size: u64,
     max_total: Option<u64>,
     types: Vec<FileType>,
+    accept: Option<String>,
     at_once: Option<usize>,
     owner: Option<String>,
     context: Option<String>,
@@ -100,6 +101,7 @@ impl<S, L, K> UploadField<S, L, K> {
             max_size: 100 * 1024 * 1024,
             max_total: None,
             types: Vec::new(),
+            accept: None,
             at_once: None,
             owner: None,
             context: None,
@@ -148,6 +150,14 @@ impl<S, L, K> UploadField<S, L, K> {
     /// The same field, whose files must be of one of `types`, told by their content.
     pub fn types(mut self, types: &[FileType]) -> Self {
         self.types = types.to_vec();
+        self
+    }
+
+    /// The same field, whose file dialog offers, and whose drop takes, the files `accept` says, as the attribute of an
+    /// input: `video/*`, `.docx,.odt`. It wins over what [`types`](Self::types) offers, and is a hint for the browser
+    /// alone: the server checks the types.
+    pub fn accept(mut self, accept: impl Into<String>) -> Self {
+        self.accept = Some(accept.into());
         self
     }
 
@@ -1010,12 +1020,14 @@ where
             let args = Args::new().with("total", human_size(most));
             errors.push((keys::TOO_MUCH, cx.text_with(keys::TOO_MUCH, &args)?));
         }
-        let accept = (!self.types.is_empty()).then(|| {
-            self.types
-                .iter()
-                .map(|kind| kind.accept())
-                .collect::<Vec<_>>()
-                .join(",")
+        let accept = self.accept.clone().or_else(|| {
+            (!self.types.is_empty()).then(|| {
+                self.types
+                    .iter()
+                    .map(|kind| kind.accept())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
         });
         let multiple = self.max_files != 1;
         let pick = |one: &str, many: &str| cx.text(if multiple { many } else { one });
