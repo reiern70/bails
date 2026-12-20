@@ -134,6 +134,16 @@ pub const SENT_TWICE_FIELD: &str = "bails-sent-twice";
 /// page whole: [`Button::posts_page`](crate::Button::posts_page).
 pub const PAGE_SUBMIT_ATTRIBUTE: &str = "data-bails-page-submit";
 
+/// The attribute of the control of an open [`EditableLabel`](crate::EditableLabel) (#1133): the client sends its value
+/// with [`SAVE_EVENT`] once it is left or Enter is pressed, and [`CANCEL_EVENT`] at Escape.
+pub const EDITOR_ATTRIBUTE: &str = "data-bails-editor";
+
+/// The event with the value of an open [`EditableLabel`](crate::EditableLabel)'s editor (#1133).
+pub const SAVE_EVENT: &str = "save";
+
+/// The event that closes an [`EditableLabel`](crate::EditableLabel) without taking its editor's value (#1133).
+pub const CANCEL_EVENT: &str = "cancel";
+
 /// The attribute of an element whose content a component draws itself in the browser (#23):
 /// `data-bails-widget="<version>"`. An update leaves the element alone while the version stays the same, and replaces it
 /// whole when the version changes; it never morphs it.

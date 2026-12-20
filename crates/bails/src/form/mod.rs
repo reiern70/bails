@@ -286,6 +286,7 @@ mod bounds;
 mod choices;
 mod convert;
 mod disabled;
+mod editable;
 mod feedback;
 mod fields;
 mod file_fields;
@@ -317,6 +318,7 @@ pub use convert::{Convert, Converter, TypeConverter};
 #[doc(hidden)]
 pub use disabled::DisabledValues;
 pub use disabled::{DisabledWhen, NeverDisabled};
+pub use editable::{EDITABLE_LABEL_CLASS, EDITABLE_LABEL_EMPTY_CLASS, EditableLabel};
 pub use feedback::{Feedback, FeedbackPanel, Level, Message, MessageFilter, MessageText};
 pub(crate) use feedback::{NEXT_PAGE_MESSAGES, PagePanels, Panels, PlainFeedback, no_panel_shows};
 pub use fields::{
@@ -353,7 +355,8 @@ pub const INVALID_CLASS: &str = "bails-invalid";
 /// The class of the hidden button Enter presses in a form with a [default button](Form::default_button).
 pub const DEFAULT_BUTTON_CLASS: &str = "bails-default-button";
 
-/// What hides the [`DEFAULT_BUTTON_CLASS`]: off sight but rendered, as a browser may pass over one that is not.
+/// What hides the [`DEFAULT_BUTTON_CLASS`]: off sight but rendered, as a browser may pass over one that is not; and
+/// what makes an [`EditableLabel`] look as the text around it.
 pub(crate) static STYLE: Asset = Asset::new(
     "form.css",
     "text/css; charset=utf-8",

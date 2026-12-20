@@ -223,6 +223,18 @@ export const SENT_TWICE_FIELD = 'bails-sent-twice';
 /** The attribute of a form's button whose submit the client leaves to the browser, which posts the page whole (#471). */
 export const PAGE_SUBMIT_ATTRIBUTE = 'data-bails-page-submit';
 
+/**
+ * The attribute of the control of an open editable label (#1133), which sends {@link SAVE_EVENT} with its value once it
+ * is left or Enter is pressed, and {@link CANCEL_EVENT} at Escape.
+ */
+export const EDITOR_ATTRIBUTE = 'data-bails-editor';
+
+/** The event with the value of an editable label's editor (#1133). */
+export const SAVE_EVENT = 'save';
+
+/** The event that closes an editable label without taking its editor's value (#1133). */
+export const CANCEL_EVENT = 'cancel';
+
 /** The attribute of an element whose content a component draws itself: `data-bails-widget="<version>"`. */
 export const WIDGET_ATTRIBUTE = 'data-bails-widget';
 
