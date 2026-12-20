@@ -61,7 +61,7 @@
 use std::any::TypeId;
 use std::collections::HashSet;
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use http::header::{CACHE_CONTROL, CONTENT_TYPE, FORWARDED, LOCATION};
 use http::uri::{Authority, Scheme};
@@ -72,6 +72,9 @@ use crate::app::PeerAddress;
 
 /// The request header `X-Forwarded-Proto`.
 const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
+
+/// The request header `X-Forwarded-For`.
+const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 
 /// The request header `X-Forwarded-Host`.
 const X_FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
@@ -130,7 +133,8 @@ impl Https {
     }
 
     /// Trusts the proxies at `proxies` to say, with `Forwarded: proto=` or `X-Forwarded-Proto`, whether a request came
-    /// over HTTPS: the addresses of the proxies that reach the application, as the
+    /// over HTTPS, and with `Forwarded: for=` or `X-Forwarded-For`, the
+    /// [address of its client](crate::app::ClientAddress): the addresses of the proxies that reach the application, as the
     /// [`PeerAddress`] of their requests holds them, not those of the browsers. Called again,
     /// it adds to them. See [which requests came over HTTPS](self#which-requests-came-over-https).
     pub fn behind_proxy(mut self, proxies: impl IntoIterator<Item = IpAddr>) -> Self {
@@ -176,6 +180,11 @@ impl Https {
                 .eq_ignore_ascii_case("host")
                 .then(|| value.trim().trim_matches('"').to_owned())
         })
+    }
+
+    /// Whether `address` is a trusted proxy's.
+    fn trusts(&self, address: IpAddr) -> bool {
+        self.proxies.contains(&address)
     }
 
     /// Whether `Strict-Transport-Security` may be sent: not to `localhost` nor a name under it.
@@ -275,6 +284,77 @@ fn forwarded_https(headers: &HeaderMap) -> bool {
     });
     let mut named = [forwarded, proto].into_iter().flatten().peekable();
     named.peek().is_some() && named.all(|proto| proto.eq_ignore_ascii_case("https"))
+}
+
+/// The address of the client `request` came from (#1130): its peer's, or, when `https` trusts the peer as a proxy, the
+/// first one from the right of `X-Forwarded-For` or `Forwarded: for=` that is no trusted proxy's. An entry that is no
+/// address ends the search at the proxy that wrote it. When both headers name clients and differ, one may be the
+/// browser's own, passed on, so it is the peer's, as when one cannot be read.
+pub(crate) fn client_address<B>(request: &Request<B>, https: Option<&Https>) -> Option<IpAddr> {
+    let PeerAddress(peer) = request.extensions().get::<PeerAddress>()?;
+    let peer = peer.ip().to_canonical();
+    let Some(https) = https.filter(|https| https.trusts(peer)) else {
+        return Some(peer);
+    };
+    let headers = request.headers();
+    let (Some(plain), Some(forwarded)) = (elements(headers, &X_FORWARDED_FOR), elements(headers, &FORWARDED)) else {
+        return Some(peer);
+    };
+    let past = |named: &mut dyn Iterator<Item = Option<&str>>| {
+        let mut client = peer;
+        while https.trusts(client)
+            && let Some(next) = named.next()
+        {
+            let Some(next) = next.and_then(read_address) else { break };
+            client = next;
+        }
+        client
+    };
+    let plain = (!plain.is_empty()).then(|| past(&mut plain.iter().rev().map(|entry| Some(*entry))));
+    let named = |element: &'_ &str| element.split(';').any(|pair| pair_value(pair, "for").is_some());
+    let forwarded = forwarded.last().is_some_and(named).then(|| {
+        past(
+            &mut forwarded
+                .iter()
+                .rev()
+                .map(|element| element.split(';').find_map(|pair| pair_value(pair, "for"))),
+        )
+    });
+    Some(match (plain, forwarded) {
+        (Some(plain), Some(forwarded)) if plain != forwarded => peer,
+        (plain, forwarded) => plain.or(forwarded).unwrap_or(peer),
+    })
+}
+
+/// The value of `pair`, one of an element of `Forwarded`, when its key is `key`.
+fn pair_value<'h>(pair: &'h str, key: &str) -> Option<&'h str> {
+    let (name, value) = pair.split_once('=')?;
+    name.trim()
+        .eq_ignore_ascii_case(key)
+        .then(|| value.trim().trim_matches('"'))
+}
+
+/// The address `entry` of a forwarded header names, with or without a port: `192.0.2.1`, `192.0.2.1:4711`,
+/// `2001:db8::1`, `[2001:db8::1]` or `[2001:db8::1]:4711`.
+fn read_address(entry: &str) -> Option<IpAddr> {
+    let bare = entry.strip_prefix('[').and_then(|entry| entry.strip_suffix(']'));
+    let address = match bare {
+        Some(bare) => IpAddr::V6(bare.parse().ok()?),
+        None => entry
+            .parse()
+            .or_else(|_| entry.parse::<SocketAddr>().map(|address| address.ip()))
+            .ok()?,
+    };
+    Some(address.to_canonical())
+}
+
+/// The comma-separated values of header `name`, in order, trimmed; `None` when one cannot be read as visible ASCII.
+fn elements<'h>(headers: &'h HeaderMap, name: &HeaderName) -> Option<Vec<&'h str>> {
+    let mut elements = Vec::new();
+    for value in headers.get_all(name) {
+        elements.extend(value.to_str().ok()?.split(',').map(str::trim));
+    }
+    Some(elements)
 }
 
 /// The last of the comma-separated values of header `name`, the one the nearest proxy wrote, trimmed: `Some(None)`
@@ -411,6 +491,68 @@ mod tests {
             .headers_mut()
             .append(X_FORWARDED_PROTO, HeaderValue::from_bytes(b"\xff").unwrap());
         assert!(!https.over_https(&request));
+    }
+
+    #[test]
+    fn the_client_is_the_first_from_the_right_that_is_no_trusted_proxy() {
+        let https = behind_loopback().behind_proxy(["10.0.0.2".parse().unwrap(), "2001:db8::2".parse().unwrap()]);
+        let local = Some("127.0.0.1:4000");
+        let client = |peer, headers: &[(&str, &str)]| {
+            client_address(&request("/", peer, headers), Some(&https)).map(|client| client.to_string())
+        };
+        for (header, value, expected) in [
+            ("x-forwarded-for", "203.0.113.9", "203.0.113.9"),
+            ("x-forwarded-for", "6.6.6.6, 203.0.113.9, 10.0.0.2", "203.0.113.9"),
+            ("x-forwarded-for", "203.0.113.9:4711", "203.0.113.9"),
+            ("x-forwarded-for", "::ffff:203.0.113.9", "203.0.113.9"),
+            ("x-forwarded-for", "2001:db8::9", "2001:db8::9"),
+            // All of them trusted: the furthest.
+            ("x-forwarded-for", "10.0.0.2", "10.0.0.2"),
+            // What is no address ends it at the proxy that wrote it.
+            ("x-forwarded-for", "6.6.6.6, unknown, 10.0.0.2", "10.0.0.2"),
+            ("x-forwarded-for", "6.6.6.6, ", "127.0.0.1"),
+            ("forwarded", "for=203.0.113.9;proto=https", "203.0.113.9"),
+            (
+                "forwarded",
+                "for=6.6.6.6, For=\"[2001:db8::9]:4711\", for=\"[2001:db8::2]\"",
+                "2001:db8::9",
+            ),
+            ("forwarded", "for=6.6.6.6, for=_hidden", "127.0.0.1"),
+            ("forwarded", "for=6.6.6.6, proto=https", "127.0.0.1"),
+        ] {
+            assert_eq!(
+                client(local, &[(header, value)]).as_deref(),
+                Some(expected),
+                "{header}: {value}"
+            );
+        }
+        // Two headers that differ: one may be the browser's own.
+        let both = [("x-forwarded-for", "203.0.113.9"), ("forwarded", "for=6.6.6.6")];
+        assert_eq!(client(local, &both).as_deref(), Some("127.0.0.1"));
+        let both = [("x-forwarded-for", "203.0.113.9"), ("forwarded", "for=203.0.113.9")];
+        assert_eq!(client(local, &both).as_deref(), Some("203.0.113.9"));
+        // Several lines of a header are one list.
+        let lines = [("x-forwarded-for", "6.6.6.6"), ("x-forwarded-for", "203.0.113.9")];
+        assert_eq!(client(local, &lines).as_deref(), Some("203.0.113.9"));
+        // From any other peer, and without a trusted proxy, the peer's own.
+        let forged = [("x-forwarded-for", "6.6.6.6"), ("forwarded", "for=6.6.6.6")];
+        assert_eq!(
+            client(Some("198.51.100.7:4000"), &forged).as_deref(),
+            Some("198.51.100.7")
+        );
+        assert_eq!(client(None, &forged), None);
+        let alone = client_address(&request("/", local, &forged), None);
+        assert_eq!(alone.map(|client| client.to_string()).as_deref(), Some("127.0.0.1"));
+        let mut unread = request("/", local, &[("forwarded", "for=6.6.6.6")]);
+        unread
+            .headers_mut()
+            .insert(X_FORWARDED_FOR, HeaderValue::from_bytes(b"\xff").unwrap());
+        assert_eq!(
+            client_address(&unread, Some(&https))
+                .map(|client| client.to_string())
+                .as_deref(),
+            Some("127.0.0.1")
+        );
     }
 
     #[test]
