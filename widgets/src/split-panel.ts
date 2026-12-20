@@ -30,6 +30,10 @@ type Pane = 'first' | 'second';
 interface Drag {
 	panel: HTMLElement;
 	pointer: number;
+	/** Where the pointer took the divider, from the divider's start. */
+	grip: number;
+	/** Where the pointer was pressed, until it moves from there. */
+	from: number | null;
 }
 
 let drag: Drag | null = null;
@@ -112,6 +116,16 @@ function position(panel: HTMLElement): Length {
 function collapsed(panel: HTMLElement): Pane | null {
 	const value = panel.getAttribute('data-antilia-collapsed-shown') ?? panel.getAttribute('data-antilia-collapsed');
 	return value === 'first' || value === 'second' ? value : null;
+}
+
+/** Where the divider shows, at an end while a pane is collapsed. */
+function shownAt(panel: HTMLElement): Length {
+	const size = position(panel);
+	const pane = collapsed(panel);
+	if (pane === null) {
+		return size;
+	}
+	return { value: pane === 'first' ? 0 : size.unit === 'px' ? room(panel) : 100, unit: size.unit };
 }
 
 /** The position within the panel's limits, in the unit of `size`. */
@@ -227,10 +241,6 @@ function send(panel: HTMLElement): void {
 	window.Bails?.fire(panel, 'split', { position: sent, collapsed: pane });
 }
 
-function move(panel: HTMLElement, size: Length): void {
-	apply(panel, clamp(panel, size), collapsed(panel));
-}
-
 function toggle(panel: HTMLElement, pane: Pane): void {
 	const now = collapsed(panel);
 	apply(panel, position(panel), now !== null && now !== pane ? null : pane);
@@ -253,15 +263,16 @@ function pointerdown(event: PointerEvent): void {
 	if (!panel || event.button !== 0 || !(event.target instanceof Element) || event.target.closest('.antilia-split-collapse')) {
 		return;
 	}
-	if (!resizable(panel)) {
+	const divider = dividerOf(panel);
+	if (!divider || !resizable(panel)) {
 		return;
 	}
 	event.preventDefault();
-	drag = { panel, pointer: event.pointerId };
+	const rect = divider.getBoundingClientRect();
+	const from = horizontal(panel) ? event.clientX : event.clientY;
+	drag = { panel, pointer: event.pointerId, grip: from - (horizontal(panel) ? rect.left : rect.top), from };
+	divider.focus({ preventScroll: true });
 	panel.classList.add('antilia-split-dragging');
-	if (collapsed(panel)) {
-		apply(panel, position(panel), null);
-	}
 }
 
 function pointermove(event: PointerEvent): void {
@@ -269,14 +280,17 @@ function pointermove(event: PointerEvent): void {
 		return;
 	}
 	const panel = drag.panel;
-	const rect = panel.getBoundingClientRect();
-	const divider = dividerOf(panel);
-	const half = divider ? (horizontal(panel) ? divider.offsetWidth : divider.offsetHeight) / 2 : 0;
-	const border = horizontal(panel) ? panel.clientLeft : panel.clientTop;
-	const offset = (horizontal(panel) ? event.clientX - rect.left : event.clientY - rect.top) - border - half;
+	const at = horizontal(panel) ? event.clientX : event.clientY;
 	const total = room(panel);
+	if (at === drag.from || total <= 0) {
+		return;
+	}
+	drag.from = null;
+	const rect = panel.getBoundingClientRect();
+	const start = horizontal(panel) ? rect.left + panel.clientLeft : rect.top + panel.clientTop;
+	const offset = at - start - drag.grip;
 	const unit = position(panel).unit;
-	move(panel, unit === 'px' ? { value: offset, unit } : { value: total > 0 ? (offset / total) * 100 : 50, unit });
+	apply(panel, clamp(panel, { value: unit === 'px' ? offset : (offset / total) * 100, unit }), null);
 }
 
 function pointerup(event: PointerEvent): void {
@@ -291,12 +305,13 @@ function pointerup(event: PointerEvent): void {
 
 function keydown(event: KeyboardEvent): void {
 	const panel = panelOf(event.target);
-	if (!panel || event.target !== dividerOf(panel)) {
+	if (!panel || event.target !== dividerOf(panel) || event.altKey || event.ctrlKey || event.metaKey) {
 		return;
 	}
 	if (event.key === 'Enter' && collapsible(panel)) {
 		event.preventDefault();
-		toggle(panel, 'first');
+		apply(panel, position(panel), collapsed(panel) ? null : 'first');
+		send(panel);
 		return;
 	}
 	if (!resizable(panel)) {
@@ -304,7 +319,7 @@ function keydown(event: KeyboardEvent): void {
 	}
 	const backward = horizontal(panel) ? 'ArrowLeft' : 'ArrowUp';
 	const forward = horizontal(panel) ? 'ArrowRight' : 'ArrowDown';
-	const now = position(panel);
+	const now = shownAt(panel);
 	const total = room(panel);
 	const step = length(panel.getAttribute('data-antilia-step')) ?? { value: STEP, unit: '%' };
 	const by = now.unit === step.unit ? step.value : now.unit === 'px' ? pixelsOf(step, total) : total > 0 ? (step.value / total) * 100 : STEP;

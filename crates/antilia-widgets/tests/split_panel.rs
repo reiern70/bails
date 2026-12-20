@@ -116,8 +116,8 @@ async fn a_panel_writes_its_panes_its_divider_and_its_limits() {
         r#"data-antilia-max="60%""#,
         r#"data-antilia-stack-below="760""#,
         r#"data-antilia-collapsed="""#,
-        r#"data-antilia-collapse-first="Collapse the left pane""#,
-        r#"data-antilia-restore="Restore both panes""#,
+        r#"data-antilia-collapse-first="Hide the left pane""#,
+        r#"data-antilia-restore="Show both panes""#,
         "data-bails-on-split=",
         r#"data-bails-ajax="{&quot;split&quot;:{&quot;nv&quot;:true}}""#,
     ] {
@@ -131,7 +131,7 @@ async fn a_panel_writes_its_panes_its_divider_and_its_limits() {
     );
     assert!(
         html.contains(
-            r#"<div class="antilia-split-divider" role="separator" aria-orientation="vertical" aria-label="Resize the panes" aria-controls="bails-editor-first" tabindex="0" aria-valuemin="0" aria-valuemax="100"><span class="antilia-split-collapse antilia-split-collapse-first" aria-hidden="true"></span>"#
+            r#"<div class="antilia-split-divider" role="separator" aria-orientation="vertical" aria-label="Drag, or use the arrow keys, to resize the panes" aria-controls="bails-editor-first" tabindex="0" aria-valuemin="0" aria-valuemax="100"><span class="antilia-split-collapse antilia-split-collapse-first" aria-hidden="true"></span>"#
         ),
         "{html}"
     );

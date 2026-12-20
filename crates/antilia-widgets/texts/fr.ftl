@@ -224,16 +224,16 @@ antilia-breadcrumb-label = Fil d'Ariane
 antilia-breadcrumb-more = Afficher tout le chemin ({ $count } de plus)
 ## The split panel (#115): its divider and the buttons on it.
 
-antilia-split-divider = Redimensionner les volets
-antilia-split-collapse-left = Replier le volet de gauche
-antilia-split-collapse-right = Replier le volet de droite
-antilia-split-collapse-top = Replier le volet du haut
-antilia-split-collapse-bottom = Replier le volet du bas
-antilia-split-restore = Restaurer les deux volets
+antilia-split-divider = Faites glisser, ou utilisez les touches fléchées, pour redimensionner les volets
+antilia-split-collapse-left = Masquer le volet de gauche
+antilia-split-collapse-right = Masquer le volet de droite
+antilia-split-collapse-top = Masquer le volet du haut
+antilia-split-collapse-bottom = Masquer le volet du bas
+antilia-split-restore = Afficher les deux volets
 
 ## The resizable elements (#417): the handle.
 
-antilia-resizable-handle = Redimensionner
+antilia-resizable-handle = Faites glisser, ou utilisez les touches fléchées, pour redimensionner
 
 ## The throttle (#419): a session's slowdown, and the button that opens it.
 
