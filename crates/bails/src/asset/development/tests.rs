@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use tower_service::Service;
 
 use super::*;
+use crate::app::live_reload::LOOKING_AGAIN;
 use crate::reread::tests::Crate;
 use crate::resource::{Answer, Resource, ResourceContext};
 use crate::{App, Mode, Result};
@@ -75,6 +76,7 @@ fn a_changed_file_has_a_url_of_its_new_content_until_it_is_changed_back() {
 
 #[test]
 fn the_file_is_looked_at_once_per_poll_interval() {
+    let _alone = LOOKING_AGAIN.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = Crate::new();
     dir.write("cart.css", ".cart { color: red }");
     let (asset, source) = sourced(&dir, "cart.css");
