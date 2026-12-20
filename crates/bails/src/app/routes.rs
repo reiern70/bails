@@ -1430,6 +1430,7 @@ mod tests {
     #[test]
     fn literal_segments_win_over_parameters() {
         let routes = Routes {
+            seal: None,
             has_more_paths: false,
             routes: vec![
                 route("/customers/{id}"),
@@ -1566,6 +1567,7 @@ mod tests {
     #[test]
     fn no_page_answers_under_bails_own_path() {
         let routes = Routes {
+            seal: None,
             has_more_paths: false,
             routes: vec![route("/{page}"), route("/{kind}/{name}")],
             by_type: HashMap::new(),
