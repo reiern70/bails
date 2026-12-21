@@ -864,6 +864,11 @@ impl Route {
         matches!(self.target, Target::Resource(_))
     }
 
+    /// Whether a page that takes no events is mounted there (#1381).
+    pub(crate) fn is_stateless(&self) -> bool {
+        matches!(&self.target, Target::Page(page) if page.is_stateless())
+    }
+
     fn same_shape(&self, segments: &[Segment]) -> bool {
         self.segments.len() == segments.len()
             && self.segments.iter().zip(segments).all(|pair| match pair {

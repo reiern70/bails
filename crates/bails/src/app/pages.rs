@@ -29,6 +29,7 @@ use super::routes::{
     with_param,
 };
 use super::security::{AnswerLinkKeys, LINK_NONCE_LEN, MAX_PUSH_PARAMS, REQUEST_PAD_LEN};
+use super::stateless::StatelessUrls;
 use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, compressed_json, html_response, security};
 use crate::access::{Access, AccessContext, Requested, Target};
@@ -132,6 +133,11 @@ const RECREATED: &str = "This page had expired, so it was started again.";
 pub(crate) trait PageHandler: Send + Sync {
     /// The page's type: its name and its id, for the page listeners (#181).
     fn page_type(&self) -> (&'static str, TypeId);
+
+    /// Whether the page takes no events (#1381).
+    fn is_stateless(&self) -> bool {
+        false
+    }
 
     /// The page's own access (#160) for its connection for pushes (#297), at `route`, with `params`, the URL-encoded
     /// parameters its tokens carry, those [`DataPage::params`] gave for the state rendered: read as the URL's are, and
@@ -260,6 +266,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
         page_type::<P>()
     }
 
+    fn is_stateless(&self) -> bool {
+        P::stateless()
+    }
+
     fn connection_access(&self, route: &Route, params: Option<&str>, cx: &AccessContext<'_>) -> Access {
         let params = match params
             .map(|params| route.encoded_params::<P::Params>(params))
@@ -288,6 +298,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
         Box::pin(async move {
             // Before the page reads its data: what is pushed from now on, its connection gets (#139).
             let mark = app.hub.mark();
+            if P::stateless() {
+                exchange.session.lock().set_unstarted(true);
+            }
             let (key, page, seen) =
                 match start::<P>(app, route, exchange, (path, query), InstanceId::generate()).await? {
                     Started::Made(key, page, seen) => (key, page, seen),
@@ -295,6 +308,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 };
             // The request's work is done: the request listeners commit it before its state is written (#181).
             app.completing(exchange).await?;
+            if P::stateless() {
+                return stateless::<P>(app, route, exchange, page, (&key, &seen), &mark).await;
+            }
             let sealed = seal::<P>(app, route, &page.state, &seen, &mut Feedback::new(), None)?;
             let size = sealed.len();
             let token = app.save(&key, sealed).await?;
@@ -1191,6 +1207,9 @@ async fn start<P: DataPage>(
         );
         ask_pages(&app.page_listeners, |listener| listener.making(&start))?;
     }
+    if P::stateless() {
+        exchange.session.page_answer().allow_shared();
+    }
     // The page's `init` and `load` may send the browser elsewhere, to another page or on to where an intercept
     // found it going (#270, #296): nothing of the page is kept or rendered then. Never to the page itself with
     // the parameters of this visit, as the URL they write tells.
@@ -1385,6 +1404,9 @@ async fn hosted<P: DataPage>(
 
 /// The page's data for `state`, loaded for this request, with the state.
 async fn load<P: DataPage>(state: P::State, cx: &PageContext<'_>) -> Result<Loaded<P::State, P::Data>> {
+    if P::stateless() {
+        cx.allow_shared();
+    }
     let data = P::load(&state, cx).await?;
     Ok(Loaded::new(state, data))
 }
@@ -2184,28 +2206,137 @@ async fn render<P: DataPage>(
     mark: &Mark,
 ) -> Result<Response<Body>> {
     let at = (key.instance, key.version);
-    let page = &loaded;
-    tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
-        listener.render_started(info, Rendered::Page);
-    });
-    let root = built::<P>(
-        page,
-        &PageContext::new(exchange, &app.routes, P::template()),
-        Focus::Page,
-    )
-    .await?;
-    let base = base_url::<P>(app, route, exchange, &page.state)?;
-    let urls = PageUrls::new(
+    let root = begun::<P>(app, route, exchange, at, &loaded).await?;
+    let base = base_url::<P>(app, route, exchange, &loaded.state)?;
+    let urls = Urls::Kept(PageUrls::new(
         &base,
         token.as_str(),
         &exchange.session,
         at.0,
-        PushPage::of::<P>(&app.routes, route, &page.state)?,
+        PushPage::of::<P>(&app.routes, route, &loaded.state)?,
         exchange.stateful_links(),
+    )?);
+    let response = draw::<P>(
+        app,
+        route,
+        exchange,
+        (&loaded, root.as_ref()),
+        (&base, &urls),
+        (at, size),
+        feedback,
+        mark,
     )?;
+    keep::<P>(app, key, loaded, root);
+    Ok(response)
+}
+
+/// Tells that the page's version `at` starts to render, and builds its tree.
+async fn begun<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    at: (InstanceId, u32),
+    page: &Loaded<P::State, P::Data>,
+) -> Result<Box<dyn Component<Loaded<P::State, P::Data>>>> {
+    tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
+        listener.render_started(info, Rendered::Page);
+    });
+    let cx = PageContext::new(exchange, &app.routes, P::template());
+    built::<P>(page, &cx, Focus::Page).await
+}
+
+/// Renders a [stateless](DataPage::stateless) page (#1381), whose version `key` is not saved. One that writes an event
+/// all the same fails in development; in production it is logged, and saved and rendered as any other.
+async fn stateless<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    page: Loaded<P::State, P::Data>,
+    (key, seen): (&StateKey, &Kept),
+    mark: &Mark,
+) -> Result<Response<Body>> {
+    let at = (key.instance, key.version);
+    let feedback = Feedback::new();
+    let root = begun::<P>(app, route, exchange, at, &page).await?;
+    let base = base_url::<P>(app, route, exchange, &page.state)?;
+    let urls = Urls::Stateless(StatelessUrls::new(&base));
+    let drawn = draw::<P>(
+        app,
+        route,
+        exchange,
+        (&page, root.as_ref()),
+        (&base, &urls),
+        (at, 0),
+        &feedback,
+        mark,
+    );
+    let Some(broken) = urls.broken::<P>() else {
+        return drawn;
+    };
+    if app.mode == crate::Mode::Development {
+        return Err(broken);
+    }
+    drop(root);
+    tracing::error!("{broken}: it is stored as any other");
+    exchange.session.lock().set_unstarted(false);
+    exchange.session.mark_read();
+    let sealed = seal::<P>(app, route, &page.state, seen, &mut Feedback::new(), None)?;
+    let size = sealed.len();
+    let token = app.save(key, sealed).await?;
+    tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
+        listener.saved(info);
+    });
+    render::<P>(app, route, exchange, page, &token, (key, size), &feedback, mark).await
+}
+
+/// The URLs a page's render writes.
+enum Urls<'a> {
+    /// Those of a version the store keeps.
+    Kept(PageUrls<'a>),
+    /// Those of a page that takes no events (#1381).
+    Stateless(StatelessUrls<'a>),
+}
+
+impl<'a> Urls<'a> {
+    fn events(&self) -> &(dyn EventUrls + 'a) {
+        match self {
+            Self::Kept(urls) => urls,
+            Self::Stateless(urls) => urls,
+        }
+    }
+
+    fn kept(&self) -> Option<&PageUrls<'a>> {
+        match self {
+            Self::Kept(urls) => Some(urls),
+            Self::Stateless(_) => None,
+        }
+    }
+
+    /// The error of a render of the stateless page `P` that asked for what only a stored page answers.
+    fn broken<P: 'static>(&self) -> Option<Error> {
+        match self {
+            Self::Kept(_) => None,
+            Self::Stateless(urls) => urls.broken(type_name::<P>()),
+        }
+    }
+}
+
+/// Writes the answer that shows the version `at` of the page, of `size` bytes, from its tree.
+#[allow(clippy::too_many_arguments)]
+fn draw<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    (page, root): (&Loaded<P::State, P::Data>, &dyn Component<Loaded<P::State, P::Data>>),
+    (base, urls): (&str, &Urls<'_>),
+    (at, size): ((InstanceId, u32), usize),
+    feedback: &Feedback,
+    mark: &Mark,
+) -> Result<Response<Body>> {
+    let kept = urls.kept();
     let context = PageContext::new(exchange, &app.routes, P::template());
-    let panels = Panels::of_page(root.as_ref(), page, (context.locale().clone(), context.style()));
-    let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
+    let panels = Panels::of_page(root, page, (context.locale().clone(), context.style()));
+    let mut cx = RenderContext::new(ComponentPath::root(), app.mode, urls.events())
         .with_poll(app.poll_interval)
         .with_size_hint(route.size_hint())
         .with_texts(&exchange.texts, exchange.language.clone())
@@ -2217,26 +2348,41 @@ async fn render<P: DataPage>(
         .with_page(PageContext::new(exchange, &app.routes, P::template()))
         .with_nonce(exchange.nonce())
         .whole_page();
-    cx.render_root(root.as_ref(), page)?;
+    cx.render_root(root, page)?;
+    if let Some(broken) = urls.broken::<P>() {
+        return Err(broken);
+    }
     warn_unshown(feedback.messages());
     let head = app.head.page(cx.take_head(), route, app.mode, exchange.nonce())?;
     let mut html_attributes = cx.take_html_attributes();
     let veil = cx.take_veil().or(app.veil).map(Veil::content);
     // In development, the page subscribes to the application's own topic, to reload when a file changes (#255).
-    if let Some(live) = &app.live_reload
-        && let Some(token) = urls.push_token(&live.topic)
-    {
+    let live = match kept {
+        Some(urls) => app
+            .live_reload
+            .as_ref()
+            .and_then(|live| urls.push_token(&live.topic))
+            .map(|token| (token, None)),
+        None => app.live_tokens(exchange, mark).map(|(token, mark)| {
+            // Its token is of the session's.
+            exchange.session.mark_read();
+            (token, Some(mark))
+        }),
+    };
+    let mut live_mark = None;
+    if let Some((token, mark)) = live {
         html_attributes.append(PUSH_ATTRIBUTE, &token, " ");
+        live_mark = mark;
     }
     // The calls kept for the next page the browser shows are this page's to make, once (#63).
     let calls = exchange.session.lock().take_calls();
-    let socket = app.push.sockets.then(|| exchange.based(SOCKET_PATH));
-    let mark = signed_mark(app, exchange, &urls, mark);
+    let socket = (app.push.sockets && (kept.is_some() || live_mark.is_some())).then(|| exchange.based(SOCKET_PATH));
+    let mark = kept.map_or(live_mark, |urls| signed_mark(app, exchange, urls, mark));
     // A page that switched the session guard off neither watches its session nor warns (#793).
-    let guard = app.session_end.as_ref().filter(|_| !cx.unguarded());
+    let guard = app.session_end.as_ref().filter(|_| kept.is_some() && !cx.unguarded());
     let expiry = guard.map(|page| page.meta.as_str());
     let warning = guard.and_then(|page| page.warning_meta(&exchange.texts, &exchange.language));
-    let tab = tab_metas::<P>(app, exchange, at.0, &base);
+    let tab = kept.and_then(|_| tab_metas::<P>(app, exchange, at.0, base));
     let mut html = with_html_attributes(cx.finish(), &html_attributes);
     tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
         listener.render_finished(info, Rendered::Page);
@@ -2258,9 +2404,9 @@ async fn render<P: DataPage>(
     });
     let html = with_meta(
         html,
-        &urls.events,
-        urls.stateful_url().as_deref(),
-        &urls.request,
+        kept.map(|urls| urls.events.as_str()),
+        kept.and_then(PageUrls::stateful_url).as_deref(),
+        kept.map(|urls| urls.request.as_str()),
         socket.as_deref(),
         mark.as_deref(),
         (expiry, warning.as_deref()),
@@ -2277,10 +2423,12 @@ async fn render<P: DataPage>(
         app.base.as_ref(),
     );
     route.rendered(html.len());
-    keep::<P>(app, key, loaded, root);
     let mut response = html_response(StatusCode::OK, html);
     let for_error = super::ShownError::of(&exchange.parts).is_some();
-    exchange.session.page_answer().give(&mut response, for_error);
+    exchange
+        .session
+        .page_answer()
+        .give(&mut response, for_error, kept.is_none());
     Ok(response)
 }
 
@@ -2352,11 +2500,11 @@ type TabMetas<'a> = (&'a str, &'a str, bool);
 /// page's scripts after it find `window.Bails`. The client's script and the head items carry `nonce`, the answer's,
 /// under a Content Security Policy (#183); the client reads its own, the page's, for the items Ajax answers bring.
 #[allow(clippy::too_many_arguments)]
-fn with_meta(
+fn with_meta<'t>(
     mut html: String,
-    state: &str,
+    state: impl Into<Option<&'t str>>,
     stateful: Option<&str>,
-    request_token: &str,
+    request_token: impl Into<Option<&'t str>>,
     socket: Option<&str>,
     mark: Option<&str>,
     (expiry, warning): (Option<&str>, Option<&str>),
@@ -2369,8 +2517,8 @@ fn with_meta(
     let mut meta = HtmlWriter::new();
     let calls = (!calls.is_empty()).then(|| serde_json::to_string(calls).expect("calls are JSON"));
     let metas = [
-        (STATE_FIELD, Some(state)),
-        (TOKEN_FIELD, Some(request_token)),
+        (STATE_FIELD, state.into()),
+        (TOKEN_FIELD, request_token.into()),
         (SOCKET_META, socket),
         (BASE_META, base.map(BasePath::as_str)),
         (MARK_META, mark),

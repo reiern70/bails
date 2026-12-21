@@ -1109,6 +1109,8 @@ pub(crate) struct RequestSession {
     claim: Option<String>,
     /// What the handlers asked of the sign-in that outlasts the session (#1127).
     sign_in: Option<Asked>,
+    /// Whether the browser gets no cookie of a new session the store keeps nothing of, as for a stateless page (#1381).
+    unstarted: bool,
 }
 
 impl RequestSession {
@@ -1143,7 +1145,13 @@ impl RequestSession {
             touched: false,
             claim: None,
             sign_in: None,
+            unstarted: false,
         }
+    }
+
+    /// Whether the browser gets no cookie of a new session the store keeps nothing of (#1381).
+    pub(crate) fn set_unstarted(&mut self, unstarted: bool) {
+        self.unstarted = unstarted;
     }
 
     /// Renews the session at the end of the request, even when nothing changed in it (#793).
@@ -1478,6 +1486,8 @@ pub(crate) struct SessionCell {
     page_answer: crate::page_answer::PageAnswer,
     /// What the answer does with the sign-in's cookie (#1127).
     sign_in: SignInCell,
+    /// Whether the request's code read the session, so no cache shares its answer (#1381).
+    read: AtomicBool,
 }
 
 impl SessionCell {
@@ -1489,7 +1499,18 @@ impl SessionCell {
             cookies: crate::cookie::AnswerCookies::default(),
             page_answer: Default::default(),
             sign_in: SignInCell::default(),
+            read: AtomicBool::new(false),
         }
+    }
+
+    /// Keeps the answer out of the caches users share (#1381).
+    pub(crate) fn mark_read(&self) {
+        self.read.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the answer is of this session: the request's code read it, or the store keeps it (#1381).
+    pub(crate) fn is_personal(&self) -> bool {
+        self.read.load(Ordering::Relaxed) || self.lock().found()
     }
 
     /// The same cell, whose request's handlers set `cookies` on its answer (#239).
@@ -1529,7 +1550,10 @@ impl SessionCell {
 
     /// The session's key (#66); `None` when the request brought no session and keeps none.
     pub(crate) fn key(&self) -> Option<SessionKey> {
-        let session = self.lock();
+        self.mark_read();
+        let mut session = self.lock();
+        // The application may keep the key, so its session goes on (#1381).
+        session.unstarted = false;
         (session.brought() || self.keeps_new)
             .then(|| SessionKey(crate::app::security::session_key(&self.secret, session.id())))
     }
@@ -1602,6 +1626,7 @@ impl SessionCell {
     /// The session's data, for a context. An error when the application's data is not an `S`, or a guard of it lives
     /// still.
     pub(crate) fn data<S: SessionData>(&self) -> Result<SessionGuard<'_, S>> {
+        self.mark_read();
         let mut session = self.borrow()?;
         session.data::<S>()?;
         Ok(SessionGuard {
@@ -2055,6 +2080,9 @@ impl Sessions {
         }
         closing.kept = kept_now.is_some() || matches!(closing.write, Write::Save(..));
         closing.send_id = !session.adopted || session.moved() || session.resign || closing.kept != session.sent_kept;
+        if session.unstarted && session.sent.is_none() && !session.moved() && !closing.kept {
+            closing.send_id = false;
+        }
         Ok(closing)
     }
 

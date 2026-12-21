@@ -1,5 +1,6 @@
 //! The status and the headers a page gives its HTML answer (#1122).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use http::header::{self, CACHE_CONTROL};
@@ -36,11 +37,20 @@ const REFUSED: [HeaderName; 21] = [
 #[derive(Clone, Copy)]
 pub(crate) struct Chosen;
 
+/// Marks an answer whose page let caches share it (#1381), which its session may still forbid.
+#[derive(Clone, Copy)]
+pub(crate) struct Shared;
+
 /// What a page's `init` and `load` gave its answer.
 #[derive(Default)]
-pub(crate) struct PageAnswer(Mutex<(Option<StatusCode>, HeaderMap)>);
+pub(crate) struct PageAnswer(Mutex<(Option<StatusCode>, HeaderMap)>, AtomicBool);
 
 impl PageAnswer {
+    /// Takes any `Cache-Control`, as the page is stateless (#1381).
+    pub(crate) fn allow_shared(&self) {
+        self.1.store(true, Ordering::Relaxed);
+    }
+
     pub(crate) fn set_status(&self, status: StatusCode) -> Result<()> {
         let bodiless = [
             StatusCode::NO_CONTENT,
@@ -73,7 +83,7 @@ impl PageAnswer {
         {
             return refuse("Bails answers for it");
         }
-        if name == CACHE_CONTROL && !is_private(&value) {
+        if name == CACHE_CONTROL && !self.1.load(Ordering::Relaxed) && !is_private(&value) {
             return refuse("a page holds its session's tokens, so it is `private` or `no-store`");
         }
         self.0
@@ -85,11 +95,19 @@ impl PageAnswer {
     }
 
     /// Gives `response`, a page's, what the page set; not the status when it is made for an error, whose own it has.
-    pub(crate) fn give(&self, response: &mut Response<Body>, for_error: bool) {
-        let (status, headers) = std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner));
+    /// Caches may share it only when it is `stateless`, and made for no error.
+    pub(crate) fn give(&self, response: &mut Response<Body>, for_error: bool, stateless: bool) {
+        let (status, mut headers) = std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner));
         if let Some(status) = status.filter(|_| !for_error) {
             *response.status_mut() = status;
             response.extensions_mut().insert(Chosen);
+        }
+        if headers.get(CACHE_CONTROL).is_some_and(|value| !is_private(value)) {
+            if stateless && !for_error {
+                response.extensions_mut().insert(Shared);
+            } else {
+                headers.remove(CACHE_CONTROL);
+            }
         }
         response.headers_mut().extend(headers);
     }
