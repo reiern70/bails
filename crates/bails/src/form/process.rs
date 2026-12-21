@@ -997,7 +997,7 @@ fn keep<S>(
                         input: None,
                         labels: Vec::new(),
                     };
-                    let text = message(&labels, state, cx, &refusal)?;
+                    let text = message(labels, state, cx, &refusal)?;
                     // A message more may take a byte more for the count of the messages.
                     size += encoded_len(&Message::new(refusal.path.clone(), Level::Error, text.as_str())) + 1;
                     cx.message_for(refusal.path, Level::Error, text);
