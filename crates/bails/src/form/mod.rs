@@ -284,6 +284,8 @@
 //! more than the limit is an error.
 
 mod bounds;
+#[cfg(feature = "regex")]
+mod browser_pattern;
 mod choices;
 mod convert;
 mod disabled;
@@ -320,7 +322,7 @@ use crate::{
     WithChildren,
 };
 
-pub use bounds::Bounds;
+pub use bounds::{Bounds, TextBounds};
 pub use choices::{CHOICE_CLASS, CheckBoxMultipleChoice, LabelPosition, RadioChoice};
 pub use convert::{Convert, Converter, TypeConverter};
 #[doc(hidden)]

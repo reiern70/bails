@@ -24,6 +24,17 @@ impl<T> Default for Bounds<T> {
     }
 }
 
+/// What a [`Validator`](super::Validator) lets a text be, for its field to write into its element (#1396).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextBounds {
+    /// The fewest characters it takes, as `minlength`.
+    pub min_length: Option<usize>,
+    /// The most characters it takes, as `maxlength`.
+    pub max_length: Option<usize>,
+    /// What the whole text matches, as `pattern`: a regular expression of JavaScript's.
+    pub pattern: Option<String>,
+}
+
 /// The types of `<input>` with a `min`, a `max` and a `step` whose text Bails writes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -180,5 +191,38 @@ pub(super) fn write(
         if fractions {
             cx.set_attribute("step", "any");
         }
+    }
+}
+
+/// Writes the lengths and the pattern of a text's validators into the next element, `markup`'s, which takes at most
+/// `most` characters: the strictest lengths, the template's among them, and the template's `pattern`, else the first.
+pub(super) fn write_text(
+    markup: &Markup,
+    cx: &mut RenderContext<'_>,
+    most: usize,
+    bounds: impl Iterator<Item = TextBounds>,
+) {
+    let written = |name: &str| markup.element().and_then(|element| element.attribute(name));
+    let length = |name: &str| written(name).and_then(|own| own.trim().parse::<usize>().ok());
+    let mut min = None;
+    let mut max = most;
+    let mut pattern = None;
+    for bounds in bounds {
+        min = min.max(bounds.min_length);
+        max = bounds.max_length.map_or(max, |own| max.min(own));
+        pattern = pattern.or(bounds.pattern);
+    }
+    if length("maxlength").is_none_or(|own| own > max) {
+        cx.set_attribute("maxlength", &max.to_string());
+    }
+    if let Some(min) = min.filter(|min| length("minlength").is_none_or(|own| own < *min)) {
+        cx.set_attribute("minlength", &min.to_string());
+    }
+    // A text area has no pattern.
+    let takes = markup
+        .element()
+        .is_some_and(|element| element.name().eq_ignore_ascii_case("input"));
+    if let Some(pattern) = pattern.filter(|_| takes && written("pattern").is_none()) {
+        cx.set_attribute("pattern", &pattern);
     }
 }
