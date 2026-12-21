@@ -127,7 +127,8 @@ pub struct ValidationError {
     text: Text,
     args: Args,
     named: Vec<(Cow<'static, str>, Named)>,
-    at: Option<Spot>,
+    /// Boxed, as few errors name one, so that a `Result` with an error stays small.
+    at: Option<Box<Spot>>,
     /// The error [`and`](Self::and) added, with the one added after it.
     more: Option<Box<ValidationError>>,
 }
@@ -283,7 +284,7 @@ impl ValidationError {
             Named::Label(spot) => Some(spot),
             Named::Text(_) => None,
         });
-        for spot in labels.chain(&mut self.at) {
+        for spot in labels.chain(self.at.as_deref_mut()) {
             spot.within(prefix);
         }
         self.more = self.more.map(|error| Box::new(error.within(prefix)));
@@ -299,7 +300,7 @@ impl ValidationError {
     /// for it when it refuses the input; none inside the form fails the submit with an error of kind
     /// [`Internal`](crate::ErrorKind::Internal).
     pub fn at(mut self, path: impl handle::Named) -> Self {
-        self.at = Some(Spot::of(path));
+        self.at = Some(Box::new(Spot::of(path)));
         self
     }
 
@@ -319,7 +320,7 @@ impl ValidationError {
     /// The path from the form of the component the error is about, as [`at`](Self::at) set it; `None` for one named by
     /// its [`handle`](Self::handle).
     pub fn path(&self) -> Option<&str> {
-        match &self.at {
+        match self.at.as_deref() {
             Some(Spot::Path(path)) => Some(path),
             Some(Spot::Handle { .. }) | None => None,
         }
@@ -327,7 +328,7 @@ impl ValidationError {
 
     /// The handle of the component the error is about, as [`at`](Self::at) set it (#1375).
     pub fn handle(&self) -> Option<Handle> {
-        match &self.at {
+        match self.at.as_deref() {
             Some(Spot::Handle { handle, .. }) => Some(*handle),
             Some(Spot::Path(_)) | None => None,
         }
@@ -335,7 +336,7 @@ impl ValidationError {
 
     /// The component the error is about, when it names one.
     pub(crate) fn spot(&self) -> Option<&Spot> {
-        self.at.as_ref()
+        self.at.as_deref()
     }
 
     /// The arguments found in the page's language.
