@@ -770,8 +770,8 @@ function within(base: number[], total: number, least: number[]): number[] {
 /**
  * The widths of the columns of the table laid out by their content `content`: as they are, or, for a table as wide as
  * its parent, scaled to its width, as Advanced Widgets scales them, but for the empty one that ends each row, which
- * gets the least it takes. A column gets no narrower than its content or the narrowest a column is resized to, whichever
- * is less; a parent too narrow for those leaves the table wider than it.
+ * gets the least it takes. A column with a data-min-width gets no narrower than it, the table then wider than a parent
+ * too narrow; the others give it what it needs only down to the narrowest a column is resized to.
  */
 function fitted(table: HTMLTableElement, content: Content): number[] {
 	const { widths } = content;
@@ -785,7 +785,8 @@ function fitted(table: HTMLTableElement, content: Content): number[] {
 	if (room <= 0 || shared.length === 0) {
 		return whole(widths.map((width, index) => index === filler ? FILLER_LEAST : width));
 	}
-	const least = widths.map((width, index) => Math.max(ownLeast(cells[index]), Math.min(width, leastOf(table))))
+	const total = shared.reduce((sum, width) => sum + width, 0);
+	const least = widths.map((width, index) => ownLeast(cells[index]) || Math.min(width * room / total, leastOf(table)))
 		.filter((_, index) => index !== filler);
 	const scaled = within(shared, room, least);
 	return whole(widths.map((_, index) => index === filler ? FILLER_LEAST : scaled.shift()!));

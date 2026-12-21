@@ -1588,6 +1588,8 @@ async fn a_rows_action_of_either_grid_downloads_its_user_as_a_jcard() {
     ] {
         let (_server, browser, tab) = page(path).await;
         let folder = browser.allow_downloads().await;
+        // With room for the actions side by side: a narrow page scales their column as the others (#1032).
+        tab.resize(1600, 900).await;
         tab.run("window.kept = true").await;
         let row = "document.querySelectorAll('tr[data-key]')[1]";
         let key: String = tab.eval(&format!("{row}.dataset.key")).await;
@@ -2231,12 +2233,43 @@ async fn a_table_is_measured_again_once_what_holds_it_changes_its_width() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
     let table = "document.querySelector('table[data-antilia-table]')";
     let wider = format!("{table}.classList.contains('antilia-resizable-columns-wider')");
-    // Laid out by their content, the columns take theirs on one line (#797): a parent wider than the window has room.
-    for (width, is_wider) in [("2400px", false), ("300px", true), ("2400px", false)] {
-        tab.run(&format!("{table}.parentElement.style.width = '{width}'")).await;
-        tab.wait_for(&format!("{wider} === {is_wider}")).await;
+    let excess = format!("({table}.offsetWidth - {table}.parentElement.clientWidth)");
+    let address = format!("{table}.querySelector('th[data-dt-column-id=\"address\"]')");
+    tab.wait_for(&format!("{address} !== null")).await;
+    // The columns are scaled to their parent, but for one with a least width, which it then does not fit (#1032).
+    for (least, width, is_wider) in [
+        ("0", "2400px", false),
+        ("0", "300px", false),
+        ("400", "2400px", false),
+        ("400", "300px", true),
+        ("400", "2400px", false),
+    ] {
+        tab.run(&format!(
+            "{address}.setAttribute('data-min-width', '{least}'); {table}.parentElement.style.width = '{width}'"
+        ))
+        .await;
+        tab.wait_for(&format!("{wider} === {is_wider} && {excess} > 1 === {is_wider}"))
+            .await;
     }
     assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn on_a_phone_the_grids_laid_out_by_their_content_are_as_wide_as_the_page() {
+    for (_, path, _) in TWIN_GRIDS {
+        let (_server, browser, tab) = page(path).await;
+        tab.wait_for("document.querySelector('.ant-data-table-rows tr[data-key]') !== null")
+            .await;
+        tab.resize(390, 844).await;
+        tab.wait_for(
+            "window.innerWidth === 390 && document.documentElement.scrollWidth <= 390 \
+             && !document.querySelector('table[data-antilia-table]')\
+             .classList.contains('antilia-resizable-columns-wider')",
+        )
+        .await;
+        assert!(browser.take_violations().is_empty());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
