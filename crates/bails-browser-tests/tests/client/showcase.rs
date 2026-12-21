@@ -873,7 +873,8 @@ async fn a_form_posted_whole_stays_while_its_files_break_a_limit_and_shows_its_b
         "(() => {{
             const shown = [];
             new MutationObserver(() => {{
-                shown.push([{bar}.querySelector('progress').value,
+                const progress = {bar}.querySelector('progress');
+                shown.push([{bar}.getAttribute('data-state'), progress.hasAttribute('value'), progress.value,
                     {bar}.querySelector('.antilia-upload-status').textContent]);
                 sessionStorage.setItem('shown', JSON.stringify(shown));
             }}).observe({bar}, {{ subtree: true, childList: true, attributes: true }});
@@ -882,9 +883,9 @@ async fn a_form_posted_whole_stays_while_its_files_break_a_limit_and_shows_its_b
     .await;
     crate::uploads::throttle(&tab, Some(100_000.0)).await;
     tab.click(&by_path("cases:form_case:form:submit")).await;
+    // The bar runs until the page goes; it is without a percentage only until the server first tells one (#1424).
     tab.wait_for(&format!(
-        "window.unloaded === false && {bar}.getAttribute('data-state') === 'running' && \
-         !{bar}.querySelector('progress').hasAttribute('value')"
+        "window.unloaded === false && {bar}.getAttribute('data-state') === 'running'"
     ))
     .await;
     crate::uploads::throttle(&tab, None).await;
@@ -894,14 +895,26 @@ async fn a_form_posted_whole_stays_while_its_files_break_a_limit_and_shows_its_b
     tab.wait_for("byPath('received').querySelectorAll('tbody tr').length === 1")
         .await;
     assert_eq!(posts(), 1);
-    let shown: Vec<(f64, String)> = tab.eval("JSON.parse(sessionStorage.getItem('shown'))").await;
+    let shown: Vec<(Option<String>, bool, f64, String)> = tab.eval("JSON.parse(sessionStorage.getItem('shown'))").await;
+    let running = |state: &Option<String>| state.as_deref() == Some("running");
     assert!(
         shown
             .iter()
-            .any(|(value, status)| (1.0..100.0).contains(value) && status.contains("/s · ")),
+            .find(|(state, ..)| running(state))
+            .is_some_and(|(_, valued, ..)| !valued),
+        "it starts without a percentage: {shown:?}"
+    );
+    assert!(
+        shown.iter().any(|(state, valued, value, status)| running(state)
+            && *valued
+            && (1.0..100.0).contains(value)
+            && status.contains("/s · ")),
         "the percentage, the rate and the time left: {shown:?}"
     );
-    assert!(shown.is_sorted_by(|(one, _), (next, _)| one <= next), "{shown:?}");
+    assert!(
+        shown.is_sorted_by(|(_, _, one, _), (_, _, next, _)| one <= next),
+        "{shown:?}"
+    );
     assert!(browser.take_violations().is_empty());
 }
 
