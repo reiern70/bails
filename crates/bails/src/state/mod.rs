@@ -517,7 +517,9 @@ pub trait StateStore: Send + Sync {
 ///   widget keeps of it.
 /// - 4: as 3, with each message of its feedback a string or a [`Text`](crate::Text), looked up by the render that shows
 ///   it (#361); the formats before keep a `Text` as it read when it was added.
-pub const PAGE_STATE_FORMAT: u8 = 4;
+/// - 5: as 4, with the messages Bails adds itself, as those of a refused input, looked up by the render that shows them
+///   (#1087); the formats before keep them as they read when they were added.
+pub const PAGE_STATE_FORMAT: u8 = 5;
 
 /// Encodes a page's state for a [`StateStore`], with `postcard`; an error when it is larger than `limit` bytes.
 pub fn encode<T: Serialize + ?Sized>(state: &T, limit: usize) -> Result<Bytes> {

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use super::{FormPart, outside::FormPlace};
+use super::{FormPart, default_message, outside::FormPlace};
 use crate::component::{Child, shown};
 use crate::handle::{Address, Named};
 use crate::text::Scope as TextScope;
@@ -105,11 +105,28 @@ pub struct Message {
     text: MessageText,
     /// The component whose texts a [`Text`] is looked up among, the one whose handler added it; `None` for the
     /// application's.
-    asker: Option<(ComponentPath, TextScope)>,
+    asker: Asker,
+    /// For a message Bails adds itself (#1087), the arguments its [`Text`] takes from other texts; it falls back to
+    /// Bails' default wording when the application has no such text.
+    #[serde(default)]
+    built_in: Option<Vec<(Cow<'static, str>, Naming)>>,
     /// What a [`Text`] said in the language of the handler that added it, for the servers of a rolling deploy that know
     /// strings alone.
     #[serde(skip)]
     wording: Option<String>,
+}
+
+/// What an argument of a message Bails adds itself says, looked up by each render that shows it (#1087).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) enum Naming {
+    /// The text of the key, for the message's component.
+    Text(Cow<'static, str>),
+    /// The label of a component: its own, else its text `label`, else its id.
+    Label {
+        own: Option<Text>,
+        path: ComponentPath,
+        scope: TextScope,
+    },
 }
 
 /// A message kept in the session for the next page (#278): a string, which every version of Bails reads, and the
@@ -133,8 +150,20 @@ impl Message {
             level,
             text: text.into(),
             asker: None,
+            built_in: None,
             wording: None,
         }
+    }
+
+    /// The message as one Bails adds itself (#1087), whose text takes the arguments `named` too.
+    pub(crate) fn built_in(mut self, named: Vec<(Cow<'static, str>, Naming)>) -> Self {
+        self.built_in = Some(named);
+        self
+    }
+
+    /// The warning `key` of Bails about the page.
+    pub(crate) fn page_warning(key: &'static str) -> Self {
+        Self::new(ComponentPath::root(), Level::Warning, Text::new(key)).built_in(Vec::new())
     }
 
     /// The message, its [`Text`] looked up as one of the component at `path`, in `scope`.
@@ -159,6 +188,14 @@ impl Message {
         }
     }
 
+    /// A message Bails adds itself, as its wording alone, which takes less room (#379).
+    pub(crate) fn into_worded(self) -> Self {
+        if self.built_in.is_none() || self.wording.is_none() {
+            return self;
+        }
+        Self::new(self.path.clone(), self.level, self.plain())
+    }
+
     /// The message as the session keeps it for the next page.
     pub(crate) fn for_next_page(self) -> serde_json::Result<serde_json::Value> {
         let text = self.plain().to_owned();
@@ -168,6 +205,7 @@ impl Message {
             text,
             of: match self.text {
                 MessageText::Plain(_) => None,
+                MessageText::Text(_) if self.built_in.is_some() => None,
                 MessageText::Text(text) => Some((text, self.asker)),
             },
         })
@@ -187,6 +225,7 @@ impl Message {
                     level: kept.level,
                     text,
                     asker,
+                    built_in: None,
                     wording: None,
                 }
             })
@@ -201,7 +240,50 @@ impl Message {
         };
         let root = (ComponentPath::root(), TextScope::default());
         let (path, scope) = self.asker.as_ref().unwrap_or(&root);
-        texts.find(language, locale, scope, path, text.key(), Some(text.args()))
+        let Some(named) = &self.built_in else {
+            return texts.find(language, locale, scope, path, text.key(), Some(text.args()));
+        };
+        let missing = |what: String| Error::new(ErrorKind::Internal, what);
+        let mut args = text.args().clone();
+        for (name, naming) in named {
+            let value = match naming {
+                Naming::Text(key) => texts
+                    .try_find(language, locale, scope, path, key, None)?
+                    .ok_or_else(|| {
+                        missing(format!(
+                            "no text `{key}` for `${name}` in the message of the component at `{path}`"
+                        ))
+                    })?,
+                Naming::Label {
+                    own: Some(own),
+                    path,
+                    scope,
+                } => texts
+                    .try_find(language, locale, scope, path, own.key(), Some(own.args()))?
+                    .ok_or_else(|| {
+                        missing(format!(
+                            "no text `{}` for the label of the component at `{path}`",
+                            own.key()
+                        ))
+                    })?,
+                Naming::Label { own: None, path, scope } => texts
+                    .try_find(language, locale, scope, path, "label", None)?
+                    .unwrap_or_else(|| path.id().unwrap_or_default().to_owned()),
+            };
+            args.set(name.clone(), value);
+        }
+        if let Some(found) = texts.try_find(language, locale, scope, path, text.key(), Some(&args))? {
+            return Ok(found);
+        }
+        if let Some(warning) = crate::app::pages::default_warning(text.key()) {
+            return Ok(warning.to_owned());
+        }
+        default_message(text.key(), &args)?.ok_or_else(|| {
+            missing(format!(
+                "no text `{}` for the message of the component at `{path}`, and Bails has no such default message",
+                text.key()
+            ))
+        })
     }
 
     /// The path of the component the message is about.
@@ -321,11 +403,39 @@ impl From<PlainFeedback> for Feedback {
     }
 }
 
+/// The component whose texts a message's is looked up among.
+type Asker = Option<(ComponentPath, TextScope)>;
+
+/// The feedback as the format 4 of the pages' states keeps it: the messages Bails adds itself are strings.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct TextFeedback {
+    messages: Vec<(ComponentPath, Level, MessageText, Asker)>,
+    input: Vec<(ComponentPath, Vec<String>)>,
+}
+
+impl From<TextFeedback> for Feedback {
+    fn from(kept: TextFeedback) -> Self {
+        Self {
+            messages: kept
+                .messages
+                .into_iter()
+                .map(|(path, level, text, asker)| Message {
+                    asker,
+                    ..Message::new(path, level, text)
+                })
+                .collect(),
+            input: kept.input,
+            left: Vec::new(),
+        }
+    }
+}
+
 /// The feedback as a format of the pages' states writes it.
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(crate) enum KeptFeedback<'a> {
     Plain(PlainFeedback),
+    Texts(TextFeedback),
     Whole(&'a Feedback),
 }
 
@@ -343,8 +453,26 @@ impl Feedback {
 
     /// The feedback as `format` of the pages' states writes it.
     pub(crate) fn kept_as(&self, format: u8) -> KeptFeedback<'_> {
-        if format > 3 {
+        if format > 4 {
             return KeptFeedback::Whole(self);
+        }
+        if format == 4 {
+            return KeptFeedback::Texts(TextFeedback {
+                messages: self
+                    .messages
+                    .iter()
+                    .map(|message| match message.built_in {
+                        Some(_) => (message.path.clone(), message.level, message.plain().into(), None),
+                        None => (
+                            message.path.clone(),
+                            message.level,
+                            message.text.clone(),
+                            message.asker.clone(),
+                        ),
+                    })
+                    .collect(),
+                input: self.input.clone(),
+            });
         }
         KeptFeedback::Plain(PlainFeedback {
             messages: self
@@ -427,6 +555,24 @@ impl Feedback {
     /// Leaves `value` under `key` for the components the Ajax answer renders.
     pub(crate) fn leave(&mut self, key: String, value: serde_json::Value) {
         self.left.push((key, value));
+    }
+
+    /// Keeps the messages Bails added itself as their wordings alone, which take less room (#379).
+    pub(crate) fn word_built_in(&mut self) {
+        self.messages = std::mem::take(&mut self.messages)
+            .into_iter()
+            .map(Message::into_worded)
+            .collect();
+    }
+
+    /// Gives the messages Bails added itself, read from a version, their wordings again, for the formats before 5.
+    pub(crate) fn reword(&mut self, texts: &Texts, language: &Language, locale: &Language) -> Result<()> {
+        for message in &mut self.messages {
+            if message.built_in.is_some() && message.wording.is_none() {
+                message.wording = Some(message.text_in(texts, language, locale)?);
+            }
+        }
+        Ok(())
     }
 
     /// Drops the values of the input kept, so its fields show empty (#379); whether there were any.

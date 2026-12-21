@@ -43,7 +43,7 @@ use crate::component::shown;
 use crate::download::Ordered;
 use crate::event::{ByHandle, Removal, Sought};
 use crate::form::{
-    Feedback, FormPart, Level, Message, Outside, PagePanels, Panels, PlainFeedback, SentTwice, outside_button,
+    Feedback, FormPart, Message, Outside, PagePanels, Panels, PlainFeedback, SentTwice, TextFeedback, outside_button,
     outside_path, warn_unshown,
 };
 use crate::given::Given;
@@ -135,6 +135,15 @@ pub(crate) const RECREATED_KEY: &str = "page-recreated";
 
 /// The warning a page started again shows, in English.
 const RECREATED: &str = "This page had expired, so it was started again.";
+
+/// The wording, in English, of the warning `key` of Bails about a page; `None` when it has no such warning.
+pub(crate) fn default_warning(key: &str) -> Option<&'static str> {
+    match key {
+        STILL_PROCESSING_KEY => Some(STILL_PROCESSING),
+        RECREATED_KEY => Some(RECREATED),
+        _ => None,
+    }
+}
 
 /// A mounted page type, with its types erased, so the routes can hold pages of any type.
 pub(crate) trait PageHandler: Send + Sync {
@@ -334,18 +343,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // The notice of a page started again shows once, in this render: it is not kept with the version (#184).
             let mut feedback = Feedback::new();
             if notice {
-                let text = exchange
-                    .texts
-                    .try_find(
-                        &exchange.language,
-                        &exchange.locale,
-                        &Default::default(),
-                        &ComponentPath::root(),
-                        RECREATED_KEY,
-                        None,
-                    )?
-                    .unwrap_or_else(|| RECREATED.to_owned());
-                feedback.push(Message::new(ComponentPath::root(), Level::Warning, text));
+                feedback.push(Message::page_warning(RECREATED_KEY));
             }
             render::<P>(app, route, exchange, page, &token, (&key, size), &feedback, &mark).await
         })
@@ -622,7 +620,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 .of_version(came_from)
                 .with_room(room);
             if event.is_sent_twice() {
-                cx = cx.with_shown(before_feedback.clone());
+                let mut shown = before_feedback.clone();
+                shown.reword(&exchange.texts, &exchange.language, &exchange.locale)?;
+                cx = cx.with_shown(shown);
             }
             // The handler, its listeners and the hooks after it reach the partial page answer without a context (#781).
             let mut scope = crate::current::answered().filter(|_| exchange.ajax);
@@ -1619,18 +1619,8 @@ async fn stale<P: DataPage>(
         }
         None => {
             let (state, seen, mut feedback, _) = open::<P>(app, route, &stored.state)?;
-            let text = exchange
-                .texts
-                .try_find(
-                    &exchange.language,
-                    &exchange.locale,
-                    &Default::default(),
-                    &ComponentPath::root(),
-                    STILL_PROCESSING_KEY,
-                    None,
-                )?
-                .unwrap_or_else(|| STILL_PROCESSING.to_owned());
-            feedback.push(Message::new(ComponentPath::root(), Level::Warning, text));
+            feedback.push(Message::page_warning(STILL_PROCESSING_KEY));
+            feedback.reword(&exchange.texts, &exchange.language, &exchange.locale)?;
             let key = StateKey {
                 session: exchange.session_id(),
                 instance: stored.key.instance,
@@ -2097,7 +2087,8 @@ fn seal_state<S: Serialize>(
 ) -> Result<Bytes> {
     debug_assert!((1..=PAGE_STATE_FORMAT).contains(&format), "format {format}");
     // The format's number, then the route, the state, from format 2 the paths the page held (#766), from format 3 the
-    // rows it shows (#782), the feedback, whose messages keep their texts from format 4 (#361), and the outcome.
+    // rows it shows (#782), the feedback, whose messages keep their texts from format 4 (#361), those Bails adds
+    // itself from format 5 (#1087), and the outcome.
     let (paths, rows) = (&seen.paths, &seen.rows);
     let feedback = &feedback.kept_as(format);
     match (format, outcome) {
@@ -2192,6 +2183,11 @@ fn unseal<S: DeserializeOwned>(pattern: &str, bytes: &[u8]) -> Result<Opened<S>,
         }
         3 => {
             let ((state, paths, rows, feedback), outcome): ((S, Seen, _, PlainFeedback), &[u8]) =
+                postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
+            ((state, Kept { paths, rows }, feedback.into()), outcome)
+        }
+        4 => {
+            let ((state, paths, rows, feedback), outcome): ((S, Seen, _, TextFeedback), &[u8]) =
                 postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
             ((state, Kept { paths, rows }, feedback.into()), outcome)
         }
@@ -3215,6 +3211,8 @@ impl PageHandler for () {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Language;
+    use crate::form::{Level, Naming};
 
     // The formats of the pages' states (#233).
 
@@ -3241,6 +3239,63 @@ mod tests {
         scope.push(true);
         feedback.push(Message::new(path.clone(), Level::Success, text).asked_by(&path, &scope));
         feedback
+    }
+
+    /// The feedback of the fixtures from format 5 on, with a message of a refused input.
+    fn feedback_with_refusal() -> Feedback {
+        let mut feedback = feedback_with_text();
+        let path = ComponentPath::parse("form:age").unwrap();
+        let scope = crate::text::Scope::at(2);
+        let label = Naming::Label {
+            own: Some(crate::Text::new("age")),
+            path: path.clone(),
+            scope: scope.clone(),
+        };
+        let refusal = Message::new(
+            path.clone(),
+            Level::Error,
+            crate::Text::new("too-small").with("min", 18),
+        )
+        .asked_by(&path, &scope)
+        .built_in(vec![
+            ("label".into(), label),
+            ("unit".into(), Naming::Text("years".into())),
+        ]);
+        feedback.push(refusal);
+        feedback
+    }
+
+    #[test]
+    fn a_warning_of_bails_is_in_the_language_of_the_render_that_shows_it() {
+        let texts = crate::Texts::builder()
+            .add("en", "title = Cart")
+            .add("es", "title = Carrito\nstill-processing = Aún en curso.")
+            .default_language("en")
+            .build()
+            .unwrap();
+        let warning = Message::page_warning(STILL_PROCESSING_KEY);
+        let said = |tag: &str| {
+            let language = Language::parse(tag).unwrap();
+            warning.text_in(&texts, &language, &language).unwrap()
+        };
+
+        assert_eq!(said("en"), STILL_PROCESSING);
+        assert_eq!(said("es"), "Aún en curso.");
+    }
+
+    #[test]
+    fn a_message_of_bails_is_kept_as_its_wording_in_the_formats_before_5() {
+        let mut built_in = Feedback::new();
+        built_in.push(Message::page_warning(RECREATED_KEY));
+        let language = Language::default();
+        built_in.reword(crate::Texts::none(), &language, &language).unwrap();
+        let mut plain = Feedback::new();
+        plain.push(Message::new(ComponentPath::root(), Level::Warning, RECREATED));
+        for format in 1..=4 {
+            let sealed = seal_state(format, "/cart", (&(1u32,), &Kept::default()), (&built_in, None), 1024).unwrap();
+
+            assert_eq!(unseal::<(u32,)>("/cart", &sealed).unwrap().2, plain);
+        }
     }
 
     #[test]
@@ -3271,7 +3326,11 @@ mod tests {
             rows: crate::hooks::Rows(vec![("people".into(), vec![row])]),
         };
         for format in 1..=PAGE_STATE_FORMAT {
-            let feedback = if format < 4 { feedback() } else { feedback_with_text() };
+            let feedback = match format {
+                ..4 => feedback(),
+                4 => feedback_with_text(),
+                _ => feedback_with_refusal(),
+            };
             let written = seal_state(format, "/cart/{id}", (&cart, &seen), (&feedback, Some(&went)), 1024).unwrap();
             let kept = crate::fixtures::kept(&format!("page-state-{format}.bin"), &written);
 

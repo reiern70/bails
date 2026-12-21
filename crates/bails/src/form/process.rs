@@ -1,13 +1,13 @@
 //! What Bails does with a form's submit, in the order the [module](super) describes.
 
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::future::ready;
 
 use super::panel::{AroundParts, KeptParts, Reading};
 use super::validate::{Later, Named, Spot, characters};
 use super::{
-    Field, FormHandler, FormPart, Level, Message, MessageText, Outside, SentTwice, Submitter, ValidationError,
-    default_message,
+    Field, FormHandler, FormPart, Level, Message, MessageText, Naming, Outside, SentTwice, Submitter, ValidationError,
 };
 use crate::component::{below, shown};
 use crate::event::{SentField, SentInput};
@@ -15,7 +15,9 @@ use crate::given::{Gifts, Given, SharedGifts, givers};
 use crate::hooks::carriers_within;
 use crate::state::encoded_len;
 use crate::text::Scope;
-use crate::{BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, PageContext, Result};
+use crate::{
+    Args, BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, PageContext, Result, Text,
+};
 
 /// The most characters of a refused field's input its message's `$input` shows; `…` follows when there are more
 /// (#379).
@@ -323,8 +325,8 @@ async fn process<S: Send + Sync>(
                 input: None,
                 labels: Vec::new(),
             };
-            let text = message(&labels, state, cx, &refusal)?;
-            cx.message_for(refusal.path, Level::Error, text);
+            let message = message(&labels, state, cx, &refusal)?;
+            cx.push_message(message);
         }
         cx.reject(input.unwrap_or_default());
         if let Some(button) = &button {
@@ -468,8 +470,8 @@ async fn process<S: Send + Sync>(
 
     if purpose == Purpose::Validate {
         for refusal in &refusals {
-            let text = message(&labels, state, cx, refusal)?;
-            cx.message_for(refusal.path.clone(), Level::Error, text);
+            let message = message(&labels, state, cx, refusal)?;
+            cx.push_message(message);
         }
         // Nothing is taken: the state goes back, and the fields show what they were sent.
         let input = keep(&labels, state, cx, input, &refusals)?;
@@ -480,8 +482,8 @@ async fn process<S: Send + Sync>(
     }
     if !refusals.is_empty() {
         for refusal in &refusals {
-            let text = message(&labels, state, cx, refusal)?;
-            cx.message_for(refusal.path.clone(), Level::Error, text);
+            let message = message(&labels, state, cx, refusal)?;
+            cx.push_message(message);
         }
         let input = keep(&labels, state, cx, input, &refusals)?;
         cx.reject(input);
@@ -796,8 +798,8 @@ async fn press_keeping<S: Send>(
     if !refusals.is_empty() {
         refusals.append(&mut too_long_ones);
         for refusal in &refusals {
-            let text = message(&labels, state, cx, refusal)?;
-            cx.message_for(refusal.path.clone(), Level::Error, text);
+            let message = message(&labels, state, cx, refusal)?;
+            cx.push_message(message);
         }
         let input = keep(&labels, state, cx, input, &refusals)?;
         cx.reject(input);
@@ -825,8 +827,8 @@ async fn press_keeping<S: Send>(
     input.retain(|field| left.contains(&field.path));
     too_long_ones.retain(|refusal| left.contains(&refusal.path));
     for refusal in &too_long_ones {
-        let text = message(&labels, state, cx, refusal)?;
-        cx.message_for(refusal.path.clone(), Level::Error, text);
+        let message = message(&labels, state, cx, refusal)?;
+        cx.push_message(message);
     }
     let input = keep(&labels, state, cx, input, &too_long_ones)?;
     cx.show_sent(input);
@@ -940,8 +942,8 @@ pub async fn update_field<S: Send>(
         base: &base,
     };
     for refusal in &refusals {
-        let text = message(&labels, state, cx, refusal)?;
-        cx.message_for(refusal.path.clone(), Level::Error, text);
+        let message = message(&labels, state, cx, refusal)?;
+        cx.push_message(message);
     }
     let input = keep(&labels, state, cx, input, &refusals)?;
     cx.reject(input);
@@ -1176,7 +1178,13 @@ fn keep<S>(
             .map(|field| encoded_len(&(&field.path, &field.values)))
             .collect();
         // The messages, the input's entries and their count, as the feedback encodes them.
-        let mut size = encoded_len(cx.messages()) + encoded_len(&kept.len()) + sizes.iter().sum::<usize>();
+        let input = encoded_len(&kept.len()) + sizes.iter().sum::<usize>();
+        let mut size = encoded_len(cx.messages()) + input;
+        if size > room {
+            // The messages' wordings take less than their texts: they stay in this language before input goes.
+            cx.word_built_in();
+            size = encoded_len(cx.messages()) + input;
+        }
         if size > room {
             let refused = |field: &Kept| refusals.iter().any(|refusal| refusal.path == field.path);
             let sent = |field: &Kept| field.values.iter().map(String::len).sum::<usize>();
@@ -1197,10 +1205,10 @@ fn keep<S>(
                         input: None,
                         labels: Vec::new(),
                     };
-                    let text = message(labels, state, cx, &refusal)?;
+                    let message = message(labels, state, cx, &refusal)?.into_worded();
                     // A message more may take a byte more for the count of the messages.
-                    size += encoded_len(&Message::new(refusal.path.clone(), Level::Error, text.as_str())) + 1;
-                    cx.message_for(refusal.path, Level::Error, text);
+                    size += encoded_len(&message) + 1;
+                    cx.push_message(message);
                 }
             }
         }
@@ -1394,75 +1402,38 @@ impl<S> Labels<'_, S> {
     }
 }
 
-/// The text of `refusal`'s message, looked up for the component it is about.
-fn message<S>(labels: &Labels<'_, S>, state: &mut S, cx: &mut EventContext<'_>, refusal: &Refusal) -> Result<String> {
+/// `refusal`'s message, looked up for the component it is about by each render that shows it (#1087).
+fn message<S>(labels: &Labels<'_, S>, state: &mut S, cx: &EventContext<'_>, refusal: &Refusal) -> Result<Message> {
+    let error = &refusal.error;
+    if let Some(text) = error.literal() {
+        return Ok(Message::new(refusal.path.clone(), Level::Error, text));
+    }
+    let mut args = error.args().clone();
     let mut named = Vec::new();
-    for (spot, path, scope) in &refusal.labels {
-        let own = labels.own(state, path);
-        let outer = cx.enter(path.clone(), scope.clone(), None);
-        let label = label_of(cx, path, own);
-        cx.leave(outer);
-        named.push((spot, label?));
+    let has = |name: &str| error.args().iter().any(|(given, _)| given == name);
+    let mut label = |args: &mut Args, name: Cow<'static, str>, path: &ComponentPath, scope: &Scope| {
+        let own = match labels.own(state, path) {
+            Some(MessageText::Plain(label)) => {
+                args.set(name, label);
+                return;
+            }
+            Some(MessageText::Text(text)) => Some(text),
+            None => None,
+        };
+        let (path, scope) = (path.clone(), scope.clone());
+        named.push((name, Naming::Label { own, path, scope }));
+    };
+    if !has("label") && !error.named().iter().any(|(name, _)| name == "label") {
+        label(&mut args, "label".into(), &refusal.path, &refusal.scope);
     }
-    let own = labels.own(state, &refusal.path);
-    let outer = cx.enter(refusal.path.clone(), refusal.scope.clone(), None);
-    let text = text_of(cx, refusal, own, &named);
-    cx.leave(outer);
-    if let Some(key) = refusal.error.key() {
-        super::unshown::note_key(&refusal.path, key);
-    }
-    text
-}
-
-/// What names the component at `path`, which the context acts for: `own`, its own label, else its text `label`, else its
-/// id.
-fn label_of(cx: &EventContext<'_>, path: &ComponentPath, own: Option<MessageText>) -> Result<String> {
-    match own {
-        Some(MessageText::Plain(label)) => Ok(label),
-        Some(MessageText::Text(text)) => cx.find_text(text.key(), Some(text.args()))?.ok_or_else(|| {
-            Error::new(
-                ErrorKind::Internal,
-                format!("no text `{}` for the label of the component at `{path}`", text.key()),
-            )
-        }),
-        None => Ok(cx
-            .find_text("label", None)?
-            .unwrap_or_else(|| path.id().unwrap_or_default().to_owned())),
-    }
-}
-
-/// The text of `refusal`'s message, with `own`, the own label of its component, and `labels`, those of the components it
-/// names.
-fn text_of(
-    cx: &EventContext<'_>,
-    refusal: &Refusal,
-    own: Option<MessageText>,
-    labels: &[(&Spot, String)],
-) -> Result<String> {
-    if let Some(text) = refusal.error.literal() {
-        return Ok(text.to_owned());
-    }
-    let key = refusal.error.key().unwrap_or_default();
-    let mut args = refusal.error.args().clone();
-    let has = |name: &str| refusal.error.args().iter().any(|(given, _)| given == name);
-    if !has("label") {
-        args.set("label", label_of(cx, &refusal.path, own)?);
-    }
-    for (name, named) in refusal.error.named() {
-        let value = match named {
-            Named::Text(key) => cx.find_text(key, None)?.ok_or_else(|| {
-                Error::new(
-                    ErrorKind::Internal,
-                    format!(
-                        "no text `{key}` for `${name}` in the message of the component at `{}`",
-                        refusal.path
-                    ),
-                )
-            })?,
-            Named::Label(spot) => match (labels.iter().find(|(named, _)| *named == spot), spot) {
-                (Some((_, label)), _) => label.clone(),
+    let mut texts = Vec::new();
+    for (name, of) in error.named() {
+        match of {
+            Named::Text(key) => texts.push((name.clone(), Naming::Text(key.clone()))),
+            Named::Label(spot) => match (refusal.labels.iter().find(|(named, ..)| named == spot), spot) {
+                (Some((_, path, scope)), _) => label(&mut args, name.clone(), path, scope),
                 // A field's own error names no component but its own: the path is as it is.
-                (None, Spot::Path(path)) => path.clone(),
+                (None, Spot::Path(path)) => args.set(name.clone(), path.as_str()),
                 (None, Spot::Handle { .. }) => {
                     return Err(Error::new(
                         ErrorKind::Internal,
@@ -1474,24 +1445,18 @@ fn text_of(
                     ));
                 }
             },
-        };
-        args.set(name.clone(), value);
+        }
     }
+    named.append(&mut texts);
     if let Some(input) = refusal.input.as_ref().filter(|_| !has("input")) {
         args.set("input", input.as_str());
     }
-    if let Some(text) = cx.find_text(key, Some(&args))? {
-        return Ok(text);
-    }
-    default_message(key, &args)?.ok_or_else(|| {
-        Error::new(
-            ErrorKind::Internal,
-            format!(
-                "no text `{key}` for the message of the component at `{}`, and Bails has no such default message",
-                refusal.path
-            ),
-        )
-    })
+    let text = Text::new(error.key().unwrap_or_default().to_owned()).with_args(args);
+    let message = Message::new(refusal.path.clone(), Level::Error, text)
+        .asked_by(&refusal.path, &refusal.scope)
+        .built_in(named);
+    let wording = cx.message_text(&message)?;
+    Ok(message.worded(wording))
 }
 
 #[cfg(test)]
