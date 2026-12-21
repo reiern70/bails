@@ -741,6 +741,38 @@ async fn a_page_reloads_when_the_server_no_longer_keeps_a_push_it_missed() {
 }
 
 #[tokio::test]
+async fn a_connection_takes_tokens_cut_to_their_topic_and_signature_after_a_whole_one() {
+    let bus = Arc::new(Recording::default());
+    let app = app(Arc::clone(&bus));
+    let mut ana = Tester::new(app.clone());
+    ana.start::<BoardPage>(()).await;
+    let (notes, mark, session) = (tokens(&ana, "notes"), meta(&ana, MARK_META), cookie(&ana));
+    let cut = |token: &str| {
+        let (topic, mac) = (token.split_once('~').unwrap().0, token.rsplit_once('~').unwrap().1);
+        format!("{topic}~{mac}")
+    };
+    app.pusher()
+        .send(Audience::topic("news"), Push::new().message(json!("cut")));
+
+    let mut subscribed = form_urlencoded::Serializer::new(query(&[notes[0].clone(), cut(&notes[1])]));
+    subscribed.append_pair(MARK_PARAM, &mark);
+    let got = events(&app, &subscribed.finish(), &session).await;
+    assert!(got.contains("cut"), "{got}");
+
+    for (refused, why) in [
+        (vec![cut(&notes[1])], "no whole one"),
+        (vec![cut(&notes[1]), notes[0].clone()], "the whole one comes after"),
+        (
+            vec![notes[0].clone(), cut(&notes[1]).replacen("news", "user:1", 1)],
+            "another topic",
+        ),
+    ] {
+        let (status, _, _) = open(&app, Method::GET, &query(&refused), &[("cookie", &session)]).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{why}");
+    }
+}
+
+#[tokio::test]
 async fn a_mark_of_another_page_or_session_is_refused_and_a_last_push_without_one_catches_up_nothing() {
     let bus = Arc::new(Recording::default());
     let app = app(Arc::clone(&bus));

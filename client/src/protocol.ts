@@ -422,7 +422,7 @@ export const DATA_FIELD = 'data';
 /** The most push events of one element and topic that wait in the client's queue, each of its own data (#973). */
 export const WAITING_PUSHES_LIMIT = 64;
 
-/** The query parameter of the push connection that holds a subscription's token. */
+/** The query parameter of the push connection that holds a subscription's token, whole or cut (#1013). */
 export const TOKEN_PARAM = 't';
 
 /** The query parameter of the push connection that holds the id of the last push the page got. */

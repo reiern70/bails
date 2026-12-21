@@ -8,6 +8,7 @@
 //! session and instance: its first connection gets what the hub kept of what was pushed to it since, and every later
 //! one what came after the last push it got. When the hub no longer keeps a push the page wanted, the page reloads.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::fmt;
@@ -868,10 +869,17 @@ impl Inner {
         let mut page: Option<(InstanceId, MountId)> = None;
         let mut params: Vec<Option<String>> = Vec::new();
         let mut kept = false;
+        let mut last: Option<&str> = None;
         for token in tokens {
-            let Some(read) = security::read_push_token(&self.secret, &session, token) else {
+            let Some(whole) = security::whole_push_token(token, last) else {
                 return Err(forbidden());
             };
+            let Some(read) = security::read_push_token(&self.secret, &session, &whole) else {
+                return Err(forbidden());
+            };
+            if matches!(whole, Cow::Borrowed(_)) {
+                last = Some(token);
+            }
             // The tokens of one page name one instance, of one mount (#297).
             if page.is_some_and(|page| page != (read.instance, read.mount)) {
                 return Err(plain(StatusCode::BAD_REQUEST, "Bad Request"));

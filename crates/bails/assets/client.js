@@ -148,7 +148,7 @@ if(greeted){this.#tell(Topic.WEBSOCKET_CLOSED);}}
 get events(){return this.#socket!==null&&this.#greeted&&this.#events&&this.#pending===null;}
 send(url,body,signal){const socket=this.#socket;if(!socket||!this.events){return Promise.reject(new Error('the socket takes no events'));}
 const re=++this.#sent;return new Promise((resolve,reject)=>{const pending={re,resolve,reject};this.#pending=pending;signal.addEventListener('abort',()=>{if(this.#pending===pending){this.#pending=null;reject(new DOMException('aborted','AbortError'));}},{once:true});try{socket.send(JSON.stringify({event:re,url,body}));}catch(error){this.#pending=null;reject(error);}});}
-#connect(){const query=new URLSearchParams();for(const token of this.#tokens){query.append(TOKEN_PARAM,token);}
+#connect(){const query=new URLSearchParams();for(const token of cutTokens(this.#tokens)){query.append(TOKEN_PARAM,token);}
 if(this.#mark!==''){query.append(MARK_PARAM,this.#mark);}
 if(this.#last!==''){query.append(LAST_PARAM,this.#last);}
 if(this.#socketUrl!==''){this.#connectSocket(`${this.#socketUrl}?${query}`);return;}
@@ -173,6 +173,8 @@ this.#receive(push,socket);}
 #end(){this.close();this.#ended=true;}
 #retry(failed=true){const wait=Math.min(LONGEST_WAIT,FIRST_WAIT*2**this.#failures);if(failed){this.#failures++;}
 const delay=wait/2+Math.random()*(wait/2);this.#timer=setTimeout(()=>{this.#timer=undefined;this.#connect();},delay);}}
+function cutTokens(tokens){const pages=new Map();for(const token of tokens){const[start,end]=[token.indexOf('~'),token.lastIndexOf('~')];const page=token.slice(start,end);const same=pages.get(page);if(same){same.push(token.slice(0,start)+token.slice(end));}else{pages.set(page,[token]);}}
+return[...pages.values()].flat();}
 const SELECTOR_ATTRIBUTE='data-bails-selects';const GROUP_ATTRIBUTE='data-bails-check-group';const GROUP_NAME_ATTRIBUTE='data-bails-check-name';class Selectors{#document;#edited;constructor(document,edited){this.#document=document;this.#edited=edited;}
 start(){const change=(event)=>this.#changed(event);const reset=()=>void setTimeout(()=>this.sync(),0);const document=this.#document;document.addEventListener('input',change,true);document.addEventListener('change',change,true);document.addEventListener('reset',reset);return()=>{document.removeEventListener('input',change,true);document.removeEventListener('change',change,true);document.removeEventListener('reset',reset);};}
 sync(){const selectors=this.#document.querySelectorAll(`input[${SELECTOR_ATTRIBUTE}]`);if(selectors.length===0){return;}
