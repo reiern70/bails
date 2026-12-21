@@ -2375,24 +2375,31 @@ async fn the_address_book_filters_by_a_box_ticked_and_a_value_found_and_shows_a_
     let (_server, browser, tab) = page("/address-book").await;
     let count = "document.querySelector('.contacts__count').textContent";
     tab.click(&by_id(
-        "bails-split:first:filters:facets:country:collapsible:values:DE:chosen",
+        "bails-split:first:filters:facets:country:collapsible:list:values:DE:chosen",
     ))
     .await;
     tab.wait_for(&format!("{count} === '285 of 2,500 contacts'")).await;
 
     tab.type_into("input[placeholder='Find a profession…']", "pil").await;
-    tab.wait_for(
-        "[...document.querySelectorAll('[role=option]')].some((option) => option.textContent.trim() === 'Pilot')",
-    )
-    .await;
-    tab.run(
-        "[...document.querySelectorAll('[role=option]')].find((option) => option.textContent.trim() === 'Pilot').click()",
-    )
-    .await;
+    let pilot = "[...document.querySelectorAll('[role=option]')].find((option) => /^Pilot\\d+$/.test(option.textContent.trim()))";
+    tab.wait_for(&format!("{pilot} !== undefined")).await;
+    let found = tab
+        .eval::<String>(&format!(
+            "{pilot}.querySelector('.contacts-facet__suggestion > .contacts-facet__count').textContent"
+        ))
+        .await;
+    tab.run(&format!("{pilot}.click()")).await;
     tab.wait_for(&format!(
         "{count} !== '285 of 2,500 contacts' && document.querySelectorAll('.contacts__chip').length === 2"
     ))
     .await;
+    assert_eq!(
+        tab.eval::<String>(count).await,
+        format!("{found} of 2,500 contacts"),
+        "the count suggested is what choosing the value leaves"
+    );
+    tab.wait_for("document.querySelectorAll('.contacts-facet__list.antilia-scrollbar-host').length === 3")
+        .await;
 
     tab.click("[data-dt-action='contacts-card']").await;
     tab.wait_for(&opened("card_dialog")).await;
@@ -2511,7 +2518,15 @@ async fn the_resizables_are_dragged_keyed_reset_and_their_sizes_kept_by_the_serv
              handle.getAttribute('aria-label'), String(handle.tabIndex)]; })()"
         )
         .await,
-        ["separator", "horizontal", "120", "80", "480", "Resize", "0"]
+        [
+            "separator",
+            "horizontal",
+            "120",
+            "80",
+            "480",
+            "Drag, or use the arrow keys, to resize",
+            "0"
+        ]
     );
     let note = size_of("note");
 
@@ -3194,6 +3209,94 @@ async fn the_desktops_windows_move_minimize_tile_and_launch_in_panes_and_the_ser
     tab.wait_for(&format!(
         "!{keyboard}.hidden && {keyboard}.hasAttribute('data-active') && !{}",
         desktop_knows("minimized")
+    ))
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_focus_follows_the_desktops_windows_and_the_arrows_open_its_menus() {
+    let (_server, browser, tab) = page("/desktop").await;
+    let json = desktop_window("json");
+    let bean = desktop_window("bean");
+    let active = |window: &str| format!("{window}.hasAttribute('data-active')");
+    let focused = |target: &str| format!("document.activeElement === {target}");
+    tab.wait_for(&format!("!{bean}.hidden && {}", active(&bean))).await;
+
+    // The focus come into the window behind brings it to the front.
+    let maximize = format!("{json}.querySelector('[data-action=maximize]')");
+    let minimize = format!("{json}.querySelector('[data-action=minimize]')");
+    tab.run(&format!("{minimize}.focus()")).await;
+    tab.wait_for(&active(&json)).await;
+    tab.press("Tab").await;
+    tab.wait_for(&focused(&maximize)).await;
+
+    // Ctrl+Tab goes round the windows, and each gets its focus back.
+    tab.run(&format!(
+        "{maximize}.dispatchEvent(new KeyboardEvent('keydown', \
+         {{ key: 'Tab', ctrlKey: true, bubbles: true, cancelable: true }}))"
+    ))
+    .await;
+    tab.wait_for(&format!(
+        "!{} && !{json}.contains(document.activeElement)",
+        active(&json)
+    ))
+    .await;
+    tab.click(".antilia-desktop-task[data-window=json]").await;
+    tab.wait_for(&format!("{} && {}", active(&json), focused(&maximize)))
+        .await;
+
+    // The arrows open the menus, and Escape gives the focus back.
+    for button in [
+        in_window("json", "[data-action=pane]"),
+        "[data-action=menu]".to_owned(),
+        "[data-action=launcher]".to_owned(),
+    ] {
+        let opener = format!("document.querySelector({button:?})");
+        for key in ["ArrowDown", "ArrowUp"] {
+            tab.run(&format!("{opener}.focus()")).await;
+            tab.press(key).await;
+            tab.wait_for(&format!(
+                "{opener}.getAttribute('aria-expanded') === 'true' && \
+                 document.activeElement.getAttribute('role') === 'menuitem'"
+            ))
+            .await;
+            tab.press("Escape").await;
+            tab.wait_for(&format!(
+                "{opener}.getAttribute('aria-expanded') === 'false' && {}",
+                focused(&opener)
+            ))
+            .await;
+        }
+    }
+
+    // A window minimized, moved to another pane or closed leaves the focus to the one in front.
+    tab.run(&format!("{minimize}.focus()")).await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!("{json}.hidden && {bean}.contains(document.activeElement)"))
+        .await;
+    tab.click(".antilia-desktop-task[data-window=json]").await;
+    tab.wait_for(&focused(&minimize)).await;
+    tab.run(&format!("{json}.querySelector('[data-action=pane]').focus()"))
+        .await;
+    tab.press("ArrowDown").await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!(
+        "{json}.hidden && {json}.getAttribute('data-pane') === '1' && {bean}.contains(document.activeElement)"
+    ))
+    .await;
+    tab.click(".antilia-desktop-pane[data-pane='1']").await;
+    tab.click("[data-action=launcher]").await;
+    tab.click("[data-launcher] [data-kind=notes]").await;
+    let notes = desktop_window("notes-1");
+    tab.wait_for(&format!("{notes} !== null && {}", active(&notes))).await;
+    tab.run(&format!("{notes}.querySelector('[data-action=close]').focus()"))
+        .await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!(
+        "{notes} === null && document.querySelector('section[data-window][data-active]:not([hidden])')\
+         ?.contains(document.activeElement)"
     ))
     .await;
     assert!(browser.take_violations().is_empty());
@@ -4853,9 +4956,9 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
         [
             "separator",
             "vertical",
-            "Resize the panes",
+            "Drag, or use the arrow keys, to resize the panes",
             "0",
-            "Collapse the left pane"
+            "Hide the left pane"
         ]
     );
 
@@ -4898,8 +5001,38 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
             format!("{} > .antilia-split-collapse-second", divider("files_split"))
         ))
         .await,
-        "Restore both panes"
+        "Show both panes"
     );
+    let pointer = |moves: &str| {
+        format!(
+            "(() => {{ const divider = document.querySelector({:?}); const box = divider.getBoundingClientRect(); \
+             const at = (type, x) => divider.dispatchEvent(new PointerEvent(type, {{ bubbles: true, cancelable: true, \
+             pointerId: 1, button: 0, clientX: box.left + 1 + x, clientY: box.top + 5 }})); \
+             at('pointerdown', 0); {moves} }})()",
+            divider("files_split")
+        )
+    };
+    tab.run(&pointer("at('pointermove', 0); at('pointerup', 0);")).await;
+    assert_eq!(tab.eval::<i32>(files).await, 0, "a press alone restores nothing");
+    tab.press("ArrowRight").await;
+    tab.wait_for(&format!(
+        "{files} === 140 && {}",
+        known("140 px of the width, the editor 20 % of the height")
+    ))
+    .await;
+    tab.run(&pointer("at('pointermove', 160); at('pointerup', 160);")).await;
+    tab.wait_for(&format!(
+        "{files} === 300 && {}",
+        known("300 px of the width, the editor 20 % of the height")
+    ))
+    .await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!("{files} === 0 && {IDLE}")).await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!("{files} === 300 && {IDLE}")).await;
+    tab.click(&format!("{} > .antilia-split-collapse-first", divider("files_split")))
+        .await;
+    tab.wait_for(&format!("{files} === 0 && {IDLE}")).await;
     tab.click(&format!("{} > .antilia-split-collapse-second", divider("files_split")))
         .await;
     tab.wait_for(&format!(

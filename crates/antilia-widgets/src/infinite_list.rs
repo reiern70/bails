@@ -18,7 +18,7 @@ use serde_json::json;
 use crate::look::{Look, Part, WidgetLook};
 use crate::table::template::{RowActionsOf, Template, fill, lookup};
 use crate::table::{
-    AsTableState, MORE_ACTION, RowsPush, TableData, Via, add_after, link_event, poll_millis, requested,
+    AsTableState, BodyHeight, MORE_ACTION, RowsPush, TableData, Via, add_after, link_event, poll_millis, requested,
 };
 use crate::{assets, modules};
 
@@ -41,6 +41,9 @@ const LOADING_ATTRIBUTE: &str = "data-antilia-loading";
 
 /// The class of a list that scrolls itself.
 const SCROLLING_CLASS: &str = "json-infinite-list--scrolling";
+
+/// The attribute of a list's height, `480px`, `100%` or `70vh`, which its module sets.
+const HEIGHT_ATTRIBUTE: &str = "data-antilia-height";
 
 /// The class of the link to the next entries.
 const MORE_CLASS: &str = "json-infinite-list-more";
@@ -88,6 +91,7 @@ pub struct InfiniteList<S, R, L> {
     not_found: Option<Box<NotFoundHandler<S>>>,
     label: Option<Cow<'static, str>>,
     scrolling: bool,
+    height: Option<BodyHeight>,
     pushed: Option<Topic>,
     poll: Option<u128>,
     look: WidgetLook<S>,
@@ -112,6 +116,7 @@ where
             not_found: None,
             label: None,
             scrolling: false,
+            height: None,
             pushed: None,
             poll: None,
             look: WidgetLook::default(),
@@ -160,6 +165,14 @@ impl<S, R, L> InfiniteList<S, R, L> {
     /// The list scrolls itself, with Advanced Widgets' scroll bar, at the height the page's style sheet gives it.
     pub fn scrolling(mut self) -> Self {
         self.scrolling = true;
+        self
+    }
+
+    /// The list scrolls itself, with Advanced Widgets' scroll bar, `height` high: in pixels or hundredths of its
+    /// parent's or the window's height.
+    pub fn height(mut self, height: BodyHeight) -> Self {
+        self.scrolling = true;
+        self.height = Some(height);
         self
     }
 
@@ -660,6 +673,9 @@ where
             cx.append_attribute("class", SCROLLING_CLASS, " ");
             cx.set_attribute(crate::scrollbar::SCROLLBAR_ATTRIBUTE, "");
         }
+        if let Some(height) = self.height {
+            cx.set_attribute(HEIGHT_ATTRIBUTE, &height.value());
+        }
         cx.set_attribute("role", "feed");
         cx.set_attribute("aria-busy", "false");
         if let Some(label) = &label {
@@ -745,6 +761,7 @@ impl<S, R, L> fmt::Debug for InfiniteList<S, R, L> {
             .field("entry_action", &self.entry_action)
             .field("label", &self.label)
             .field("scrolling", &self.scrolling)
+            .field("height", &self.height)
             .finish_non_exhaustive()
     }
 }

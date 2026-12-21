@@ -107,7 +107,7 @@ impl<S, L, K> UploadField<S, L, K> {
             context: None,
             design: Design::DropZone,
             auto_start: true,
-            keep_on_page: false,
+            keep_on_page: true,
             ask_to_resume: true,
             remember: true,
             recall: true,
@@ -202,9 +202,9 @@ impl<S, L, K> UploadField<S, L, K> {
         self
     }
 
-    /// The same field, whose page asks before the user leaves it while its uploads go on.
-    pub fn keeping_on_page(mut self) -> Self {
-        self.keep_on_page = true;
+    /// The same field, whose page the user leaves while its uploads go on without being asked; else it asks first.
+    pub fn leaving_without_asking(mut self) -> Self {
+        self.keep_on_page = false;
         self
     }
 

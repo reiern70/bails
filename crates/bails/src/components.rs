@@ -22,7 +22,7 @@ use crate::behavior::{Behavior, Tag};
 use crate::client_info::CLIENT_INFO_EVENT;
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::configure::Configure;
-use crate::form::{FeedbackPanel, FormPart};
+use crate::form::{FeedbackPanel, FormPart, MessageText};
 use crate::format::{Date, DateTime, Number};
 use crate::handler::{Awaited, EventHandler, KeepsClientInfo};
 use crate::hooks::{HookContext, Presence, Stage};
@@ -205,6 +205,15 @@ impl<T: Display> LabelValue for T {
 impl LabelValue for Text {
     fn into_label(self, cx: &RenderContext<'_>) -> Result<String> {
         cx.text_with(self.key(), self.args())
+    }
+}
+
+impl LabelValue for crate::form::MessageText {
+    fn into_label(self, cx: &RenderContext<'_>) -> Result<String> {
+        match self {
+            Self::Plain(text) => Ok(text),
+            Self::Text(text) => text.into_label(cx),
+        }
     }
 }
 
@@ -936,6 +945,29 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// ```
     fn required_when(self, required: impl Model<S, Value = bool> + 'static) -> Decorated<S, Self> {
         Decorated::new(self).required_when(required)
+    }
+
+    /// Names the field by what `label` gives, a string or a [`Text`] (#1382), as Wicket's `setLabel`: the `$label` of its
+    /// messages, what another field's message names it by, and what an empty `bails:for` that points at it writes.
+    /// Without it, that is its text `label`. A `Text` is looked up as one of the field.
+    ///
+    /// On a component with a `label` of its own, as a code editor's, it is `ComponentExt::label(editor, …)`.
+    ///
+    /// ```
+    /// use bails::{ComponentExt, TextField, lens};
+    /// # struct Question { text: String, answer: String }
+    ///
+    /// // «How old are you? is required.»
+    /// let answer = TextField::new(lens!(Question => answer)).required().label(|question: &Question| question.text.clone());
+    /// # fn of<C: bails::Component<Question>>(_: C) {}
+    /// # of(answer);
+    /// ```
+    fn label<M>(self, label: M) -> Decorated<S, Self>
+    where
+        M: Model<S> + 'static,
+        M::Value: Into<MessageText>,
+    {
+        Decorated::new(self).label(label)
     }
 
     /// Runs `configure` once per request tree (#765), as Wicket's `onConfigure`; what it sets holds for every check.
@@ -1814,6 +1846,8 @@ pub struct Decorated<S, C, const PRESENCE: bool = false> {
     /// Whether its body renders without its element (#1141).
     body_only: Option<Box<dyn Model<S, Value = bool>>>,
     required: Option<Box<dyn Model<S, Value = bool>>>,
+    /// What names it, a field (#1382).
+    label: Option<Box<LabelFn<S>>>,
     configures: Vec<Box<ConfigureFn<S>>>,
     loaders: Vec<Box<LoadersFn<S>>>,
     /// Its presence hooks (#766), each with the presence it runs for.
@@ -1863,6 +1897,7 @@ type LoadersFn<S> = dyn Fn(&S, &mut Loads<'_>) + Send + Sync;
 type PresenceFn<S> = dyn Fn(&S, &mut HookContext<'_>) + Send + Sync;
 
 /// What [`ComponentExt::element_name`] reads the name with.
+type LabelFn<S> = dyn Fn(&S) -> MessageText + Send + Sync;
 type NameFn<S> = dyn Fn(&S) -> Option<&'static str> + Send + Sync;
 
 /// What [`ComponentExt::on_before_render`] and [`ComponentExt::on_after_render`] run.
@@ -1970,6 +2005,7 @@ impl<S, C> Decorated<S, C> {
             element_name: None,
             body_only: None,
             required: None,
+            label: None,
             configures: Vec::new(),
             loaders: Vec::new(),
             presences: Vec::new(),
@@ -2006,6 +2042,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             element_name,
             body_only,
             required,
+            label,
             configures,
             loaders,
             presences,
@@ -2036,6 +2073,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             element_name,
             body_only,
             required,
+            label,
             configures,
             loaders,
             presences,
@@ -2077,6 +2115,16 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     /// [`ComponentExt::required_when`].
     pub fn required_when(mut self, required: impl Model<S, Value = bool> + 'static) -> Self {
         self.required = Some(Box::new(required));
+        self
+    }
+
+    /// Names the field by what `label` gives, in place of what named it: see [`ComponentExt::label`].
+    pub fn label<M>(mut self, label: M) -> Self
+    where
+        M: Model<S> + 'static,
+        M::Value: Into<MessageText>,
+    {
+        self.label = Some(Box::new(move |state: &S| label.get(state).into()));
         self
     }
 
@@ -3003,6 +3051,13 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
 
     fn is_required(&self, state: &S) -> bool {
         self.required.as_ref().is_some_and(|required| required.get(state)) || self.inner.is_required(state)
+    }
+
+    fn field_label(&self, state: &S) -> Option<crate::form::MessageText> {
+        match &self.label {
+            Some(label) => Some(label(state)),
+            None => self.inner.field_label(state),
+        }
     }
 
     fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {

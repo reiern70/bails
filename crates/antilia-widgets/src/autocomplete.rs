@@ -606,7 +606,7 @@ impl<P> Choices<P> {
     fn new(provider: P) -> Self {
         Self {
             provider,
-            max: 20,
+            max: 10,
             max_values: DEFAULT_MAX_VALUES,
             required: false,
             submit: false,
@@ -1312,7 +1312,7 @@ impl<L, P, A, K, C> Autocomplete<L, P, A, K, C> {
         self
     }
 
-    /// The same auto-complete, which shows at most `max` choices; 20 by default.
+    /// The same auto-complete, which shows at most `max` choices; 10 by default, as Advanced Widgets.
     pub fn max_choices(mut self, max: usize) -> Self {
         self.choices.max = max;
         self
@@ -1544,7 +1544,7 @@ impl<L, P, A, K, C> MultiAutocomplete<L, P, A, K, C> {
         self
     }
 
-    /// The same auto-complete, which shows at most `max` choices; 20 by default.
+    /// The same auto-complete, which shows at most `max` choices; 10 by default, as Advanced Widgets.
     pub fn max_choices(mut self, max: usize) -> Self {
         self.choices.max = max;
         self
@@ -1769,7 +1769,7 @@ impl<P, H> FindAutocomplete<P, H> {
 }
 
 impl<P, H, A> FindAutocomplete<P, H, A> {
-    /// The same find bar, which shows at most `max` choices; 20 by default.
+    /// The same find bar, which shows at most `max` choices; 10 by default, as Advanced Widgets.
     pub fn max_choices(mut self, max: usize) -> Self {
         self.choices.max = max;
         self
@@ -1958,7 +1958,7 @@ impl<L, P, A, K, C> SearchAutocomplete<L, P, A, K, C> {
         self
     }
 
-    /// The same search box, which shows at most `max` choices; 20 by default.
+    /// The same search box, which shows at most `max` choices; 10 by default, as Advanced Widgets.
     pub fn max_choices(mut self, max: usize) -> Self {
         self.choices.max = max;
         self

@@ -149,6 +149,8 @@ pub enum Piece {
     PageAttribute(PageAttribute),
     /// A `bails:for` of a plain element (#316), in its start tag, after the attributes it writes as they are.
     LabelFor(LabelFor),
+    /// The body of a plain element with a `bails:for` and nothing in it (#1382): what names the field.
+    LabelText(LabelFor),
     /// The `<bails:child/>` of a layout, where the content of the template that extends it goes.
     Child,
     /// The answer's nonce, in the start tag of a plain `<script>` or `<style>` (#183).
@@ -300,6 +302,7 @@ pub fn has_messages(body: &[Piece]) -> bool {
         | Piece::PathAttribute(_)
         | Piece::PageAttribute(_)
         | Piece::LabelFor(_)
+        | Piece::LabelText(_)
         | Piece::Child
         | Piece::Nonce
         | Piece::Body => false,
@@ -328,6 +331,7 @@ fn add_slots<'p>(body: &'p [Piece], found: &mut Vec<&'p Slot>) {
             | Piece::PageAttribute(_)
             | Piece::MessageAttribute(_)
             | Piece::LabelFor(_)
+            | Piece::LabelText(_)
             | Piece::Child
             | Piece::Nonce
             | Piece::Body => {}
@@ -364,6 +368,7 @@ fn add_labels(body: &[Piece], found: &mut Vec<LabelFor>) {
             | Piece::PathAttribute(_)
             | Piece::PageAttribute(_)
             | Piece::MessageAttribute(_)
+            | Piece::LabelText(_)
             | Piece::Child
             | Piece::Nonce
             | Piece::Body => {}
@@ -1234,7 +1239,9 @@ impl Reader<'_> {
             refuse_nonce(element)?;
             let messages = self.message_attributes(element)?;
             let page = self.page_attribute(element)?;
+            let names = label_for.clone().filter(|_| self.is_blank(element));
             self.start_tag(element, path_attributes(element)?, page, messages, label_for, out);
+            out.extend(names.map(Piece::LabelText));
             self.pieces(&element.children, out, siblings)?;
             if let Some((start, end)) = element.end_tag {
                 push_text(out, &self.source[start..end]);
@@ -1968,6 +1975,15 @@ impl Reader<'_> {
 }
 
 impl Reader<'_> {
+    /// Whether `element` has a body with nothing but white space in it.
+    fn is_blank(&self, element: &Element) -> bool {
+        element.end_tag.is_some()
+            && element.children.iter().all(|child| match child {
+                Node::Text { start, end } => self.source[*start..*end].trim().is_empty(),
+                Node::Element(_) => false,
+            })
+    }
+
     /// Adds the start tag of the plain element `element` to `out`: static text, but for the answer's nonce, which a
     /// `<script>` or a `<style>` gets before its `>` (#183), and the attributes of its `messages`, its
     /// `bails:message-…`s, after it (#242). The content of a `<script>` or a `<style>` is raw text, the template's own,
@@ -2471,6 +2487,7 @@ mod tests {
                 Piece::LabelFor(label) => {
                     format!("{{for {} at {}:{}}}", label.target.join(":"), label.line, label.column)
                 }
+                Piece::LabelText(label) => format!("{{label {}}}", label.target.join(":")),
                 Piece::Child => "<child>".to_owned(),
                 Piece::Nonce => "{nonce}".to_owned(),
                 Piece::Body => "<body>".to_owned(),

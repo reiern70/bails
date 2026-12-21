@@ -177,13 +177,12 @@ impl Page for AutocompletePage {
                         cx.add("said");
                     })
                     .enabled_when(|visit: &Visit| !visit.locked),
-                companions: MultiAutocomplete::new(lens!(Visit => companions), People).on_update(
-                    "change",
-                    |visit: &mut Visit, cx| {
+                companions: MultiAutocomplete::new(lens!(Visit => companions), People)
+                    .max_choices(20)
+                    .on_update("change", |visit: &mut Visit, cx| {
                         visit.said = format!("companions {}", names(&visit.companions));
                         cx.add("said");
-                    },
-                ),
+                    }),
                 host: Autocomplete::new(lens!(Visit => host), People).configure(|options| options.min_length = Some(2)),
                 send: Button::new(|visit: &mut Visit, _| {
                     visit.said = format!(
@@ -370,11 +369,14 @@ impl Page for ContractPage {
     fn build(_copies: &Copies) -> Box<dyn Component<Copies>> {
         Box::new(ContractView {
             form: Form::new(contract_view::Form {
-                customer: Autocomplete::new(lens!(Copies => customer), Customers).required(),
+                customer: Autocomplete::new(lens!(Copies => customer), Customers)
+                    .required()
+                    .max_choices(20),
                 tags: Chips::new(lens!(Copies => tags))
                     .suggestions(|_: &Copies| ["rust", "wicket", "Café & <tea>", "Ánimo"].map(str::to_owned).to_vec()),
-                query: SearchAutocomplete::new(lens!(Copies => query), Customers),
+                query: SearchAutocomplete::new(lens!(Copies => query), Customers).max_choices(20),
                 contact: Autocomplete::new(lens!(Copies => contact), Customers)
+                    .max_choices(20)
                     .row(TrustedHtml::trust("{{@labelMatch}} <small>{{city}}</small>"))
                     .action(
                         AutocompleteAction::new("info", TrustedHtml::trust("ⓘ"))

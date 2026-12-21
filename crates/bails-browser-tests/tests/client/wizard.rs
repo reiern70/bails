@@ -48,7 +48,10 @@ async fn the_wizard_in_a_tab_checks_each_step_goes_back_and_finishes() {
     // The team's tab brings the wizard, at its first step.
     tab.click(&by_id("bails-tabs-tab-team")).await;
     shows(&tab, "person", "Who to invite").await;
-    assert!(!tab.has(&by_path(&wizard("previous"))).await);
+    assert!(
+        tab.eval::<bool>(&format!("byPath('{}').disabled", wizard("previous")))
+            .await
+    );
 
     // Next with nothing typed: the step's fields refuse it, by Ajax.
     tab.click(&by_path(&wizard("next"))).await;

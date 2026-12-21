@@ -14,9 +14,12 @@ antilia-widgets.workspace = true
 axum.workspace = true
 bails.workspace = true
 bails-axum.workspace = true
+# The days of the visits (#1370), and the hash that tells a day's visitors apart.
+chrono.workspace = true
 favicon.workspace = true
 getrandom.workspace = true
 http.workspace = true
+sha2.workspace = true
 # The bar on top of every example, and the look a visitor chose for all of them (#222).
 site-bar.workspace = true
 # The per-visitor databases of the CRUD example, bounded with a pragma.

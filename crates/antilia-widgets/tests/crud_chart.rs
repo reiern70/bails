@@ -100,7 +100,7 @@ impl DataPage for CataloguePage {
 
     async fn load(catalogue: &Catalogue, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
-            rows: catalogue.items.rows(&ITEMS, 10, cx).await?,
+            rows: catalogue.items.rows(&ITEMS, 25, cx).await?,
             groups: catalogue.items.groups(&ITEMS, cx).await?,
         })
     }

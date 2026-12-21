@@ -440,6 +440,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         self.0.is_required(&page.state)
     }
 
+    fn field_label(&self, page: &Loaded<S, D>) -> Option<crate::form::MessageText> {
+        self.0.field_label(&page.state)
+    }
+
     fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, Loaded<S, D>>> {
         self.0
             .form_submitter(event)
@@ -808,6 +812,10 @@ impl<S> Component<S> for Held<'_, S> {
 
     fn is_required(&self, state: &S) -> bool {
         self.child.component().is_required(state)
+    }
+
+    fn field_label(&self, state: &S) -> Option<crate::form::MessageText> {
+        self.child.component().field_label(state)
     }
 
     fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, S>> {

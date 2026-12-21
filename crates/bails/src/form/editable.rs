@@ -217,6 +217,10 @@ where
         self.editor.is_required(state)
     }
 
+    fn field_label(&self, state: &S) -> Option<crate::form::MessageText> {
+        self.editor.field_label(state)
+    }
+
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
         self.editor.configure(state, configure);
     }

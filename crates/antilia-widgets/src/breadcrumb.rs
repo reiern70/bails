@@ -13,7 +13,8 @@
 //!
 //! Its label is the text of its key, as the application's texts have it, or a text of its own,
 //! [`labelled`](Crumb::labelled), such as the name of a folder. The last crumb is the page shown, `aria-current="page"`,
-//! whatever it is.
+//! whatever it is. A crumb may have a [tooltip](Crumb::tooltip); one the user may not open, [`enabled`](Crumb::enabled)
+//! with `false`, shows dimmed, `aria-disabled="true"`, and its event is refused.
 //!
 //! A long trail collapses, with [`max_items`](Breadcrumb::max_items): it shows its first crumb and its last
 //! `max_items - 1`, those between hidden behind a button, «…», which the module `breadcrumb.js` makes show them in place,
@@ -74,9 +75,9 @@ impl Separator {
     }
 }
 
-/// The label of a crumb.
+/// The label or the tooltip of a crumb.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum CrumbLabel {
+enum CrumbText {
     /// The text of a key of the application's texts.
     Key(Cow<'static, str>),
     /// A text of its own, written escaped.
@@ -94,9 +95,11 @@ enum Target {
 /// A crumb of a [`Breadcrumb`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Crumb {
-    label: CrumbLabel,
+    label: CrumbText,
     target: Target,
     icon: Option<Icon>,
+    tooltip: Option<CrumbText>,
+    enabled: bool,
 }
 
 impl Crumb {
@@ -118,21 +121,42 @@ impl Crumb {
 
     fn new(key: Cow<'static, str>, target: Target) -> Self {
         Self {
-            label: CrumbLabel::Key(key),
+            label: CrumbText::Key(key),
             target,
             icon: None,
+            tooltip: None,
+            enabled: true,
         }
     }
 
     /// The same crumb, labelled by `label` itself rather than by the text of its key.
     pub fn labelled(mut self, label: impl Into<String>) -> Self {
-        self.label = CrumbLabel::Text(label.into());
+        self.label = CrumbText::Text(label.into());
         self
     }
 
     /// The same crumb, with `icon` before its label.
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// The same crumb, whose `title` is the text of `key`.
+    pub fn tooltip(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+        self.tooltip = Some(CrumbText::Key(key.into()));
+        self
+    }
+
+    /// The same crumb, whose `title` is `tooltip` itself rather than the text of a key.
+    pub fn tooltip_text(mut self, tooltip: impl Into<String>) -> Self {
+        self.tooltip = Some(CrumbText::Text(tooltip.into()));
+        self
+    }
+
+    /// The same crumb, which the user may open only when `enabled`: else its link shows dimmed and leads nowhere, and
+    /// its event is refused. A [text](Crumb::text) and the last crumb, no links, show as they are.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
         self
     }
 
@@ -208,10 +232,10 @@ where
     }
 }
 
-fn label_of(crumb: &Crumb, cx: &RenderContext<'_>) -> Result<String> {
-    match &crumb.label {
-        CrumbLabel::Key(key) => cx.text(key),
-        CrumbLabel::Text(text) => Ok(text.clone()),
+fn written(text: &CrumbText, cx: &RenderContext<'_>) -> Result<String> {
+    match text {
+        CrumbText::Key(key) => cx.text(key),
+        CrumbText::Text(text) => Ok(text.clone()),
     }
 }
 
@@ -253,7 +277,11 @@ where
         let enabled = cx.is_enabled();
         let labels = crumbs
             .iter()
-            .map(|crumb| label_of(crumb, cx))
+            .map(|crumb| written(&crumb.label, cx))
+            .collect::<Result<Vec<_>>>()?;
+        let tooltips = crumbs
+            .iter()
+            .map(|crumb| crumb.tooltip.as_ref().map(|tooltip| written(tooltip, cx)).transpose())
             .collect::<Result<Vec<_>>>()?;
         let more = match &collapsed {
             Some(range) => Some(cx.text_with(MORE_TEXT, &Args::new().with("count", range.len() as i64))?),
@@ -264,7 +292,7 @@ where
             .iter()
             .enumerate()
             .map(|(place, crumb)| {
-                (enabled && crumb.is_event() && place + 1 < crumbs.len()).then(|| {
+                (enabled && crumb.enabled && crumb.is_event() && place + 1 < crumbs.len()).then(|| {
                     let path = cx
                         .path()
                         .child(&place.to_string())
@@ -318,23 +346,21 @@ where
                 out.markup(" hidden=\"\"");
             }
             out.markup(">");
-            let end = match (&crumb.target, &links[place]) {
-                _ if last => {
-                    out.markup("<span");
-                    out.attribute("class", &look.classes(&[Part::BREADCRUMB_PAGE]));
-                    out.markup(" aria-current=\"page\">");
-                    "</span>"
-                }
-                (Target::Page(href), _) if enabled => {
-                    out.markup("<a");
-                    out.attribute("class", &look.classes(&[Part::BREADCRUMB_LINK]));
-                    out.attribute("href", href);
-                    out.markup(">");
-                    "</a>"
-                }
+            let (link, part) = match &crumb.target {
+                _ if last => (false, Part::BREADCRUMB_PAGE),
+                Target::Nowhere => (false, Part::BREADCRUMB_TEXT),
+                Target::Page(_) | Target::Event => (true, Part::BREADCRUMB_LINK),
+            };
+            out.markup(if link { "<a" } else { "<span" });
+            out.attribute("class", &look.classes(&[part]));
+            if let Some(tooltip) = &tooltips[place] {
+                out.attribute("title", tooltip);
+            }
+            match (&crumb.target, &links[place]) {
+                _ if last => out.markup(" aria-current=\"page\""),
+                (Target::Nowhere, _) => {}
+                (Target::Page(href), _) if enabled && crumb.enabled => out.attribute("href", href),
                 (Target::Event, Some((link, event, path))) => {
-                    out.markup("<a");
-                    out.attribute("class", &look.classes(&[Part::BREADCRUMB_LINK]));
                     if let Some(path) = path {
                         out.attribute("bails:path", path);
                     }
@@ -342,16 +368,10 @@ where
                     // In a page the link's URL holds the event's, which the client takes from it (#140).
                     let own = if link == event { event.as_str() } else { "" };
                     out.attribute(&format!("{}{CLICK_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), own);
-                    out.markup(">");
-                    "</a>"
                 }
-                _ => {
-                    out.markup("<span");
-                    out.attribute("class", &look.classes(&[Part::BREADCRUMB_TEXT]));
-                    out.markup(">");
-                    "</span>"
-                }
-            };
+                _ => out.markup(" role=\"link\" aria-disabled=\"true\""),
+            }
+            out.markup(">");
             if let Some(icon) = &crumb.icon {
                 out.markup("<span");
                 out.attribute("class", &look.classes(&[Part::BREADCRUMB_ICON]));
@@ -364,7 +384,7 @@ where
             out.markup(">");
             out.text(&labels[place]);
             out.markup("</span>");
-            out.markup(end);
+            out.markup(if link { "</a>" } else { "</span>" });
             out.markup("</li>");
         }
         out.markup("</ol>");
@@ -379,7 +399,15 @@ where
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         let place = self.event_crumb(state, id)?;
         let handler = self.on_crumb.as_ref()?;
-        Some(Child::owned(Box::new(EventCrumb { place, handler }), markup))
+        let enabled = self.crumbs.get(state)[place].enabled;
+        Some(Child::owned(
+            Box::new(EventCrumb {
+                place,
+                enabled,
+                handler,
+            }),
+            markup,
+        ))
     }
 
     fn for_each_child(
@@ -396,7 +424,14 @@ where
             if crumb.is_event() && place + 1 < crumbs.len() {
                 visit(
                     &place.to_string(),
-                    Child::owned(Box::new(EventCrumb { place, handler }), markup),
+                    Child::owned(
+                        Box::new(EventCrumb {
+                            place,
+                            enabled: crumb.enabled,
+                            handler,
+                        }),
+                        markup,
+                    ),
                 )?;
             }
         }
@@ -426,6 +461,7 @@ impl<S, M> fmt::Debug for Breadcrumb<S, M> {
 /// An event crumb, the breadcrumb's child at `<breadcrumb>:<place>`, whose click runs the breadcrumb's handler.
 struct EventCrumb<'a, S> {
     place: usize,
+    enabled: bool,
     handler: &'a Handler<S>,
 }
 
@@ -446,6 +482,10 @@ impl<S> Component<S> for EventCrumb<'_, S> {
                 markup.location()
             ),
         ))
+    }
+
+    fn is_enabled(&self, _state: &S) -> bool {
+        self.enabled
     }
 
     fn on_event<'a>(

@@ -11,12 +11,14 @@
 //! `BAILS_SITE_FILES` is the folder of the files of the album and the claims, whose folders `album` and `claims` it
 //! empties at start; without it, a new folder in the system's temporary one, deleted when the site stops, as on Ctrl-C
 //! or `SIGTERM`.
+//!
+//! `bails-site visits` prints how many people visited, from the files in `BAILS_SITE_FILES`, and serves nothing.
 
 use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
-use bails_site::{Settings, site_and_pages};
+use bails_site::{Settings, site_and_pages, visits};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -32,6 +34,14 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    match std::env::args().nth(1).as_deref() {
+        None => {}
+        Some("visits") => return print_visits(&settings),
+        Some(_) => {
+            eprintln!("usage: bails-site [visits]");
+            return ExitCode::FAILURE;
+        }
+    }
     let address = std::env::var("BAILS_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
     let listener = match tokio::net::TcpListener::bind(&address).await {
         Ok(listener) => listener,
@@ -43,7 +53,7 @@ async fn main() -> ExitCode {
     if let Ok(local) = listener.local_addr() {
         println!("Listening on http://{local}");
     }
-    let (router, pages) = match site_and_pages(settings).await {
+    let (router, pages, visits) = match site_and_pages(settings).await {
         Ok(site) => site,
         Err(error) => {
             eprintln!("bails-site: the folder of the files cannot be made ready: {error}");
@@ -65,7 +75,28 @@ async fn main() -> ExitCode {
     // The pages waiting for the disk are written (#568); then the site lets go of its requests, and its folders, as the
     // temporary one, are deleted.
     pages.close().await;
+    if let Err(error) = visits.save() {
+        eprintln!("bails-site: the visits were not saved: {error}");
+    }
     code
+}
+
+/// Prints the visits the site running on the same files saved, within the last minute.
+fn print_visits(settings: &Settings) -> ExitCode {
+    let Some(folder) = &settings.files else {
+        eprintln!("bails-site: BAILS_SITE_FILES must name the folder of the site's files");
+        return ExitCode::FAILURE;
+    };
+    match visits::read(folder) {
+        Ok(days) => {
+            print!("{}", visits::report(&days));
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("bails-site: the visits cannot be read: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Waits for an interrupt, as Ctrl-C, or for `SIGTERM`, as `docker stop` sends.

@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use super::Bounds;
-use super::bounds::on_step;
+use super::bounds::{TextBounds, on_step};
 use crate::model::Lens;
 use crate::text::Scope;
 use crate::{Arg, Args, BoxFuture, ComponentPath, Language, PageContext, Result, Texts, TextsBuilder};
@@ -108,7 +108,7 @@ pub(crate) fn default_message(key: &str, args: &Args) -> Result<Option<String>> 
 ///
 /// The message's text is looked up as every text is (#11), for the field: in the application's texts
 /// (`form-name-required`, then `required`), else among Bails' default messages, in English. Its arguments always hold
-/// `label`, the field's text `label` (or its id, when it has none), and `input`, what the field was sent.
+/// `label`, the field's [label](crate::ComponentExt::label) (or its text `label`, or its id), and `input`, what the field was sent.
 ///
 /// ```
 /// use bails::form::ValidationError;
@@ -184,7 +184,8 @@ impl ValidationError {
     }
 
     /// The same error, of a form's validator, with the argument `name` of its text set to the label of the component at
-    /// `path` from the form, in the page's language: its text `label`, or its id when it has none.
+    /// `path` from the form, in the page's language: its own [label](crate::ComponentExt::label), else its text `label`,
+    /// or its id when it has none.
     pub fn with_label(mut self, name: impl Into<Cow<'static, str>>, path: impl Into<String>) -> Self {
         self.named.push((name.into(), Named::Label(path.into())));
         self
@@ -349,6 +350,12 @@ pub trait Validator<T: ?Sized>: Send + Sync {
     {
         Bounds::default()
     }
+
+    /// The length and the pattern it keeps a text to, which a text's field writes into its element (#1396), so the
+    /// browser keeps them too: those of a [`Length`] and, with the `regex` feature, a [`Pattern`]; none by default.
+    fn text_bounds(&self) -> TextBounds {
+        TextBounds::default()
+    }
 }
 
 impl<T: ?Sized, F> Validator<T> for F
@@ -484,10 +491,15 @@ pub fn validate_within<T: ?Sized>(
 
 /// Checks the length of a text, in characters: `too-short` with `$min`, `too-long` with `$max`, or, between two,
 /// `length-out-of-range` with both.
+///
+/// A [`TextField`](crate::TextField), a [`TextArea`](crate::TextArea) and a [`PasswordField`](crate::PasswordField)
+/// write its most as their `maxlength`, and its least as their `minlength` only [when asked for](Self::in_browser)
+/// (#1396).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Length {
     min: Option<usize>,
     max: Option<usize>,
+    in_browser: bool,
 }
 
 impl Length {
@@ -496,6 +508,7 @@ impl Length {
         Self {
             min: Some(min),
             max: None,
+            in_browser: false,
         }
     }
 
@@ -504,6 +517,7 @@ impl Length {
         Self {
             min: None,
             max: Some(max),
+            in_browser: false,
         }
     }
 
@@ -512,11 +526,31 @@ impl Length {
         Self {
             min: Some(min),
             max: Some(max),
+            in_browser: false,
+        }
+    }
+
+    /// The same length, whose least the element has as its `minlength` too (#1396): the browser refuses the submit of a
+    /// shorter text itself, with a message of its own, in its language, before the server's is shown.
+    pub fn in_browser(mut self) -> Self {
+        self.in_browser = true;
+        self
+    }
+
+    fn written(self) -> TextBounds {
+        TextBounds {
+            min_length: self.min.filter(|_| self.in_browser),
+            max_length: self.max,
+            pattern: None,
         }
     }
 }
 
 impl Validator<str> for Length {
+    fn text_bounds(&self) -> TextBounds {
+        self.written()
+    }
+
     fn validate(&self, value: &str) -> Result<(), ValidationError> {
         let length = value.chars().count();
         let short = self.min.is_some_and(|min| length < min);
@@ -535,6 +569,10 @@ impl Validator<str> for Length {
 }
 
 impl Validator<String> for Length {
+    fn text_bounds(&self) -> TextBounds {
+        self.written()
+    }
+
     fn validate(&self, value: &String) -> Result<(), ValidationError> {
         Validator::<str>::validate(self, value)
     }
@@ -542,6 +580,10 @@ impl Validator<String> for Length {
 
 /// An empty optional text is not checked.
 impl Validator<Option<String>> for Length {
+    fn text_bounds(&self) -> TextBounds {
+        self.written()
+    }
+
     fn validate(&self, value: &Option<String>) -> Result<(), ValidationError> {
         value
             .as_deref()
@@ -990,11 +1032,15 @@ impl<T: Steps + PartialOrd + Clone + Into<Arg> + Send + Sync> Validator<Option<T
 }
 
 /// Checks that a whole text matches a regular expression: `no-match`, with `$pattern`. Needs the `regex` feature.
+///
+/// A [`TextField`](crate::TextField) and a [`PasswordField`](crate::PasswordField) write it as their element's `pattern`
+/// only when asked for, with [`in_browser`](Self::in_browser) or [`in_browser_as`](Self::in_browser_as) (#1396).
 #[cfg(feature = "regex")]
 #[derive(Clone, Debug)]
 pub struct Pattern {
     pattern: String,
     regex: regex::Regex,
+    browser: Option<String>,
 }
 
 #[cfg(feature = "regex")]
@@ -1005,12 +1051,54 @@ impl Pattern {
         Ok(Self {
             pattern: pattern.to_owned(),
             regex: regex::Regex::new(&format!("^(?:{pattern})$"))?,
+            browser: None,
         })
+    }
+
+    /// The same pattern, which the element has as its `pattern` too (#1396): the browser refuses the submit of another
+    /// text itself, with a message of its own, in its language, before the server's is shown. It checks the text as
+    /// typed, with the spaces around it that the field trims.
+    ///
+    /// The browser's expressions are JavaScript's: one that may mean something else there, as those with flags, names
+    /// or `\b`, is not written, and only the server checks it; [`in_browser_as`](Self::in_browser_as) gives the browser
+    /// its own.
+    ///
+    /// ```
+    /// # use bails::{TextField, form::Pattern, lens};
+    /// # #[derive(Default)] struct Address { postcode: String }
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let postcode = TextField::new(lens!(Address => postcode)).validator(Pattern::new("[0-9]{5}")?.in_browser());
+    /// # fn of<C: bails::Component<Address>>(_: C) {}
+    /// # of(postcode);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn in_browser(mut self) -> Self {
+        self.browser = super::browser_pattern::of(&self.pattern);
+        self
+    }
+
+    /// The same pattern, as [`in_browser`](Self::in_browser), whose element has `pattern`, a regular expression of
+    /// JavaScript's.
+    pub fn in_browser_as(mut self, pattern: impl Into<String>) -> Self {
+        self.browser = Some(pattern.into());
+        self
+    }
+
+    fn written(&self) -> TextBounds {
+        TextBounds {
+            pattern: self.browser.clone(),
+            ..TextBounds::default()
+        }
     }
 }
 
 #[cfg(feature = "regex")]
 impl Validator<str> for Pattern {
+    fn text_bounds(&self) -> TextBounds {
+        self.written()
+    }
+
     fn validate(&self, value: &str) -> Result<(), ValidationError> {
         if self.regex.is_match(value) {
             Ok(())
@@ -1022,6 +1110,10 @@ impl Validator<str> for Pattern {
 
 #[cfg(feature = "regex")]
 impl Validator<String> for Pattern {
+    fn text_bounds(&self) -> TextBounds {
+        self.written()
+    }
+
     fn validate(&self, value: &String) -> Result<(), ValidationError> {
         Validator::<str>::validate(self, value)
     }
@@ -1030,6 +1122,10 @@ impl Validator<String> for Pattern {
 /// An empty optional text is not checked.
 #[cfg(feature = "regex")]
 impl Validator<Option<String>> for Pattern {
+    fn text_bounds(&self) -> TextBounds {
+        self.written()
+    }
+
     fn validate(&self, value: &Option<String>) -> Result<(), ValidationError> {
         value
             .as_deref()

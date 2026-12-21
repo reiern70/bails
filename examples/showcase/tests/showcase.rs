@@ -4634,7 +4634,7 @@ async fn the_master_and_detail_take_the_width_and_the_layout_chosen() {
 }
 
 const CONTACTS_SEARCH: &str = "split:second:contacts:table:crud_search:search";
-const COUNTRY_DE: &str = "split:first:filters:facets:country:collapsible:values:DE:chosen";
+const COUNTRY_DE: &str = "split:first:filters:facets:country:collapsible:list:values:DE:chosen";
 
 async fn tick(tester: &mut Tester, path: &str, checked: bool) {
     let name = path
@@ -4651,9 +4651,12 @@ async fn the_address_book_counts_by_facets_and_chips_what_is_chosen() {
     tester
         .assert_status(StatusCode::OK)
         .assert_text("split:second:summary:count", "2,500 of 2,500 contacts")
-        .assert_text("split:first:filters:facets:country:collapsible:values:DE:count", "285")
         .assert_text(
-            "split:first:filters:facets:country:collapsible:more",
+            "split:first:filters:facets:country:collapsible:list:values:DE:count",
+            "285",
+        )
+        .assert_text(
+            "split:first:filters:facets:country:collapsible:list:more",
             "12 more: find them above",
         )
         .assert_contains("May 21, 1973")
@@ -4664,7 +4667,10 @@ async fn the_address_book_counts_by_facets_and_chips_what_is_chosen() {
     tester
         .assert_status(StatusCode::OK)
         .assert_text("split:second:summary:count", "285 of 2,500 contacts")
-        .assert_text("split:first:filters:facets:country:collapsible:values:US:count", "262")
+        .assert_text(
+            "split:first:filters:facets:country:collapsible:list:values:US:count",
+            "262",
+        )
         .assert_text("split:second:summary:chips:0-DE:value", "Germany")
         .assert_attribute("split:second:summary:chips:0-DE:remove", "aria-label", "Remove Germany")
         .assert_contains("Country (1)");
@@ -4673,6 +4679,42 @@ async fn the_address_book_counts_by_facets_and_chips_what_is_chosen() {
     tester
         .assert_text("split:second:summary:count", "2,500 of 2,500 contacts")
         .assert_not_contains("bails:path=\"split:second:summary:chips:");
+}
+
+#[tokio::test]
+async fn the_find_bars_count_what_the_other_filters_leave_of_each_value() {
+    let mut tester = showcase();
+    tester.start::<AddressBookPage>(()).await;
+    tester
+        .assert_contains("<span class=\"contacts-facet__count\"><span data-antilia-field=\"count\">")
+        .assert_attribute(
+            "split:first:filters:facets:country:collapsible:list",
+            "data-antilia-scrollbar",
+            "y",
+        );
+    let countries = "split:first:filters:facets:country:collapsible:find";
+    assert_eq!(
+        suggested(&mut tester, countries, "germ").await,
+        r#"[{"id":"DE","label":"Germany","fields":{"count":"285"}}]"#
+    );
+
+    tester
+        .fire_with(
+            "split:first:filters:facets:profession:collapsible:find",
+            "change",
+            &[("profession:collapsible:find", "PILOT")],
+        )
+        .await;
+    let left = tester
+        .element("split:first:filters:facets:country:collapsible:list:values:DE:count")
+        .expect("Germany's count")
+        .text()
+        .to_owned();
+    assert_ne!(left, "285");
+    assert_eq!(
+        suggested(&mut tester, countries, "germ").await,
+        format!(r#"[{{"id":"DE","label":"Germany","fields":{{"count":"{left}"}}}}]"#)
+    );
 }
 
 #[tokio::test]
@@ -4775,7 +4817,7 @@ async fn contact_act(tester: &mut Tester, action: &str, key: &str) {
 async fn the_address_book_adds_edits_and_deletes_contacts_for_its_session_alone() {
     let edit = "split:second:contacts:edit:form";
     let count = "split:second:summary:count";
-    let germans = "split:first:filters:facets:country:collapsible:values:DE:count";
+    let germans = "split:first:filters:facets:country:collapsible:list:values:DE:count";
     let mut tester = showcase();
     tester.start::<AddressBookPage>(()).await;
 
@@ -5170,7 +5212,7 @@ async fn the_trees_show_the_tree_of_life_open_to_the_dinosaurs_and_the_card_of_w
     assert_eq!(nodes(&tester, "json"), open);
     tester
         .assert_contains(r#"aria-label="Tree of life""#)
-        .assert_contains(r#"data-antilia-height="480""#)
+        .assert_contains(r#"data-antilia-height="480px""#)
         .assert_contains(r#"data-antilia-tree-children="/tree?r=json.children""#)
         .assert_visible("details:none")
         .assert_invisible("details:group")

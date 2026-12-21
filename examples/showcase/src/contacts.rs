@@ -564,7 +564,7 @@ impl Facet {
 }
 
 /// A value of a category, with how many contacts have it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FacetValue {
     pub id: String,
     pub label: String,

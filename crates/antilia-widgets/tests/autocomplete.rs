@@ -336,15 +336,23 @@ impl Page for ContractPage {
         Box::new(ContractView {
             acted: Label::new(|copies: &Copies| copies.acted.join(", ")).with_markup_id(),
             form: Form::new(contract_view::Form {
-                customer: Autocomplete::new(lens!(Copies => customer), Customers).required(),
-                chosen: Autocomplete::new(lens!(Copies => chosen), Customers),
-                copies: MultiAutocomplete::new(lens!(Copies => copies), Customers).max_values(5),
+                customer: Autocomplete::new(lens!(Copies => customer), Customers)
+                    .required()
+                    .max_choices(20),
+                chosen: Autocomplete::new(lens!(Copies => chosen), Customers).max_choices(20),
+                copies: MultiAutocomplete::new(lens!(Copies => copies), Customers)
+                    .max_values(5)
+                    .max_choices(20),
                 tags: Chips::new(lens!(Copies => tags))
                     .suggestions(|_: &Copies| ["rust", "wicket", "Café & <tea>", "Ánimo"].map(str::to_owned).to_vec()),
-                locked: Autocomplete::new(lens!(Copies => locked), Customers).enabled_when(|_: &Copies| false),
-                find: FindAutocomplete::new(Customers, |_: &mut Copies, _: Customer, _: &mut EventContext<'_>| {}),
-                query: SearchAutocomplete::new(lens!(Copies => query), Customers),
+                locked: Autocomplete::new(lens!(Copies => locked), Customers)
+                    .max_choices(20)
+                    .enabled_when(|_: &Copies| false),
+                find: FindAutocomplete::new(Customers, |_: &mut Copies, _: Customer, _: &mut EventContext<'_>| {})
+                    .max_choices(20),
+                query: SearchAutocomplete::new(lens!(Copies => query), Customers).max_choices(20),
                 contact: Autocomplete::new(lens!(Copies => contact), Customers)
+                    .max_choices(20)
                     .row(TrustedHtml::trust("{{@labelMatch}} <small>{{city}}</small>"))
                     .action(
                         AutocompleteAction::new("info", TrustedHtml::trust("ⓘ"))
@@ -458,7 +466,7 @@ async fn an_auto_complete_writes_its_input_then_a_field_with_its_chips_and_an_em
         concat!(
             r#"<div class="antilia-autocomplete antilia-autocomplete-multiple" id="bails-form:copies" "#,
             r#"data-antilia-autocomplete="" data-active-class="antilia-autocomplete-active" "#,
-            r#"data-url="/invoice?r=form:copies.choices" data-min-length="2" data-max="20" data-max-values="50" "#,
+            r#"data-url="/invoice?r=form:copies.choices" data-min-length="2" data-max="10" data-max-values="50" "#,
             r#"data-placeholder="Type to search…" data-searching="Searching…" data-no-match="No matches" "#,
             r#"data-remove="Remove {0}" data-multiple="" data-highlight="">"#,
             // the form's control, which the module keeps out of sight: the keys chosen, apart by commas

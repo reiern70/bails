@@ -5,8 +5,8 @@
 //!
 //! The steps are the children of the wizard's element in the template, each a step, in their order: its `bails:id` is
 //! the step's key, and its element holds the step's fields and any other components. The wizard writes its form around
-//! the step shown: the title, the messages of the form ([`FeedbackPanel`]), the step and the buttons Previous, Next and
-//! Finish.
+//! the step shown: the trail of the steps visited, the title, the messages of the form ([`FeedbackPanel`]), the step and
+//! the buttons, as Advanced Widgets' (#1207).
 //!
 //! ```html
 //! <div bails:id="wizard">
@@ -18,7 +18,7 @@
 //!
 //! A step's title is the text of its key (#11), looked up as the wizard's texts are: `account = Your account` in the
 //! application's texts, or `wizard-account = Your account` in the bundle of the page's template. The buttons' texts are
-//! `antilia-wizard-previous`, `antilia-wizard-next` and `antilia-wizard-finish`. A step whose component is hidden
+//! `antilia-wizard-cancel`, `antilia-wizard-first`, `antilia-wizard-previous` and so on. A step whose component is hidden
 //! ([`ComponentExt::visible_when`]) is skipped: so steps are conditional, on what the steps before took.
 //!
 //! [`ComponentExt::visible_when`]: bails::ComponentExt::visible_when
@@ -34,8 +34,9 @@
 //!   every step shown, and runs the wizard's [handler](Wizard::on_finish).
 //! - A step says which buttons it shows and enables with [`Wizard::show_when`] and [`Wizard::enable_when`]: Finish shown
 //!   before the last step checks the state with the validators of the steps up to the one shown.
-//! - With [`Wizard::buttons`], also **Cancel**, which starts again and runs [`Wizard::on_cancel`]; **First**, as
-//!   Previous to the first step; **Last**, as Next to the last step; and the step's own ([`Wizard::button`]).
+//! - **Cancel**, a ghost button, starts again and runs [`Wizard::on_cancel`]; **First**, as Previous to the first step;
+//!   **Last**, as Next to the last step; and the step's own ([`Wizard::button`]). [`Wizard::buttons`] picks fewer,
+//!   [`Wizard::plain`] shows Previous, Next and Finish alone, where they have something to do.
 //!
 //! The key Enter in a field presses Next, or Finish where Next is not shown or not enabled. The Ajax answer of each
 //! button updates the wizard and puts the focus on the title of the step it shows; when the form refuses the input, it
@@ -267,9 +268,9 @@ pub enum ButtonsPosition {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TrailPosition {
     /// Nowhere.
-    #[default]
     None,
-    /// Above the step's title.
+    /// Above the step's title, as Advanced Widgets has it.
+    #[default]
     AboveTitle,
     /// In place of the step's title, which only screen readers read then.
     InTitle,
@@ -279,6 +280,9 @@ pub enum TrailPosition {
 
 /// A handler of the wizard.
 type Handler<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
+
+/// A handler of the change of step, given the keys of the step shown before and of the one shown now.
+type StepHandler<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>, &str, &str) + Send + Sync>;
 
 /// A button of a step's own, among the wizard's: see [`Wizard::button`].
 pub struct OwnButton<S> {
@@ -319,6 +323,7 @@ pub struct Wizard<S, C = ()> {
     validators: Vec<(Cow<'static, str>, Box<dyn Validator<S>>)>,
     on_finish: Option<Handler<S>>,
     on_cancel: Option<Handler<S>>,
+    on_step_changed: Option<StepHandler<S>>,
     buttons: Option<Vec<WizardButton>>,
     position: ButtonsPosition,
     trail: TrailPosition,
@@ -362,13 +367,14 @@ impl<S> Wizard<S> {
             validators: Vec::new(),
             on_finish: None,
             on_cancel: None,
-            buttons: None,
+            on_step_changed: None,
+            buttons: Some(WizardButton::ALL.to_vec()),
             position: ButtonsPosition::Bottom,
-            trail: TrailPosition::None,
+            trail: TrailPosition::AboveTitle,
             title_level: 2,
             dialog: false,
             title_args: None,
-            variants: Vec::new(),
+            variants: vec![(WizardButton::Cancel, ButtonVariant::Ghost)],
             shown_when: Vec::new(),
             enabled_when: Vec::new(),
             own: Vec::new(),
@@ -386,6 +392,7 @@ impl<S, C> Wizard<S, C> {
             validators: self.validators,
             on_finish: self.on_finish,
             on_cancel: self.on_cancel,
+            on_step_changed: self.on_step_changed,
             buttons: self.buttons,
             position: self.position,
             trail: self.trail,
@@ -432,16 +439,37 @@ impl<S, C> Wizard<S, C> {
         self
     }
 
-    /// The same wizard, with `buttons` as Advanced Widgets has them: each shown, disabled where it has nothing to do,
-    /// Finish on the last step alone, each with its icon; [`WizardButton::ALL`] for all of them. A step shows others with
+    /// The same wizard, which runs `handler` with the keys of the step shown before and of the one shown now when one of
+    /// its buttons, its trail or a step's [own button](Self::button) changed the step (#1206), before the wizard updates
+    /// itself: it changes the state, and adds what else the Ajax answer updates, as the page's progress. On Cancel it
+    /// runs before [`on_cancel`](Self::on_cancel). Finish does not run it, even if [`on_finish`](Self::on_finish)
+    /// starts the wizard again.
+    pub fn on_step_changed(
+        mut self,
+        handler: impl Fn(&mut S, &mut EventContext<'_>, &str, &str) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_step_changed = Some(Box::new(handler));
+        self
+    }
+
+    /// The same wizard, with `buttons` in place of [`WizardButton::ALL`], as Advanced Widgets has them: each shown,
+    /// disabled where it has nothing to do, Finish on the last step alone, each with its icon. A step shows others with
     /// [`show_when`](Self::show_when).
     pub fn buttons(mut self, buttons: &[WizardButton]) -> Self {
         self.buttons = Some(buttons.to_vec());
         self
     }
 
-    /// The same wizard, whose button `button` is drawn as `variant` (#1053), as Advanced Widgets draws Cancel as a ghost
-    /// button; Next and Finish are primary buttons otherwise.
+    /// The same wizard, plain: Previous, Next and Finish without icons, each shown only where it has something to do, and
+    /// no trail, as Advanced Widgets' with those buttons alone.
+    pub fn plain(mut self) -> Self {
+        self.buttons = None;
+        self.trail = TrailPosition::None;
+        self
+    }
+
+    /// The same wizard, whose button `button` is drawn as `variant` (#1053); Cancel is a ghost button, as Advanced
+    /// Widgets draws it, Next and Finish are primary buttons and the rest plain otherwise.
     pub fn button_variant(mut self, button: WizardButton, variant: ButtonVariant) -> Self {
         self.variants.retain(|(other, _)| *other != button);
         self.variants.push((button, variant));
@@ -664,6 +692,20 @@ impl<S, C: Children<S>> Wizard<S, C> {
         let wizard = self.wizard_state(state)?;
         key.clone_into(&mut wizard.step);
         Ok(())
+    }
+
+    /// Runs the handler of the change of step, if the step shown is no longer `from`.
+    fn tell_step(&self, markup: &Markup, from: &str, state: &mut S, cx: &mut EventContext<'_>) {
+        let Some(handler) = &self.on_step_changed else {
+            return;
+        };
+        if let Some(to) = self
+            .shown(markup, state)
+            .map(|(step, _)| step.key)
+            .filter(|to| *to != from)
+        {
+            handler(state, cx, from, to);
+        }
     }
 
     fn wizard_state<'s>(&self, state: &'s mut S) -> Result<&'s mut WizardState> {
@@ -1103,6 +1145,7 @@ impl<'a, S, C: Children<S>> Crumbs<'a, S, C> {
     fn crumb(&self, key: &'static str, index: usize) -> Crumb<'a, S, C> {
         Crumb {
             wizard: self.wizard,
+            steps: self.steps,
             key,
             title: self.titles.get(index).cloned().unwrap_or_default(),
         }
@@ -1143,6 +1186,7 @@ impl<S, C: Children<S>> Component<S> for Crumbs<'_, S, C> {
 /// A crumb of the trail, which holds its link.
 struct Crumb<'a, S, C> {
     wizard: &'a Wizard<S, C>,
+    steps: &'a Markup,
     key: &'static str,
     title: String,
 }
@@ -1152,15 +1196,20 @@ type CrumbLink<'a, S> = Link<Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + 
 
 impl<'a, S, C: Children<S>> Crumb<'a, S, C> {
     fn link(&self) -> CrumbLink<'a, S> {
-        let (wizard, key) = (self.wizard, self.key);
-        let back = move |state: &mut S, cx: &mut EventContext<'_>| match wizard.show(state, key) {
-            // The link's path is `<wizard>:form:<trail>:crumb:<key>:link`.
-            Ok(()) => {
-                if let Some(form) = above(cx.path(), 4) {
-                    update(cx, &form, wizard.dialog);
-                }
+        let (wizard, steps, key) = (self.wizard, self.steps, self.key);
+        let back = move |state: &mut S, cx: &mut EventContext<'_>| {
+            let from = wizard.shown(steps, state).map(|(step, _)| step.key);
+            if let Err(error) = wizard.show(state, key) {
+                cx.error(error.to_string());
+                return;
             }
-            Err(error) => cx.error(error.to_string()),
+            if let Some(from) = from {
+                wizard.tell_step(steps, from, state, cx);
+            }
+            // The link's path is `<wizard>:form:<trail>:crumb:<key>:link`.
+            if let Some(form) = above(cx.path(), 4) {
+                update(cx, &form, wizard.dialog);
+            }
         };
         Link::new(Box::new(back) as Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'a>).with_children(
             LabelPart(Text {
@@ -1395,6 +1444,7 @@ impl<S, C: Children<S>> Button<'_, S, C> {
             WizardButton::Cancel => {
                 drop(steps);
                 *wizard.wizard_state(state)? = WizardState::new();
+                wizard.tell_step(self.steps, key, state, cx);
                 if let Some(handler) = &wizard.on_cancel {
                     handler(state, cx);
                 }
@@ -1421,6 +1471,7 @@ impl<S, C: Children<S>> Button<'_, S, C> {
                 drop(steps);
                 wizard.wizard_state(state)?.kept.extend(input);
                 wizard.show(state, to)?;
+                wizard.tell_step(self.steps, key, state, cx);
             }
             WizardButton::Next | WizardButton::Last => {
                 drop(steps);
@@ -1438,6 +1489,7 @@ impl<S, C: Children<S>> Button<'_, S, C> {
                 drop(steps);
                 if let Some(to) = to {
                     wizard.show(state, to)?;
+                    wizard.tell_step(self.steps, key, state, cx);
                 }
             }
             WizardButton::Finish => {
@@ -1553,12 +1605,15 @@ impl<S, C: Children<S>> Submitter<S> for OwnButtonView<'_, S, C> {
     }
 
     fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
-        if let Some((step, _)) = self.wizard.shown(self.steps, state) {
-            let key = step.key;
+        let from = self.wizard.shown(self.steps, state).map(|(step, _)| step.key);
+        if let Some(from) = from {
             // The step shows anew from the state.
-            self.wizard.forget(state, key);
+            self.wizard.forget(state, from);
         }
         (self.button.handler)(state, cx);
+        if let Some(from) = from {
+            self.wizard.tell_step(self.steps, from, state, cx);
+        }
         // The button's path is `<wizard>:form:own:<key>`.
         if let Some(form) = above(cx.path(), 2) {
             update(cx, &form, self.wizard.dialog);

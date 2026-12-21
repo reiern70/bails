@@ -32,8 +32,8 @@ const OWN_CLICK = 'input, select, textarea, button, label';
 /** A level, as the server writes them. */
 const LEVEL_PATTERN = /^\d{1,2}$/;
 
-/** A height in whole pixels. */
-const HEIGHT_PATTERN = /^\d{1,5}$/;
+/** A height, as the server writes them: `240px`, `100%` or `80vh`. */
+const HEIGHT_PATTERN = /^\d{1,4}(px|%|vh)$/;
 
 /** The function the server calls once it rendered a node again, alone (#1192). */
 const UPDATED_CALL = 'antilia-tree-node-updated';
@@ -283,7 +283,7 @@ function select(item: HTMLLIElement): void {
 function prepare(tree: HTMLElement): void {
 	const height = tree.getAttribute('data-antilia-height') ?? '';
 	if (HEIGHT_PATTERN.test(height)) {
-		tree.style.height = `${height}px`;
+		tree.style.height = height;
 	}
 	for (const item of Array.from(tree.querySelectorAll<HTMLLIElement>(ITEM))) {
 		if (treeOf(item) !== tree) {

@@ -113,7 +113,7 @@ impl DataPage for CataloguePage {
     }
 
     async fn load(catalogue: &Catalogue, cx: &PageContext<'_>) -> Result<TableData<Item>> {
-        catalogue.items.rows(&ITEMS, 10, cx).await
+        catalogue.items.rows(&ITEMS, 25, cx).await
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {

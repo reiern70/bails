@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use antilia_widgets::WidgetTextsExt;
 use antilia_widgets::infinite_list::{InfiniteList, TOP_CALL, repaint_entry};
-use antilia_widgets::table::{MORE_ACTION, Reading, RowsPush, TableData, TableState};
+use antilia_widgets::table::{BodyHeight, MORE_ACTION, Reading, RowsPush, TableData, TableState};
 use bails::data::{DataProvider, Query, SortOrder};
 use bails::push::PUSH_EVENT;
 use bails::text::Texts;
@@ -161,7 +161,7 @@ impl DataPage for ListsPage {
         Box::new(ListsView {
             users: InfiniteList::new(InState(lens!(Shown => users)), |page: &View| &page.data().users)
                 .label("users")
-                .scrolling()
+                .height(BodyHeight::Window(70))
                 .pushed("users")
                 .entry_action("details")
                 .action("details", |page: &mut View, user: &User, cx| {
@@ -260,7 +260,7 @@ async fn the_list_writes_its_first_page_of_entries_from_their_template() {
     let html = written(&tester, "users");
     for part in [
         r#"class="json-infinite-list json-infinite-list--scrolling""#,
-        r#"data-antilia-scrollbar="""#,
+        r#"data-antilia-scrollbar="" data-antilia-height="70vh""#,
         r#"role="feed" aria-busy="false" aria-label="The users" data-antilia-infinite-list="" data-antilia-loading="Loading…""#,
         r#"data-bails-on-action="/lists?e=users.action""#,
         r#"class="json-infinite-list-item" data-key="1" tabindex="0" aria-posinset="1" aria-setsize="60" data-dt-action="details" id="bails-users:entries:1""#,

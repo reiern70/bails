@@ -29,4 +29,4 @@ select format('grant usage on all sequences in schema %I to demo', nspname) from
 vacuum analyze;
 SQL
 done
-PGUSER=postgres reset.sh
+reset.sh

@@ -224,16 +224,16 @@ antilia-breadcrumb-label = Ruta de navegación
 antilia-breadcrumb-more = Mostrar toda la ruta ({ $count } más)
 ## The split panel (#115): its divider and the buttons on it.
 
-antilia-split-divider = Cambiar el tamaño de los paneles
-antilia-split-collapse-left = Plegar el panel izquierdo
-antilia-split-collapse-right = Plegar el panel derecho
-antilia-split-collapse-top = Plegar el panel superior
-antilia-split-collapse-bottom = Plegar el panel inferior
-antilia-split-restore = Restaurar ambos paneles
+antilia-split-divider = Arrastre o use las flechas para cambiar el tamaño de los paneles
+antilia-split-collapse-left = Ocultar el panel izquierdo
+antilia-split-collapse-right = Ocultar el panel derecho
+antilia-split-collapse-top = Ocultar el panel superior
+antilia-split-collapse-bottom = Ocultar el panel inferior
+antilia-split-restore = Mostrar ambos paneles
 
 ## The resizable elements (#417): the handle.
 
-antilia-resizable-handle = Cambiar el tamaño
+antilia-resizable-handle = Arrastre o use las flechas para cambiar el tamaño
 
 ## The throttle (#419): a session's slowdown, and the button that opens it.
 
