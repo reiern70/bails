@@ -4626,6 +4626,59 @@ async fn the_upload_dialogs_of_the_article_and_what_the_module_writes_into_them_
     assert!(violations.is_empty(), "{violations:?}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_bars_menus_and_forms_of_the_article_take_the_look() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.run("document.cookie = 'bails-look=default.bootstrap; path=/'; window.before = true; location.reload()")
+        .await;
+    tab.wait_for("window.before === undefined && document.readyState === 'complete'")
+        .await;
+    started(&tab).await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    tab.run("document.documentElement.style.scrollBehavior = 'auto'").await;
+    let editor = by_path("cases:article_case:editor_form:editor");
+    let bar = format!("{editor}.form-control > .antilia-rich-text-toolbar.btn-toolbar");
+    let visible = |selector: &str| format!("document.querySelector({selector:?})?.checkVisibility() === true");
+
+    tab.click(&format!("{editor} .antilia-rich-text-content h2")).await;
+    tab.click(&format!("{bar} > .btn-group [data-tool=\"heading\"].btn"))
+        .await;
+    tab.wait_for(&visible(&format!(
+        "{bar} .dropdown-menu .dropdown-item.active[data-level=\"2\"]"
+    )))
+    .await;
+    tab.click(&format!("{bar} .dropdown-menu [data-level=\"0\"]")).await;
+    tab.click(&format!("{bar} [data-tool=\"bold\"].btn")).await;
+    tab.wait_for(&visible(&format!("{bar} [data-tool=\"bold\"].btn.active")))
+        .await;
+    tab.click(&format!("{bar} [data-tool=\"bold\"].btn")).await;
+    tab.wait_for(&visible(&format!("{bar} [data-tool=\"bold\"].btn:not(.active)")))
+        .await;
+
+    tab.click(&format!("{bar} [data-tool=\"link\"].btn")).await;
+    let form = format!("{bar} .antilia-rich-text-form");
+    tab.wait_for(&visible(&format!("{form} .form-control"))).await;
+    let error = format!("{form} .invalid-feedback");
+    assert!(
+        tab.eval::<bool>(&format!("!document.querySelector({error:?}).checkVisibility()"))
+            .await
+    );
+    tab.run(&format!(
+        "document.querySelector({:?}).value = 'javascript:alert(1)'",
+        format!("{form} [data-field=\"href\"]")
+    ))
+    .await;
+    tab.click(&format!("{form} [data-action=\"apply\"].btn.btn-primary"))
+        .await;
+    tab.wait_for(&visible(&error)).await;
+    tab.click(&format!("{form} [data-action=\"cancel\"].btn")).await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
 /// The JavaScript pasting into the article `html` beside a picture `width` pixels wide named `name`.
 fn pasted_with_picture(html: &str, name: &str, width: u32) -> String {
     format!(

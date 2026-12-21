@@ -2,7 +2,7 @@ use bails::markup::ElementKind;
 use bails::{Component, Error, ErrorKind, Head, Markup, Model, RenderContext, Result};
 
 use super::{CleanHtml, HtmlSanitizer, RichTextPolicy, highlight_html};
-use crate::assets;
+use crate::{Look, Part, assets};
 
 /// A saved rich text shown as a page shows it, cleaned by its sanitizer each time, drawn by Advanced Widgets' style
 /// sheet.
@@ -68,7 +68,8 @@ where
             ));
         }
         let cleaned = self.sanitizer.clean(&self.html.get(state));
-        cx.append_attribute("class", "antilia-rich-text-view", " ");
+        let class = Look::around(cx).classes(&[Part::RICH_TEXT_VIEW]);
+        cx.append_attribute("class", &class, " ");
         cx.open_tag(markup);
         if self.highlighted {
             cx.out()
