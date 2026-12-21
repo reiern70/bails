@@ -530,6 +530,7 @@ antilia-rich-text-editor-plain-code = Texto sin formato
 antilia-rich-text-editor-heading = Encabezado { $level }
 antilia-rich-text-editor-default-color = Predeterminado
 antilia-rich-text-editor-no-background = Ninguno
+antilia-rich-text-editor-recent-colors = Recientes
 antilia-rich-text-editor-color-gray = Gris
 antilia-rich-text-editor-color-brown = Marrón
 antilia-rich-text-editor-color-red = Rojo
