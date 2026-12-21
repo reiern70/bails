@@ -39,6 +39,17 @@ fn folders(files: &Files) -> Vec<Crumb> {
     crumbs
 }
 
+/// Crumbs with tooltips, some not enabled; the first may be opened once.
+fn guarded(files: &Files) -> Vec<Crumb> {
+    vec![
+        Crumb::event("home").tooltip("shop").enabled(files.opened.is_empty()),
+        Crumb::event("shop").tooltip_text("<No> \"access\"").enabled(false),
+        Crumb::link("laptops", "/secret").enabled(false),
+        Crumb::text("home").tooltip("laptops"),
+        Crumb::link("shop", "/shop").tooltip("laptops").enabled(false),
+    ]
+}
+
 impl Page for BreadcrumbsPage {
     type Params = ();
     type State = Files;
@@ -69,6 +80,11 @@ impl Page for BreadcrumbsPage {
                 .separator(BreadcrumbSeparator::Arrow)
                 .max_items(4),
             bootstrap: Breadcrumb::new(pages).look(|_: &Files| Look::BOOTSTRAP),
+            guarded: Breadcrumb::new(guarded).on_crumb(|files: &mut Files, place, cx| {
+                files.opened.push(place);
+                cx.add("opened");
+            }),
+            disabled: Breadcrumb::new(pages).enabled_when(|_: &Files| false),
         })
     }
 }
@@ -202,4 +218,63 @@ async fn a_name_the_template_gives_as_a_text_stays() {
         html.contains(r#"aria-label="Shop""#) && !html.contains(r#"aria-label="Breadcrumb""#),
         "#1062: {html}"
     );
+}
+
+#[tokio::test]
+async fn a_crumb_has_a_tooltip_and_one_not_enabled_is_dimmed_and_leads_nowhere() {
+    let tester = page().await;
+    let html = written(&tester, "guarded");
+    let label = |text: &str| format!(r#"<span class="antilia-breadcrumb-label">{text}</span>"#);
+
+    assert!(
+        html.contains(r#"<a class="antilia-breadcrumb-link" title="Shop" bails:path="guarded:0" href="#),
+        "{html}"
+    );
+    let shop = html.split("<li").nth(2).expect("the second crumb");
+    assert!(
+        shop.contains(r#"<a class="antilia-breadcrumb-link" title="&lt;No"#)
+            && shop.contains(&format!(r#" role="link" aria-disabled="true">{}</a>"#, label("Shop")))
+            && !shop.contains("href"),
+        "{shop}"
+    );
+    assert!(
+        html.contains(&format!(
+            r#"<a class="antilia-breadcrumb-link" role="link" aria-disabled="true">{}</a>"#,
+            label("Laptops")
+        )) && !html.contains("/secret"),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            r#"<span class="antilia-breadcrumb-text" title="Laptops">{}</span>"#,
+            label("Home")
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            r#"<span class="antilia-breadcrumb-page" title="Laptops" aria-current="page">{}</span>"#,
+            label("Shop")
+        )),
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn the_event_of_a_crumb_not_enabled_is_refused() {
+    let mut tester = page().await;
+    tester.click("guarded:0").await;
+    tester.assert_text("opened", "[0]").assert_not_updated("guarded");
+
+    // The page still shows the crumb enabled, as the handler did not update the breadcrumb.
+    tester.click("guarded:0").await;
+    tester.assert_status(StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn the_links_of_a_disabled_breadcrumb_are_dimmed() {
+    let tester = page().await;
+    let html = written(&tester, "disabled");
+    assert_eq!(html.matches(r#"aria-disabled="true""#).count(), 2, "{html}");
+    assert!(!html.contains("href"), "{html}");
 }

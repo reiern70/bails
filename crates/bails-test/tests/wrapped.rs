@@ -44,6 +44,10 @@ impl<C: Component<Note>> Component<Note> for Around<C> {
         self.0.is_required(state)
     }
 
+    fn field_label(&self, state: &Note) -> Option<bails::form::MessageText> {
+        self.0.field_label(state)
+    }
+
     fn form_submitter(&self, event: &str) -> Option<bails::form::FormSubmitter<'_, Note>> {
         self.0.form_submitter(event)
     }

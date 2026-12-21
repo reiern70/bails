@@ -211,8 +211,8 @@
 //!
 //! The messages of conversion and validation are texts (#11): looked up for the field, as `form-name-required` then
 //! `required` in its templates' bundles, then `required` in the application's, in the page's language; else Bails'
-//! default message, in English. Each gets the argument `$label`, the field's text `label` (`form-name-label`), or its
-//! id when it has none, and `$input`, what it was sent: its first 256 characters, and `…` when it was sent more. The
+//! default message, in English. Each gets the argument `$label`, the field's
+//! [label](crate::ComponentExt::label), else its text `label` (`form-name-label`), or its id when it has none, and `$input`, what it was sent: its first 256 characters, and `…` when it was sent more. The
 //! keys, with their own arguments:
 //!
 //! | Key | Arguments | Default message |
@@ -284,6 +284,8 @@
 //! more than the limit is an error.
 
 mod bounds;
+#[cfg(feature = "regex")]
+mod browser_pattern;
 mod choices;
 mod convert;
 mod disabled;
@@ -320,7 +322,7 @@ use crate::{
     WithChildren,
 };
 
-pub use bounds::Bounds;
+pub use bounds::{Bounds, TextBounds};
 pub use choices::{CHOICE_CLASS, CheckBoxMultipleChoice, LabelPosition, RadioChoice};
 pub use convert::{Convert, Converter, TypeConverter};
 #[doc(hidden)]

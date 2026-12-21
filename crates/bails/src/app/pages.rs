@@ -31,6 +31,7 @@ use super::routes::{
 use super::security::{AnswerLinkKeys, LINK_NONCE_LEN, MAX_PUSH_PARAMS, REQUEST_PAD_LEN};
 use super::stateless::StatelessUrls;
 use super::updates::{Rendering, Wanted};
+use super::url_params::Written;
 use super::{Exchange, Inner, compressed_json, html_response, security};
 use crate::access::{Access, AccessContext, Requested, Target};
 use crate::ajax::{
@@ -2174,7 +2175,7 @@ impl<'a> PushPage<'a> {
     /// What the push tokens of a render of `state`, of page `P` at `route`, name of it.
     fn of<P: DataPage>(routes: &Routes, route: &'a Route, state: &P::State) -> Result<Self> {
         let params = P::params(state)
-            .map(|params| serde_urlencoded::to_string(&params))
+            .map(|params| Written::of(&params).map(|written| written.encoded()))
             .transpose()
             .map_err(|error| Error::internal(format!("cannot write the parameters of `{}`", route.pattern()), error))?;
         Ok(Self {

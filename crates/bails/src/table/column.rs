@@ -500,6 +500,10 @@ impl<S> Component<S> for Attributed<'_, S> {
         self.inner.is_required(state)
     }
 
+    fn field_label(&self, state: &S) -> Option<crate::form::MessageText> {
+        self.inner.field_label(state)
+    }
+
     fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
         self.inner.form_submitter(event)
     }

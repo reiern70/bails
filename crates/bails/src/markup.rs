@@ -192,6 +192,9 @@ pub enum Node {
     /// The `bails:for` in the start tag of a plain element (#316): the attribute ` for="…"`, whose value is the id of
     /// the control of the component it names.
     LabelFor(LabelFor),
+    /// The body of a plain element with a `bails:for` and nothing in it (#1382): the
+    /// [label](crate::ComponentExt::label) of the field it names, else its text `label`, else nothing.
+    LabelText(LabelFor),
     /// An enclosure (#158): markup around a component, rendered only while the component is visible.
     Enclosure(&'static Enclosure),
     /// The answer's nonce, ` nonce="…"`, in the start tag of a plain `<script>` or `<style>` the template wrote, when
@@ -607,6 +610,7 @@ impl Markup {
             | Node::PathAttribute(_)
             | Node::PageAttribute(_)
             | Node::LabelFor(_)
+            | Node::LabelText(_)
             | Node::Nonce
             | Node::Body
             | Node::Enclosure(_) => None,
@@ -700,7 +704,7 @@ impl Markup {
                     }
                     start.push(' ');
                 }
-                Node::Child(_) | Node::Enclosure(_) | Node::Body => break,
+                Node::Child(_) | Node::Enclosure(_) | Node::LabelText(_) | Node::Body => break,
             }
         }
         let tags = bails_template::html::start_tags(&start).ok()?;

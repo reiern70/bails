@@ -1260,6 +1260,10 @@ impl<S: Send + Sync> Component<S> for Sample<S> {
         self.preview.as_ref().is_some_and(|preview| preview.is_required(state))
     }
 
+    fn field_label(&self, state: &S) -> Option<bails::form::MessageText> {
+        self.preview.as_ref().and_then(|preview| preview.field_label(state))
+    }
+
     fn form_submitter(&self, event: &str) -> Option<bails::form::FormSubmitter<'_, S>> {
         self.preview.as_ref().and_then(|preview| preview.form_submitter(event))
     }

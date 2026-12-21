@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use http::Uri;
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
-use serde::de::{DeserializeOwned, Visitor};
-use serde::{Deserializer, Serialize};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
 use super::base::{self, BasePath};
@@ -19,6 +19,7 @@ use super::pages::PageHandler;
 use super::resources::ResourceHandler;
 use super::sealed_urls::{MARK, UrlSeal};
 use super::sites::Sites;
+use super::url_params::{self, Written};
 use crate::ajax::RESOURCES_PATH;
 use crate::lifecycle::{MappedUrl, UrlListener};
 use crate::markup::__private::TemplatePageLink;
@@ -406,9 +407,10 @@ impl Routes {
         Ok((route, route.url(params)?))
     }
 
-    /// The URL of page `P` with its parameters written already as `pairs`, as the URL listeners map it (#181).
-    pub(crate) fn url_of_pairs<P: 'static>(&self, pairs: &[(String, String)]) -> Result<String> {
-        self.url(self.mounted::<P>(false)?, &pairs)
+    /// The URL of page `P` with its parameters written already, as the URL listeners map it (#181).
+    pub(crate) fn url_of_written<P: 'static>(&self, params: &Written) -> Result<String> {
+        let route = self.mounted::<P>(false)?;
+        self.mapped(route, route.url_of_written(params.clone())?)
     }
 
     /// The URL of resource `R` with `params` (#26), as the URL listeners map it (#181).
@@ -677,10 +679,10 @@ impl Routes {
         })
     }
 
-    /// Page `P` with its parameters written as `pairs`, for an error (#1029). An error when `P` is not mounted, or its
+    /// Page `P` with its parameters written already, for an error (#1029). An error when `P` is not mounted, or its
     /// URL does not lead to it or to parameters that convert.
-    pub(crate) fn error_page_of<P: DataPage>(&self, pairs: &[(String, String)]) -> Result<Home> {
-        let url = self.mounted::<P>(false)?.url(&pairs)?;
+    pub(crate) fn error_page_of<P: DataPage>(&self, params: &Written) -> Result<Home> {
+        let url = self.mounted::<P>(false)?.url_of_written(params.clone())?;
         self.clear_params_of::<P>(&url)?;
         Ok(Home {
             route: self.by_type[&TypeId::of::<P>()],
@@ -895,9 +897,14 @@ impl Route {
     /// The URL of this page or resource with `params`: the named ones fill the `{…}` segments, the others go into the
     /// query.
     pub(crate) fn url(&self, params: &impl Serialize) -> Result<String> {
-        let encoded = serde_urlencoded::to_string(params)
+        let written = Written::of(params)
             .map_err(|error| Error::internal(format!("cannot write the parameters of `{}`", self.pattern), error))?;
-        let mut pairs: Vec<(String, String)> = form_urlencoded::parse(encoded.as_bytes()).into_owned().collect();
+        self.url_of_written(written)
+    }
+
+    /// As [`url`](Self::url), of parameters written already.
+    fn url_of_written(&self, written: Written) -> Result<String> {
+        let Written { mut pairs, lists } = written;
         if let Some((name, _)) = pairs.iter().find(|(name, _)| is_reserved(name)) {
             return Err(Error::new(
                 ErrorKind::Internal,
@@ -910,6 +917,9 @@ impl Route {
                 format!("the parameter `{name}` of `{}` {problem}", self.pattern),
             )
         };
+        if let Some(name) = self.param_names().find(|name| lists.iter().any(|list| list == name)) {
+            return Err(fault(name, "is a list, and a segment of the path holds one value"));
+        }
         let mut url = String::new();
         let mut left_out: Option<&str> = None;
         for segment in &self.segments {
@@ -1012,18 +1022,13 @@ impl Route {
         path: Vec<(String, String)>,
         query: &[(String, String)],
     ) -> Result<T> {
-        let mut pairs = path;
-        pairs.extend(
-            query
-                .iter()
-                .filter(|(name, _)| !is_reserved(name) && !self.param_names().any(|param| param == name))
-                .cloned(),
-        );
-        let encoded = form_urlencoded::Serializer::new(String::new())
-            .extend_pairs(&pairs)
-            .finish();
-        let inner = serde_urlencoded::Deserializer::new(form_urlencoded::parse(encoded.as_bytes()));
-        T::deserialize(ParamsDeserializer(inner)).map_err(|error| {
+        let segments: Vec<&str> = self.param_names().collect();
+        let query: Vec<(&str, &str)> = query
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .filter(|(name, _)| !is_reserved(name) && !segments.contains(name))
+            .collect();
+        url_params::read(&path, &query, &segments).map_err(|error| {
             Error::new(
                 ErrorKind::BadRequest,
                 format!("the URL's parameters do not fit `{}`: {error}", self.pattern),
@@ -1244,82 +1249,6 @@ pub(crate) fn push_param(url: &mut String, name: &str, parts: &[&str]) {
     }
 }
 
-/// Reads a page's parameters with `serde_urlencoded`, but takes `()` and unit structs whatever the query holds: a page
-/// without parameters still opens with `?utm_source=…`.
-struct ParamsDeserializer<'de>(serde_urlencoded::Deserializer<'de>);
-
-macro_rules! forward {
-    ($($method:ident)*) => {
-        $(
-            fn $method<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-                self.0.$method(visitor)
-            }
-        )*
-    };
-}
-
-impl<'de> Deserializer<'de> for ParamsDeserializer<'de> {
-    type Error = serde_urlencoded::de::Error;
-
-    forward! {
-        deserialize_any deserialize_bool deserialize_i8 deserialize_i16 deserialize_i32 deserialize_i64
-        deserialize_u8 deserialize_u16 deserialize_u32 deserialize_u64 deserialize_f32 deserialize_f64
-        deserialize_char deserialize_str deserialize_string deserialize_bytes deserialize_byte_buf
-        deserialize_option deserialize_seq deserialize_map deserialize_identifier deserialize_ignored_any
-    }
-
-    fn deserialize_unit<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        visitor.visit_unit()
-    }
-
-    fn deserialize_unit_struct<V: Visitor<'de>>(
-        self,
-        _name: &'static str,
-        visitor: V,
-    ) -> Result<V::Value, Self::Error> {
-        visitor.visit_unit()
-    }
-
-    fn deserialize_newtype_struct<V: Visitor<'de>>(
-        self,
-        name: &'static str,
-        visitor: V,
-    ) -> Result<V::Value, Self::Error> {
-        self.0.deserialize_newtype_struct(name, visitor)
-    }
-
-    fn deserialize_tuple<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value, Self::Error> {
-        self.0.deserialize_tuple(len, visitor)
-    }
-
-    fn deserialize_tuple_struct<V: Visitor<'de>>(
-        self,
-        name: &'static str,
-        len: usize,
-        visitor: V,
-    ) -> Result<V::Value, Self::Error> {
-        self.0.deserialize_tuple_struct(name, len, visitor)
-    }
-
-    fn deserialize_struct<V: Visitor<'de>>(
-        self,
-        name: &'static str,
-        fields: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Self::Error> {
-        self.0.deserialize_struct(name, fields, visitor)
-    }
-
-    fn deserialize_enum<V: Visitor<'de>>(
-        self,
-        name: &'static str,
-        variants: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Self::Error> {
-        self.0.deserialize_enum(name, variants, visitor)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
@@ -1466,7 +1395,7 @@ mod tests {
             tab: Some("x=y&z".to_owned()),
             page: 3,
         };
-        let encoded = serde_urlencoded::to_string(&shelf).unwrap();
+        let encoded = Written::of(&shelf).unwrap().encoded();
         assert_eq!(route.encoded_params::<Shelf>(&encoded).unwrap(), shelf);
         // The path's parameter is the path's alone, as in a URL: a second value of it is left out.
         let twice = format!("{encoded}&id=other");
@@ -1657,6 +1586,36 @@ mod tests {
             .params::<Customer>(vec![("id".into(), "x".into())], &[])
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::BadRequest);
+    }
+
+    #[test]
+    fn a_list_goes_through_the_query_and_never_the_path() {
+        #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct Tags {
+            tag: Vec<String>,
+        }
+        let tags = Tags {
+            tag: vec!["a b".into(), "c&d".into()],
+        };
+        let products = route("/products");
+        assert_eq!(products.url(&tags).unwrap(), "/products?tag=a+b&tag=c%26d");
+        let encoded = Written::of(&tags).unwrap().encoded();
+        assert_eq!(products.encoded_params::<Tags>(&encoded).unwrap(), tags);
+
+        for pattern in ["/tags/{tag}", "/tags/{tag?}", "/tags/{tag*}"] {
+            let by_path = route(pattern);
+            for tag in [vec![], vec!["a".to_owned()]] {
+                let error = by_path.url(&Tags { tag }).unwrap_err();
+                assert!(error.message().contains("`tag`"), "{}", error.message());
+                assert!(error.message().contains("is a list"), "{}", error.message());
+            }
+            let error = by_path
+                .params::<Tags>(vec![("tag".into(), "a".into())], &[])
+                .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::BadRequest);
+            assert!(error.message().contains("`tag` is a list"), "{}", error.message());
+        }
+        assert!(route("/tags/{tag?}").params::<Tags>(Vec::new(), &[]).is_err());
     }
 
     #[test]

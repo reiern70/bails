@@ -73,17 +73,6 @@ pub const TEXT_AREA_MAX_LENGTH: usize = 16_384;
 /// The types of `<input>` that take `maxlength`: those of text (#379).
 const LIMITED_INPUTS: [&str; 6] = ["text", "search", "url", "tel", "email", "password"];
 
-/// Writes the `maxlength` of the next element, `max`, unless its template has a smaller one, which stays (#379).
-fn limit_length(markup: &Markup, cx: &mut RenderContext<'_>, max: usize) {
-    let written = markup
-        .element()
-        .and_then(|element| element.attribute("maxlength"))
-        .and_then(|written| written.trim().parse::<usize>().ok());
-    if written.is_none_or(|written| written > max) {
-        cx.set_attribute("maxlength", &max.to_string());
-    }
-}
-
 /// The spaces of its input a text input drops.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Trim {
@@ -175,6 +164,14 @@ impl<L, T, C> TextInput<L, T, C> {
         bounds::write(markup, cx, text, self.converter.whole(), bounds.into_iter());
     }
 
+    /// Writes the lengths and the pattern of the text into the next element (#1396).
+    fn write_text_bounds(&self, markup: &Markup, cx: &mut RenderContext<'_>) {
+        // A converter of the field's own may show a text of another length than the value's.
+        let validators = self.validators.iter().filter(|_| self.own_text);
+        let bounds = validators.map(|validator| validator.text_bounds());
+        bounds::write_text(markup, cx, self.max_length, bounds);
+    }
+
     fn update<S, K>(
         &self,
         input: &[String],
@@ -222,7 +219,9 @@ impl<L, T, C> TextInput<L, T, C> {
 /// first, on an `<input>` of text (no `type`, or `text`, `search`, `url`, `tel`, `email` or `password`); a smaller
 /// `maxlength` in the template stays.
 ///
-/// The bounds of its [`Range`](super::Range) and its step go to the element's `min`, `max` and `step` (#1159).
+/// The bounds of its [`Range`](super::Range) and its step go to the element's `min`, `max` and `step` (#1159);
+/// those of its [`Length`](super::Length) and its [`Pattern`](super::Pattern) to `maxlength`, `minlength` and `pattern`
+/// (#1396).
 ///
 /// Its text is that of HTML's inputs, `1234.5`, `2026-12-31`, whatever the request's language; a
 /// [localized](Self::localized) field reads and writes it as people type it in the request's locale, `1234,5` and
@@ -368,7 +367,7 @@ where
         cx.set_attribute("value", &text);
         let kind = markup.element().and_then(|element| element.attribute("type"));
         if kind.is_none_or(|kind| LIMITED_INPUTS.iter().any(|limited| kind.eq_ignore_ascii_case(limited))) {
-            limit_length(markup, cx, self.input.max_length);
+            self.input.write_text_bounds(markup, cx);
         }
         self.input.write_bounds(markup, cx, &text);
         mark(cx, self.input.required);
@@ -480,7 +479,7 @@ where
         let name = control_name(cx, markup)?;
         let text = self.input.text(state, cx);
         cx.set_bails_attribute("name", &name);
-        limit_length(markup, cx, self.input.max_length);
+        self.input.write_text_bounds(markup, cx);
         mark(cx, self.input.required);
         cx.open_tag(markup);
         // The browser drops a line break right after the start tag, so a text that starts with one gets another.
@@ -598,7 +597,7 @@ where
         let name = control_name(cx, markup)?;
         cx.set_bails_attribute("name", &name);
         cx.set_attribute("value", "");
-        limit_length(markup, cx, self.input.max_length);
+        self.input.write_text_bounds(markup, cx);
         mark(cx, self.input.required);
         cx.open_tag(markup);
         cx.close_tag(markup);

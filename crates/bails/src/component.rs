@@ -29,7 +29,7 @@ use crate::app::document::Outside;
 use crate::app::panics;
 use crate::app::routes::{Route, Routes};
 use crate::class_rules::ClassRules;
-use crate::form::{Feedback, FeedbackPanel, FormPart, PagePanels, no_panel_shows};
+use crate::form::{Feedback, FeedbackPanel, FormPart, MessageText, PagePanels, no_panel_shows};
 use crate::given::{self, Gifts, Given};
 use crate::html::{escape, escape_owned};
 use crate::html_attributes::{self, HtmlAttributes};
@@ -79,6 +79,13 @@ pub trait Component<S>: Send + Sync {
     fn is_required(&self, state: &S) -> bool {
         let _ = state;
         false
+    }
+
+    /// What names the component, a field, in its messages and in an empty `bails:for`, besides its text `label` (#1382):
+    /// see [`ComponentExt::label`](crate::ComponentExt::label).
+    fn field_label(&self, state: &S) -> Option<crate::form::MessageText> {
+        let _ = state;
+        None
     }
 
     /// What the component's `event` submits a form with (#1154): see
@@ -557,6 +564,10 @@ where
         self.inner.is_required(state)
     }
 
+    fn field_label(&self, state: &S) -> Option<crate::form::MessageText> {
+        self.inner.field_label(state)
+    }
+
     fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
         self.inner.form_submitter(event)
     }
@@ -707,6 +718,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn is_required(&self, state: &S) -> bool {
         (**self).is_required(state)
+    }
+
+    fn field_label(&self, state: &S) -> Option<crate::form::MessageText> {
+        (**self).field_label(state)
     }
 
     fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
@@ -959,6 +974,24 @@ fn control_at<S>(
     control_at((local, feedback), next, &below(path, id), rest, state, enabled)
 }
 
+/// The own [label](Component::field_label) of `child`, or of the component at `rest` below it, `scope` going down to it
+/// (#1382); `None` when one of the components is not there.
+fn own_label<S>(
+    child: Child<'_, S>,
+    path: &str,
+    rest: &[&str],
+    state: &S,
+    scope: &mut Scope,
+) -> Option<Option<MessageText>> {
+    let component = child.component();
+    let Some((id, rest)) = rest.split_first() else {
+        return Some(component.field_label(state));
+    };
+    let next = crate::configure::asking(child.markup(), path, || component.child(child.markup(), state, id))?;
+    scope.down(child.markup(), next.markup());
+    own_label(next, &below(path, id), rest, state, scope)
+}
+
 /// The control of `component`, at `path`, for the labels that name it (#316), with the classes its state gives them
 /// (#1158): `enabled` says whether it and the components around it are.
 fn control_of<S>(
@@ -1001,7 +1034,7 @@ fn control_of<S>(
 /// Whether `body` holds a `bails:for`, at its level (#316).
 fn holds_label(body: &[Node]) -> bool {
     body.iter().any(|node| match node {
-        Node::LabelFor(_) => true,
+        Node::LabelFor(_) | Node::LabelText(_) => true,
         Node::Child(child) => child.element().is_some_and(|element| element.label_for().is_some()),
         Node::Enclosure(inner) => {
             inner.element().is_some_and(|element| element.label_for().is_some()) || holds_label(inner.body())
@@ -1090,6 +1123,7 @@ impl<'a, S> Held<'a, S> {
                 | Node::PathAttribute(_)
                 | Node::PageAttribute(_)
                 | Node::LabelFor(_)
+                | Node::LabelText(_)
                 | Node::Nonce
                 | Node::Body => {}
             }
@@ -2751,7 +2785,7 @@ impl<'r> RenderContext<'r> {
                                 ));
                             }
                             // The template's reader refuses them in a <bails:head>.
-                            Node::PageAttribute(_) | Node::LabelFor(_) | Node::Body => {}
+                            Node::PageAttribute(_) | Node::LabelFor(_) | Node::LabelText(_) | Node::Body => {}
                             Node::Enclosure(enclosure) => {
                                 return Err(Error::new(
                                     ErrorKind::Internal,
@@ -2819,6 +2853,11 @@ impl<'r> RenderContext<'r> {
                 Node::LabelFor(label) => {
                     let control = self.label_id(label, markup, children, state)?;
                     label.write(&mut self.out, control.as_ref());
+                }
+                Node::LabelText(label) => {
+                    if let Some(text) = self.label_text(label, markup, children, state)? {
+                        self.out.text(&text);
+                    }
                 }
                 Node::Message(message) if !message.parts().is_empty() => {
                     let end = (index + message.part_nodes()).min(body.len());
@@ -3038,6 +3077,43 @@ impl<'r> RenderContext<'r> {
                 ),
             )),
             None => Ok(None),
+        }
+    }
+
+    /// What names the field `label` names (#1382), a component at the level of `markup`, whose ids are among `children`:
+    /// its own [label](Component::field_label), else its text `label`; `None` when it has neither.
+    fn label_text<S>(
+        &self,
+        label: &LabelFor,
+        markup: &Markup,
+        children: &dyn Children<S>,
+        state: &S,
+    ) -> Result<Option<String>> {
+        let Some((first, rest)) = label.target().split_first() else {
+            return Ok(None);
+        };
+        let Some((found, component)) = markup.find(first).zip(children.get(first)) else {
+            return Ok(None);
+        };
+        let mut scope = self.scope.clone();
+        scope.down(markup, found);
+        let at = below(self.path.as_str(), first);
+        let Some(own) = own_label(Child::borrowed(component, found), &at, rest, state, &mut scope) else {
+            return Ok(None);
+        };
+        let mut path = self.path.clone();
+        for segment in label.target() {
+            path.push(segment)
+                .map_err(|error| Error::new(ErrorKind::Internal, format!("at {}: {error}", label.location())))?;
+        }
+        let (language, locale) = self.texts.of_component(self.given(), &self.language, self.locale());
+        match own {
+            Some(MessageText::Plain(text)) => Ok(Some(text)),
+            Some(MessageText::Text(text)) => self
+                .texts
+                .find(&language, locale, &scope, &path, text.key(), Some(text.args()))
+                .map(Some),
+            None => self.texts.try_find(&language, locale, &scope, &path, "label", None),
         }
     }
 

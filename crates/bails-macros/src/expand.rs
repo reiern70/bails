@@ -961,6 +961,10 @@ impl Statics {
                 let label = label_for(label);
                 Some(quote!(::bails::markup::Node::LabelFor(#label)))
             }
+            Piece::LabelText(label) => {
+                let label = label_for(label);
+                Some(quote!(::bails::markup::Node::LabelText(#label)))
+            }
             // Where the content of a template that extends this one goes: nothing, rendered alone.
             Piece::Child => None,
             Piece::Nonce => Some(quote!(::bails::markup::Node::Nonce)),
