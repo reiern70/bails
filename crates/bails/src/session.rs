@@ -224,10 +224,12 @@ use crate::{
     BoxFuture, Error, ErrorKind, InstanceId, Language, Result, SealingKey, SessionId, StateKey, StateStore, StateToken,
 };
 
+mod beside;
 mod by_expiry;
 mod sign_in;
 mod spill;
 
+pub use beside::{ReadSession, SessionRenewal};
 use by_expiry::ByExpiry;
 pub(crate) use sign_in::{Answered, Asked, SignInCell, SignIns};
 pub use sign_in::{HOST_SIGN_IN_COOKIE, SIGN_IN_COOKIE, SignInStore, SignedIn, TokenHash};
@@ -828,6 +830,27 @@ impl SessionType {
     pub(crate) fn is<S: SessionData>(&self) -> bool {
         self.id == TypeId::of::<S>()
     }
+
+    /// The application's type `ty`, when it is `S`; an error of kind [`Internal`](ErrorKind::Internal) otherwise.
+    fn check<S: SessionData>(ty: Option<Self>) -> Result<Self> {
+        let Some(ty) = ty else {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                "the application keeps no session data: give it its type with `AppBuilder::session`",
+            ));
+        };
+        if !ty.is::<S>() {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the application's session data is `{}`, not `{}`",
+                    ty.name,
+                    type_name::<S>()
+                ),
+            ));
+        }
+        Ok(ty)
+    }
 }
 
 /// The language and the encoded data of the session's record `saved`, as the store keeps it, for the session
@@ -1411,22 +1434,7 @@ impl RequestSession {
 
     /// The data, as `S`: decoded from what the store keeps the first time it is asked for, or the default.
     fn data<S: SessionData>(&mut self) -> Result<&mut S> {
-        let Some(ty) = self.ty else {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                "the application keeps no session data: give it its type with `AppBuilder::session`",
-            ));
-        };
-        if ty.id != TypeId::of::<S>() {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!(
-                    "the application's session data is `{}`, not `{}`",
-                    ty.name,
-                    type_name::<S>()
-                ),
-            ));
-        }
+        let ty = SessionType::check::<S>(self.ty)?;
         let data = self.data.get_or_insert_with(|| {
             let stored = self.stored.as_ref().and_then(|record| record.data.as_deref());
             let data = stored.map_or_else(S::default, |bytes| {
@@ -2142,20 +2150,7 @@ impl Sessions {
         }
         match carried {
             Some(value) => {
-                if value.is_empty()
-                    || !value
-                        .bytes()
-                        .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'"' | b',' | b';' | b'\\'))
-                {
-                    return Err(Error::new(
-                        ErrorKind::Internal,
-                        "the session store gave a value that cannot be a cookie's",
-                    ));
-                }
-                cookies.push(header(&format!(
-                    "{}={value}; Path=/; Secure; HttpOnly; SameSite=Lax",
-                    self.data_cookie()
-                ))?);
+                cookies.push(self.carried_cookie(&value)?);
             }
             None if closing.drop_carried => cookies.push(header(&format!(
                 "{}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax",
@@ -2164,6 +2159,24 @@ impl Sessions {
             None => {}
         }
         Ok(Closed { cookies, told })
+    }
+
+    /// The `Set-Cookie` header of a session kept in the browser, whose store gave `value`.
+    fn carried_cookie(&self, value: &str) -> Result<HeaderValue> {
+        if value.is_empty()
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'"' | b',' | b';' | b'\\'))
+        {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                "the session store gave a value that cannot be a cookie's",
+            ));
+        }
+        header(&format!(
+            "{}={value}; Path=/; Secure; HttpOnly; SameSite=Lax",
+            self.data_cookie()
+        ))
     }
 }
 
