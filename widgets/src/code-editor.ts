@@ -7,44 +7,74 @@
 
 import {
 	bracketMatching,
+	bracketMatchingHandle,
 	classHighlighter,
 	closeBrackets,
 	closeBracketsKeymap,
 	Compartment,
+	completeFromList,
+	ContextTracker,
+	continuedIndent,
 	crosshairCursor,
 	defaultKeymap,
+	defineLanguageFacet,
+	delimitedIndent,
 	drawSelection,
 	dropCursor,
 	EditorSelection,
 	EditorState,
 	EditorView,
+	ExternalTokenizer,
+	flatIndent,
 	foldGutter,
+	foldInside,
 	foldKeymap,
+	foldNodeProp,
+	foldService,
 	highlightActiveLine,
 	highlightActiveLineGutter,
 	highlightSelectionMatches,
 	highlightSpecialChars,
+	HighlightStyle,
 	highlightTree,
 	history,
 	historyKeymap,
+	ifNotIn,
+	indentNodeProp,
 	indentOnInput,
+	indentService,
 	indentUnit,
 	indentWithTab,
+	IterMode,
 	java,
 	javascript,
 	json,
 	keymap,
+	Language,
+	LanguageDescription,
+	LanguageSupport,
 	lineNumbers,
+	LocalTokenGroup,
+	LRLanguage,
+	LRParser,
 	markdown,
 	markdownLanguage,
+	NodeProp,
+	NodeWeakMap,
+	parseMixed,
 	placeholder,
 	rectangularSelection,
 	search,
 	searchKeymap,
 	setDiagnostics,
 	showPanel,
+	snippetCompletion,
 	StreamLanguage,
-	syntaxHighlighting
+	styleTags,
+	sublanguageProp,
+	syntaxHighlighting,
+	syntaxTree,
+	tags
 } from 'codemirror';
 import { announce, type Sends, sendsOf, tellChange } from './shared/editor-sends.ts';
 import { type KeptScroll, keepScroll } from './shared/kept-scroll.ts';
@@ -54,9 +84,62 @@ import type { Diagnostic, Parser, SyntaxNode } from 'codemirror';
 
 declare global {
 	interface Window {
-		/** The grammars of the page's own, by name, each a stream parser of CodeMirror's: `{ token(stream, state) }`. */
-		antiliaCodeLanguages?: Map<string, unknown>;
+		/** The grammars of the page's own, by name in lower case, each a PageGrammar or `{ language, otherNames }`. */
+		antiliaCodeLanguages?: Map<string, PageGrammar | NamedGrammar>;
 	}
+}
+
+/** What a grammar of the page's own is made of: CodeMirror's classes, which its ready grammars import too. */
+const KIT = Object.freeze({
+	bracketMatchingHandle,
+	completeFromList,
+	ContextTracker,
+	continuedIndent,
+	defineLanguageFacet,
+	delimitedIndent,
+	EditorSelection,
+	EditorState,
+	EditorView,
+	ExternalTokenizer,
+	flatIndent,
+	foldInside,
+	foldNodeProp,
+	foldService,
+	HighlightStyle,
+	ifNotIn,
+	indentNodeProp,
+	indentService,
+	indentUnit,
+	IterMode,
+	keymap,
+	Language,
+	LanguageDescription,
+	LanguageSupport,
+	LocalTokenGroup,
+	LRLanguage,
+	LRParser,
+	NodeProp,
+	NodeWeakMap,
+	parseMixed,
+	snippetCompletion,
+	StreamLanguage,
+	styleTags,
+	sublanguageProp,
+	syntaxHighlighting,
+	syntaxTree,
+	tags
+});
+
+/** A stream parser of CodeMirror's, `{ token(stream, state) }`, or an extension made of the kit. */
+type Grammar = object;
+
+/** A grammar, or the function that makes it of the kit, maybe loading it first, as an editor or a text first needs it. */
+type PageGrammar = Grammar | ((kit: typeof KIT) => Grammar | Promise<Grammar>);
+
+/** A grammar with the other names of its language, as fenced code and the editors name it. */
+interface NamedGrammar {
+	language: PageGrammar;
+	otherNames: readonly string[];
 }
 
 /** An editor's element, its options as JSON. */
@@ -344,11 +427,91 @@ function shownOf(host: HTMLElement, length: number): Shown {
 	return { ranges, main, top: pixels(raw.top), left: pixels(raw.left) };
 }
 
+/** The other names of the languages the editor knows. */
+const OTHER_NAMES = new Map([
+	['js', 'javascript'],
+	['ts', 'typescript'],
+	['md', 'markdown']
+]);
+
+/** The page's grammars made, by what the page gave for each; none for one that loads. */
+const made = new WeakMap<object, unknown>();
+
+function isNamed(given: PageGrammar | NamedGrammar): given is NamedGrammar {
+	return Array.isArray((given as { otherNames?: unknown }).otherNames);
+}
+
+/** What the page gave for the language `name`, by its name or another of its names. */
+function pageGrammar(name: string): PageGrammar | NamedGrammar | null {
+	const all = window.antiliaCodeLanguages;
+	if (!all) {
+		return null;
+	}
+	const usable = (given: unknown): boolean => (typeof given === 'object' && given !== null) || typeof given === 'function';
+	const own = all.get(name);
+	if (own && usable(own)) {
+		return own;
+	}
+	for (const given of all.values()) {
+		if (
+			usable(given) &&
+			isNamed(given) &&
+			given.otherNames.some((other) => typeof other === 'string' && other.trim().toLowerCase() === name)
+		) {
+			return given;
+		}
+	}
+	return null;
+}
+
+/** The extension of a page's grammar; throws for one CodeMirror does not take. */
+function extensionOf(grammar: unknown): unknown {
+	if (typeof grammar !== 'object' || grammar === null) {
+		throw new TypeError('not a grammar of CodeMirror');
+	}
+	const extension = typeof (grammar as { token?: unknown }).token === 'function' ? StreamLanguage.define(grammar) : grammar;
+	EditorState.create({ doc: '', extensions: extension });
+	return extension;
+}
+
+/** The extension of what the page gave for `name`: none while it loads, and for one that fails, tried again later. */
+function madeOf(name: string, given: PageGrammar | NamedGrammar): unknown {
+	const known = made.get(given);
+	if (known !== undefined) {
+		return known;
+	}
+	const failed = (error: unknown): unknown[] => {
+		made.delete(given);
+		console.error(`The grammar of ${name} did not load`, error);
+		return [];
+	};
+	try {
+		const language = isNamed(given) ? given.language : given;
+		const grammar: unknown = typeof language === 'function' ? language(KIT) : language;
+		if (typeof (grammar as { then?: unknown } | null)?.then === 'function') {
+			made.set(given, []);
+			(grammar as Promise<unknown>)
+				.then((loaded) => {
+					made.set(given, extensionOf(loaded));
+				})
+				.then(languagesAdded, failed);
+			return [];
+		}
+		const extension = extensionOf(grammar);
+		made.set(given, extension);
+		return extension;
+	} catch (error) {
+		return failed(error);
+	}
+}
+
 /** The grammar of `name`, the page's own once its script gave it, none for plain text. */
 function grammar(name: string): unknown {
+	const given = name === '' ? null : pageGrammar(name);
+	if (given) {
+		return madeOf(name, given);
+	}
 	switch (name) {
-		case '':
-			return [];
 		case 'java':
 			return java();
 		case 'javascript':
@@ -359,23 +522,25 @@ function grammar(name: string): unknown {
 			return json();
 		case 'markdown':
 			return markdown({ base: markdownLanguage, codeLanguages: (info: string) => fenced(info) });
-		default: {
-			const parser = window.antiliaCodeLanguages?.get(name);
-			return typeof parser === 'object' && parser !== null && typeof (parser as { token?: unknown }).token === 'function'
-				? StreamLanguage.define(parser)
-				: [];
-		}
+		default:
+			return [];
 	}
+}
+
+/** The language of an extension, which may be a list of them; null for none. */
+function languageOf(extension: unknown): unknown {
+	if (Array.isArray(extension)) {
+		return extension.map(languageOf).find((language) => language !== null) ?? null;
+	}
+	const support = extension as { language?: unknown; parser?: unknown } | null;
+	return support?.language ?? (support?.parser ? support : null);
 }
 
 /** The grammar of a fenced block of Markdown, by its info string. */
 function fenced(info: string): unknown {
-	const name = { js: 'javascript', ts: 'typescript', md: 'markdown' }[info.trim().toLowerCase()] ?? info.trim().toLowerCase();
-	if (!LANGUAGE_PATTERN.test(name) || name === 'markdown') {
-		return null;
-	}
-	const found = grammar(name) as { language?: unknown };
-	return Array.isArray(found) ? null : (found.language ?? found);
+	const said = info.trim().toLowerCase().split(/\s/)[0] ?? '';
+	const name = pageGrammar(said) ? said : (OTHER_NAMES.get(said) ?? said);
+	return name === 'markdown' ? null : languageOf(grammar(name));
 }
 
 /** The fields of what the editor shows, the text among them when the server has not heard it. */
@@ -1606,10 +1771,10 @@ function click(event: MouseEvent): void {
 	}
 }
 
-/** A grammar a page's script added: the editors waiting for it take it. */
+/** A grammar a page's script added, or one that loaded: the editors take it. */
 function languagesAdded(): void {
 	for (const editor of editors.values()) {
-		if (!['', 'java', 'javascript', 'typescript', 'json', 'markdown'].includes(editor.options.language)) {
+		if (editor.options.language !== '') {
 			editor.view.dispatch({ effects: editor.language.reconfigure(grammar(editor.options.language)) });
 		}
 	}

@@ -12,9 +12,9 @@ use bails::form::{Field, FormPart, ValidationError};
 use bails::markup::ElementKind;
 use bails::multipart::{Files, Multipart, MultipartLimits};
 use bails::{
-    Answer, Arg, Args, Binding, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens,
-    Markup, Mode, PageContext, Params, Place, RenderContext, ResourceBody, ResourceContext, Result, TrustedHtml,
-    UploadedFile,
+    Answer, Arg, Args, Binding, BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head,
+    HtmlWriter, Lens, Markup, Mode, PageContext, Params, Place, RenderContext, ResourceBody, ResourceContext, Result,
+    TrustedHtml, UploadedFile,
 };
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,7 @@ use super::{
     RichTextPolicy, RichTextProofreader, RichTextScan, RichTextScanner, RichTextSuggester, RichTextSuggestionInsert,
     RichTextUploadKind, RichTextUploads,
 };
+use crate::code_editor::MODIFIED_ATTRIBUTE;
 use crate::editor_sends::SentSends;
 use crate::resizable::{self, Bounds, RESIZE_EVENT};
 use crate::{EditorSends, ResizableSize, ResizeAxis, assets, modules, scrollbar};
@@ -114,6 +115,15 @@ const OPTIONS_ATTRIBUTE: &str = "data-antilia-rich-text-editor";
 
 /// The attribute of the state the editor starts with, as JSON.
 const STATE_ATTRIBUTE: &str = "data-antilia-rich-text-state";
+
+/// The attribute of the text last saved, while the text differs from it.
+const SAVED_ATTRIBUTE: &str = "data-antilia-rich-text-saved";
+
+/// The attribute of the editor's key, by which [`RichTextEditorAt`] names it.
+const KEY_ATTRIBUTE: &str = "data-antilia-rich-text-key";
+
+/// The function of the module that takes the text last saved, which [`RichTextEditorAt::saved`] calls.
+pub const SAVED_CALL: &str = "antilia-rich-text-editor-saved";
 
 /// The levels of the headings of an editor not told otherwise.
 const DEFAULT_HEADING_LEVELS: [u8; 4] = [1, 2, 3, 4];
@@ -851,6 +861,7 @@ type Handler<S> = Arc<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 type CleanedHandler<S> = Arc<dyn Fn(&mut S, &mut EventContext<'_>, &CleaningReport) + Send + Sync>;
 type ExtensionHandler<S> = Arc<dyn Fn(&mut S, &mut EventContext<'_>, &serde_json::Value) + Send + Sync>;
 type Options<S> = Arc<dyn Fn(&S) -> RichTextEditorOptions + Send + Sync>;
+type Saved<S> = Arc<dyn Fn(&S) -> Option<String> + Send + Sync>;
 type Proofreader<S> = Arc<dyn Fn(&S) -> Option<Arc<dyn RichTextProofreader>> + Send + Sync>;
 
 /// A rich text editor: a form field whose value is the HTML where `text` reaches, the selection, the scroll and the
@@ -900,6 +911,7 @@ pub struct RichTextEditor<S, T, V, K = Place> {
     on_focus: Option<Handler<S>>,
     on_blur: Option<Handler<S>>,
     on_save: Option<Handler<S>>,
+    saved: Option<Saved<S>>,
     on_cleaned: Option<CleanedHandler<S>>,
     on_paste_cleaned: Option<CleanedHandler<S>>,
     on_extension_events: BTreeMap<&'static str, ExtensionHandler<S>>,
@@ -938,6 +950,7 @@ where
             on_focus: None,
             on_blur: None,
             on_save: None,
+            saved: None,
             on_cleaned: None,
             on_paste_cleaned: None,
             on_extension_events: BTreeMap::new(),
@@ -1038,6 +1051,18 @@ impl<S, T, V, K> RichTextEditor<S, T, V, K> {
     /// Runs `handler` once the user asked to save, with Ctrl+S or ⌘+S, the text and the state in the page state.
     pub fn on_save(mut self, handler: impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static) -> Self {
         self.on_save = Some(Arc::new(handler));
+        self
+    }
+
+    /// The same editor, whose changes not saved are told against the text where `saved` reaches, not the one the page
+    /// was written with: as `data-modified` on its element, which the [`Tabs`](crate::Tabs) and the
+    /// [`Desktop`](crate::Desktop) around it read. Dropped, the changes give way to that text. The handler that saves
+    /// tells the browser with [`RichTextEditorAt::saved`].
+    pub fn saved<L>(mut self, saved: L) -> Self
+    where
+        L: Lens<S, Target = String> + Send + Sync + 'static,
+    {
+        self.saved = Some(Arc::new(move |state| saved.get(state).cloned()));
         self
     }
 
@@ -2578,6 +2603,33 @@ fn bar(
     Ok(())
 }
 
+/// The rich text editor at a path, as an event's handler tells the browser of it.
+#[derive(Clone, Copy, Debug)]
+pub struct RichTextEditorAt<'a> {
+    path: &'a str,
+}
+
+impl<'a> RichTextEditorAt<'a> {
+    /// The editor at `path`, `form:editor`.
+    pub fn new(path: &'a str) -> Self {
+        Self { path }
+    }
+
+    /// Tells the browser that the server saved the text `text`, which its editor then tells changes against, once
+    /// the answer is applied. A path that is malformed tells nothing.
+    pub fn saved(self, cx: &mut EventContext<'_>, text: &str) {
+        if let Ok(path) = ComponentPath::parse(self.path) {
+            cx.call(
+                SAVED_CALL,
+                vec![
+                    serde_json::Value::String(path.markup_id()),
+                    serde_json::Value::String(text.to_owned()),
+                ],
+            );
+        }
+    }
+}
+
 impl<S, T, V, K> Component<S> for RichTextEditor<S, T, V, K>
 where
     S: Send + Sync,
@@ -2865,6 +2917,16 @@ where
             .transpose()?;
         cx.set_attribute(OPTIONS_ATTRIBUTE, &json);
         cx.set_attribute(STATE_ATTRIBUTE, &state_json);
+        let key = cx.path().markup_id();
+        cx.set_attribute(KEY_ATTRIBUTE, &key);
+        if let Some(saved) = &self.saved {
+            let saved = saved(state).unwrap_or_default();
+            let modified = saved != text;
+            cx.set_attribute(MODIFIED_ATTRIBUTE, if modified { "true" } else { "false" });
+            if modified {
+                cx.set_attribute(SAVED_ATTRIBUTE, &saved);
+            }
+        }
         cx.set_attribute(bails::ajax::WIDGET_ATTRIBUTE, &crate::code_editor::version(&drawn));
         if options.read_only {
             cx.append_attribute("class", "antilia-rich-text-editor-readonly", " ");

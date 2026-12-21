@@ -58,6 +58,7 @@ pub struct ArrangedColumns<S, C, L> {
     state: L,
     resizing: Option<Resizing>,
     min_width: u16,
+    shares: Vec<(Cow<'static, str>, f64)>,
     fill: bool,
     keep_widths: bool,
     moving: bool,
@@ -76,6 +77,7 @@ impl<S, C: Component<S>, L: Lens<S, Target = ColumnsState>> ArrangedColumns<S, C
             state,
             resizing: None,
             min_width: MIN_WIDTH,
+            shares: Vec::new(),
             fill: false,
             keep_widths: false,
             moving: false,
@@ -96,6 +98,14 @@ impl<S, C, L> ArrangedColumns<S, C, L> {
     /// The fewest pixels a column is resized to, [`MIN_WIDTH`] by default.
     pub fn min_width(mut self, pixels: u16) -> Self {
         self.min_width = pixels.min(9999);
+        self
+    }
+
+    /// Lays the columns of a [resizable](Self::resizable) table out by their shares of its width, by their ids, until
+    /// the user resizes one: `[("name", 2.0)]` makes that column twice as wide as those given none, whose share is 1. A
+    /// share is a positive number.
+    pub fn proportions<I: Into<Cow<'static, str>>>(mut self, shares: impl IntoIterator<Item = (I, f64)>) -> Self {
+        self.shares = shares.into_iter().map(|(id, share)| (id.into(), share)).collect();
         self
     }
 
@@ -159,10 +169,37 @@ impl<S, C, L> ArrangedColumns<S, C, L> {
                 return Err(format!("two columns have the id `{id}`"));
             }
         }
+        for (index, (id, share)) in self.shares.iter().enumerate() {
+            if !self.columns.contains(id) {
+                return Err(format!("the table has no column `{id}` to give a share"));
+            }
+            if self.shares[..index].iter().any(|(other, _)| other == id) {
+                return Err(format!("the column `{id}` has two shares"));
+            }
+            if !share.is_finite() || *share <= 0.0 {
+                return Err(format!("the share of the column `{id}` is no positive number"));
+            }
+        }
         match self.fixed.iter().find(|id| !self.columns.contains(id)) {
             Some(id) => Err(format!("the table has no column `{id}` to keep in its place")),
             None => Ok(()),
         }
+    }
+
+    /// The shares of the columns, `<id>:<percent>,…`.
+    fn written_shares(&self) -> String {
+        let share = |column: &Cow<'static, str>| {
+            let given = self.shares.iter().find(|(id, _)| id == column);
+            given.map_or(1.0, |(_, share)| *share)
+        };
+        let most = self.columns.iter().map(share).fold(0.0, f64::max);
+        let total: f64 = self.columns.iter().map(|id| share(id) / most).sum();
+        let shares: Vec<String> = self
+            .columns
+            .iter()
+            .map(|id| format!("{id}:{:.4}", share(id) / most / total * 100.0))
+            .collect();
+        shares.join(",")
     }
 
     /// The columns once their widths are as `value`, `<id>:<pixels>,…`, says.
@@ -265,6 +302,9 @@ where
             }
             if self.keep_widths {
                 cx.set_attribute("data-antilia-keep-widths", "");
+            }
+            if !self.shares.is_empty() {
+                cx.set_attribute("data-antilia-shares", &self.written_shares());
             }
             let widths: Vec<String> = columns
                 .into_iter()
@@ -435,6 +475,7 @@ impl<S, C, L> fmt::Debug for ArrangedColumns<S, C, L> {
         f.debug_struct("ArrangedColumns")
             .field("columns", &self.columns)
             .field("resizing", &self.resizing)
+            .field("shares", &self.shares)
             .field("moving", &self.moving)
             .field("fixed", &self.fixed)
             .finish_non_exhaustive()

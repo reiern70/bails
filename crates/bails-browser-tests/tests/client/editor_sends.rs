@@ -146,6 +146,9 @@ async fn an_editor_waits_as_long_as_it_is_told_and_sends_though_the_focus_left()
     tab.wait_for(&format!("{} === '|<p>ab</p>'", text_of("said"))).await;
     assert_eq!(server.ajax().len(), 2);
     let heard: Vec<String> = tab.eval("heard.filter((name) => name !== 'select')").await;
-    assert_eq!(heard, ["focus", "text", "text", "change", "blur"].map(String::from));
+    assert_eq!(
+        heard,
+        ["focus", "modified", "text", "text", "change", "blur"].map(String::from)
+    );
     browser.close().await;
 }

@@ -9,7 +9,8 @@
 //! one what came after the last push it got. When the hub no longer keeps a push the page wanted, the page reloads.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::hash_map::Entry as Slot;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::fmt;
 use std::pin::Pin;
@@ -129,6 +130,15 @@ impl Subscriber {
             Audience::Page(page) => *page == self.page,
         }
     }
+
+    /// Every audience it is of: those [`wants`](Self::wants) says yes to.
+    fn audiences(&self) -> impl Iterator<Item = Audience> + '_ {
+        let own = [
+            Audience::Session(self.session.clone()),
+            Audience::Page(self.page.clone()),
+        ];
+        own.into_iter().chain(self.topics.iter().cloned().map(Audience::Topic))
+    }
 }
 
 /// Where a hub stood when a page began to render (#139): the hub, its count of pushes, and the id of the last of them,
@@ -183,8 +193,7 @@ pub(crate) struct Hub {
 
 #[derive(Default)]
 struct HubState {
-    next: u64,
-    connections: HashMap<u64, Held>,
+    connections: Connections,
     /// How many pushes the hub got.
     count: u64,
     /// The last pushes, numbered by `count`, oldest first: whom each was for, and the newest `replay` of them whole.
@@ -204,6 +213,50 @@ struct Logged {
 struct Held {
     subscriber: Subscriber,
     mailbox: Arc<Mailbox>,
+}
+
+/// The connections a hub holds, found by whom a push is for (#1015), so a push costs only those it reaches.
+#[derive(Default)]
+struct Connections {
+    next: u64,
+    held: HashMap<u64, Held>,
+    /// The ids of the connections of each audience, oldest first; an audience without any is not kept.
+    by_audience: HashMap<Audience, BTreeSet<u64>>,
+}
+
+impl Connections {
+    fn len(&self) -> usize {
+        self.held.len()
+    }
+
+    /// The connections `to` is for, oldest first.
+    fn of<'a>(&'a self, to: &Audience) -> impl Iterator<Item = (u64, &'a Held)> + use<'a> {
+        let ids = self.by_audience.get(to).into_iter().flatten();
+        ids.filter_map(|id| Some((*id, self.held.get(id)?)))
+    }
+
+    fn insert(&mut self, held: Held) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        for audience in held.subscriber.audiences() {
+            self.by_audience.entry(audience).or_default().insert(id);
+        }
+        self.held.insert(id, held);
+        id
+    }
+
+    fn remove(&mut self, id: u64) -> Option<Held> {
+        let held = self.held.remove(&id)?;
+        for audience in held.subscriber.audiences() {
+            if let Slot::Occupied(mut ids) = self.by_audience.entry(audience) {
+                ids.get_mut().remove(&id);
+                if ids.get().is_empty() {
+                    ids.remove();
+                }
+            }
+        }
+        Some(held)
+    }
 }
 
 /// Why the hub takes no new connection.
@@ -247,14 +300,9 @@ impl Hub {
     pub(crate) fn deliver(&self, pushed: Arc<Pushed>) {
         if pushed.reconnects() {
             let mut state = self.lock();
-            let closed: Vec<u64> = state
-                .connections
-                .iter()
-                .filter(|(_, held)| held.subscriber.wants(&pushed.to))
-                .map(|(id, _)| *id)
-                .collect();
+            let closed: Vec<u64> = state.connections.of(&pushed.to).map(|(id, _)| id).collect();
             for id in closed {
-                if let Some(held) = state.connections.remove(&id) {
+                if let Some(held) = state.connections.remove(id) {
                     held.mailbox.close();
                 }
             }
@@ -278,13 +326,13 @@ impl Hub {
             state.log.pop_front();
         }
         let mut gone = Vec::new();
-        for (id, held) in &state.connections {
-            if held.subscriber.wants(&entry.pushed.to) && !held.mailbox.put(Arc::clone(&entry)) {
-                gone.push(*id);
+        for (id, held) in state.connections.of(&entry.pushed.to) {
+            if !held.mailbox.put(Arc::clone(&entry)) {
+                gone.push(id);
             }
         }
         for id in gone {
-            state.connections.remove(&id);
+            state.connections.remove(id);
         }
     }
 
@@ -293,16 +341,11 @@ impl Hub {
     /// oldest connection ends; past the server's, none is made.
     pub(crate) fn connect(self: &Arc<Self>, subscriber: Subscriber, since: Option<&Since>) -> Result<Connection, Full> {
         let mut state = self.lock();
-        let mut session: Vec<u64> = state
-            .connections
-            .iter()
-            .filter(|(_, held)| held.subscriber.session == subscriber.session)
-            .map(|(id, _)| *id)
-            .collect();
-        session.sort_unstable();
+        let session = Audience::Session(subscriber.session.clone());
+        let session: Vec<u64> = state.connections.of(&session).map(|(id, _)| id).collect();
         let over = (session.len() + 1).saturating_sub(self.per_session);
         for id in session.into_iter().take(over) {
-            if let Some(held) = state.connections.remove(&id) {
+            if let Some(held) = state.connections.remove(id) {
                 held.mailbox.end();
             }
         }
@@ -322,15 +365,10 @@ impl Hub {
                 }
             }
         }
-        let id = state.next;
-        state.next += 1;
-        state.connections.insert(
-            id,
-            Held {
-                subscriber,
-                mailbox: Arc::clone(&mailbox),
-            },
-        );
+        let id = state.connections.insert(Held {
+            subscriber,
+            mailbox: Arc::clone(&mailbox),
+        });
         Ok(Connection {
             hub: Arc::downgrade(self),
             id,
@@ -384,8 +422,8 @@ impl Hub {
     pub(crate) fn has_socket(&self, page: &PageKey) -> bool {
         self.lock()
             .connections
-            .values()
-            .any(|held| held.subscriber.socket && held.subscriber.page == *page && !held.mailbox.lock().ended)
+            .of(&Audience::Page(page.clone()))
+            .any(|(_, held)| held.subscriber.socket && !held.mailbox.lock().ended)
     }
 
     /// How many connections the hub holds.
@@ -522,7 +560,7 @@ impl Connection {
     /// Leaves the hub: the connection gets nothing more, as it is about to end.
     fn leave(&self) {
         if let Some(hub) = self.hub.upgrade() {
-            hub.lock().connections.remove(&self.id);
+            hub.lock().connections.remove(self.id);
         }
     }
 
@@ -542,7 +580,7 @@ impl Connection {
 impl Drop for Connection {
     fn drop(&mut self) {
         if let Some(hub) = self.hub.upgrade() {
-            hub.lock().connections.remove(&self.id);
+            hub.lock().connections.remove(self.id);
         }
     }
 }
@@ -1174,6 +1212,32 @@ mod tests {
             (vec!["people".into(), "news".into(), "bea-1".into()], false)
         );
         assert_eq!(drain(&ana2), (vec!["news".into(), "ana".into()], false));
+    }
+
+    #[test]
+    fn a_connection_that_leaves_takes_its_audiences_with_it() {
+        let hub = Arc::new(Hub::new(8, 100, 16));
+        let audiences = || {
+            let state = hub.lock();
+            let mut sizes: Vec<usize> = state.connections.by_audience.values().map(BTreeSet::len).collect();
+            sizes.sort_unstable();
+            sizes
+        };
+        let connect = |page: &str, topics: &[&str]| hub.connect(subscriber("ana", page, topics), None).ok().unwrap();
+        let first = connect("1", &["people", "news"]);
+        let second = connect("2", &["people"]);
+        // The two pages and `news` have one connection each, the session and `people` both.
+        assert_eq!(audiences(), [1, 1, 1, 2, 2]);
+
+        drop(first);
+        assert_eq!(audiences(), [1, 1, 1]);
+        hub.deliver(pushed(Audience::topic("people"), "people"));
+        assert_eq!(drain(&second), (vec!["people".into()], false));
+
+        // One that ended leaves at the next push for it.
+        second.end();
+        hub.deliver(pushed(Audience::topic("people"), "late"));
+        assert_eq!((hub.len(), audiences().len()), (0, 0));
     }
 
     #[test]
