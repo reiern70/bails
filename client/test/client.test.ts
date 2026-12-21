@@ -669,11 +669,11 @@ describe('answers', () => {
 	});
 
 	test.each([
-		['/counter#payment', 1],
-		[`${location.origin}/counter#payment`, 1],
-		['/counter', 0],
-		['/customers/42#payment', 0]
-	])('a redirect that differs from the page only in its fragment loads the page too (#1385): %s', async (redirect, loads) => {
+		['/counter#payment', true],
+		[`${location.origin}/counter#payment`, true],
+		['/counter', false],
+		['/customers/42#payment', false]
+	])('a redirect that differs from the page only in its fragment loads the page too (#1385): %s', async (redirect, left) => {
 		page(COUNTER);
 		window.history.replaceState(null, '', '/counter');
 
@@ -682,7 +682,8 @@ describe('answers', () => {
 		await settle();
 
 		expect(environment.assign).toHaveBeenCalledWith(redirect);
-		expect(environment.reload).toHaveBeenCalledTimes(loads);
+		// Another URL than the redirect's but for the fragment, so the browser loads it.
+		expect(new URLSearchParams(location.search).has('s')).toBe(left);
 	});
 
 	test('an answer that would send the browser to another host without a scheme leaves the page where it is', async () => {

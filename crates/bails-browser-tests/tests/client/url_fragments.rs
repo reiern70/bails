@@ -72,5 +72,13 @@ async fn a_redirect_to_a_fragment_loads_the_page_and_shows_the_place() {
         tab.click(&by_path("pay")).await;
         at(&tab, visit, "payment").await;
     }
+
+    // Back to the version left, not to a page made anew.
+    tab.run("history.back()").await;
+    tab.wait_for(
+        "document.getElementById('bails-count')?.textContent === '2' && location.search.startsWith('?s=') \
+         && document.readyState === 'complete'",
+    )
+    .await;
     browser.close().await;
 }

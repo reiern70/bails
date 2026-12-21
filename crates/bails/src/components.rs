@@ -478,12 +478,15 @@ where
 /// [`AppBuilder::mount_named`](crate::AppBuilder::mount_named).
 pub struct PageLink<S, C = ()> {
     target: Box<dyn LinkTarget<S>>,
-    fragment: Option<Box<dyn Fn(&S) -> Cow<'static, str> + Send + Sync>>,
+    fragment: Option<Box<Fragment<S>>>,
     children: C,
     current_class: Cow<'static, str>,
     any_params: bool,
     disabled_when_current: bool,
 }
+
+/// The place within its page a link goes to, for the state (#1385).
+type Fragment<S> = dyn Fn(&S) -> Cow<'static, str> + Send + Sync;
 
 /// The URL of a link's page for the state, and whether the page shown is that one; with any parameters when the flag
 /// says so.
@@ -513,7 +516,7 @@ impl<S> PageLink<S> {
     /// ```
     /// # use bails::{ComponentExt, Container, Handle, PageLink};
     /// let comments = Handle::new();
-    /// let section = Container::<()>::empty().handle(comments);
+    /// let section = ComponentExt::<()>::handle(Container::empty(), comments);
     /// let link = PageLink::<()>::to_component(comments);
     /// ```
     ///
