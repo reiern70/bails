@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use bails::Keyed;
 use bails::data::filter::Filters;
-use bails::data::{DataProvider, Query, SortOrder};
+use bails::data::{DataProvider, FacetCount, Faceted, Query, SortOrder};
 use bails::{PageContext, Result};
 use sqlx::{Encode, FromRow, Pool, Type};
 
-use super::{RecordsDialect, RecordsSql, Table, Values, bigint, column_name, failed, filtered, where_clause};
+use super::{RecordsDialect, RecordsSql, Table, Values, bigint, column_name, counted, failed, filtered, where_clause};
 use crate::{Dialect, numbered};
 
 /// The name a row of a [`SqlList`] reads its place as: its number, from 1, in the list's own order.
@@ -166,5 +166,46 @@ where
             .await
             .map_err(failed)?;
         row.map(|row| R::from_row(&row).map_err(failed)).transpose()
+    }
+}
+
+impl<D, R> Faceted for SqlList<D, R>
+where
+    D: RecordsDialect,
+    D::Database: RecordsSql,
+    R: Keyed<Key = i64> + for<'r> FromRow<'r, <D::Database as sqlx::Database>::Row> + Send + Sync + 'static,
+    i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    f64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    bool: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+{
+    /// One query, as [`SqlCrud`](super::SqlCrud)'s: the values of the column among the first `rows` rows, and one
+    /// more, grouped and counted.
+    async fn facet(
+        &self,
+        key: &str,
+        filter: &Filters,
+        max: usize,
+        rows: usize,
+        _cx: &PageContext<'_>,
+    ) -> Result<Vec<FacetCount>> {
+        let mut values = Values::new();
+        let conditions = filtered::<D>(&self.table, filter, &mut values)?;
+        counted::<D>(&self.pool, &self.table, key, conditions, values, "", max, rows).await
+    }
+
+    /// The same query, which keeps the values whose text, or the label of their reference, holds `term`.
+    async fn facet_matching(
+        &self,
+        key: &str,
+        filter: &Filters,
+        term: &str,
+        max: usize,
+        rows: usize,
+        _cx: &PageContext<'_>,
+    ) -> Result<Vec<FacetCount>> {
+        let mut values = Values::new();
+        let conditions = filtered::<D>(&self.table, filter, &mut values)?;
+        counted::<D>(&self.pool, &self.table, key, conditions, values, term, max, rows).await
     }
 }
