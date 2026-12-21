@@ -827,6 +827,8 @@ async fn an_address_past_its_requests_waits() {
     })
     .await
     .unwrap();
+    // Only once the site is made: opening its database waits with a timeout, which a stopped clock runs out.
+    tokio::time::pause();
     for _ in 0..3 {
         let index = get(&site, "bails.example.com", "/", "198.51.100.1, 203.0.113.7", &[]).await;
         assert_eq!(index.status, StatusCode::OK);
@@ -836,6 +838,11 @@ async fn an_address_past_its_requests_waits() {
     assert_eq!(refused.headers[RETRY_AFTER], "1");
     let other = get(&site, "bails.example.com", "/", "203.0.113.7, 203.0.113.8", &[]).await;
     assert_eq!(other.status, StatusCode::OK, "the last address counts, not the first");
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let refilled = get(&site, "bails.example.com", "/", "203.0.113.7", &[]).await;
+    assert_eq!(refilled.status, StatusCode::OK, "a second gives one request back");
+    let refused = get(&site, "bails.example.com", "/", "203.0.113.7", &[]).await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]

@@ -207,7 +207,7 @@ impl Count {
 /// answers `429 Too Many Requests` with `Retry-After` when the address has no request left.
 pub async fn limit(State(limits): State<std::sync::Arc<Limits>>, mut request: Request, next: Next) -> Response {
     let address = ClientAddress::of(&request);
-    if let Err(wait) = limits.request(address, Instant::now()) {
+    if let Err(wait) = limits.request(address, tokio::time::Instant::now().into_std()) {
         return too_many(wait);
     }
     request.extensions_mut().insert(address);

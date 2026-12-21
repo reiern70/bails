@@ -133,7 +133,7 @@ pub async fn visit<T: Clone + Send + Sync + 'static>(
     if request.uri().path().starts_with(bails::ajax::RESOURCES_PATH) {
         return next.run(request).await;
     }
-    let now = Instant::now();
+    let now = tokio::time::Instant::now().into_std();
     let known = visitor_of(&request).and_then(|visitor| visitors.get(&visitor, now));
     let (data, new) = match known {
         Some(data) => (data, None),
