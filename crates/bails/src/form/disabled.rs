@@ -1,5 +1,7 @@
 //! The choices disabled on their own (#335): [`DisabledWhen`], and what a field shows and takes while some are.
 
+use std::collections::HashSet;
+
 use super::{ChoiceRenderer, ValidationError};
 
 /// Which choices of a field the user cannot choose, from the state, as Wicket's `AbstractChoice#isDisabled` (#335).
@@ -36,7 +38,7 @@ where
 /// The values of a field's disabled choices: the rules the fields here share with those of other crates.
 #[doc(hidden)]
 #[derive(Debug)]
-pub struct DisabledValues(Vec<String>);
+pub struct DisabledValues(HashSet<String>);
 
 impl DisabledValues {
     /// The values `renderer` gives those of `choices` that `disabled` says disabled.
@@ -57,7 +59,7 @@ impl DisabledValues {
 
     /// Whether the choice of value `value` is disabled.
     pub fn contains(&self, value: &str) -> bool {
-        self.0.iter().any(|disabled| disabled == value)
+        self.0.contains(value)
     }
 
     /// The value a field of one choice shows: that of `input`, the one the form kept, if any, else `held`, the
@@ -75,9 +77,9 @@ impl DisabledValues {
 
     /// The values a field of several choices shows: those of `input` that can be chosen, with the disabled ones the
     /// state holds, or all of `held`, the state's, without an `input`.
-    pub fn shown_several(&self, input: Option<&[String]>, held: Vec<String>) -> Vec<String> {
+    pub fn shown_several(&self, input: Option<&[String]>, held: Vec<String>) -> HashSet<String> {
         let Some(input) = input else {
-            return held;
+            return held.into_iter().collect();
         };
         let sent = input.iter().filter(|sent| !self.contains(sent)).cloned();
         sent.chain(held.into_iter().filter(|held| self.contains(held)))
@@ -120,16 +122,19 @@ impl DisabledValues {
     /// `not-a-choice` for a disabled choice the state does not hold.
     pub fn take_several<'a>(
         &self,
-        mut sent: Vec<&'a str>,
+        sent: impl IntoIterator<Item = &'a str>,
         held: &'a [String],
-    ) -> Result<Vec<&'a str>, ValidationError> {
-        if sent
+    ) -> Result<HashSet<&'a str>, ValidationError> {
+        let mut taken: HashSet<&str> = sent.into_iter().collect();
+        let kept: HashSet<&str> = held
             .iter()
-            .any(|sent| self.contains(sent) && !held.iter().any(|held| held == sent))
-        {
+            .map(String::as_str)
+            .filter(|held| self.contains(held))
+            .collect();
+        if taken.iter().any(|sent| self.contains(sent) && !kept.contains(sent)) {
             return Err(ValidationError::new("not-a-choice"));
         }
-        sent.extend(held.iter().map(String::as_str).filter(|held| self.contains(held)));
-        Ok(sent)
+        taken.extend(kept);
+        Ok(taken)
     }
 }

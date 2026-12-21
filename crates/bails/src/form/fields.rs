@@ -1,5 +1,6 @@
 //! The fields: [`TextField`], [`TextArea`], [`CheckBox`] and [`DropDownChoice`].
 
+use std::collections::HashSet;
 use std::fmt::Display;
 use std::future::ready;
 use std::marker::PhantomData;
@@ -995,7 +996,7 @@ pub(super) fn render_select<T, R: ChoiceRenderer<T>>(
     markup: &Markup,
     cx: &mut RenderContext<'_>,
     choices: &[T],
-    chosen: &[String],
+    chosen: &HashSet<String>,
     disabled: &DisabledValues,
     renderer: &R,
     groups: &impl ChoiceGroups<T>,
@@ -1092,7 +1093,7 @@ impl<L, M, R, D, K, W, G> DropDownChoice<L, M, R, D, K, W, G> {
             &DisabledOrGrouped(&self.disabled, &self.groups),
         );
         let held = self.lens.read(state, |value| self.renderer.value(value));
-        let chosen = Vec::from_iter(disabled.shown_one(cx.input(), held));
+        let chosen = HashSet::from_iter(disabled.shown_one(cx.input(), held));
         render_select(
             markup,
             cx,
