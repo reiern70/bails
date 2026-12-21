@@ -46,7 +46,7 @@ pub struct UploadRecord {
     /// The upload's id.
     pub id: UploadId,
     /// The key of the session that made it ([`SessionKey`](bails::SessionKey)), the only one that may go on with it,
-    /// read it, or give it to a form.
+    /// read it, or give it to a form, but for an upload of an [owner](Self::owner), whose sessions all may.
     pub session: String,
     /// The owner its field named ([`UploadField::owner`](super::UploadField::owner)); `None` for its session.
     #[serde(default)]

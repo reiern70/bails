@@ -75,8 +75,10 @@
 //! request's own session, so a grant copied into another session is refused, and keeps the upload with the session's
 //! key and the grant's limits. Then the pieces come by `PATCH` to the upload's URL, `HEAD` tells how far it got after
 //! a pause or a broken connection, and `DELETE` cancels it (the termination of tus). Each request must come from the
-//! session that made the upload: another session's is told there is no such upload. Requests that change things come
-//! from the page's own site with the session's request token, as events do.
+//! session that made the upload: another session's is told there is no such upload. An upload of an
+//! [owner](UploadField::owner) goes on in any session whose request carries the grant of a field of that owner for the
+//! same field or context (#1176), as for a user signed in again or on another computer. Requests that change things
+//! come from the page's own site with the session's request token, as events do.
 //!
 //! The limits are checked on every piece: the size the upload said, which may be no larger than the field's largest,
 //! and no piece past it; the type, told by the content once its first bytes came ([`FileType`]), and for text by every
@@ -84,8 +86,8 @@
 //! deleted at once. The answers name what was refused in the header `Antilia-Upload-Error`, with the key of its
 //! text, which the field writes into the page.
 //!
-//! On a submit, the field takes the uploads the browser names, each finished, made by the same session for the field
-//! itself, and within its limits; any other id, such as one made up, is the field's error.
+//! On a submit, the field takes the uploads the browser names, each finished, made by the same session, or of the
+//! field's owner, for the field itself, and within its limits; any other id, such as one made up, is the field's error.
 //!
 //! # Files sent whole
 //!
@@ -99,7 +101,8 @@
 //! # Expiry
 //!
 //! An upload not finished, or finished and not taken by a handler, is deleted [an hour](UploadsBuilder::expiry) after
-//! its last piece. The server looks for those at most once a minute, as requests come; [`Uploads::sweep`] does it
+//! its last piece, one of an owner the application names after its [own expiry](UploadsBuilder::owner_expiry). The
+//! server looks for those at most once a minute, as requests come; [`Uploads::sweep`] does it
 //! when the application wants, as from a timer.
 
 mod field;
@@ -192,6 +195,7 @@ struct Inner {
     store: Box<dyn UploadStore>,
     key: [u8; 32],
     expiry: Duration,
+    owner_expiry: Duration,
     grant_expiry: Duration,
     chunk_size: u64,
     max_unfinished: usize,
@@ -228,6 +232,7 @@ impl Uploads {
             store: Box::new(store),
             key: None,
             expiry: Duration::from_secs(60 * 60),
+            owner_expiry: None,
             grant_expiry: Duration::from_secs(12 * 60 * 60),
             chunk_size: 1024 * 1024,
             max_unfinished: 10,
@@ -318,7 +323,17 @@ impl Uploads {
 
     /// Whether `record` expired at `now`, in seconds since 1970.
     pub(crate) fn expired(&self, record: &UploadRecord, now: u64) -> bool {
-        record.touched.saturating_add(self.inner.expiry.as_secs()) <= now
+        self.expires(record) <= now
+    }
+
+    /// When `record` expires, in seconds since 1970.
+    pub(crate) fn expires(&self, record: &UploadRecord) -> u64 {
+        let kept = if record.owner.is_some() {
+            self.inner.owner_expiry
+        } else {
+            self.inner.expiry
+        };
+        record.touched.saturating_add(kept.as_secs())
     }
 
     /// Marks upload `id` as in use, until the guard goes; `None` while another request uses it.
@@ -425,7 +440,8 @@ impl Uploads {
     }
 }
 
-/// Whom uploads belong to, for their limits and lists (#406); an upload goes on only in the session that made it.
+/// Whom uploads belong to, for their limits and lists (#406); one the application names goes on in any of its sessions
+/// (#1176).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Owner {
     /// The session that made the uploads, for fields that name no owner.
@@ -491,6 +507,7 @@ pub struct UploadsBuilder {
     store: Box<dyn UploadStore>,
     key: Option<[u8; 32]>,
     expiry: Duration,
+    owner_expiry: Option<Duration>,
     grant_expiry: Duration,
     chunk_size: u64,
     max_unfinished: usize,
@@ -516,6 +533,13 @@ impl UploadsBuilder {
     /// How long an upload is kept after its last piece came, unless a handler takes it: one hour by default.
     pub fn expiry(mut self, expiry: Duration) -> Self {
         self.expiry = expiry;
+        self
+    }
+
+    /// How long an upload of an owner the application names ([`UploadField::owner`]) is kept after its last piece came,
+    /// which its owner may come back to in a later session: the [expiry](Self::expiry) by default.
+    pub fn owner_expiry(mut self, expiry: Duration) -> Self {
+        self.owner_expiry = Some(expiry);
         self
     }
 
@@ -571,6 +595,7 @@ impl UploadsBuilder {
                 store: self.store,
                 key,
                 expiry: self.expiry,
+                owner_expiry: self.owner_expiry.unwrap_or(self.expiry),
                 grant_expiry: self.grant_expiry,
                 chunk_size: self.chunk_size,
                 max_unfinished: self.max_unfinished,

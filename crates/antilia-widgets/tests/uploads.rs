@@ -359,6 +359,46 @@ impl Page for TripPage {
     }
 }
 
+/// The trip of Ana, signed in: her uploads go on in any of her sessions (#1176), her photos in their context.
+struct JourneyPage;
+
+impl Page for JourneyPage {
+    type Params = ();
+    type State = Album;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Album> {
+        Ok(Album::default())
+    }
+
+    fn build(_album: &Album) -> Box<dyn Component<Album>> {
+        Box::new(AlbumView {
+            saved: Label::new(|album: &Album| album.saved.join(", ")),
+            logout: Link::new(|_: &mut Album, cx| cx.end_session()),
+            messages: FeedbackPanel::new(),
+            form: Form::new(album_view::Form {
+                title: TextField::new(lens!(Album => title)),
+                photos: UploadField::new(lens!(Album => photos))
+                    .leaving_without_asking()
+                    .types(&[FileType::Png])
+                    .owner("ana")
+                    .context("journey"),
+                notes: UploadField::new(lens!(Album => notes))
+                    .leaving_without_asking()
+                    .owner("ana"),
+                save: Button::new(|album: &mut Album, _| {
+                    let names: Vec<String> = album
+                        .photos
+                        .iter()
+                        .chain(&album.notes)
+                        .map(|upload| upload.name().to_owned())
+                        .collect();
+                    album.saved = names;
+                }),
+            }),
+        })
+    }
+}
+
 /// What the handlers of the page `HeardPage` heard, in their order.
 #[derive(Clone, Default)]
 struct Heard(Arc<Mutex<Vec<String>>>);
@@ -446,6 +486,7 @@ fn setup(name: &str, uploads: impl FnOnce(DiskStore) -> Uploads) -> Setup {
         .mount::<SettingsPage>("/settings")
         .mount::<ButtonPage>("/button")
         .mount::<TripPage>("/trip")
+        .mount::<JourneyPage>("/journey")
         .mount::<AcceptPage>("/accept")
         .mount::<HeardPage>("/heard")
         .texts(texts)
@@ -599,6 +640,11 @@ impl Uploader {
 
     async fn head(&mut self, url: &str) -> Answered {
         self.send(Method::HEAD, url, &[], b"").await
+    }
+
+    /// `url` with the field's grant, as the uploader adds it to each request.
+    fn granted(&self, url: &str) -> String {
+        format!("{url}?grant={}", self.grant)
     }
 }
 
@@ -1229,6 +1275,127 @@ async fn after_a_logout_the_same_browser_reaches_none_of_the_uploads_it_started(
     );
     assert_eq!(tester.element("saved").unwrap().text(), "");
     assert!(!tester.html().contains(&done) && !tester.html().contains("b.png"));
+}
+
+#[tokio::test]
+async fn an_upload_of_an_owner_goes_on_in_another_of_its_sessions_whose_fields_take_it() {
+    let setup = setup("follows", Uploads::new);
+    let mut desk = Tester::new(setup.app.clone());
+    desk.start::<JourneyPage>(()).await;
+    let mut there = Uploader::of(&desk, "form:photos");
+    let answer = there.start_told(PNG.len() as u64, "sea.png", "image/png", 7).await;
+    let url = answer.header("location").unwrap().to_owned();
+    assert_eq!(there.patch(&url, 0, &PNG[..16]).await.status, StatusCode::NO_CONTENT);
+    let sea = id_of(&url);
+    let mut written = Uploader::of(&desk, "form:notes");
+    let notes = written.started(6, "notes.txt").await;
+    assert_eq!(written.patch(&notes, 0, b"Sun").await.status, StatusCode::NO_CONTENT);
+
+    // Signed in again, as on another computer: the field of the context offers the photo, and goes on with it with
+    // its grant.
+    let mut laptop = Tester::new(setup.app.clone());
+    laptop.start::<JourneyPage>(()).await;
+    assert!(offers(&laptop, "form:photos", &sea));
+    let mut here = Uploader::of(&laptop, "form:photos");
+    assert_eq!(here.head(&url).await.status, StatusCode::NOT_FOUND, "without the grant");
+    let granted = here.granted(&url);
+    let told = here.head(&granted).await;
+    assert_eq!(told.status, StatusCode::OK);
+    assert_eq!(told.header("upload-offset"), Some("16"));
+    assert_eq!(
+        here.patch(&granted, 16, &PNG[16..]).await.status,
+        StatusCode::NO_CONTENT
+    );
+    // A field without a context goes on with the uploads of its own alone, as the browser remembers them.
+    let elsewhere = here.granted(&notes);
+    assert_eq!(
+        here.head(&elsewhere).await.status,
+        StatusCode::NOT_FOUND,
+        "another field's"
+    );
+    let mut rewritten = Uploader::of(&laptop, "form:notes");
+    let granted = rewritten.granted(&notes);
+    assert_eq!(
+        rewritten.patch(&granted, 3, b"ny.").await.status,
+        StatusCode::NO_CONTENT
+    );
+
+    // A session that names no owner, or her grant in it: there is no such upload.
+    let other = visit(&setup).await;
+    let mut stranger = Uploader::of(&other, "form:photos");
+    let theirs = stranger.granted(&url);
+    assert_eq!(stranger.head(&theirs).await.status, StatusCode::NOT_FOUND);
+    stranger.grant = here.grant.clone();
+    let stolen = stranger.granted(&url);
+    assert_eq!(
+        stranger.head(&stolen).await.status,
+        StatusCode::NOT_FOUND,
+        "a grant of another session"
+    );
+    assert_eq!(
+        stranger.send(Method::DELETE, &stolen, &[], b"").await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    laptop
+        .fire_with(
+            "form",
+            "submit",
+            &[
+                ("title", "Sea"),
+                ("photos", &sea),
+                ("notes", &id_of(&notes)),
+                ("save", ""),
+            ],
+        )
+        .await;
+    laptop
+        .assert_feedback("messages", &[])
+        .assert_text("saved", "sea.png, notes.txt");
+    let mut other = other;
+    other
+        .fire_with("form", "submit", &[("title", "Sea"), ("photos", &sea), ("save", "")])
+        .await;
+    other.assert_feedback(
+        "messages",
+        &["An upload is not finished, or no longer there: choose its file again."],
+    );
+}
+
+#[tokio::test]
+async fn an_upload_of_an_owner_is_kept_for_the_owners_expiry() {
+    let day = 24 * 60 * 60;
+    let setup = setup("owner-expiry", |store| {
+        Uploads::builder(store).owner_expiry(Duration::from_secs(day)).build()
+    });
+    let mut desk = Tester::new(setup.app.clone());
+    desk.start::<JourneyPage>(()).await;
+    let mut hers = Uploader::of(&desk, "form:notes");
+    let kept = hers.started(6, "notes.txt").await;
+    let tester = visit(&setup).await;
+    let mut sessions = Uploader::of(&tester, "form:notes");
+    let gone = sessions.started(6, "notes.txt").await;
+    for url in [&kept, &gone] {
+        let mut older = record(&setup, url).unwrap();
+        older.touched -= 2 * 60 * 60;
+        setup.uploads.store().update(&older).unwrap();
+    }
+
+    assert_eq!(setup.uploads.sweep().unwrap(), 1);
+    assert!(record(&setup, &gone).is_none());
+    let told = hers.head(&kept).await;
+    assert_eq!(told.status, StatusCode::OK);
+    let expires = httpdate::parse_http_date(told.header("upload-expires").unwrap()).unwrap();
+    let touched = record(&setup, &kept).unwrap().touched;
+    assert_eq!(
+        expires,
+        std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(touched + day)
+    );
+    let mut older = record(&setup, &kept).unwrap();
+    older.touched -= day;
+    setup.uploads.store().update(&older).unwrap();
+    assert_eq!(hers.head(&kept).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(setup.uploads.sweep().unwrap(), 1);
 }
 
 #[tokio::test]

@@ -167,7 +167,8 @@ impl<S, L, K> UploadField<S, L, K> {
         self
     }
 
-    /// The same field, whose uploads belong to `owner`, written signed into the page; else to the session.
+    /// The same field, whose uploads belong to `owner`, written signed into the page; else to the session. The owner's
+    /// uploads go on in any of its sessions, and its fields take them (#1176): `owner` is the signed-in user's own.
     pub fn owner(mut self, owner: impl Into<String>) -> Self {
         self.owner = Some(owner.into());
         self
@@ -258,11 +259,12 @@ impl<S, L, K> UploadField<S, L, K> {
         self
     }
 
-    /// Whether the field at `path` takes `record` from the session `session`: finished, not expired, made by the
-    /// session for the field, or for a field of its context, and within the field's limits.
+    /// Whether the field at `path` takes `record` from the session `session`: finished, not expired, the session's,
+    /// or of the field's owner in any session, for the field, or for a field of its context, and within the field's
+    /// limits.
     fn takes(&self, uploads: &Uploads, record: &UploadRecord, session: &str, path: &str) -> bool {
         record.is_finished()
-            && record.session == session
+            && super::belongs(record, session, self.owner.as_deref())
             && self.reaches(record, path)
             && !uploads.expired(record, now())
             && record.length <= self.max_size
@@ -277,8 +279,8 @@ impl<S, L, K> UploadField<S, L, K> {
         }
     }
 
-    /// The uploads unfinished the field at `path` offers to go on with as the page of `session` loads: its owner's,
-    /// made in the session for a field of its context, which the session goes on with, within the field's limits, the
+    /// The uploads unfinished the field at `path` offers to go on with as the page of `session` loads: its owner's, in
+    /// any of the owner's sessions, else the session's, for a field of its context, within the field's limits, the
     /// earliest first. A field without a context offers those the browser remembers alone.
     fn offered(&self, uploads: &Uploads, session: &str, path: &str) -> Vec<UploadRecord> {
         if self.context.is_none() || !(self.remember && self.recall) {
@@ -296,7 +298,6 @@ impl<S, L, K> UploadField<S, L, K> {
             .into_iter()
             .filter(|record| {
                 !record.is_finished()
-                    && record.session == session
                     && super::belongs(record, session, self.owner.as_deref())
                     && self.reaches(record, path)
                     && !uploads.expired(record, now)
