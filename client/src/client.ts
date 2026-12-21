@@ -2240,8 +2240,21 @@ export class Client {
 			if (target.origin !== this.#environment.window.location.origin) {
 				sendNoReferrer(this.#document);
 			}
+			const { window } = this.#environment;
+			const here = new URL(window.location.href);
 			this.#leave();
 			this.#environment.assign(answer.redirect);
+			// To a URL that differs only in its fragment the browser scrolls and loads nothing (#1385), while after a `303`
+			// it loads the page and goes to the place: not back to where the page was scrolled, as after a reload.
+			if (
+				target.href.includes('#') &&
+				target.origin === here.origin &&
+				target.pathname === here.pathname &&
+				target.search === here.search
+			) {
+				window.history.scrollRestoration = 'manual';
+				this.#environment.reload();
+			}
 			return;
 		}
 		if (answer.reload === true) {

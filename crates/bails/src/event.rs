@@ -1082,6 +1082,18 @@ impl<'r> EventContext<'r> {
         Ok(())
     }
 
+    /// Sends the browser to page `P` as [`redirect`](Self::redirect) does, to the place within it that `fragment` names
+    /// (#1385), as the `id` of an element: `payment` for `/orders/7#payment`. It is percent-encoded here; an empty one
+    /// is none.
+    pub fn redirect_to_fragment<P: DataPage>(&mut self, params: P::Params, fragment: &str) -> Result<()> {
+        self.redirect::<P>(params)?;
+        self.redirect = self
+            .redirect
+            .take()
+            .map(|url| crate::app::routes::with_fragment(url, fragment));
+        Ok(())
+    }
+
     /// Sends the browser to page `P` as [`redirect`](Self::redirect) does, with the `state` it shows in place of the one
     /// its `init` makes (#1136), as Wicket's `setResponsePage(page)`: what does not go into a URL, as an order not saved
     /// yet or the [page to go back to](Self::page_reference). `params` are its URL's: the page starts again from them

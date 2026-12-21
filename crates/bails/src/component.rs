@@ -2305,7 +2305,20 @@ impl<'r> RenderContext<'r> {
                 let (route, written) = routes.written_of_name(link.page(), link.query())?;
                 self.current_link(routes, route, written)
             })
+            .map(|(url, current)| (crate::app::routes::with_fragment(url, link.fragment()), current))
             .map_err(|error| Error::new(error.kind(), format!("at {}: {}", link.location(), error.message())))
+    }
+
+    /// The place within the page of the component nearest to this one that carries `handle` (#1385): `#bails-comments`.
+    pub(crate) fn url_of_component(&self, handle: crate::Handle) -> Result<String> {
+        let panels = self.panels.ok_or_else(|| {
+            Error::new(
+                ErrorKind::Internal,
+                "the component a handle names is known only in an application's pages",
+            )
+        })?;
+        let id = panels.element_id(handle, &self.path)?;
+        Ok(crate::app::routes::with_fragment(String::new(), &id))
     }
 
     /// The URL of the page at `route` that writes `written`, and whether the page being rendered is at it.

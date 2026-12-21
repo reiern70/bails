@@ -2,13 +2,15 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
 use super::{FormPart, outside::FormPlace};
 use crate::component::{Child, shown};
+use crate::handle::Handle;
 use crate::path::PathError;
 use crate::text::Scope as TextScope;
 use crate::{
@@ -804,6 +806,26 @@ pub(crate) trait PagePanels: Sync {
 
     /// Where the form at `path` is (#1153); `None` when the page has no form there.
     fn form(&self, path: &ComponentPath) -> Option<FormPlace>;
+
+    /// The id of the element of the component nearest to `from` that carries `handle` (#1385), as an error when there
+    /// is none, or not only one.
+    fn element_id(&self, handle: Handle, from: &ComponentPath) -> Result<String>;
+}
+
+/// The id of the element of the component at `rest` from `component`, on the way to the one at `path`.
+fn element_id_at<S>(
+    component: &dyn Component<S>,
+    markup: &Markup,
+    path: &ComponentPath,
+    rest: &[&str],
+    state: &S,
+) -> Option<String> {
+    let here = path.prefix(path.depth() - rest.len());
+    let Some((id, rest)) = rest.split_first() else {
+        return Some(id_of(markup, here));
+    };
+    let child = configure::asking(markup, here, || component.child(markup, state, id))?;
+    element_id_at(child.component(), child.markup(), path, rest, state)
 }
 
 /// The form at `rest` from `component`, on the way to the one at `path`, inside the `<form>` of the id `outermost`.
@@ -845,6 +867,8 @@ pub(crate) struct Panels<'a, S> {
     look: (Language, Option<Style>),
     /// The components the Ajax answer renders; `None` when the whole page shows the messages.
     rendered: Option<&'a [ComponentPath]>,
+    /// The components that carry each handle asked for (#1385), found once for all the links of a list.
+    carriers: Mutex<HashMap<Handle, Vec<ComponentPath>>>,
 }
 
 impl<'a, S> Panels<'a, S> {
@@ -854,6 +878,7 @@ impl<'a, S> Panels<'a, S> {
             state,
             look,
             rendered: None,
+            carriers: Mutex::default(),
         }
     }
 
@@ -999,6 +1024,38 @@ impl<S: Sync> PagePanels for Panels<'_, S> {
         let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
         let segments: Vec<&str> = path.segments().collect();
         form_at(self.root, Markup::empty(), path, &segments, self.state, None)
+    }
+
+    fn element_id(&self, handle: Handle, from: &ComponentPath) -> Result<String> {
+        let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
+        let known = self
+            .carriers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&handle)
+            .cloned();
+        let carriers = match known {
+            Some(carriers) => carriers,
+            None => {
+                let found = crate::hooks::carriers(self.root, self.state, &[handle])?.concat();
+                let mut carriers = self.carriers.lock().unwrap_or_else(PoisonError::into_inner);
+                carriers.insert(handle, found.clone());
+                found
+            }
+        };
+        let nearest = handle.nearest(&carriers, from)?;
+        let [path] = nearest.as_slice() else {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "{} components are as near to `{from}`: a link goes to one",
+                    nearest.len()
+                ),
+            ));
+        };
+        let segments: Vec<&str> = path.segments().collect();
+        element_id_at(self.root, Markup::empty(), path, &segments, self.state)
+            .ok_or_else(|| Error::new(ErrorKind::Internal, format!("the page has no component at `{path}`")))
     }
 }
 

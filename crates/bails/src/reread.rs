@@ -786,6 +786,7 @@ fn page_attribute(attribute: &bails_template::template::PageAttribute) -> PageAt
         attribute.current_disabled,
         leak_str(&format!("{}:{}:{}", attribute.label, attribute.line, attribute.column)),
     )
+    .with_fragment(leak_str(&attribute.fragment))
 }
 
 /// The `LabelFor` of a `bails:for` (#316).

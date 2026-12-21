@@ -556,7 +556,8 @@ async#apply(answer,since,signal,submitted=false,sent=null){if(!isAnswer(answer))
 if(typeof answer.redirect==='string'){if(isProtocolRelative(answer.redirect)){console.error(`Bails: the answer sends the browser to "${answer.redirect}", another host's URL without a scheme, so the page stays`,);return;}
 const target=webUrl(answer.redirect,this.#document.baseURI);if(target===null){console.error(`Bails: the answer sends the browser to "${answer.redirect}", which is not the URL of a page, so the page stays`,);return;}
 if(target.origin!==this.#environment.window.location.origin){sendNoReferrer(this.#document);}
-this.#leave();this.#environment.assign(answer.redirect);return;}
+const{window}=this.#environment;const here=new URL(window.location.href);this.#leave();this.#environment.assign(answer.redirect);if(target.href.includes('#')&&target.origin===here.origin&&target.pathname===here.pathname&&target.search===here.search){window.history.scrollRestoration='manual';this.#environment.reload();}
+return;}
 if(answer.reload===true){this.#leave();this.#environment.reload();return;}
 if(typeof answer.state==='string'){setMeta(this.#document,STATE_FIELD,answer.state);keepVersion(this.#document,answer.state);}
 if(typeof answer.mark==='string'&&meta(this.#document,MARK_META)===''){setMeta(this.#document,MARK_META,answer.mark);}
