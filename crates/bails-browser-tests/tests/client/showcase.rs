@@ -2106,11 +2106,6 @@ async fn the_focus_put_on_a_grid_stays_when_it_is_rendered_again() {
     }
 }
 
-/// Whether the table of the page is marked wider than its parent only while it is.
-const MEASURED: &str = "(() => { const table = document.querySelector('table[data-antilia-table]'); \
-    return table.classList.contains('antilia-resizable-columns-wider') === \
-    table.offsetWidth > table.parentElement.clientWidth + 1; })()";
-
 /// How the grid of the page looks, as a script whose value is a string: the colors, fonts and spacing of its
 /// navigation, headers, rows, the first selected, footer and selection count, and where its actions are.
 const GRID_LOOK: &str = r#"(() => {
@@ -2209,15 +2204,14 @@ async fn the_bean_grid_does_and_looks_as_the_json_grid_in_light_and_dark() {
             grid_after(&tab, "the first row selected").await;
             // The mouse away from the rows, which it would light up.
             tab.hover(&by_path("demo_title")).await;
+            // Before the picture of the whole page, which leaves the window wider, its columns not yet fitted to it.
+            looks.push(tab.eval::<String>(GRID_LOOK).await);
             let picture = tab
                 .page()
                 .screenshot(ScreenshotParams::builder().full_page(true).build())
                 .await
                 .expect("a picture of the page");
             std::fs::write(pictures.join(format!("{grid}-{theme}.png")), picture).expect("the picture saved");
-            // The picture of the whole page may widen the window, after which the table is measured again.
-            tab.wait_for(MEASURED).await;
-            looks.push(tab.eval::<String>(GRID_LOOK).await);
         }
         assert_eq!(
             looks[1], looks[0],
