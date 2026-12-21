@@ -68,7 +68,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::ajax::{AjaxResponse, Call};
-use crate::{BoxFuture, Error, ErrorKind, Result, SessionKey};
+use crate::{BoxFuture, ComponentPath, Error, ErrorKind, Result, SessionKey};
 
 /// The path of the connection a page receives its pushes through: `GET /_bails/push?t=<token>&t=<token>`, as server-sent
 /// events.
@@ -243,7 +243,7 @@ impl From<PageKey> for Audience {
 /// topics to fire. Sent as JSON, one object of the protocol (`docs/ajax-protocol.md`, "Push").
 ///
 /// The page applies it in this order, in order with the answers to its requests: `redirect` or `reload`; then the
-/// answer's `head`, `updates`, `focus` and `append`; then the `messages`, to the `Bails.onMessage` listeners; then the
+/// answer's `head`, `updates`, `removals`, `focus` and `append`; then the `messages`, to the `Bails.onMessage` listeners; then the
 /// topics of `fire`, whose elements send their events.
 ///
 /// A push to a topic, or to a session, is the same for every page it reaches: what depends on the page or the user goes
@@ -303,6 +303,14 @@ impl Push {
             },
             ..Self::default()
         }
+    }
+
+    /// The same push, which also takes the element of the component at `path`, the one with its
+    /// [markup id](ComponentPath::markup_id), out of the pages that have it (#1393). The state of those pages stays as
+    /// it is, so what they show has to come from data the row left too.
+    pub fn remove(mut self, path: &ComponentPath) -> Self {
+        self.answer.removals.push(path.markup_id());
+        self
     }
 
     /// The same push, which also calls the function the page's scripts registered under `name`, with `args`.

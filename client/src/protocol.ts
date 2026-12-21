@@ -363,6 +363,8 @@ export interface Answer {
 	/** The functions to call before the updates are applied (#186). */
 	prepend?: Call[];
 	updates?: Update[];
+	/** The markup ids of the elements to take out of the page after the updates (#1393). */
+	removals?: string[];
 	/** The classes the labels of the controls in the updates have, of `LABEL_CLASSES`, by the control's id (#1158). */
 	labels?: Record<string, string>;
 	focus?: string;

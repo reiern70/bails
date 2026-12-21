@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "state": "7f3a.5",
+  "url": "/inbox?s=7f3a.5",
+  "updates": [
+    { "id": "bails-count", "html": "<span id=\"bails-count\">2</span>" }
+  ],
+  "removals": ["bails-list:2", "bails-list:9"]
+}

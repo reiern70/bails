@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use crate::ajax::{AjaxResponse, Call, Place, Update};
 use crate::app::routes::Routes;
 use crate::component::{Beside, OwnId, shows, unescape, warn_once};
-use crate::event::{Placed, Requested};
+use crate::event::{Placed, Removal, Requested};
 use crate::form::{Feedback, FormPart, PagePanels, Panels};
 use crate::given::{Gifts, Given};
 use crate::handle::{Address, Handle};
@@ -67,6 +67,10 @@ pub(crate) struct Wanted {
     calls: Vec<Call>,
     /// Where the elements of the components rendered go when the page lacks them, by the components' paths (#409).
     places: HashMap<ComponentPath, Place>,
+    /// The components asked to leave the page (#1393), whose handles are not looked for yet.
+    removing: Vec<Removal>,
+    /// The paths of the components whose elements leave the page.
+    removals: Vec<ComponentPath>,
 }
 
 /// A component the answer renders or focuses.
@@ -106,6 +110,7 @@ impl Wanted {
             prepended: requested.prepended,
             calls: requested.calls,
             places,
+            removing: requested.removals,
             ..Self::default()
         };
         for path in updates {
@@ -121,11 +126,7 @@ impl Wanted {
     /// place of those it holds. `lenient`: see [`Target::lenient`].
     pub(crate) fn add(&mut self, path: ComponentPath, lenient: bool) {
         let text = path.as_str();
-        let held = (1..=path.depth()).find_map(|depth| {
-            let around = path.prefix(depth);
-            Some((around.len(), *self.positions.get(around)?))
-        });
-        if let Some((len, at)) = held {
+        if let Some((len, at)) = self.held(&path) {
             if len == text.len()
                 && let Some(held) = &mut self.updates[at]
             {
@@ -149,12 +150,61 @@ impl Wanted {
         self.updates.push(Some(Target { path, lenient }));
     }
 
+    /// The length of the path of the component to render that is at `path` or holds it, and where it is in `updates`.
+    fn held(&self, path: &ComponentPath) -> Option<(usize, usize)> {
+        (1..=path.depth()).find_map(|depth| {
+            let around = path.prefix(depth);
+            Some((around.len(), *self.positions.get(around)?))
+        })
+    }
+
+    /// The markup ids of the elements that leave the page (#1393), but for those of the components the answer renders
+    /// from `root`; development warns of one the page still shows.
+    fn removed<S>(&self, root: &dyn Component<S>, state: &S, mode: Mode) -> Result<Vec<String>> {
+        let mut ids = Vec::with_capacity(self.removals.len());
+        for path in &self.removals {
+            let held = self.held(path).is_some();
+            if (held || mode == Mode::Development)
+                && let Some(visible) = there(root, state, path)?
+            {
+                if held {
+                    continue;
+                }
+                if visible {
+                    tracing::warn!(
+                        "the Ajax answer takes `{path}` out of the page, but the state still has it: the next render \
+                         around it brings it back"
+                    );
+                }
+            }
+            ids.push(path.markup_id());
+        }
+        Ok(ids)
+    }
+
     /// Puts the element of the component `placed` names where it says, unless a place was asked for before for it;
     /// `find` gives the path of the component that carries a handle.
     pub(crate) fn place(&mut self, placed: &Placed, find: &dyn Fn(Handle) -> Result<ComponentPath>) -> Result<()> {
         let (path, place) = place(placed, find)?;
         self.places.entry(path).or_insert(place);
         Ok(())
+    }
+
+    /// Has what `removal` names leave the page (#1393).
+    pub(crate) fn removing(&mut self, removal: Removal) {
+        self.removing.push(removal);
+    }
+
+    /// The components asked to leave the page, for [`remove`](Self::remove) to give back their paths.
+    pub(crate) fn take_removing(&mut self) -> Vec<Removal> {
+        std::mem::take(&mut self.removing)
+    }
+
+    /// Takes the element of the component at `path` out of the page (#1393).
+    pub(crate) fn remove(&mut self, path: ComponentPath) {
+        if !self.removals.contains(&path) {
+            self.removals.push(path);
+        }
     }
 
     /// Moves the focus to the component at `path`, in place of the one asked for before.
@@ -231,10 +281,12 @@ impl Wanted {
             Some(target) => focus(root, state, target, rendering.mode)?,
             None => None,
         };
+        let removals = self.removed(root, state, rendering.mode)?;
         Ok(Some(AjaxResponse {
             head: head.into_items(),
             prepend: self.prepended,
             updates,
+            removals,
             labels,
             focus,
             append: self.calls,
@@ -486,6 +538,23 @@ fn focus<S>(root: &dyn Component<S>, state: &S, target: &Target, mode: Mode) -> 
         });
     }
     Ok(found)
+}
+
+/// Whether the component at `path` is visible, `None` when the page has none there.
+fn there<S>(root: &dyn Component<S>, state: &S, path: &ComponentPath) -> Result<Option<bool>> {
+    let target = Target {
+        path: path.clone(),
+        lenient: true,
+    };
+    let mut there = Ok(None);
+    walk(root, state, &[&target], false, false, &mut |_, reached| match reached {
+        Ok(Reached::Leaf(leaf)) => {
+            there = Ok(Some(crate::configure::visible(leaf.component, path.as_str(), state)));
+        }
+        Ok(_) => {}
+        Err(error) => there = Err(error),
+    });
+    there
 }
 
 /// Where a walk to a component ends.
@@ -846,6 +915,7 @@ mod tests {
             visits: Vec::new(),
             updates: vec!["count".into(), String::new()],
             places: Vec::new(),
+            removals: Vec::new(),
             focus: None,
             prepended: Vec::new(),
             calls: Vec::new(),
@@ -861,6 +931,7 @@ mod tests {
             visits: Vec::new(),
             updates: vec!["form::name".into()],
             places: Vec::new(),
+            removals: Vec::new(),
             focus: None,
             prepended: Vec::new(),
             calls: Vec::new(),

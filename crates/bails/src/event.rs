@@ -305,6 +305,8 @@ pub struct EventContext<'r> {
     visits: Vec<(Address, AnswerVisitor)>,
     /// Where the components added the page lacks go (#409), all named by their paths.
     places: Vec<Placed>,
+    /// The components whose elements leave the page (#1393).
+    removals: Vec<Removal>,
     focus: Option<String>,
     /// The calls asked for, in order, each with whether it follows the browser to the next page it shows (#63).
     calls: Vec<(Call, bool)>,
@@ -433,6 +435,18 @@ impl Placed {
     }
 }
 
+/// A component whose element leaves the page (#1393).
+pub(crate) struct Removal {
+    /// It, or the one it is below. A handle is looked for on the page the event came from, which still had it.
+    pub(crate) component: Address,
+    /// The path below `component` of the one meant, in place of its own.
+    pub(crate) inner: Option<String>,
+    /// The component that asks, to which a handle's nearest are meant.
+    pub(crate) from: ComponentPath,
+    /// Whether a handle no component carried is left out, as an Ajax listener's; else it is an error.
+    pub(crate) lenient: bool,
+}
+
 /// What a handler asked the Ajax answer for by [handles](Handle) (#1373), which the tree of the page, as the event
 /// leaves it, resolves.
 #[derive(Default)]
@@ -461,6 +475,8 @@ pub(crate) struct Requested {
     pub(crate) visits: Vec<(Address, AnswerVisitor)>,
     /// Where the components the page lacks go (#409), all named by their paths.
     pub(crate) places: Vec<Placed>,
+    /// The components whose elements leave the page (#1393).
+    pub(crate) removals: Vec<Removal>,
     pub(crate) focus: Option<String>,
     pub(crate) prepended: Vec<Call>,
     pub(crate) calls: Vec<Call>,
@@ -521,6 +537,7 @@ impl<'r> EventContext<'r> {
             by_handle: ByHandle::default(),
             visits: Vec::new(),
             places: Vec::new(),
+            removals: Vec::new(),
             focus: None,
             calls: Vec::new(),
             prepended: Vec::new(),
@@ -1177,6 +1194,49 @@ impl<'r> EventContext<'r> {
         } else {
             self.places.push(placed);
         }
+    }
+
+    /// Takes the element of the component at `path` out of the page, once the state has lost it, without rendering what
+    /// is around it (#1393), and [keeps the page](Self::keep_page) (#10): Wicket's `AjaxListPanel.delete`. The element is
+    /// the one with the [markup id](ComponentPath::markup_id) of the path; one the page lacks is skipped.
+    ///
+    /// ```
+    /// # use bails::EventContext;
+    /// # struct Inbox { messages: Vec<u32> }
+    /// fn delete(inbox: &mut Inbox, key: u32, cx: &mut EventContext<'_>) {
+    ///     inbox.messages.retain(|message| *message != key);
+    ///     cx.remove(format!("messages:{key}"));
+    /// }
+    /// ```
+    ///
+    /// A [`Handle`] in place of the path names the component that carried it on the page the event came from: of
+    /// several, those nearest to the component whose event runs, as a row's own link means its row.
+    ///
+    /// - An answer that renders the component too, by itself or within another, keeps it.
+    /// - One that is still in the state leaves the page until a render brings it back, which development warns of.
+    /// - When a form refuses its input, the state goes back, so nothing leaves the page.
+    /// - The focus moves on to what is beside the element when it was in it, unless [`focus`](Self::focus) moves it.
+    ///
+    /// A malformed path, the page's root and a handle no component carried are errors of kind
+    /// [`Internal`](crate::ErrorKind::Internal) when the answer is written.
+    pub fn remove(&mut self, component: impl Named) {
+        self.removes(component.address(), None);
+    }
+
+    /// [Removes](Self::remove) the component at `inner` below `component`, as the row of a list of one's own:
+    /// `cx.remove_inside(&orders, "rows:12")` (#1393).
+    pub fn remove_inside(&mut self, component: impl Named, inner: impl AsRef<str>) {
+        self.removes(component.address(), Some(inner.as_ref().to_owned()));
+    }
+
+    fn removes(&mut self, component: Address, inner: Option<String>) {
+        self.keep = true;
+        self.removals.push(Removal {
+            component,
+            inner,
+            from: self.path.clone(),
+            lenient: false,
+        });
     }
 
     /// Compresses the Ajax answer to the event as `compression` says (#768), in place of what the page or the
@@ -1918,6 +1978,7 @@ impl<'r> EventContext<'r> {
             by_handle: std::mem::take(&mut self.by_handle),
             visits: std::mem::take(&mut self.visits),
             places: std::mem::take(&mut self.places),
+            removals: std::mem::take(&mut self.removals),
             focus: self.focus.take(),
             prepended: std::mem::take(&mut self.prepended),
             calls: std::mem::take(&mut self.calls)

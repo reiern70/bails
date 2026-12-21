@@ -93,6 +93,7 @@ import {
 	type Update
 } from './protocol.ts';
 import { PushConnection, type OpenEvents, type OpenSocket } from './push.ts';
+import { removeElements } from './removal.ts';
 import { Selectors } from './selectors.ts';
 import { TabGuard, tabEnvironment, tabId, type TabEnvironment, type Verdict } from './tabs.ts';
 import { Topic, Topics, type Subscriber, type Unsubscribe } from './topics.ts';
@@ -2334,6 +2335,7 @@ export class Client {
 		}
 		syncLabels(this.#document, answer.labels);
 		restoreFocus(this.#document, focus);
+		this.#remove(answer);
 		if (typeof answer.focus === 'string') {
 			(this.#document.getElementById(answer.focus) as HTMLElement | null)?.focus();
 		}
@@ -2367,6 +2369,7 @@ export class Client {
 		}
 		syncLabels(this.#document, answer.labels);
 		restoreFocus(this.#document, focus);
+		this.#remove(answer);
 		for (const call of list<Call>(answer.append)) {
 			this.#call(call);
 		}
@@ -2490,6 +2493,13 @@ export class Client {
 		}
 		this.#renamedWarned.add(id);
 		console.warn(`Bails: an update of #${id} matched by its place a field whose name changed, from "${control.getAttribute('name') ?? ''}"; give the rows around it ids`);
+	}
+
+	/** Takes the elements an answer removes out of the page (#1393); the answer's own focus, if the page has it, goes first. */
+	#remove(answer: Answer): void {
+		const focus = typeof answer.focus === 'string' ? this.#document.getElementById(answer.focus) : null;
+		const removing = (element: Element): void => this.#publish(Topic.DOM_NODE_REMOVING, element);
+		removeElements(this.#document, list<unknown>(answer.removals), removing, focus === null);
 	}
 
 	/** Puts the element of an update that the page lacks where the update says, if it says (#409). */

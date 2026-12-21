@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 const UPDATE: &str = include_str!("../../../docs/ajax/update.json");
 const REDIRECT: &str = include_str!("../../../docs/ajax/redirect.json");
 const RELOAD: &str = include_str!("../../../docs/ajax/reload.json");
+const REMOVE: &str = include_str!("../../../docs/ajax/remove.json");
 const HEAD: &str = include_str!("../../../docs/ajax/head.json");
 const PUSH: &str = include_str!("../../../docs/ajax/push.json");
 const DOWNLOAD: &str = include_str!("../../../docs/ajax/download.json");
@@ -170,6 +171,20 @@ fn a_push_is_an_answer_with_messages_and_topics_to_fire() {
     assert!(!push.end);
     let expected: Value = serde_json::from_str(PUSH).unwrap();
     assert_eq!(serde_json::to_value(&push).unwrap(), expected);
+}
+
+#[test]
+fn an_answer_that_takes_elements_out() {
+    assert_eq!(read(REMOVE).removals, ["bails-list:2", "bails-list:9"]);
+    assert_round_trip(REMOVE);
+}
+
+#[test]
+fn a_push_takes_a_components_element_out() {
+    let path = bails::ComponentPath::parse("list:42").unwrap();
+    let push = serde_json::to_value(bails::push::Push::new().remove(&path)).unwrap();
+
+    assert_eq!(push, json!({ "v": 1, "removals": ["bails-list:42"] }));
 }
 
 #[test]
