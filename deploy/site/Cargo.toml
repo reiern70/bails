@@ -24,7 +24,7 @@ sha2.workspace = true
 site-bar.workspace = true
 # The per-visitor databases of the CRUD example, bounded with a pragma.
 sqlx = { workspace = true, features = ["sqlite"] }
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 # The examples' routers, called by the host's.
 tower = { workspace = true, features = ["util"] }
 # The errors Bails logs, such as a panic answered, written to the container's log; never a request.
@@ -51,8 +51,8 @@ form_urlencoded.workspace = true
 # The bodies of the tests' forms with files that come in pieces, or break off (#200).
 futures-util.workspace = true
 http-body-util.workspace = true
-# The tests' waits for what the server pushes.
-tokio = { workspace = true, features = ["time"] }
+# The tests' waits for what the server pushes, and the clock a test stops (#1454).
+tokio = { workspace = true, features = ["test-util"] }
 # The examples the site does not serve, whose pages the tests of the texts ask for.
 lifecycle = { path = "../../examples/lifecycle" }
 workshop = { path = "../../examples/workshop" }
