@@ -294,7 +294,7 @@ pub fn client_url() -> &'static str {
 /// The answer to an Ajax request, sent as JSON with `Content-Type: application/json`.
 ///
 /// The client applies it in this order: `redirect` or `reload`, which end it; then `state` and `url` or `base`; then `head`,
-/// whose items it waits for; then `prepend`, `updates`, `focus` and `append`; then `download`.
+/// whose items it waits for; then `prepend`, `updates`, `removals`, `focus` and `append`; then `download`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AjaxResponse {
     /// The protocol version, [`PROTOCOL_VERSION`].
@@ -332,6 +332,11 @@ pub struct AjaxResponse {
     /// The components to replace, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub updates: Vec<Update>,
+
+    /// The markup ids of the elements to take out of the page once the updates are applied, in order (#1393); one the
+    /// page lacks is skipped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removals: Vec<String>,
 
     /// The classes the `<label>`s of the controls in the updates have (#1158), by the id of the control, their `for`:
     /// `bails-required bails-invalid`, or none. The client gives them these, and takes those of them they lack away.
@@ -441,6 +446,7 @@ impl Default for AjaxResponse {
             head: Vec::new(),
             prepend: Vec::new(),
             updates: Vec::new(),
+            removals: Vec::new(),
             labels: BTreeMap::new(),
             focus: None,
             append: Vec::new(),

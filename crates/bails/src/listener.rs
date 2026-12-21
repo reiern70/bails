@@ -81,6 +81,7 @@ use std::any::{Any, TypeId};
 
 use crate::ajax::{AjaxAttributes, AjaxResponse, Call};
 use crate::app::updates::Wanted;
+use crate::event::Removal;
 use crate::form::Message;
 use crate::handle::{Address, Handle, Named};
 use crate::{ComponentPath, DataPage, Error, ErrorKind, PageContext, Result};
@@ -313,6 +314,21 @@ impl<'r> AjaxAnswerContext<'r> {
         if let Some(path) = path {
             self.wanted.focus(path, true);
         }
+    }
+
+    /// Takes the element of the component at `path` out of the page (#1393), as
+    /// [`EventContext::remove`](crate::EventContext::remove) does. A malformed path or the page's root is an error of
+    /// kind [`Internal`](ErrorKind::Internal) when the answer is written.
+    ///
+    /// A [`Handle`] in place of the path names the component that carried it on the page the event came from: of
+    /// several, those nearest to the component the event was sent to. The answer leaves it out when none did.
+    pub fn remove(&mut self, component: impl Named) {
+        self.wanted.removing(Removal {
+            component: component.address(),
+            inner: None,
+            from: self.path.clone(),
+            lenient: true,
+        });
     }
 
     /// The paths `choose` takes among those of the components that carry `handle`, given the path of the component the

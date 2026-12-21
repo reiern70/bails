@@ -41,7 +41,7 @@ use crate::ajax::{
 use crate::announce::AjaxAnswer;
 use crate::component::shown;
 use crate::download::Ordered;
-use crate::event::{ByHandle, Sought};
+use crate::event::{ByHandle, Removal, Sought};
 use crate::form::{
     Feedback, FormPart, Level, Message, Outside, PagePanels, Panels, PlainFeedback, SentTwice, outside_button,
     outside_path, warn_unshown,
@@ -772,6 +772,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 .as_mut()
                 .map(|requested| std::mem::take(&mut requested.by_handle))
                 .unwrap_or_default();
+            if rejected && let Some(requested) = &mut requested {
+                // The state goes back, so what the handler took out of it is there again (#1393).
+                requested.removals.clear();
+            }
             let wanted = requested.map(Wanted::read).transpose()?.flatten();
             if rejected {
                 // A form refused its input after writing some of it: the state goes back to the stored one.
@@ -913,7 +917,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
             for listener in &app.ajax_listeners {
                 listener.on_before_respond(&mut listened);
             }
-            let wanted = listened.take_wanted()?;
+            let mut wanted = listened.take_wanted()?;
+            for path in removals::<P>(app, route, exchange, &stored, wanted.take_removing()).await? {
+                wanted.remove(path);
+            }
             let updated: Vec<ComponentPath> = wanted.updates().cloned().collect();
             let root = built::<P>(
                 &page,
@@ -1878,6 +1885,58 @@ fn found_by_handles(
         *found = Some(one(&sought)?);
     }
     Ok(Some(wanted))
+}
+
+/// The paths of the components `asked` to leave the page (#1393). Those named by [handles](crate::Handle) are found on
+/// the page of the `stored` version, which the browser shows: the event may have taken them out of the state.
+async fn removals<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    stored: &StoredState,
+    asked: Vec<Removal>,
+) -> Result<Vec<ComponentPath>> {
+    let mut handles: Vec<Handle> = Vec::new();
+    for removal in &asked {
+        if let Address::Handle(handle) = removal.component
+            && !handles.contains(&handle)
+        {
+            handles.push(handle);
+        }
+    }
+    let mut carriers = Vec::new();
+    if !handles.is_empty() {
+        let (state, ..) = open::<P>(app, route, &stored.state)?;
+        let old = load::<P>(state, &PageContext::new(exchange, &app.routes, P::template())).await?;
+        crate::configure::forget();
+        carriers = crate::hooks::carriers(P::build(&old).as_ref(), &old, &handles)?;
+        crate::configure::forget();
+    }
+    let mut paths = Vec::with_capacity(asked.len());
+    for removal in asked {
+        let found = match &removal.component {
+            Address::Path(path) => vec![read(path)?],
+            Address::Handle(handle) => {
+                let at = handles.iter().position(|one| one == handle);
+                let carriers = at.map_or(&[][..], |at| &carriers[at]);
+                if removal.lenient && carriers.is_empty() {
+                    continue;
+                }
+                handle.nearest(carriers, &removal.from)?
+            }
+        };
+        for path in found {
+            let path = inside(path, removal.inner.as_deref())?;
+            if path.is_root() {
+                return Err(Error::new(
+                    ErrorKind::Internal,
+                    "the Ajax answer cannot take the page's root out of the page",
+                ));
+            }
+            paths.push(path);
+        }
+    }
+    Ok(paths)
 }
 
 /// The path of the component at `inner` below the one at `path`, or `path` without one.

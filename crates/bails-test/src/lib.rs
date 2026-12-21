@@ -1930,8 +1930,14 @@ impl Tester {
                 self.unmatched.push(update.id.clone());
             }
         }
+        for id in &ajax.removals {
+            // An element the page lacks is skipped (#1393), as the client does.
+            if let Some(at) = markup::element(&page.body, id) {
+                page.body.replace_range(at, "");
+            }
+        }
         markup::sync_labels(&mut page.body, &ajax.labels);
-        if !ajax.updates.is_empty() {
+        if !ajax.updates.is_empty() || !ajax.removals.is_empty() {
             references::check(&page.body, &format!("the page at `{}`, updated by Ajax,", page.url));
         }
     }
