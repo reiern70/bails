@@ -74,7 +74,7 @@ async fn a_redirect_to_a_fragment_loads_the_page_and_shows_the_place() {
     }
 
     // Back to the version left, not to a page made anew.
-    tab.run("history.back()").await;
+    tab.back().await;
     tab.wait_for(
         "document.getElementById('bails-count')?.textContent === '2' && location.search.startsWith('?s=') \
          && document.readyState === 'complete'",

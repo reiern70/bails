@@ -206,7 +206,7 @@ async fn a_reload_and_the_back_button_keep_the_page() {
     let address = test.address().await;
     test.tab.run("location.assign('/')").await;
     shows_fresh(&test.tab, "/").await;
-    test.tab.run("history.back()").await;
+    test.tab.back().await;
     test.tab
         .wait_for(&format!(
             "location.pathname + location.search === {} && document.readyState === 'complete' && \
