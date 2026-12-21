@@ -151,7 +151,13 @@ async fn a_link_and_a_saved_form_close_their_window_and_its_opener_hears() {
     // Refused, the form stays; saved, its window goes.
     let popup = order(&browser, &opener).await;
     popup.click(&by_path("form:save")).await;
-    server.wait_for_answers(1).await;
+    // The refusal loads the page again: what is typed before that goes with the page it was typed in (#1441).
+    popup
+        .wait_for(&format!(
+            "{READY} && document.querySelector({:?}).ariaInvalid === 'true'",
+            by_path("form:name")
+        ))
+        .await;
     popup.type_into(&by_path("form:name"), "Ana").await;
     assert_eq!(opener.eval::<usize>("window.closings.length").await, 1);
     popup
