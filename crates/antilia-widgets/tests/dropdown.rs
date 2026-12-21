@@ -449,6 +449,23 @@ async fn a_change_by_ajax_chooses_and_a_value_among_no_choices_is_refused() {
 }
 
 #[tokio::test]
+async fn a_drop_down_of_several_takes_a_value_sent_many_times_once() {
+    let mut tester = order().await;
+
+    let mut values = vec![("size", "S"), ("sauce", "Pesto"), ("order", "")];
+    values.extend([("toppings", "Olives"), ("toppings", "Basil")].repeat(100));
+    tester.fire_with("form", "submit", &values).await;
+    tester
+        .assert_feedback("messages", &["Ordered."])
+        .assert_values("form:toppings", &["Olives", "Basil"]);
+
+    // One among no choices is refused, whatever comes with it.
+    values.push(("toppings", "Gravel"));
+    tester.fire_with("form", "submit", &values).await;
+    tester.assert_feedback("messages", &["toppings must be one of the choices."]);
+}
+
+#[tokio::test]
 async fn a_disabled_drop_down_disables_its_select_and_its_button_and_takes_no_event() {
     let mut tester = order().await;
 

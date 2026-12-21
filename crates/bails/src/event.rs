@@ -1014,6 +1014,16 @@ impl<'r> EventContext<'r> {
         }
     }
 
+    /// Adds `message`, which Bails made itself (#1087).
+    pub(crate) fn push_message(&mut self, message: Message) {
+        self.feedback.push(message);
+    }
+
+    /// Keeps the messages Bails made itself as their wordings alone (#379).
+    pub(crate) fn word_built_in(&mut self) {
+        self.feedback.word_built_in();
+    }
+
     /// Adds a message of `level` for the component the event was sent to, as [`message_for`](Self::message_for).
     pub fn message(&mut self, level: Level, text: impl Into<MessageText>) {
         let path = self.path.clone();
@@ -1893,13 +1903,6 @@ impl<'r> EventContext<'r> {
     /// What the handler and the listeners announced (#185).
     pub(crate) fn announcements(&mut self) -> &mut Announcements {
         &mut self.announcements
-    }
-
-    /// The text `key` with `args` for the component the context acts for; `None` when there is none (#9).
-    pub(crate) fn find_text(&self, key: &str, args: Option<&Args>) -> Result<Option<String>> {
-        let (language, locale) = self.texts.of_component(self.given(), &self.language, &self.locale);
-        self.texts
-            .try_find(&language, locale, &self.scope, &self.path, key, args)
     }
 
     /// A form refused its input: the state goes back to what it was before the event, and the form's fields keep

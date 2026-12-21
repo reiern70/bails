@@ -46,16 +46,15 @@ impl Framed for Toasts {
 }
 
 impl Toasts {
-    /// The notification the form says; its HTML only when `markup`, in the Ajax answer that keeps the page: the session
-    /// keeps no markup over a redirect, which shows it as text (#1025).
-    fn notification(&self, markup: bool) -> Notification {
+    /// The notification the form says, its HTML cleaned.
+    fn notification(&self) -> Notification {
         let level = match self.kind.as_str() {
             "error" => Level::Error,
             "warning" => Level::Warning,
             "info" | "note" => Level::Info,
             _ => Level::Success,
         };
-        let notification = if markup && self.markup {
+        let notification = if self.markup {
             let cleaned = RichTextPolicy::all()
                 .images_from_other_sites(false)
                 .clean(&self.message);
@@ -136,7 +135,7 @@ impl Page for NotificationsPage {
                     .required(),
                 show: Button::new(show),
                 show_after_redirect: Button::new(|toasts: &mut Toasts, cx: &mut EventContext<'_>| {
-                    cx.notify_with(toasts.notification(false));
+                    cx.notify_with(toasts.notification());
                     if let Err(error) = cx.redirect::<NotificationsPage>(NotificationsParams {
                         position: Some(toasts.position.name().to_owned()),
                     }) {
@@ -167,6 +166,6 @@ impl Page for NotificationsPage {
 
 /// Shows the notification by Ajax in its place, beside those shown there and elsewhere (#461).
 fn show(toasts: &mut Toasts, cx: &mut EventContext<'_>) {
-    cx.notify_with(toasts.notification(true));
+    cx.notify_with(toasts.notification());
     cx.keep_page();
 }

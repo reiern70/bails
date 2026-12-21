@@ -16,17 +16,17 @@
 //!   component again, or in the page the browser loads, after a redirect to another page or a post/redirect/get. It
 //!   shows without JavaScript too.
 //! - A push (#13) whose handler calls `cx.notify` shows one in the pages it reaches.
-//! - A handler sends one whose text is markup the application vouches for with [`Notification::markup`] (#405): the
-//!   server writes it, in the Ajax answer alone, which keeps the page and renders the page's notifications again; a
-//!   redirect, or the page's next version, does not show it: the session keeps no markup.
-//! - A handler sends one to the [`Notifications`] at a path with [`NotifyExt::notify_in`], which the server writes as
-//!   one of markup; and a [`Notifications`] writes those of the state in each of its renders with
+//! - A handler sends one whose text is markup the application vouches for with [`Notification::markup`] (#405), which
+//!   the session keeps for the next page as well (#1025): only the server writes the session, and a store in the
+//!   browser's cookie seals it.
+//! - A handler sends one to the [`Notifications`] at a path with [`NotifyExt::notify_in`], which the server writes in
+//!   the Ajax answer alone; and a [`Notifications`] writes those of the state in each of its renders with
 //!   [`showing`](Notifications::showing), as the preview of a theme does (#478).
 //!
 //! A notification may be of a [`Kind`] of the application's own, which the component knows, with its class and icon,
 //! and a handler closes them all with [`NotifyExt::close_notifications`] (#405). One the user cannot close
-//! ([`Notification::closable`]) has no button that closes it, and the server writes it as one of markup (#442). Each
-//! notification may go to a [`Position`] of its own ([`Notification::position`]), beside those elsewhere (#461).
+//! ([`Notification::closable`]) has no button that closes it (#442). Each notification may go to a
+//! [`Position`] of its own ([`Notification::position`]), beside those elsewhere (#461).
 //!
 //! # In the browser
 //!
@@ -198,7 +198,7 @@ impl Notification {
     }
 
     /// A notification of `level` whose text is `html`, markup the application vouches for, never what a user typed
-    /// (#405). The server writes it, so it shows in the Ajax answer alone: see [the module](self).
+    /// (#405). It follows the browser over a redirect as one of text (#1025): see [the module](self).
     pub fn markup(level: Level, html: TrustedHtml) -> Self {
         Self {
             body: Body::Markup(html),
@@ -228,8 +228,7 @@ impl Notification {
     }
 
     /// The same notification, without the button that closes it unless `closable`: neither the user nor Escape
-    /// closes it, but its time, a fuller stack and [`NotifyExt::close_notifications`] do. The server writes it, so it
-    /// shows in the Ajax answer alone, as one of [markup](Self::markup) (#442).
+    /// closes it, but its time, a fuller stack and [`NotifyExt::close_notifications`] do (#442).
     pub fn closable(mut self, closable: bool) -> Self {
         self.closable = closable;
         self
@@ -249,8 +248,8 @@ pub trait NotifyExt {
     /// see [the module](self).
     fn notify(&mut self, level: Level, text: impl Into<String>);
 
-    /// Shows `notification` in the next page the browser shows; one of [markup](Notification::markup) in the Ajax
-    /// answer, which it keeps the page for, as [`EventContext::call`] does.
+    /// Shows `notification` in the next page the browser shows; one of [markup](Notification::markup) keeps the page,
+    /// as [`EventContext::call`] does, unless the handler sends the browser elsewhere.
     fn notify_with(&mut self, notification: Notification);
 
     /// Shows `notification` in the [`Notifications`] `component`, named by its path or its [`Handle`](bails::Handle)
@@ -269,16 +268,12 @@ impl NotifyExt for EventContext<'_> {
     }
 
     fn notify_with(&mut self, notification: Notification) {
-        if let Body::Text(_) = &notification.body {
-            let left = Left::of(notification, None);
-            self.leave_for_next_page(NEXT, serde_json::to_value(left).expect("a notification is JSON"));
-            self.announce(Kept);
-        } else {
-            let left = Left::of(notification, None);
-            self.leave_for_answer(LEFT, serde_json::to_value(left).expect("a notification is JSON"));
+        if let Body::Markup(_) = &notification.body {
             self.keep_page();
-            self.announce(Sent);
         }
+        let left = Left::of(notification, None);
+        self.leave_for_next_page(NEXT, serde_json::to_value(left).expect("a notification is JSON"));
+        self.announce(Kept);
     }
 
     fn notify_in(&mut self, component: impl Named, notification: Notification) {
@@ -297,8 +292,8 @@ impl NotifyExt for EventContext<'_> {
     }
 }
 
-/// A notification the server writes, as a handler leaves it for the Ajax answer's render, or of text for the next page
-/// the browser shows (#278).
+/// A notification the server writes, as a handler leaves it for the Ajax answer's render, or for the next page the
+/// browser shows (#278).
 #[derive(Serialize, Deserialize)]
 struct Left {
     level: Level,
@@ -393,10 +388,6 @@ struct Kept;
 
 /// The key the notifications kept for the next page the browser shows are left under (#278).
 const NEXT: &str = "antilia-notifications";
-
-/// What a handler announces when it leaves a notification of markup: the page's notifications hear it and render again
-/// in the Ajax answer.
-struct Sent;
 
 /// The function of the widgets' module that closes every notification shown.
 const CLOSE_ALL: &str = "antilia.notifications.close-all";
@@ -966,7 +957,7 @@ impl<S> Notifications<S> {
     }
 
     /// The notifications of the render, oldest first: those of the state, the feedback messages it shows, then those a
-    /// handler left for the Ajax answer, for it or for every one.
+    /// handler left for it in the Ajax answer, then those kept for the next page.
     fn incoming(&self, state: &S, cx: &RenderContext<'_>, markup: &Markup, texts: &Texts) -> Result<Vec<Shown>> {
         let mut shown: Vec<Shown> = self
             .showing
@@ -997,12 +988,11 @@ impl<S> Notifications<S> {
                 shown.push(self.shown(cx, texts, left.into_notification()));
             }
         }
-        // Those kept for the next page (#278), text alone: markup never comes from the session.
+        // Those kept for the next page (#278), markup too (#1025): only the server writes the session.
         let kept = cx
             .left_for_next_page(NEXT)
             .into_iter()
-            .filter_map(|left| serde_json::from_value::<Left>(left).ok())
-            .filter(|left| matches!(left.body, LeftBody::Text(_)));
+            .filter_map(|left| serde_json::from_value::<Left>(left).ok());
         for left in kept {
             shown.push(self.shown(cx, texts, left.into_notification()));
         }
@@ -1159,12 +1149,8 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
         visit(DISMISS, Child::borrowed(&form, dismiss_markup()))
     }
 
-    /// A handler that leaves a notification of markup has them render again in the Ajax answer (#405).
+    /// A handler that sends a notification has them render again in the Ajax answer that keeps the page (#405).
     fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
-        announcement.hear(|_: &Sent, _: &mut S, cx: &mut EventContext<'_>| {
-            cx.add(cx.path().clone());
-            Ok(())
-        });
         announcement.hear(|_: &Kept, _: &mut S, cx: &mut EventContext<'_>| {
             if cx.keeps_page() {
                 cx.add(cx.path().clone());
