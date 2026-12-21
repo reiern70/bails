@@ -46,6 +46,12 @@
 //! submits the form with its first button, so a table whose filter buttons come first in the form applies its filter
 //! with it.
 //!
+//! # Rows in markup of the page's own
+//!
+//! A [`DataView`] or a [`GridView`] shows the rows in any markup, a [`PagingNavigator`] turns their pages, and a
+//! [`SortLink`] sorts them, in the header cell a [`SortHeader`] is when they are a table's (#1388): each over a
+//! [`TableState`], as the table, and each updates the component around it.
+//!
 //! # Markup
 //!
 //! The table's element in the page's template is a `<table>`, and the table writes its content, its `<thead>`,
@@ -141,6 +147,7 @@
 
 mod column;
 mod navigator;
+mod sort;
 mod state;
 mod view;
 
@@ -156,10 +163,12 @@ use crate::{
 
 pub use column::{Column, Filter, LinkColumn, PanelColumn, PropertyColumn, TextFilter};
 pub use navigator::{PageNavigation, PageRows, PagingNavigator};
+pub use sort::{SortHeader, SortLink};
 pub use state::{TableRows, TableState, last_page};
 pub use view::{DataView, GridCells, GridView};
 
 use navigator::Pager;
+use sort::{aria_sort, order_class};
 
 #[template("data_table.html")]
 #[allow(dead_code)]
@@ -723,23 +732,14 @@ where
                 _ => None,
             });
             let mut classes: Vec<&str> = column.css_class().into_iter().collect();
-            classes.extend(order.map(|order| match order {
-                Some(crate::data::SortOrder::Ascending) => "wicket_orderUp",
-                Some(crate::data::SortOrder::Descending) => "wicket_orderDown",
-                None => "wicket_orderNone",
-            }));
+            classes.extend(order.map(order_class));
             let out = cx.out();
             out.markup("<th");
             if !classes.is_empty() {
                 out.attribute("class", &classes.join(" "));
             }
             if let Some(order) = order {
-                let aria = match order {
-                    Some(crate::data::SortOrder::Ascending) => "ascending",
-                    Some(crate::data::SortOrder::Descending) => "descending",
-                    None => "none",
-                };
-                out.attribute("aria-sort", aria);
+                out.attribute("aria-sort", aria_sort(order));
             }
             out.markup("><div class=\"ant-data-table-header\">");
             match column.sort() {

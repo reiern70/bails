@@ -76,6 +76,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `AjaxDownloadBehavior` | `EventContext::download` with a `Download`, `ComponentExt::on_downloaded`, `on_download_failed` |
 | `ListView`, `RepeatingView` | `ListView` (rows by key), `RepeatingView` |
 | `DataTable`, `SortableDataProvider`, `FilterToolbar` | `bails::table::DataTable`, `DataProvider`, `Toolbar::Filters` |
+| `DataView`, `GridView`, `PagingNavigator`, `OrderByLink`, `OrderByBorder` | `DataView`, `GridView`, `PagingNavigator`, `SortLink`, `SortHeader`, of `bails::table` |
 | A `DataTable` with a `ModalDialog` to create, edit and delete, wired by hand | `antilia_widgets::crud::Crud` over a `CrudProvider` |
 | Advanced Widgets' `ThemeEditorPanel` | `antilia_widgets::theme_editor::ThemeEditor`, rendered on the server with no script, the theme in the page state |
 | `TabbedPanel`, `AjaxTabbedPanel` and its `ITab`s | `antilia_widgets::Tabs`, a panel per child of its element, the tab chosen in the state and the URL; `lazy()` for `AjaxTabbedPanel`'s panels rendered when chosen. A handler of the tab chosen, as `onAjaxUpdate`, is #285 |
@@ -1706,6 +1707,21 @@ The paging, the sort and the filter are kept in the page's state (a `TableState`
 by a `DataProvider` (`count`, `rows` for a page of them sorted and filtered, `row` for one by key), never
 stored. The table writes Wicket's CSS classes (`navigator`, `headers`,
 `wicket_orderUp`…), so a style sheet made for Wicket's table dresses it.
+
+In markup of the page's own, a `DataView` repeats the rows, a `PagingNavigator` turns their pages and a `SortLink`
+sorts them, with a `SortHeader` for the `<th>` around it (#1388): Wicket's `OrderByLink` and `OrderByBorder`, over the
+same `TableState` as the table's headers. The link gives the key and the state it sorts, and a click updates the
+component around the link, or around the cell:
+
+```rust
+let view = UsersView {
+    by_name: SortHeader::new(users_view::ByName {
+        link: SortLink::new(lens!(Shown => users), "name"),
+    }),
+};
+```
+
+From the documentation of [`crates/bails/src/table/sort.rs`](../crates/bails/src/table/sort.rs).
 
 `antilia-widgets` has the data table of [Advanced Widgets](https://github.com/reiern70/advanced-widgets) too, drawn in
 the browser from rows as JSON, as in `examples/people`: it sorts only by its columns' keys, as Bails' own table does,

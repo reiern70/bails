@@ -15,3 +15,6 @@ table-page = Go to page { $page }
 # The buttons of the filter row: Wicket's GoAndClearFilter.
 table-filter = Filter
 table-clear = Clear
+# What the name of a link that sorts the rows says after its text while they are sorted by it.
+table-sorted-ascending = sorted ascending
+table-sorted-descending = sorted descending
