@@ -64,6 +64,8 @@ pub enum RequestKind {
     Asset,
     /// The error page of a failed Ajax request (#1138).
     AjaxError,
+    /// How much of an upload the server read (#1347).
+    UploadStatus,
     /// A page's stream of pushes.
     Push,
     /// A page's socket.
@@ -92,6 +94,7 @@ impl RequestKind {
             Resolved::Download => (Self::Download, None),
             Resolved::Asset => (Self::Asset, None),
             Resolved::AjaxError => (Self::AjaxError, None),
+            Resolved::UploadStatus => (Self::UploadStatus, None),
             Resolved::Push => (Self::Push, None),
             Resolved::Socket => (Self::Socket, None),
             Resolved::SocketCookies => (Self::SocketCookies, None),

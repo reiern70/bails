@@ -868,6 +868,11 @@ async fn a_form_posted_whole_stays_while_its_files_break_a_limit_and_shows_its_b
          !{bar}.querySelector('progress').hasAttribute('value')"
     ))
     .await;
+    tab.wait_for(&format!(
+        "window.unloaded === false && {bar}.querySelector('progress').value > 0 && \
+         {bar}.querySelector('progress').value < 100 && {bar}.querySelector('.antilia-upload-status').textContent.includes(' · ')"
+    ))
+    .await;
     crate::uploads::throttle(&tab, None).await;
     tab.wait_for("window.unloaded === undefined && document.readyState === 'complete'")
         .await;
