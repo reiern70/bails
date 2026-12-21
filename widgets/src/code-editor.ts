@@ -49,6 +49,7 @@ import {
 import { announce, type Sends, sendsOf, tellChange } from './shared/editor-sends.ts';
 import { type KeptScroll, keepScroll } from './shared/kept-scroll.ts';
 import { onLeave, onTextHeard } from './shared/leaving.ts';
+import { onDiscard, onWritten } from './shared/restored.ts';
 import type { Diagnostic, Parser, SyntaxNode } from 'codemirror';
 
 declare global {
@@ -569,6 +570,29 @@ function showModified(host: HTMLElement, editor: Editor): void {
 	}
 }
 
+/** Shows the text of the text area in the editor, which its longest text may refuse. */
+function takeText(editor: Editor): void {
+	const { area, view } = editor;
+	const shown = view.state.doc.toString();
+	if (area.value !== shown) {
+		view.dispatch({ changes: { from: 0, to: shown.length, insert: area.value } });
+		area.value = view.state.doc.toString();
+	}
+}
+
+/** Shows the text last saved again, else the one the page was written with, as the user dropped the changes. */
+function restore(host: HTMLElement): void {
+	const editor = editors.get(host);
+	if (editor) {
+		const before = editor.view.state.doc.toString();
+		editor.area.value = editor.saved ?? editor.area.defaultValue;
+		takeText(editor);
+		if (editor.view.state.doc.toString() !== before) {
+			announce(host, 'antilia-code-editor:discard');
+		}
+	}
+}
+
 /** The element of the editor whose key is `key`, drawn or not yet. */
 function hostByKey(key: unknown): HTMLElement | null {
 	return typeof key === 'string' && key !== '' && key.length <= MOST_KEY
@@ -760,6 +784,7 @@ function draw(host: HTMLElement): void {
 		entered: null
 	};
 	editors.set(host, editor);
+	onWritten(area, () => view.state.doc.toString(), () => takeText(editor));
 	editor.sent = fieldsOf(editor).key;
 	showModified(host, editor);
 	const errors = problemsOf(jsonOf(host, ERRORS_ATTRIBUTE), text.length);
@@ -1599,6 +1624,7 @@ function start(): void {
 	document.addEventListener('click', click);
 	window.addEventListener('pagehide', () => editors.forEach((_, host) => announce(host, 'antilia-code-editor:leave')));
 	document.addEventListener(KEPT_EVENT, kept);
+	onDiscard(() => editors.keys(), restore);
 	document.addEventListener(LANGUAGES_ADDED, languagesAdded);
 	const bails = window.Bails;
 	bails?.onNodeAdded((element) => scan(element));

@@ -99,7 +99,7 @@ declare module 'codemirror' {
 		readonly scrollDOM: HTMLElement;
 		readonly state: EditorState;
 		readonly documentTop: number;
-		dispatch(spec: { effects?: unknown; selection?: { anchor: number; head?: number }; scrollIntoView?: boolean }): void;
+		dispatch(spec: { changes?: { from: number; to: number; insert: string }; effects?: unknown; selection?: { anchor: number; head?: number }; scrollIntoView?: boolean }): void;
 		dispatch(transaction: Transaction): void;
 		lineBlockAtHeight(height: number): { readonly from: number; readonly top: number };
 		coordsAtPos(position: number): { readonly top: number; readonly bottom: number } | null;
