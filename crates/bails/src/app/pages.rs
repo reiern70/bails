@@ -51,6 +51,7 @@ use crate::html_attributes::{self, HtmlAttributes, Value};
 use crate::lifecycle::{EventInfo, PageInfo, PageListener, PageStart, Rendered, ask_pages, tell_pages};
 use crate::load::Focus;
 use crate::push::{MARK_META, PUSH_ATTRIBUTE, Topic};
+use crate::recording::Recording;
 use crate::request_body::Taken;
 use crate::resource::{Arrived, STATE_HEADER};
 use crate::session::{EXPIRY_META, SessionCell, WARNING_META};
@@ -887,6 +888,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             .await?;
             let pushed = PushPage::of::<P>(&app.routes, route, &page.state)?;
             let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance, pushed, false)?;
+            let recording = recording(app);
             let rendering = Rendering {
                 mode: app.mode,
                 urls: &urls,
@@ -900,6 +902,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 forward_panics: app.forward_panics,
                 poll: app.poll_interval,
                 lazy: None,
+                recording: recording.as_ref(),
             };
             tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
                 listener.render_started(info, Rendered::Ajax);
@@ -934,6 +937,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if app.debug.is_some_and(|aids| aids.bar) {
                 answer.debug = Some(debug_sizes(exchange, size, made.1));
                 answer.figures = debug::Figure::shown(&app.debug_figures);
+                answer.rendered = recording.map(Recording::into_render);
             }
             if !app.ajax_listeners.is_empty() {
                 for listener in &app.ajax_listeners {
@@ -1002,6 +1006,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 pushed,
                 false,
             )?;
+            let recording = recording(app);
             let rendering = Rendering {
                 mode: app.mode,
                 urls: &urls,
@@ -1015,6 +1020,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 forward_panics: app.forward_panics,
                 poll: app.poll_interval,
                 lazy: Some(&target),
+                recording: recording.as_ref(),
             };
             let mut wanted = Wanted::default();
             wanted.add(target.clone(), false);
@@ -1031,6 +1037,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     format!("the lazy panel at `{target}` cannot be rendered alone"),
                 ));
             };
+            answer.rendered = recording.map(Recording::into_render);
             answer.head = app.head.ajax(std::mem::take(&mut answer.head), route, app.mode)?;
             let compression = app
                 .page_compression
@@ -2384,7 +2391,9 @@ fn draw<P: DataPage>(
     let kept = urls.kept();
     let context = PageContext::new(exchange, &app.routes, P::template());
     let panels = Panels::of_page(root.as_ref(), page, (context.locale().clone(), context.style()));
+    let recording = recording(app);
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, urls.events())
+        .with_recording(recording.as_ref())
         .with_poll(app.poll_interval)
         .with_size_hint(route.size_hint())
         .with_texts(&exchange.texts, exchange.language.clone())
@@ -2448,7 +2457,8 @@ fn draw<P: DataPage>(
             false => Vec::new(),
         };
         let sizes = debug_sizes(exchange, size, at.1);
-        aids.markup(sizes, &figures, exchange.nonce(), app.base.as_ref())
+        let rendered = recording.map(Recording::into_render);
+        aids.markup(sizes, &figures, rendered.as_ref(), exchange.nonce(), app.base.as_ref())
     });
     let html = with_meta(
         html,
@@ -2521,6 +2531,11 @@ fn tab_metas<P: 'static>(
         away,
         tabs == DuplicateTabs::Fork,
     ))
+}
+
+/// The recording of a render for the debug bar's panel (#1394); `None` without the bar.
+fn recording(app: &Inner) -> Option<Recording> {
+    app.debug.is_some_and(|aids| aids.bar).then(Recording::default)
 }
 
 /// What the debug bar of an application in development shows of the page (#184): its version `version`, kept in `size`

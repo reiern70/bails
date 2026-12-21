@@ -8,10 +8,12 @@
  *
  * Nothing it logs or shows holds a token whole: the state tokens, the request token, the link keys, the push tokens and
  * marks and the download tickets are cut to their first 4 characters, the values of password fields are hidden, and
- * the markup of the updates is told by its size alone. The bar shows sizes and the version only.
+ * the markup of the updates is told by its size alone. The bar shows sizes and the version, the application's own
+ * figures (#1149), and the panel of the page's components (#1394).
  */
 
 import type { Attributes, EventApi, Field } from './client.ts';
+import { Inspector, renderOf, type Render } from './inspector.ts';
 import type { TopicEvent } from './topics.ts';
 
 /** The page's `<meta>` that says which aids are on, in its `content`: `log`, `bar`, or both. */
@@ -252,8 +254,10 @@ export function figuresOf(value: unknown): Figure[] {
 export class Bar {
 	readonly element: HTMLElement;
 	readonly #sizes: HTMLElement;
+	readonly #inspector: Inspector | null;
 
-	constructor(document: Document) {
+	constructor(document: Document, render: Render | null = null) {
+		this.#inspector = render && new Inspector(document, render);
 		this.element = document.createElement('div');
 		this.element.className = BAR_CLASS;
 		this.element.setAttribute('aria-label', 'Bails debug bar');
@@ -265,8 +269,11 @@ export class Bar {
 		hide.textContent = '×';
 		hide.title = 'Hide the debug bar';
 		hide.setAttribute('aria-label', 'Hide the debug bar');
-		hide.addEventListener('click', () => this.element.remove());
-		this.element.append(title, this.#sizes, hide);
+		hide.addEventListener('click', () => {
+			this.#inspector?.stop();
+			this.element.remove();
+		});
+		this.element.append(title, this.#sizes, ...(this.#inspector ? [this.#inspector.toggle, hide, this.#inspector.panel] : [hide]));
 	}
 
 	/** Shows `sizes`, then the application's `figures`. */
@@ -274,11 +281,31 @@ export class Bar {
 		const shown = [`state ${formatBytes(sizes.state)}`, `session ${formatBytes(sizes.session)}`, `version ${sizes.version}`];
 		this.#sizes.textContent = [...shown, ...figures.map(({ name, value }) => `${name} ${value}`)].join(' · ');
 	}
+
+	/** Shows what an answer rendered. */
+	rendered(render: Render): void {
+		this.#inspector?.update(render);
+	}
 }
 
-/** Shows the debug bar in `document`, with the page's `sizes` and `figures`, and those of each event's answer after. */
-export function startBar(document: Document, events: Events, sizes: Sizes | null, figures: readonly Figure[] = []): Bar {
-	const bar = new Bar(document);
+/**
+ * Shows the debug bar in `document`, with the page's `sizes` and `figures` and the components of its `render`, and
+ * those of each answer after.
+ */
+export function startBar(
+	document: Document,
+	events: Events,
+	sizes: Sizes | null,
+	figures: readonly Figure[] = [],
+	render: Render | null = null
+): Bar {
+	const bar = new Bar(document, render);
+	const rendered = (answer: Record<string, unknown>): void => {
+		const render = renderOf(answer.rendered);
+		if (render) {
+			bar.rendered(render);
+		}
+	};
 	if (sizes) {
 		bar.show(sizes, figures);
 	}
@@ -289,6 +316,12 @@ export function startBar(document: Document, events: Events, sizes: Sizes | null
 		const debug = sizesOf(answer.debug);
 		if (debug) {
 			bar.show(debug, figuresOf(answer.figures));
+		}
+		rendered(answer);
+	});
+	events.subscribe(events.Topic.LAZY_SUCCESS, (_: TopicEvent, answer: unknown) => {
+		if (isObject(answer)) {
+			rendered(answer);
 		}
 	});
 	const place = (): void => {
@@ -325,7 +358,7 @@ export function startDebug(window: Window): void {
 	}
 	if (aids.has('bar')) {
 		const sizes = sizesOf({ state: meta.getAttribute('data-state'), session: meta.getAttribute('data-session'), version: meta.getAttribute('data-version') });
-		startBar(document, events, sizes, figuresOf(meta.getAttribute('data-figures')));
+		startBar(document, events, sizes, figuresOf(meta.getAttribute('data-figures')), renderOf(meta.getAttribute('data-rendered')));
 	}
 }
 

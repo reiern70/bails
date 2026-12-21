@@ -41,6 +41,8 @@ export const Topic = Object.freeze({
 	AJAX_CALL_COMPLETE: '/ajax/call/complete',
 	/** The call is over, whatever happened to it: `(event, attrs)`. */
 	AJAX_CALL_DONE: '/ajax/call/done',
+	/** The content of a lazy panel was put into the page (#1394): `(event, answer)`. Bails' own. */
+	LAZY_SUCCESS: '/lazy/success',
 	/** An update put an element into the page: `(event, element)`. */
 	DOM_NODE_ADDED: '/dom/node/added',
 	/** An update is about to take an element out of the page: `(event, element)`. */
