@@ -3,6 +3,9 @@
 # applications connect again on their own.
 set -eu
 
+export PGUSER="${PGUSER:-postgres}"
+export PGOPTIONS=-cclient_min_messages=warning
+
 for sample in pagila adventureworks; do
 	psql -q -v ON_ERROR_STOP=1 -d postgres -c "drop database if exists ${sample}_next with (force)" \
 		-c "create database ${sample}_next template ${sample}_seed"

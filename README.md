@@ -15,10 +15,35 @@ over plain HTTP, a headless tester, and no inline JavaScript, so pages work unde
 developers](docs/for-wicket-developers.md) maps each Wicket idea to Bails, and [Bails and Apache
 Wicket](docs/comparison.md) compares the two, with where Bails is worse.
 
+## What is here
+
+Three products, each built on the one before:
+
+| | What it is | Where |
+|---|---|---|
+| **Bails** | The framework: pages, components, forms, Ajax, sessions and server push, for web applications written in Rust | [`crates/bails`](crates/bails/), and the rest of this page |
+| **Antilia Widgets** | The set of widgets for Bails: data table, dialogs, tabs, wizard, menu, date pickers, drop-downs, auto-completes, chips, uploads, notifications, and a panel that lists and edits records | [`crates/antilia-widgets`](crates/antilia-widgets/README.md); [see them online](https://bails.antiliacode.com) |
+| **Crudifier** | The generator of admin applications: give it a PostgreSQL database and it writes the application that manages its tables, with sign-in, roles and an audit log, as code you own | [**What it does, and how to run it**](crates/bails-crudifier/README.md) |
+
+You can use Bails alone, Bails with the widgets, or start from an application that Crudifier wrote.
+
+Around them:
+
+- **Servers**: Bails runs on Axum (`bails-axum`), actix-web (`bails-actix`), Poem (`bails-poem`), Rocket
+  (`bails-rocket`) and Salvo (`bails-salvo`), and on Hyper and AWS Lambda without an adapter ([Servers](#servers)).
+- **Storage**: pages and sessions in memory, in SQLite, PostgreSQL, MySQL or MariaDB
+  ([`bails-sqlx`](crates/bails-sqlx/README.md)) or in Redis ([`bails-redis`](crates/bails-redis/README.md)).
+- **Tests**: [`bails-test`](crates/bails-test/README.md) drives an application as a browser does, without a browser.
+- **Examples**: [`examples/`](examples/), small applications to run and read, and the showcase of the widgets.
+
+None of it is on crates.io yet: the crates come from this repository.
+
 The examples run online: <https://bails.antiliacode.com> is the showcase of the widgets, and links the other
 examples, each at a host of its own (<https://people.bails.antiliacode.com>, …).
 
-It is not a port of Wicket. It keeps the ideas that work well in Rust and drops the machinery that does not.
+## The ideas
+
+Bails is not a port of Wicket. It keeps the ideas that work well in Rust and drops the machinery that does not.
 
 Kept:
 
