@@ -24,9 +24,13 @@ const MOST_ICON = 50_000;
 const MOST_ICON_DEPTH = 16;
 const MOST_ICONS = 500;
 
-/** The elements an icon is built of. */
-const DRAWN = new Set(['i', 'span', 'svg', 'g', 'path', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'rect', 'text',
-	'tspan', 'title', 'defs', 'linearGradient', 'radialGradient', 'stop', 'clipPath', 'mask']);
+/** The elements an icon is built of, by their name in lower case, as markup may write it; `i` and `span` are HTML's. */
+const DRAWN = new Map(['i', 'span', 'svg', 'g', 'path', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'rect', 'text',
+	'tspan', 'title', 'defs', 'linearGradient', 'radialGradient', 'stop', 'clipPath', 'mask'].map((name) => [name.toLowerCase(), name]));
+const HTML_DRAWN = new Set(['i', 'span']);
+
+/** The elements of HTML that have no end. */
+const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 
 /** The attributes of an icon's elements: none that runs script, names an address or is a style. */
 const DRAWING = new RegExp('^(?:class|id|role|focusable|aria-[a-z]+|viewBox|preserveAspectRatio|width|height|d|x|y|x1|y1|x2|y2|' +
@@ -34,8 +38,31 @@ const DRAWING = new RegExp('^(?:class|id|role|focusable|aria-[a-z]+|viewBox|pres
 	'font-(?:family|size|style|weight)|text-anchor|dominant-baseline|vector-effect|paint-order|shape-rendering|' +
 	'gradientUnits|gradientTransform|spreadMethod|clipPathUnits|maskUnits|maskContentUnits)$');
 
+/** The attributes of SVG with capitals in their name, by their name in lower case. */
+const SVG_CASED = new Map(['viewBox', 'preserveAspectRatio', 'pathLength', 'gradientUnits', 'gradientTransform', 'spreadMethod',
+	'clipPathUnits', 'maskUnits', 'maskContentUnits'].map((name) => [name.toLowerCase(), name]));
+
 /** An address in a value but one of the icon itself. */
 const FOREIGN_URL = /url\((?!\s*["']?#)|\\/i;
+
+/** The namespaces of an icon's elements. */
+const HTML_NS = 'http://www.w3.org/1999/xhtml';
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** The elements whose tags the body takes as no element. */
+const IGNORED = new Set(['html', 'head', 'body']);
+
+/** The pieces of markup: a comment, an end tag, another tag that is no element, an element's start, an attribute. */
+const COMMENT = /<!--(?:-?>|[\s\S]*?(?:-->|$))/y;
+const END_TAG = /<\/([A-Za-z][^\s/>]*)[^>]*(?:>|$)/y;
+const NO_ELEMENT = /<[!?/][^>]*(?:>|$)/y;
+const START_TAG = /<([A-Za-z][^\s/>]*)/y;
+const ATTRIBUTE = /[\s/]*([^\s/>][^\s/>=]*)(?:\s*=\s*(?:"([^"]*)("?)|'([^']*)('?)|([^\s>]*)))?/y;
+const TAG_END = /[\s/]*(>|$)/y;
+
+/** A reference to a character: by its number, decimal or hexadecimal, or by one of the names icons use. */
+const REFERENCE = /&(?:#([0-9]{1,7})|#[xX]([0-9a-fA-F]{1,6})|(amp|lt|gt|quot|apos|nbsp));/g;
+const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
 
 /** The icons built, by their markup. */
 const icons = new Map<string, DocumentFragment>();
@@ -95,7 +122,7 @@ function ownIcon(markup: string): DocumentFragment {
 	if (!icon) {
 		icon = document.createDocumentFragment();
 		if (markup.length <= MOST_ICON) {
-			copyDrawn(new DOMParser().parseFromString(markup, 'text/html').body, icon, 0);
+			build(readIcon(markup), icon);
 		}
 		if (icons.size >= MOST_ICONS) {
 			icons.clear();
@@ -105,21 +132,166 @@ function ownIcon(markup: string): DocumentFragment {
 	return document.importNode(icon, true);
 }
 
-function copyDrawn(from: Element, to: Node, depth: number): void {
-	for (const child of Array.from(from.childNodes)) {
-		if (child instanceof Text) {
-			to.appendChild(document.createTextNode(child.data));
-		} else if (child instanceof Element && DRAWN.has(child.localName) && depth < MOST_ICON_DEPTH) {
-			const copy = document.createElementNS(child.namespaceURI, child.localName);
-			for (const { name, value } of Array.from(child.attributes)) {
-				if (DRAWING.test(name) && !FOREIGN_URL.test(value)) {
-					copy.setAttribute(name, value);
-				}
+function build(nodes: IconNode[], to: Node): void {
+	for (const node of nodes) {
+		if (typeof node === 'string') {
+			to.appendChild(document.createTextNode(node));
+		} else {
+			const element = document.createElementNS(node.svg ? SVG_NS : HTML_NS, node.name);
+			for (const [name, value] of node.attributes) {
+				element.setAttribute(name, value);
 			}
-			copyDrawn(child, copy, depth + 1);
-			to.appendChild(copy);
+			build(node.children, element);
+			to.appendChild(element);
 		}
 	}
+}
+
+/** An element of an icon, or a text. */
+export type IconNode = string | IconElement;
+
+export interface IconElement {
+	name: string;
+	svg: boolean;
+	attributes: [string, string][];
+	children: IconNode[];
+}
+
+/** An element open as the markup is read: its name in lower case, and its children, `null` for one not drawn. */
+interface Open {
+	name: string;
+	svg: boolean;
+	children: IconNode[] | null;
+}
+
+/**
+ * The elements and the texts that draw an icon of `markup`, read as the browser reads HTML in the main but without its
+ * parser (#1470), to which a page that requires Trusted Types gives no string: an element not drawn goes with all in it.
+ */
+export function readIcon(markup: string): IconNode[] {
+	const top: IconNode[] = [];
+	const open: Open[] = [{ name: '', svg: false, children: top }];
+	let at = 0;
+	while (at < markup.length) {
+		const parent = open[open.length - 1] as Open;
+		const next = markup.indexOf('<', at);
+		if (next !== at) {
+			const end = next < 0 ? markup.length : next;
+			addText(parent, markup.slice(at, end));
+			at = end;
+			continue;
+		}
+		const endTag = matchAt(END_TAG, markup, at);
+		const startTag = endTag ? null : matchAt(START_TAG, markup, at);
+		const comment = endTag || startTag ? null : matchAt(COMMENT, markup, at) ?? matchAt(NO_ELEMENT, markup, at);
+		if (endTag) {
+			const name = (endTag[1] as string).toLowerCase();
+			let index = open.length - 1;
+			while (index > 0 && open[index]?.name !== name) {
+				index -= 1;
+			}
+			if (index > 0) {
+				open.length = index;
+			}
+			at += endTag[0].length;
+		} else if (startTag) {
+			const tag = readTag(markup, at + startTag[0].length);
+			if (!tag) {
+				break;
+			}
+			start(open, (startTag[1] as string).toLowerCase(), tag);
+			at = tag.end;
+		} else if (comment) {
+			at += comment[0].length;
+		} else {
+			addText(parent, '<');
+			at += 1;
+		}
+	}
+	return top;
+}
+
+/** A start tag read: its attributes, by their name in lower case, whether it ends with `/>`, and where it ends. */
+interface Tag {
+	attributes: [string, string][];
+	selfClosing: boolean;
+	end: number;
+}
+
+function matchAt(pattern: RegExp, markup: string, at: number): RegExpExecArray | null {
+	pattern.lastIndex = at;
+	return pattern.exec(markup);
+}
+
+/** The tag whose attributes start at `from`, `null` where the markup ends in it. */
+function readTag(markup: string, from: number): Tag | null {
+	const attributes: [string, string][] = [];
+	const names = new Set<string>();
+	let at = from;
+	for (;;) {
+		const end = matchAt(TAG_END, markup, at);
+		if (end) {
+			const close = at + end[0].length;
+			return end[1] === '>' ? { attributes, selfClosing: end[0].endsWith('/>'), end: close } : null;
+		}
+		const attribute = matchAt(ATTRIBUTE, markup, at);
+		if (!attribute || attribute[3] === '' || attribute[5] === '') {
+			return null;
+		}
+		const name = (attribute[1] as string).toLowerCase();
+		if (!names.has(name)) {
+			names.add(name);
+			attributes.push([name, decoded(attribute[2] ?? attribute[4] ?? attribute[6] ?? '')]);
+		}
+		at += attribute[0].length;
+	}
+}
+
+/** Opens the element `name` of `tag` in the one open last, kept where it draws, and alone where it ends at once. */
+function start(open: Open[], name: string, tag: Tag): void {
+	if (IGNORED.has(name)) {
+		return;
+	}
+	const parent = open[open.length - 1] as Open;
+	const svg = parent.svg ? !HTML_DRAWN.has(name) : name === 'svg';
+	const drawn = DRAWN.get(name);
+	let children: IconNode[] | null = null;
+	if (parent.children && drawn !== undefined && (HTML_DRAWN.has(name) ? !parent.svg : svg) && open.length <= MOST_ICON_DEPTH) {
+		const element: IconElement = { name: drawn, svg, attributes: [], children: [] };
+		for (const [lower, value] of tag.attributes) {
+			const attribute = svg ? SVG_CASED.get(lower) ?? lower : lower;
+			if (DRAWING.test(attribute) && !FOREIGN_URL.test(value)) {
+				element.attributes.push([attribute, value]);
+			}
+		}
+		parent.children.push(element);
+		children = element.children;
+	}
+	if (svg ? !tag.selfClosing : !VOID.has(name)) {
+		open.push({ name, svg, children });
+	}
+}
+
+function addText(parent: Open, text: string): void {
+	const { children } = parent;
+	if (children) {
+		const last = children.length - 1;
+		if (typeof children[last] === 'string') {
+			children[last] += decoded(text);
+		} else {
+			children.push(decoded(text));
+		}
+	}
+}
+
+function decoded(text: string): string {
+	return text.replace(REFERENCE, (reference, decimal?: string, hex?: string, name?: string) => {
+		if (name !== undefined) {
+			return NAMED[name] ?? reference;
+		}
+		const code = decimal !== undefined ? Number.parseInt(decimal, 10) : Number.parseInt(hex ?? '', 16);
+		return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : '\ufffd';
+	});
 }
 
 /** The id of the element of the node `key` of a tree or a tree grid made from JSON, as the server writes it. */

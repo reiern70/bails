@@ -5,10 +5,11 @@
 use antilia_widgets::tree::update_node;
 use antilia_widgets::{Icon, Tree, TreeProvider, TreeState, WidgetTextsExt, WidgetsExt};
 use axum::Router;
+use bails::headers::{Csp, SecurityHeaders};
 use bails::text::Texts;
 use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab};
+use bails_browser_tests::{Browser, Server, Tab, eventually};
 use serde::{Deserialize, Serialize};
 
 #[template("tree_page.html")]
@@ -175,6 +176,10 @@ taxa = Taxa
 ";
 
 async fn serve() -> Server {
+    serve_under(SecurityHeaders::default()).await
+}
+
+async fn serve_under(headers: SecurityHeaders) -> Server {
     let texts = Texts::builder()
         .add("en", TEXTS)
         .widget_texts(&["en"])
@@ -185,6 +190,7 @@ async fn serve() -> Server {
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
+        .security_headers(headers)
         .build();
     Server::start(Router::new().bails(app)).await
 }
@@ -446,7 +452,47 @@ async fn a_node_rendered_again_alone_keeps_its_focus_and_one_that_is_gone_leaves
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn a_node_built_from_json_has_an_icon_of_its_own_that_changes_as_it_opens() {
-    let server = serve().await;
+    let (_server, browser, _tab) = own_icons_drawn(serve().await).await;
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_node_s_own_icon_is_drawn_on_a_page_that_requires_trusted_types() {
+    let headers = SecurityHeaders::default().csp(Csp::strict().trusted_types());
+    let (_server, browser, tab) = own_icons_drawn(serve_under(headers).await).await;
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+    assert_eq!(
+        tab.eval::<String>(
+            "(() => { try { new DOMParser().parseFromString('<i></i>', 'text/html'); return 'parsed'; } \
+             catch (error) { return error.name; } })()"
+        )
+        .await,
+        "TypeError",
+        "the page refuses the HTML parser a string"
+    );
+    let browser = &browser;
+    let refused = eventually(
+        "the parser's violation",
+        || async move {
+            let violations = browser.take_violations();
+            (!violations.is_empty()).then_some(violations)
+        },
+        || "there was none".to_owned(),
+    )
+    .await;
+    assert!(
+        refused
+            .iter()
+            .all(|each| each.contains("DOMParser parseFromString|<i></i>")),
+        "{refused:?}"
+    );
+}
+
+/// Opens a branch of the JSON tree whose nodes have icons of their own and its branch, and sees them drawn.
+async fn own_icons_drawn(server: Server) -> (Server, Browser, Tab) {
     let browser = Browser::launch().await;
     let tab = browser.open(&server.url("/garden")).await;
     ready(&tab).await;
@@ -489,6 +535,5 @@ async fn a_node_built_from_json_has_an_icon_of_its_own_that_changes_as_it_opens(
     );
     tab.press("ArrowLeft").await;
     tab.wait_for(&drawn("book")).await;
-    let violations = browser.take_violations();
-    assert!(violations.is_empty(), "{violations:?}");
+    (server, browser, tab)
 }
