@@ -208,6 +208,15 @@ impl LabelValue for Text {
     }
 }
 
+impl LabelValue for crate::form::MessageText {
+    fn into_label(self, cx: &RenderContext<'_>) -> Result<String> {
+        match self {
+            Self::Plain(text) => Ok(text),
+            Self::Text(text) => text.into_label(cx),
+        }
+    }
+}
+
 /// A number written in the page's locale (#244).
 impl LabelValue for Number {
     fn into_label(self, cx: &RenderContext<'_>) -> Result<String> {
