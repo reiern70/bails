@@ -62,7 +62,7 @@ use bails::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::input::{self, Configure, Control};
+use crate::input::{self, Configure, Control, ControlAttributes};
 use crate::look::{Look, Part};
 use crate::{assets, modules};
 
@@ -290,6 +290,7 @@ impl<M, R, G, D> Choices<M, R, G, D> {
             (0..entries.len()).map(|at| Some(at) == index).collect()
         };
 
+        let described_by = ControlAttributes::take(markup, cx, &["aria-describedby"])?;
         let mut class = look.classes(&[Part::DROPDOWN]);
         if multiple {
             class.push(' ');
@@ -313,6 +314,7 @@ impl<M, R, G, D> Choices<M, R, G, D> {
             value: None,
             flags: if multiple { &["multiple"] } else { &[] },
         };
+        described_by.give(cx);
         input::open_control(cx, markup, &id, &control, Some(NATIVE_CLASS));
         input::write(cx, &content);
         cx.close_tag(markup);
@@ -327,7 +329,7 @@ impl<M, R, G, D> Choices<M, R, G, D> {
             required: self.required || cx.is_required(),
             enabled: cx.is_enabled(),
             invalid: cx.is_invalid(),
-            described_by: input::described_by(markup, cx)?,
+            described_by: described_by.into_ids(),
         };
         input::write(cx, &drawn.html());
         cx.close_tag(&WRAPPER);
