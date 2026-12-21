@@ -686,6 +686,17 @@ impl RichTextEditorOptions {
         languages
     }
 
+    /// The names of the languages of code whose name is not the language itself, `None` when none is offered.
+    fn code_names(&self) -> Option<BTreeMap<&str, &str>> {
+        let offered = self.holds(RichTextFeature::CodeBlock) && !self.languages().is_empty();
+        offered.then(|| {
+            super::HIGHLIGHTED_LANGUAGES
+                .iter()
+                .map(|language| (*language, language_name(language)))
+                .collect()
+        })
+    }
+
     fn takes_text(&self) -> bool {
         !self.read_only
     }
@@ -751,6 +762,8 @@ struct Sent<'a> {
     heading_levels: Vec<u8>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     highlight: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code_names: Option<BTreeMap<&'a str, &'a str>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     extensions: Vec<&'static str>,
     limit: Option<u32>,
@@ -1916,17 +1929,27 @@ const TICK: &str = "<svg class=\"antilia-rich-text-palette-tick\" viewBox=\"0 0 
                     <path class=\"antilia-rich-text-palette-tick-halo\" d=\"m5 12 5 5 9-10\"/>\
                     <path class=\"antilia-rich-text-palette-tick-mark\" d=\"m5 12 5 5 9-10\"/></svg>";
 
+/// Which tools of a bar carry the menu or the form they open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Popups {
+    All,
+    /// The form of the link alone, in a bubble menu whose toolbar has none.
+    Link,
+    None,
+}
+
 /// Writes a button of the toolbar or of the bubble menu, with the menu or the form of a tool that has one.
 fn tool(
     out: &mut HtmlWriter,
     texts: &RenderContext<'_>,
     tool: RichTextTool,
     options: &RichTextEditorOptions,
-    popups: bool,
+    popups: Popups,
     uploading: &Uploading,
 ) -> Result<()> {
     let name = texts.text(tool.text())?;
-    let popup = popups && (tool.has_popup() || (tool == RichTextTool::CodeBlock && !options.languages().is_empty()));
+    let carried = popups == Popups::All || (popups == Popups::Link && tool == RichTextTool::Link);
+    let popup = carried && (tool.has_popup() || (tool == RichTextTool::CodeBlock && !options.languages().is_empty()));
     if popup {
         out.markup("<span class=\"antilia-rich-text-tool-box\">");
     }
@@ -2049,21 +2072,25 @@ fn heading_menu(out: &mut HtmlWriter, texts: &RenderContext<'_>, options: &RichT
     Ok(())
 }
 
-/// The menu of the tool code block: a block without a language, and one in each language.
+/// The menu of the tool code block: a paragraph again, a block without a language, and one in each language.
 fn code_menu(out: &mut HtmlWriter, texts: &RenderContext<'_>, options: &RichTextEditorOptions) -> Result<()> {
     out.markup("<ul class=\"antilia-rich-text-menu\" role=\"menu\"");
     out.attribute("aria-label", &texts.text(RichTextTool::CodeBlock.text())?);
     out.markup(" hidden>");
-    let item = |out: &mut HtmlWriter, language: &str, label: &str| {
+    let item = |out: &mut HtmlWriter, language: Option<&str>, label: &str| {
         out.markup("<li role=\"none\"><button type=\"button\" role=\"menuitemradio\" class=\"antilia-rich-text-menu-item\" tabindex=\"-1\" aria-checked=\"false\"");
-        out.attribute("data-language", language);
+        if let Some(language) = language {
+            out.attribute("data-language", language);
+        }
         out.markup(">");
         out.text(label);
         out.markup("</button></li>");
     };
-    item(out, "", &texts.text("antilia-rich-text-editor-plain-code")?);
+    item(out, None, &texts.text("antilia-rich-text-editor-paragraph")?);
+    out.markup("<li role=\"separator\" class=\"antilia-rich-text-menu-separator\"></li>");
+    item(out, Some(""), &texts.text("antilia-rich-text-editor-plain-code")?);
     for language in options.languages() {
-        item(out, language, language_name(language));
+        item(out, Some(language), language_name(language));
     }
     out.markup("</ul>");
     Ok(())
@@ -2566,7 +2593,7 @@ fn bar(
     label: &str,
     groups: &[Vec<RichTextTool>],
     options: &RichTextEditorOptions,
-    popups: bool,
+    popups: Popups,
     uploading: &Uploading,
 ) -> Result<()> {
     out.markup("<div role=\"toolbar\"");
@@ -2585,7 +2612,7 @@ fn bar(
         .iter()
         .filter_map(|extension| extension.tool_of().map(|(text, icon)| (extension.name(), text, icon)))
         .collect();
-    if popups && !own.is_empty() {
+    if popups == Popups::All && !own.is_empty() {
         out.markup("<div class=\"antilia-rich-text-group\" role=\"group\">");
         for (name, text, paths) in own {
             let label = texts.text(text)?;
@@ -2804,6 +2831,7 @@ where
             other_sites: options.images_from_other_sites,
             heading_levels: options.levels(),
             highlight: options.highlight_code,
+            code_names: options.code_names(),
             extensions: options.html_extensions().iter().map(RichTextExtension::name).collect(),
             limit: options.limit,
             count,
@@ -2868,11 +2896,12 @@ where
                     "antilia-rich-text-editor-toolbar",
                     &groups,
                     &options,
-                    true,
+                    Popups::All,
                     &uploading,
                 )?;
             }
             if !bubble.is_empty() {
+                let linked = groups.iter().flatten().any(|tool| *tool == RichTextTool::Link);
                 bar(
                     &mut toolbars,
                     texts,
@@ -2880,7 +2909,7 @@ where
                     "antilia-rich-text-editor-bubble",
                     &[bubble],
                     &options,
-                    false,
+                    if linked { Popups::None } else { Popups::Link },
                     &uploading,
                 )?;
             }

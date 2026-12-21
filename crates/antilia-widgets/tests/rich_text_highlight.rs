@@ -152,6 +152,18 @@ async fn the_tool_code_block_has_a_menu_of_the_languages() {
             "markdown\">Markdown"
         ]
     );
+    assert!(
+        code.contains(
+            r#"aria-checked="false">Paragraph</button></li><li role="separator" class="antilia-rich-text-menu-separator"></li>"#
+        ),
+        "{code}"
+    );
+    assert!(
+        code.contains(
+            "&quot;codeNames&quot;:{&quot;java&quot;:&quot;Java&quot;,&quot;javascript&quot;:&quot;JavaScript&quot;,"
+        ),
+        "{code}"
+    );
     let plain = tester.element("plain").expect("the editor").html().to_owned();
     assert!(!plain.contains("&quot;highlight&quot;"), "{plain}");
     let items: Vec<&str> = plain
