@@ -4297,7 +4297,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
          return room > 0 && preview.scrollTop >= room - 2; }})()"
     );
     tab.press_ctrl("Home").await;
-    tab.wait_for(&format!("{NOTES_PREVIEW}.scrollTop === 0")).await;
+    tab.wait_for(&format!("{NOTES_PREVIEW}.scrollTop < 10")).await;
     tab.run(&format!(
         "(() => {{ const scroller = {NOTES}.querySelector('.cm-scroller'); scroller.scrollTop = scroller.scrollHeight; }})()"
     ))

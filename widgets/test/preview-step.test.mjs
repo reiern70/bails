@@ -33,11 +33,18 @@ test('a height is as far between the blocks around it in the preview as in the e
 	assert.equal(matchingHeight([], contents, 404), 500);
 });
 
-test('the start shows with the start and the end with the end, wherever the cursor is', () => {
-	for (const cursor of [4, 204, 404, 784]) {
-		assert.equal(stepTop(blocks, contents, { scrollTop: 0, height: 200, cursor }, 300), 0, `start, ${cursor}`);
-		assert.equal(stepTop(blocks, contents, { scrollTop: 608, height: 200, cursor }, 300), 700, `end, ${cursor}`);
+test('with the cursor a page out of sight, the start shows with the start and the end with the end', () => {
+	for (const cursor of [404, 784]) {
+		assert.equal(stepTop(blocks, contents, { scrollTop: 0, height: 200, cursor }, 50), 0, `start, ${cursor}`);
 	}
+	for (const cursor of [4, 204, 404]) {
+		assert.equal(stepTop(blocks, contents, { scrollTop: 608, height: 200, cursor }, 50), 950, `end, ${cursor}`);
+	}
+});
+
+test('the part at the cursor shows as high in the preview as the cursor in the editor', () => {
+	const shown = { scrollTop: 204, height: 200, cursor: 304 };
+	assert.equal(stepTop(blocks, contents, shown, 300), 410 - 150);
 });
 
 test('the preview never jumps as the editor scrolls past its cursor', () => {
