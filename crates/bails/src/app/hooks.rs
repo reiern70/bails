@@ -35,12 +35,13 @@ impl Inner {
         (spans, Ok(()))
     }
 
-    /// Runs the listeners' `resolved` for the request of `parts`.
-    pub(super) fn resolved(&self, parts: &Parts, tracked: &Tracked) {
+    /// Runs the listeners' `resolved` for the request of `parts`, in order, up to the first that fails (#1469): its
+    /// error.
+    pub(super) fn resolved(&self, parts: &Parts, tracked: &Tracked) -> Result<()> {
         let request = RequestInfo::new(parts, &tracked.resolved, tracked.socket, &self.routes);
-        for listener in &self.request_listeners {
-            listener.resolved(&request);
-        }
+        self.request_listeners
+            .iter()
+            .try_for_each(|listener| listener.resolved(&request))
     }
 
     /// Runs the listeners' `completing` for the request of `exchange`, once, before what it did is written: the first

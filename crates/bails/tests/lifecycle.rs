@@ -206,13 +206,14 @@ impl RequestListener for Notes {
         Box::pin(async { Ok(()) })
     }
 
-    fn resolved(&self, request: &RequestInfo<'_>) {
+    fn resolved(&self, request: &RequestInfo<'_>) -> Result<()> {
         let socket = if request.over_socket() { " over the socket" } else { "" };
         self.seen.note(format!(
             "{} resolved {}{socket}",
             self.name,
             describe(request.resolved())
         ));
+        Ok(())
     }
 
     fn completing<'a>(&'a self, _request: &'a RequestInfo<'_>) -> BoxFuture<'a, Result<()>> {
@@ -253,6 +254,21 @@ impl RequestListener for Gate {
                 false => Ok(()),
             }
         })
+    }
+}
+
+/// Refuses the requests that bring the header `x-closed` once they are resolved, their sessions open and their bodies
+/// unread (#1469).
+struct Closed;
+
+impl RequestListener for Closed {
+    fn resolved(&self, request: &RequestInfo<'_>) -> Result<()> {
+        let session = bails::current::request().is_some_and(|current| current.session::<Visit>().is_ok());
+        match request.header("x-closed") {
+            Some(_) if session => Err(Error::new(ErrorKind::Forbidden, "closed")),
+            Some(_) => Err(Error::new(ErrorKind::Internal, "no session to read")),
+            None => Ok(()),
+        }
     }
 }
 
@@ -493,6 +509,42 @@ async fn a_request_a_listener_refuses_as_it_begins_reaches_nothing() {
             "a ended 403 Refused"
         ]
     );
+}
+
+#[tokio::test]
+async fn a_request_a_listener_refuses_once_resolved_reaches_nothing_and_its_body_is_not_read() {
+    let (seen, runs) = (Seen::default(), Runs::default());
+    let app = builder(&seen, &runs).request_listener(Closed).build();
+    let mut tester = Tester::new(app);
+
+    tester.start::<CounterPage>(()).await;
+    seen.take();
+    tester.set_header(HeaderName::from_static("x-closed"), "1");
+    tester.click("add").await;
+    tester.assert_status(StatusCode::FORBIDDEN);
+    assert_eq!(runs.count(), 0);
+    assert_eq!(
+        seen.take(),
+        [
+            "a begun",
+            "a resolved event CounterPage /counter add.click",
+            "a failed 403 panic false details true",
+            "a ended 403 Refused"
+        ]
+    );
+
+    let read = Arc::new(AtomicUsize::new(0));
+    let reading = read.clone();
+    let pieces = (0..4).map(|_| bytes::Bytes::from_static(b"file")).inspect(move |_| {
+        reading.fetch_add(1, Ordering::SeqCst);
+    });
+    let answer = tester
+        .post_resource::<Report>(Year { year: 2026 })
+        .pieces("application/octet-stream", pieces)
+        .send()
+        .await;
+    assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+    assert_eq!(read.load(Ordering::SeqCst), 0, "none of the body was read");
 }
 
 #[tokio::test]

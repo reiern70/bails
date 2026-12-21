@@ -32,6 +32,20 @@ back-to-home = All demos
 about-this-demo = About this demo
 code = Code
 
+# The letters to type before a demo takes files (#1179).
+upload-gate-lead = Anybody may try this demo. Before it takes files, we ask once whether there is a person.
+upload-gate-refused = The file was not sent: type the letters of the image first.
+upload-gate-submit = Allow uploads
+upload-gate-wait = Too many failed attempts: please try again in { $minutes ->
+    [one] a minute
+   *[other] { $minutes } minutes
+}.
+captcha-lead = To show you are a person, type the letters of the image.
+captcha-letters = The letters of the image
+captcha-image = Letters to type
+captcha-another = Show other letters
+captcha-letters-wrong = The letters are not those of the image. Try the new ones.
+
 # The home page.
 lead = Reusable components for Bails, rendered on the server in Rust, with Ajax and real-time support.
 browse = Browse the demos

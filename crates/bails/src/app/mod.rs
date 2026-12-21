@@ -3153,8 +3153,11 @@ impl Inner {
     {
         let answered = panics::catch(
             async {
-                if let Some((seen, tracked)) = tracked {
-                    self.resolved(seen, tracked);
+                // A listener's `resolved` that refuses the request answers it as its `begun` would (#1469).
+                if let Some((seen, tracked)) = tracked
+                    && let Err(error) = self.resolved(seen, tracked)
+                {
+                    return self.refused(asks, seen, error);
                 }
                 match parts.uri.path() {
                     PUSH_PATH => self.push(&parts).await,
@@ -3256,15 +3259,12 @@ impl Inner {
                 _ => Resolved::Asset,
             };
             let (tracked, begun) = begun.tracked(resolved);
-            let response = match begun {
-                Ok(()) => {
-                    self.resolved(&parts, &tracked);
-                    match report {
-                        true => self.csp_reports.answer(&parts, body).await,
-                        false if error => self.asked_error(&parts).await,
-                        false => self.assets.answer(&parts, self.development_poll()),
-                    }
-                }
+            let response = match begun.and_then(|()| self.resolved(&parts, &tracked)) {
+                Ok(()) => match report {
+                    true => self.csp_reports.answer(&parts, body).await,
+                    false if error => self.asked_error(&parts).await,
+                    false => self.assets.answer(&parts, self.development_poll()),
+                },
                 Err(error) => self.refused(&Asks::of_parts(&parts), &parts, error),
             };
             tracked.ended_with(response.status());
@@ -3383,7 +3383,7 @@ impl Inner {
             Ok(()) => {
                 let routed = async {
                     if let Some(tracked) = &exchange.tracked {
-                        self.resolved(&exchange.parts, tracked);
+                        self.resolved(&exchange.parts, tracked)?;
                     }
                     self.route(exchange, mounted, body).await
                 };

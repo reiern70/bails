@@ -19,13 +19,13 @@ use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
-    AddressBookPage, AutocompletePage, BeanGridPage, ButtonsPage, CodeEditorPage, DatePickerPage, DesktopPage,
-    DoubleSubmitPage, DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage, LANGUAGES,
-    LabelsPage, LazyPanelPage, LinksPage, ListsPage, LoggedOutPage, LooksPage, LooksParams, MasterDetailPage,
-    MenusPage, ModalDialogPage, NotificationsPage, NotificationsParams, PalettePage, PanelsPage, PartialUpdatesPage,
-    Place, PopoversPage, ProgressBarPage, Protections, ResizablePage, ResumableUploadPage, RichTextEditorPage,
-    ScrollbarPage, SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, TreePage, UploadPage, ValidationPage,
-    WizardPage, app, app_keeping_uploads, texts,
+    AddressBookPage, AskingInDevelopment, AutocompletePage, BeanGridPage, ButtonsPage, CodeEditorPage, DatePickerPage,
+    DesktopPage, DoubleSubmitPage, DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage,
+    LANGUAGES, LabelsPage, LazyPanelPage, LinksPage, ListsPage, LoggedOutPage, LooksPage, LooksParams,
+    MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, NotificationsParams, PalettePage, PanelsPage,
+    PartialUpdatesPage, Place, PopoversPage, ProgressBarPage, Protections, ResizablePage, ResumableUploadPage,
+    RichTextEditorPage, ScrollbarPage, SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, TreePage, UploadPage,
+    ValidationPage, WizardPage, app, app_keeping_uploads, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -2160,6 +2160,107 @@ async fn the_files_of_a_form_sent_via_ajax_are_listed_and_its_picker_emptied() {
 
     tester.form("cases:form_case:form").submit_with("ajax_submit").await;
     assert!(told(&tester, "No file was sent."), "{:?}", shown(&tester));
+}
+
+/// The token of the letters the panel of `tester`'s page asks, from the URL of their image.
+fn asked(tester: &Tester) -> String {
+    let element = tester
+        .element("upload_gate:captcha_image")
+        .expect("the image of the letters");
+    let src = element.attribute("src").expect("the image's URL");
+    let (_, query) = src.split_once('?').expect("the image's parameters");
+    query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("t="))
+        .expect("the token")
+        .to_owned()
+}
+
+/// The demos take files once the visitor typed the letters of an image (#1179), as Advanced Widgets' demo asks them, in
+/// production and here: before, a form that brings them is refused before it is read; a wrong answer asks other letters.
+#[tokio::test]
+async fn the_demos_take_files_once_the_visitor_typed_the_letters_of_an_image() {
+    let mut tester = Tester::new(
+        showcase::builder(Mode::Development)
+            .extension(AskingInDevelopment)
+            .build(),
+    );
+    tester.start::<UploadPage>(()).await;
+    tester.assert_visible("upload_gate");
+    assert!(showcase::captcha::letters(&asked(&tester)).is_some());
+
+    tester
+        .form("cases:form_case:form")
+        .fill("description", "Holidays")
+        .attach("files", "notes.txt", "text/plain", b"Sunny.")
+        .submit_with("ajax_submit")
+        .await;
+    tester.assert_status(StatusCode::FORBIDDEN);
+
+    tester.start::<UploadPage>(()).await;
+    let first = asked(&tester);
+
+    tester
+        .form("upload_gate")
+        .fill("captcha_answer", "nope")
+        .submit_with("gate_submit")
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_visible("upload_gate")
+        .assert_text(
+            "upload_gate:gate_error",
+            "The letters are not those of the image. Try the new ones.",
+        );
+    let second = asked(&tester);
+    assert_ne!(first, second, "other letters");
+
+    let letters = showcase::captcha::letters(&second).expect("the letters asked");
+    tester
+        .form("upload_gate")
+        .fill("captcha_answer", &letters.to_lowercase())
+        .submit_with("gate_submit")
+        .await;
+    tester.assert_status(StatusCode::OK).assert_invisible("upload_gate");
+
+    tester
+        .form("cases:form_case:form")
+        .fill("description", "Holidays")
+        .attach("files", "notes.txt", "text/plain", b"Sunny.")
+        .submit_with("ajax_submit")
+        .await;
+    assert!(told(&tester, "Files received: 1."), "{:?}", shown(&tester));
+
+    // A page of a demo that takes no files asks nothing; one that does asks no more.
+    tester.start::<ButtonsPage>(()).await;
+    tester.assert_invisible("upload_gate");
+    tester.start::<WizardPage>(()).await;
+    tester.assert_invisible("upload_gate");
+}
+
+/// The image of the letters is a PNG drawn for each request, of a token the showcase issued and that did not expire.
+#[tokio::test]
+async fn the_image_of_the_letters_is_drawn_only_for_a_token_the_showcase_issued() {
+    let mut tester = Tester::new(
+        showcase::builder(Mode::Development)
+            .extension(AskingInDevelopment)
+            .build(),
+    );
+    tester.start::<ResumableUploadPage>(()).await;
+    tester.assert_visible("upload_gate");
+    let token = asked(&tester);
+    tester.get(&format!("/captcha?t={token}&dark=true")).await;
+    tester.assert_status(StatusCode::OK);
+    tester.get(&format!("/captcha?t={}", &token[2..])).await;
+    tester.assert_status(StatusCode::NOT_FOUND);
+}
+
+/// In development, as the other tests run the showcase, the demos take files from everybody, as they ask nothing.
+#[tokio::test]
+async fn in_development_the_demos_take_files_without_asking() {
+    let mut tester = showcase();
+    tester.start::<UploadPage>(()).await;
+    tester.assert_invisible("upload_gate");
 }
 
 #[tokio::test]

@@ -170,9 +170,10 @@ impl Inner {
         let scope = Scope::new(Arc::clone(self), exchange, None);
         let answered = async {
             let exchange = &scope.exchange;
-            if let (Some(tracked), Ok(())) = (&exchange.tracked, &opened) {
-                self.resolved(&exchange.parts, tracked);
-            }
+            let opened = match (&exchange.tracked, opened) {
+                (Some(tracked), Ok(())) => self.resolved(&exchange.parts, tracked),
+                (_, opened) => opened,
+            };
             let response = self.download_exchange(exchange, opened).await;
             if let Some(tracked) = &exchange.tracked {
                 self.ended(&exchange.parts, tracked, response.status()).await;

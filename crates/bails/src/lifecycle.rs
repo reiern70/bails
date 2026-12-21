@@ -51,7 +51,10 @@
 //!    page or resource: the `begun` of the listeners after it and every `resolved` do not run; `failed`, `map_failure`
 //!    and `ended` do, for every listener, so `ended` may find nothing a `begun` would have added.
 //! 2. [`resolved`](RequestListener::resolved), once Bails knows what the request is for: a [`Resolved`], the page and
-//!    its route, the component and the event, a resource, an asset, the pushes' stream or the socket.
+//!    its route, the component and the event, a resource, an asset, the pushes' stream or the socket. Its session is
+//!    open, for [`current::request`](crate::current::request) to read, and its body not read yet. An error answers the
+//!    request as that error, as Wicket's `onRequestHandlerResolved` aborting it (#1469): the `resolved` of the
+//!    listeners after it do not run, nor its page or resource; `failed`, `map_failure` and `ended` do.
 //! 3. [`completing`](RequestListener::completing), once the request's work succeeded, after the event's handler and the
 //!    listeners of its announcements (#185), and before Bails writes anything of it: the page's new version, the
 //!    session, the pushes the handler sent. The place to commit a transaction: an error there is answered as a
@@ -464,10 +467,11 @@ pub trait RequestListener: Send + Sync + 'static {
         Box::pin(ready(Ok(())))
     }
 
-    /// Runs once Bails knows what the request is for, [`request.resolved()`](RequestInfo::resolved). Does nothing by
-    /// default.
-    fn resolved(&self, request: &RequestInfo<'_>) {
+    /// Runs once Bails knows what the request is for, [`request.resolved()`](RequestInfo::resolved), before it reads
+    /// the request's body. An error answers the request as that error (#1469). Does nothing by default.
+    fn resolved(&self, request: &RequestInfo<'_>) -> Result<()> {
         let _ = request;
+        Ok(())
     }
 
     /// Runs once the request's work succeeded, before Bails writes the page's new version, the session and the pushes:
