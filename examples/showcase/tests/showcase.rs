@@ -981,6 +981,26 @@ async fn a_notification_comes_over_a_redirect() {
 }
 
 #[tokio::test]
+async fn a_note_in_html_comes_over_a_redirect_cleaned() {
+    let mut tester = toasts().await;
+    tester
+        .form("show_form")
+        .select("kind", "note")
+        .fill(
+            "message",
+            "Mind the <strong>step</strong><img src=x onerror=alert(1)><script>alert(1)</script>.",
+        )
+        .check("markup", true)
+        .submit_with("show_after_redirect")
+        .await;
+    let html = notifications(&tester);
+    assert!(
+        html.contains("Mind the <strong>step</strong>") && !html.contains("onerror") && !html.contains("<script>alert"),
+        "the message's HTML, cleaned: {html}"
+    );
+}
+
+#[tokio::test]
 async fn the_feedback_messages_are_notifications() {
     let mut tester = toasts().await;
     tester.form("save_form").submit_with("save").await;
