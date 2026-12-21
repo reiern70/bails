@@ -237,6 +237,10 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
         self.inner.is_deaf()
     }
 
+    fn carries(&self, handle: crate::Handle) -> bool {
+        self.inner.carries(handle)
+    }
+
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
         self.inner.presence(state, presence, cx);
     }

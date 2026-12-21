@@ -18,9 +18,10 @@ use std::sync::Mutex;
 use crate::ajax::{AjaxResponse, Call, Place, Update};
 use crate::app::routes::Routes;
 use crate::component::{Beside, OwnId, shows, unescape, warn_once};
-use crate::event::Requested;
+use crate::event::{Placed, Requested};
 use crate::form::{Feedback, FormPart, PagePanels, Panels};
 use crate::given::{Gifts, Given};
+use crate::handle::{Address, Handle};
 use crate::markup::Enclosure;
 use crate::text::Scope;
 use crate::{
@@ -92,16 +93,13 @@ impl Wanted {
         }
         let focus = requested.focus.as_deref().map(read).transpose()?;
         let mut places = HashMap::with_capacity(requested.places.len());
-        for (path, into, before) in &requested.places {
-            let path = read(path)?;
-            let place = Place {
-                into: read(into)?.markup_id(),
-                before: before
-                    .as_deref()
-                    .map(read)
-                    .transpose()?
-                    .map(|before| before.markup_id()),
-            };
+        for placed in &requested.places {
+            let (path, place) = place(placed, &|handle| {
+                Err(Error::new(
+                    ErrorKind::Internal,
+                    format!("in the Ajax answer: {handle:?} was not looked for"),
+                ))
+            })?;
             places.entry(path).or_insert(place);
         }
         let mut wanted = Self {
@@ -151,6 +149,14 @@ impl Wanted {
         self.updates.push(Some(Target { path, lenient }));
     }
 
+    /// Puts the element of the component `placed` names where it says, unless a place was asked for before for it;
+    /// `find` gives the path of the component that carries a handle.
+    pub(crate) fn place(&mut self, placed: &Placed, find: &dyn Fn(Handle) -> Result<ComponentPath>) -> Result<()> {
+        let (path, place) = place(placed, find)?;
+        self.places.entry(path).or_insert(place);
+        Ok(())
+    }
+
     /// Moves the focus to the component at `path`, in place of the one asked for before.
     pub(crate) fn focus(&mut self, path: ComponentPath, lenient: bool) {
         self.focus = Some(Target { path, lenient });
@@ -159,6 +165,13 @@ impl Wanted {
     /// Makes `call` after the others.
     pub(crate) fn call(&mut self, call: Call) {
         self.calls.push(call);
+    }
+
+    /// Makes `calls` among the handler's own, each after as many of them as it says; they come in that order.
+    pub(crate) fn call_among(&mut self, calls: Vec<(usize, Call)>) {
+        for (before, (at, call)) in calls.into_iter().enumerate() {
+            self.calls.insert((at + before).min(self.calls.len()), call);
+        }
     }
 
     /// Makes `call` before the updates, after the others made then (#186).
@@ -230,7 +243,26 @@ impl Wanted {
     }
 }
 
-fn read(path: &str) -> Result<ComponentPath> {
+/// The path of the component `placed` places, and where its element goes.
+fn place(placed: &Placed, find: &dyn Fn(Handle) -> Result<ComponentPath>) -> Result<(ComponentPath, Place)> {
+    let at = |address: &Address| match address {
+        Address::Path(path) => read(path),
+        Address::Handle(handle) => find(*handle),
+    };
+    let place = Place {
+        into: at(&placed.into)?.markup_id(),
+        before: placed
+            .before
+            .as_ref()
+            .map(at)
+            .transpose()?
+            .map(|before| before.markup_id()),
+    };
+    Ok((at(&placed.component)?, place))
+}
+
+/// Reads a path a handler gave.
+pub(crate) fn read(path: &str) -> Result<ComponentPath> {
     ComponentPath::parse(path).map_err(|error| Error::new(ErrorKind::Internal, format!("in the Ajax answer: {error}")))
 }
 
@@ -810,8 +842,8 @@ mod tests {
     #[test]
     fn the_root_asks_for_the_whole_page() {
         let requested = Requested {
-            handles: Vec::new(),
-            focus_handle: None,
+            by_handle: Default::default(),
+            visits: Vec::new(),
             updates: vec!["count".into(), String::new()],
             places: Vec::new(),
             focus: None,
@@ -825,8 +857,8 @@ mod tests {
     #[test]
     fn a_malformed_path_is_an_internal_error() {
         let requested = Requested {
-            handles: Vec::new(),
-            focus_handle: None,
+            by_handle: Default::default(),
+            visits: Vec::new(),
             updates: vec!["form::name".into()],
             places: Vec::new(),
             focus: None,

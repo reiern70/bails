@@ -35,10 +35,11 @@ use std::future::ready;
 use std::sync::Arc;
 
 use bails::ajax::{AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
+use bails::handle::Address;
 use bails::resource::Answer;
 use bails::{
     BoxFuture, Child, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup,
-    Params, RenderContext, ResourceContext, Result, TrustedHtml,
+    NamedRef, Params, RenderContext, ResourceContext, Result, TrustedHtml,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -199,24 +200,24 @@ pub(crate) fn nodes_prefix(path: &str) -> String {
     )
 }
 
-/// Renders the node of `key` of the [`Tree`] at `path` again, alone, as its provider gives it now: after its fields
-/// changed. When its children changed, add the tree itself.
-pub fn update_node(cx: &mut EventContext<'_>, path: &str, key: &str) {
-    update(cx, path, key, TREE_UPDATED_CALL);
+/// Renders the node of `key` of the [`Tree`] `tree`, named by its path or its [`Handle`](bails::Handle) (#1377), again,
+/// alone, as its provider gives it now: after its fields changed. When its children changed, add the tree itself.
+pub fn update_node(cx: &mut EventContext<'_>, tree: &(impl NamedRef + ?Sized), key: &str) {
+    update(cx, tree.to_address(), key, TREE_UPDATED_CALL);
 }
 
 /// [`update_node`] of a [`TreeGrid`](crate::TreeGrid).
-pub(crate) fn update_row(cx: &mut EventContext<'_>, path: &str, key: &str) {
-    update(cx, path, key, GRID_UPDATED_CALL);
+pub(crate) fn update_row(cx: &mut EventContext<'_>, grid: &(impl NamedRef + ?Sized), key: &str) {
+    update(cx, grid.to_address(), key, GRID_UPDATED_CALL);
 }
 
-fn update(cx: &mut EventContext<'_>, path: &str, key: &str, call: &str) {
+fn update(cx: &mut EventContext<'_>, tree: Address, key: &str, call: &str) {
     if key.is_empty() || key.len() > MOST_KEY {
         return;
     }
-    let (key, separator) = (hexadecimal(key), ComponentPath::SEPARATOR);
-    cx.add(format!("{path}{separator}{NODES_SEGMENT}{separator}{key}"));
-    cx.call(call, vec![json!({ "id": nodes_prefix(path) + &key })]);
+    let node = format!("{NODES_SEGMENT}{}{}", ComponentPath::SEPARATOR, hexadecimal(key));
+    cx.add_inside(tree.clone(), &node);
+    cx.call_on_inside(tree, &node, call, |id| vec![json!({ "id": id })]);
 }
 
 /// The tree: see the [module](self).

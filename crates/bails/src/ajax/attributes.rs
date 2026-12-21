@@ -12,6 +12,9 @@ use std::time::Duration;
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
+use crate::handle::{Address, Handle, Named};
+use crate::{RenderContext, Result as BailsResult};
+
 /// The attributes of the Ajax calls of an element's event (#186): its [channel](Channel), its [throttle](Throttle),
 /// whether the client prevents the browser's default action, how far the event goes, the call's timeout, the children
 /// whose events it takes, the parameters it sends besides the event's own, whether it sends the fields of its form, and
@@ -72,6 +75,9 @@ pub struct AjaxAttributes {
     /// The ids of the elements the calls veil in place of the page, at most [`VEILS_LIMIT`]. See
     /// [`veil`](Self::veil).
     pub veils: Vec<String>,
+    /// The handle of the component whose element is the [`indicator`](Self::indicator), in place of its id, and those
+    /// of the components whose elements the calls [`veil`](Self::veil) besides the others (#1377).
+    pub(crate) by_handle: (Option<Handle>, Vec<Handle>),
     /// Whether a call aborts the form's upload on its way before it goes. See [`cancels_upload`](Self::cancels_upload).
     pub cancels_upload: bool,
     /// Whether a call goes beside a form's upload on its way, without waiting for it. See
@@ -242,16 +248,24 @@ impl AjaxAttributes {
     ///
     /// Without the JavaScript client, the browser loads a page, and shows it is busy as it does.
     ///
+    /// A [`Handle`] in place of the id, `.indicator(&saving)`, names the component whose element it is (#1377), found
+    /// as the element of the calls renders: of several that carry it, the nearest. None, or several as near, is an
+    /// error of kind [`Internal`](crate::ErrorKind::Internal).
+    ///
     /// # Panics
     ///
     /// When `id` is empty or holds white space: a mistake of the code.
-    pub fn indicator(mut self, id: impl Into<String>) -> Self {
-        let id = id.into();
-        assert!(
-            !id.is_empty() && !id.contains(char::is_whitespace),
-            "`{id}` is no element's id: not empty, without white space"
-        );
-        self.indicator = Some(id);
+    pub fn indicator(mut self, id: impl Named) -> Self {
+        match id.address() {
+            Address::Path(id) => {
+                assert!(
+                    !id.is_empty() && !id.contains(char::is_whitespace),
+                    "`{id}` is no element's id: not empty, without white space"
+                );
+                (self.indicator, self.by_handle.0) = (Some(id), None);
+            }
+            Address::Handle(handle) => (self.indicator, self.by_handle.0) = (None, Some(handle)),
+        }
         self
     }
 
@@ -299,23 +313,56 @@ impl AjaxAttributes {
     /// let filter = AjaxAttributes::new().veil("rows").veil("delete");
     /// ```
     ///
+    /// A [`Handle`] in place of the id, `.veil(&rows)`, names the component whose element it is (#1377), as for
+    /// [`indicator`](Self::indicator); of several as near, each is veiled.
+    ///
     /// # Panics
     ///
     /// When `id` is empty, longer than 128 bytes or holds white space, or past [`VEILS_LIMIT`]: a mistake of the code.
-    pub fn veil(mut self, id: impl Into<String>) -> Self {
-        let id = id.into();
+    pub fn veil(mut self, id: impl Named) -> Self {
         assert!(
-            !id.is_empty() && id.len() <= 128 && !id.contains(char::is_whitespace),
-            "`{id}` is no element's id: 1 to 128 bytes, without white space"
-        );
-        assert!(
-            self.veils.len() < VEILS_LIMIT,
+            self.veils.len() + self.by_handle.1.len() < VEILS_LIMIT,
             "an element's calls veil at most {VEILS_LIMIT} elements"
         );
-        if !self.veils.contains(&id) {
-            self.veils.push(id);
+        match id.address() {
+            Address::Path(id) => {
+                assert!(
+                    !id.is_empty() && id.len() <= 128 && !id.contains(char::is_whitespace),
+                    "`{id}` is no element's id: 1 to 128 bytes, without white space"
+                );
+                if !self.veils.contains(&id) {
+                    self.veils.push(id);
+                }
+            }
+            Address::Handle(handle) => {
+                if !self.by_handle.1.contains(&handle) {
+                    self.by_handle.1.push(handle);
+                }
+            }
         }
         self
+    }
+
+    /// Whether the calls veil elements of their own.
+    pub(crate) fn veils_some(&self) -> bool {
+        !self.veils.is_empty() || !self.by_handle.1.is_empty()
+    }
+
+    /// Puts the ids of the elements named by handles in their places, as the element of the calls renders in `cx`.
+    pub(crate) fn find(&mut self, cx: &RenderContext<'_>) -> BailsResult<()> {
+        let (indicator, veils) = std::mem::take(&mut self.by_handle);
+        if let Some(handle) = indicator {
+            self.indicator = Some(cx.id_of(&handle)?);
+        }
+        for handle in veils {
+            for path in cx.paths_of(&handle, cx.path())? {
+                let id = cx.element_id(&path).unwrap_or_else(|| path.markup_id());
+                if !self.veils.contains(&id) && self.veils.len() < VEILS_LIMIT {
+                    self.veils.push(id);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// `other`'s attributes over these: each that `other` sets wins; its parameters and functions come after these.
@@ -346,13 +393,19 @@ impl AjaxAttributes {
         if other.submits.is_some() {
             self.submits.clone_from(&other.submits);
         }
-        if other.indicator.is_some() {
+        if other.indicator.is_some() || other.by_handle.0.is_some() {
             self.indicator.clone_from(&other.indicator);
+            self.by_handle.0 = other.by_handle.0;
         }
         self.no_veil |= other.no_veil;
         for id in &other.veils {
             if !self.veils.contains(id) && self.veils.len() < VEILS_LIMIT {
                 self.veils.push(id.clone());
+            }
+        }
+        for handle in &other.by_handle.1 {
+            if !self.by_handle.1.contains(handle) {
+                self.by_handle.1.push(*handle);
             }
         }
         self.cancels_upload |= other.cancels_upload;
@@ -571,11 +624,17 @@ impl Throttle {
 
     /// The events of every element whose throttle has the id `id` are held together.
     ///
+    /// A [`Handle`] in place of the id is a name that cannot be mistyped (#1377), made for the throttle alone: no
+    /// component has to carry it. Made in the rows of a list, it holds the events of all of them together.
+    ///
     /// # Panics
     ///
     /// When `id` is empty or longer than 64 bytes: a mistake of the code.
-    pub fn id(mut self, id: impl Into<String>) -> Self {
-        let id = id.into();
+    pub fn id(mut self, id: impl Named) -> Self {
+        let id = match id.address() {
+            Address::Path(id) => id,
+            Address::Handle(handle) => format!("handle-{}", handle.name()),
+        };
         assert!(
             !id.is_empty() && id.len() <= 64,
             "`{id}` is no throttle's id: 1 to 64 bytes"

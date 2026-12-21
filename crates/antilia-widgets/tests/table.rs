@@ -25,8 +25,8 @@ use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::push::PUSH_EVENT;
 use bails::table::{DataTable, PropertyColumn, TableRows, TableTextsExt};
 use bails::{
-    App, Args, Body, Component, ComponentExt, DataPage, Error, ErrorKind, EventContext, InState, Keyed, Label, Link,
-    Loaded, Mode, PageContext, ResourceContext, Result, Texts, lens, template,
+    App, Args, Body, Component, ComponentExt, DataPage, Error, ErrorKind, EventContext, Handle, InState, Keyed, Label,
+    Link, Loaded, Mode, PageContext, ResourceContext, Result, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::Request;
@@ -1996,6 +1996,9 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
 #[template("templates/people_json.html")]
 struct PeopleJsonView;
 
+/// The table of JSON rows, which a handler names by its handle too (#1377).
+const PEOPLE: Handle = Handle::new();
+
 /// A table of JSON rows, three a page, many of them selectable, whose first row's greeting is busy and third one has
 /// none; the module fetches the first rows of a `LAZY` one.
 struct JsonPage<const LAZY: bool>;
@@ -2581,8 +2584,9 @@ impl DataPage for JsonInfinitePage {
             })
             .toolbar_action(ToolbarAction::new("add", "add", PLUS), |page: &mut View, cx| {
                 let first = page.data().people.rows()[..2].to_vec();
-                rows_again(cx, "people", first, 2).expect("the table's path");
-            });
+                rows_again(cx, &PEOPLE, first, 2).expect("a handle");
+            })
+            .handle(PEOPLE);
         Box::new(PeopleJsonView { people: table })
     }
 }

@@ -69,12 +69,15 @@
 //! answer is the resource's own, as an attachment, so the browser saves the file and stays on the page. Its component
 //! hears nothing of how it went.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use serde::Serialize;
 
 use crate::ajax::{FAILURE_TEXT_LIMIT, STATUS_FIELD, TEXT_FIELD};
 use crate::app::routes::{self, RESOURCE_PARAM, Routes, STATE_PARAM, push_param, with_param};
+use crate::event::Sought;
+use crate::handle::{Address, Handle, Named};
 use crate::{ComponentPath, Error, ErrorKind, Params, Resource, Result};
 
 pub use crate::ajax::DownloadMode;
@@ -89,8 +92,8 @@ pub struct Download {
 }
 
 enum Target {
-    /// The resource `name` of the component at `path` of the page.
-    Component { path: String, name: String },
+    /// The resource `name` of `component` of the page.
+    Component { component: Address, name: String },
     /// A mounted resource, whose URL the application's routes give.
     Mounted(Box<MountedUrl>),
 }
@@ -99,14 +102,39 @@ enum Target {
 type MountedUrl = dyn FnOnce(&Routes) -> Result<String> + Send;
 
 impl Download {
-    /// The resource `name` of the component at `path`, as `table` or `list:3:rows`, of the page the event is sent to
-    /// (#27): its [`on_resource`](crate::Component::on_resource), or what
+    /// The resource `name` of `component` of the page the event is sent to (#27): its
+    /// [`on_resource`](crate::Component::on_resource), or what
     /// [`ComponentExt::with_resource`](crate::ComponentExt::with_resource) gave it. It answers from the page's state as
     /// the handler leaves it, read by `GET`, as at its resource URL; the component must be visible and enabled then.
-    pub fn resource(path: impl Into<String>, name: impl Into<String>) -> Self {
+    ///
+    /// The component is named by its path, as `table` or `list:3:rows`, or by its [`Handle`] (#1376), wherever it is:
+    /// of several that carry it, the one nearest to the component whose event runs. The name is a string, or a
+    /// [`ResourceName`] declared once, so neither can be mistyped or left behind:
+    ///
+    /// ```
+    /// use bails::{Answer, ComponentExt, Container, Download, Handle, Link, ResourceName};
+    ///
+    /// # struct Orders { rows: Vec<String> }
+    /// const CSV: ResourceName = ResourceName::new("csv");
+    ///
+    /// let table = Handle::new();
+    /// let orders = Container::empty().handle(table).with_resource(CSV, |_params, orders: &mut Orders, _cx| {
+    ///     Ok(Answer::bytes("text/csv; charset=utf-8", orders.rows.join("\n")).download("orders.csv"))
+    /// });
+    /// let export = Link::new(move |_: &mut Orders, cx| {
+    ///     cx.download(Download::resource(&table, CSV)).expect("the table's resource");
+    /// });
+    /// # fn of<C: bails::Component<Orders>>(_: C) {}
+    /// # of(orders);
+    /// # of(export);
+    /// ```
+    ///
+    /// A handle no component carries, or several as near, fails the event with an error of kind
+    /// [`Internal`](ErrorKind::Internal).
+    pub fn resource(component: impl Named, name: impl Into<String>) -> Self {
         Self {
             target: Target::Component {
-                path: path.into(),
+                component: component.address(),
                 name: name.into(),
             },
             params: Vec::new(),
@@ -148,20 +176,26 @@ impl Download {
             ));
         }
         let resource = match self.target {
-            Target::Component { path, name } => {
-                let path = ComponentPath::parse(&path).map_err(|error| {
-                    Error::new(
-                        ErrorKind::Internal,
-                        format!("the download names no component's path, `{path}`: {error}"),
-                    )
-                })?;
-                if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
+            Target::Component { component, name } => {
+                let (path, handle) = match component {
+                    Address::Path(path) => {
+                        let path = ComponentPath::parse(&path).map_err(|error| {
+                            Error::new(
+                                ErrorKind::Internal,
+                                format!("the download names no component's path, `{path}`: {error}"),
+                            )
+                        })?;
+                        (Some(path), None)
+                    }
+                    Address::Handle(handle) => (None, Some(handle)),
+                };
+                if !is_name(&name) {
                     return Err(Error::new(
                         ErrorKind::Internal,
                         format!("`{name}` is no resource's name: ASCII letters, digits and `-`"),
                     ));
                 }
-                Resolved::Component { path, name }
+                Resolved::Component { path, handle, name }
             }
             Target::Mounted(url) => Resolved::Mounted { url: url(routes)? },
         };
@@ -178,7 +212,11 @@ impl fmt::Debug for Download {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut debug = f.debug_struct("Download");
         match &self.target {
-            Target::Component { path, name } => debug.field("path", path).field("name", name),
+            Target::Component { component, name } => match component {
+                Address::Path(path) => debug.field("path", path),
+                Address::Handle(handle) => debug.field("handle", handle),
+            }
+            .field("name", name),
             Target::Mounted(_) => debug.field("mounted", &true),
         };
         debug.field("params", &self.params).field("mode", &self.mode).finish()
@@ -195,13 +233,33 @@ pub(crate) struct Ordered {
 }
 
 impl Ordered {
+    /// What names the component whose resource it is, when a handle does and the component is not found yet, and where
+    /// its path goes.
+    pub(crate) fn unfound(&mut self) -> Option<(Sought, &mut Option<ComponentPath>)> {
+        match &mut self.resource {
+            Resolved::Component {
+                path: path @ None,
+                handle: Some(handle),
+                ..
+            } => {
+                let sought = Sought {
+                    handle: *handle,
+                    from: self.from.clone(),
+                };
+                Some((sought, path))
+            }
+            _ => None,
+        }
+    }
+
     /// The URL of the download's resource, a path with its query: a component's at the page's URL `base`, read from the
     /// version of its state `state`; a mounted one's own. Its parameters follow.
     pub(crate) fn url(&self, base: &str, state: &str) -> String {
         let mut url = match &self.resource {
-            Resolved::Component { path, name } => {
+            Resolved::Component { path, name, .. } => {
+                let path = path.as_ref().map_or("", ComponentPath::as_str);
                 let mut url = with_param(base, STATE_PARAM, state);
-                push_param(&mut url, RESOURCE_PARAM, &[path.as_str(), ".", name]);
+                push_param(&mut url, RESOURCE_PARAM, &[path, ".", name]);
                 url
             }
             Resolved::Mounted { url } => url.clone(),
@@ -220,10 +278,88 @@ impl Ordered {
 
 /// The resource of a download.
 pub(crate) enum Resolved {
-    /// The resource `name` of the component at `path` of the page.
-    Component { path: ComponentPath, name: String },
+    /// The resource `name` of the component at `path` of the page, or that carries `handle`, whose path is not found
+    /// yet.
+    Component {
+        path: Option<ComponentPath>,
+        handle: Option<Handle>,
+        name: String,
+    },
     /// A mounted resource at `url`, its path with its query.
     Mounted { url: String },
+}
+
+/// The name of a resource of a component (#1376), declared once, for what gives the component the resource and for
+/// what asks for it:
+///
+/// ```
+/// use bails::ResourceName;
+///
+/// const CSV: ResourceName = ResourceName::new("csv");
+/// assert_eq!(CSV.as_str(), "csv");
+/// ```
+///
+/// It goes wherever a resource's name does: [`ComponentExt::with_resource`](crate::ComponentExt::with_resource),
+/// [`Download::resource`], and, as [`as_str`](Self::as_str),
+/// [`RenderContext::resource_url`](crate::RenderContext::resource_url).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ResourceName(&'static str);
+
+impl ResourceName {
+    /// The name `name`, of ASCII letters, digits and `-`.
+    ///
+    /// # Panics
+    ///
+    /// When `name` is empty or holds anything else: a mistake of the code, which a constant's declaration tells as the
+    /// crate compiles.
+    ///
+    /// ```compile_fail
+    /// const ROWS: bails::ResourceName = bails::ResourceName::new("all rows");
+    /// # let _ = ROWS;
+    /// ```
+    pub const fn new(name: &'static str) -> Self {
+        assert!(
+            is_name(name),
+            "a resource's name is of ASCII letters, digits and `-`, one at least"
+        );
+        Self(name)
+    }
+
+    /// The name.
+    pub const fn as_str(self) -> &'static str {
+        self.0
+    }
+}
+
+impl fmt::Display for ResourceName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl From<ResourceName> for Cow<'static, str> {
+    fn from(name: ResourceName) -> Self {
+        Cow::Borrowed(name.0)
+    }
+}
+
+impl From<ResourceName> for String {
+    fn from(name: ResourceName) -> Self {
+        name.0.to_owned()
+    }
+}
+
+/// Whether `name` is a resource's: ASCII letters, digits and `-`, one at least.
+const fn is_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        if !bytes[at].is_ascii_alphanumeric() && bytes[at] != b'-' {
+            return false;
+        }
+        at += 1;
+    }
+    !bytes.is_empty()
 }
 
 /// How a download failed (#179), as the client tells the component that ordered it: what

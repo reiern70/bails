@@ -1545,6 +1545,10 @@ impl<S> Component<S> for Slot<'_, S> {
         self.placed.content.component().is_deaf()
     }
 
+    fn carries(&self, handle: bails::Handle) -> bool {
+        self.placed.content.component().carries(handle)
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let Placed {
             key,

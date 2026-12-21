@@ -1,8 +1,41 @@
-//! A lens shared by the components of a widget.
+//! What the widgets share: a lens for the components of one, and a component named by its handle.
 
 use std::sync::Arc;
 
-use bails::Lens;
+use bails::handle::Address;
+use bails::{ComponentPath, EventContext, Handle, Lens, RenderContext, Result};
+use serde::{Deserialize, Serialize};
+
+/// A component a handler named by its handle, kept until the widget that asks for it renders (#1377).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Carrier {
+    handle: Handle,
+    /// The component whose event named it, which the one meant is the nearest to; `None` for the widget itself.
+    pub(crate) from: Option<ComponentPath>,
+}
+
+impl Carrier {
+    /// The component that carries `handle` nearest to the widget.
+    pub(crate) fn near_the_widget(handle: Handle) -> Self {
+        Self { handle, from: None }
+    }
+
+    /// The component that carries `handle` nearest to the one whose event runs.
+    pub(crate) fn near(handle: Handle, cx: &EventContext<'_>) -> Self {
+        Self {
+            handle,
+            from: Some(cx.path().clone()),
+        }
+    }
+
+    /// Its path in the page, as the widget renders.
+    pub(crate) fn path(&self, cx: &RenderContext<'_>) -> Result<ComponentPath> {
+        match &self.from {
+            Some(from) => cx.path_near(&self.handle, from),
+            None => cx.path_of(&self.handle),
+        }
+    }
+}
 
 /// A lens that the components of a widget share.
 pub(crate) struct Shared<L>(pub(crate) Arc<L>);
@@ -23,4 +56,9 @@ impl<S, L: Lens<S>> Lens<S> for Shared<L> {
     fn get_mut<'s>(&self, state: &'s mut S) -> Option<&'s mut L::Target> {
         self.0.get_mut(state)
     }
+}
+
+/// A handler that renders `component` again.
+pub(crate) fn adding<S: 'static>(component: Address) -> impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static {
+    move |_, cx| cx.add(component.clone())
 }

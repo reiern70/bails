@@ -3,13 +3,15 @@
 use std::fmt;
 
 use bails::component::{child_of, for_each_child_of};
+use bails::handle::Address;
 use bails::{
-    BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, Model,
-    RenderContext, Result, WithChildren,
+    BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, Mode, Model,
+    Named, RenderContext, Result, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::look::{Look, Part};
+use crate::shared::Carrier;
 use crate::{assets, modules};
 
 /// The event a popover's element sends once the user closed it.
@@ -30,15 +32,23 @@ pub struct PopoverState {
     open: bool,
     opened: u32,
     trigger: String,
+    /// What it points at when a handle names it, in place of the id.
+    carrier: Option<Carrier>,
 }
 
 impl PopoverState {
-    /// A popover open at the element of the id `trigger`, as a page starts with it.
-    pub fn opened_at(trigger: impl Into<String>) -> Self {
+    /// A popover open at the element of the id `trigger`, as a page starts with it; or, of a
+    /// [`Handle`](bails::Handle), at that of the component that carries it nearest to the popover (#1377).
+    pub fn opened_at(trigger: impl Named) -> Self {
+        let (trigger, carrier) = match trigger.address() {
+            Address::Path(id) => (id, None),
+            Address::Handle(handle) => (String::new(), Some(Carrier::near_the_widget(handle))),
+        };
         Self {
             open: true,
             opened: 1,
-            trigger: trigger.into(),
+            trigger,
+            carrier,
         }
     }
 
@@ -47,23 +57,68 @@ impl PopoverState {
         self.open
     }
 
-    /// The id of the element the popover points at, while it is open.
+    /// The id of the element the popover points at, while it is open; `None` for one named by a
+    /// [`Handle`](bails::Handle), which [`is_open_at`](Self::is_open_at) tells of.
     pub fn trigger(&self) -> Option<&str> {
-        self.open.then_some(self.trigger.as_str())
+        (self.open && self.carrier.is_none()).then_some(self.trigger.as_str())
     }
 
-    /// Opens the popover at `path` pointing at the element of the id `trigger`, and adds it to the Ajax answer.
-    pub fn open(&mut self, cx: &mut EventContext<'_>, path: impl AsRef<str>, trigger: impl Into<String>) {
+    /// Whether the popover is open, and `trigger`, as the component whose event runs names it, what it points at: for
+    /// a button that opens it and closes it again.
+    pub fn is_open_at(&self, cx: &EventContext<'_>, trigger: impl Named) -> bool {
+        self.open
+            && match trigger.address() {
+                Address::Path(id) => self.carrier.is_none() && self.trigger == id,
+                Address::Handle(handle) => self.carrier == Some(Carrier::near(handle, cx)),
+            }
+    }
+
+    /// Opens the popover `popover`, its path or its [`Handle`](bails::Handle) (#1377), pointing at the element of the
+    /// id `trigger`, and adds it to the Ajax answer.
+    ///
+    /// A handle in place of the id, `open(cx, &help, &button)`, names the component whose element it points at: the one
+    /// that carries it nearest to the component whose event runs, as the link of a row points at its own row. The
+    /// popover does not show once that component, whose event opened it, is no longer in the page.
+    pub fn open(&mut self, cx: &mut EventContext<'_>, popover: impl Named, trigger: impl Named) {
         self.open = true;
         self.opened = self.opened.wrapping_add(1);
-        self.trigger = trigger.into();
-        cx.add(path);
+        (self.trigger, self.carrier) = match trigger.address() {
+            Address::Path(id) => (id, None),
+            Address::Handle(handle) => (String::new(), Some(Carrier::near(handle, cx))),
+        };
+        cx.add(popover);
     }
 
-    /// Closes the popover at `path` and adds it to the Ajax answer.
-    pub fn close(&mut self, cx: &mut EventContext<'_>, path: impl AsRef<str>) {
+    /// Closes the popover `popover`, its path or its [`Handle`](bails::Handle), and adds it to the Ajax answer.
+    pub fn close(&mut self, cx: &mut EventContext<'_>, popover: impl Named) {
         self.open = false;
-        cx.add(path);
+        cx.add(popover);
+    }
+
+    /// The id of the element it points at, while it is open and the page has the element.
+    ///
+    /// What a page's state holds may name a component the page has no more, or a handle of an earlier version of the
+    /// application: no error for a user, whose page would not show again.
+    fn points_at(&self, cx: &RenderContext<'_>) -> Result<Option<String>> {
+        if !self.open {
+            return Ok(None);
+        }
+        let Some(carrier) = &self.carrier else {
+            return Ok(Some(self.trigger.clone()));
+        };
+        if let Some(from) = &carrier.from
+            && cx.element_id(from).is_none()
+        {
+            return Ok(None);
+        }
+        match carrier.path(cx) {
+            Ok(path) => Ok(cx.element_id(&path)),
+            Err(error) if cx.mode() == Mode::Production => {
+                tracing::warn!("the popover at `{}` points at nothing: {error}", cx.path());
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -401,6 +456,7 @@ where
             ));
         }
         let popover = self.state.get(state).cloned().unwrap_or_default();
+        let trigger = popover.points_at(cx)?.filter(|id| trigger_id(id));
         let options = self.options.get(state);
         if let Some(width) = options.max_width.as_deref().filter(|width| !length(width)) {
             return Err(Error::new(
@@ -430,7 +486,7 @@ where
             .map(|id| format!("{id}-title"));
         let label = cx.text("antilia-popover-close").unwrap_or_else(|_| "Close".to_owned());
         cx.open_tag(markup);
-        if popover.open && trigger_id(&popover.trigger) {
+        if let Some(trigger) = &trigger {
             let look = Look::around(cx);
             let out = cx.out();
             out.markup("<div");
@@ -438,7 +494,7 @@ where
                 "class",
                 &look.classes(&[Part::POPOVER, options.variant.part(), options.design.part()]),
             );
-            out.attribute("data-trigger", &popover.trigger);
+            out.attribute("data-trigger", trigger);
             out.markup(" role=\"dialog\" tabindex=\"-1\" popover=\"manual\"");
             if let Some(id) = &title_id {
                 out.attribute("aria-labelledby", id);

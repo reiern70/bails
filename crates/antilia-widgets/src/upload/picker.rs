@@ -453,6 +453,10 @@ where
         self.field.is_deaf()
     }
 
+    fn carries(&self, handle: bails::Handle) -> bool {
+        self.field.carries(handle)
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         crate::input::expect_element(markup, &["input"], "a FilePicker")?;
         let id = cx

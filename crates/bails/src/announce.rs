@@ -106,6 +106,11 @@
 //! | [`Descendants`](Reach::Descendants) | The components inside the announcer, as [`Page`](Reach::Page) orders them |
 //! | [`Within`](Reach::Within) | The component at a path and those inside it, as [`Page`](Reach::Page) orders them |
 //! | [`Component`](Reach::Component) | The component at a path alone; none when there is none |
+//! | [`WithinHandle`](Reach::WithinHandle) | The component that carries a [`Handle`] and those inside it, as [`Page`](Reach::Page) orders them |
+//! | [`Handle`](Reach::Handle) | The component that carries a [`Handle`] alone |
+//!
+//! Of several components that carry the handle, as the rows of a list, those nearest to the one that announces hear
+//! (#1374); when none does, the event fails, as [adding](EventContext::add) it would.
 //!
 //! A component that is hidden or disabled hears nothing, nor do the components inside it: the rule of their own events.
 //! The rows of a [`ListView`](crate::ListView), a [`RepeatingView`](crate::RepeatingView) or a data table hear as any
@@ -127,6 +132,34 @@
 //! After a form refused its input (#9), what its refusal's handlers announced is heard too, and what the listeners
 //! change in the state goes with the input, as what those handlers change does.
 //!
+//! # Every Ajax answer
+//!
+//! An application that asks for it with [`AppBuilder::announce_ajax_answers`](crate::AppBuilder::announce_ajax_answers)
+//! has Bails announce an [`AjaxAnswer`] to the page as each Ajax answer that updates components is made (#1404), as
+//! Wicket broadcasts its `AjaxRequestTarget`: a component that shows what any event may change, a feedback panel, a
+//! cart's count, a status line, adds itself to every such answer, without the handlers knowing it.
+//!
+//! ```
+//! use bails::{AjaxAnswer, App, ComponentExt, Label};
+//!
+//! struct Cart {
+//!     items: Vec<String>,
+//! }
+//!
+//! let count = Label::new(|cart: &Cart| cart.items.len())
+//!     .with_markup_id()
+//!     .on_announce(|_: &AjaxAnswer, _cart: &mut Cart, cx| cx.add_self());
+//!
+//! let app = App::builder().announce_ajax_answers(true).build();
+//! ```
+//!
+//! It comes for every event that comes by Ajax, a link's click, a behavior's, a form's submit, a timer, an event over
+//! the page's socket, a push's topic, once the handler is done and its announcements were heard, after them, and only
+//! when the answer updates components: not when the browser loads the page's new version, which renders every
+//! component anyway, nor when it goes elsewhere. So a listener that adds itself never turns an answer that would load
+//! the page into one that updates the listener alone. The listeners hear it as any announcement to the
+//! [page](Reach::Page), and may change the state too.
+//!
 //! # Without JavaScript
 //!
 //! An event that comes without the JavaScript client (#131) is heard the same way; the browser then loads the page's
@@ -134,7 +167,8 @@
 //!
 //! # Cost
 //!
-//! A request whose handlers announce nothing pays nothing. An announcement to the page walks the visible and enabled
+//! A request whose handlers announce nothing pays nothing, and so does one of an application that does not ask for
+//! [every Ajax answer](self#every-ajax-answer). An announcement to the page walks the visible and enabled
 //! components once, as a form's submit walks its fields, to find who hears it, and then goes down to each listener.
 //!
 //! Wicket's event sinks also include the session and the request cycle; Bails has the components, the page's root
@@ -146,6 +180,8 @@ use std::collections::VecDeque;
 use crate::component::shown;
 use crate::form::FormPart;
 use crate::given::{Gifts, Given};
+use crate::handle::Handle;
+use crate::hooks::carriers_of;
 use crate::text::Scope;
 use crate::{Component, ComponentPath, Error, ErrorKind, EventContext, Markup, Result};
 
@@ -156,6 +192,35 @@ pub const MAX_ANNOUNCE_DEPTH: usize = 8;
 /// How many announcements an event makes, its handler's and its listeners' together. One more fails the event (see
 /// [Errors and loops](self#errors-and-loops)).
 pub const MAX_ANNOUNCEMENTS: usize = 64;
+
+/// What Bails announces to the page as an Ajax answer that updates components is made, when the application asks for
+/// it with [`AppBuilder::announce_ajax_answers`](crate::AppBuilder::announce_ajax_answers) (#1404): see
+/// [Every Ajax answer](self#every-ajax-answer). Wicket's `AjaxRequestTarget` as an event's payload; the listener's
+/// context is the target, as for any announcement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AjaxAnswer {
+    event: String,
+    path: ComponentPath,
+}
+
+impl AjaxAnswer {
+    pub(crate) fn new(event: &str, path: &ComponentPath) -> Self {
+        Self {
+            event: event.to_owned(),
+            path: path.clone(),
+        }
+    }
+
+    /// The name of the event answered: `click`, `submit`, `change`, or a script's, or `push` for the topic a push fired.
+    pub fn event(&self) -> &str {
+        &self.event
+    }
+
+    /// The path of the component the event was sent to.
+    pub fn path(&self) -> &ComponentPath {
+        &self.path
+    }
+}
 
 /// Who hears an announcement, and in which order: see [the module](self#when-and-in-which-order).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,6 +242,24 @@ pub enum Reach {
     Within(ComponentPath),
     /// The component at the path alone: Wicket's `Broadcast.EXACT`.
     Component(ComponentPath),
+    /// [`Within`](Self::Within), by a handle (#1374): the component that carries it, wherever it is, and those inside
+    /// it.
+    WithinHandle(Handle),
+    /// [`Component`](Self::Component), by a handle (#1374): the component that carries it alone, wherever it is.
+    ///
+    /// ```
+    /// use bails::{Handle, Link, Reach};
+    ///
+    /// # struct Shop;
+    /// struct Saved;
+    ///
+    /// // Given to the summary with `.handle(summary)`.
+    /// let summary = Handle::new();
+    /// let save = Link::new(move |_: &mut Shop, cx| cx.announce_to(Reach::Handle(summary), Saved));
+    /// # fn of<C: bails::Component<Shop>>(_: C) {}
+    /// # of(save);
+    /// ```
+    Handle(Handle),
 }
 
 /// An announcement as a component's [`on_announcement`](Component::on_announcement) gets it: the component calls
@@ -510,6 +593,20 @@ fn hearers<S>(root: &dyn Component<S>, state: &S, queued: &Queued, app: &[AppLis
         Reach::Descendants => within(root, state, &queued.by, payload, false, &mut found)?,
         Reach::Within(path) => within(root, state, path, payload, true, &mut found)?,
         Reach::Component(path) => found.push(Hearer::Component(path.clone())),
+        Reach::WithinHandle(handle) => {
+            let nearest = handle.nearest(&carriers_of(root, state, *handle)?, &queued.by)?;
+            // One inside another hears with it, once.
+            for path in nearest
+                .iter()
+                .filter(|path| !nearest.iter().any(|around| around != *path && path.is_within(around)))
+            {
+                within(root, state, path, payload, true, &mut found)?;
+            }
+        }
+        Reach::Handle(handle) => {
+            let nearest = handle.nearest(&carriers_of(root, state, *handle)?, &queued.by)?;
+            found.extend(nearest.into_iter().map(Hearer::Component));
+        }
     }
     Ok(found)
 }

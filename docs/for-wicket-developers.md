@@ -57,6 +57,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `AjaxLink`, `AjaxFallbackLink`, `AjaxEventBehavior`, `AjaxRequestTarget.add` | `Link`, `ComponentExt::on`, `EventContext::add` |
 | `AjaxRequestTarget.IListener` | `AjaxRequestListener`, `AppBuilder::ajax_request_listener` |
 | `send(sink, Broadcast, payload)`, `onEvent(IEvent)` | `cx.announce(payload)`, `cx.announce_to(Reach, payload)`, `ComponentExt::on_announce` |
+| `onEvent` with the `AjaxRequestTarget` every Ajax request broadcasts | `AppBuilder::announce_ajax_answers(true)` and `.on_announce(\|_: &AjaxAnswer, _, cx\| cx.add_self())`: see [Events between components](#events-between-components-send-and-onevent) |
 | `AjaxCallListener`, `Wicket.Event.subscribe` | `ComponentExt::ajax_call_listener` with `Bails.ajaxCallListener`, `Bails.Event.subscribe` |
 | `AjaxFormComponentUpdatingBehavior` | `ComponentExt::on_update` |
 | `OnChangeAjaxBehavior`, `AjaxFormValidatingBehavior` | `ComponentExt::on_change`, `Form::validating` |
@@ -87,7 +88,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `WicketTester`, `FormTester` | `bails_test::Tester`, `tester.form(…)` |
 | `WebSocketBehavior`, `WebSocketPushBroadcaster` | `ComponentExt::on_push`, `EventContext::push`, over server-sent events or WebSockets |
 | Security headers in the container or a filter (Tomcat's `HttpHeaderSecurityFilter`) | Sent by Bails, `AppBuilder::security_headers` |
-| `visitChildren`, `IVisitor` | Not yet, [#1378](https://github.com/reiern70/bails/issues/1378); [announcements](#events-between-components-send-and-onevent) tell many components at once |
+| `visitChildren(Class, IVisitor)`, `IVisit` | `cx.visit_children(&handle, \|found, visit\| …)` in a handler, `bails::visit_children` with a component at hand: see [Walking the components](#walking-the-components-visitchildren-and-ivisitor) |
 | Serialized pages, `detach()`, the page store | None: the state is a small `serde` struct, the tree lives for one request |
 | The page lock, the render count, `StalePageException` | A render's id in its events' state token, spent once by the server (#176) |
 
@@ -472,7 +473,8 @@ one space. A run is never removed, since the space between two inline elements s
 `<textarea>`, `<script>`, `<style>`, `<listing>` and `<xmp>` stays as written, as do comments and attributes. Where a
 style makes white space show, as `white-space: pre` on a `<div>`, the element takes `bails:keep-whitespace`, which is
 never written; `#[template("poem.html", whitespace = "keep")]` keeps all of a template's. The `bails:` markup is never
-written in production; development keeps the `bails:id`s and adds each component's `bails:path`.
+written in production; development keeps the `bails:id`s and adds each component's `bails:path`, and its handles'
+names in `bails:handle`.
 
 Wicket strips a template's comments when `MarkupSettings.setStripComments(true)` asks, off by default, and keeps the
 conditional ones. Bails strips them, in every build and mode, when the template asks with `#[template("page.html",
@@ -1125,9 +1127,11 @@ a `DataPage`'s `Loaded`.
   can name the field it is about:
 
   ```rust
-  Form::new(children).validator(|trip: &Trip| {
+  let to = Handle::new();
+  // Among the children: to: TextField::new(lens!(Trip => to)).handle(to)
+  Form::new(children).validator(move |trip: &Trip| {
       if trip.to < trip.from {
-          Err(ValidationError::new("before-the-start").at("to"))
+          Err(ValidationError::new("before-the-start").at(&to))
       } else {
           Ok(())
       }
@@ -1135,6 +1139,9 @@ a `DataPage`'s `Loaded`.
   ```
 
   From the documentation of `Form::validator`, [`crates/bails/src/form/mod.rs`](../crates/bails/src/form/mod.rs).
+  The handle stands for the `FormComponent` an `IFormValidator` holds (#1375); the field's path from the form,
+  `at("to")`, names it too. `EqualInputValidator(email, repeat)` is
+  `Equal::new(lens!(Signup => email), lens!(Signup => repeat), &repeat).other(&email)`.
 - `onError(AjaxRequestTarget)` is `Form::on_error`, whose handler adds what shows the errors. Without one, a refused
   Ajax submit loads the page's new version whole, with the messages.
 - `Button.setDefaultFormProcessing(false)`, for Cancel, is `Button::skip_validation()`.
@@ -1182,8 +1189,15 @@ a `DataPage`'s `Loaded`.
   own, `split` makes the parts of the value, as `onBeforeRender` fills the inner fields, and `join` makes the value of
   the parts, as `convertInput`, or says why not. `required`, validators, labels, `on_update` and `on_change` are the
   panel's, as of any field (#948).
-- `Form#setDefaultButton` is `Form::default_button("save")`, the button's path from the form. Rendering fails when the
-  form has no such button, or it is hidden, disabled or a button of a form inside it (#947).
+- `Form#setDefaultButton(save)` is `Form::default_button(&save)`, with the button's handle (#1375), or
+  `Form::default_button("save")`, its path from the form. Rendering fails when the form has no such button, or it is
+  hidden, disabled or a button of a form inside it (#947).
+- `new SubmitLink("save", form)`, a button outside its form, is `Button::new(…).submits(&form)`, with the form's handle
+  (#1375) or its path from the page's root, and `AjaxFormSubmitBehavior(form, "change")` is
+  `.submit_form_on(&form, "change", …)`.
+- `ComponentFeedbackPanel(id, field)` is `FeedbackPanel::of(&field)`, and a `ContainerFeedbackMessageFilter(form)`
+  `FeedbackPanel::within(&form)`, with the handle of the component, wherever it is, or its path from the panel's parent,
+  `of("field")` (#1375).
 - `IFeedbackMessageFilter` is `FeedbackPanel`'s `at_least(Level::Warning)`, `only(Level::Error)` and
   `matching(|message| …)`, which combine with the panel's scope, `of` or `within`; `bails::form::MessageFilter` is the
   same choice for `antilia-widgets`' notifications (#942). `FencedFeedbackPanel` is
@@ -1289,6 +1303,13 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   `.handle(count)` on the component, which also writes its markup id. Moving or renaming the component breaks nothing,
   where a path, `cx.add("panel:count")`, fails when the event runs. Of several components that carry a handle, as a
   panel used twice, those nearest to the one whose event runs are updated. `target.add(this)` is `cx.add_self()`.
+  `current::target()`, the `RequestCycle`'s `AjaxRequestTarget` in a service, updates and focuses by a handle too, and
+  `cx.insert(path, &list, None)` puts a new row into the list that carries one (#1374).
+  Whatever else takes a component in Wicket takes a handle in place of a path or an element's id: the functions of
+  `antilia-widgets`, `state.edit.open(cx, &dialog)`, `table::reload(cx, &people)`, `tree::update_node(cx, &files, key)`
+  (#1377), and a call of the page's script for the component's element, `cx.call_on(&chart, "redraw", |id| …)`, as
+  `target.appendJavaScript` with `component.getMarkupId()` in it. A component that renders finds another's path and id
+  with `cx.path_of(&handle)` and `cx.id_of(&handle)`, as `getPageRelativePath()` and `getMarkupId()`.
 - `target.add(component)` sends the component's whole element, as in Wicket, but the client does not replace the
   element as `Wicket.DOM.replace` does: it morphs it, keeping the nodes that stay, so the focus, the caret, what the
   user typed, the scroll positions and the listeners of the page's scripts survive, and the update's scripts never run.
@@ -1305,7 +1326,8 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   `Bails.parameters("zone", fn)`, never script in the attribute; the handler reads them typed, `cx.param::<u32>("row")`,
   and a value that is no `u32` is a bad request it passes to `cx.fail(error)`, as Wicket's
   `AbortWithHttpErrorCodeException`. An `AjaxIndicatorAppender` is `.indicator("saving")`, the id of an element
-  rendered `hidden`, shown in place of the veil while the call is on its way. The application's
+  rendered `hidden`, or `.indicator(&saving)`, the handle of its component (#1377), shown in place of the veil while the
+  call is on its way. The application's
   `AjaxRequestTarget.IListener.updateAjaxAttributes` is `AjaxRequestListener::update_ajax_attributes`. Unlike Wicket's,
   a page's channels share one queue, so no two calls of a page go at once; there is no `GET` for events, nor
   synchronous calls, nor a data type: [the protocol's table](ajax-protocol.md#wicket--bails) says why.
@@ -1335,6 +1357,9 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
       .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| cx.add("feedback"))
       .build();
   ```
+
+  Pages that have the panel at different paths share a handle, `static FEEDBACK: Handle = Handle::new();`, which each
+  gives to its own, `.handle(FEEDBACK)`, and the listener adds `&FEEDBACK` (#1374).
 
   From the documentation of [`crates/bails/src/listener.rs`](../crates/bails/src/listener.rs).
 - The browser's global Ajax topics keep Wicket's names and strings: a page's script, loaded from a layout's
@@ -1391,7 +1416,8 @@ and says in which order the listeners hear and what they can do.
   components inside it. `DEPTH` from the page is `Reach::PageInnermostFirst`, the root last. `BUBBLE` is
   `Reach::Ancestors`, from the sender's parent up to the root and the application, without the sender itself. A
   broadcast from another sink is `Reach::Within(path)`, that component and those inside it, or `Reach::Descendants`,
-  those inside the sender; `EXACT` is `Reach::Component(path)`.
+  those inside the sender; `EXACT` is `Reach::Component(path)`. With a handle in place of the path, as Wicket takes the
+  object, they are `Reach::WithinHandle(handle)` and `Reach::Handle(handle)` (#1374).
 - `onEvent` of a component is `.on_announce::<T>(…)` on any component, one handler for each type, or
   `Component::on_announcement` in a component written by hand, which calls `announcement.hear::<T>(…)` for each type;
   its handler's `Err` fails the event. The page's `onEvent` is its root's listener, and the application's
@@ -1405,6 +1431,79 @@ and says in which order the listeners hear and what they can do.
   error rather than run for ever.
 - Wicket's events reach the behaviors of a component too; in Bails what a component's decorations add,
   `.on_announce` among them, is the component's.
+- Wicket broadcasts each Ajax request's `AjaxRequestTarget`, so a component that adds itself in `onEvent` repaints in
+  every Ajax request, whatever sent it. Bails does it once the application asks (#1404), off by default so that an
+  Ajax request walks no page to find the listeners: it announces an `AjaxAnswer` to the page, after the handler's own
+  announcements, for each Ajax answer that updates components; an answer that loads the page anew repaints every
+  component anyway.
+
+  ```rust
+  let count = Label::new(|cart: &Cart| cart.items.len())
+      .with_markup_id()
+      .on_announce(|_: &AjaxAnswer, _cart: &mut Cart, cx| cx.add_self());
+
+  let app = App::builder().announce_ajax_answers(true).build();
+  ```
+
+  From the documentation of [`crates/bails/src/announce.rs`](../crates/bails/src/announce.rs).
+
+## Walking the components: `visitChildren` and `IVisitor`
+
+In Wicket a handler walks the components below one, by class, to update some of them:
+
+```java
+add(new AjaxLink<Void>("clear") {
+    @Override
+    public void onClick(AjaxRequestTarget target) {
+        form.setModelObject(new Order());
+        form.visitChildren(FormComponent.class, (field, visit) -> target.add(field));
+    }
+});
+```
+
+In Bails the handler names where the visit starts by a handle, or a path, and the visitor says what it wants of each
+component it is called with (#1378):
+
+```rust
+let form = Handle::new();
+Box::new(OrderView {
+    order: Form::new(order_view::Order {
+        name: TextField::new(lens!(Order => name)),
+        city: TextField::new(lens!(Order => city)),
+        note: Label::new(|order: &Order| order.city.clone()),
+    })
+    .handle(form),
+    clear: Link::new(move |order: &mut Order, cx| {
+        *order = Order::default();
+        // Every field of the form, whatever it holds, and nothing else of it.
+        cx.visit_children(&form, |found, visit| {
+            if found.is_field() {
+                visit.add();
+            }
+        });
+    }),
+})
+```
+
+From the documentation of [`crates/bails/src/visit.rs`](../crates/bails/src/visit.rs).
+
+- The class is asked of what is found: `found.is::<AddressPanel>()`, a type without its parameters, as Java's are
+  erased; `found.is_field()` is `FormComponent.class`, and `found.carries(&handle)` finds one component.
+- `visit.dontGoDeeper()` is `visit.skip_children()`; `visit.stop()` is the same, and what `stop(result)` gives back, a
+  visitor keeps in a variable of its own.
+- `target.add(component)` in the visitor is `visit.add()`, of the component found; `visit.focus()` focuses it, and
+  `visit.call(name, args)` calls a function of the page's scripts.
+- A handler's visitor runs once the handler is done, on the components of the state it left, as the Ajax answer is
+  made; so it gives nothing back to the handler, and does not run when the browser loads the page anew.
+  `bails::visit_children` visits at once, with a component at hand: in the render of one that wraps others, or in a
+  test.
+- It sees hidden components too, as Wicket's; `found.is_visible()` is `isVisibleInHierarchy()`, and
+  `found.is_enabled()` is `isEnabledInHierarchy()`, but `false` for a hidden one.
+- It changes no component, as `field.add(behavior)` does: what every field of a form does is added where the fields are
+  built, by a function that makes each, and what every component of the application has on its tag is a
+  [`ComponentListener`](#rendering-ioncomponenttaglistener-and-the-listeners-of-a-components-render)'s.
+- To tell components of something, rather than find them, announce it:
+  [Events between components](#events-between-components-send-and-onevent).
 
 ## Markup inheritance
 
@@ -1584,11 +1683,16 @@ component how it went. In Bails the handler orders it with `cx.download`, of a c
 and the component hears the outcome by Ajax (#179):
 
 ```rust
-export: Link::new(|_directory: &mut Directory, cx| {
-    cx.download(Download::resource("export", "csv"))
+const CSV: ResourceName = ResourceName::new("csv");
+
+let export = Handle::new();
+// …
+export: Link::new(move |_directory: &mut Directory, cx| {
+    cx.download(Download::resource(&export, CSV))
         .expect("the export has its resource");
 })
-.with_resource("csv", |_params, directory: &mut Directory, _cx| {
+.handle(export)
+.with_resource(CSV, |_params, directory: &mut Directory, _cx| {
     let people = found(directory.people.filter());
     Ok(Answer::bytes("text/csv; charset=utf-8", csv(&people)).download("people.csv"))
 })
@@ -1603,11 +1707,13 @@ export: Link::new(|_directory: &mut Directory, cx| {
 }),
 ```
 
-From [`examples/people/src/lib.rs`](../examples/people/src/lib.rs). The modes are Wicket's: `DownloadMode::Blob`, the
-default, read whole and saved, never saved when it failed; `Frame`, for large files, since a blob holds the veil and the
-Ajax queue until its last byte came; `NewWindow` and `SameWindow`, for a file the browser shows. The URL the client fetches is good for one use, by the same session and page, for a minute,
-and never reaches the history. Without the client, the event's answer is the file itself, saved as an attachment, and
-the browser stays on the page; the component then hears nothing. The tester follows a download as the client does
+From [`examples/people/src/lib.rs`](../examples/people/src/lib.rs). `Download::resource` names the component by its
+handle, or by its path, `"export"`, and the resource by a `ResourceName` declared once, or a string (#1376). The modes
+are Wicket's: `DownloadMode::Blob`, the default, read whole and saved, never saved when it failed; `Frame`, for large
+files, since a blob holds the veil and the Ajax queue until its last byte came; `NewWindow` and `SameWindow`, for a file
+the browser shows. The URL the client fetches is good for one use, by the same session and page, for a minute, and never
+reaches the history. Without the client, the event's answer is the file itself, saved as an attachment, and the browser
+stays on the page; the component then hears nothing. The tester follows a download as the client does
 (`tester.downloaded()`). The [protocol](ajax-protocol.md) has the details.
 
 ## `ListView` and `RepeatingView`
@@ -1995,6 +2101,12 @@ follows redirects, and finds components by path:
 
 From [`examples/guestbook/tests/guestbook.rs`](../examples/guestbook/tests/guestbook.rs).
 
+Wicket's tester takes a component by its path alone. Bails' takes a handle as well (#1376), so moving or renaming a
+component breaks no test: the page declares it as a constant, `pub const SIGN: Handle = Handle::new();`, gives it to the
+component, `.handle(SIGN)`, and the test says `tester.click(&SIGN)`, `.submit_with(&SIGN)` or
+`.assert_text(&COUNT, "7 entries")`. The page must show one component that carries it, and a form tester its form: a
+row of a list is named by its path.
+
 It sends an event only to a component the page shows and lets take it, as a user could. `tester.set_javascript(false)`
 drives the page as a browser without JavaScript does: it follows `href`s and posts forms with what they carry, so a
 test passes without JavaScript only when a real browser would. A form's `select` and `select_many` check the boxes of
@@ -2155,6 +2267,7 @@ says how Bails names them, and how inheritance maps to Rust.
 | `IPageStore` | `StateStore`, which keeps the versions of a page's state, not of the page |
 | `IHeaderContributor` | No trait: `Component::head`, a method every component has |
 | `IEventSink`, `IEvent<T>` | No trait: `Component::on_announcement`, a method every component has, and the typed `Announcement` it gets; `ComponentExt::on_announce` for a closure |
+| `IVisitor<T, R>`, `IVisit<R>` | No trait: a closure, given what it [found](../crates/bails/src/visit.rs) and the visit |
 | `IAjaxCallListener` | No trait: the handlers a script registers with `Bails.ajaxCallListener(name, { … })`, named by `ComponentExt::ajax_call_listener(name)` |
 | `AjaxRequestTarget.IListener` | `AjaxRequestListener` |
 | `IChoiceRenderer<T>` | `ChoiceRenderer<T>` |
@@ -2184,7 +2297,7 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
 | `addComponentResolver` | None: each `bails:id` is a field of the template's struct, filled by the code |
 | **Markup settings** | |
 | `setCompressWhitespace` | On in every build: `#[template("…", whitespace = "keep")]` or `bails:keep-whitespace` to keep it (#184) |
-| `setStripWicketTags` | Always in production; development keeps `bails:id` and adds `bails:path` |
+| `setStripWicketTags` | Always in production; development keeps `bails:id` and adds `bails:path` and `bails:handle` |
 | `setStripComments` | Off by default, as Wicket's: `#[template("…", comments = "strip")]`, or the `strip-comments` feature of `bails` for every template of the build, which a template's `comments = "keep"` overrides; conditional comments, those in `<script>`, `<style>`, `<pre>` and the like, and those inside an element with `bails:keep-comments` stay (#322) |
 | `setAutomaticLinking` | Not yet, [#159](https://github.com/reiern70/bails/issues/159) |
 | `setDefaultMarkupEncoding` | None: templates are UTF-8, as Rust's sources are |

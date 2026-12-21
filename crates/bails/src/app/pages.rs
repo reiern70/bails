@@ -30,7 +30,7 @@ use super::routes::{
 };
 use super::security::{AnswerLinkKeys, LINK_NONCE_LEN, MAX_PUSH_PARAMS, REQUEST_PAD_LEN};
 use super::stateless::StatelessUrls;
-use super::updates::{Rendering, Wanted};
+use super::updates::{Rendering, Wanted, read};
 use super::url_params::Written;
 use super::{Exchange, Inner, compressed_json, html_response, security};
 use crate::access::{Access, AccessContext, Requested, Target};
@@ -38,13 +38,16 @@ use crate::ajax::{
     AWAY_META, AjaxResponse, BASE_META, CALLS_META, Call, DebugSizes, FORK_META, LINK_KEY_SEPARATOR, PAGE_META,
     REPLACE_META, STATE_FIELD, TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, VEIL_META, Veil, client_url,
 };
+use crate::announce::AjaxAnswer;
 use crate::component::shown;
+use crate::download::Ordered;
+use crate::event::{ByHandle, Sought};
 use crate::form::{
-    Feedback, FormPart, Level, Message, Outside, Panels, PlainFeedback, SentTwice, outside_button, outside_path,
-    warn_unshown,
+    Feedback, FormPart, Level, Message, Outside, PagePanels, Panels, PlainFeedback, SentTwice, outside_button,
+    outside_path, warn_unshown,
 };
 use crate::given::Given;
-use crate::handle::Handle;
+use crate::handle::{Address, Handle};
 use crate::head::WrittenHead;
 use crate::hooks::{Kept, Seen};
 use crate::html_attributes::{self, HtmlAttributes, Value};
@@ -57,6 +60,7 @@ use crate::resource::{Arrived, STATE_HEADER};
 use crate::session::{EXPIRY_META, SessionCell, WARNING_META};
 use crate::socket::{SOCKET_META, SOCKET_PATH};
 use crate::state::{PAGE_STATE_FORMAT, encode_after, encoded_len, try_random_bytes};
+use crate::visit::{AnswerVisitor, visit_for_answer};
 use crate::{
     AjaxAnswerContext, Answer, Body, BoxFuture, Component, ComponentPath, DataPage, DuplicateTabs, Error, ErrorKind,
     Event, EventContext, EventUrls, HtmlWriter, InstanceId, Language, Loaded, Markup, PageContext, Params,
@@ -646,6 +650,15 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if let Some(error) = cx.take_failure() {
                 return Err(error);
             }
+            // The components that repaint in every Ajax answer that updates components hear that one is made (#1404).
+            if app.announce_ajax_answers && exchange.ajax && cx.updates_components() {
+                cx.announce(AjaxAnswer::new(event.name(), &target));
+                crate::configure::forget();
+                crate::announce::deliver(root.as_ref(), &mut page, &mut cx, &app.hears)?;
+                if let Some(error) = cx.take_failure() {
+                    return Err(error);
+                }
+            }
             // The handler may have changed what the access rule's answers for the components hang on (#160).
             if let Some(scope) = crate::current::answered() {
                 scope.answers().forget();
@@ -750,10 +763,14 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let renewed = exchange.session.lock().moved() || language != exchange.language || restyled;
             // The browser shows the version that is gone, so the page started again renders whole too (#1126).
             let anew = renewed || exchange.is_restarted();
-            let requested = requested.filter(|_| !anew);
+            let mut requested = requested.filter(|_| !anew);
+            let visits = requested
+                .as_mut()
+                .map(|requested| std::mem::take(&mut requested.visits))
+                .unwrap_or_default();
             let by_handle = requested
-                .as_ref()
-                .map(|requested| (requested.handles.clone(), requested.focus_handle))
+                .as_mut()
+                .map(|requested| std::mem::take(&mut requested.by_handle))
                 .unwrap_or_default();
             let wanted = requested.map(Wanted::read).transpose()?.flatten();
             if rejected {
@@ -845,14 +862,19 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let base = base_url::<P>(app, route, exchange, &page.state)?;
             let url = version_url(exchange.ajax, &base, token.as_str());
             // A redirect, a login, a logout or a change of the language drops the download the handler ordered (#179).
-            let download = download.filter(|_| !renewed);
+            let mut download = download.filter(|_| !renewed);
             let Some(wanted) = wanted else {
                 // The page's new version, which the browser loads, makes the calls that follow it (#63).
                 exchange.session.lock().keep_calls(kept_calls);
                 let mut response = app.redirect(exchange, &url)?;
-                if let Some(download) = download.filter(|_| !exchange.ajax) {
+                if let Some(mut download) = download.filter(|_| !exchange.ajax) {
                     // Without the client, the answer is the file, read from the new version, and the browser stays on
                     // the page.
+                    if download.unfound().is_some() {
+                        let cx = PageContext::new(exchange, &app.routes, P::template());
+                        let page = load::<P>(page.state, &cx).await?;
+                        by_handles::<P>(Wanted::default(), &ByHandle::default(), Some(&mut download), &page, &cx)?;
+                    }
                     let download = ScriptlessDownload::new(download.url(&base, token.as_str()), key.instance);
                     response.extensions_mut().insert(download);
                 }
@@ -870,7 +892,14 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     )
                 }
             };
-            let wanted = by_handles::<P>(wanted, by_handle, &page, &target)?;
+            let cx = PageContext::new(exchange, &app.routes, P::template());
+            let Some(wanted) = by_handles::<P>(wanted, &by_handle, download.as_mut(), &page, &cx)? else {
+                // A handle named the page's root: the page renders anew, as when its path does.
+                exchange.session.lock().keep_calls(kept_calls);
+                return app.redirect(exchange, &url);
+            };
+            let wanted = by_visits::<P>(wanted, visits, &page, &target)?;
+            let carriers = |handle| carriers_of::<P>(&page, handle);
             // The application's Ajax listeners see what the handler asked for, and add to it (#152).
             let mut listened = AjaxAnswerContext::new::<P>(
                 PageContext::new(exchange, &app.routes, P::template()),
@@ -879,6 +908,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 &target,
                 feedback.messages(),
                 wanted,
+                &carriers,
             );
             for listener in &app.ajax_listeners {
                 listener.on_before_respond(&mut listened);
@@ -1786,40 +1816,114 @@ fn changed(
     state_part(before, before_rest) != state_part(after, after_rest)
 }
 
-/// Adds to `wanted` the components the handler named by their [handles](crate::Handle) (#1373), found in the tree
-/// of `page`: those nearest to `sender`.
+/// Adds to `wanted` what the handler `asked` for by [handles](crate::Handle) (#1373), and gives `download` the path of
+/// the component whose resource it is (#1376): found in the tree of `page`, the page as the event leaves it, those that
+/// carry them nearest to the component that asked. `None` when one of those to render is the page's root: the whole
+/// page.
 fn by_handles<P: DataPage>(
+    wanted: Wanted,
+    asked: &ByHandle,
+    download: Option<&mut Ordered>,
+    page: &Loaded<P::State, P::Data>,
+    cx: &PageContext<'_>,
+) -> Result<Option<Wanted>> {
+    let download = download.and_then(Ordered::unfound);
+    if asked.is_empty() && download.is_none() {
+        return Ok(Some(wanted));
+    }
+    crate::configure::forget();
+    let root = P::build(page);
+    let panels = Panels::of_page(root.as_ref(), page, (cx.locale().clone(), cx.style()));
+    let found = found_by_handles(wanted, asked, download, &panels);
+    crate::configure::forget();
+    found
+}
+
+/// [`by_handles`], of the page whose components are those of `panels`, which looks each handle up once.
+fn found_by_handles(
     mut wanted: Wanted,
-    (mut handles, focus): (Vec<Handle>, Option<Handle>),
+    asked: &ByHandle,
+    download: Option<(Sought, &mut Option<ComponentPath>)>,
+    panels: &dyn PagePanels,
+) -> Result<Option<Wanted>> {
+    let nearest = |sought: &Sought| sought.handle.nearest(&panels.carriers(sought.handle)?, &sought.from);
+    let one = |sought: &Sought| sought.handle.one(&panels.carriers(sought.handle)?, &sought.from);
+    for (sought, inner) in &asked.updates {
+        for path in nearest(sought)? {
+            let path = inside(path, inner.as_deref())?;
+            if path.is_root() {
+                return Ok(None);
+            }
+            wanted.add(path, false);
+        }
+    }
+    if let Some(sought) = &asked.focus {
+        wanted.focus(one(sought)?, false);
+    }
+    for (placed, from) in &asked.places {
+        wanted.place(placed, &|handle| handle.one(&panels.carriers(handle)?, from))?;
+    }
+    let mut calls = Vec::with_capacity(asked.calls.len());
+    for call in &asked.calls {
+        for path in nearest(&call.sought)? {
+            let path = inside(path, call.inner.as_deref())?;
+            let id = panels.element_id(&path).unwrap_or_else(|| path.markup_id());
+            let name = call.name.clone();
+            let args = (call.args)(&id);
+            calls.push((call.at, Call { name, args }));
+        }
+    }
+    wanted.call_among(calls);
+    if let Some((sought, found)) = download {
+        *found = Some(one(&sought)?);
+    }
+    Ok(Some(wanted))
+}
+
+/// The path of the component at `inner` below the one at `path`, or `path` without one.
+fn inside(mut path: ComponentPath, inner: Option<&str>) -> Result<ComponentPath> {
+    for id in inner
+        .into_iter()
+        .flat_map(|inner| inner.split(ComponentPath::SEPARATOR))
+    {
+        path.push(id)
+            .map_err(|error| Error::internal("a component inside another has no path", error))?;
+    }
+    Ok(path)
+}
+
+/// The paths of the components of `page` that carry `handle` (#1373).
+fn carriers_of<P: DataPage>(page: &Loaded<P::State, P::Data>, handle: Handle) -> Result<Vec<ComponentPath>> {
+    crate::configure::forget();
+    let found = crate::hooks::carriers_of(P::build(page).as_ref(), page, handle);
+    crate::configure::forget();
+    found
+}
+
+/// Has the visitors of the handler (#1378) add to `wanted`, each with the components below those it starts from: at a
+/// path, or at a [handle](crate::Handle), nearest to `sender`.
+fn by_visits<P: DataPage>(
+    mut wanted: Wanted,
+    visits: Vec<(Address, AnswerVisitor)>,
     page: &Loaded<P::State, P::Data>,
     sender: &ComponentPath,
 ) -> Result<Wanted> {
-    let added = handles.len();
-    handles.extend(focus);
-    if handles.is_empty() {
+    if visits.is_empty() {
         return Ok(wanted);
     }
     crate::configure::forget();
-    let found = crate::hooks::carriers(P::build(page).as_ref(), page, &handles)?;
-    crate::configure::forget();
-    for (index, (handle, carriers)) in handles.into_iter().zip(found).enumerate() {
-        let nearest = handle.nearest(&carriers, sender)?;
-        if index < added {
-            for path in nearest {
-                wanted.add(path, false);
+    let root = P::build(page);
+    for (from, mut visitor) in visits {
+        let from = match from {
+            Address::Path(path) => vec![read(&path)?],
+            Address::Handle(handle) => {
+                let carriers = crate::hooks::carriers(root.as_ref(), page, &[handle])?.concat();
+                handle.nearest(&carriers, sender)?
             }
-        } else if let [path] = nearest.as_slice() {
-            wanted.focus(path.clone(), false);
-        } else {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!(
-                    "{} components are as near to `{sender}`: only one can be focused",
-                    nearest.len()
-                ),
-            ));
-        }
+        };
+        visit_for_answer(root.as_ref(), page, &from, &mut visitor, &mut wanted)?;
     }
+    crate::configure::forget();
     Ok(wanted)
 }
 

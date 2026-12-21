@@ -16,6 +16,25 @@
 //!     .build();
 //! ```
 //!
+//! A page that moves the component still has it updated when the listener names it by a [`Handle`] (#1374), one the pages
+//! share as a `static`:
+//!
+//! ```
+//! use bails::{AjaxAnswerContext, App, ComponentExt, FeedbackPanel, Handle};
+//!
+//! /// The feedback panel of the page, wherever the page has it.
+//! static FEEDBACK: Handle = Handle::new();
+//!
+//! # fn of<C: bails::Component<()>>(_: C) {}
+//! // In each page's `build`.
+//! let feedback = FeedbackPanel::new().handle(FEEDBACK);
+//! # of(feedback);
+//!
+//! let app = App::builder()
+//!     .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| cx.add(&FEEDBACK))
+//!     .build();
+//! ```
+//!
 //! # When they run
 //!
 //! For every answer that keeps the page and updates it (#10), once the handler ran, whether the event came by Ajax,
@@ -63,6 +82,7 @@ use std::any::{Any, TypeId};
 use crate::ajax::{AjaxAttributes, AjaxResponse, Call};
 use crate::app::updates::Wanted;
 use crate::form::Message;
+use crate::handle::{Address, Handle, Named};
 use crate::{ComponentPath, DataPage, Error, ErrorKind, PageContext, Result};
 
 /// A listener of the application's Ajax answers: see [the module](self).
@@ -145,13 +165,18 @@ pub struct AjaxAnswerContext<'r> {
     path: &'r ComponentPath,
     messages: &'r [Message],
     wanted: Wanted,
+    carriers: &'r Carriers<'r>,
     /// The first path a listener gave that is malformed, or the page's root.
     error: Option<Error>,
 }
 
+/// Finds the paths of the page's components that carry a handle (#1374).
+pub(crate) type Carriers<'r> = dyn Fn(Handle) -> Result<Vec<ComponentPath>> + Send + Sync + 'r;
+
 impl<'r> AjaxAnswerContext<'r> {
     /// The context of the answer to `event`, sent to the component at `path` of page `P`, whose `state` it renders,
-    /// with the event's feedback `messages`, which asked for `wanted`.
+    /// with the event's feedback `messages`, which asked for `wanted`; `carriers` finds the components of the page that
+    /// carry a handle.
     pub(crate) fn new<P: DataPage>(
         page: PageContext<'r>,
         state: &'r P::State,
@@ -159,6 +184,7 @@ impl<'r> AjaxAnswerContext<'r> {
         path: &'r ComponentPath,
         messages: &'r [Message],
         wanted: Wanted,
+        carriers: &'r Carriers<'r>,
     ) -> Self {
         Self {
             page,
@@ -168,6 +194,7 @@ impl<'r> AjaxAnswerContext<'r> {
             path,
             messages,
             wanted,
+            carriers,
             error: None,
         }
     }
@@ -248,15 +275,24 @@ impl<'r> AjaxAnswerContext<'r> {
     /// have: a listener serves every page. A path that is malformed or is the page's root, which a listener cannot ask
     /// for, or a component that writes no element of its own is an error of kind [`Internal`](ErrorKind::Internal)
     /// when the answer is written.
-    pub fn add(&mut self, path: impl AsRef<str>) {
-        let path = path.as_ref();
-        match self.read(path) {
-            Some(path) if path.is_root() => self.fail(Error::new(
-                ErrorKind::Internal,
-                "an Ajax listener added the page's root, but the whole page cannot be an Ajax answer's update",
-            )),
-            Some(path) => self.wanted.add(path, true),
-            None => {}
+    ///
+    /// A [`Handle`] in place of the path names the component that carries it (#1374), wherever the page has it: of
+    /// several, those nearest to the component the event was sent to. The answer leaves it out when none does. The
+    /// page's tree is built and walked to find it, for each handle.
+    pub fn add(&mut self, component: impl Named) {
+        let paths = match component.address() {
+            Address::Path(path) => Vec::from_iter(self.read(&path)),
+            Address::Handle(handle) => self.find(handle, |carriers, path| handle.nearest(carriers, path)),
+        };
+        for path in paths {
+            if path.is_root() {
+                self.fail(Error::new(
+                    ErrorKind::Internal,
+                    "an Ajax listener added the page's root, but the whole page cannot be an Ajax answer's update",
+                ));
+            } else {
+                self.wanted.add(path, true);
+            }
         }
     }
 
@@ -264,10 +300,36 @@ impl<'r> AjaxAnswerContext<'r> {
     /// handler or a listener before moved it, as [`EventContext::focus`](crate::EventContext::focus) does. The focus
     /// stays where it is when the page has no component there or does not show it. A malformed path is an error of
     /// kind [`Internal`](ErrorKind::Internal) when the answer is written.
-    pub fn focus(&mut self, path: impl AsRef<str>) {
-        if let Some(path) = self.read(path.as_ref()) {
+    ///
+    /// A [`Handle`] in place of the path names the component that carries it (#1374), as for [`add`](Self::add); two
+    /// equally near are an error.
+    pub fn focus(&mut self, component: impl Named) {
+        let path = match component.address() {
+            Address::Path(path) => self.read(&path),
+            Address::Handle(handle) => self
+                .find(handle, |carriers, path| Ok(vec![handle.one(carriers, path)?]))
+                .pop(),
+        };
+        if let Some(path) = path {
             self.wanted.focus(path, true);
         }
+    }
+
+    /// The paths `choose` takes among those of the components that carry `handle`, given the path of the component the
+    /// event was sent to; none when no component does.
+    fn find(
+        &mut self,
+        handle: Handle,
+        choose: impl FnOnce(&[ComponentPath], &ComponentPath) -> Result<Vec<ComponentPath>>,
+    ) -> Vec<ComponentPath> {
+        let found = (self.carriers)(handle).and_then(|carriers| match carriers.is_empty() {
+            true => Ok(carriers),
+            false => choose(&carriers, self.path),
+        });
+        found.unwrap_or_else(|error| {
+            self.fail(error);
+            Vec::new()
+        })
     }
 
     /// Calls the function registered with the JavaScript client under `name` with `args` once the answer is applied,

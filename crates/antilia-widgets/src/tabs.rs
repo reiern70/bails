@@ -1830,6 +1830,10 @@ impl<S> Component<S> for Panel<'_, S> {
         self.inner.component().is_deaf()
     }
 
+    fn carries(&self, handle: bails::Handle) -> bool {
+        self.inner.component().carries(handle)
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let tabs = cx.path().parent().unwrap_or_else(ComponentPath::root);
         let button = button_id(&tabs_id(self.tabs, &tabs), &self.key);

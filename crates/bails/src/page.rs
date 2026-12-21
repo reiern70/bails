@@ -719,6 +719,10 @@ impl<S, D> Submitter<Loaded<S, D>> for SubmitterInState<'_, S> {
         self.0.form()
     }
 
+    fn form_handle(&self) -> Option<crate::Handle> {
+        self.0.form_handle()
+    }
+
     fn submit<'a>(&'a self, state: &'a mut Loaded<S, D>, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         self.0.submit(&mut state.state, cx)
     }
@@ -747,6 +751,13 @@ impl<S, D, C: Component<S>> Submitter<Loaded<S, D>> for InState<C> {
     fn form(&self) -> Option<String> {
         match self.0.form_part() {
             Some(FormPart::Button(button)) => button.form(),
+            _ => None,
+        }
+    }
+
+    fn form_handle(&self) -> Option<crate::Handle> {
+        match self.0.form_part() {
+            Some(FormPart::Button(button)) => button.form_handle(),
             _ => None,
         }
     }

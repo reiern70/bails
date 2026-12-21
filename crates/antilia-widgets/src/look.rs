@@ -36,7 +36,7 @@ use bails::components::AttributeValue;
 use bails::form::{ChoiceRenderer, FormPart};
 use bails::{
     Announcement, Answer, BoxFuture, Child, Component, ComponentExt, Event, EventContext, Given, Head, Lens, Markup,
-    Model, PageContext, Params, RenderContext, ResourceContext, Result, WithChildren,
+    Model, Named, PageContext, Params, RenderContext, ResourceContext, Result, WithChildren,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -698,15 +698,16 @@ impl LookChoice {
     /// A drop-down of [Advanced Widgets' looks](Look::all) on the place `lens` points at, which renders the component
     /// at `target`, the one in the look, again when the user chooses one.
     #[allow(clippy::new_ret_no_self)]
-    pub fn new<S, L>(lens: L, target: impl Into<std::borrow::Cow<'static, str>>) -> impl Component<S>
+    pub fn new<S, L>(lens: L, target: impl Named) -> Box<dyn Component<S>>
     where
         S: Send + 'static,
         L: Lens<S, Target = Look> + 'static,
     {
-        let target = target.into();
-        Self::updating(lens, Look::all(), move |_: &mut S, cx: &mut EventContext<'_>| {
-            cx.add(target.clone())
-        })
+        Box::new(Self::updating(
+            lens,
+            Look::all(),
+            crate::shared::adding(target.address()),
+        ))
     }
 
     /// A drop-down of `looks` on the place `lens` points at, which calls `update` once the user chose one, with the

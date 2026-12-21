@@ -317,6 +317,7 @@ use crate::ajax::{
 };
 use crate::asset::Asset;
 use crate::component::{child_of, for_each_child_of, no_such_event};
+use crate::handle::{Address, Handle, Named};
 use crate::handler::{Awaited, EventHandler};
 use crate::{
     BoxFuture, Child, Children, Component, Event, EventContext, Head, Markup, PageContext, RenderContext, Result,
@@ -542,6 +543,12 @@ pub trait Submitter<S>: Send + Sync {
         None
     }
 
+    /// The handle of the form the button submits from outside it, when it names it so in place of its path (#1375): see
+    /// [`Button::submits`]. `None` by default. A component that wraps a button gives what the button gives.
+    fn form_handle(&self) -> Option<Handle> {
+        None
+    }
+
     /// Runs when the form the button submitted refused the input, once its messages were added and before the forms'
     /// own [`refuse`](FormHandler::refuse), with the state as the fields left it; what it changes in the state is
     /// dropped with the input (#1152). Nothing by default.
@@ -594,7 +601,7 @@ pub struct Form<S, C = ()> {
     validators: Vec<Box<dyn Validator<S>>>,
     independent: bool,
     sent_twice: SentTwice,
-    default_button: Option<String>,
+    default_button: Option<Address>,
 }
 
 impl<S, C> Form<S, C> {
@@ -622,15 +629,23 @@ impl<S, C> Form<S, C> {
     ///
     /// Rendering fails when the form has no such button, or it is hidden, disabled, or a button of a form inside it.
     ///
+    /// A [`Handle`] in place of the path names the button that carries it (#1375), so moving the button inside the form
+    /// breaks nothing; two that carry it in the form are an error.
+    ///
     /// ```
-    /// # use bails::Form;
+    /// # use bails::{Form, Handle};
     /// # struct Person;
     /// # fn person<C>(children: C) -> Form<Person, C> {
     /// Form::new(children).default_button("save")
     /// # }
+    /// # fn by_handle<C>(children: C) -> Form<Person, C> {
+    /// let save = Handle::new();
+    /// // Among the children: save: Button::new(…).handle(save)
+    /// Form::new(children).default_button(&save)
+    /// # }
     /// ```
-    pub fn default_button(mut self, button: impl Into<String>) -> Self {
-        self.default_button = Some(button.into());
+    pub fn default_button(mut self, button: impl Named) -> Self {
+        self.default_button = Some(button.address());
         self
     }
 
@@ -767,15 +782,18 @@ impl<S, C> Form<S, C> {
     }
 
     /// Checks the state with every field's input written into it, once every field passed its own checks: for rules
-    /// across several fields. Its error is about the form, or about the field its [`at`](ValidationError::at) names.
+    /// across several fields. Its error is about the form, or about the field its [`at`](ValidationError::at) names, by
+    /// a [`Handle`] (#1375) or by its path from the form, `at("to")`.
     ///
     /// ```
-    /// # use bails::{Form, form::ValidationError};
+    /// # use bails::{Form, Handle, form::ValidationError};
     /// # struct Trip { from: u32, to: u32 }
     /// # fn dates<C>(children: C) -> Form<Trip, C> {
-    /// Form::new(children).validator(|trip: &Trip| {
+    /// let to = Handle::new();
+    /// // Among the children: to: TextField::new(lens!(Trip => to)).handle(to)
+    /// Form::new(children).validator(move |trip: &Trip| {
     ///     if trip.to < trip.from {
-    ///         Err(ValidationError::new("before-the-start").at("to"))
+    ///         Err(ValidationError::new("before-the-start").at(&to))
     ///     } else {
     ///         Ok(())
     ///     }
@@ -824,7 +842,7 @@ impl<S, C: Children<S>> Component<S> for Form<S, C> {
         if enabled && !around.is_some() {
             write_tokens(cx);
         }
-        let default = self.default_button.as_deref().filter(|_| enabled);
+        let default = self.default_button.as_ref().filter(|_| enabled);
         if let Some(button) = default {
             cx.await_default_button(button, markup)?;
         }
@@ -929,7 +947,7 @@ pub struct Button<F, C = (), E = NoRefusal> {
     validates: bool,
     kept: Option<Vec<String>>,
     whole_page: bool,
-    form: Option<String>,
+    form: Option<Address>,
     children: C,
 }
 
@@ -1115,15 +1133,23 @@ impl<F, C, E> Button<F, C, E> {
     ///
     /// The server refuses it while it is hidden or disabled, or for another form.
     ///
+    /// A [`Handle`] in place of the path names the form that carries it (#1375), wherever it is: of several, as in a
+    /// panel used twice, the one nearest to the button. Rendering fails when none does, or two are as near.
+    ///
     /// ```
-    /// # use bails::Button;
+    /// # use bails::{Button, Handle};
     /// # struct Person { name: String }
     /// let save = Button::new(|_: &mut Person, _| {}).submits("panel:form");
+    ///
+    /// // Given to the form with `.handle(form)`.
+    /// let form = Handle::new();
+    /// let save_by_handle = Button::new(|_: &mut Person, _| {}).submits(&form);
     /// # fn of<C: bails::Component<Person>>(_: C) {}
     /// # of(save);
+    /// # of(save_by_handle);
     /// ```
-    pub fn submits(mut self, form: impl Into<String>) -> Self {
-        self.form = Some(form.into());
+    pub fn submits(mut self, form: impl Named) -> Self {
+        self.form = Some(form.address());
         self
     }
 
@@ -1210,7 +1236,11 @@ where
     }
 
     fn form(&self) -> Option<String> {
-        self.form.clone()
+        self.form.as_ref()?.path().map(str::to_owned)
+    }
+
+    fn form_handle(&self) -> Option<Handle> {
+        self.form.as_ref()?.handle()
     }
 
     fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {

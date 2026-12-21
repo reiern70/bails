@@ -208,6 +208,7 @@ pub mod style;
 pub mod table;
 pub mod text;
 mod url_of;
+pub mod visit;
 
 // The code the macros write names `::bails`, which inside this crate is the crate itself.
 extern crate self as bails;
@@ -216,7 +217,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 pub use ajax::AjaxResponse;
-pub use announce::{Announcement, Reach};
+pub use announce::{AjaxAnswer, Announcement, Reach};
 pub use app::{
     App, AppBuilder, DefaultErrorPages, Document, DuplicateTabs, ErrorPage, ErrorPages, ExpiredPages, PageHost,
     SessionEndGuard,
@@ -236,7 +237,7 @@ pub use components::{
     ComponentExt, Container, Decorated, Label, Link, ListView, PageLink, RepeatingView, TrustedLabel,
 };
 pub use compression::{Compression, Level as CompressionLevel};
-pub use download::{Download, DownloadFailure, DownloadMode};
+pub use download::{Download, DownloadFailure, DownloadMode, ResourceName};
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Event, EventContext, PageReference, Params};
 pub use form::{
@@ -245,7 +246,7 @@ pub use form::{
     RadioChoice, RadioGroup, TextArea, TextField, UploadProgress, UploadedFile,
 };
 pub use given::Given;
-pub use handle::{Handle, Named};
+pub use handle::{Handle, Named, NamedRef};
 pub use head::{Head, HeadItem, HeadKind};
 pub use headers::SecurityHeaders;
 pub use html::{HtmlWriter, TrustedHtml};
@@ -268,6 +269,7 @@ pub use state::{
 pub use style::{InvalidName, Style, Variation};
 pub use text::{Arg, Args, Language, Text, TextSource, Texts, TextsBuilder};
 pub use url_of::{SrcSet, UrlOf};
+pub use visit::{AnswerVisit, Visit, Visited, visit_children};
 
 /// A boxed future that can move between threads, as `tower` services and object-safe async traits need.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -282,8 +284,9 @@ pub enum Mode {
     #[default]
     Production,
     /// For development and tests: the `bails:` attributes stay in the output, each component's element also gets a
-    /// `bails:path` attribute with its [`ComponentPath`], which the tester (#8) finds components by, and error pages
-    /// show details.
+    /// `bails:path` attribute with its [`ComponentPath`], which the tester (#8) finds components by, and a
+    /// `bails:handle` one with the names of the [handles](Handle) it carries, if any (#1376), and error pages show
+    /// details.
     ///
     /// So that those details never face the internet, the application answers only loopback, private and link-local
     /// peers (#272), read from the [`PeerAddress`](crate::app::PeerAddress) a server's adapter puts into each request,

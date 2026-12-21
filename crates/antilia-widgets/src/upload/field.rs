@@ -7,8 +7,8 @@ use std::marker::PhantomData;
 
 use bails::form::{Field, FormPart, ValidationError};
 use bails::{
-    Args, Binding, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Markup, PageContext,
-    Place, RenderContext, Result,
+    Args, Binding, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Markup, NamedRef,
+    PageContext, Place, RenderContext, Result,
 };
 
 use super::grant::Grant;
@@ -1233,17 +1233,17 @@ fn bad(what: impl Into<String>) -> Error {
     Error::new(ErrorKind::BadRequest, what.into())
 }
 
-/// Pauses the uploads of the upload field whose element has `id`, the one its markup gives or `bails-` and its path,
-/// as its Pause all button does.
-pub fn pause_uploads(cx: &mut EventContext<'_>, id: &str) {
-    cx.call("antilia.upload.pause", vec![serde_json::json!({ "id": id })]);
+/// Pauses the uploads of the upload field `field`, named by the id of its element, the one its markup gives or `bails-`
+/// and its path, or by its [`Handle`](bails::Handle) (#1377), as its Pause all button does.
+pub fn pause_uploads(cx: &mut EventContext<'_>, field: &(impl NamedRef + ?Sized)) {
+    super::call(cx, field, "antilia.upload.pause", |id| serde_json::json!({ "id": id }));
 }
 
-/// Starts, or resumes, the uploads of the upload field whose element has `id`, as its Resume all button does: those
-/// of a field that [starts them when asked](UploadField::starting_when_asked), those paused, or those that wait for
-/// the network.
-pub fn resume_uploads(cx: &mut EventContext<'_>, id: &str) {
-    cx.call("antilia.upload.resume", vec![serde_json::json!({ "id": id })]);
+/// Starts, or resumes, the uploads of the upload field `field`, named as for [`pause_uploads`], as its Resume all
+/// button does: those of a field that [starts them when asked](UploadField::starting_when_asked), those paused, or
+/// those that wait for the network.
+pub fn resume_uploads(cx: &mut EventContext<'_>, field: &(impl NamedRef + ?Sized)) {
+    super::call(cx, field, "antilia.upload.resume", |id| serde_json::json!({ "id": id }));
 }
 
 /// The texts of the module, with the placeholders `{0}`, `{1}` for their arguments, by their names in the template;

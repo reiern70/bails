@@ -278,6 +278,10 @@ where
         self.inner.is_deaf()
     }
 
+    fn carries(&self, handle: bails::Handle) -> bool {
+        self.inner.carries(handle)
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let refused = |why: &str| Error::new(ErrorKind::Internal, format!("{}: {why}", markup.location()));
         let own = markup

@@ -125,7 +125,7 @@ async fn a_link_to_no_component_or_to_two_fails_the_render() {
     let mut tester = tester();
     for (page, problem) in [
         ("/orders/404", "no component on the page carries the handle"),
-        ("/orders/405", "2 components are as near"),
+        ("/orders/405", "2 components that carry the handle"),
     ] {
         tester.get(page).await;
         assert_eq!(tester.status(), StatusCode::INTERNAL_SERVER_ERROR);

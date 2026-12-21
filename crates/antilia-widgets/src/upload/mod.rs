@@ -120,7 +120,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use bails::{AppBuilder, SessionKey};
+use bails::handle::Address;
+use bails::{AppBuilder, EventContext, NamedRef, SessionKey};
 use serde::{Deserialize, Serialize};
 
 pub use field::{GRANT_SUFFIX, UploadField, pause_uploads, resume_uploads};
@@ -598,6 +599,20 @@ impl Drop for Busy {
 
 fn busy(id: &UploadId) -> io::Error {
     io::Error::new(io::ErrorKind::WouldBlock, format!("the upload {id} is in use"))
+}
+
+/// Calls the module's function `name` with what `args` makes of the id of the element of `field`: the id itself, or
+/// that of the component that carries the handle (#1377).
+fn call(
+    cx: &mut EventContext<'_>,
+    field: &(impl NamedRef + ?Sized),
+    name: &'static str,
+    args: impl Fn(&str) -> serde_json::Value + Send + Sync + 'static,
+) {
+    match field.to_address() {
+        Address::Path(id) => cx.call(name, vec![args(&id)]),
+        Address::Handle(handle) => cx.call_on(&handle, name, move |id| vec![args(id)]),
+    }
 }
 
 /// The seconds since 1970.

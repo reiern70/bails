@@ -53,7 +53,27 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   only as an integer writes it (no `+`, no leading zero, no `-0`), and `String` or `&str` keys as text.
 - **Handles** (#1373): `component.handle(handle)` names a component by a `Handle` rather than its path, and
   `cx.add(&handle)` and `cx.focus(&handle)` find it wherever it is, the one nearest to the component whose event runs;
-  `cx.add_self()` adds that component itself.
+  `cx.add_self()` adds that component itself. The partial page answer code without a context reaches
+  (`current::target()`), the application's Ajax listeners, the places `cx.insert` and `cx.insert_before` put a new
+  component in, and announcements, to `Reach::Handle` and `Reach::WithinHandle`, take one too (#1374). So do the
+  forms: `Form::default_button`, `Button::submits`, `submit_form_on`, `FeedbackPanel::of` and `within`, and the errors
+  of a form's validators, `ValidationError::at` and `with_label` and the fields `Equal` compares (#1375). A component
+  that wraps a button of a form forwards `Submitter::form_handle`, which the tester's `Probe` checks. So do
+  `Download::resource`, whose resource's name can be a `ResourceName` declared once, and every step and assertion of
+  the tester, `tester.click(&SAVE)` (#1376); the indicator, the veils and the throttle's id of `AjaxAttributes`; and
+  the functions of `antilia-widgets` that name a component: `open` and `close` of dialogs and popovers, what a popover
+  points at, `reload`, `row_again`, `rows_again`, `update_node` and `repaint_entry` of tables, trees and lists,
+  `scroll`, the uploads', the feedback a `Notifications` shows or leaves out, `notify_in`,
+  `MarkdownPreview::following` and the target of `ThemeChoice` and `LookChoice` (#1377). `cx.add_inside`, `cx.call_on`
+  and `cx.call_on_inside` add a component inside another and call a function of the page's script with the id of a
+  component's element; `RenderContext::path_of`, `path_near`, `id_of` and `element_id` find them while a component
+  renders. Paths and ids work everywhere as before.
+- **Component visitor** (#1378): `cx.visit_children(&handle, |found, visit| …)` visits the components below one, as
+  Wicket's `visitChildren`, once the handler is done: the visitor tells them by type (`found.is::<AddressPanel>()`), by
+  handle or as the fields of a form, whether the page shows them and they take events, and adds, focuses or calls a
+  function for those it wants (`visit.add()`), skips what one holds or stops. `bails::visit_children` visits at once
+  what is below a component at hand, as in a test. The parameters of the structs `#[template]` writes default to `()`,
+  so they are named without them, but for those of a template whose layout has components.
 - **Values given to the components inside** (#287): `Component::provide` gives values, each of a type of its own, to
   the component and to every component inside it, and `RenderContext::given::<T>()` reads the nearest one while a
   component renders: a value given nearer hides one given farther out, and a sibling's or a cousin's values are never
@@ -166,6 +186,11 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   change the state and update themselves. Hidden and disabled components hear nothing; listeners that announce again
   are held to 8 deep and 64 announcements an event. The CRUD panel announces what it wrote, `crud::Changed`, which
   the crud example's line above the panel counts.
+- **Every Ajax answer announced** (#1404): with `AppBuilder::announce_ajax_answers(true)`, Bails announces an
+  `AjaxAnswer` to the page as each Ajax answer that updates components is made, as Wicket broadcasts its
+  `AjaxRequestTarget`, so a feedback panel or a cart's count adds itself to every such answer,
+  `.on_announce(|_: &AjaxAnswer, _, cx| cx.add_self())`. Not for an answer that loads the page or leaves it; off by
+  default, so that an Ajax request walks no page to find its listeners.
 - **Ajax answer** (#770): its `calls` are now `append`, the pair of `prepend`; the JSON key changed, with no alias.
 - **Forms** (#9): conversion, validation, form validators, several buttons, feedback per field, refused input shown
   again; fields that update by Ajax (#64), as the user changes them (`.on_change`), and forms that check their input

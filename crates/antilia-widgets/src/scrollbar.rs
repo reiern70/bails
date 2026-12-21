@@ -13,8 +13,8 @@ use std::fmt;
 use bails::form::FormPart;
 use bails::markup::ElementKind;
 use bails::{
-    Announcement, Answer, BoxFuture, Child, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head,
-    Markup, Params, RenderContext, ResourceContext, Result, WithChildren,
+    Announcement, Answer, BoxFuture, Child, Component, Error, ErrorKind, Event, EventContext, Head, Markup, NamedRef,
+    Params, RenderContext, ResourceContext, Result, WithChildren,
 };
 use serde_json::{Map, Value, json};
 
@@ -138,18 +138,19 @@ pub(crate) fn styles(head: &mut Head<'_>) {
     }
 }
 
-/// Scrolls the component at `path`, given scroll bars, as `to` says, smoothly or at once, once the Ajax answer of the
-/// event is applied: also when the event renders the component again.
+/// Scrolls `component`, given scroll bars and named by its path or its [`Handle`](bails::Handle) (#1377), as `to` says,
+/// smoothly or at once, once the Ajax answer of the event is applied: also when the event renders the component again.
 ///
 /// # Errors
 ///
 /// For an element's selector the module would not take: empty, or longer than [`MOST_SELECTOR`].
-pub fn scroll(cx: &mut EventContext<'_>, path: &str, to: ScrollTo, smooth: bool) -> Result<()> {
+pub fn scroll(
+    cx: &mut EventContext<'_>,
+    component: &(impl NamedRef + ?Sized),
+    to: ScrollTo,
+    smooth: bool,
+) -> Result<()> {
     let mut sent = Map::new();
-    sent.insert(
-        "id".to_owned(),
-        json!(format!("{}{path}", ComponentPath::MARKUP_ID_PREFIX)),
-    );
     match to {
         ScrollTo::Top => {
             sent.insert("to".to_owned(), json!("top"));
@@ -173,7 +174,11 @@ pub fn scroll(cx: &mut EventContext<'_>, path: &str, to: ScrollTo, smooth: bool)
     if smooth {
         sent.insert("smooth".to_owned(), json!(true));
     }
-    cx.call(SCROLL_CALL, vec![Value::Object(sent)]);
+    cx.call_on(component.to_address(), SCROLL_CALL, move |id| {
+        let mut sent = sent.clone();
+        sent.insert("id".to_owned(), json!(id));
+        vec![Value::Object(sent)]
+    });
     Ok(())
 }
 
@@ -188,6 +193,10 @@ where
 
     fn is_deaf(&self) -> bool {
         self.inner.is_deaf()
+    }
+
+    fn carries(&self, handle: bails::Handle) -> bool {
+        self.inner.carries(handle)
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {

@@ -573,6 +573,8 @@ pub struct AppBuilder {
     session_guard: Option<SessionEndGuard>,
     stop_timeout: Duration,
     forward_panics: bool,
+    /// Whether each Ajax answer that updates components is announced (#1404).
+    announce_ajax_answers: bool,
     security_headers: SecurityHeaders,
     head: PageHead,
     bundling: Option<bool>,
@@ -705,6 +707,7 @@ impl Default for AppBuilder {
             session_guard: None,
             stop_timeout: Duration::from_secs(30),
             forward_panics: false,
+            announce_ajax_answers: false,
             security_headers: SecurityHeaders::default(),
             head: PageHead::default(),
             bundling: None,
@@ -2097,6 +2100,15 @@ impl AppBuilder {
         self
     }
 
+    /// Announces an [`AjaxAnswer`](crate::AjaxAnswer) to the page as each Ajax answer that updates components is made,
+    /// when `announce` (#1404): a component that listens for it adds itself to every such answer, as Wicket's
+    /// components hear its `AjaxRequestTarget` in their `onEvent`. Off by default, so that an Ajax request does not
+    /// walk the page to find the listeners. See [Every Ajax answer](crate::announce#every-ajax-answer).
+    pub fn announce_ajax_answers(mut self, announce: bool) -> Self {
+        self.announce_ajax_answers = announce;
+        self
+    }
+
     /// Hands the panics the application answers with a `500` (#156) to the panic hook it found too, when `forward`:
     /// the hook of an error reporter, or Rust's own, which prints them. By default Bails logs each once, with
     /// `tracing::error!`, and the hook before it does not see it, so it is not printed twice. See
@@ -2388,6 +2400,7 @@ impl AppBuilder {
                 component_listeners: self.component_listeners,
                 running: running::Running::new(self.session_sweep, self.stop_timeout),
                 forward_panics: self.forward_panics,
+                announce_ajax_answers: self.announce_ajax_answers,
                 security_headers: self.security_headers,
                 head: self.head,
                 csp_reports: CspReports::default(),
@@ -2613,6 +2626,8 @@ pub(crate) struct Inner {
     running: running::Running,
     /// Whether the panics answered go to the panic hook before Bails' too (#156).
     pub(crate) forward_panics: bool,
+    /// Whether each Ajax answer that updates components is announced (#1404).
+    pub(crate) announce_ajax_answers: bool,
     /// The security headers of every answer (#188).
     security_headers: SecurityHeaders,
     /// The application's head items and decorators (#182).

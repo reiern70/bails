@@ -10,7 +10,7 @@ use bails::markup::Node;
 use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic};
 use bails::{
     Args, BoxFuture, Child, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Keyed,
-    Lens, Markup, Model, RenderContext, Result, TrustedHtml,
+    Lens, Markup, Model, NamedRef, RenderContext, Result, TrustedHtml,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -200,25 +200,26 @@ impl<S, R, L> InfiniteList<S, R, L> {
     }
 }
 
-/// Renders the list at `path` again and scrolls it back to its first entry, after its filter or sort changed.
-pub fn reload(cx: &mut EventContext<'_>, path: &str) {
-    cx.add(path);
-    let id = format!("{}{path}", ComponentPath::MARKUP_ID_PREFIX);
-    cx.call(TOP_CALL, vec![json!({ "id": id })]);
+/// Renders `list`, named by its path or its [`Handle`](bails::Handle) (#1377), again and scrolls it back to its first
+/// entry, after its filter or sort changed.
+pub fn reload(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized)) {
+    let list = list.to_address();
+    cx.add(list.clone());
+    cx.call_on(list, TOP_CALL, |id| vec![json!({ "id": id })]);
 }
 
-/// Renders the entry of `key` of the list at `path` again, alone, from the row the page loads anew: after the row
-/// changed. The whole list renders again when the key is no segment of a path.
-pub fn repaint_entry(cx: &mut EventContext<'_>, path: &str, key: &impl Display) {
+/// Renders the entry of `key` of `list`, named by its path or its [`Handle`](bails::Handle) (#1377), again, alone, from
+/// the row the page loads anew: after the row changed. The whole list renders again when the key is no segment of a
+/// path.
+pub fn repaint_entry(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized), key: &impl Display) {
     let key = key.to_string();
     if is_segment(&key) {
-        cx.add(format!(
-            "{path}{}{ENTRIES_SEGMENT}{}{key}",
-            ComponentPath::SEPARATOR,
-            ComponentPath::SEPARATOR
-        ));
+        cx.add_inside(
+            list.to_address(),
+            format!("{ENTRIES_SEGMENT}{}{key}", ComponentPath::SEPARATOR),
+        );
     } else {
-        cx.add(path);
+        cx.add(list.to_address());
     }
 }
 
