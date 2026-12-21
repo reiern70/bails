@@ -8,7 +8,8 @@
  * _antilia-resize-columns, `<id>:<pixels>,…`, by the ids of their header cells, data-dt-column-id. It writes no markup:
  * it makes the elements of the drag, the ghost, the marker and the guide, sets their text, classes and the styles of
  * their places, and the widths of the columns. A table of the application's own (#1189), data-antilia-columns="own",
- * gets its handles and edges here too, and the widths its data-antilia-widths says.
+ * gets its handles and edges here too, and the widths its data-antilia-widths says, or, until the user resizes one, the
+ * shares its data-antilia-shares does (#1365).
  */
 
 /** The data tables, and the tables of the tree grids (#416). */
@@ -17,6 +18,7 @@ const TABLE = 'table[data-antilia-table], table[data-antilia-columns]';
 /** A table the application writes itself, and its attributes (#1189). */
 const OWN = 'table[data-antilia-columns="own"]';
 const OWN_WIDTHS = 'data-antilia-widths';
+const OWN_SHARES = 'data-antilia-shares';
 const KEEP_WIDTHS = 'data-antilia-keep-widths';
 const RESIZE_LABEL = 'data-antilia-resize-label';
 const MOVE_LABEL = 'data-antilia-move-label';
@@ -1018,6 +1020,48 @@ function applyOwn(table: HTMLTableElement): boolean {
 	return true;
 }
 
+/** The tables of the application's own that fill their parent, whose data-dt-fill `apply` removes. */
+const filling = new WeakSet<HTMLTableElement>();
+
+/**
+ * Lays a table of the application's own out by the shares the server gives its columns, `<id>:<percent>,…`; false when
+ * it gives none. A column without one keeps the width of its content, and the others share what is left of the width of
+ * the parent, or, for a table that stretches without filling it, of the width the table has.
+ */
+function layOutOwnShares(table: HTMLTableElement): boolean {
+	const given = new Map((table.getAttribute(OWN_SHARES) ?? '').split(',')
+		.map((pair) => pair.split(':'))
+		.filter(([id, share]) => ID_PATTERN.test(id) && SHARE_PATTERN.test(`${share}%`))
+		.map(([id, share]) => [id, Number(share)]));
+	const cells = headerCells(table);
+	const own = cells.map((cell) => given.get(cell.getAttribute(COLUMN_ID) ?? ''));
+	const sum = own.reduce<number>((total, share) => total + (share ?? 0), 0);
+	if (sum <= 0) {
+		return false;
+	}
+	if (table.hasAttribute(FILL)) {
+		filling.add(table);
+	}
+	const fills = filling.has(table) || fits(table);
+	refits.set(table, () => layOutOwnShares(table));
+	if (table.getClientRects().length === 0 || (!fills && table.classList.contains(LAID_OUT))) {
+		return true;
+	}
+	const content = own.includes(undefined) ? natural(table, cells) : [];
+	const kept = own.map((share, index) =>
+		share === undefined ? content[index] ?? cells[index].getBoundingClientRect().width : 0);
+	const room = (fills ? roomOf(table) : table.getBoundingClientRect().width) - spacingOf(table, cells.length)
+		- kept.reduce((total, width) => total + width, 0);
+	const base = own.map((share) => Math.max(room, 0) * (share ?? 0) / sum);
+	const least = cells.map((cell, index) => own[index] === undefined
+		? kept[index]
+		: Math.max(ownLeast(cell), room > 0 ? Math.min(base[index], leastOf(table)) : leastOf(table)));
+	const total = Math.max(room, 0) + kept.reduce((all, width) => all + width, 0);
+	apply(table, whole(within(base, total, least)));
+	table.classList.add(LAID_OUT, SHARED);
+	return true;
+}
+
 /** Lays a table of the application's own that keeps its width out by the widths its columns have. */
 function layOutFit(page: Page, table: HTMLTableElement): void {
 	const cells = headerCells(table);
@@ -1078,6 +1122,10 @@ function scan(page: Page, root: ParentNode): void {
 		}
 		if (table.matches(OWN) && page.resize?.table !== table && !page.waiting.has(table)) {
 			if (applyOwn(table)) {
+				continue;
+			}
+			if (layOutOwnShares(table)) {
+				labelled(table);
 				continue;
 			}
 			if (fits(table)) {
