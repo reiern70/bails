@@ -358,6 +358,11 @@ impl<'h, S> Announcement<'h, S> {
         self.heard |= inner.heard;
         self.result = inner.result;
     }
+
+    /// Lets `f` hear the announcement as this one, its handlers running only in a state for which `when` is true.
+    pub(crate) fn hear_when(&mut self, when: impl Fn(&S) -> bool, f: impl FnOnce(&mut Announcement<'_, S>)) {
+        self.within(|state| when(state).then_some(state), f);
+    }
 }
 
 /// Where an announcement's handlers run.
