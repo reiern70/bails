@@ -80,6 +80,7 @@ mod long_state;
 mod look_ajax;
 mod look_around;
 mod looks;
+mod markdown_preview;
 #[path = "../../../antilia-widgets/tests/markup_contract/mod.rs"]
 mod markup_contract;
 mod menu;

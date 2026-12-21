@@ -78,6 +78,16 @@ import {
 } from 'codemirror';
 import { announce, type Sends, sendsOf, tellChange } from './shared/editor-sends.ts';
 import { type KeptScroll, keepScroll } from './shared/kept-scroll.ts';
+import {
+	entity,
+	hasScheme,
+	imageAddress,
+	isLoose,
+	linkAddress,
+	unescaped,
+	withoutComments,
+	withoutEntities
+} from './shared/markdown-text.ts';
 import { onLeave, onTextHeard } from './shared/leaving.ts';
 import { type Block, stepTop } from './shared/preview-step.ts';
 import { onDiscard, onWritten } from './shared/restored.ts';
@@ -993,40 +1003,7 @@ const PREVIEW = '[data-antilia-markdown-preview]';
 /** The class of a preview's parts. */
 const PREVIEW_CLASS = 'antilia-markdown-preview';
 
-
-/** The addresses of links: of the application, or web and mail ones. */
-const LINK_SCHEME = /^(?:https?|mailto):/i;
-
-/** A scheme at the start of an address. */
-const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-
-/** The pictures of data: addresses a preview shows. */
-const DATA_IMAGE = /^data:image\/(?:png|gif|jpeg|webp);base64,[a-z0-9+/=\s]*$/i;
-
-/** The characters of the named entities a preview writes as they are meant. */
-const ENTITIES: Record<string, string> = {
-	amp: '&',
-	lt: '<',
-	gt: '>',
-	quot: '"',
-	apos: "'",
-	nbsp: ' ',
-	copy: '©',
-	reg: '®',
-	trade: '™',
-	hellip: '…',
-	mdash: '—',
-	ndash: '–',
-	laquo: '«',
-	raquo: '»',
-	euro: '€',
-	middot: '·',
-	times: '×',
-	larr: '←',
-	rarr: '→'
-};
-
-/** The marks of Markdown's syntax, which a preview leaves out. */
+/** The marks of Markdown's syntax and the comments, which a preview leaves out. */
 const MARKS = new Set([
 	'EmphasisMark',
 	'CodeMark',
@@ -1040,7 +1017,9 @@ const MARKS = new Set([
 	'SuperscriptMark',
 	'LinkLabel',
 	'LinkTitle',
-	'URL'
+	'URL',
+	'Comment',
+	'ProcessingInstruction'
 ]);
 
 /** The inline elements of Markdown, by the tag that shows them. */
@@ -1052,8 +1031,11 @@ const INLINE_TAGS: Record<string, string> = {
 	Superscript: 'sup'
 };
 
+/** What a preview writes elements and text into. */
+type Parent = HTMLElement | DocumentFragment;
+
 /** `element` without the spaces its text starts or ends with, which Markdown's marks leave around a heading or a task. */
-function trimmed(element: HTMLElement): void {
+function trimmed(element: Parent): void {
 	const first = element.firstChild;
 	if (first instanceof Text) {
 		first.data = first.data.trimStart();
@@ -1070,6 +1052,8 @@ interface PreviewOptions {
 	text: string;
 	step: boolean;
 	placeholder: string;
+	/** Whether pictures of other sites show. */
+	otherSites: boolean;
 }
 
 interface Preview {
@@ -1100,7 +1084,8 @@ function previewOptionsOf(element: HTMLElement): PreviewOptions | null {
 		editor,
 		text: typeof raw.text === 'string' ? raw.text : '',
 		step: raw.step === true,
-		placeholder: typeof raw.placeholder === 'string' ? raw.placeholder : ''
+		placeholder: typeof raw.placeholder === 'string' ? raw.placeholder : '',
+		otherSites: raw.otherSites === true
 	};
 }
 
@@ -1122,41 +1107,6 @@ function previewText(preview: Preview): string {
 	return host.querySelector<HTMLTextAreaElement>(':scope > textarea.antilia-code-editor-field')?.value ?? '';
 }
 
-/** The address of a link, or none for one the preview does not follow. */
-function linkAddress(raw: string): string | null {
-	const address = raw.replace(/[\u0000- \u007f]/g, '');
-	if (address === '' || address.startsWith('//')) {
-		return null;
-	}
-	return !SCHEME.test(address) || LINK_SCHEME.test(address) ? address : null;
-}
-
-/** The address of a picture, or none for one the preview does not show: of the application, or of data. */
-function imageAddress(raw: string): string | null {
-	const address = raw.trim();
-	if (DATA_IMAGE.test(address)) {
-		return address;
-	}
-	try {
-		const url = new URL(address, document.baseURI);
-		return url.origin === window.location.origin && /^https?:$/.test(url.protocol) ? url.href : null;
-	} catch {
-		return null;
-	}
-}
-
-/** The character an entity stands for, else the entity as it is written. */
-function entity(written: string): string {
-	const name = written.slice(1, -1);
-	if (name.startsWith('#')) {
-		const code = /^#x/i.test(name) ? Number.parseInt(name.slice(2), 16) : Number.parseInt(name.slice(1), 10);
-		return Number.isInteger(code) && code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)
-			? String.fromCodePoint(code)
-			: '�';
-	}
-	return ENTITIES[name] ?? written;
-}
-
 /** The references of links, `[label]: address`, by their labels. */
 function referencesOf(node: SyntaxNode, text: string, found = new Map<string, { url: string; title: string }>()) {
 	for (let child = node.firstChild; child; child = child.nextSibling) {
@@ -1167,8 +1117,8 @@ function referencesOf(node: SyntaxNode, text: string, found = new Map<string, { 
 			const key = label ? referenceKey(text.slice(label.from + 1, label.to - 1)) : '';
 			if (key !== '' && url && !found.has(key)) {
 				found.set(key, {
-					url: unbracket(text.slice(url.from, url.to)),
-					title: title ? unquote(text.slice(title.from, title.to)) : ''
+					url: addressIn(text.slice(url.from, url.to)),
+					title: title ? titleIn(text.slice(title.from, title.to)) : ''
 				});
 			}
 		} else if (['Blockquote', 'BulletList', 'OrderedList', 'ListItem'].includes(child.name)) {
@@ -1182,12 +1132,14 @@ function referenceKey(label: string): string {
 	return label.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-function unbracket(url: string): string {
-	return url.startsWith('<') && url.endsWith('>') ? url.slice(1, -1) : url;
+/** The address a link's or a picture's is written as, `<address>` or not. */
+function addressIn(written: string): string {
+	return unescaped(written.startsWith('<') && written.endsWith('>') ? written.slice(1, -1) : written);
 }
 
-function unquote(title: string): string {
-	return title.length >= 2 ? title.slice(1, -1) : title;
+/** The title written between its quotes. */
+function titleIn(written: string): string {
+	return unescaped(written.length >= 2 ? written.slice(1, -1) : written);
 }
 
 /** The parser of a fenced block's language, none for plain text. */
@@ -1224,14 +1176,19 @@ class Renderer {
 	readonly blocks: Block[] = [];
 	private readonly text: string;
 	private readonly references: Map<string, { url: string; title: string }>;
+	private readonly otherSites: boolean;
+	/** The pictures shown before, by their addresses, which the text rendered anew takes again. */
+	private readonly pictures: Map<string, HTMLImageElement[]>;
 
-	constructor(text: string, root: SyntaxNode) {
+	constructor(text: string, root: SyntaxNode, otherSites: boolean, pictures: Map<string, HTMLImageElement[]>) {
 		this.text = text;
 		this.references = referencesOf(root, text);
+		this.otherSites = otherSites;
+		this.pictures = pictures;
 	}
 
 	/** Renders the blocks in `node` into `into`. */
-	renderBlocks(into: HTMLElement | DocumentFragment, node: SyntaxNode): void {
+	renderBlocks(into: Parent, node: SyntaxNode): void {
 		for (let child = node.firstChild; child; child = child.nextSibling) {
 			const element = this.block(child);
 			if (element) {
@@ -1240,7 +1197,8 @@ class Renderer {
 		}
 	}
 
-	private block(node: SyntaxNode): HTMLElement | null {
+	/** The element of a block; for a paragraph of a tight list, what is in it alone. */
+	private block(node: SyntaxNode, tight = false): Parent | null {
 		const heading = /^(?:ATX|Setext)Heading(\d)$/.exec(node.name);
 		let element: HTMLElement;
 		if (heading) {
@@ -1251,11 +1209,13 @@ class Renderer {
 			return element;
 		}
 		switch (node.name) {
-			case 'Paragraph':
-				element = document.createElement('p');
-				this.mark(node, element);
-				this.inline(element, node, node.from, node.to);
-				return element;
+			case 'Paragraph': {
+				const paragraph = this.paragraph(node, tight);
+				this.inline(paragraph, node, node.from, node.to);
+				return paragraph;
+			}
+			case 'Task':
+				return this.task(node, tight);
 			case 'Blockquote':
 				element = document.createElement('blockquote');
 				this.mark(node, element);
@@ -1274,13 +1234,11 @@ class Renderer {
 			case 'Table':
 				return this.table(node);
 			case 'HTMLBlock':
-			case 'CommentBlock':
-			case 'ProcessingInstructionBlock':
-				element = document.createElement('div');
-				element.className = `${PREVIEW_CLASS}-html`;
-				this.mark(node, element);
-				element.textContent = this.text.slice(node.from, node.to).replace(/\n+$/, '');
-				return element;
+				return this.html(node, this.text.slice(node.from, node.to));
+			case 'CommentBlock': {
+				const beside = withoutComments(this.text.slice(node.from, node.to)).trim();
+				return beside === '' ? null : this.html(node, beside);
+			}
 			default:
 				return null;
 		}
@@ -1290,10 +1248,41 @@ class Renderer {
 		this.blocks.push({ from: node.from, element });
 	}
 
+	private paragraph(node: SyntaxNode, tight: boolean): Parent {
+		if (tight) {
+			return document.createDocumentFragment();
+		}
+		const paragraph = document.createElement('p');
+		this.mark(node, paragraph);
+		return paragraph;
+	}
+
+	private html(node: SyntaxNode, written: string): HTMLElement {
+		const element = document.createElement('div');
+		element.className = `${PREVIEW_CLASS}-html`;
+		this.mark(node, element);
+		element.textContent = written.replace(/\n+$/, '');
+		return element;
+	}
+
+	private task(node: SyntaxNode, tight: boolean): Parent {
+		const box = document.createElement('input');
+		box.type = 'checkbox';
+		box.disabled = true;
+		const marker = node.getChild('TaskMarker');
+		box.checked = !!marker && /\[[xX]\]/.test(this.text.slice(marker.from, marker.to));
+		const paragraph = this.paragraph(node, tight);
+		this.inline(paragraph, node, marker ? marker.to : node.from, node.to);
+		trimmed(paragraph);
+		paragraph.prepend(box, ' ');
+		return paragraph;
+	}
+
 	private list(node: SyntaxNode): HTMLElement {
 		const ordered = node.name === 'OrderedList';
 		const list = document.createElement(ordered ? 'ol' : 'ul');
 		this.mark(node, list);
+		const tight = !isLoose(node, this.text);
 		for (let item = node.firstChild; item; item = item.nextSibling) {
 			if (item.name !== 'ListItem') {
 				continue;
@@ -1307,24 +1296,13 @@ class Renderer {
 					(list as HTMLOListElement).start = start;
 				}
 			}
+			if (item.getChild('Task')) {
+				li.className = `${PREVIEW_CLASS}-task`;
+			}
 			for (let child = item.firstChild; child; child = child.nextSibling) {
-				if (child.name === 'Task') {
-					li.className = `${PREVIEW_CLASS}-task`;
-					const box = document.createElement('input');
-					box.type = 'checkbox';
-					box.disabled = true;
-					const marker = child.getChild('TaskMarker');
-					box.checked = !!marker && /\[[xX]\]/.test(this.text.slice(marker.from, marker.to));
-					const paragraph = document.createElement('p');
-					this.inline(paragraph, child, marker ? marker.to : child.from, child.to);
-					trimmed(paragraph);
-					paragraph.prepend(box, ' ');
-					li.append(paragraph);
-				} else {
-					const element = this.block(child);
-					if (element) {
-						li.append(element);
-					}
+				const block = this.block(child, tight);
+				if (block) {
+					li.append(block);
 				}
 			}
 			list.append(li);
@@ -1415,7 +1393,7 @@ class Renderer {
 	}
 
 	/** Renders what is between `from` and `to` in `node`, its text and its inline elements, into `into`. */
-	private inline(into: HTMLElement, node: SyntaxNode, from: number, to: number): void {
+	private inline(into: Parent, node: SyntaxNode, from: number, to: number): void {
 		let at = from;
 		for (let child = node.firstChild; child; child = child.nextSibling) {
 			if (child.to <= from || child.from >= to) {
@@ -1432,7 +1410,7 @@ class Renderer {
 	}
 
 	/** Renders an inline node into `into`, and says where the text goes on after it. */
-	private inlineNode(into: HTMLElement, node: SyntaxNode): number {
+	private inlineNode(into: Parent, node: SyntaxNode): number {
 		const tag = INLINE_TAGS[node.name];
 		if (tag) {
 			const element = document.createElement(tag);
@@ -1458,8 +1436,9 @@ class Renderer {
 			case 'Autolink':
 			case 'URL': {
 				const url = node.name === 'URL' ? node : node.getChild('URL');
-				const written = url ? this.text.slice(url.from, url.to) : '';
-				const mail = written.includes('@') && !SCHEME.test(written);
+				const source = url ? this.text.slice(url.from, url.to) : '';
+				const written = node.name === 'Autolink' ? withoutEntities(source) : source;
+				const mail = written.includes('@') && !hasScheme(written);
 				const address = /^www\./i.test(written) ? `https://${written}` : mail ? `mailto:${written}` : written;
 				this.anchor(into, linkAddress(address), '', (element) => element.append(written));
 				return node.to;
@@ -1473,9 +1452,7 @@ class Renderer {
 			case 'Entity':
 				into.append(entity(this.text.slice(node.from, node.to)));
 				return node.to;
-			case 'HTMLTag':
-			case 'Comment':
-			case 'ProcessingInstruction': {
+			case 'HTMLTag': {
 				const html = document.createElement('span');
 				html.className = `${PREVIEW_CLASS}-html`;
 				html.textContent = this.text.slice(node.from, node.to);
@@ -1492,7 +1469,7 @@ class Renderer {
 	}
 
 	/** A link, or a picture: `[text](address "title")`, `[text][label]`, `[label]`. */
-	private link(into: HTMLElement, node: SyntaxNode): void {
+	private link(into: Parent, node: SyntaxNode): void {
 		const marks = node.getChildren('LinkMark');
 		const open = marks[0];
 		const close = marks.find((mark) => this.text[mark.from] === ']');
@@ -1507,8 +1484,8 @@ class Renderer {
 		let target: { url: string; title: string } | undefined;
 		if (url) {
 			target = {
-				url: unbracket(this.text.slice(url.from, url.to)),
-				title: title ? unquote(this.text.slice(title.from, title.to)) : ''
+				url: addressIn(this.text.slice(url.from, url.to)),
+				title: title ? titleIn(this.text.slice(title.from, title.to)) : ''
 			};
 		} else {
 			const written = referenceKey(this.text.slice(open.to, close.from));
@@ -1520,26 +1497,34 @@ class Renderer {
 			return;
 		}
 		if (node.name === 'Image') {
-			const address = imageAddress(target.url);
-			const alt = this.text.slice(open.to, close.from);
-			if (address === null) {
-				into.append(alt);
-				return;
-			}
-			const image = document.createElement('img');
-			image.alt = alt;
-			if (target.title) {
-				image.title = target.title;
-			}
-			image.src = address;
-			into.append(image);
+			const address = imageAddress(target.url, document.baseURI, this.otherSites ? null : window.location.origin);
+			const alt = unescaped(this.text.slice(open.to, close.from));
+			into.append(address === null ? alt : this.picture(address, alt, target.title));
 			return;
 		}
 		this.anchor(into, linkAddress(target.url), target.title, (element) => this.inline(element, node, open.to, close.from));
 	}
 
+	/** The picture at `address`, the element that showed it before when there is one, so that it does not load again. */
+	private picture(address: string, alt: string, title: string): HTMLImageElement {
+		let image = this.pictures.get(address)?.shift();
+		if (!image) {
+			image = document.createElement('img');
+			image.loading = 'lazy';
+			image.referrerPolicy = 'same-origin';
+			image.src = address;
+		}
+		image.alt = alt;
+		if (title) {
+			image.title = title;
+		} else {
+			image.removeAttribute('title');
+		}
+		return image;
+	}
+
 	/** A link to `address`, or its text alone for none. */
-	private anchor(into: HTMLElement, address: string | null, title: string, content: (element: HTMLElement) => void): void {
+	private anchor(into: Parent, address: string | null, title: string, content: (element: HTMLElement) => void): void {
 		if (address === null) {
 			const span = document.createElement('span');
 			content(span);
@@ -1560,6 +1545,16 @@ class Renderer {
 	}
 }
 
+/** The pictures in `element`, by their addresses. */
+function picturesIn(element: HTMLElement): Map<string, HTMLImageElement[]> {
+	const pictures = new Map<string, HTMLImageElement[]>();
+	for (const image of element.querySelectorAll('img')) {
+		const address = image.getAttribute('src') ?? '';
+		pictures.set(address, [...(pictures.get(address) ?? []), image]);
+	}
+	return pictures;
+}
+
 /** Renders a preview's text anew, and steps it with its editor when it is to. */
 function renderPreview(element: HTMLElement, preview: Preview): void {
 	const text = previewText(preview);
@@ -1574,7 +1569,7 @@ function renderPreview(element: HTMLElement, preview: Preview): void {
 		}
 	} else {
 		const tree = markdownLanguage.parser.parse(text);
-		const renderer = new Renderer(text, tree.topNode);
+		const renderer = new Renderer(text, tree.topNode, preview.options.otherSites, picturesIn(element));
 		renderer.renderBlocks(content, tree.topNode);
 		preview.blocks = renderer.blocks;
 	}
