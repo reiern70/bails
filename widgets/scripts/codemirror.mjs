@@ -18,7 +18,9 @@ export const PACKAGES = {
 	'@codemirror/search': '6.7.3',
 	'@codemirror/state': '6.7.6',
 	'@codemirror/view': '6.44.2',
-	'@lezer/highlight': '1.2.5'
+	'@lezer/common': '1.5.7',
+	'@lezer/highlight': '1.2.5',
+	'@lezer/lr': '1.4.13'
 };
 
 const ESBUILD = '0.28.2';
@@ -31,14 +33,18 @@ export { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLi
 export { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 export { search, searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 export { StreamLanguage, syntaxHighlighting, bracketMatching, foldGutter, foldKeymap, indentOnInput,
-	indentUnit } from '@codemirror/language';
-export { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+	indentUnit, bracketMatchingHandle, continuedIndent, defineLanguageFacet, delimitedIndent, flatIndent, foldInside,
+	foldNodeProp, foldService, HighlightStyle, indentNodeProp, indentService, Language, LanguageDescription,
+	LanguageSupport, LRLanguage, sublanguageProp, syntaxTree } from '@codemirror/language';
+export { closeBrackets, closeBracketsKeymap, completeFromList, ifNotIn, snippetCompletion } from '@codemirror/autocomplete';
 export { java } from '@codemirror/lang-java';
 export { javascript } from '@codemirror/lang-javascript';
 export { json } from '@codemirror/lang-json';
 export { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 export { setDiagnostics } from '@codemirror/lint';
-export { classHighlighter, highlightTree } from '@lezer/highlight';
+export { classHighlighter, highlightTree, styleTags, tags } from '@lezer/highlight';
+export { IterMode, NodeProp, NodeWeakMap, parseMixed } from '@lezer/common';
+export { ContextTracker, ExternalTokenizer, LocalTokenGroup, LRParser } from '@lezer/lr';
 `;
 
 /** Where the bundle and its licenses go. */

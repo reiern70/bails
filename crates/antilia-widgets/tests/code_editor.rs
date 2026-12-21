@@ -96,7 +96,7 @@ impl Page for EditorsPage {
                 })
                 .enabled_when(|_: &Sources| false),
             grammar: CodeEditor::new(lens!(Sources => grammar), lens!(Sources => grammar_view))
-                .options(CodeEditorOptions::of(CodeLanguage::Page("log".into()))),
+                .options(CodeEditorOptions::of(CodeLanguage::scripted("log", "/log.js"))),
             known: Label::new(|sources: &Sources| {
                 let view = &sources.java_view;
                 let (line, column) = line_column(&sources.java, view.main_range().head);
@@ -201,6 +201,7 @@ async fn an_editor_writes_its_text_area_options_view_and_events() {
         "/_bails/widgets/modules/code-editor-",
         "/_bails/widgets/modules/resizable-",
         "/_bails/widgets/code-editor-",
+        "<script type=\"module\" src=\"/log.js\"",
     ] {
         assert!(html.contains(asset), "{asset} is in the head");
     }
