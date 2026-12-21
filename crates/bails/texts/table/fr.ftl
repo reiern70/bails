@@ -15,3 +15,10 @@ table-page = Page { $page }
 # The buttons of the filter row: Wicket's GoAndClearFilter.
 table-filter = Filtrer
 table-clear = Effacer
+# What the name of a link that sorts the rows says after its text while they are sorted by it.
+table-sorted-ascending = tri croissant
+table-sorted-descending = tri décroissant
+# The empty option of a drop-down that filters a column, and the choices of one of yes or no.
+table-all = Tous
+table-yes = Oui
+table-no = Non

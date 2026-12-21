@@ -1,5 +1,6 @@
 //! The drop-down choice that writes its empty option itself (#1157): [`OptionalChoice`].
 
+use std::borrow::Cow;
 use std::future::ready;
 
 use super::fields::{expect_element, render_select};
@@ -136,8 +137,15 @@ impl<L, M, R, D, K, W, G> OptionalChoice<L, M, R, D, K, W, G> {
     }
 }
 
+/// The key of the text of the empty option of the choices inside the component that gives it, in place of
+/// `empty-choice`, as a filter's «all» (#1390).
+pub(crate) struct EmptyText(pub(crate) Cow<'static, str>);
+
 /// The label of the empty option.
 fn empty_label(cx: &RenderContext<'_>) -> Result<String> {
+    if let Some(EmptyText(key)) = cx.given() {
+        return cx.text(key);
+    }
     if let Some(label) = cx.try_text(EMPTY)? {
         return Ok(label);
     }
