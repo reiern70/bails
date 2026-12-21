@@ -257,6 +257,10 @@ where
         true
     }
 
+    fn carries(&self, handle: crate::Handle) -> bool {
+        self.editor.carries(handle)
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,

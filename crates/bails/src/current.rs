@@ -86,6 +86,7 @@ use http::{HeaderName, HeaderValue};
 use crate::access::{AccessContext, Answers, Requested, Target};
 use crate::ajax::Call;
 use crate::app::{Exchange, Inner};
+use crate::handle::{Address, Named};
 use crate::resource::{STATE_HEADER, TOKEN_HEADER};
 use crate::session::SessionGuard;
 use crate::text;
@@ -121,8 +122,8 @@ const MAX_QUEUED: usize = 1024;
 /// What code run for an Ajax event queued for its answer through [`target`] (#781).
 #[derive(Debug, Default)]
 pub(crate) struct Queued {
-    pub(crate) updates: Vec<String>,
-    pub(crate) focus: Option<String>,
+    pub(crate) updates: Vec<Address>,
+    pub(crate) focus: Option<Address>,
     pub(crate) calls: Vec<Call>,
 }
 
@@ -372,10 +373,11 @@ pub fn target() -> Option<CurrentTarget> {
 pub struct CurrentTarget(Arc<Scope>);
 
 impl CurrentTarget {
-    /// Renders the component at `path` again in the answer, as [`EventContext::add`](crate::EventContext::add) does.
-    pub fn update(&self, path: impl AsRef<str>) {
-        let path = path.as_ref().to_owned();
-        self.0.queue(|queued| queued.updates.push(path));
+    /// Renders `component`, named by its path or its [`Handle`](crate::Handle) (#1374), again in the answer, as
+    /// [`EventContext::add`](crate::EventContext::add) does.
+    pub fn update(&self, component: impl Named) {
+        let address = component.address();
+        self.0.queue(|queued| queued.updates.push(address));
     }
 
     /// Calls the function registered with the client under `name` with `args` once the answer is applied, as
@@ -388,11 +390,11 @@ impl CurrentTarget {
         self.0.queue(|queued| queued.calls.push(call));
     }
 
-    /// Moves the focus to the element of the component at `path`, as [`EventContext::focus`](crate::EventContext::focus)
-    /// does: the last one asked for wins.
-    pub fn focus(&self, path: impl AsRef<str>) {
-        let path = path.as_ref().to_owned();
-        self.0.queue(|queued| queued.focus = Some(path));
+    /// Moves the focus to the element of `component`, named by its path or its [`Handle`](crate::Handle) (#1374), as
+    /// [`EventContext::focus`](crate::EventContext::focus) does: the last one asked for wins.
+    pub fn focus(&self, component: impl Named) {
+        let address = component.address();
+        self.0.queue(|queued| queued.focus = Some(address));
     }
 }
 

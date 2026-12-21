@@ -4,7 +4,7 @@
 use std::future::ready;
 
 use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError};
-use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, ResourceBody, Result};
+use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, RenderContext, ResourceBody, Result};
 use bails_test::Probe;
 
 /// A wrapper that forwards the form's answers, or leaves them to the traits' defaults, the component's, and its type's
@@ -53,6 +53,10 @@ impl Component<()> for Wrapper {
 
     fn is_lazy(&self) -> bool {
         self.shows && Component::<()>::is_lazy(&self.inner)
+    }
+
+    fn carries(&self, handle: Handle) -> bool {
+        self.shows && Component::<()>::carries(&self.inner, handle)
     }
 
     fn feedback_panel(&self) -> Option<&FeedbackPanel> {
@@ -151,6 +155,13 @@ impl Submitter<()> for Wrapper {
     fn form(&self) -> Option<String> {
         match self.part() {
             FormPart::Button(button) if self.forwards => button.form(),
+            _ => None,
+        }
+    }
+
+    fn form_handle(&self) -> Option<Handle> {
+        match self.part() {
+            FormPart::Button(button) if self.forwards => button.form_handle(),
             _ => None,
         }
     }

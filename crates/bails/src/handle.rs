@@ -42,6 +42,25 @@ impl Handle {
         Self(Location::caller())
     }
 
+    /// The path among `carriers`, the components that carry this handle, nearest to `sender`.
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal) when there is none, or more than one.
+    pub(crate) fn one(self, carriers: &[ComponentPath], sender: &ComponentPath) -> Result<ComponentPath> {
+        let nearest = self.nearest(carriers, sender)?;
+        match nearest.as_slice() {
+            [path] => Ok(path.clone()),
+            _ => Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "{} components that carry the handle made at {} are as near to `{sender}`, where only one can be \
+                     meant",
+                    nearest.len(),
+                    self.0
+                ),
+            )),
+        }
+    }
+
     /// The paths among `carriers`, the components that carry this handle, nearest to `sender`.
     ///
     /// An error of kind [`Internal`](ErrorKind::Internal) when there is none.
@@ -65,7 +84,7 @@ impl Handle {
     }
 }
 
-/// What a handler names a component by: a path, such as `form:name`, or a [`Handle`]. Implemented for every
+/// What names a component: a path, such as `form:name`, or a [`Handle`]. Implemented for every
 /// `AsRef<str>`, such as `&str`, `String` and [`ComponentPath`], and for `&Handle`.
 pub trait Named: sealed::Sealed {
     #[doc(hidden)]
@@ -78,9 +97,28 @@ mod sealed {
 
 /// A [`Named`] component, read.
 #[doc(hidden)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Address {
     Path(String),
     Handle(Handle),
+}
+
+impl Address {
+    /// The path, when it is one.
+    pub(crate) fn path(&self) -> Option<&str> {
+        match self {
+            Self::Path(path) => Some(path),
+            Self::Handle(_) => None,
+        }
+    }
+
+    /// The handle, when it is one.
+    pub(crate) fn handle(&self) -> Option<Handle> {
+        match self {
+            Self::Path(_) => None,
+            Self::Handle(handle) => Some(*handle),
+        }
+    }
 }
 
 impl<T: AsRef<str>> sealed::Sealed for T {}
@@ -88,6 +126,14 @@ impl<T: AsRef<str>> sealed::Sealed for T {}
 impl<T: AsRef<str>> Named for T {
     fn address(self) -> Address {
         Address::Path(self.as_ref().to_owned())
+    }
+}
+
+impl sealed::Sealed for Address {}
+
+impl Named for Address {
+    fn address(self) -> Address {
+        self
     }
 }
 

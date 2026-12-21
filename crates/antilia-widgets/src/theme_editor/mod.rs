@@ -1281,6 +1281,10 @@ impl<S: Send + Sync> Component<S> for Sample<S> {
         true
     }
 
+    fn carries(&self, handle: bails::Handle) -> bool {
+        self.preview.as_ref().is_some_and(|preview| preview.carries(handle))
+    }
+
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         self.preview.as_ref()?.child(markup, state, id)
     }

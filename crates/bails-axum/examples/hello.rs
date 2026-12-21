@@ -15,8 +15,8 @@ use std::net::SocketAddr;
 
 use axum::Router;
 use bails::{
-    Answer, App, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Resource, ResourceContext, Result,
-    template,
+    Answer, App, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Resource, ResourceContext,
+    Result, template,
 };
 use bails_axum::RouterExt;
 use serde::{Deserialize, Serialize};
@@ -76,11 +76,12 @@ impl Page for Hello {
 }
 
 fn view() -> Box<dyn Component<Greeting>> {
+    let hello = Handle::new();
     Box::new(HelloView {
-        greeting: Label::new(|greeting: &Greeting| greet(&greeting.name, greeting.times)).with_markup_id(),
-        more: Link::new(|greeting: &mut Greeting, cx| {
+        greeting: Label::new(|greeting: &Greeting| greet(&greeting.name, greeting.times)).handle(hello),
+        more: Link::new(move |greeting: &mut Greeting, cx| {
             greeting.times = (greeting.times + 1).min(10);
-            cx.add("greeting");
+            cx.add(&hello);
         }),
     })
 }

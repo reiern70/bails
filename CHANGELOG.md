@@ -53,7 +53,12 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   only as an integer writes it (no `+`, no leading zero, no `-0`), and `String` or `&str` keys as text.
 - **Handles** (#1373): `component.handle(handle)` names a component by a `Handle` rather than its path, and
   `cx.add(&handle)` and `cx.focus(&handle)` find it wherever it is, the one nearest to the component whose event runs;
-  `cx.add_self()` adds that component itself.
+  `cx.add_self()` adds that component itself. The partial page answer code without a context reaches
+  (`current::target()`), the application's Ajax listeners, the places `cx.insert` and `cx.insert_before` put a new
+  component in, and announcements, to `Reach::Handle` and `Reach::WithinHandle`, take one too (#1374). So do the forms:
+  `Form::default_button`, `Button::submits`, `submit_form_on`, `FeedbackPanel::of` and `within`, and the errors of a
+  form's validators, `ValidationError::at` and `with_label` and the fields `Equal` compares (#1375). A component that
+  wraps a button of a form forwards `Submitter::form_handle`, which the tester's `Probe` checks.
 - **Component visitor** (#1378): `cx.visit_children(&handle, |found, visit| …)` visits the components below one, as
   Wicket's `visitChildren`, once the handler is done: the visitor tells them by type (`found.is::<AddressPanel>()`), by
   handle or as the fields of a form, whether the page shows them and they take events, and adds, focuses or calls a

@@ -1902,6 +1902,10 @@ impl<S> Component<S> for Panel<'_, S> {
         self.inner.component().is_lazy()
     }
 
+    fn carries(&self, handle: bails::Handle) -> bool {
+        self.inner.component().carries(handle)
+    }
+
     fn control_id(&self, id: String) -> String {
         if self.rendered {
             self.inner.component().control_id(id)

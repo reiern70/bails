@@ -5,7 +5,7 @@ use std::future::ready;
 use std::sync::LazyLock;
 
 use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError};
-use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, ResourceBody, Result};
+use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, RenderContext, ResourceBody, Result};
 
 /// A form part whose every answer that needs no context differs from the trait's default: a component that wraps it
 /// gives it back, or does not forward some method.
@@ -21,7 +21,8 @@ use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderConte
 ///
 /// Its answers, as a component, whatever the state: `false` for [`is_visible`](Component::is_visible) and
 /// [`is_enabled`](Component::is_enabled), `true` for [`placeholder`](Component::placeholder), [`is_lazy`](Component::is_lazy) and so for
-/// [`has_markup_id`](Component::has_markup_id), a panel for [`feedback_panel`](Component::feedback_panel), and [`Probe::BODY`] for the [`resource_body`](Component::resource_body)
+/// [`has_markup_id`](Component::has_markup_id), `true` for whether it [`carries`](Component::carries)
+/// [`Probe::HANDLE`], a panel for [`feedback_panel`](Component::feedback_panel), and [`Probe::BODY`] for the [`resource_body`](Component::resource_body)
 /// of every name; as a form part:
 ///
 /// - [`Probe::Form`]: `true` for [`independent`](FormHandler::independent) and
@@ -30,7 +31,8 @@ use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderConte
 /// - [`Probe::Field`]: `true` for [`takes_files`](Field::takes_files) and [`always_required`](Field::always_required),
 ///   [`Probe::MAX_LENGTH`] for
 ///   [`max_length`](Field::max_length), and `false` for [`keeps_input`](Field::keeps_input);
-/// - [`Probe::Button`]: `false` for [`validates`](Submitter::validates), and [`Probe::FORM`] for [`form`](Submitter::form);
+/// - [`Probe::Button`]: `false` for [`validates`](Submitter::validates), [`Probe::FORM`] for [`form`](Submitter::form), and
+///   [`Probe::HANDLE`] for [`form_handle`](Submitter::form_handle);
 ///
 /// and each a [`type_name`](Component::type_name) of its own. A method added to one of these traits, with a default,
 /// gets an answer here that is not the default, so every wrapper's test checks it. The methods that need a context,
@@ -72,6 +74,9 @@ impl Probe {
     /// What names every probe, as a field.
     pub const LABEL: &str = "Probe";
 
+    /// The handle every probe carries, which is also that of the form [`Probe::Button`] submits.
+    pub const HANDLE: Handle = Handle::new();
+
     /// The most characters each value of [`Probe::Field`] may have.
     pub const MAX_LENGTH: usize = 7;
 
@@ -102,6 +107,7 @@ impl Probe {
             (Probe::Button, Some(FormPart::Button(button))) => {
                 self.check("Submitter::validates", button.validates(), false);
                 self.check("Submitter::form", button.form().as_deref(), Some(Self::FORM));
+                self.check("Submitter::form_handle", button.form_handle(), Some(Self::HANDLE));
             }
             (_, part) => panic!(
                 "the wrapper of the probe {self:?} is {} to a form, not what the probe is",
@@ -124,9 +130,12 @@ impl Probe {
         let submitter = wrapper.form_submitter(Self::EVENT);
         let form = submitter.as_ref().and_then(|submitter| submitter.form());
         self.check("Component::form_submitter", form.as_deref(), Some(Self::FORM));
+        let form = submitter.as_ref().and_then(|submitter| submitter.form_handle());
+        self.check("Component::form_submitter", form, Some(Self::HANDLE));
         self.check("Component::placeholder", wrapper.placeholder(), true);
         self.check("Component::is_lazy", wrapper.is_lazy(), true);
         self.check("Component::has_markup_id", wrapper.has_markup_id(), true);
+        self.check("Component::carries", wrapper.carries(Self::HANDLE), true);
         self.check(
             "Component::control_id",
             wrapper.control_id("bails-probe".into()).as_str(),
@@ -190,6 +199,10 @@ impl<S> Component<S> for Probe {
 
     fn is_lazy(&self) -> bool {
         true
+    }
+
+    fn carries(&self, handle: Handle) -> bool {
+        handle == Self::HANDLE
     }
 
     fn resource_body(&self, _name: &str) -> ResourceBody {
@@ -266,6 +279,10 @@ impl<S> Field<S> for Probe {
 impl<S> Submitter<S> for Probe {
     fn form(&self) -> Option<String> {
         Some(Self::FORM.to_owned())
+    }
+
+    fn form_handle(&self) -> Option<Handle> {
+        Some(Self::HANDLE)
     }
 
     fn validates(&self) -> bool {

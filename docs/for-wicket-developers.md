@@ -1124,9 +1124,11 @@ a `DataPage`'s `Loaded`.
   can name the field it is about:
 
   ```rust
-  Form::new(children).validator(|trip: &Trip| {
+  let to = Handle::new();
+  // Among the children: to: TextField::new(lens!(Trip => to)).handle(to)
+  Form::new(children).validator(move |trip: &Trip| {
       if trip.to < trip.from {
-          Err(ValidationError::new("before-the-start").at("to"))
+          Err(ValidationError::new("before-the-start").at(&to))
       } else {
           Ok(())
       }
@@ -1134,6 +1136,9 @@ a `DataPage`'s `Loaded`.
   ```
 
   From the documentation of `Form::validator`, [`crates/bails/src/form/mod.rs`](../crates/bails/src/form/mod.rs).
+  The handle stands for the `FormComponent` an `IFormValidator` holds (#1375); the field's path from the form,
+  `at("to")`, names it too. `EqualInputValidator(email, repeat)` is
+  `Equal::new(lens!(Signup => email), lens!(Signup => repeat), &repeat).other(&email)`.
 - `onError(AjaxRequestTarget)` is `Form::on_error`, whose handler adds what shows the errors. Without one, a refused
   Ajax submit loads the page's new version whole, with the messages.
 - `Button.setDefaultFormProcessing(false)`, for Cancel, is `Button::skip_validation()`.
@@ -1181,8 +1186,15 @@ a `DataPage`'s `Loaded`.
   own, `split` makes the parts of the value, as `onBeforeRender` fills the inner fields, and `join` makes the value of
   the parts, as `convertInput`, or says why not. `required`, validators, labels, `on_update` and `on_change` are the
   panel's, as of any field (#948).
-- `Form#setDefaultButton` is `Form::default_button("save")`, the button's path from the form. Rendering fails when the
-  form has no such button, or it is hidden, disabled or a button of a form inside it (#947).
+- `Form#setDefaultButton(save)` is `Form::default_button(&save)`, with the button's handle (#1375), or
+  `Form::default_button("save")`, its path from the form. Rendering fails when the form has no such button, or it is
+  hidden, disabled or a button of a form inside it (#947).
+- `new SubmitLink("save", form)`, a button outside its form, is `Button::new(…).submits(&form)`, with the form's handle
+  (#1375) or its path from the page's root, and `AjaxFormSubmitBehavior(form, "change")` is
+  `.submit_form_on(&form, "change", …)`.
+- `ComponentFeedbackPanel(id, field)` is `FeedbackPanel::of(&field)`, and a `ContainerFeedbackMessageFilter(form)`
+  `FeedbackPanel::within(&form)`, with the handle of the component, wherever it is, or its path from the panel's parent,
+  `of("field")` (#1375).
 - `IFeedbackMessageFilter` is `FeedbackPanel`'s `at_least(Level::Warning)`, `only(Level::Error)` and
   `matching(|message| …)`, which combine with the panel's scope, `of` or `within`; `bails::form::MessageFilter` is the
   same choice for `antilia-widgets`' notifications (#942). `FencedFeedbackPanel` is
@@ -1263,11 +1275,12 @@ it, the browser loads the page's new version whole.
 
 ```rust
 fn view() -> Box<dyn Component<Greeting>> {
+    let hello = Handle::new();
     Box::new(HelloView {
-        greeting: Label::new(|greeting: &Greeting| greet(&greeting.name, greeting.times)).with_markup_id(),
-        more: Link::new(|greeting: &mut Greeting, cx| {
+        greeting: Label::new(|greeting: &Greeting| greet(&greeting.name, greeting.times)).handle(hello),
+        more: Link::new(move |greeting: &mut Greeting, cx| {
             greeting.times = (greeting.times + 1).min(10);
-            cx.add("greeting");
+            cx.add(&hello);
         }),
     })
 }
@@ -1275,7 +1288,8 @@ fn view() -> Box<dyn Component<Greeting>> {
 
 From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello.rs).
 
-- `setOutputMarkupId(true)` is `.with_markup_id()`, on each component a handler adds or focuses
+- `setOutputMarkupId(true)` is `.handle(handle)`, or `.with_markup_id()` for one added by its path, on each component
+  a handler adds or focuses
   ([#140](https://github.com/reiern70/bails/issues/140)): a page writes only the ids it needs. Forms and fields,
   `FeedbackPanel`s, data tables, components with `.with_placeholder()` and those that render themselves again carry
   theirs without it. A handler that adds a component without an id fails in development, with an error that names it,
@@ -1286,6 +1300,8 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   `.handle(count)` on the component, which also writes its markup id. Moving or renaming the component breaks nothing,
   where a path, `cx.add("panel:count")`, fails when the event runs. Of several components that carry a handle, as a
   panel used twice, those nearest to the one whose event runs are updated. `target.add(this)` is `cx.add_self()`.
+  `current::target()`, the `RequestCycle`'s `AjaxRequestTarget` in a service, updates and focuses by a handle too, and
+  `cx.insert(path, &list, None)` puts a new row into the list that carries one (#1374).
 - `target.add(component)` sends the component's whole element, as in Wicket, but the client does not replace the
   element as `Wicket.DOM.replace` does: it morphs it, keeping the nodes that stay, so the focus, the caret, what the
   user typed, the scroll positions and the listeners of the page's scripts survive, and the update's scripts never run.
@@ -1332,6 +1348,9 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
       .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| cx.add("feedback"))
       .build();
   ```
+
+  Pages that have the panel at different paths share a handle, `static FEEDBACK: Handle = Handle::new();`, which each
+  gives to its own, `.handle(FEEDBACK)`, and the listener adds `&FEEDBACK` (#1374).
 
   From the documentation of [`crates/bails/src/listener.rs`](../crates/bails/src/listener.rs).
 - The browser's global Ajax topics keep Wicket's names and strings: a page's script, loaded from a layout's
@@ -1388,7 +1407,8 @@ and says in which order the listeners hear and what they can do.
   components inside it. `DEPTH` from the page is `Reach::PageInnermostFirst`, the root last. `BUBBLE` is
   `Reach::Ancestors`, from the sender's parent up to the root and the application, without the sender itself. A
   broadcast from another sink is `Reach::Within(path)`, that component and those inside it, or `Reach::Descendants`,
-  those inside the sender; `EXACT` is `Reach::Component(path)`.
+  those inside the sender; `EXACT` is `Reach::Component(path)`. With a handle in place of the path, as Wicket takes the
+  object, they are `Reach::WithinHandle(handle)` and `Reach::Handle(handle)` (#1374).
 - `onEvent` of a component is `.on_announce::<T>(…)` on any component, one handler for each type, or
   `Component::on_announcement` in a component written by hand, which calls `announcement.hear::<T>(…)` for each type;
   its handler's `Err` fails the event. The page's `onEvent` is its root's listener, and the application's

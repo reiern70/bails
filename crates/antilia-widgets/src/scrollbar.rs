@@ -267,6 +267,10 @@ where
         true
     }
 
+    fn carries(&self, handle: bails::Handle) -> bool {
+        self.inner.carries(handle)
+    }
+
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         self.inner.child(markup, state, id)
     }
