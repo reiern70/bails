@@ -27,9 +27,10 @@
 //! The texts are the widgets' (`antilia-autocomplete-…`, #89); [`configure`](Autocomplete::configure) changes them,
 //! from how many characters on it asks for choices and how many the box takes, through the [`AutocompleteOptions`].
 //!
-//! The box to type in takes the text-field attributes of the template's `<input>`, its own or a `bails:message-…`:
-//! `spellcheck`, off unless the template says it, `autocapitalize`, `autocorrect`, `inputmode`, `enterkeyhint`,
-//! `title`, `aria-label`, `aria-describedby` and `aria-errormessage`; the auto-complete writes its others itself.
+//! The box to type in takes the text-field attributes of the template's `<input>`, its own, a `bails:message-…` or
+//! those the code sets: `spellcheck`, off unless one says it, `autocapitalize`, `autocorrect`, `inputmode`,
+//! `enterkeyhint`, `title`, `aria-label`, `aria-describedby` and `aria-errormessage`; the auto-complete writes its
+//! others itself.
 //!
 //! # In the browser
 //!
@@ -75,7 +76,7 @@ use std::collections::BTreeMap;
 use std::future::ready;
 use std::marker::PhantomData;
 
-use crate::input::{self, Configure, Control};
+use crate::input::{self, Configure, Control, ControlAttributes};
 use crate::look::{Look, Part};
 use crate::{assets, modules};
 
@@ -957,7 +958,7 @@ pub(crate) fn draw(markup: &Markup, drawing: &Drawing<'_>, cx: &mut RenderContex
         .markup_id(markup)
         .ok_or_else(|| Error::new(ErrorKind::Internal, format!("{} writes no element", markup.location())))?;
     let enabled = cx.is_enabled();
-    let text_attributes = input::template_attributes(markup, cx, &TEXT_ATTRIBUTES)?;
+    let text_attributes = ControlAttributes::take(markup, cx, &TEXT_ATTRIBUTES)?;
 
     let mut class = look.classes(&[Part::AUTOCOMPLETE]);
     if drawing.multiple {
@@ -1036,6 +1037,7 @@ pub(crate) fn draw(markup: &Markup, drawing: &Drawing<'_>, cx: &mut RenderContex
         value: Some(&drawing.value),
         flags: &[],
     };
+    text_attributes.give(cx);
     input::open_control(cx, markup, &id, &control, Some(NATIVE_CLASS));
     cx.close_tag(markup);
 
@@ -1043,7 +1045,7 @@ pub(crate) fn draw(markup: &Markup, drawing: &Drawing<'_>, cx: &mut RenderContex
         id: &format!("{id}-control"),
         look: &look,
         drawing,
-        text_attributes: &text_attributes,
+        text_attributes: &text_attributes.into_values(),
         enabled,
         invalid: cx.is_invalid(),
     };

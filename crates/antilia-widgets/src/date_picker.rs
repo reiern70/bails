@@ -73,7 +73,7 @@ use bails::{
 use serde::{Deserialize, Serialize};
 
 use crate::calendar::{Calendar, Moment};
-use crate::input::{self, Configure, Control};
+use crate::input::{self, Configure, Control, ControlAttributes};
 use crate::look::{Look, Part};
 use crate::{assets, modules};
 
@@ -653,6 +653,7 @@ fn draw(markup: &Markup, drawing: &Drawing<'_>, cx: &mut RenderContext<'_>) -> R
     let calendar = drawing.calendar;
     let options = drawing.options;
 
+    let described_by = ControlAttributes::take(markup, cx, &["aria-describedby"])?;
     let mut class = look.classes(&[Part::DATEPICKER]);
     for (on, name) in [
         (drawing.time, TIME_CLASS),
@@ -720,6 +721,7 @@ fn draw(markup: &Markup, drawing: &Drawing<'_>, cx: &mut RenderContext<'_>) -> R
         value: Some(&drawing.value),
         flags: &[],
     };
+    described_by.give(cx);
     input::open_control(cx, markup, &id, &control, Some(NATIVE_CLASS));
     cx.close_tag(markup);
 
@@ -729,7 +731,7 @@ fn draw(markup: &Markup, drawing: &Drawing<'_>, cx: &mut RenderContext<'_>) -> R
         drawing,
         enabled,
         invalid,
-        described_by: input::described_by(markup, cx)?,
+        described_by: described_by.into_ids(),
     };
     input::write(cx, &drawn.html());
     cx.close_tag(&WRAPPER);

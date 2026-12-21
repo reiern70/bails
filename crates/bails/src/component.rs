@@ -3381,6 +3381,36 @@ impl<'r> RenderContext<'r> {
         present
     }
 
+    /// The value `markup`'s element has for the attribute `name`, not escaped, once the changes waiting for the next
+    /// element opened apply, and takes those changes away, as [`take_presence`](Self::take_presence) does (#1345):
+    /// `Some("")` for an attribute without a value, `None` when the element has none.
+    pub fn take_attribute(&mut self, markup: &Markup, name: &'static str) -> Result<Option<String>> {
+        let mut attributes = Vec::new();
+        if let Some(element) = markup.element() {
+            if let Some(value) = element.attribute(name) {
+                attributes.push((Cow::Borrowed(name), Some(Cow::Borrowed(value))));
+            } else if let Some(message) = element
+                .messages()
+                .iter()
+                .find(|message| message.name().eq_ignore_ascii_case(name))
+            {
+                let text = escape_owned(self.attribute_text(message)?);
+                attributes.push((Cow::Borrowed(name), Some(Cow::Owned(text))));
+            }
+        }
+        let (mut taken, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.changes)
+            .into_iter()
+            .partition(|change| change.name.eq_ignore_ascii_case(name));
+        self.changes = kept;
+        taken.sort_by_key(|change| change.behavior);
+        for change in taken {
+            apply_change(&mut attributes, change.name, change.kind);
+        }
+        Ok(attributes
+            .pop()
+            .map(|(_, value)| value.map_or_else(String::new, |value| unescape(&value))))
+    }
+
     /// Names the next element opened `name` in place of its template's name, as
     /// [`ComponentExt::element_name`](crate::ComponentExt::element_name) does (#1141). Set it before the element opens;
     /// [`close_tag`](Self::close_tag) of the same markup writes the same name.

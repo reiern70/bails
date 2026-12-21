@@ -140,10 +140,49 @@ pub(crate) fn template_attributes(
     Ok(found)
 }
 
-/// The ids of what describes `markup`'s control, its `aria-describedby`, if it names any.
-pub(crate) fn described_by(markup: &Markup, cx: &RenderContext<'_>) -> Result<Option<String>> {
-    let found = template_attributes(markup, cx, &["aria-describedby"])?;
-    Ok(found.into_iter().map(|(_, ids)| ids).find(|ids| !ids.trim().is_empty()))
+/// Attributes of a control inside a wrapper, which the visible control takes too: its template's, or what the code makes
+/// of them (#1345).
+pub(crate) struct ControlAttributes {
+    /// Each with its value, if it has one, and whether the code changed the template's.
+    found: Vec<(&'static str, Option<String>, bool)>,
+}
+
+impl ControlAttributes {
+    /// Takes those of `markup`'s control named `names`, before its wrapper opens and gets them.
+    pub(crate) fn take(markup: &Markup, cx: &mut RenderContext<'_>, names: &[&'static str]) -> Result<Self> {
+        let mut found = Vec::with_capacity(names.len());
+        for &name in names {
+            let written = template_attributes(markup, cx, &[name])?.pop().map(|(_, value)| value);
+            let value = cx.take_attribute(markup, name)?;
+            let changed = value != written;
+            found.push((name, value, changed));
+        }
+        Ok(Self { found })
+    }
+
+    /// Gives the control, the next element opened, those the code changed.
+    pub(crate) fn give(&self, cx: &mut RenderContext<'_>) {
+        for (name, value, _) in self.found.iter().filter(|(_, _, changed)| *changed) {
+            match value {
+                Some(value) => cx.set_attribute(*name, value),
+                None => cx.remove_attribute(*name),
+            }
+        }
+    }
+
+    /// Those there are, for the visible control, in the order of their names.
+    pub(crate) fn into_values(self) -> Vec<(&'static str, String)> {
+        self.found
+            .into_iter()
+            .filter_map(|(name, value, _)| Some((name, value?)))
+            .collect()
+    }
+
+    /// The first one's value, unless it is blank: the ids of an `aria-describedby`.
+    pub(crate) fn into_ids(self) -> Option<String> {
+        let (_, value, _) = self.found.into_iter().next()?;
+        value.filter(|ids| !ids.trim().is_empty())
+    }
 }
 
 /// Writes `html`, which the input built with an [`HtmlWriter`](bails::HtmlWriter) and so escaped, as it is.
