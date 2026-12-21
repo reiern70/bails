@@ -6,6 +6,7 @@ use std::time::Duration;
 use antilia_widgets::WidgetTextsExt;
 use antilia_widgets::infinite_list::{InfiniteList, TOP_CALL, repaint_entry};
 use antilia_widgets::table::{BodyHeight, MORE_ACTION, Reading, RowsPush, TableData, TableState};
+use bails::ajax::Timer;
 use bails::data::{DataProvider, Query, SortOrder};
 use bails::push::PUSH_EVENT;
 use bails::text::Texts;
@@ -181,7 +182,11 @@ impl DataPage for ListsPage {
                 })
                 .handle(USERS),
             few: InfiniteList::new(InState(lens!(Shown => few)), |page: &View| &page.data().few)
-                .poll(Duration::from_secs(5)),
+                .poll(Duration::from_secs(5))
+                .on_timer(Timer::every(Duration::from_secs(60)), |page: &mut View, cx| {
+                    page.chosen = "ticked".to_owned();
+                    cx.add("chosen");
+                }),
             named: InfiniteList::new(InState(lens!(Shown => named)), |page: &View| &page.data().named)
                 .poll(Duration::ZERO)
                 .action("rename", |_: &mut View, named: &Named, cx| {
@@ -569,7 +574,7 @@ async fn a_push_repaints_alone_the_entries_it_names_that_the_list_shows() {
 #[tokio::test]
 async fn a_polled_list_renders_the_entries_it_shows_again() {
     let mut tester = page().await;
-    for (path, every) in [("few", "5000"), ("named", "1000")] {
+    for (path, every) in [("few", "5000 timer-2:60000"), ("named", "1000")] {
         let html = written(&tester, path);
         for part in [
             format!(r#" data-bails-timer="{every}""#),
@@ -589,4 +594,9 @@ async fn a_polled_list_renders_the_entries_it_shows_again() {
     tester.assert_status(StatusCode::OK);
     assert_eq!(updated(&tester), ["bails-few"]);
     assert_eq!(keys(&tester, "few"), numbers(1, 15), "the pages loaded stay");
+
+    // A timer added to the list ticks beside its poll.
+    tester.fire("few", "timer-2").await;
+    assert_eq!(updated(&tester), ["bails-chosen"]);
+    tester.assert_text("chosen", "ticked");
 }

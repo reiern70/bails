@@ -158,6 +158,46 @@ describe('a timer', () => {
 		document.querySelector<HTMLElement>('.bails-error')?.click();
 	});
 
+	test('ticks beside the others of its element, each at its interval, and stops alone', async () => {
+		const both = (timers: string): string =>
+			`<p id="clock" data-bails-on-timer="/p?e=clock.timer" data-bails-on-timer-2="/p?e=clock.timer-2" data-bails-timer="${timers}"></p>`;
+		page(both('1000 timer-2:400 timer-3:200 click:200'));
+		await start();
+
+		await vi.advanceTimersByTimeAsync(400);
+		expect(server.urls).toEqual(['/p?e=clock.timer-2']);
+		await server.answer();
+		await vi.advanceTimersByTimeAsync(400);
+		expect(server.urls).toEqual(['/p?e=clock.timer-2', '/p?e=clock.timer-2']);
+
+		// The first is due while the second's tick is on its way: it waits its turn, and the answer that stops the
+		// second leaves it running.
+		await vi.advanceTimersByTimeAsync(300);
+		expect(server.urls.length).toBe(2);
+		await server.answer({ v: 1, updates: [{ id: 'clock', html: both('1000') }] });
+		expect(server.urls.slice(2)).toEqual(['/p?e=clock.timer']);
+		await server.answer();
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(server.urls.slice(2)).toEqual(['/p?e=clock.timer', '/p?e=clock.timer']);
+		await server.answer();
+	});
+
+	test('that failed stops, and the others of its element go on', async () => {
+		page(
+			'<p id="clock" data-bails-on-timer="/p?e=clock.timer" data-bails-on-timer-2="/p?e=clock.timer-2" data-bails-timer="1000 timer-2:1500"></p>'
+		);
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		await start();
+
+		await vi.advanceTimersByTimeAsync(1000);
+		server.requests[0].answer(new Response('no', { status: 500 }));
+		await vi.advanceTimersByTimeAsync(5000);
+
+		expect(server.urls).toEqual(['/p?e=clock.timer', '/p?e=clock.timer-2']);
+		await server.answer();
+		document.querySelector<HTMLElement>('.bails-error')?.click();
+	});
+
 	test('stops with the client, and starts none shorter than 100 ms', async () => {
 		page(`${CLOCK}<p id="fast" data-bails-on-timer="/p?e=fast.timer" data-bails-timer="99"></p>`);
 		await start();

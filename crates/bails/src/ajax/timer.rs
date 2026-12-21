@@ -1,8 +1,10 @@
 //! Timers (#186), as Wicket's `AbstractAjaxTimerBehavior` and `AjaxSelfUpdatingTimerBehavior`: a component whose
 //! element the client sends the event [`TIMER_EVENT`](super::TIMER_EVENT) at an interval, while the page shows it.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
+use super::TIMER_EVENT;
 use crate::Model;
 
 /// The interval of a component's timer (#186), and while when it runs: see
@@ -27,6 +29,38 @@ pub struct Timer<S> {
 
 /// The shortest interval of a timer: 100 ms.
 pub const SHORTEST_TIMER_INTERVAL: Duration = Duration::from_millis(100);
+
+/// The event of the timer `number` of an element (#1442), counted from 1: `timer`, `timer-2`, `timer-3`. The timers of a
+/// widget's own come first, then the component's in the order they were added, then its behaviors'.
+pub fn timer_event(number: usize) -> Cow<'static, str> {
+    if number <= 1 {
+        Cow::Borrowed(TIMER_EVENT)
+    } else {
+        Cow::Owned(format!("{TIMER_EVENT}-{number}"))
+    }
+}
+
+/// What [`TIMER_ATTRIBUTE`](super::TIMER_ATTRIBUTE) holds for the timer `number` of an element (#1442): its interval in
+/// milliseconds, after its event and a colon from the second on, as `timer-2:5000`.
+pub fn timer_token(number: usize, interval: Duration) -> String {
+    let interval = interval.as_millis();
+    if number <= 1 {
+        interval.to_string()
+    } else {
+        format!("{}:{interval}", timer_event(number))
+    }
+}
+
+/// The number of the timer whose event is `event`, as [`timer_event`] names it.
+pub(crate) fn timer_number(event: &str) -> Option<usize> {
+    let rest = event.strip_prefix(TIMER_EVENT)?;
+    let number = if rest.is_empty() {
+        1
+    } else {
+        rest.strip_prefix('-')?.parse().ok()?
+    };
+    (timer_event(number) == event).then_some(number)
+}
 
 impl<S> Timer<S> {
     /// A timer that fires every `interval`.
@@ -83,6 +117,18 @@ mod tests {
         assert!(timer.runs(&2));
         assert!(!timer.runs(&3));
         assert!(Timer::<u32>::every(SHORTEST_TIMER_INTERVAL).runs(&7));
+    }
+
+    #[test]
+    fn a_timers_event_gives_its_number() {
+        for number in [1, 2, 13] {
+            assert_eq!(timer_number(&timer_event(number)), Some(number));
+        }
+        for event in [
+            "timers", "timer-", "timer-0", "timer-1", "timer-02", "timer-+2", "click",
+        ] {
+            assert_eq!(timer_number(event), None, "{event}");
+        }
     }
 
     #[test]

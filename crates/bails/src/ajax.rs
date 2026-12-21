@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 pub use crate::head::{HeadItem, HeadKind};
 pub use attributes::{AjaxAttributes, Channel, ChannelKind, EventPropagation, Throttle, VEILS_LIMIT};
 pub use filter::Filter;
-pub use timer::{SHORTEST_TIMER_INTERVAL, Timer};
+pub(crate) use timer::timer_number;
+pub use timer::{SHORTEST_TIMER_INTERVAL, Timer, timer_event, timer_token};
 pub use veil::{PageVeil, Veil};
 
 mod attributes;
@@ -185,13 +186,13 @@ pub const LOCAL_VEIL_ATTRIBUTE: &str = "data-bails-veil";
 /// [`EventContext::child`](crate::EventContext::child).
 pub const CHILD_FIELD: &str = "bails-child";
 
-/// The event a component's timer sends (#186, [`ComponentExt::on_timer`](crate::ComponentExt::on_timer)): the client
+/// The event a component's first timer sends, the others' being [`timer_event`]'s (#186, [`ComponentExt::on_timer`](crate::ComponentExt::on_timer)): the client
 /// sends it from an element with `data-bails-on-timer="<url>"` and [`TIMER_ATTRIBUTE`] at the element's interval,
 /// never from the browser's own events.
 pub const TIMER_EVENT: &str = "timer";
 
-/// The attribute of an element whose component has a timer (#186): `data-bails-timer="<milliseconds>"`, its interval,
-/// written with its event's attribute, `data-bails-on-timer`, while the timer runs.
+/// The attribute of an element whose component has timers (#186, #1442): the [`timer_token`] of each that runs, separated
+/// by spaces, as `data-bails-timer="1000 timer-2:5000"`, each written with its event's attribute, `data-bails-on-timer`.
 pub const TIMER_ATTRIBUTE: &str = "data-bails-timer";
 
 /// The event of a [validating](crate::Form::validating) form (#186): the form's element has `data-bails-on-input` with

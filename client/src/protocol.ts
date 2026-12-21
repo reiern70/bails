@@ -80,11 +80,17 @@ export const AJAX_ATTRIBUTE = 'data-bails-ajax';
 /** The field of a call that holds the id of the child an element's child selector matched (#186). */
 export const CHILD_FIELD = 'bails-child';
 
-/** The event a component's timer sends (#186), from an element with its attribute and {@link TIMER_ATTRIBUTE}. */
+/** The event a component's first timer sends (#186), from an element with its attribute and {@link TIMER_ATTRIBUTE}. */
 export const TIMER_EVENT = 'timer';
 
-/** The attribute of an element whose component has a timer (#186): its interval, in milliseconds. */
+/**
+ * The attribute of an element whose component has timers (#186, #1442), separated by spaces: the interval of each, in
+ * milliseconds, after its event and a colon from the second on, as `1000 timer-2:5000`.
+ */
 export const TIMER_ATTRIBUTE = 'data-bails-timer';
+
+/** A timer of {@link TIMER_ATTRIBUTE}: its event, but for the first, and its interval. */
+export const TIMER_TOKEN = /^(?:(timer-\d+):)?(\d+)$/;
 
 /**
  * The event of an element whose component asks what the browser tells of itself (#186): sent once the page shows the

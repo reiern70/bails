@@ -762,6 +762,10 @@ where
         self.form.carries(handle)
     }
 
+    fn timers(&self) -> usize {
+        self.form.timers()
+    }
+
     fn control_id(&self, id: String) -> String {
         self.form.control_id(id)
     }

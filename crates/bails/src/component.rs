@@ -180,6 +180,13 @@ pub trait Component<S>: Send + Sync {
         false
     }
 
+    /// How many timers the component's element may have (#1442), whether they run or not: the timers added to the
+    /// component are numbered after them, as their [events](crate::ajax::timer_event) are. Components that wrap another
+    /// give what the wrapped one gives, or more.
+    fn timers(&self) -> usize {
+        0
+    }
+
     /// The id a `bails:for` that names the component writes (#316), `id` being that of its element: `id` itself by
     /// default; that of the control, for a component that draws one inside its element. Components that wrap another
     /// give what the wrapped one gives.
@@ -629,6 +636,10 @@ where
         self.inner.carries(handle)
     }
 
+    fn timers(&self) -> usize {
+        self.inner.timers()
+    }
+
     fn control_id(&self, id: String) -> String {
         self.inner.control_id(id)
     }
@@ -788,6 +799,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn carries(&self, handle: crate::Handle) -> bool {
         (**self).carries(handle)
+    }
+
+    fn timers(&self) -> usize {
+        (**self).timers()
     }
 
     fn control_id(&self, id: String) -> String {

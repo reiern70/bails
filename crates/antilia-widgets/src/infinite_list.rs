@@ -712,6 +712,10 @@ where
         true
     }
 
+    fn timers(&self) -> usize {
+        usize::from(self.poll.is_some())
+    }
+
     /// The entries, at `entries:<key>`.
     fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
         (id == ENTRIES_SEGMENT).then(|| Child::owned(Box::new(Entries { list: self, markup }), entry_markup()))

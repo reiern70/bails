@@ -131,8 +131,8 @@ pub trait Behavior<S>: Send + Sync {
     /// `data` comes back from the browser: take it as the user's input.
     fn on_push(&self, _topic: &Topic, _data: &serde_json::Value, _state: &mut S, _cx: &mut EventContext<'_>) {}
 
-    /// The timer whose ticks [`on_timer`](Self::on_timer) answers. Asked once, as it is attached; a component has one,
-    /// its own or a behavior's.
+    /// The timer whose ticks [`on_timer`](Self::on_timer) answers, besides the component's own and the other
+    /// behaviors'. Asked once, as it is attached.
     fn timer(&self) -> Option<Timer<S>> {
         None
     }

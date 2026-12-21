@@ -457,6 +457,10 @@ where
         self.field.carries(handle)
     }
 
+    fn timers(&self) -> usize {
+        self.field.timers()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         crate::input::expect_element(markup, &["input"], "a FilePicker")?;
         let id = cx

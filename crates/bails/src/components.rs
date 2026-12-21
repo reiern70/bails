@@ -16,7 +16,7 @@ use bails_template::template::{CAPTION_TYPES, DEFAULT_CURRENT_CLASS, caption_typ
 use crate::access::{Need, Needed, Shown};
 use crate::ajax::{
     AjaxAttributes, CALL_LISTENERS_ATTRIBUTE, DOWNLOAD_FAILED_EVENT, DOWNLOADED_EVENT, EVENT_ATTRIBUTE_PREFIX,
-    TIMER_ATTRIBUTE, TIMER_EVENT, TYPING_DEBOUNCE, Timer,
+    TIMER_ATTRIBUTE, TYPING_DEBOUNCE, Timer, timer_event, timer_number, timer_token,
 };
 use crate::behavior::{Behavior, Tag};
 use crate::client_info::CLIENT_INFO_EVENT;
@@ -1106,8 +1106,7 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     ///
     /// # Panics
     ///
-    /// When one of its events has characters other than ASCII letters, digits and `-`, or it has a timer and the
-    /// component has one already: a mistake of the code.
+    /// When one of its events has characters other than ASCII letters, digits and `-`: a mistake of the code.
     fn with_behavior(self, behavior: impl Behavior<S> + 'static) -> Decorated<S, Self, true> {
         Decorated::new(self).with_behavior(behavior)
     }
@@ -1632,7 +1631,7 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     }
 
     /// Runs `handler` at each tick of `timer` (#186), as Wicket's `AbstractAjaxTimerBehavior`: the client sends the
-    /// event [`TIMER_EVENT`] from the component's element every [interval](Timer::every),
+    /// event [`TIMER_EVENT`](crate::ajax::TIMER_EVENT) from the component's element every [interval](Timer::every),
     /// while the page shows the element, the browser shows the page, the component is enabled and the timer
     /// [runs](Timer::when). Each tick is an event as the others: it waits its turn in the page's queue, with the state
     /// token of the answer before it, and shows no veil; the next tick is counted from its answer, so ticks never pile
@@ -1659,9 +1658,8 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// limits the application's requests limits the ticks too. Each tick saves a version of the page's state, as every
     /// event does, within the store's limit of versions a page.
     ///
-    /// # Panics
-    ///
-    /// When the component has a timer already: an element has one.
+    /// A component takes any number of timers (#1442), its own and its behaviors', each with its interval and its
+    /// condition: they tick on their own, the second with the event `timer-2`, as [`timer_event`] names it.
     fn on_timer<F>(self, timer: Timer<S>, handler: F) -> Decorated<S, Self>
     where
         S: 'static,
@@ -1671,10 +1669,6 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     }
 
     /// [`on_timer`](Self::on_timer) with a handler that gives a future (#1150): see [`handler`](crate::handler).
-    ///
-    /// # Panics
-    ///
-    /// As [`on_timer`](Self::on_timer).
     fn on_timer_async<F>(self, timer: Timer<S>, handler: F) -> Decorated<S, Self>
     where
         S: 'static,
@@ -1695,10 +1689,6 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// # fn now() -> String { String::new() }
     /// let clock = Label::new(|_: &Board| now()).self_updating(Timer::every(Duration::from_secs(1)));
     /// ```
-    ///
-    /// # Panics
-    ///
-    /// As [`on_timer`](Self::on_timer).
     fn self_updating(self, timer: Timer<S>) -> Decorated<S, Self>
     where
         S: 'static,
@@ -1974,8 +1964,8 @@ pub struct Decorated<S, C, const PRESENCE: bool = false> {
     hears: Vec<(TypeId, Box<HearHandler<S>>)>,
     /// The attributes of the Ajax calls of its element's events, each event's in the order they came (#186).
     ajax: Vec<(Cow<'static, str>, AjaxAttributes)>,
-    /// Its timer, and what runs at each tick (#186).
-    timer: Option<(Timer<S>, Box<HandlerFn<S>>)>,
+    /// Its timers, each with what runs at its ticks (#186).
+    timers: Vec<(Timer<S>, Box<HandlerFn<S>>)>,
 }
 
 /// What [`ComponentExt::on_configure`] runs.
@@ -2128,7 +2118,7 @@ impl<S, C> Decorated<S, C> {
             download_failed: None,
             hears: Vec::new(),
             ajax: Vec::new(),
-            timer: None,
+            timers: Vec::new(),
         }
     }
 }
@@ -2165,7 +2155,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             download_failed,
             hears,
             ajax,
-            timer,
+            timers,
         } = self;
         Decorated {
             inner,
@@ -2196,7 +2186,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             download_failed,
             hears,
             ajax,
-            timer,
+            timers,
         }
     }
 
@@ -2286,10 +2276,6 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         } else {
             event_names(events)
         };
-        let timer = behavior.timer();
-        if timer.is_some() {
-            heard.assert_no_timer();
-        }
         // By its type, so that one attached inside a wrapper of the component, which counts its own, does not clash.
         let kind = format!(
             "{BEHAVIOR_RESOURCES}{:016x}-",
@@ -2302,7 +2288,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             .count();
         heard.attached.push(Attached {
             topics: behavior.topics(),
-            timer,
+            timer: behavior.timer(),
             resources: format!("{kind}{same}-"),
             behavior: Box::new(behavior),
             events,
@@ -2310,19 +2296,26 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         heard
     }
 
-    /// Panics when the component has a timer, its own or a behavior's.
-    fn assert_no_timer(&self) {
-        assert!(
-            self.timer.is_none() && self.attached.iter().all(|attached| attached.timer.is_none()),
-            "a component has one timer, and this one has one already"
-        );
+    /// The behaviors with a timer, in the order of their numbers.
+    fn attached_timers(&self) -> impl Iterator<Item = (&Attached<S>, &Timer<S>)> {
+        self.attached
+            .iter()
+            .filter_map(|attached| Some((attached, attached.timer.as_ref()?)))
     }
 
-    /// The timer that runs in `state`, its own or a behavior's that acts in it.
-    fn running_timer(&self, state: &S) -> Option<&Timer<S>> {
-        let own = self.timer.as_ref().map(|(timer, _)| timer);
-        own.or_else(|| self.acting(state).find_map(|attached| attached.timer.as_ref()))
-            .filter(|timer| timer.runs(state))
+    /// The timers that run in `state`, each with its number (#1442): its own, then those of the behaviors that act in it.
+    fn running_timers(&self, state: &S) -> impl Iterator<Item = (usize, &Timer<S>)>
+    where
+        C: Component<S>,
+    {
+        let own = self.timers.iter().map(|(timer, _)| (true, timer));
+        let behaviors = self
+            .attached_timers()
+            .map(|(attached, timer)| (attached.behavior.is_enabled(state), timer));
+        (Component::timers(&self.inner) + 1..)
+            .zip(own.chain(behaviors))
+            .filter(|(_, (acts, timer))| *acts && timer.runs(state))
+            .map(|(number, (_, timer))| (number, timer))
     }
 
     /// The behavior whose resource `name` is, with the resource's own name.
@@ -2770,38 +2763,24 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     }
 
     /// Runs `handler` at each tick of `timer`: see [`ComponentExt::on_timer`].
-    ///
-    /// # Panics
-    ///
-    /// When the component has a timer already.
     pub fn on_timer<F>(mut self, timer: Timer<S>, handler: F) -> Self
     where
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
-        self.assert_no_timer();
-        self.timer = Some((timer, Box::new(handler)));
+        self.timers.push((timer, Box::new(handler)));
         self
     }
 
     /// [`on_timer`](Self::on_timer) with a handler that gives a future (#1150): see [`handler`](crate::handler).
-    ///
-    /// # Panics
-    ///
-    /// As [`on_timer`](Self::on_timer).
     pub fn on_timer_async<F>(mut self, timer: Timer<S>, handler: F) -> Self
     where
         F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
     {
-        self.assert_no_timer();
-        self.timer = Some((timer, Box::new(Awaited(handler))));
+        self.timers.push((timer, Box::new(Awaited(handler))));
         self
     }
 
     /// Renders the component again at each tick of `timer`: see [`ComponentExt::self_updating`].
-    ///
-    /// # Panics
-    ///
-    /// When the component has a timer already.
     pub fn self_updating(self, timer: Timer<S>) -> Self {
         self.with_markup_id().on_timer(timer, |_: &mut S, cx| {
             let path = cx.path().to_string();
@@ -3143,12 +3122,13 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{event}");
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
             }
-            if let Some(timer) = self.running_timer(state) {
-                let url = escape_owned(cx.event_url(TIMER_EVENT));
-                let name = format!("{EVENT_ATTRIBUTE_PREFIX}{TIMER_EVENT}");
+            for (number, timer) in self.running_timers(state) {
+                let event = timer_event(number);
+                let url = escape_owned(cx.event_url(&event));
+                let name = format!("{EVENT_ATTRIBUTE_PREFIX}{event}");
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
-                let interval = timer.interval().as_millis().to_string();
-                cx.change(Cow::Borrowed(TIMER_ATTRIBUTE), ChangeKind::Set(Some(interval)), true);
+                let token = timer_token(number, timer.interval());
+                cx.change(Cow::Borrowed(TIMER_ATTRIBUTE), ChangeKind::Append(token, " "), true);
             }
             // A field one types into sends its changes once the user stopped typing (#186).
             if self.handlers.iter().any(|handler| handler.debounced) && is_typed(markup) {
@@ -3344,6 +3324,10 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         self.handles.contains(&handle) || Component::carries(&self.inner, handle)
     }
 
+    fn timers(&self) -> usize {
+        Component::timers(&self.inner) + self.timers.len() + self.attached_timers().count()
+    }
+
     fn control_id(&self, id: String) -> String {
         Component::control_id(&self.inner, id)
     }
@@ -3391,21 +3375,21 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         {
             return Box::pin(ready(self.pushed(event, state, cx)));
         }
-        if event.name() == TIMER_EVENT
-            && let Some((timer, handler)) = &self.timer
-        {
-            // A tick that comes once the timer stopped, sent before the answer that stopped it, changes nothing.
+        // Those of the wrapped component go on to it.
+        let timer =
+            timer_number(event.name()).and_then(|number| number.checked_sub(Component::timers(&self.inner) + 1));
+        // A tick that comes once the timer stopped, sent before the answer that stopped it, changes nothing.
+        if let Some((timer, handler)) = timer.and_then(|at| self.timers.get(at)) {
             cx.keep_page();
             if !timer.runs(state) {
                 return Box::pin(ready(Ok(())));
             }
             return handled(handler.handle(state, cx));
         }
-        if event.name() == TIMER_EVENT
-            && let Some(attached) = self.attached.iter().find(|attached| attached.timer.is_some())
-        {
+        let behaviors = timer.and_then(|at| at.checked_sub(self.timers.len()));
+        if let Some((attached, timer)) = behaviors.and_then(|at| self.attached_timers().nth(at)) {
             cx.keep_page();
-            if self.running_timer(state).is_some() {
+            if attached.behavior.is_enabled(state) && timer.runs(state) {
                 attached.behavior.on_timer(state, cx);
             }
             return Box::pin(ready(Ok(())));
