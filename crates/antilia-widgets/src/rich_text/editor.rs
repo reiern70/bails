@@ -31,7 +31,7 @@ use super::{
 use crate::code_editor::MODIFIED_ATTRIBUTE;
 use crate::editor_sends::SentSends;
 use crate::resizable::{self, Bounds, RESIZE_EVENT};
-use crate::{EditorSends, ResizableSize, ResizeAxis, assets, modules, scrollbar};
+use crate::{EditorSends, Look, Part, ResizableSize, ResizeAxis, assets, modules, scrollbar};
 
 /// The event the module sends, a while after the user typed, moved the cursor or scrolled, with the state and, when
 /// it changed, the text.
@@ -2291,7 +2291,12 @@ fn upload_zone(
     out.attribute("data-upload", kind);
     out.markup(">");
     if dialog {
-        out.markup("<button type=\"button\" class=\"ant-button ant-button--secondary ant-button--small\" data-action=\"dialog\">");
+        out.markup("<button type=\"button\"");
+        out.attribute(
+            "class",
+            &Look::around(texts).classes(&[Part::BUTTON, Part::BUTTON_SECONDARY, Part::BUTTON_SMALL]),
+        );
+        out.markup(" data-action=\"dialog\">");
         out.text(&texts.text(if image {
             "antilia-rich-text-editor-upload-images"
         } else {
@@ -2323,7 +2328,12 @@ fn dropzone(out: &mut HtmlWriter, texts: &RenderContext<'_>, kind: &str) -> Resu
     } else {
         "antilia-rich-text-editor-drop-files"
     })?);
-    out.markup("</p><button type=\"button\" class=\"ant-button ant-button--secondary ant-button--small\" data-action=\"choose\">");
+    out.markup("</p><button type=\"button\"");
+    out.attribute(
+        "class",
+        &Look::around(texts).classes(&[Part::BUTTON, Part::BUTTON_SECONDARY, Part::BUTTON_SMALL]),
+    );
+    out.markup(" data-action=\"choose\">");
     out.text(&texts.text(if image {
         "antilia-rich-text-editor-choose-images"
     } else {
@@ -2392,32 +2402,54 @@ fn dialog(
     body: impl FnOnce(&mut HtmlWriter) -> Result<()>,
     buttons: &[(&str, &str, bool)],
 ) -> Result<()> {
+    let look = Look::around(texts);
     let title_id = format!("{id}-{name}-title");
-    out.markup("<div class=\"dialog-theme-default antilia-rich-text-dialog\"");
-    out.attribute("data-dialog", name);
-    out.markup("><div class=\"modal-dialog-overlay\" popover=\"manual\" hidden><div class=\"modal-dialog modal-dialog-medium modal-dialog-sized\" role=\"dialog\" aria-modal=\"true\" tabindex=\"-1\"");
-    out.attribute("aria-labelledby", &title_id);
-    out.markup(
-        "><div class=\"modal-dialog-content\"><div class=\"modal-dialog-header\"><h2 class=\"modal-dialog-title\"",
+    out.markup("<div");
+    out.attribute(
+        "class",
+        &format!("{} antilia-rich-text-dialog", look.classes(&[Part::DIALOG_THEME])),
     );
+    out.attribute("data-dialog", name);
+    out.markup("><div");
+    out.attribute("class", &look.classes(&[Part::DIALOG_OVERLAY]));
+    out.markup(" popover=\"manual\" hidden><div");
+    out.attribute(
+        "class",
+        &format!(
+            "{} modal-dialog-sized",
+            look.classes(&[Part::DIALOG, Part::DIALOG_MEDIUM])
+        ),
+    );
+    out.markup(" role=\"dialog\" aria-modal=\"true\" tabindex=\"-1\"");
+    out.attribute("aria-labelledby", &title_id);
+    out.markup("><div");
+    out.attribute("class", &look.classes(&[Part::DIALOG_CONTENT]));
+    out.markup("><div");
+    out.attribute("class", &look.classes(&[Part::DIALOG_HEADER]));
+    out.markup("><h2");
+    out.attribute("class", &look.classes(&[Part::DIALOG_TITLE]));
     out.attribute("id", &title_id);
     out.markup(">");
     out.text(&texts.text(title)?);
-    out.markup("</h2><button type=\"button\" class=\"modal-dialog-close\" data-action=\"cancel\"");
+    out.markup("</h2><button type=\"button\"");
+    out.attribute("class", &look.classes(&[Part::DIALOG_CLOSE]));
+    out.markup(" data-action=\"cancel\"");
     out.attribute("aria-label", &texts.text("antilia-rich-text-editor-close")?);
-    out.markup(">×</button></div><div class=\"modal-dialog-body\">");
+    out.markup(">×</button></div><div");
+    out.attribute("class", &look.classes(&[Part::DIALOG_BODY]));
+    out.markup(">");
     body(out)?;
-    out.markup("</div><div class=\"modal-dialog-footer\">");
+    out.markup("</div><div");
+    out.attribute("class", &look.classes(&[Part::DIALOG_FOOTER]));
+    out.markup(">");
     for (action, key, primary) in buttons {
+        let variant = if *primary {
+            Part::BUTTON_PRIMARY
+        } else {
+            Part::BUTTON_SECONDARY
+        };
         out.markup("<button type=\"button\"");
-        out.attribute(
-            "class",
-            if *primary {
-                "ant-button ant-button--small ant-button--primary"
-            } else {
-                "ant-button ant-button--small"
-            },
-        );
+        out.attribute("class", &look.classes(&[Part::BUTTON, variant, Part::BUTTON_SMALL]));
         out.attribute("data-action", action);
         out.markup(">");
         out.text(&texts.text(key)?);
@@ -2425,6 +2457,25 @@ fn dialog(
     }
     out.markup("</div></div></div></div></div>");
     Ok(())
+}
+
+/// Writes the empty list of a dialog, with the classes the look gives the parts the module writes into it.
+fn dialog_list(out: &mut HtmlWriter, texts: &RenderContext<'_>, class: &str) {
+    let look = Look::around(texts);
+    out.markup("<ul");
+    out.attribute("class", class);
+    out.attribute("data-check-class", &look.classes(&[Part::RICH_TEXT_FORM_CHECK]));
+    out.attribute("data-checkbox-class", &look.classes(&[Part::RICH_TEXT_FORM_CHECKBOX]));
+    out.attribute(
+        "data-remove-class",
+        &look.classes(&[
+            Part::BUTTON,
+            Part::BUTTON_GHOST,
+            Part::BUTTON_SMALL,
+            Part::BUTTON_ICON_ONLY,
+        ]),
+    );
+    out.markup("></ul>");
 }
 
 /// Writes the dialogs of the uploads the editor has: of the images, of the files, and that scaling images down.
@@ -2448,7 +2499,7 @@ fn upload_dialogs(
             "antilia-rich-text-editor-upload-images-title",
             |out| {
                 dropzone(out, texts, "image")?;
-                out.markup("<ul class=\"antilia-rich-text-upload-list\"></ul>");
+                dialog_list(out, texts, "antilia-rich-text-upload-list");
                 Ok(())
             },
             &buttons,
@@ -2463,7 +2514,7 @@ fn upload_dialogs(
             "antilia-rich-text-editor-attach-files-title",
             |out| {
                 dropzone(out, texts, "attachment")?;
-                out.markup("<ul class=\"antilia-rich-text-upload-list\"></ul>");
+                dialog_list(out, texts, "antilia-rich-text-upload-list");
                 Ok(())
             },
             &buttons,
@@ -2482,7 +2533,8 @@ fn upload_dialogs(
                     "antilia-rich-text-editor-scale-text",
                     &Args::new().with("most", most.to_string()),
                 )?);
-                out.markup("</p><ul class=\"antilia-rich-text-scale-list\"></ul>");
+                out.markup("</p>");
+                dialog_list(out, texts, "antilia-rich-text-scale-list");
                 Ok(())
             },
             &[
@@ -2855,8 +2907,11 @@ where
         } else {
             Vec::new()
         };
-        // The toolbars and the edge it resizes by, which the options sent leave out, write the editor anew too.
-        let drawn = format!("{json}{groups:?}{bubble:?}{:?}", options.resize);
+        // The toolbars, the edge it resizes by and the look of its uploads, which the options sent leave out, write the
+        // editor anew too.
+        let uploads = uploading.images.is_some() || uploading.attachments.is_some();
+        let look = uploads.then(|| Look::around(cx));
+        let drawn = format!("{json}{groups:?}{bubble:?}{:?}{look:?}", options.resize);
         let mut toolbars = HtmlWriter::new();
         {
             let texts: &RenderContext<'_> = cx;
@@ -2884,7 +2939,7 @@ where
                     &uploading,
                 )?;
             }
-            if uploading.images.is_some() || uploading.attachments.is_some() {
+            if uploads {
                 upload_dialogs(
                     &mut toolbars,
                     texts,
@@ -2901,7 +2956,6 @@ where
                     }
                 }
             }
-            let uploads = uploading.images.is_some() || uploading.attachments.is_some();
             if uploads || aids {
                 let lists: &[&[(&str, &[&str])]] = match (uploads, aids) {
                     (true, true) => &[UPLOAD_TEXTS, WRITING_TEXTS],

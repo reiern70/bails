@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use std::io;
 use std::sync::{LazyLock, Mutex};
 
-use antilia_widgets::WidgetTextsExt;
 use antilia_widgets::rich_text::{
     CHANGE_EVENT, RichTextAttachmentFormat, RichTextAttachmentStore, RichTextDeletion, RichTextEditor,
     RichTextEditorOptions, RichTextFeature, RichTextFiles, RichTextFilesExt, RichTextImageDimensions,
@@ -14,6 +13,7 @@ use antilia_widgets::rich_text::{
     RichTextStoredImage, RichTextTool, RichTextUploadKind, RichTextUploadOptions, RichTextUploadScanner,
     UPLOADED_EVENT,
 };
+use antilia_widgets::{Look, WidgetTextsExt, WidgetsExt};
 use bails::form::FeedbackPanel;
 use bails::text::Texts;
 use bails::{App, Button, Component, Form, Language, Mode, Page, PageContext, Result, UploadedFile, lens, template};
@@ -222,6 +222,10 @@ impl Page for UploadsPage {
 }
 
 async fn page() -> Tester {
+    page_in(Look::ANTILIA).await
+}
+
+async fn page_in(look: Look) -> Tester {
     let texts = Texts::builder()
         .add("en", "empty = Nothing")
         .widget_texts(&["en"])
@@ -231,6 +235,7 @@ async fn page() -> Tester {
     let app = App::builder()
         .mount::<UploadsPage>("/uploads")
         .rich_text_files(files())
+        .default_look(move |_| look)
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -317,6 +322,57 @@ async fn an_editor_with_stores_writes_its_upload_tools_forms_dialogs_and_resourc
     // A read only editor uploads nothing.
     let locked = tester.element("form:locked").unwrap().html().to_owned();
     assert!(!locked.contains("data-antilia-rich-text-image") && !locked.contains("antilia-rich-text-texts"));
+}
+
+#[tokio::test]
+async fn the_dialogs_of_the_uploads_take_the_classes_of_the_look() {
+    let antilia = page().await.element("form:instant").unwrap().html().to_owned();
+    let bootstrap = page_in(Look::BOOTSTRAP).await;
+    let bootstrap = bootstrap.element("form:instant").unwrap().html().to_owned();
+    let daisyui = page_in(Look::DAISYUI).await;
+    let daisyui = daisyui.element("form:instant").unwrap().html().to_owned();
+    for (html, parts) in [
+        (
+            &antilia,
+            &[
+                "<div class=\"dialog-theme-default antilia-rich-text-dialog\" data-dialog=\"image\">",
+                "<div class=\"modal-dialog modal-dialog-medium modal-dialog-sized\" role=\"dialog\"",
+                "<div class=\"modal-dialog-content\"><div class=\"modal-dialog-header\"><h2 class=\"modal-dialog-title\"",
+                "class=\"modal-dialog-close\" data-action=\"cancel\"",
+                "<div class=\"modal-dialog-footer\">",
+                "class=\"ant-button ant-button--primary ant-button--small\" data-action=\"insert\"",
+                "class=\"ant-button ant-button--secondary ant-button--small\" data-action=\"cancel\"",
+                "data-check-class=\"antilia-rich-text-form-check\"",
+                "data-checkbox-class=\"antilia-rich-text-form-checkbox\"",
+            ][..],
+        ),
+        (
+            &bootstrap,
+            &[
+                "<div class=\"modal-dialog-content modal-content\"><div class=\"modal-dialog-header modal-header\">",
+                "<h2 class=\"modal-dialog-title modal-title fs-5\"",
+                "class=\"modal-dialog-close btn-close\" data-action=\"cancel\"",
+                "<div class=\"modal-dialog-body modal-body\">",
+                "<div class=\"modal-dialog-footer modal-footer\">",
+                "class=\"ant-button btn ant-button--primary btn-primary ant-button--small btn-sm\" data-action=\"insert\"",
+                "class=\"ant-button btn ant-button--secondary btn-secondary ant-button--small btn-sm\" data-action=\"choose\"",
+                "class=\"ant-button btn ant-button--secondary btn-secondary ant-button--small btn-sm\" data-action=\"dialog\"",
+                "data-check-class=\"antilia-rich-text-form-check form-check\"",
+                "data-checkbox-class=\"antilia-rich-text-form-checkbox form-check-input\"",
+            ][..],
+        ),
+        (
+            &daisyui,
+            &[
+                "class=\"modal-dialog-close btn btn-sm btn-circle btn-ghost\" data-action=\"cancel\"",
+                "<div class=\"modal-dialog-footer modal-action\">",
+            ][..],
+        ),
+    ] {
+        for part in parts {
+            assert!(html.contains(part), "{part} in {html}");
+        }
+    }
 }
 
 #[tokio::test]
