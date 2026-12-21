@@ -177,6 +177,7 @@ pub(crate) mod sites;
 pub(crate) mod socket;
 mod tabs;
 pub(crate) mod updates;
+mod url_params;
 
 use std::any::TypeId;
 use std::borrow::Cow;
@@ -252,6 +253,7 @@ use csp_reports::CspReports;
 use live_reload::LiveReload;
 pub use session_end::SessionEndGuard;
 use session_end::{SessionEndPage, SessionEndPush};
+use url_params::Written;
 
 use crate::stats::{Counting, RequestStats, StatsSnapshot};
 use push::Hub;
@@ -1366,10 +1368,9 @@ impl AppBuilder {
     /// When `params` cannot be written into a URL, and at [`build`](Self::build), when `P` is not mounted or its URL
     /// does not lead to it.
     pub fn error_page<P: DataPage>(mut self, kind: ErrorKind, params: P::Params) -> Self {
-        let pairs: Vec<(String, String)> = serde_urlencoded::to_string(&params)
-            .map(|encoded| form_urlencoded::parse(encoded.as_bytes()).into_owned().collect())
+        let params = Written::of(&params)
             .unwrap_or_else(|error| panic!("the error page's parameters cannot be written: {error}"));
-        let page = move |routes: &Routes| routes.error_page_of::<P>(&pairs);
+        let page = move |routes: &Routes| routes.error_page_of::<P>(&params);
         self.mounted_error_pages.push((kind, Box::new(page)));
         self
     }
@@ -1868,10 +1869,9 @@ impl AppBuilder {
     /// When `params` cannot be written into a URL, and at [`build`](Self::build), when `P` is not mounted, or its URL
     /// cannot be written with them: mistakes of the code, found at startup.
     pub fn sign_in_page<P: DataPage>(mut self, params: P::Params) -> Self {
-        let pairs: Vec<(String, String)> = serde_urlencoded::to_string(&params)
-            .map(|encoded| form_urlencoded::parse(encoded.as_bytes()).into_owned().collect())
+        let params = Written::of(&params)
             .unwrap_or_else(|error| panic!("the sign-in page's parameters cannot be written: {error}"));
-        let url = move |routes: &Routes| routes.url_of_pairs::<P>(&pairs);
+        let url = move |routes: &Routes| routes.url_of_written::<P>(&params);
         self.sign_in_page = Some((TypeId::of::<P>(), Box::new(url)));
         self
     }
