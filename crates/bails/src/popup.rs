@@ -5,6 +5,15 @@ use std::fmt::Write;
 /// The attribute of an `<a>` that opens a popup window (#1143): the window's features, which the client checks.
 pub const POPUP_ATTRIBUTE: &str = "data-bails-popup";
 
+/// The attribute of an `<a>` that opens a popup window: the topic the client publishes once it closed (#1395).
+pub const POPUP_CLOSED_ATTRIBUTE: &str = "data-bails-popup-closed";
+
+/// The attribute of an `<a>` that closes the popup window it is in (#1395).
+pub const POPUP_CLOSE_ATTRIBUTE: &str = "data-bails-popup-close";
+
+/// The most characters of the topic of a window's closing.
+const TOPIC_LIMIT: usize = 128;
+
 /// The most characters of a window's name.
 const NAME_LIMIT: usize = 64;
 
@@ -23,6 +32,7 @@ const PIXELS_LIMIT: i32 = 99_999;
 pub struct Popup {
     name: String,
     features: String,
+    closed: Option<String>,
 }
 
 /// A bar, or a frame the user resizes it by, a [`Popup`] asks the browser for. A browser of today decides itself which
@@ -63,6 +73,7 @@ impl Popup {
         Self {
             name,
             features: "popup".to_owned(),
+            closed: None,
         }
     }
 
@@ -93,6 +104,32 @@ impl Popup {
         self
     }
 
+    /// The same window, whose closing the page that opened it hears (#1395), however it was closed: the client publishes
+    /// `topic` there, which its scripts subscribe to with `Bails.Event.subscribe(topic, (event, name) => …)`, `name` being
+    /// the window's.
+    ///
+    /// ```
+    /// use bails::popup::Popup;
+    ///
+    /// let order = Popup::new("order").publishes_closed("/orders/closed");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When `topic` is not 1 to 128 ASCII letters, digits, `-`, `_`, `.`, `:` and `/`.
+    pub fn publishes_closed(mut self, topic: impl Into<String>) -> Self {
+        let topic = topic.into();
+        assert!(
+            (1..=TOPIC_LIMIT).contains(&topic.len())
+                && topic
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':' | b'/')),
+            "`{topic}` is no topic of a window's closing: 1 to {TOPIC_LIMIT} ASCII letters, digits, `-`, `_`, `.`, `:` and `/`"
+        );
+        self.closed = Some(topic);
+        self
+    }
+
     fn pixels(mut self, feature: &str, pixels: i32) -> Self {
         assert!(
             (-PIXELS_LIMIT..=PIXELS_LIMIT).contains(&pixels),
@@ -110,6 +147,11 @@ impl Popup {
     /// What the link's [`POPUP_ATTRIBUTE`] holds.
     pub(crate) fn features(&self) -> &str {
         &self.features
+    }
+
+    /// What the link's [`POPUP_CLOSED_ATTRIBUTE`] holds, if it has one.
+    pub(crate) fn closed(&self) -> Option<&str> {
+        self.closed.as_deref()
     }
 }
 
@@ -131,6 +173,12 @@ mod tests {
     #[should_panic(expected = "no window's name")]
     fn its_name_is_no_keyword_of_target() {
         let _ = Popup::new("_self");
+    }
+
+    #[test]
+    #[should_panic(expected = "no topic")]
+    fn its_closing_is_no_subscription_to_every_topic() {
+        let _ = Popup::new("help").publishes_closed("*");
     }
 
     #[test]

@@ -235,6 +235,12 @@ export const PAGE_SUBMIT_ATTRIBUTE = 'data-bails-page-submit';
 /** The attribute of an `<a>` that opens a popup window, with the window's features (#1143). */
 export const POPUP_ATTRIBUTE = 'data-bails-popup';
 
+/** The attribute of an `<a>` that opens a popup window, with the topic to publish once the window closed (#1395). */
+export const POPUP_CLOSED_ATTRIBUTE = 'data-bails-popup-closed';
+
+/** The attribute of an `<a>` that closes the popup window it is in (#1395). */
+export const POPUP_CLOSE_ATTRIBUTE = 'data-bails-popup-close';
+
 /**
  * The attribute of the control of an open editable label (#1133), which sends {@link SAVE_EVENT} with its value once it
  * is left or Enter is pressed, and {@link CANCEL_EVENT} at Escape.
@@ -338,6 +344,8 @@ export const LABEL_CLASSES = ['bails-required', 'bails-invalid', 'bails-disabled
 export interface Answer {
 	v: number;
 	redirect?: string;
+	/** Whether to close the window in place of going to `redirect`, when a script opened it (#1395). */
+	close?: boolean;
 	reload?: boolean;
 	state?: string;
 	url?: string;
