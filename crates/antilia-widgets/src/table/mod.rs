@@ -219,6 +219,15 @@ fn extras_least(template: &str) -> u32 {
     each.saturating_mul(buttons(template)).saturating_add(around)
 }
 
+/// Whether the column a component adds keeps its least width among `cells`: columns laid out by their content are all
+/// scaled to a narrow parent, unless one has a least width (#1032).
+fn extras_keep<R>(cells: &[Cells<'_, R>]) -> bool {
+    cells
+        .iter()
+        .filter_map(|cells| cells.header)
+        .any(|(_, column)| column.share().is_some() || column.least_width().is_some())
+}
+
 /// The most rows an infinite table shows when the reading is not told otherwise.
 const MOST_ROWS: u64 = 500;
 
@@ -1804,9 +1813,10 @@ where
                 }
             }
         }
+        let extras_keep = extras_keep(cells);
         let extras = cells
             .iter()
-            .find(|cells| cells.header.is_none())
+            .find(|cells| cells.header.is_none() && extras_keep)
             .map_or(0, |cells| extras_least(&cells.source));
         let least = |id: &str| {
             if id == EXTRAS_COLUMN {
@@ -2799,6 +2809,7 @@ where
         let select_page = cx.text("antilia-table-select-page")?;
         let tools = self.tools(cells, cx)?;
         let named = tools.named;
+        let extras_keep = extras_keep(cells);
         let out = cx.out();
         out.markup("<tr class=\"ant-data-table-headers\">");
         if selectable {
@@ -2865,7 +2876,9 @@ where
             if named {
                 out.attribute("data-dt-column-id", EXTRAS_COLUMN);
             }
-            out.attribute("data-min-width", &extras_least(&cells.source).to_string());
+            if extras_keep {
+                out.attribute("data-min-width", &extras_least(&cells.source).to_string());
+            }
             out.markup("><div class=\"ant-data-table-header\"><span class=\"ant-data-table-sort-title\">");
             out.text(header);
             out.markup("</span></div></th>");
