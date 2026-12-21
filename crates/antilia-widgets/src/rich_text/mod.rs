@@ -23,8 +23,8 @@ pub use clean::{CleanHtml, Cleaned, CleaningReport, HtmlPolicy, HtmlSanitizer, V
 pub use editor::{
     BLUR_EVENT, CHANGE_EVENT, EXTENSION_EVENT, FOCUS_EVENT, MOST_EXTENSION_VALUE, MOST_POSITION, MOST_SELECTED,
     PASTE_CLEANED_EVENT, REJECTED_TEXT, RICH_TEXT_EDITOR_MAX_LENGTH, RichTextCleaning, RichTextDeletion,
-    RichTextEditor, RichTextEditorOptions, RichTextState, RichTextTool, RichTextUploadOptions, SAVE_EVENT,
-    UPLOADED_EVENT,
+    RichTextEditor, RichTextEditorAt, RichTextEditorOptions, RichTextState, RichTextTool, RichTextUploadOptions,
+    SAVE_EVENT, SAVED_CALL, UPLOADED_EVENT,
 };
 pub use extension::RichTextExtension;
 pub use files::{

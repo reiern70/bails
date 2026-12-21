@@ -79,7 +79,7 @@ document.dispatchEvent(new Event("antilia-rich-text-extensions"));
 // notes have.
 
 const tell = () => {
-    const modified = document.querySelector("[data-rich-text-demo-modified]")?.dataset.richTextDemoModified === "true";
+    const modified = document.querySelector("#rich-text-article")?.dataset.modified === "true";
     const title = document.title.replace(/^\* /, "");
     const shown = modified ? `* ${title}` : title;
     if (document.title !== shown) {
@@ -101,7 +101,7 @@ if (demo) {
         subtree: true,
         childList: true,
         characterData: true,
-        attributeFilter: ["data-rich-text-demo-modified"],
+        attributeFilter: ["data-modified"],
     });
     tell();
 }
