@@ -165,6 +165,11 @@ pub(crate) struct Bundles {
 }
 
 impl Bundles {
+    /// The URL of the minified form of the asset at `url`, when the application minifies and it has one.
+    pub(crate) fn minified_url(&self, url: &str) -> Option<&str> {
+        self.minified.get(url).map(|minified| minified.url.as_str())
+    }
+
     /// Builds `bundle`, and serves it and its parts from `assets`.
     ///
     /// # Panics

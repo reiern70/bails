@@ -5,7 +5,10 @@
 use std::sync::{Arc, Mutex};
 
 use bails::ajax::client_url;
-use bails::head::{CrossOrigin, GlobalHeadItem, HeadContext, HeadItems, LinkRel};
+use bails::head::{
+    CrossOrigin, GlobalHeadItem, HeadContext, HeadItems, ImportMap, LinkCondition, LinkRel, SpeculationRule,
+    SpeculationRules,
+};
 use bails::{
     Answer, App, AppBuilder, Children, Component, ComponentExt, ComponentPath, ErrorKind, Head, HeadItem, Label, Link,
     ListView, Markup, Mode, Page, PageContext, RenderContext, Resource, ResourceContext, Result, template,
@@ -680,4 +683,101 @@ fn the_application_refuses_a_path_with_a_parameter() {
 #[should_panic(expected = "http-equiv")]
 fn the_application_refuses_a_meta_that_changes_the_headers() {
     let _ = App::builder().head(HeadItem::meta("http-equiv", "refresh"));
+}
+
+// Data blocks (#1386).
+
+fn data_blocks() -> [HeadItem; 3] {
+    [
+        HeadItem::json(
+            "application/ld+json",
+            "shop",
+            &serde_json::json!({ "name": "</script> & co" }),
+        )
+        .unwrap(),
+        HeadItem::speculation_rules(
+            "orders",
+            &SpeculationRules::new().prefetch(SpeculationRule::links(LinkCondition::href("/orders/*"))),
+        ),
+        HeadItem::import_map(&ImportMap::new().import("chart", "/assets/chart.js")),
+    ]
+}
+
+#[tokio::test]
+async fn data_blocks_are_items_in_order_and_the_import_map_comes_first() {
+    let [json, rules, map] = data_blocks();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let app = App::builder()
+        .mount::<BoardPage>("/board")
+        .mount_resource::<Asset>("/assets/{file}")
+        .mode(Mode::Development)
+        .head(json.clone())
+        .head(rules.clone())
+        .head(GlobalHeadItem::new(map.clone()).after_components())
+        .head_decorator(move |_: &HeadContext<'_>, head: &mut HeadItems| {
+            *log.lock().unwrap() = head.iter().map(|item| item.key().into_owned()).collect();
+        })
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<BoardPage>(()).await;
+
+    let [style, script] = chart();
+    assert_eq!(tester.head(), [map.clone(), json.clone(), rules.clone(), style, script]);
+    let order = [
+        "application/ld+json shop",
+        "speculationrules orders",
+        "/assets/chart.css",
+        "/assets/chart.js",
+        "type importmap",
+    ];
+    assert_eq!(*seen.lock().unwrap(), order, "the decorators see it where it was asked");
+
+    let before = tester.head();
+    tester.click("again").await;
+    let answer = &tester.ajax_answer().unwrap().head;
+    assert!(
+        [json, rules, map].iter().all(|item| answer.contains(item)),
+        "{answer:?}"
+    );
+    assert_eq!(tester.head(), before);
+}
+
+#[tokio::test]
+async fn an_ajax_answer_adds_data_but_no_import_map() {
+    let [json, rules, map] = data_blocks();
+    let late = [json.clone(), rules.clone(), map];
+    let app = App::builder()
+        .mount::<BoardPage>("/board")
+        .mount_resource::<Asset>("/assets/{file}")
+        .mode(Mode::Development)
+        .head_decorator(move |cx: &HeadContext<'_>, head: &mut HeadItems| {
+            if cx.is_ajax() {
+                late.iter().for_each(|item| head.push(item.clone()));
+            }
+        })
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<BoardPage>(()).await;
+
+    tester.click("again").await;
+
+    let [style, script] = chart();
+    assert_eq!(tester.head(), [style, script, json, rules]);
+}
+
+#[tokio::test]
+async fn two_import_maps_that_differ_fail_the_page_in_development() {
+    let app = App::builder()
+        .mount::<BoardPage>("/board")
+        .mount_resource::<Asset>("/assets/{file}")
+        .mode(Mode::Development)
+        .head(HeadItem::import_map(&ImportMap::new().import("a", "/a.js")))
+        .head(HeadItem::import_map(&ImportMap::new().import("a", "/b.js")))
+        .build();
+    let mut tester = Tester::new(app);
+
+    tester.get("/board").await;
+
+    tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
 }

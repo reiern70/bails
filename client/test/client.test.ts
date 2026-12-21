@@ -1125,6 +1125,60 @@ describe('head items', () => {
 		]);
 	});
 
+	test('data blocks are added as text, with the nonce where the policy governs them, and never as code (#1386)', async () => {
+		stop();
+		client = new Client({ ...environment, nonce: 'n0' });
+		stop = client.listen();
+		page(COUNTER);
+		const data = '{"name":"\\u003c/script\\u003e"}';
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({
+				v: 1,
+				head: [
+					{ kind: 'json', type: 'application/ld+json', name: 'product', content: data },
+					{ kind: 'json', type: 'application/ld+json', name: 'product', content: '{}' },
+					{ kind: 'speculationrules', name: 'shop', content: '{"prefetch":[]}' },
+					{ kind: 'json', type: 'text/javascript', name: 'x', content: 'alert(1)' },
+					{ kind: 'json', type: 'module', name: 'x', content: 'alert(1)' },
+					{ kind: 'json', type: 'importmap', name: 'x', content: '{}' }
+				]
+			})
+		);
+		await settle();
+
+		expect(items()).toEqual(['script application/ld+json product', 'script speculationrules shop']);
+		const product = element('application/ld+json product') as HTMLScriptElement;
+		expect([product.type, product.textContent, product.nonce ?? '']).toEqual(['application/ld+json', data, '']);
+		const rules = element('speculationrules shop') as HTMLScriptElement;
+		expect([rules.type, rules.textContent, rules.nonce]).toEqual(['speculationrules', '{"prefetch":[]}', 'n0']);
+	});
+
+	test('an answer never adds or changes the import map, and says so unless the page has the same (#1386)', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(COUNTER);
+		const map = '{"imports":{"a":"/a.js"}}';
+		const answered = async (index: number) => {
+			click('#bails-increment');
+			server.requests[index].answer(json({ v: 1, state: `7f3a.${index + 4}`, head: [{ kind: 'importmap', content: map }] }));
+			await settle();
+		};
+
+		await answered(0);
+		expect(items()).toEqual([]);
+		expect(error).toHaveBeenCalledTimes(1);
+
+		const script = document.createElement('script');
+		script.type = 'importmap';
+		script.textContent = map;
+		script.setAttribute('data-bails-head', 'type importmap');
+		document.head.append(script);
+		await answered(1);
+		expect(items()).toEqual(['script type importmap']);
+		expect(error).toHaveBeenCalledTimes(1);
+	});
+
 	test('an item whose URL is not of the web is never added', async () => {
 		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		page(COUNTER);

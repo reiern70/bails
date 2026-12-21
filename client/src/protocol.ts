@@ -268,7 +268,7 @@ export const HEAD_ATTRIBUTE = 'data-bails-head';
  * has one, `name <name>` or `property <property>` for a `<meta>`.
  */
 export interface HeadItem {
-	kind: 'script' | 'style' | 'link' | 'meta';
+	kind: 'script' | 'style' | 'link' | 'meta' | 'json' | 'importmap' | 'speculationrules';
 	url?: string;
 	rel?: string;
 	as?: string;

@@ -9,7 +9,7 @@ import { SessionWatch } from './expiry.ts';
 import { readWarning } from './warning.ts';
 import { LazyPanels } from './lazy.ts';
 import { morph, parse, remember, replaces } from './morph.ts';
-import { isWebUrl, trustedScriptUrl } from './trusted.ts';
+import { isWebUrl, trustedData, trustedScriptUrl } from './trusted.ts';
 import {
 	AJAX_ATTRIBUTE,
 	CANCEL_EVENT,
@@ -2338,6 +2338,13 @@ export class Client {
 		const loading: Array<Promise<void>> = [];
 		for (const item of items) {
 			const key = headKey(item);
+			if (item?.kind === 'importmap') {
+				// The page's modules have started, so its import map stays as it is (#1386).
+				if (this.#document.querySelector('script[type=importmap]')?.textContent !== item.content) {
+					console.error('Bails: an Ajax answer cannot add or change the import map of the page');
+				}
+				continue;
+			}
 			// An element the page has stays as it is: an answer never changes its attributes, as its integrity (#182).
 			if (key === null || has.has(key)) {
 				continue;
@@ -2943,6 +2950,9 @@ function groupOf(input: HTMLInputElement): HTMLInputElement[] {
 	);
 }
 
+/** The types of a JSON block (#1386): data, never one the browser runs. */
+const JSON_TYPE = /^((application|text)\/json|[a-z0-9+._-]+\/[a-z0-9+._-]*\+json)$/;
+
 /**
  * The key of a head item, as the page writes it in `data-bails-head` (#182); `null` for an item the client does not
  * know.
@@ -2963,6 +2973,10 @@ function headKey(item: HeadItem): string | null {
 				return `name ${item.name}`;
 			}
 			return text(item.property) ? `property ${item.property}` : null;
+		case 'json':
+			return text(item.type) && JSON_TYPE.test(item.type) && text(item.name) ? `${item.type} ${item.name}` : null;
+		case 'speculationrules':
+			return text(item.name) ? `speculationrules ${item.name}` : null;
 		default:
 			return null;
 	}
@@ -2985,6 +2999,12 @@ function headElement(document: Document, item: HeadItem, key: string, nonce: str
 		meta.content = item.content ?? '';
 		element = meta;
 		fetches = false;
+	} else if (item.kind === 'json' || item.kind === 'speculationrules') {
+		const script = document.createElement('script');
+		script.type = item.kind === 'json' ? (item.type ?? '') : item.kind;
+		script.text = trustedData(document, item.content ?? '');
+		element = script;
+		fetches = item.kind !== 'json';
 	} else {
 		const url = item.url ?? '';
 		if (!isWebUrl(document, url)) {

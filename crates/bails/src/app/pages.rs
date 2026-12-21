@@ -2595,6 +2595,13 @@ fn with_meta<'t>(
     if let Some(debug) = debug {
         meta.push_raw(debug);
     }
+    if !head.import_map.is_empty() {
+        // Before the first module, which may be the template's own; else first among the items (#1386).
+        match first_module(&html[..head_end(&html)]) {
+            Some(at) => html.insert_str(at, &head.import_map),
+            None => meta.push_raw(&head.import_map),
+        }
+    }
     meta.push_raw(&head.head);
     if !head.body.is_empty() {
         let end = rfind_ignoring_case(&html, "</body>").unwrap_or(html.len());
@@ -2648,16 +2655,62 @@ fn write_client(out: &mut HtmlWriter, nonce: Option<&str>, base: Option<&BasePat
 
 /// `html` with `markup` at the end of its head, or after its doctype without one.
 fn with_head_markup(mut html: String, markup: &str) -> String {
-    let at = find_ignoring_case(&html, "</head>").unwrap_or_else(|| {
+    html.insert_str(head_end(&html), markup);
+    html
+}
+
+/// Where the head of `html` ends, or its doctype without one.
+fn head_end(html: &str) -> usize {
+    find_ignoring_case(html, "</head>").unwrap_or_else(|| {
         let start = html.len() - html.trim_start().len();
         if starts_with_ignoring_case(&html[start..], "<!doctype") {
             html[start..].find('>').map_or(0, |end| start + end + 1)
         } else {
             0
         }
-    });
-    html.insert_str(at, markup);
-    html
+    })
+}
+
+/// Where the first module of `head`, a `<script type="module">` or a `<link rel="modulepreload">`, starts (#1386);
+/// not one in a comment, in the text of another element, or in a `<noscript>` or a `<template>`.
+fn first_module(head: &str) -> Option<usize> {
+    let mut at = 0;
+    loop {
+        at += head[at..].find('<')?;
+        let rest = &head[at + 1..];
+        if rest.starts_with("!--") {
+            at += rest.find("-->")? + 1;
+            continue;
+        }
+        if !rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            at += 1;
+            continue;
+        }
+        let length = rest.find(|c: char| c.is_ascii_whitespace() || matches!(c, '>' | '/'))?;
+        let name = &rest[..length];
+        let tag = read_attributes(head, at + 1 + length)?;
+        let value = |name: &str| {
+            let range = tag.attribute(head, name)?.value.clone()?;
+            Some(head[range].trim())
+        };
+        let module = (name.eq_ignore_ascii_case("script")
+            && value("type").is_some_and(|kind| kind.eq_ignore_ascii_case("module")))
+            || (name.eq_ignore_ascii_case("link")
+                && value("rel").is_some_and(|rel| {
+                    rel.split_ascii_whitespace()
+                        .any(|rel| rel.eq_ignore_ascii_case("modulepreload"))
+                }));
+        if module {
+            return Some(at);
+        }
+        at = tag.end;
+        if ["script", "style", "title", "noscript", "template"]
+            .iter()
+            .any(|held| name.eq_ignore_ascii_case(held))
+        {
+            at += find_ignoring_case(&head[at..], &format!("</{name}"))?;
+        }
+    }
 }
 
 /// Gives the page's `<html>` the `lang` of `language`, the one the request is answered in (#252), and `dir="rtl"` too
@@ -2731,6 +2784,8 @@ pub(crate) fn with_html_attributes(mut html: String, attributes: &HtmlAttributes
 /// The `<html>` start tag that opens a page: where its name ends, and its attributes.
 struct HtmlTag {
     name_end: usize,
+    /// Where the tag ends, after its `>`.
+    end: usize,
     attributes: Vec<TagAttribute>,
 }
 
@@ -2780,6 +2835,12 @@ fn html_tag(html: &str) -> Option<HtmlTag> {
     if !html[name_end..].starts_with(|c: char| blank(c) || c == '>' || c == '/') {
         return None;
     }
+    read_attributes(html, name_end)
+}
+
+/// The start tag of `html` whose name ends at `name_end`, its attributes read as a browser reads them.
+fn read_attributes(html: &str, name_end: usize) -> Option<HtmlTag> {
+    let blank = |c: char| c.is_ascii_whitespace();
     // Where `from` goes on past the characters `skip` takes.
     let past = |from: usize, skip: &dyn Fn(char) -> bool| html.len() - html[from..].trim_start_matches(skip).len();
     let mut attributes = Vec::new();
@@ -2788,7 +2849,11 @@ fn html_tag(html: &str) -> Option<HtmlTag> {
         at = past(at, &|c| blank(c) || c == '/');
         let first = html[at..].chars().next()?;
         if first == '>' {
-            return Some(HtmlTag { name_end, attributes });
+            return Some(HtmlTag {
+                name_end,
+                end: at + 1,
+                attributes,
+            });
         }
         // A name is at least its first character, `=` too, as a browser reads it.
         let rest = &html[at..];
@@ -3140,6 +3205,59 @@ mod tests {
     /// The client's `<script>`, as the pages get it.
     fn script() -> String {
         format!("<script src=\"{}\"></script>", client_url())
+    }
+
+    #[test]
+    fn the_import_map_goes_before_the_first_module() {
+        let first = |head: &str| first_module(head);
+        assert_eq!(first("<meta charset=utf-8><script src=/a.js></script>"), None);
+        assert_eq!(
+            first("<!-- <script type=module> --><title><script type=module></title>"),
+            None
+        );
+        assert_eq!(
+            first("<script>'<script type=module>'</script><noscript><script type=module></noscript>"),
+            None
+        );
+        assert_eq!(first("<meta content='<script type=module>'> < 3"), None);
+        assert_eq!(
+            first("<title>x</title><SCRIPT src=/a.js TYPE=Module></script>"),
+            Some(16)
+        );
+        assert_eq!(
+            first("<link rel=icon href=/i><link rel='x modulepreload' href=/a>"),
+            Some(23)
+        );
+
+        let mut head = crate::Head::new();
+        head.script("/a.js");
+        head.add(crate::HeadItem::import_map(
+            &crate::head::ImportMap::new().import("a", "/a.js"),
+        ));
+        let head = written(head);
+        let map =
+            "<script type=\"importmap\" data-bails-head=\"type importmap\">{\"imports\":{\"a\":\"/a.js\"}}</script>";
+        assert_eq!(head.import_map, map);
+        let page = |html: &str| {
+            with_meta(
+                html.to_owned(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                (None, None),
+                &[],
+                (None, false, None, false),
+                (&head, None),
+                None,
+                None,
+            )
+        };
+        let own = "<script type=\"module\" src=\"/own.js\"></script>";
+        assert!(page(&format!("<html><head>{own}</head></html>")).starts_with(&format!("<html><head>{map}{own}")));
+        assert!(page("<html><head></head></html>").contains(&format!("{}{map}<script type=\"module\"", script())));
+        assert!(page(&format!("<!doctype html><p>x</p>{own}")).contains(&format!("{}{map}<script", script())));
     }
 
     #[test]

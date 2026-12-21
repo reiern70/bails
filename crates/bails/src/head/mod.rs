@@ -28,7 +28,10 @@
 //! mounted resource (#26) gives the URL ([`Head::url_of_resource`]), best with a hash of its content in it, so browsers
 //! keep it for long.
 //!
-//! Two items with one key whose kind, integrity, `crossorigin`, or module against classic differ are never written
+//! Data is an item too, never code: JSON such as a product's JSON-LD ([`HeadItem::json`]), the page's import map
+//! ([`HeadItem::import_map`]) and speculation rules ([`HeadItem::speculation_rules`]).
+//!
+//! Two items with one key whose kind, integrity, `crossorigin`, module against classic, or data differ are never written
 //! both, nor the weaker in silence: the page fails in development, and production writes the application's item, or
 //! else the first, and logs a warning once for the key (for the first 256 keys: a URL can come from a component's
 //! state, so the keys remembered are capped).
@@ -67,9 +70,11 @@
 //! assert_eq!(head.items().len(), 2);
 //! ```
 
+mod data;
 mod decorate;
 mod item;
 
+pub use data::{Eagerness, ImportMap, LinkCondition, SpeculationRule, SpeculationRules};
 pub use decorate::{GlobalHeadItem, HeadContext, HeadDecorator, HeadItems};
 pub(crate) use decorate::{PageHead, WrittenHead};
 pub(crate) use item::check_attribute_url;
@@ -147,8 +152,8 @@ impl<'r> Head<'r> {
 
     /// Asks for `item`, unless the head has an item with its key already: the first one asked stays where it is.
     ///
-    /// An item whose kind, integrity, `crossorigin`, or module against classic differ from those of the item of its
-    /// key is kept too, once, so that the page refuses the pair in development, and in production writes one and warns
+    /// An item whose kind, integrity, `crossorigin`, module against classic, or data differ from those of the item of
+    /// its key is kept too, once, so that the page refuses the pair in development, and in production writes one and warns
     /// (see the [module](self)).
     pub fn add(&mut self, item: HeadItem) -> &mut Self {
         let mut same = self.items.iter().filter(|other| other.same_key(&item));

@@ -1796,7 +1796,8 @@ impl Tester {
             page.url = resolve(&page.url, &url);
         }
         for item in &ajax.head {
-            if markup::has_attribute(&page.body, HEAD_ATTRIBUTE, &item.key()) {
+            // The page's modules have started: the client adds no import map (#1386).
+            if item.kind == HeadKind::ImportMap || markup::has_attribute(&page.body, HEAD_ATTRIBUTE, &item.key()) {
                 continue;
             }
             let at = if item.is_at_body_end() {
@@ -2030,6 +2031,9 @@ fn head_item(element: ElementRef<'_>) -> HeadItem {
     let attr = |name: &str| value.attr(name).unwrap_or_default();
     let mut item = match value.name() {
         "script" if value.attr("type") == Some("module") => HeadItem::script(attr("src")),
+        "script" if value.attr("src").is_none() => {
+            data_item(attr("type"), attr(HEAD_ATTRIBUTE), element.text().collect())
+        }
         "script" => HeadItem::script(attr("src")).classic(),
         "link" if attr("rel").eq_ignore_ascii_case("stylesheet") => HeadItem::style(attr("href")),
         "link" => match (LinkRel::parse(attr("rel")), Preload::parse(attr("as"))) {
@@ -2078,6 +2082,18 @@ fn head_item(element: ElementRef<'_>) -> HeadItem {
         item = item.at_body_end();
     }
     item
+}
+
+/// The data block of `data_type` with `key` and `text`.
+#[track_caller]
+fn data_item(data_type: &str, key: &str, text: String) -> HeadItem {
+    let name = key.rsplit_once(' ').map(|(_, name)| name);
+    let item = match data_type {
+        "importmap" => serde_json::json!({ "kind": "importmap", "content": text }),
+        "speculationrules" => serde_json::json!({ "kind": "speculationrules", "name": name, "content": text }),
+        _ => serde_json::json!({ "kind": "json", "type": data_type, "name": name, "content": text }),
+    };
+    serde_json::from_value(item).expect("a data block is a head item")
 }
 
 /// The ids of the elements an Ajax answer updates.

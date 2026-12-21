@@ -13,7 +13,10 @@
 use std::time::Duration;
 
 use axum::Router;
-use bails::head::{CrossOrigin, GlobalHeadItem, HeadContext, HeadItems, LinkRel};
+use bails::head::{
+    CrossOrigin, GlobalHeadItem, HeadContext, HeadItems, ImportMap, LinkCondition, LinkRel, SpeculationRule,
+    SpeculationRules,
+};
 use bails::headers::{Csp, Directive, SecurityHeaders};
 use bails::{
     Answer, App, AppBuilder, Children, Component, ComponentExt, Head, HeadItem, Link, Markup, Mode, Page, PageContext,
@@ -58,6 +61,8 @@ impl Resource for Asset {
             "map.css" => ("text/css", ".map { width: 321px; }"),
             "site.css" => ("text/css", "body { margin-left: 17px; }"),
             "site.js" => ("text/javascript", SITE_JS),
+            "lib.js" => ("text/javascript", "export const name = 'lib';"),
+            "bare.js" => ("text/javascript", "import { name } from 'lib'; window.lib = name;"),
             "icon.svg" => ("image/svg+xml", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
             _ => return Err(bails::Error::new(bails::ErrorKind::NotFound, "no such file")),
         };
@@ -316,5 +321,46 @@ async fn the_applications_items_load_under_nonces_alone_and_come_with_answers_on
         "the application's items once, the map's added"
     );
     assert_eq!(tab.eval::<u32>("window.sites").await, 1);
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_import_map_works_and_an_answer_adds_data_under_nonces_and_trusted_types() {
+    const NONCE_ALONE: [&str; 0] = [];
+    let policy = Csp::strict().set(Directive::ScriptSrc, NONCE_ALONE).trusted_types();
+    let (_server, browser, tab) = open_app(policy, |builder| {
+        builder
+            .head(HeadItem::script("/assets/bare.js"))
+            .head(HeadItem::import_map(&ImportMap::new().import("lib", "/assets/lib.js")))
+            .head_decorator(|cx: &HeadContext<'_>, head: &mut HeadItems| {
+                if cx.is_ajax() {
+                    let data = json!({ "name": "</script><script>window.broken = 1</script>" });
+                    head.push(HeadItem::json("application/ld+json", "map", &data).unwrap());
+                    let rules =
+                        SpeculationRules::new().prefetch(SpeculationRule::links(LinkCondition::href("/none/*")));
+                    head.push(HeadItem::speculation_rules("map", &rules));
+                }
+            })
+    })
+    .await;
+    tab.wait_for("window.lib === 'lib'").await;
+
+    tab.click(&bails_browser_tests::by_id("bails-show")).await;
+
+    tab.wait_for("window.drawn !== undefined").await;
+    assert_eq!(
+        tab.eval::<serde_json::Value>(
+            "JSON.parse(document.querySelector('script[type=\"application/ld+json\"]').textContent)"
+        )
+        .await,
+        json!({ "name": "</script><script>window.broken = 1</script>" })
+    );
+    assert!(
+        tab.eval::<bool>(
+            "document.querySelector('script[type=speculationrules]') !== null && window.broken === undefined"
+        )
+        .await
+    );
     browser.close().await;
 }
