@@ -250,9 +250,7 @@ where
 
     pub(super) fn child(self, state: &S, id: &str) -> Option<Child<'a, S>> {
         let markup = (self.navigation.template)().find(id)?;
-        self.parts(state, NavigationTexts::default())
-            .take(id)
-            .map(|component| Child::owned(component, markup))
+        self.parts(state, NavigationTexts::default()).take(id, markup)
     }
 
     pub(super) fn for_each_child(

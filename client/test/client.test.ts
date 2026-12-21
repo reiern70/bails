@@ -1741,6 +1741,75 @@ describe('the host', () => {
 		expect(told).toEqual(['removing b true', 'added c true']);
 	});
 
+	const ROWS = `<ul id="bails-list">
+		<li id="bails-list:1"><a id="one" href="#">1</a></li>
+		<li id="bails-list:2"><a id="two" href="#">2</a></li>
+		<li id="bails-list:3"><button disabled>3</button><a id="three" href="#">3</a></li>
+	</ul><a id="go" data-bails-on-click="/p?e=go.click">go</a>`;
+
+	test('an answer takes elements out, as the protocol says, and skips those the page lacks (#1393)', async () => {
+		page(`<span id="bails-count">3</span>${ROWS}`);
+		const told: string[] = [];
+		client.api().onNodeRemoving((element) => told.push(`removing ${element.id} ${element.isConnected}`));
+		const kept = document.getElementById('bails-list:1');
+
+		click('#go');
+		server.requests[0].answer(json(fixture('remove')));
+		await settle();
+
+		expect(told).toEqual(['removing bails-list:2 true']);
+		expect(document.getElementById('bails-count')!.textContent).toBe('2');
+		expect(document.getElementById('bails-list')!.children).toHaveLength(2);
+		expect(document.getElementById('bails-list:1')).toBe(kept);
+	});
+
+	test('the page itself stays whatever an answer takes out (#1393)', async () => {
+		page(ROWS);
+		document.body.id = 'body';
+
+		click('#go');
+		server.requests[0].answer(json({ v: 1, removals: ['body', '', 7, null] }));
+		await settle();
+		expect(document.body.id).toBe('body');
+		expect(document.getElementById('bails-list')).not.toBeNull();
+
+		click('#go');
+		server.requests[1].answer(json({ v: 1, removals: 'bails-list' }));
+		await settle();
+		expect(document.getElementById('bails-list')).not.toBeNull();
+		document.body.removeAttribute('id');
+	});
+
+	test.each([
+		['the next element that takes it', 'two', ['bails-list:2'], 'three'],
+		['the one after several that leave', 'one', ['bails-list:1', 'bails-list:2'], 'three'],
+		['the one before the last', 'three', ['bails-list:3'], 'two'],
+		['what is around the last one', 'two', ['bails-list:3', 'bails-list:2', 'bails-list:1'], 'bails-list'],
+		['where it was', 'one', ['bails-list:2'], 'one']
+	])('the focus of an element that leaves goes to %s (#1393)', async (_where, from, removals, to) => {
+		page(ROWS);
+		click('#go');
+		document.getElementById(from)!.focus();
+
+		server.requests[0].answer(json({ v: 1, removals }));
+		await settle();
+
+		expect(document.activeElement!.id).toBe(to);
+	});
+
+	test('the focus an answer asks for goes before that of an element that leaves (#1393)', async () => {
+		page(ROWS);
+		const focused: string[] = [];
+		click('#go');
+		document.getElementById('two')!.focus();
+		document.addEventListener('focusin', (event) => focused.push((event.target as Element).id));
+
+		server.requests[0].answer(json({ v: 1, removals: ['bails-list:2'], focus: 'one' }));
+		await settle();
+
+		expect(focused).toEqual(['one']);
+	});
+
 	test('a widget is left alone while its version stays, and replaced whole when it changes', async () => {
 		page('<div id="bails-t"><div id="grid" data-bails-widget="1"></div><span>0</span></div><a id="go" data-bails-on-click="/p?e=go.click">go</a>');
 		const grid = document.getElementById('grid')!;

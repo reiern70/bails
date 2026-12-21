@@ -997,3 +997,30 @@ async fn updates_are_applied_on_a_page_that_requires_trusted_types() {
     .await;
     test.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_row_the_answer_takes_out_hands_its_focus_to_the_next_one_and_the_last_to_the_list() {
+    let mut test = MorphTest::open(
+        r#"<ul id="rows"><li id="r1"><button id="b1">1</button></li><li id="r2"><button id="b2">2</button></li><li id="r3"><button id="hidden" hidden>3</button><button id="b3">3</button></li></ul>"#,
+    )
+    .await;
+    test.tab.run("document.getElementById('b2').focus()").await;
+
+    test.queue(json!({ "removals": ["r2", "absent"] }));
+    test.send().await;
+    test.applied().await;
+    assert_eq!(test.eval::<String>("document.activeElement.id").await, "b3");
+    assert_eq!(test.eval::<Vec<String>>("window.removing").await, ["r2"]);
+
+    test.queue(json!({ "removals": ["r3", "r1"] }));
+    test.send().await;
+    test.applied().await;
+    assert_eq!(test.eval::<String>("document.activeElement.id").await, "rows");
+    assert_eq!(
+        test.eval::<u32>("document.getElementById('rows').children.length")
+            .await,
+        0
+    );
+    test.close().await;
+}

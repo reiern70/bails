@@ -59,7 +59,8 @@
 //! of a widgets crate dress (`ant-data-table` on the `<table>`, the page's): `navigation`, `navigatorLabel`,
 //! `navigator`, `goto` and `first`, `prev`, `next`, `last` for the navigator; `headers`, `wicket_orderUp`,
 //! `wicket_orderDown` and `wicket_orderNone` for the headers, with `aria-sort`; `even` and `odd` for the rows;
-//! `filters` and `norecords`.
+//! `filters` and `norecords`. Rows and cells get others with [`DataTable::row_attributes`] and
+//! [`Column::cell_attributes`].
 //!
 //! # Texts
 //!
@@ -145,6 +146,7 @@
 //! }
 //! ```
 
+mod attributes;
 mod column;
 mod navigator;
 mod sort;
@@ -161,6 +163,7 @@ use crate::{
     Given, Keyed, Label, Lens, Link, Markup, RenderContext, Result, Template, TextsBuilder, template,
 };
 
+pub use attributes::TagAttributes;
 pub use column::{ChoiceFilter, Column, Filter, LinkColumn, PanelColumn, PropertyColumn, TextFilter};
 pub use navigator::{PageNavigation, PageRows, PagingNavigator};
 pub use sort::{SortHeader, SortLink};
@@ -193,13 +196,16 @@ fn navigation_markup() -> &'static Markup {
     <NavigationView<(), (), (), (), (), ()> as Template>::markup()
 }
 
-/// The part `id` of the cells: a cell's `<span>`, a link column's `<a>` or `<button>`, a header's link, a
-/// text filter's field, the filter row's buttons.
+/// The part `id` of the table: a cell's `<span>`, a header's, the table's `<caption>`, a link column's `<a>` or
+/// `<button>`, a header's link, a text filter's field, the filter row's buttons.
 fn part(id: &str) -> &'static Markup {
-    <PartsView<(), (), (), (), (), (), ()> as Template>::markup()
+    <PartsView<(), (), (), (), (), (), (), (), ()> as Template>::markup()
         .find(id)
         .unwrap_or_else(|| panic!("the template of the table's parts has no `{id}`"))
 }
+
+/// The id of the table's caption, and of its part.
+const CAPTION: &str = "caption";
 
 /// The texts of the table in each language they are written in.
 const TEXTS: &[(&str, &str)] = &[
@@ -296,6 +302,33 @@ impl Toolbar {
     }
 }
 
+/// A toolbar of a table: one of its own, or a component of the application's (#1389).
+enum Placed<S> {
+    BuiltIn(Toolbar),
+    /// The application's component, with its id among the toolbars of its section.
+    Own(String, Box<dyn Component<S>>),
+}
+
+impl<S> Placed<S> {
+    fn id(&self) -> &str {
+        match self {
+            Self::BuiltIn(toolbar) => toolbar.id(),
+            Self::Own(id, _) => id,
+        }
+    }
+}
+
+/// Adds the application's `component` to `toolbars`, above `before` when it is there, else after them all.
+fn add_toolbar<S>(toolbars: &mut Vec<Placed<S>>, before: Option<Toolbar>, component: Box<dyn Component<S>>) {
+    let own = toolbars.iter().filter(|placed| matches!(placed, Placed::Own(..)));
+    let id = format!("toolbar{}", own.count());
+    let at = before.and_then(|before| toolbars.iter().position(|placed| placed.id() == before.id()));
+    toolbars.insert(at.unwrap_or(toolbars.len()), Placed::Own(id, component));
+}
+
+/// What gives the attributes of a row.
+type RowAttributesFn<R> = dyn Fn(&R) -> TagAttributes + Send + Sync;
+
 /// What reads the rows a table shows from the tree's state.
 type RowsFn<S, R> = dyn for<'s> Fn(&'s S) -> &'s TableRows<R> + Send + Sync;
 
@@ -305,8 +338,10 @@ pub struct DataTable<S, R, F = ()> {
     state: Box<dyn Lens<S, Target = TableState<F>>>,
     rows: Box<RowsFn<S, R>>,
     columns: Vec<Box<dyn Column<S, R>>>,
-    top: Vec<Toolbar>,
-    bottom: Vec<Toolbar>,
+    top: Vec<Placed<S>>,
+    bottom: Vec<Placed<S>>,
+    caption: Option<Box<dyn Component<S>>>,
+    row_attributes: Option<Box<RowAttributesFn<R>>>,
     navigation: PageNavigation<S>,
     row_hooks: RowHooks<S, R>,
 }
@@ -325,8 +360,10 @@ impl<S, R, F> DataTable<S, R, F> {
             state: Box::new(state),
             rows: Box::new(rows),
             columns: Vec::new(),
-            top: vec![Toolbar::Navigation, Toolbar::Headers],
-            bottom: vec![Toolbar::NoRecords],
+            top: distinct([Toolbar::Navigation, Toolbar::Headers]),
+            bottom: distinct([Toolbar::NoRecords]),
+            caption: None,
+            row_attributes: None,
             navigation: PageNavigation::new(),
             row_hooks: RowHooks::default(),
         }
@@ -345,17 +382,62 @@ impl<S, R, F> DataTable<S, R, F> {
         self
     }
 
-    /// The same table, with `toolbars` at its top, in this order, in place of those it had; a toolbar given twice
-    /// counts once.
+    /// The same table, with `toolbars` at its top, in this order, in place of those it had, the application's too; a
+    /// toolbar given twice counts once.
     pub fn top_toolbars(mut self, toolbars: impl IntoIterator<Item = Toolbar>) -> Self {
         self.top = distinct(toolbars);
         self
     }
 
-    /// The same table, with `toolbars` at its bottom, in this order, in place of those it had; a toolbar given twice
-    /// counts once.
+    /// The same table, with `toolbars` at its bottom, in this order, in place of those it had, the application's too; a
+    /// toolbar given twice counts once.
     pub fn bottom_toolbars(mut self, toolbars: impl IntoIterator<Item = Toolbar>) -> Self {
         self.bottom = distinct(toolbars);
+        self
+    }
+
+    /// The same table, with `toolbar`, a component of the application's, below the toolbars at its top (#1389).
+    ///
+    /// It renders into a `<tr>`, so its template holds the row's cells, `<td colspan="3">…</td>`. The first added is at
+    /// `<table>:top:toolbar0`, the second at `<table>:top:toolbar1`, and so on.
+    pub fn top_toolbar(mut self, toolbar: impl Component<S> + 'static) -> Self {
+        add_toolbar(&mut self.top, None, Box::new(toolbar));
+        self
+    }
+
+    /// The same table, with `toolbar` at its top as [`top_toolbar`](Self::top_toolbar) adds it, but above `before`, as a
+    /// title above [`Toolbar::Headers`]; below them all when `before` is not there.
+    pub fn top_toolbar_before(mut self, before: Toolbar, toolbar: impl Component<S> + 'static) -> Self {
+        add_toolbar(&mut self.top, Some(before), Box::new(toolbar));
+        self
+    }
+
+    /// The same table, with `toolbar`, a component of the application's, below the toolbars at its bottom, as a row of
+    /// totals: as [`top_toolbar`](Self::top_toolbar), the first at `<table>:bottom:toolbar0`.
+    pub fn bottom_toolbar(mut self, toolbar: impl Component<S> + 'static) -> Self {
+        add_toolbar(&mut self.bottom, None, Box::new(toolbar));
+        self
+    }
+
+    /// The same table, with `toolbar` at its bottom as [`bottom_toolbar`](Self::bottom_toolbar) adds it, but above
+    /// `before`, as a row of totals above [`Toolbar::Navigation`]; below them all when `before` is not there.
+    pub fn bottom_toolbar_before(mut self, before: Toolbar, toolbar: impl Component<S> + 'static) -> Self {
+        add_toolbar(&mut self.bottom, Some(before), Box::new(toolbar));
+        self
+    }
+
+    /// The same table, with `caption` in its `<caption>`, at `<table>:caption`, which screen readers announce as the
+    /// table's name (#1389): a [`Label`] of a text, `Label::new(Constant(Text::new("orders")))`, or of a model of the
+    /// state.
+    pub fn caption(mut self, caption: impl Component<S> + 'static) -> Self {
+        self.caption = Some(Box::new(caption));
+        self
+    }
+
+    /// The same table, whose rows' `<tr>`s have the classes and attributes `attributes` gives for them, after their
+    /// `even` or `odd` (#1389).
+    pub fn row_attributes(mut self, attributes: impl Fn(&R) -> TagAttributes + Send + Sync + 'static) -> Self {
+        self.row_attributes = Some(Box::new(attributes));
         self
     }
 
@@ -427,11 +509,11 @@ impl<S, R, F> DataTable<S, R, F> {
 }
 
 /// `toolbars`, each once.
-fn distinct(toolbars: impl IntoIterator<Item = Toolbar>) -> Vec<Toolbar> {
-    let mut distinct = Vec::new();
+fn distinct<S>(toolbars: impl IntoIterator<Item = Toolbar>) -> Vec<Placed<S>> {
+    let mut distinct: Vec<Placed<S>> = Vec::new();
     for toolbar in toolbars {
-        if !distinct.contains(&toolbar) {
-            distinct.push(toolbar);
+        if !distinct.iter().any(|placed| placed.id() == toolbar.id()) {
+            distinct.push(Placed::BuiltIn(toolbar));
         }
     }
     distinct
@@ -484,6 +566,9 @@ where
         self.check_columns(markup)?;
         self.table(state)?;
         cx.open_tag(markup);
+        if let Some(caption) = &self.caption {
+            cx.render_child(CAPTION, caption.as_ref(), part(CAPTION), state)?;
+        }
         cx.render_body(table_markup(), &self.parts(), state)?;
         cx.close_tag(markup);
         Ok(())
@@ -511,8 +596,12 @@ where
     }
 
     fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        if id == CAPTION {
+            let caption = self.caption.as_deref()?;
+            return Some(Child::borrowed(caption, part(CAPTION)));
+        }
         let markup = table_markup().find(id)?;
-        self.parts().take(id).map(|component| Child::owned(component, markup))
+        self.parts().take(id, markup)
     }
 
     fn for_each_child(
@@ -521,6 +610,9 @@ where
         _state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
+        if let Some(caption) = self.caption.as_deref() {
+            visit(CAPTION, Child::borrowed(caption, part(CAPTION)))?;
+        }
         visit_parts(table_markup(), &self.parts(), visit)
     }
 }
@@ -551,7 +643,12 @@ fn visit_parts<S>(
 
 /// Components by id, built for one call: the children of the table's parts, which borrow the table.
 pub(crate) struct Parts<'a, S> {
-    parts: Vec<(&'static str, Box<dyn Component<S> + 'a>)>,
+    parts: Vec<(&'static str, Part<'a, S>)>,
+}
+
+enum Part<'a, S> {
+    Owned(Box<dyn Component<S> + 'a>),
+    Borrowed(&'a dyn Component<S>),
 }
 
 impl<'a, S> Parts<'a, S> {
@@ -561,16 +658,23 @@ impl<'a, S> Parts<'a, S> {
 
     /// The same parts, with `component` at `id`.
     pub(crate) fn with(mut self, id: &'static str, component: impl Component<S> + 'a) -> Self {
-        self.parts.push((id, Box::new(component)));
+        self.parts.push((id, Part::Owned(Box::new(component))));
         self
     }
 
-    /// The component at `id`, taken out of the parts.
-    pub(crate) fn take(self, id: &str) -> Option<Box<dyn Component<S> + 'a>> {
-        self.parts
-            .into_iter()
-            .find(|(own, _)| *own == id)
-            .map(|(_, component)| component)
+    /// The same parts, with `component`, which another holds, at `id`.
+    fn with_borrowed(mut self, id: &'static str, component: &'a dyn Component<S>) -> Self {
+        self.parts.push((id, Part::Borrowed(component)));
+        self
+    }
+
+    /// The component at `id`, taken out of the parts, in `markup`.
+    pub(crate) fn take(self, id: &str, markup: &'a Markup) -> Option<Child<'a, S>> {
+        let (_, part) = self.parts.into_iter().find(|(own, _)| *own == id)?;
+        Some(match part {
+            Part::Owned(component) => Child::owned(component, markup),
+            Part::Borrowed(component) => Child::borrowed(component, markup),
+        })
     }
 }
 
@@ -579,25 +683,39 @@ impl<S> Children<S> for Parts<'_, S> {
         self.parts
             .iter()
             .find(|(own, _)| *own == id)
-            .map(|(_, component)| component.as_ref() as &dyn Component<S>)
+            .map(|(_, part)| match part {
+                Part::Owned(component) => component.as_ref() as &dyn Component<S>,
+                Part::Borrowed(component) => *component,
+            })
     }
 }
 
 /// The table's `<thead>`, `top`, or its `<tfoot>`, `bottom`, with its toolbars; hidden without any.
 struct Section<'a, S, R, F> {
     table: &'a DataTable<S, R, F>,
-    toolbars: &'a [Toolbar],
+    toolbars: &'a [Placed<S>],
 }
 
-impl<'a, S, R, F> Section<'a, S, R, F> {
-    fn toolbar(&self, id: &str) -> Option<ToolbarPart<'a, S, R, F>> {
-        self.toolbars
-            .iter()
-            .find(|toolbar| toolbar.id() == id)
-            .map(|toolbar| ToolbarPart {
-                table: self.table,
-                kind: *toolbar,
-            })
+impl<'a, S, R, F> Section<'a, S, R, F>
+where
+    S: Send + Sync + 'static,
+    R: Keyed + Send + Sync,
+    F: Default + Send + Sync + 'static,
+{
+    fn toolbar<'m>(&self, toolbar: &'a Placed<S>, place: &'m Markup) -> Child<'m, S>
+    where
+        'a: 'm,
+    {
+        match toolbar {
+            Placed::BuiltIn(kind) => Child::owned(
+                Box::new(ToolbarPart {
+                    table: self.table,
+                    kind: *kind,
+                }),
+                place,
+            ),
+            Placed::Own(_, component) => Child::borrowed(component.as_ref(), place),
+        }
     }
 }
 
@@ -621,11 +739,7 @@ where
         let place = toolbars_markup(markup)?;
         cx.open_tag(markup);
         for toolbar in self.toolbars {
-            let part = ToolbarPart {
-                table: self.table,
-                kind: *toolbar,
-            };
-            cx.render_child(toolbar.id(), &part, place, state)?;
+            cx.render_child(toolbar.id(), self.toolbar(toolbar, place).component(), place, state)?;
         }
         cx.close_tag(markup);
         Ok(())
@@ -637,7 +751,8 @@ where
 
     fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
         let place = markup.find("toolbars")?;
-        self.toolbar(id).map(|part| Child::owned(Box::new(part), place))
+        let toolbar = self.toolbars.iter().find(|toolbar| toolbar.id() == id)?;
+        Some(self.toolbar(toolbar, place))
     }
 
     fn for_each_child(
@@ -648,11 +763,7 @@ where
     ) -> Result<()> {
         let place = toolbars_markup(markup)?;
         for toolbar in self.toolbars {
-            let part = ToolbarPart {
-                table: self.table,
-                kind: *toolbar,
-            };
-            visit(toolbar.id(), Child::borrowed(&part, place))?;
+            visit(toolbar.id(), self.toolbar(toolbar, place))?;
         }
         Ok(())
     }
@@ -677,13 +788,23 @@ where
     R: Keyed + Send + Sync,
     F: Default + Send + Sync + 'static,
 {
-    /// The link of a sortable column's header, which sorts the rows by `key`, saying `title`.
-    fn sort_link(&self, key: &'a str, title: String) -> impl Component<S> + 'a {
+    /// The link of a sortable column's header, which sorts the rows by `key`, showing `component`, or else saying
+    /// `title`.
+    fn sort_link(
+        &self,
+        key: &'a str,
+        component: Option<&'a dyn Component<S>>,
+        title: String,
+    ) -> impl Component<S> + 'a {
         let table = self.table;
+        let shown = match component {
+            Some(component) => Parts::new().with_borrowed("title", component),
+            None => Parts::new().with("title", Label::new(Constant(title))),
+        };
         Link::new(move |state: &mut S, cx: &mut EventContext<'_>| {
             table.change(state, cx, 3, |table| table.sort_by(key))
         })
-        .with_children(Parts::new().with("title", Label::new(Constant(title))))
+        .with_children(shown)
     }
 
     /// The filter row's buttons, saying `texts`: one applies the filter the fields hold, from the first page, and the
@@ -708,8 +829,15 @@ where
         match self.kind {
             Toolbar::Navigation => table.pager().child(state, id),
             Toolbar::Headers => {
-                let key = table.column_of(id)?.sort()?;
-                Some(Child::owned(Box::new(self.sort_link(key, String::new())), part("sort")))
+                let column = table.column_of(id)?;
+                let component = column.header_component();
+                match column.sort() {
+                    Some(key) => Some(Child::owned(
+                        Box::new(self.sort_link(key, component, String::new())),
+                        part("sort"),
+                    )),
+                    None => Some(Child::borrowed(component?, part("header"))),
+                }
             }
             Toolbar::Filters => match table.column_of(id)?.filter()? {
                 Filter::Field(field) => Some(Child::borrowed(field, part("cell"))),
@@ -735,7 +863,11 @@ where
     fn render_headers(&self, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let sort = self.table.table(state)?.sort().cloned();
         for column in &self.table.columns {
-            let title = text(cx, column.header(), None)?;
+            let component = column.header_component();
+            let title = match component {
+                Some(_) => String::new(),
+                None => text(cx, column.header(), None)?,
+            };
             let order = column.sort().map(|key| match &sort {
                 Some(sort) if sort.key == key => Some(sort.order),
                 _ => None,
@@ -751,12 +883,13 @@ where
                 out.attribute("aria-sort", aria_sort(order));
             }
             out.markup("><div class=\"ant-data-table-header\">");
-            match column.sort() {
-                Some(key) => {
-                    let link = self.sort_link(key, title);
+            match (column.sort(), component) {
+                (Some(key), _) => {
+                    let link = self.sort_link(key, component, title);
                     cx.render_child(column.id(), &link, part("sort"), state)?;
                 }
-                None => {
+                (None, Some(component)) => cx.render_child(column.id(), component, part("header"), state)?,
+                (None, None) => {
                     out.markup("<span class=\"ant-data-table-sort-title\">");
                     out.text(&title);
                     out.markup("</span>");
@@ -886,6 +1019,13 @@ impl<'a, S, R: Keyed, F> Rows<'a, S, R, F> {
             table: self.table,
             cells: self.table.columns.iter().map(|column| column.cell(row)).collect(),
             even: index.is_multiple_of(2),
+            attributes: self.table.row_attributes.as_ref().map(|of| of(row)).unwrap_or_default(),
+            cell_attributes: self
+                .table
+                .columns
+                .iter()
+                .map(|column| column.cell_attributes(row))
+                .collect(),
         }
     }
 }
@@ -961,6 +1101,9 @@ struct Row<'a, S, R, F> {
     cells: Vec<Box<dyn Component<S> + 'a>>,
     /// Whether the row is the first, third, … of the page: Wicket's `OddEvenItem`, counting from 0.
     even: bool,
+    attributes: TagAttributes,
+    /// Those of each cell's `<td>`.
+    cell_attributes: Vec<TagAttributes>,
 }
 
 impl<S, R, F> Component<S> for Row<'_, S, R, F>
@@ -972,13 +1115,13 @@ where
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let place = part("cell");
         cx.append_attribute("class", if self.even { "even" } else { "odd" }, " ");
+        self.attributes.apply(cx)?;
         cx.open_tag(markup);
-        for (column, cell) in self.table.columns.iter().zip(&self.cells) {
+        let cells = self.cells.iter().zip(&self.cell_attributes);
+        for (column, (cell, attributes)) in self.table.columns.iter().zip(cells) {
             let out = cx.out();
             out.markup("<td");
-            if let Some(class) = column.css_class() {
-                out.attribute("class", class);
-            }
+            attributes.write(column.css_class(), out)?;
             out.markup(">");
             cx.render_child(column.id(), cell.as_ref(), place, state)?;
             cx.out().markup("</td>");
