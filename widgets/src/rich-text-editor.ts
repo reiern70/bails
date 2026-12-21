@@ -170,6 +170,8 @@ interface Options {
 	headingLevels: number[];
 	/** Whether the blocks of code show in the colors of their language. */
 	highlight: boolean;
+	/** The names of the languages of code as the menu shows them, null when it offers none. */
+	codeNames: Map<string, string> | null;
 	/** The names of the features of the page's own. */
 	extensions: string[];
 	limit: number | null;
@@ -301,6 +303,11 @@ function countTextsOf(value: unknown): CountTexts | null {
 		: null;
 }
 
+function codeNamesOf(value: unknown): Map<string, string> | null {
+	const names = record(value);
+	return names && new Map(Object.entries(names).filter((each): each is [string, string] => typeof each[1] === 'string'));
+}
+
 function optionsOf(host: HTMLElement): Options | null {
 	const raw = parsed(host, 'data-antilia-rich-text-editor');
 	if (!raw) {
@@ -320,6 +327,7 @@ function optionsOf(host: HTMLElement): Options | null {
 			? raw.headingLevels.filter((level): level is number => Number.isInteger(level) && level >= 1 && level <= 6)
 			: [],
 		highlight: flag('highlight'),
+		codeNames: codeNamesOf(raw.codeNames),
 		extensions: strings(raw.extensions, EXTENSION_NAME),
 		limit: typeof limit === 'number' && Number.isInteger(limit) && limit > 0 ? limit : null,
 		count: countTextsOf(raw.count),
@@ -727,7 +735,7 @@ function extensionsOf(options: Options): unknown[] {
 					};
 				},
 				addProseMirrorPlugins() {
-					return [codeColors(options.highlight)];
+					return [codeColors(options.highlight, options.codeNames)];
 				}
 			}).configure({ languageClassPrefix: 'language-' })
 		);
@@ -1051,14 +1059,20 @@ function nameKeys(rich: RichEditor): void {
 	}
 }
 
+/** The tool opening the form of the link: the toolbar's, or the bubble menu's when the toolbar has none. */
+function linkTool(rich: RichEditor): HTMLButtonElement | null {
+	const selector = 'button[data-tool="link"][aria-haspopup]';
+	return rich.toolbar?.querySelector<HTMLButtonElement>(selector) ?? rich.bubble?.querySelector<HTMLButtonElement>(selector) ?? null;
+}
+
 /** Runs the tool of the key pressed, one of KEYS, or opens the form of the link; whether it was one. */
 function toolKey(rich: RichEditor, event: KeyboardEvent): boolean {
 	if (!(event.ctrlKey || event.metaKey) || event.altKey || rich.options.disabled) {
 		return false;
 	}
 	if (!event.shiftKey) {
-		const button = event.key.toLowerCase() === 'k' ? rich.toolbar?.querySelector<HTMLButtonElement>('button[data-tool="link"]') : null;
-		if (!button) {
+		const button = event.key.toLowerCase() === 'k' ? linkTool(rich) : null;
+		if (!button || button.getAttribute('aria-disabled') === 'true') {
 			return false;
 		}
 		event.preventDefault();
@@ -1074,8 +1088,8 @@ function toolKey(rich: RichEditor, event: KeyboardEvent): boolean {
 	return true;
 }
 
-/** The tools opening a menu of their own, which no command of the editor disables. */
-const MENU_TOOLS = new Set(['table', 'images', 'storedImage', 'attachment', 'attachments']);
+/** The tools putting something into the text, which can go wherever the cursor is. */
+const INSERTING_TOOLS = new Set(['image', 'storedImage', 'attachment']);
 
 /** Runs the command of a tool without a menu, or tells whether it can run with `check`. */
 function command(editor: Editor, tool: string, check: boolean): boolean {
@@ -1153,6 +1167,19 @@ function colorAt(rich: RichEditor, tool: string): string {
 	return typeof color === 'string' && palette.includes(color) ? color : '';
 }
 
+/** Shows whether a tool, or an item of a menu, can act where the cursor is. */
+function enable(element: HTMLElement, can: boolean): void {
+	element.setAttribute('aria-disabled', String(!can));
+}
+
+/** Shows which items of the menu of a tool can act, and the tool as one that can while any of them can. */
+function enableItems(button: HTMLButtonElement, items: HTMLElement[], can: (item: HTMLElement) => boolean): void {
+	for (const item of items) {
+		enable(item, can(item));
+	}
+	enable(button, items.some((item) => item.getAttribute('aria-disabled') !== 'true'));
+}
+
 /** Shows the tools as the text is where the cursor is: pressed, or not, and whether they can run. */
 function refresh(rich: RichEditor): void {
 	const editor = rich.editor;
@@ -1176,13 +1203,23 @@ function refresh(rich: RichEditor): void {
 			if (label && current) {
 				label.textContent = current.textContent;
 			}
+			enableItems(button, items, (item) => {
+				const each = Number(item.dataset.level);
+				return each === 0
+					? editor.isActive('paragraph') || editor.can().chain().setParagraph().run()
+					: each === level || editor.can().chain().setHeading({ level: each }).run();
+			});
 		} else if (tool === 'codeBlock' && button.hasAttribute('aria-haspopup')) {
 			const inBlock = editor.isActive('codeBlock');
 			const language = inBlock ? String(editor.getAttributes('codeBlock').language ?? '') : null;
-			for (const item of button.parentElement?.querySelectorAll<HTMLElement>('[data-language]') ?? []) {
-				item.setAttribute('aria-checked', String(item.dataset.language === language));
+			const items = Array.from(button.parentElement?.querySelectorAll<HTMLElement>('.antilia-rich-text-menu-item') ?? []);
+			for (const item of items) {
+				item.setAttribute('aria-checked', String('language' in item.dataset ? item.dataset.language === language : !inBlock));
 			}
 			button.classList.toggle('antilia-rich-text-tool-active', inBlock);
+			const block = inBlock || editor.can().chain().setCodeBlock().run();
+			const paragraph = !inBlock || editor.can().chain().setParagraph().run();
+			enableItems(button, items, (item) => ('language' in item.dataset ? block : paragraph));
 		} else if (tool === 'textColor' || tool === 'textBackground') {
 			const color = colorAt(rich, tool);
 			const bar = button.querySelector('.antilia-rich-text-tool-bar');
@@ -1199,18 +1236,26 @@ function refresh(rich: RichEditor): void {
 					item.setAttribute('aria-checked', String(item.dataset.color === color));
 				}
 			}
-		} else if (tool === 'link' || tool === 'image') {
-			button.classList.toggle('antilia-rich-text-tool-active', editor.isActive(tool));
+			enable(button, color !== '' || editor.can().chain().setMark(tool, {}).run());
+		} else if (tool === 'link') {
+			const linked = editor.isActive('link');
+			button.classList.toggle('antilia-rich-text-tool-active', linked);
+			enable(button, linked || editor.can().chain().setMark('link', {}).run());
+		} else if (tool === 'table') {
+			const items = Array.from(button.parentElement?.querySelectorAll<HTMLElement>('[data-command]') ?? []);
+			enableItems(button, items, (item) => {
+				const name = item.dataset.command ?? '';
+				return !(name === 'insertTable' && editor.isActive('table'))
+					&& tableCommand(editor.can().chain(), name)?.run() === true;
+			});
+		} else if (tool === 'image') {
+			button.classList.toggle('antilia-rich-text-tool-active', editor.isActive('image'));
 		} else if (tool === 'images' || tool === 'attachments') {
 			const listed = tool === 'images' ? imagesOf(rich) : attachmentsOf(rich);
-			button.setAttribute('aria-disabled', String(listed.length === 0));
-		} else if (!MENU_TOOLS.has(tool)) {
-			button.setAttribute('aria-disabled', String(!command(editor, tool, true)));
+			enable(button, listed.length > 0);
+		} else if (!INSERTING_TOOLS.has(tool)) {
+			enable(button, command(editor, tool, true));
 		}
-	}
-	for (const item of rich.toolbar?.querySelectorAll<HTMLElement>('[data-command]') ?? []) {
-		const can = tableCommand(editor.can().chain(), item.dataset.command ?? '');
-		item.setAttribute('aria-disabled', String(!can?.run()));
 	}
 	count(rich);
 }
@@ -1255,7 +1300,13 @@ function close(rich: RichEditor, focusTool = false): void {
 	}
 	button.setAttribute('aria-expanded', 'false');
 	rich.open = null;
-	if (focusTool) {
+	const inBubble = rich.bubble?.contains(button) === true;
+	if (inBubble) {
+		placeBubble(rich);
+	}
+	if (focusTool && inBubble) {
+		rich.editor.chain().focus().run();
+	} else if (focusTool) {
 		button.focus();
 	}
 }
@@ -1329,6 +1380,7 @@ function openPopup(rich: RichEditor, button: HTMLButtonElement, last = false): v
 	popup.hidden = false;
 	button.setAttribute('aria-expanded', 'true');
 	rich.open = button;
+	placeBubble(rich);
 	within(rich, popup);
 	const items = itemsOf(popup);
 	const target =
@@ -1443,7 +1495,7 @@ function choose(rich: RichEditor, item: HTMLElement): void {
 	} else if (tool === 'codeBlock') {
 		const language = item.dataset.language ?? '';
 		const attributes = { language: CODE_LANGUAGE.test(language) ? language : null };
-		if (item.getAttribute('aria-checked') === 'true') {
+		if (!('language' in item.dataset)) {
 			chain.setParagraph().run();
 		} else if (rich.editor.isActive('codeBlock')) {
 			chain.updateAttributes('codeBlock', attributes).run();
@@ -1475,12 +1527,10 @@ function useTool(rich: RichEditor, button: HTMLButtonElement): void {
 		}
 		return;
 	}
-	if (tool === 'link' && button.closest('.antilia-rich-text-bubble')) {
-		const own = rich.toolbar?.querySelector<HTMLButtonElement>('button[data-tool="link"]');
+	if (tool === 'link') {
+		const own = linkTool(rich);
 		if (own) {
 			openPopup(rich, own);
-		} else if (rich.editor.isActive('link')) {
-			rich.editor.chain().focus().extendMarkRange('link').unsetLink().run();
 		}
 		return;
 	}
@@ -1488,7 +1538,7 @@ function useTool(rich: RichEditor, button: HTMLButtonElement): void {
 	command(rich.editor, tool, false);
 }
 
-/** Places the bubble menu over the selection, or hides it. */
+/** Places the bubble menu over the text selected, or at the cursor while its form is open; hides it where no format applies. */
 function placeBubble(rich: RichEditor): void {
 	const bubble = rich.bubble;
 	if (!bubble) {
@@ -1496,7 +1546,10 @@ function placeBubble(rich: RichEditor): void {
 	}
 	const selection = rich.editor.state.selection;
 	const inside = rich.host.contains(document.activeElement);
-	if (selection.empty || selection.node || !inside || rich.open) {
+	const form = rich.open !== null && bubble.contains(rich.open);
+	const formats = selection instanceof TextSelection && !selection.empty && !rich.editor.isActive('codeBlock')
+		&& rich.editor.state.doc.textBetween(selection.from, selection.to).length > 0;
+	if (!form && (!formats || !inside || rich.open)) {
 		bubble.hidden = true;
 		return;
 	}
@@ -1505,7 +1558,7 @@ function placeBubble(rich: RichEditor): void {
 	const end = view.coordsAtPos(selection.to);
 	const box = rich.host.getBoundingClientRect();
 	const scroller = rich.content.getBoundingClientRect();
-	if (end.bottom < scroller.top || start.top > scroller.bottom) {
+	if (!form && (end.bottom < scroller.top || start.top > scroller.bottom)) {
 		bubble.hidden = true;
 		return;
 	}
@@ -1805,7 +1858,9 @@ function draw(host: HTMLElement): void {
 	const shown = shownOf(host);
 	const writable = !options.readOnly && !options.disabled;
 	const name = nameOf(area, options);
+	const textId = host.id ? `${host.id}-written` : '';
 	const attributes: Record<string, string> = {
+		...(textId ? { id: textId } : {}),
 		class: 'antilia-rich-text-text',
 		role: 'textbox',
 		'aria-multiline': 'true'
@@ -1926,6 +1981,9 @@ function draw(host: HTMLElement): void {
 	const bubble = host.querySelector<HTMLElement>(':scope > .antilia-rich-text-bubble');
 	if (toolbar) {
 		toolbar.hidden = false;
+		if (textId) {
+			toolbar.setAttribute('aria-controls', textId);
+		}
 	}
 	rich = {
 		own,
@@ -2459,16 +2517,17 @@ function uploadInto(rich: RichEditor, kind: Kind, files: File[], position: numbe
 
 const CODE_COLORS = new PluginKey('antiliaCodeColors');
 
-/** The decorations of the blocks of code: the name of the language in a corner, and the colors of its pieces when `colored`. */
-function codeDecorations(doc: EditorState['doc'], colored: boolean): DecorationSet {
+/** The decorations of the blocks of code: the name of the language in a corner, when there are `names`, and the colors of its pieces when `colored`. */
+function codeDecorations(doc: EditorState['doc'], colored: boolean, names: Map<string, string> | null): DecorationSet {
 	const decorations: Decoration[] = [];
 	doc.descendants((node, position) => {
 		if (node.type.name !== 'codeBlock') {
 			return true;
 		}
 		const language = typeof node.attrs.language === 'string' ? node.attrs.language : '';
-		if (language) {
-			decorations.push(Decoration.node(position, position + node.nodeSize, { 'data-antilia-language': language }));
+		if (names && language) {
+			const name = names.get(language) ?? language;
+			decorations.push(Decoration.node(position, position + node.nodeSize, { 'data-antilia-language': name }));
 		}
 		if (colored && language) {
 			let at = position + 1;
@@ -2485,13 +2544,13 @@ function codeDecorations(doc: EditorState['doc'], colored: boolean): DecorationS
 }
 
 /** The plugin decorating the blocks of code, again as the text changes. */
-function codeColors(colored: boolean): Plugin {
+function codeColors(colored: boolean, names: Map<string, string> | null): Plugin {
 	return new Plugin({
 		key: CODE_COLORS,
 		state: {
-			init: (_config: unknown, state: EditorState) => codeDecorations(state.doc, colored),
+			init: (_config: unknown, state: EditorState) => codeDecorations(state.doc, colored, names),
 			apply: (tr: Transaction, set: DecorationSet, _old: EditorState, state: EditorState) =>
-				tr.docChanged ? codeDecorations(state.doc, colored) : set
+				tr.docChanged ? codeDecorations(state.doc, colored, names) : set
 		},
 		props: {
 			decorations: (state: EditorState) => CODE_COLORS.getState(state)
