@@ -3,8 +3,8 @@
 
 use axum::Router;
 use bails::{
-    App, Component, ComponentExt, Label, LazyPanel, Link, Mode, Page, PageContext, Result, SealedStore, SealingKey,
-    template,
+    Answer, App, Component, ComponentExt, Label, LazyPanel, Link, Markup, Mode, Page, PageContext, Params,
+    RenderContext, Result, SealedStore, SealingKey, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, by_path};
@@ -19,6 +19,17 @@ struct LongView;
 struct Long {
     count: u32,
     text: String,
+}
+
+/// A link to its resource, the count as text.
+struct File;
+
+impl Component<Long> for File {
+    fn render(&self, markup: &Markup, state: &Long, cx: &mut RenderContext<'_>) -> Result<()> {
+        let url = cx.resource_link_url("count");
+        cx.set_attribute("href", &url);
+        cx.render_element(markup, &(), state)
+    }
 }
 
 struct LongPage;
@@ -42,6 +53,9 @@ impl Page for LongPage {
                 cx.add("count");
             }),
             other: Link::new(|long: &mut Long, _cx| long.count += 10),
+            file: File.with_resource("count", |_: &Params, long: &mut Long, _cx| {
+                Ok(Answer::bytes("text/plain", format!("File {}", long.count)))
+            }),
             lazy: LazyPanel::new(Label::new(|long: &Long| format!("Loaded {}", long.count))),
         })
     }
@@ -101,6 +115,26 @@ async fn when_the_client_does_not_load_the_first_click_brings_links_that_work() 
         ))
         .await;
     }
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_link_to_a_resource_opens_it_for_the_state_the_page_has() {
+    let server = Server::start(router()).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/")).await;
+    tab.wait_for(&format!("{} === 'Loaded 0'", text_of("lazy"))).await;
+    tab.click(&by_path("more")).await;
+    tab.wait_for(&format!("{} === '1'", text_of("count"))).await;
+    assert!(
+        tab.eval::<bool>("byPath('file').getAttribute('href') === '/?r=file.count&s='")
+            .await
+    );
+
+    tab.click(&by_path("file")).await;
+    tab.wait_for("document.body && document.body.textContent === 'File 1'")
+        .await;
     browser.close().await;
 }
 

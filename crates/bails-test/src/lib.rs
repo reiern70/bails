@@ -714,9 +714,18 @@ impl Tester {
     }
 
     /// Fetches `url`, a path with its query, by `GET`, as [`fetch`](Self::fetch) does: the `href` of a link or the
-    /// `src` of an image the current page shows.
+    /// `src` of an image the current page shows. The state a link to a component's resource leaves blank is the
+    /// page's, as the client fills it in.
     pub fn fetch_url(&mut self, url: impl Into<String>) -> impl Future<Output = Fetched> {
-        let url = url.into();
+        let mut url = url.into();
+        if self.javascript
+            && url.ends_with("&s=")
+            && (url.contains("?r=") || url.contains("&r="))
+            && let Some(state) = self.current.is_some().then(|| self.meta(STATE_FIELD)).flatten()
+        {
+            let version = state.split_once('~').map_or(state.as_str(), |(version, _)| version);
+            url.extend(utf8_percent_encode(version, QUERY_VALUE));
+        }
         async move {
             let (status, headers, body) = self.send(&Method::GET, &url, None, false).await;
             Fetched {

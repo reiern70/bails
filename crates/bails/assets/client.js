@@ -1,6 +1,6 @@
 /* Bails' JavaScript client, built from client/src by client/scripts/build.mjs. Apache-2.0. */
 (()=>{"use strict";
-const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const SOCKET_HEADER='Bails-Socket';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const STATE_PARAM='s';const EVENT_PARAM='e';const LINK_KEY_SEPARATOR='~';function linkEventUrl(href){const at=href.indexOf('?');if(at<0){return null;}
+const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const SOCKET_HEADER='Bails-Socket';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const STATE_PARAM='s';const RESOURCE_PARAM='r';const EVENT_PARAM='e';const LINK_KEY_SEPARATOR='~';function linkEventUrl(href){const at=href.indexOf('?');if(at<0){return null;}
 let url=href.slice(0,at);let first=true;let events=0;for(const pair of href.slice(at+1).split('&')){const equals=pair.indexOf('=');const name=equals<0?pair:pair.slice(0,equals);let kept=pair;if(name===STATE_PARAM){continue;}
 if(name===EVENT_PARAM){const key=pair.indexOf(LINK_KEY_SEPARATOR);if(key<0){return null;}
 kept=pair.slice(0,key);events+=1;}
@@ -710,8 +710,11 @@ function sameOrigin(window,url){try{const whole=new URL(url,window.location.href
 function meta(document,name){return document.querySelector(`meta[name="${name}"]`)?.getAttribute('content')??'';}
 function keepVersion(document,state){for(const input of document.querySelectorAll(`input[type="hidden"][name="${STATE_FIELD}"]`)){input.value=state;}
 const link=new RegExp(`[?&]${EVENT_PARAM}=[^&#]*${LINK_KEY_SEPARATOR}`);const version=new RegExp(`([?&]${STATE_PARAM}=)[^&#]*`);for(const element of document.querySelectorAll(`a[href][${EVENT_ATTRIBUTE_PREFIX}click]`)){const href=element.getAttribute('href');if(link.test(href)&&version.test(href)){element.setAttribute('href',href.replace(version,(_,start)=>start+queryValue(state)));}}}
-const STATED=new WeakSet();function addState(target){const link=target.closest('a[href]');const href=link?.getAttribute('href');if(!link||!href||!isSameOrigin(link.ownerDocument,href)||linkEventUrl(href)===null){return;}
-const version=new RegExp(`&${STATE_PARAM}=[^&#]*`);if(!STATED.has(link)&&new RegExp(`[?&]${STATE_PARAM}=`).test(href)){return;}
+const RESOURCE_LINK=new RegExp(`[?&]${RESOURCE_PARAM}=[^&#]+&${STATE_PARAM}=[^&#]*(?:#|$)`);const STATED=new WeakSet();function addState(target){const link=target.closest('a[href]');const href=link?.getAttribute('href');if(!link||!href||!isSameOrigin(link.ownerDocument,href)){return;}
+const version=new RegExp(`&${STATE_PARAM}=[^&#]*`);if(RESOURCE_LINK.test(href)){const shown=versionOf(meta(link.ownerDocument,STATE_FIELD));if(shown!==''){link.setAttribute('href',withState(href.replace(version,''),shown));}
+return;}
+if(linkEventUrl(href)===null){return;}
+if(!STATED.has(link)&&new RegExp(`[?&]${STATE_PARAM}=`).test(href)){return;}
 const state=meta(link.ownerDocument,STATE_FIELD);if(state!==''){link.setAttribute('href',withState(href.replace(version,''),state));STATED.add(link);}}
 function versionOf(state){const end=state.lastIndexOf('~');return end<0?state:state.slice(0,end);}
 function withState(url,state){const end=url.indexOf('#');const[start,hash]=end<0?[url,'']:[url.slice(0,end),url.slice(end)];return`${start}${start.includes('?') ? '&' : '?'}${STATE_PARAM}=${queryValue(state)}${hash}`;}

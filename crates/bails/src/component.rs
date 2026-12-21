@@ -1190,6 +1190,12 @@ pub trait EventUrls: Send + Sync {
         self.resource_url(path, name)
     }
 
+    /// The [resource URL](Self::resource_url) for the `href` of a link: a long state token is left blank, `s=` at its
+    /// end, for the client to fill in as the browser is about to follow it (#1014). By default the resource URL.
+    fn resource_link_url(&self, path: &ComponentPath, name: &str) -> String {
+        self.resource_url(path, name)
+    }
+
     /// The token of the version of the page's state being rendered, which each event changes (#63); `None` by
     /// default, outside a page, as in tests of components.
     fn state_token(&self) -> Option<&str> {
@@ -2222,6 +2228,13 @@ impl<'r> RenderContext<'r> {
     /// that is being rendered.
     pub fn resource_url(&self, name: &str) -> String {
         self.urls.resource_url(&self.path, name)
+    }
+
+    /// The [resource URL](Self::resource_url) for the `href` of an `<a>`, such as a download's. A state token that holds
+    /// the state itself is written once in the page, not in each of its links: the client adds it to the one the
+    /// browser is about to follow, and a browser without JavaScript gets the page with links that hold it (#1014).
+    pub fn resource_link_url(&self, name: &str) -> String {
+        self.urls.resource_link_url(&self.path, name)
     }
 
     /// The [resource URL](Self::resource_url) of a resource that the client alone asks for, adding the state (#1014).

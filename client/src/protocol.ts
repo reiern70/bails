@@ -24,6 +24,9 @@ export const TOKEN_FIELD = 'bails-token';
 /** The query parameter of the page's state token: `/counter?s=7f3a.4`. */
 export const STATE_PARAM = 's';
 
+/** The query parameter of a component's resource: `?r=<path>.<name>`. */
+export const RESOURCE_PARAM = 'r';
+
 /** The query parameter of an event: `?e=form:save.submit`, and in a link's URL with its key, `?e=more.click~<key>`. */
 export const EVENT_PARAM = 'e';
 

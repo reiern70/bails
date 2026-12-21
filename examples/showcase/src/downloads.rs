@@ -206,7 +206,7 @@ impl Page for DownloadsPage {
                             }
                         })
                         .drawn_as_button(|_: &DownloadsDemo| drawn(font_awesome::FILE_LINES, ButtonVariant::Primary)),
-                        resource_link: Href(|cx: &mut RenderContext<'_>| Ok(cx.resource_url("csv")))
+                        resource_link: Href(|cx: &mut RenderContext<'_>| Ok(cx.resource_link_url("csv")))
                             .with_resource("csv", |_: &Params, _: &mut DownloadsDemo, _cx| {
                                 Ok(answer(Kind::Csv, &Report::all(), "countries", false))
                             })

@@ -461,6 +461,30 @@ describe('links that leave a long state to the client (#999)', () => {
 		expect(more.getAttribute('href')).toBe('/c?q=a&e=more.click~k3Y-_&s=7f3a.4~R2');
 	});
 
+	test("a link to a component's resource gets the version of the state the page has now", async () => {
+		page(
+			LINKS +
+				'<a id="file" href="/c?q=a&amp;r=x.file&amp;s=#top">x</a><a id="held" href="/c?s=1.1&amp;r=x.file">x</a>' +
+				'<a id="search" href="/find?s=">x</a><a id="other" href="https://other.example/c?r=x.file&amp;s=">x</a>'
+		);
+		const href = (id: string): string | null => {
+			const link = document.getElementById(id)!;
+			link.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+			return link.getAttribute('href');
+		};
+
+		expect(href('file')).toBe('/c?q=a&r=x.file&s=7f3a.3#top');
+		expect(href('held')).toBe('/c?s=1.1&r=x.file');
+		expect(href('search')).toBe('/find?s=');
+		expect(href('other')).toBe('https://other.example/c?r=x.file&s=');
+
+		click('#more');
+		server.requests[0].answer(json({ v: 1, state: '7f3a.4~R2' }));
+		await settle();
+
+		expect(href('file')).toBe('/c?q=a&r=x.file&s=7f3a.4#top');
+	});
+
 	test("an answer's base gets the version of its state, without the render, in the address bar", async () => {
 		page(LINKS);
 

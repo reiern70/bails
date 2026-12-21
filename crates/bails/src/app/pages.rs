@@ -2077,6 +2077,8 @@ struct PageUrls<'a> {
     links: OnceLock<AnswerLinkKeys>,
     /// Whether the links leave the state token out, long as it is, for the client to add (#999).
     stateless_links: bool,
+    /// Whether a link to a component's resource was written without the state token (#1014).
+    stateless_resource: AtomicBool,
     /// Whether the page subscribes to a topic: it made a push token (#139).
     subscribes: AtomicBool,
 }
@@ -2107,6 +2109,7 @@ impl<'a> PageUrls<'a> {
             nonce,
             links: OnceLock::new(),
             stateless_links: is_long(state) && !stateful_links,
+            stateless_resource: AtomicBool::new(false),
             subscribes: AtomicBool::new(false),
         })
     }
@@ -2114,7 +2117,8 @@ impl<'a> PageUrls<'a> {
     /// Where a browser without the client goes to get the page with links that hold its state (#999), when what was
     /// rendered has links that do not.
     fn stateful_url(&self) -> Option<String> {
-        (self.stateless_links && self.links.get().is_some()).then(|| stateful(self.base, self.state))
+        let written = self.links.get().is_some() || self.stateless_resource.load(Ordering::Relaxed);
+        (self.stateless_links && written).then(|| stateful(self.base, self.state))
     }
 }
 
@@ -2184,6 +2188,14 @@ impl EventUrls for PageUrls<'_> {
         } else {
             self.resource_url(path, name)
         }
+    }
+
+    fn resource_link_url(&self, path: &ComponentPath, name: &str) -> String {
+        if !self.stateless_links {
+            return self.resource_url(path, name);
+        }
+        self.stateless_resource.store(true, Ordering::Relaxed);
+        with_param(&self.client_resource_url(path, name), STATE_PARAM, "")
     }
 
     fn state_token(&self) -> Option<&str> {
