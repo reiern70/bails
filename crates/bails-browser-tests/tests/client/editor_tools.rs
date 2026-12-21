@@ -110,6 +110,11 @@ async fn the_link_of_an_editor_without_a_toolbar_is_written_in_the_form_of_its_b
         one(&href)
     ))
     .await;
+    assert!(
+        !tab.eval::<bool>(&shown(&format!("{bubble} button[data-action=\"remove\"]")))
+            .await,
+        "no link to remove (#1461)"
+    );
     tab.type_text("https://bails.example/a").await;
     tab.press("Enter").await;
     let link = format!("{editor} .ProseMirror a[href=\"https://bails.example/a\"]");
