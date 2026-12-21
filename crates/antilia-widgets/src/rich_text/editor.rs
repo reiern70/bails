@@ -232,6 +232,8 @@ impl RichTextTool {
         Self::Underline,
         Self::Strike,
         Self::Code,
+        Self::Superscript,
+        Self::Subscript,
         Self::Link,
     ];
 
