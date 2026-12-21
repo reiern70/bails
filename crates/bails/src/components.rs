@@ -1075,6 +1075,13 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).with_markup_id()
     }
 
+    /// Carries `handle` (#1373), so a handler can [add](crate::EventContext::add) or
+    /// [focus](crate::EventContext::focus) it without its path, and [writes its markup id](Self::with_markup_id). See
+    /// [`Handle`](crate::Handle).
+    fn handle(self, handle: crate::Handle) -> Decorated<S, Self> {
+        Decorated::new(self).handle(handle)
+    }
+
     /// Sets the attribute `name` to `value`'s value, escaped, or removes it when that is `None`.
     ///
     /// The value may be a [`Text`] of the bundles, which shows in the language of each render (#243), looked up as a
@@ -1854,6 +1861,8 @@ pub struct Decorated<S, C, const PRESENCE: bool = false> {
     placeholder: bool,
     /// Whether its element writes its markup id (#140).
     markup_id: bool,
+    /// The handles it carries (#1373).
+    handles: Vec<crate::Handle>,
     /// The language it renders in (#247).
     language: Option<Box<dyn Model<S, Value = Option<crate::Language>>>>,
     behaviors: Vec<AttributeBehavior<S>>,
@@ -2005,6 +2014,7 @@ impl<S, C> Decorated<S, C> {
             popup: None,
             placeholder: false,
             markup_id: false,
+            handles: Vec::new(),
             language: None,
             behaviors: Vec::new(),
             heads: Vec::new(),
@@ -2041,6 +2051,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             popup,
             placeholder,
             markup_id,
+            handles,
             language,
             behaviors,
             heads,
@@ -2071,6 +2082,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             popup,
             placeholder,
             markup_id,
+            handles,
             language,
             behaviors,
             heads,
@@ -2211,6 +2223,12 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     pub fn language(mut self, language: impl Model<S, Value = Option<crate::Language>> + 'static) -> Self {
         self.language = Some(Box::new(language));
         self
+    }
+
+    /// Carries `handle`, besides those it carried: see [`ComponentExt::handle`].
+    pub fn handle(mut self, handle: crate::Handle) -> Self {
+        self.handles.push(handle);
+        self.with_markup_id()
     }
 
     /// Writes its markup id on its element: see [`ComponentExt::with_markup_id`].
@@ -3136,6 +3154,10 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                     .any(|event| event == DOWNLOADED_EVENT || event == CLIENT_INFO_EVENT)
             })
             || Component::has_markup_id(&self.inner)
+    }
+
+    fn carries(&self, handle: crate::Handle) -> bool {
+        self.handles.contains(&handle) || Component::carries(&self.inner, handle)
     }
 
     fn control_id(&self, id: String) -> String {

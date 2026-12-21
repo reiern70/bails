@@ -496,6 +496,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         self.0.has_markup_id()
     }
 
+    fn carries(&self, handle: crate::Handle) -> bool {
+        self.0.carries(handle)
+    }
+
     fn control_id(&self, id: String) -> String {
         self.0.control_id(id)
     }
@@ -869,6 +873,10 @@ impl<S> Component<S> for Held<'_, S> {
 
     fn has_markup_id(&self) -> bool {
         self.child.component().has_markup_id()
+    }
+
+    fn carries(&self, handle: crate::Handle) -> bool {
+        self.child.component().carries(handle)
     }
 
     fn control_id(&self, id: String) -> String {

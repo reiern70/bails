@@ -758,6 +758,10 @@ where
         self.form.has_markup_id()
     }
 
+    fn carries(&self, handle: bails::Handle) -> bool {
+        self.form.carries(handle)
+    }
+
     fn control_id(&self, id: String) -> String {
         self.form.control_id(id)
     }

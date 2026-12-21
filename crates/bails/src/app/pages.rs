@@ -43,6 +43,7 @@ use crate::form::{
     warn_unshown,
 };
 use crate::given::Given;
+use crate::handle::Handle;
 use crate::head::WrittenHead;
 use crate::hooks::{Kept, Seen};
 use crate::html_attributes::{self, HtmlAttributes, Value};
@@ -727,7 +728,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let renewed = exchange.session.lock().moved() || language != exchange.language || restyled;
             // The browser shows the version that is gone, so the page started again renders whole too (#1126).
             let anew = renewed || exchange.is_restarted();
-            let wanted = requested.filter(|_| !anew).map(Wanted::read).transpose()?.flatten();
+            let requested = requested.filter(|_| !anew);
+            let by_handle = requested
+                .as_ref()
+                .map(|requested| (requested.handles.clone(), requested.focus_handle))
+                .unwrap_or_default();
+            let wanted = requested.map(Wanted::read).transpose()?.flatten();
             if rejected {
                 // A form refused its input after writing some of it: the state goes back to the stored one.
                 page.state = open::<P>(app, route, &stored.state)?.0;
@@ -842,6 +848,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     )
                 }
             };
+            let wanted = by_handles::<P>(wanted, by_handle, &page, &target)?;
             // The application's Ajax listeners see what the handler asked for, and add to it (#152).
             let mut listened = AjaxAnswerContext::new::<P>(
                 PageContext::new(exchange, &app.routes, P::template()),
@@ -1743,6 +1750,43 @@ fn changed(
         rest.get(..rest.len().checked_sub(trailing)?)
     }
     state_part(before, before_rest) != state_part(after, after_rest)
+}
+
+/// Adds to `wanted` the components the handler named by their [handles](crate::Handle) (#1373), found in the tree
+/// of `page`: those nearest to `sender`.
+fn by_handles<P: DataPage>(
+    mut wanted: Wanted,
+    (mut handles, focus): (Vec<Handle>, Option<Handle>),
+    page: &Loaded<P::State, P::Data>,
+    sender: &ComponentPath,
+) -> Result<Wanted> {
+    let added = handles.len();
+    handles.extend(focus);
+    if handles.is_empty() {
+        return Ok(wanted);
+    }
+    crate::configure::forget();
+    let found = crate::hooks::carriers(P::build(page).as_ref(), page, &handles)?;
+    crate::configure::forget();
+    for (index, (handle, carriers)) in handles.into_iter().zip(found).enumerate() {
+        let nearest = handle.nearest(&carriers, sender)?;
+        if index < added {
+            for path in nearest {
+                wanted.add(path, false);
+            }
+        } else if let [path] = nearest.as_slice() {
+            wanted.focus(path.clone(), false);
+        } else {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "{} components are as near to `{sender}`: only one can be focused",
+                    nearest.len()
+                ),
+            ));
+        }
+    }
+    Ok(wanted)
 }
 
 /// Runs the presence hooks of the components an event removed from the page, added to it or brought back to it (#766):

@@ -20,6 +20,7 @@ use crate::cookie::Cookie;
 use crate::download::{Download, Ordered};
 use crate::form::{Feedback, Level, Message, MessageText, UploadedFiles, ValidationError};
 use crate::given::{self, Gifts};
+use crate::handle::{Address, Handle, Named};
 use crate::push::{Audience, PageKey, Push};
 use crate::session::SessionCell;
 use crate::text::Scope;
@@ -294,9 +295,13 @@ pub struct EventContext<'r> {
     destination: Option<String>,
     keep: bool,
     updates: Vec<String>,
+    /// The components added by their handles (#1373).
+    handles: Vec<Handle>,
     /// Where the components added the page lacks go (#409): their paths, the paths they go into and before.
     places: Vec<(String, String, Option<String>)>,
     focus: Option<String>,
+    /// The handle of the component to focus, in place of its path.
+    focus_handle: Option<Handle>,
     /// The calls asked for, in order, each with whether it follows the browser to the next page it shows (#63).
     calls: Vec<(Call, bool)>,
     /// The calls made before the updates, in order (#186).
@@ -409,6 +414,9 @@ pub(crate) struct Entered {
 /// as the handler gave them, the component to focus and the functions to call, before the updates and after.
 pub(crate) struct Requested {
     pub(crate) updates: Vec<String>,
+    /// The components added by their handles (#1373), and the one focused so.
+    pub(crate) handles: Vec<Handle>,
+    pub(crate) focus_handle: Option<Handle>,
     /// Where the components the page lacks go, by their paths: into a path's element, before another's (#409).
     pub(crate) places: Vec<(String, String, Option<String>)>,
     pub(crate) focus: Option<String>,
@@ -446,8 +454,10 @@ impl<'r> EventContext<'r> {
             destination: None,
             keep: false,
             updates: Vec::new(),
+            handles: Vec::new(),
             places: Vec::new(),
             focus: None,
+            focus_handle: None,
             calls: Vec::new(),
             prepended: Vec::new(),
             feedback: Feedback::new(),
@@ -1027,9 +1037,22 @@ impl<'r> EventContext<'r> {
     ///
     /// A path that is malformed, names no component or names one that writes no element of its own is an error of
     /// kind [`Internal`](crate::ErrorKind::Internal) when the answer is written.
-    pub fn add(&mut self, path: impl AsRef<str>) {
+    ///
+    /// A [`Handle`] in place of the path, `cx.add(&greeting)`, names the component that carries it (#1373), wherever
+    /// it is: of several, those nearest to the component whose event runs. No component carrying it is an error of
+    /// kind [`Internal`](crate::ErrorKind::Internal).
+    pub fn add(&mut self, component: impl Named) {
         self.keep = true;
-        self.updates.push(path.as_ref().to_owned());
+        match component.address() {
+            Address::Path(path) => self.updates.push(path),
+            Address::Handle(handle) => self.handles.push(handle),
+        }
+    }
+
+    /// [Adds](Self::add) the component whose event runs, or that hears what was announced: `cx.add_self()` for
+    /// `cx.add(cx.path().clone())`, wherever the component is.
+    pub fn add_self(&mut self) {
+        self.add(self.path.clone());
     }
 
     /// [Adds](Self::add) the component at `path`, whose element the page may not have yet, as a component the
@@ -1057,9 +1080,15 @@ impl<'r> EventContext<'r> {
     /// [keeps the page](Self::keep_page) (#10). The focus stays where it is when the page does not show the
     /// component. A path that is malformed or names no component is an error of kind
     /// [`Internal`](crate::ErrorKind::Internal) when the answer is written.
-    pub fn focus(&mut self, path: impl AsRef<str>) {
+    ///
+    /// A [`Handle`] in place of the path names the component that carries it (#1373), as for [`add`](Self::add); two
+    /// equally near are an error.
+    pub fn focus(&mut self, component: impl Named) {
         self.keep = true;
-        self.focus = Some(path.as_ref().to_owned());
+        match component.address() {
+            Address::Path(path) => (self.focus, self.focus_handle) = (Some(path), None),
+            Address::Handle(handle) => (self.focus, self.focus_handle) = (None, Some(handle)),
+        }
     }
 
     /// Calls the function the application registered with the JavaScript client under `name`
@@ -1624,6 +1653,8 @@ impl<'r> EventContext<'r> {
     pub(crate) fn take_requested(&mut self) -> Option<Requested> {
         self.keep.then(|| Requested {
             updates: std::mem::take(&mut self.updates),
+            handles: std::mem::take(&mut self.handles),
+            focus_handle: self.focus_handle.take(),
             places: std::mem::take(&mut self.places),
             focus: self.focus.take(),
             prepended: std::mem::take(&mut self.prepended),
