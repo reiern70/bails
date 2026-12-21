@@ -286,6 +286,8 @@ pub struct EventContext<'r> {
     /// changes.
     prefix: Option<&'r UrlPrefix>,
     redirect: Option<String>,
+    /// Whether the browser closes the popup window in place of following `redirect` (#1395).
+    closes_popup: bool,
     /// The page `redirect` goes to, when the handler gave its state (#1136); in a `Mutex`, as the context is `Sync` for
     /// the handlers that await, and the parameters of a page's URL need not be.
     opens: Mutex<Option<Box<dyn Opens>>>,
@@ -449,6 +451,7 @@ impl<'r> EventContext<'r> {
             base: exchange.base_path.as_ref(),
             prefix: exchange.prefix.as_ref(),
             redirect: None,
+            closes_popup: false,
             opens: Mutex::new(None),
             version: None,
             destination: None,
@@ -1185,8 +1188,35 @@ impl<'r> EventContext<'r> {
     /// path.
     pub fn redirect<P: DataPage>(&mut self, params: P::Params) -> Result<()> {
         self.redirect = Some(self.routes.url_of::<P>(&params)?);
+        self.closes_popup = false;
         self.opens = Mutex::new(None);
         self.destination = None;
+        Ok(())
+    }
+
+    /// Closes the popup window the page is in once the event is handled (#1395), as Wicket's `PopupCloseLink`: a form's
+    /// submit handler calls it once it saved, so a refused form stays open. A window no script opened, and a browser
+    /// without the client, goes to page `P` with `params` instead, as [`redirect`](Self::redirect) does. The last of the
+    /// calls that close the window or send the browser away counts.
+    ///
+    /// ```
+    /// # use bails::{EventContext, Result};
+    /// # struct OrdersPage;
+    /// # impl bails::Page for OrdersPage {
+    /// #     type Params = ();
+    /// #     type State = ();
+    /// #     async fn init(_: (), _: &bails::PageContext<'_>) -> Result<()> { Ok(()) }
+    /// #     fn build(_: &()) -> Box<dyn bails::Component<()>> { unimplemented!() }
+    /// # }
+    /// fn saved(cx: &mut EventContext<'_>) -> Result<()> {
+    ///     cx.close_popup::<OrdersPage>(())
+    /// }
+    /// ```
+    ///
+    /// An error as [`redirect`](Self::redirect)'s.
+    pub fn close_popup<P: DataPage>(&mut self, params: P::Params) -> Result<()> {
+        self.redirect::<P>(params)?;
+        self.closes_popup = true;
         Ok(())
     }
 
@@ -1240,6 +1270,7 @@ impl<'r> EventContext<'r> {
     /// An error as [`redirect`](Self::redirect)'s.
     pub fn redirect_with_state<P: DataPage>(&mut self, params: P::Params, state: P::State) -> Result<()> {
         self.redirect = Some(self.routes.url_of::<P>(&params)?);
+        self.closes_popup = false;
         self.opens = Mutex::new(Some(Box::new(Opening::<P> { params, state })));
         self.destination = None;
         Ok(())
@@ -1277,6 +1308,7 @@ impl<'r> EventContext<'r> {
             Some(version) => version_url(self.ajax, url, version),
             None => url.clone(),
         });
+        self.closes_popup = false;
         self.opens = Mutex::new(None);
         self.destination = None;
         Ok(())
@@ -1303,6 +1335,7 @@ impl<'r> EventContext<'r> {
             return Ok(false);
         };
         self.redirect = Some(home);
+        self.closes_popup = false;
         self.opens = Mutex::new(None);
         self.destination = None;
         Ok(true)
@@ -1335,6 +1368,7 @@ impl<'r> EventContext<'r> {
     /// or one too long. A mistake of the handler's, as the URL it sends the browser to is the application's to check.
     pub fn redirect_to_site(&mut self, url: &str) -> Result<()> {
         self.redirect = Some(self.routes.site(url)?);
+        self.closes_popup = false;
         self.opens = Mutex::new(None);
         self.destination = None;
         Ok(())
@@ -1378,6 +1412,7 @@ impl<'r> EventContext<'r> {
         let url = self.routes.url_of::<P>(&params)?;
         self.destination = security::destination(&self.page_url, &url);
         self.redirect = Some(url);
+        self.closes_popup = false;
         self.opens = Mutex::new(None);
         Ok(())
     }
@@ -1398,6 +1433,7 @@ impl<'r> EventContext<'r> {
             return false;
         }
         self.redirect = Some(destination);
+        self.closes_popup = false;
         self.opens = Mutex::new(None);
         self.destination = None;
         true
@@ -1628,6 +1664,11 @@ impl<'r> EventContext<'r> {
     /// Where [`redirect`](Self::redirect) sends the browser, if it was called.
     pub(crate) fn take_redirect(&mut self) -> Option<String> {
         self.redirect.take()
+    }
+
+    /// Whether [`close_popup`](Self::close_popup) was the last to send the browser away.
+    pub(crate) fn closes_popup(&self) -> bool {
+        self.closes_popup
     }
 
     /// The page [`redirect_with_state`](Self::redirect_with_state) opens, if it was the last to send the browser away.

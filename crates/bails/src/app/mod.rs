@@ -4022,11 +4022,22 @@ impl Inner {
     /// of what is not a page, `javascript:` (#372), and for another site's of an origin the application does not allow
     /// (#374); another site's goes as it was parsed. The `303` to another site's sends it no `Referer` (#372).
     pub(crate) fn redirect(&self, exchange: &Exchange, url: &str) -> Result<Response<Body>> {
+        self.send_away(exchange, url, false)
+    }
+
+    /// Closes the popup window the page is in, or sends the browser to `url`, as [`redirect`](Self::redirect) does, when
+    /// no script opened it (#1395).
+    pub(crate) fn close_popup(&self, exchange: &Exchange, url: &str) -> Result<Response<Body>> {
+        self.send_away(exchange, url, true)
+    }
+
+    fn send_away(&self, exchange: &Exchange, url: &str, close: bool) -> Result<Response<Body>> {
         let url = self.routes.sites().fit(url)?;
         let url = url.as_str();
         if exchange.ajax {
             return Ok(json_response(&AjaxResponse {
                 redirect: Some(url.to_owned()),
+                close,
                 ..AjaxResponse::default()
             }));
         }
