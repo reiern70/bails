@@ -719,17 +719,33 @@ function show(page, table, template, answer, more) {
   const classes = selectedClasses(table);
   const shown = rowsOf(table);
   const selected = new Set(shown.filter((row) => isSelected(row, classes)).map((row) => row.getAttribute("data-key")));
-  if (!more) {
-    shown.forEach((row) => row.remove());
-  }
   const last = Array.from(body.children).find((each) => each.matches(`tr.${MORE}`)) ?? null;
   const before = more ? shown.length : 0;
+  const kept = new Map(more ? [] : shown.map((row) => [row.getAttribute("data-key"), row]));
+  const gone = new Set(more ? [] : shown);
+  let at = more ? last : shown[0] ?? last;
   answer.rows.forEach((row, index) => {
     const copy = copyOf(template, { ...row, selected: row.selected ?? selected.has(row.key) }, before + index, classes);
-    if (copy) {
-      body.insertBefore(copy, last);
+    if (!copy) {
+      return;
     }
+    const old = kept.get(row.key);
+    kept.delete(row.key);
+    const placed = old && adopt(old, copy) ? old : copy;
+    if (placed === old) {
+      gone.delete(old);
+      rewrite(old, copy);
+    }
+    if (placed === at) {
+      at = at.nextElementSibling;
+      return;
+    }
+    if (old === at) {
+      at = at.nextElementSibling;
+    }
+    body.insertBefore(placed, at);
   });
+  gone.forEach((row) => row.remove());
   markPageBox(table);
   if (last && rowsOf(table).length >= answer.itemCount) {
     unwatch(page, last);

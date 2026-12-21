@@ -905,10 +905,10 @@ impl DataProvider for Failing {
 struct TableJsonView;
 
 /// The contract's table of JSON rows (#455), whose rows the module fetches when `LAZY`, and fetches again every second
-/// from where they fail to load when `FAILING`, its second row selected.
-struct JsonPage<const LAZY: bool, const FAILING: bool>;
+/// from where they fail to load when `FAILING`, its second row selected, or from the people when `POLLED`.
+struct JsonPage<const LAZY: bool, const FAILING: bool, const POLLED: bool = false>;
 
-impl<const LAZY: bool, const FAILING: bool> DataPage for JsonPage<LAZY, FAILING> {
+impl<const LAZY: bool, const FAILING: bool, const POLLED: bool> DataPage for JsonPage<LAZY, FAILING, POLLED> {
     type Params = ();
     type State = Shown;
     type Data = Shows;
@@ -937,6 +937,9 @@ impl<const LAZY: bool, const FAILING: bool> DataPage for JsonPage<LAZY, FAILING>
         let table = match (LAZY, FAILING) {
             (true, _) => table.json_rows(JsonRows::new(reading, People).footer(Counted).lazy()),
             (false, true) => table.json_rows(JsonRows::new(reading, Failing).poll(std::time::Duration::from_secs(1))),
+            (false, false) if POLLED => {
+                table.json_rows(JsonRows::new(reading, People).poll(std::time::Duration::from_secs(1)))
+            }
             (false, false) => table.json_rows(JsonRows::new(reading, People)),
         };
         Box::new(TableJsonView {
@@ -1059,6 +1062,51 @@ async fn the_module_fills_the_json_rows_it_fetches_and_tells_when_they_fail_to_l
         Vec::<String>::new(),
         "{html}"
     );
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_row_of_json_rows_fetched_again_while_its_action_is_pressed_keeps_the_click() {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .table_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<JsonPage<false, false, true>>("/polled")
+        .texts(texts)
+        .widgets()
+        .mode(Mode::Development)
+        .build();
+    let server = bails_browser_tests::Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/polled")).await;
+    tab.wait_for("window.Bails !== undefined").await;
+    shows(&tab, 3, 1, "Showing 1 to 3 of 900").await;
+    let action = "#bails-people tbody tr[data-key=\"2\"] button[data-dt-action=\"greet\"]";
+
+    // An attribute the rows answered again no longer have tells that the poll has written the row.
+    tab.mouse_down(action).await;
+    tab.run(&format!(
+        "window.row = document.querySelector({action:?}).closest('tr'); window.row.setAttribute('data-stale', ''); \
+         window.called = 0; \
+         Bails.Event.subscribe('/ajax/call/init', () => window.called++)"
+    ))
+    .await;
+    tab.wait_for("!window.row.hasAttribute('data-stale')").await;
+    tab.mouse_up(action).await;
+
+    tab.wait_for("window.called > 0").await;
+    assert!(
+        tab.eval::<bool>(&format!(
+            "document.querySelector({action:?}).closest('tr') === window.row"
+        ))
+        .await,
+        "the row keeps its elements"
+    );
+    assert_eq!(tab.eval::<Vec<String>>(KEYS).await, ["1", "2", "3"]);
     browser.close().await;
 }
 
