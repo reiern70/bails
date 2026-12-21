@@ -5,12 +5,14 @@ use antilia_widgets::{
     font_awesome,
 };
 use bails::form::{LabelPosition, Level, Pattern, ValidationError};
+use bails::session::SessionGuard;
 use bails::{
     Args, Button, CheckBox, Component, ComponentExt, ComponentPath, Container, EventContext, FeedbackPanel, Form,
     Label, ListView, Page, PageContext, RadioChoice, Result, Text, TextField, template,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::Kept;
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
 
@@ -48,6 +50,67 @@ impl Member {
     }
 }
 
+/// The team of a session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Team {
+    members: Vec<Member>,
+    last_id: u64,
+}
+
+impl Default for Team {
+    fn default() -> Self {
+        let members = vec![
+            Member::new(1, "Ada Lovelace", "ada@example.com", "developer"),
+            Member::new(2, "Grace Hopper", "grace@example.com", "manager"),
+            Member::new(3, "Alan Turing", "alan@example.com", "tester"),
+            Member::new(4, "Hedy Lamarr", "hedy@example.com", "designer"),
+        ];
+        Self { members, last_id: 4 }
+    }
+}
+
+impl Team {
+    /// The team the session `kept` holds.
+    fn of(kept: Result<SessionGuard<'_, Kept>>) -> Self {
+        kept.ok().and_then(|kept| kept.team.clone()).unwrap_or_default()
+    }
+
+    /// Changes the team of the session; whether `change` did.
+    fn change(cx: &mut EventContext<'_>, change: impl FnOnce(&mut Self) -> bool) -> bool {
+        cx.session::<Kept>()
+            .is_ok_and(|mut kept| change(kept.team.get_or_insert_default()))
+    }
+
+    fn find(self, id: u64) -> Option<Member> {
+        self.members.into_iter().find(|member| member.id == id)
+    }
+
+    /// Adds `member` with an id of its own, unless the team is full.
+    fn add(&mut self, member: Member) -> bool {
+        if self.members.len() >= MAX_MEMBERS {
+            return false;
+        }
+        self.last_id += 1;
+        self.members.push(Member {
+            id: self.last_id,
+            ..member
+        });
+        true
+    }
+
+    /// Writes `member` over the one of its id, unless that was deleted.
+    fn update(&mut self, member: Member) -> bool {
+        let held = self.members.iter_mut().find(|held| held.id == member.id);
+        held.map(|held| *held = member).is_some()
+    }
+
+    fn delete(&mut self, id: u64) -> bool {
+        let before = self.members.len();
+        self.members.retain(|member| member.id != id);
+        self.members.len() < before
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Options {
     pub close_on_escape: bool,
@@ -76,11 +139,13 @@ impl Default for Options {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Staff {
     pub frame: Frame,
+    /// The team as the page last showed it: another page of the session may have changed it since.
     pub members: Vec<Member>,
-    pub last_id: u64,
     pub draft: Member,
+    /// The name of the member edited, as it was when the dialog opened.
+    pub editing: String,
     pub member_dialog: DialogState,
-    pub deleting: u64,
+    pub deleting: Member,
     pub delete_dialog: DialogState,
     pub options: Options,
     pub dialog_1: DialogState,
@@ -113,28 +178,31 @@ impl Staff {
             .unwrap_or_default()
     }
 
-    fn gone(&self, cx: &mut EventContext<'_>) {
-        cx.message_for(ComponentPath::root(), Level::Warning, text("team-gone"));
+    /// Shows the team as the session has it now.
+    fn show_team(&mut self, cx: &mut EventContext<'_>) {
+        self.members = Team::of(cx.session()).members;
         cx.add("team");
         cx.add("notifications");
+    }
+
+    fn gone(&mut self, cx: &mut EventContext<'_>) {
+        cx.message_for(ComponentPath::root(), Level::Warning, text("team-gone"));
+        self.show_team(cx);
     }
 
     fn save(&mut self, cx: &mut EventContext<'_>) {
         let mut draft = self.draft.clone();
         draft.name = draft.name.trim().to_owned();
         draft.email = draft.email.trim().to_owned();
+        let name = draft.name.clone();
         let key = if draft.id == 0 {
-            if self.members.len() >= MAX_MEMBERS {
+            if !Team::change(cx, |team| team.add(draft)) {
                 cx.error(text_with("team-full", &Args::new().with("max", MAX_MEMBERS)));
                 cx.add("member_dialog:member_form:feedback");
                 return;
             }
-            self.last_id += 1;
-            draft.id = self.last_id;
-            self.members.push(draft.clone());
             "team-added"
-        } else if let Some(member) = self.members.iter_mut().find(|member| member.id == draft.id) {
-            *member = draft.clone();
+        } else if Team::change(cx, |team| team.update(draft)) {
             "team-saved"
         } else {
             self.member_dialog.close(cx, "member_dialog");
@@ -145,21 +213,20 @@ impl Staff {
         cx.message_for(
             ComponentPath::root(),
             Level::Info,
-            text_with(key, &Args::new().with("name", draft.name)),
+            text_with(key, &Args::new().with("name", name)),
         );
-        cx.add("team");
-        cx.add("notifications");
+        self.show_team(cx);
     }
 
     fn delete(&mut self, cx: &mut EventContext<'_>) {
         self.delete_dialog.close(cx, "delete_dialog");
-        let name = self.name_of(self.deleting);
-        let before = self.members.len();
-        self.members.retain(|member| member.id != self.deleting);
-        if self.members.len() < before {
-            cx.info(text_with("team-deleted", &Args::new().with("name", name)));
-            cx.add("team");
-            cx.add("notifications");
+        let id = self.deleting.id;
+        if Team::change(cx, |team| team.delete(id)) {
+            cx.info(text_with(
+                "team-deleted",
+                &Args::new().with("name", self.deleting.name.clone()),
+            ));
+            self.show_team(cx);
         } else {
             self.gone(cx);
         }
@@ -176,13 +243,7 @@ impl Page for ModalDialogPage {
     async fn init(_params: (), cx: &PageContext<'_>) -> Result<Staff> {
         Ok(Staff {
             frame: Frame::of(cx),
-            members: vec![
-                Member::new(1, "Ada Lovelace", "ada@example.com", "developer"),
-                Member::new(2, "Grace Hopper", "grace@example.com", "manager"),
-                Member::new(3, "Alan Turing", "alan@example.com", "tester"),
-                Member::new(4, "Hedy Lamarr", "hedy@example.com", "designer"),
-            ],
-            last_id: 4,
+            members: Team::of(cx.session()).members,
             ..Staff::default()
         })
     }
@@ -211,23 +272,27 @@ impl Page for ModalDialogPage {
                         }),
                         role: Label::new(move |staff: &Staff| staff.role_of(id)),
                         edit: button("team-edit", font_awesome::PEN, ButtonVariant::Secondary)
-                            .on("click", move |staff: &mut Staff, cx| match staff.member(id) {
-                                Some(member) => {
-                                    staff.draft = member.clone();
-                                    staff.member_dialog.open(cx, "member_dialog");
+                            .on("click", move |staff: &mut Staff, cx| {
+                                match Team::of(cx.session()).find(id) {
+                                    Some(member) => {
+                                        staff.editing.clone_from(&member.name);
+                                        staff.draft = member;
+                                        staff.member_dialog.open(cx, "member_dialog");
+                                    }
+                                    None => staff.gone(cx),
                                 }
-                                None => staff.gone(cx),
                             })
                             .set_attribute("aria-label", move |staff: &Staff| {
                                 format!("{} {}", text("team-edit"), staff.name_of(id))
                             }),
                         delete: button("team-delete", font_awesome::TRASH_CAN, ButtonVariant::Secondary)
                             .on("click", move |staff: &mut Staff, cx| {
-                                if staff.member(id).is_some() {
-                                    staff.deleting = id;
-                                    staff.delete_dialog.open(cx, "delete_dialog");
-                                } else {
-                                    staff.gone(cx);
+                                match Team::of(cx.session()).find(id) {
+                                    Some(member) => {
+                                        staff.deleting = member;
+                                        staff.delete_dialog.open(cx, "delete_dialog");
+                                    }
+                                    None => staff.gone(cx),
                                 }
                             })
                             .set_attribute("aria-label", move |staff: &Staff| {
@@ -262,8 +327,7 @@ impl Page for ModalDialogPage {
                     .on_update_error(|_: &mut Staff, cx| {
                         cx.add("options:width");
                         cx.add("notifications");
-                    })
-                    .set_attribute("placeholder", |_: &Staff| text("options-width")),
+                    }),
                 open: WidgetButton::new(|_: &Staff| {
                     ButtonOptions::new(text("options-open"))
                         .icon(font_awesome::WINDOW_RESTORE)
@@ -282,10 +346,7 @@ impl Page for ModalDialogPage {
                         if staff.draft.id == 0 {
                             text("team-new")
                         } else {
-                            text_with(
-                                "team-edit-title",
-                                &Args::new().with("name", staff.name_of(staff.draft.id)),
-                            )
+                            text_with("team-edit-title", &Args::new().with("name", staff.editing.clone()))
                         }
                     }),
                     member_form: Form::new(modal_dialog_view::member_dialog::MemberForm {
@@ -319,7 +380,7 @@ impl Page for ModalDialogPage {
                     question: Label::new(|staff: &Staff| {
                         text_with(
                             "team-delete-question",
-                            &Args::new().with("name", staff.name_of(staff.deleting)),
+                            &Args::new().with("name", staff.deleting.name.clone()),
                         )
                     }),
                     cancel: button("team-cancel", font_awesome::XMARK, ButtonVariant::Secondary),
