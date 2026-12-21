@@ -32,6 +32,20 @@ back-to-home = Alle Demos
 about-this-demo = Über diese Demo
 code = Code
 
+# Die Buchstaben, die vor dem Hochladen einzugeben sind (#1179).
+upload-gate-lead = Jeder kann diese Demo ausprobieren. Bevor sie Dateien annimmt, fragen wir einmal, ob ein Mensch da ist.
+upload-gate-refused = Die Datei wurde nicht gesendet: Geben Sie zuerst die Buchstaben des Bildes ein.
+upload-gate-submit = Hochladen erlauben
+upload-gate-wait = Zu viele Fehlversuche: Bitte versuchen Sie es in { $minutes ->
+    [one] einer Minute
+   *[other] { $minutes } Minuten
+} noch einmal.
+captcha-lead = Um zu zeigen, dass Sie ein Mensch sind, geben Sie die Buchstaben des Bildes ein.
+captcha-letters = Die Buchstaben des Bildes
+captcha-image = Einzugebende Buchstaben
+captcha-another = Andere Buchstaben zeigen
+captcha-letters-wrong = Die Buchstaben stimmen nicht mit dem Bild überein. Versuchen Sie es mit den neuen.
+
 # Die Startseite.
 lead = Wiederverwendbare Komponenten für Bails, in Rust auf dem Server gerendert, mit Ajax und Echtzeit-Unterstützung.
 browse = Die Demos ansehen

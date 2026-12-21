@@ -5339,6 +5339,8 @@ dependencies = [
  "favicon",
  "flate2",
  "frameworks",
+ "getrandom 0.4.3",
+ "hmac 0.13.0",
  "http 1.6.0",
  "http-body-util",
  "rust_decimal",

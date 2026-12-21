@@ -621,7 +621,8 @@ a.brand { color: inherit; text-decoration: none; }
 	border-radius: 8px;
 }
 .upload-gate p { margin: 0; }
-.upload-gate__refused { font-weight: 600; }
+.upload-gate__refused,
+.upload-gate__error { font-weight: 600; }
 
 /* the administration: the sessions signed in */
 .admin { padding-top: 32px; padding-bottom: 56px; }
