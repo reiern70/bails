@@ -74,6 +74,14 @@ export class Busy {
 		this.#lower();
 	}
 
+	/** The page stays busy, but no call left wants its veil (#1485): the veil goes if it showed, else it never shows. */
+	unwanted(): void {
+		this.#wanted = false;
+		clearTimeout(this.#timer);
+		this.#timer = undefined;
+		this.#lower();
+	}
+
 	/** The files went, or failed to: the veil shows after a moment again while the page is busy. */
 	release(): void {
 		if (!this.#held) {

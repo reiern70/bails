@@ -100,6 +100,7 @@ const delay=this.#delay();if(delay<=0){this.showVeil();}else if(Number.isFinite(
 stop(){this.#document.documentElement.classList.remove(BUSY_CLASS);this.#wanted=false;clearTimeout(this.#timer);this.#timer=undefined;this.#lower();}
 end(){this.#held=false;this.stop();this.#hideMessage();}
 hold(){this.#held=true;clearTimeout(this.#timer);this.#timer=undefined;this.#lower();}
+unwanted(){this.#wanted=false;clearTimeout(this.#timer);this.#timer=undefined;this.#lower();}
 release(){if(!this.#held){return;}
 this.#held=false;if(this.#wanted){this.start();}}
 showVeil(){clearTimeout(this.#timer);this.#timer=undefined;if(!this.#veil){const veil=this.#document.createElement('div');veil.className=VEIL_CLASS;veil.setAttribute('aria-hidden','true');Object.assign(veil.style,{position:'fixed',top:'0',right:'0',bottom:'0',left:'0',zIndex:TOP,display:'flex',alignItems:'center',justifyContent:'center',cursor:'wait',background:'rgba(128, 128, 128, 0.25)'});veil.append(spinnerOf(this.#document,`${VEIL_CLASS}-spinner`));this.#veil=veil;}
@@ -466,7 +467,7 @@ if(kind==='drop'){const dropped=this.#queue.filter(same);this.#queue=this.#queue
 const indicator=request.attrs.i;if(typeof indicator==='string'&&indicator!==''){this.#indicators.show(indicator,request.source);request.indicated=true;}else if(!request.quiet&&request.attrs.nv!==true){const regions=this.#regionsOf(request);if(regions.length>0||Array.isArray(request.attrs.v)){request.veiled=regions.map((region)=>this.#localVeils.show(region));}}
 const last=this.#queue[this.#queue.length-1];if(isRequest(last)&&(request.event==='input'||request.event==='change')&&last.event===request.event&&last.source===request.source&&last.control===request.control){this.#queue[this.#queue.length-1]=request;this.#drop([last]);return;}
 if(request.quiet){const topic=fieldOf(request,TOPIC_FIELD);const data=fieldOf(request,DATA_FIELD);const waiting=this.#queue.filter((other)=>isRequest(other)&&other.quiet===true&&other.event===request.event&&other.source===request.source&&fieldOf(other,TOPIC_FIELD)===topic);let dropped=waiting.filter((other)=>fieldOf(other,DATA_FIELD)===data);if(dropped.length===0&&waiting.length>=WAITING_PUSHES_LIMIT){console.error(`Bails: more than ${WAITING_PUSHES_LIMIT} pushes of a topic wait, the oldest is dropped`);dropped=waiting.slice(0,1);}
-this.#queue=this.#queue.filter((other)=>!isRequest(other)||!dropped.includes(other));this.#drop(dropped);}else if(!request.indicated&&request.attrs.nv!==true){this.#busy.start(request.veiled===undefined);}
+this.#queue=this.#queue.filter((other)=>!isRequest(other)||!dropped.includes(other));this.#drop(dropped);}else if(marksBusy(request)){this.#busy.start(request.veiled===undefined);}
 if(first){this.#queue.unshift(request);}else{this.#queue.push(request);}
 this.#next();}
 #addParameters(request){let count=0;for(const name of request.attrs.dep??[]){const fn=this.#parameters.get(name);if(!fn){console.error(`Bails: no function of parameters is registered as "${name}"`);continue;}
@@ -489,7 +490,8 @@ const passed=this.topics.publish(MOMENTS[moment],attrs,...args);return moment!==
 this.#publish(topic);}
 #publish(topic,...args){if(!this.#stopped){this.topics.publish(topic,...args);}}
 #next(){if(this.#current||this.#leaving||this.#stopped||this.#checking){return;}
-const item=this.#queue.shift();if(!item){this.#busy.stop();return;}
+const item=this.#queue.shift();const left=[item,...this.#queue].filter(marksBusy);if(left.length===0){this.#busy.stop();}else if(left.every((request)=>request.veiled!==undefined)){this.#busy.unwanted();}
+if(!item){return;}
 this.#current=item;void(isRequest(item)?this.#send(item):this.#applyPush(item));}
 async#send(request){if(request.ticking&&!this.#ticks(request.source,request.ticking)){this.#moment('done',request);this.#current=null;this.#next();return;}
 if(request.twice&&!this.#document.contains(request.source)&&!this.#document.getElementById(request.source.id)){this.#moment('done',request);this.#current=null;this.#next();return;}
@@ -633,6 +635,7 @@ function fieldsOf(fields){const sent=[];for(const[name,value]of Object.entries(f
 for(const item of Array.isArray(value)?value:[value]){if(item!==null&&item!==undefined){sent.push([name,String(item)]);}}}
 return sent;}
 function isRequest(item){return item!==null&&item!==undefined&&!('push'in item);}
+function marksBusy(item){return isRequest(item)&&!item.quiet&&!item.indicated&&item.attrs.nv!==true;}
 function fieldOf(request,name){return request.attrs.ep.find((field)=>field?.name===name)?.value;}
 function requestOf(url,source,event,fields,more={}){const{ep=[],f:whole,...call}=callOf(source,event);const attrs={u:url,e:event,c:source.id,...(more.form?{f:more.form.id}:{}),ep:[...fields,...ep].map(([name,value])=>({name,value})),element:source,...(more.cause?{event:more.cause}:{}),...call};return{url,source,event,form:more.form??null,control:more.control??null,quiet:more.quiet===true,attrs,listeners:listenersOf(source)};}
 function callOf(element,event){const json=element.getAttribute(AJAX_ATTRIBUTE);if(!json){return{};}
