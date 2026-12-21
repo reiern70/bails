@@ -348,8 +348,9 @@ pub use popover::{Popover, PopoverDesign, PopoverOptions, PopoverPlacement, Popo
 pub use progress_bar::{ProgressBar, ProgressOptions, progress_styles};
 pub use resizable::{Resizable, ResizableSize, ResizeAxis};
 pub use rich_text::{
-    HtmlSanitizer, MarkdownPolicy, MarkdownSanitizer, RichTextCleaning, RichTextEditor, RichTextEditorAt,
-    RichTextEditorOptions, RichTextFeature, RichTextFormat, RichTextPolicy, RichTextState, RichTextTool, RichTextView,
+    HtmlSanitizer, MarkdownPolicy, MarkdownSanitizer, RICH_TEXT_TRUSTED_TYPES, RichTextCleaning, RichTextEditor,
+    RichTextEditorAt, RichTextEditorOptions, RichTextFeature, RichTextFormat, RichTextPolicy, RichTextState,
+    RichTextTool, RichTextView,
 };
 pub use scrollbar::{ScrollTo, Scrollbar, ScrollbarAxis, scroll};
 pub use split_panel::{SplitOrientation, SplitPane, SplitPanel, SplitPanelAt, SplitSize, SplitState};

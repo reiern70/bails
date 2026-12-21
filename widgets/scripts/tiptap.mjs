@@ -32,11 +32,65 @@ export const PACKAGES = {
 	'@tiptap/markdown': '3.35.2'
 };
 
+/** The libraries the packages take, each held at the version bundled: a new bundle changes only what is asked. */
+export const TAKEN = {
+	linkifyjs: '4.4.0',
+	marked: '17.0.6',
+	orderedmap: '2.1.1',
+	'prosemirror-commands': '1.7.2',
+	'prosemirror-dropcursor': '1.8.4',
+	'prosemirror-gapcursor': '1.4.1',
+	'prosemirror-history': '1.5.3',
+	'prosemirror-keymap': '1.2.3',
+	'prosemirror-model': '1.25.13',
+	'prosemirror-schema-list': '1.6.1',
+	'prosemirror-state': '1.4.4',
+	'prosemirror-tables': '1.8.5',
+	'prosemirror-transform': '1.12.8',
+	'prosemirror-view': '1.44.3',
+	'rope-sequence': '1.3.4',
+	'w3c-keyname': '2.2.8'
+};
+
 const ESBUILD = '0.28.2';
+
+/** The name of the editor's Trusted Types policy (#1096), as antilia-widgets' `RICH_TEXT_TRUSTED_TYPES` gives it. */
+const POLICY = 'antilia-rich-text';
+
+/**
+ * What takes the place of the browser's `window.DOMParser` and `window.trustedTypes` in the bundle (#1096): on a
+ * page that requires Trusted Types, Tiptap parses the HTML it is given, and ProseMirror the HTML pasted, through the
+ * editor's policy, each into a document of its own, which runs no script and loads nothing.
+ */
+const TRUSTED = `
+const factory = globalThis.trustedTypes;
+let policy;
+function own() {
+	if (policy === undefined) {
+		try {
+			policy = factory?.createPolicy(${JSON.stringify(POLICY)}, { createHTML: (html) => html }) ?? null;
+		} catch {
+			policy = null;
+		}
+	}
+	return policy;
+}
+export class TrustedDOMParser {
+	parseFromString(html, type) {
+		return new DOMParser().parseFromString(own()?.createHTML(html) ?? html, type);
+	}
+}
+export const clipboardTrustedTypes = factory && {
+	get defaultPolicy() {
+		return own() ?? factory.defaultPolicy;
+	},
+	createPolicy: (name, rules) => factory.createPolicy(name, rules)
+};
+`;
 
 /** What the bundle exports, by package: the names of the browser's own, which the bundle uses, renamed. */
 const ENTRY = `
-export { Editor, Extension, Mark, Node as TiptapNode, mergeAttributes } from '@tiptap/core';
+export { Editor, Extension, Mark, Node as TiptapNode, elementFromString, mergeAttributes } from '@tiptap/core';
 export { DOMParser as SchemaParser } from '@tiptap/pm/model';
 export { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 export { Decoration, DecorationSet } from '@tiptap/pm/view';
@@ -78,10 +132,12 @@ function packageOf(path) {
 
 const work = mkdtempSync(join(tmpdir(), 'tiptap-'));
 try {
-	writeFileSync(join(work, 'package.json'), JSON.stringify({ name: 'tiptap-bundle', private: true, type: 'module' }));
+	const manifest = { name: 'tiptap-bundle', private: true, type: 'module', overrides: TAKEN };
+	writeFileSync(join(work, 'package.json'), JSON.stringify(manifest));
 	const exact = Object.entries(PACKAGES).map(([name, version]) => `${name}@${version}`);
 	run(work, 'npm', ['install', '--no-audit', '--no-fund', '--save-exact', `esbuild@${ESBUILD}`, ...exact]);
 	writeFileSync(join(work, 'entry.js'), ENTRY);
+	writeFileSync(join(work, 'trusted.js'), TRUSTED);
 	run(work, 'npx', [
 		'esbuild',
 		'entry.js',
@@ -90,6 +146,9 @@ try {
 		'--minify',
 		'--legal-comments=none',
 		'--target=es2022',
+		'--inject:trusted.js',
+		'--define:window.DOMParser=TrustedDOMParser',
+		'--define:window.trustedTypes=clipboardTrustedTypes',
 		'--metafile=meta.json',
 		'--outfile=bundle.js'
 	]);

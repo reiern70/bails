@@ -60,6 +60,7 @@ mod editor_restored;
 mod editor_scroll;
 mod editor_sends;
 mod editor_tools;
+mod editor_trusted;
 mod examples;
 mod expired;
 mod file_fields;

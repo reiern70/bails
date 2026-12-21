@@ -22,9 +22,9 @@ pub use ammonia_sanitizer::AmmoniaSanitizer;
 pub use clean::{CleanHtml, Cleaned, CleaningReport, HtmlPolicy, HtmlSanitizer, Values, is_safe_url, is_site_url};
 pub use editor::{
     BLUR_EVENT, CHANGE_EVENT, EXTENSION_EVENT, FOCUS_EVENT, MOST_EXTENSION_VALUE, MOST_POSITION, MOST_SELECTED,
-    PASTE_CLEANED_EVENT, REJECTED_TEXT, RICH_TEXT_EDITOR_MAX_LENGTH, RichTextCleaning, RichTextDeletion,
-    RichTextEditor, RichTextEditorAt, RichTextEditorOptions, RichTextState, RichTextTool, RichTextUploadOptions,
-    SAVE_EVENT, SAVED_CALL, UPLOADED_EVENT,
+    PASTE_CLEANED_EVENT, REJECTED_TEXT, RICH_TEXT_EDITOR_MAX_LENGTH, RICH_TEXT_TRUSTED_TYPES, RichTextCleaning,
+    RichTextDeletion, RichTextEditor, RichTextEditorAt, RichTextEditorOptions, RichTextState, RichTextTool,
+    RichTextUploadOptions, SAVE_EVENT, SAVED_CALL, UPLOADED_EVENT,
 };
 pub use extension::RichTextExtension;
 pub use files::{
