@@ -200,3 +200,65 @@ async fn two_columns_of_one_id_do_not_render() {
     tester.start::<CitiesPage<true>>(()).await;
     tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
 }
+
+const SHARES: [&[(&str, f64)]; 5] = [
+    &[("name", 2.0), ("river", 1.0)],
+    &[("nobody", 1.0)],
+    &[("name", 0.0)],
+    &[("name", f64::NAN)],
+    &[("name", 1.0), ("name", 2.0)],
+];
+
+struct SharesPage<const GIVEN: usize>;
+
+impl<const GIVEN: usize> Page for SharesPage<GIVEN> {
+    type Params = ();
+    type State = State;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<State> {
+        Ok(State::default())
+    }
+
+    fn build(_state: &State) -> Box<dyn Component<State>> {
+        Box::new(CitiesView {
+            cities: ArrangedColumns::new(Cities(|state| &state.cities), COLUMNS, lens!(State => cities))
+                .resizable(Resizing::Stretch)
+                .proportions(SHARES[GIVEN].iter().copied()),
+            locked: ArrangedColumns::new(Cities(|state| &state.locked), COLUMNS, lens!(State => locked))
+                .resizable(Resizing::Fit),
+            told: Label::new(|state: &State| state.heard.clone()).with_markup_id(),
+        })
+    }
+}
+
+async fn shares<const GIVEN: usize>() -> Tester {
+    let texts = Texts::builder().widget_texts(&["en"]).build().expect("the texts read");
+    let app = App::builder()
+        .mount::<SharesPage<GIVEN>>("/shares")
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<SharesPage<GIVEN>>(()).await;
+    tester
+}
+
+#[tokio::test]
+async fn the_shares_of_the_columns_are_written_as_percents() {
+    let tester = shares::<0>().await;
+    tester.assert_status(StatusCode::OK);
+    let table = written(&tester, "cities");
+    assert!(
+        table.contains(r#"data-antilia-shares="name:50.0000,country:25.0000,river:25.0000""#),
+        "{table}"
+    );
+    assert!(!written(&tester, "locked").contains("data-antilia-shares"));
+}
+
+#[tokio::test]
+async fn shares_of_no_column_or_no_positive_number_do_not_render() {
+    shares::<1>().await.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    shares::<2>().await.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    shares::<3>().await.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    shares::<4>().await.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+}
