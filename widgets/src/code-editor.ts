@@ -79,6 +79,7 @@ import {
 import { announce, type Sends, sendsOf, tellChange } from './shared/editor-sends.ts';
 import { type KeptScroll, keepScroll } from './shared/kept-scroll.ts';
 import { onLeave, onTextHeard } from './shared/leaving.ts';
+import { type Block, stepTop } from './shared/preview-step.ts';
 import { onDiscard, onWritten } from './shared/restored.ts';
 import type { Diagnostic, Parser, SyntaxNode } from 'codemirror';
 
@@ -968,7 +969,7 @@ function draw(host: HTMLElement): void {
 			}
 			later(host, 'scroll');
 			announce(host, 'antilia-code-editor:scroll', { scroll: { ...scroll.at() } });
-			previewsFollow(host, false, 'top');
+			previewsFollow(host, false);
 		},
 		{ passive: true }
 	);
@@ -1071,13 +1072,6 @@ interface PreviewOptions {
 	placeholder: string;
 }
 
-/** A part of the text, rendered as an element of a block. */
-interface Block {
-	from: number;
-	to: number;
-	element: HTMLElement;
-}
-
 interface Preview {
 	options: PreviewOptions;
 	/** The blocks rendered, in the order of the text. */
@@ -1085,8 +1079,10 @@ interface Preview {
 	frame: number;
 	/** Whether the text changed since it was rendered. */
 	stale: boolean;
-	/** Where the preview is to step to once rendered, if anywhere: 'cursor', or 'top' for what the editor scrolled to. */
-	step: 'cursor' | 'top' | null;
+	/** Whether the preview is to come in step with its editor once rendered. */
+	step: boolean;
+	/** Steps the preview as its size changes; none for one not in step. */
+	sizes: ResizeObserver | null;
 }
 
 const previews = new Map<HTMLElement, Preview>();
@@ -1291,7 +1287,7 @@ class Renderer {
 	}
 
 	private mark(node: SyntaxNode, element: HTMLElement): void {
-		this.blocks.push({ from: node.from, to: node.to, element });
+		this.blocks.push({ from: node.from, element });
 	}
 
 	private list(node: SyntaxNode): HTMLElement {
@@ -1385,6 +1381,7 @@ class Renderer {
 		}
 		const row = (from: SyntaxNode, tag: 'th' | 'td'): HTMLTableRowElement => {
 			const tr = document.createElement('tr');
+			this.mark(from, tr);
 			const cells = from.getChildren('TableCell');
 			const count = Math.max(aligns.length, cells.length);
 			for (let at = 0; at < count; at++) {
@@ -1584,49 +1581,51 @@ function renderPreview(element: HTMLElement, preview: Preview): void {
 	element.replaceChildren(content);
 }
 
-/** Scrolls a preview to the part matching the place in its editor: the cursor, or the top of what it shows. */
-function stepPreview(element: HTMLElement, preview: Preview, place: 'cursor' | 'top'): void {
+/** Scrolls a preview to the part matching the place in its editor, unless either is hidden. */
+function stepPreview(element: HTMLElement, preview: Preview): void {
 	const host = followed(preview);
-	const editor = host && editors.get(host);
-	if (!editor || element.getClientRects().length === 0 || editor.view.dom.getClientRects().length === 0) {
+	const view = host && editors.get(host)?.view;
+	if (!view || !hasRoom(element) || !hasRoom(view.scrollDOM)) {
 		return;
 	}
-	const view = editor.view;
-	const scroller = view.scrollDOM.getBoundingClientRect();
-	let position: number;
-	let y: number;
-	if (place === 'cursor') {
-		position = view.state.selection.ranges[view.state.selection.mainIndex]?.head ?? 0;
-		const coords = view.coordsAtPos(position);
-		y = coords ? coords.top - scroller.top : 0;
-	} else {
-		const line = view.lineBlockAtHeight(scroller.top - view.documentTop);
-		position = line.from;
-		y = view.documentTop + line.top - scroller.top;
+	const scroller = view.scrollDOM;
+	const { doc, selection } = view.state;
+	const editorTop = scroller.getBoundingClientRect().top + scroller.clientTop - scroller.scrollTop;
+	const textTop = view.documentTop - editorTop;
+	const previewTop = element.getBoundingClientRect().top + element.clientTop - element.scrollTop;
+	const lineTop = (position: number): number => textTop + view.lineBlockAt(Math.min(position, doc.length)).top;
+	const head = selection.main.head;
+	const coords = view.coordsAtPos(head);
+	const top = stepTop(
+		preview.blocks,
+		{
+			lineEndAt: (height) => doc.lineAt(view.lineBlockAtHeight(height - textTop).from).to,
+			lineTop,
+			blockTop: (block) => block.getBoundingClientRect().top - previewTop,
+			editorHeight: scroller.scrollHeight,
+			previewHeight: element.scrollHeight
+		},
+		{
+			scrollTop: scroller.scrollTop,
+			height: scroller.clientHeight,
+			cursor: coords ? coords.top - editorTop : lineTop(head)
+		},
+		element.clientHeight
+	);
+	if (Math.abs(top - element.scrollTop) >= 1) {
+		element.scrollTop = top;
 	}
-	let block: Block | undefined;
-	for (const each of preview.blocks) {
-		if (each.from > position) {
-			break;
-		}
-		block = each;
-	}
-	if (!block) {
-		element.scrollTop = 0;
-		return;
-	}
-	const top = block.element.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
-	const share = block.to > block.from ? Math.min(1, (position - block.from) / (block.to - block.from)) : 0;
-	element.scrollTop = Math.max(0, top + share * block.element.offsetHeight - Math.max(0, y));
+}
+
+function hasRoom(element: HTMLElement): boolean {
+	return element.clientHeight > 0 && element.clientWidth > 0;
 }
 
 /** Renders a preview, or steps it, a frame later, once the editor has drawn what changed. */
-function schedulePreview(element: HTMLElement, preview: Preview, render: boolean, step: 'cursor' | 'top' | null): void {
-	if (step && preview.options.step) {
-		preview.step = preview.step === 'cursor' || step === 'cursor' ? 'cursor' : 'top';
-	}
+function schedulePreview(element: HTMLElement, preview: Preview, render: boolean, step: boolean): void {
+	preview.step ||= step && preview.options.step;
 	preview.stale ||= render;
-	if (preview.frame > 0 || (!preview.stale && preview.step === null)) {
+	if (preview.frame > 0 || (!preview.stale && !preview.step)) {
 		return;
 	}
 	preview.frame = window.requestAnimationFrame(() => {
@@ -1638,23 +1637,22 @@ function schedulePreview(element: HTMLElement, preview: Preview, render: boolean
 			preview.stale = false;
 			renderPreview(element, preview);
 		}
-		const place = preview.step;
-		preview.step = null;
-		if (place) {
-			stepPreview(element, preview, place);
+		if (preview.step) {
+			preview.step = false;
+			stepPreview(element, preview);
 		}
 	});
 }
 
 /** The previews of the editor `host` follow what changed in it: its text, or where the user is. */
-function previewsFollow(host: HTMLElement, changed: boolean, place: 'cursor' | 'top' = 'cursor'): void {
+function previewsFollow(host: HTMLElement, changed: boolean): void {
 	const key = host.getAttribute(KEY_ATTRIBUTE);
 	if (!key) {
 		return;
 	}
 	for (const [element, preview] of previews) {
 		if (preview.options.editor === key) {
-			schedulePreview(element, preview, changed, place);
+			schedulePreview(element, preview, changed, true);
 		}
 	}
 }
@@ -1667,7 +1665,7 @@ function drawPreview(element: HTMLElement): void {
 	if (!options) {
 		return;
 	}
-	const preview: Preview = { options, blocks: [], frame: 0, stale: false, step: null };
+	const preview: Preview = { options, blocks: [], frame: 0, stale: false, step: false, sizes: null };
 	previews.set(element, preview);
 	renderPreview(element, preview);
 	const scrolled = element.id ? previewScrolls.get(element.id) : undefined;
@@ -1675,7 +1673,11 @@ function drawPreview(element: HTMLElement): void {
 		previewScrolls.delete(element.id);
 		element.scrollTop = scrolled;
 	}
-	schedulePreview(element, preview, false, 'cursor');
+	schedulePreview(element, preview, false, true);
+	if (options.step && options.editor !== null && typeof ResizeObserver === 'function') {
+		preview.sizes = new ResizeObserver(() => schedulePreview(element, preview, false, true));
+		preview.sizes.observe(element);
+	}
 }
 
 function forgetPreview(element: HTMLElement): void {
@@ -1684,6 +1686,7 @@ function forgetPreview(element: HTMLElement): void {
 		if (preview.frame > 0) {
 			window.cancelAnimationFrame(preview.frame);
 		}
+		preview.sizes?.disconnect();
 		if (element.id) {
 			previewScrolls.set(element.id, element.scrollTop);
 		}
@@ -1779,7 +1782,7 @@ function languagesAdded(): void {
 		}
 	}
 	for (const [element, preview] of previews) {
-		schedulePreview(element, preview, true, null);
+		schedulePreview(element, preview, true, true);
 	}
 }
 

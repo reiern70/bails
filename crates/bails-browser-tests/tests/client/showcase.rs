@@ -4291,6 +4291,25 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     ))
     .await;
 
+    // Scrolled to its end, the editor shows the end of the preview, also once the preview is narrower.
+    let at_end = format!(
+        "(() => {{ const preview = {NOTES_PREVIEW}; const room = preview.scrollHeight - preview.clientHeight; \
+         return room > 0 && preview.scrollTop >= room - 2; }})()"
+    );
+    tab.press_ctrl("Home").await;
+    tab.wait_for(&format!("{NOTES_PREVIEW}.scrollTop < 10")).await;
+    tab.run(&format!(
+        "(() => {{ const scroller = {NOTES}.querySelector('.cm-scroller'); scroller.scrollTop = scroller.scrollHeight; }})()"
+    ))
+    .await;
+    tab.wait_for(&at_end).await;
+    let before = tab.eval::<f64>(&format!("{NOTES_PREVIEW}.scrollTop")).await;
+    tab.run(&format!("{NOTES_PREVIEW}.style.width = '50%'")).await;
+    tab.wait_for(&format!("{at_end} && {NOTES_PREVIEW}.scrollTop > {before} + 10"))
+        .await;
+    tab.run(&format!("{NOTES_PREVIEW}.style.width = ''")).await;
+    tab.wait_for(&at_end).await;
+
     // Hidden, the preview leaves the editor all the room; shown again, it is as it was.
     tab.click(&by_path("cases:notes_case:notes_form:toggle_preview")).await;
     tab.wait_for(&format!(
