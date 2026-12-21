@@ -127,6 +127,34 @@
 //! After a form refused its input (#9), what its refusal's handlers announced is heard too, and what the listeners
 //! change in the state goes with the input, as what those handlers change does.
 //!
+//! # Every Ajax answer
+//!
+//! An application that asks for it with [`AppBuilder::announce_ajax_answers`](crate::AppBuilder::announce_ajax_answers)
+//! has Bails announce an [`AjaxAnswer`] to the page as each Ajax answer that updates components is made (#1404), as
+//! Wicket broadcasts its `AjaxRequestTarget`: a component that shows what any event may change, a feedback panel, a
+//! cart's count, a status line, adds itself to every such answer, without the handlers knowing it.
+//!
+//! ```
+//! use bails::{AjaxAnswer, App, ComponentExt, Label};
+//!
+//! struct Cart {
+//!     items: Vec<String>,
+//! }
+//!
+//! let count = Label::new(|cart: &Cart| cart.items.len())
+//!     .with_markup_id()
+//!     .on_announce(|_: &AjaxAnswer, _cart: &mut Cart, cx| cx.add_self());
+//!
+//! let app = App::builder().announce_ajax_answers(true).build();
+//! ```
+//!
+//! It comes for every event that comes by Ajax, a link's click, a behavior's, a form's submit, a timer, an event over
+//! the page's socket, a push's topic, once the handler is done and its announcements were heard, after them, and only
+//! when the answer updates components: not when the browser loads the page's new version, which renders every
+//! component anyway, nor when it goes elsewhere. So a listener that adds itself never turns an answer that would load
+//! the page into one that updates the listener alone. The listeners hear it as any announcement to the
+//! [page](Reach::Page), and may change the state too.
+//!
 //! # Without JavaScript
 //!
 //! An event that comes without the JavaScript client (#131) is heard the same way; the browser then loads the page's
@@ -134,7 +162,8 @@
 //!
 //! # Cost
 //!
-//! A request whose handlers announce nothing pays nothing. An announcement to the page walks the visible and enabled
+//! A request whose handlers announce nothing pays nothing, and so does one of an application that does not ask for
+//! [every Ajax answer](self#every-ajax-answer). An announcement to the page walks the visible and enabled
 //! components once, as a form's submit walks its fields, to find who hears it, and then goes down to each listener.
 //!
 //! Wicket's event sinks also include the session and the request cycle; Bails has the components, the page's root
@@ -156,6 +185,35 @@ pub const MAX_ANNOUNCE_DEPTH: usize = 8;
 /// How many announcements an event makes, its handler's and its listeners' together. One more fails the event (see
 /// [Errors and loops](self#errors-and-loops)).
 pub const MAX_ANNOUNCEMENTS: usize = 64;
+
+/// What Bails announces to the page as an Ajax answer that updates components is made, when the application asks for
+/// it with [`AppBuilder::announce_ajax_answers`](crate::AppBuilder::announce_ajax_answers) (#1404): see
+/// [Every Ajax answer](self#every-ajax-answer). Wicket's `AjaxRequestTarget` as an event's payload; the listener's
+/// context is the target, as for any announcement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AjaxAnswer {
+    event: String,
+    path: ComponentPath,
+}
+
+impl AjaxAnswer {
+    pub(crate) fn new(event: &str, path: &ComponentPath) -> Self {
+        Self {
+            event: event.to_owned(),
+            path: path.clone(),
+        }
+    }
+
+    /// The name of the event answered: `click`, `submit`, `change`, or a script's, or `push` for the topic a push fired.
+    pub fn event(&self) -> &str {
+        &self.event
+    }
+
+    /// The path of the component the event was sent to.
+    pub fn path(&self) -> &ComponentPath {
+        &self.path
+    }
+}
 
 /// Who hears an announcement, and in which order: see [the module](self#when-and-in-which-order).
 #[derive(Clone, Debug, PartialEq, Eq)]

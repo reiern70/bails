@@ -36,6 +36,7 @@ use crate::ajax::{
     AWAY_META, AjaxResponse, BASE_META, CALLS_META, Call, DebugSizes, FORK_META, LINK_KEY_SEPARATOR, PAGE_META,
     REPLACE_META, STATE_FIELD, TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, VEIL_META, Veil, client_url,
 };
+use crate::announce::AjaxAnswer;
 use crate::component::shown;
 use crate::form::{
     Feedback, FormPart, Level, Message, Outside, Panels, PlainFeedback, SentTwice, outside_button, outside_path,
@@ -628,6 +629,15 @@ impl<P: DataPage> PageHandler for PageType<P> {
             crate::announce::deliver(root.as_ref(), &mut page, &mut cx, &app.hears)?;
             if let Some(error) = cx.take_failure() {
                 return Err(error);
+            }
+            // The components that repaint in every Ajax answer that updates components hear that one is made (#1404).
+            if app.announce_ajax_answers && exchange.ajax && cx.updates_components() {
+                cx.announce(AjaxAnswer::new(event.name(), &target));
+                crate::configure::forget();
+                crate::announce::deliver(root.as_ref(), &mut page, &mut cx, &app.hears)?;
+                if let Some(error) = cx.take_failure() {
+                    return Err(error);
+                }
             }
             // The handler may have changed what the access rule's answers for the components hang on (#160).
             if let Some(scope) = crate::current::answered() {

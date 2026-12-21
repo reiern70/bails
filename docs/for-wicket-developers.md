@@ -57,6 +57,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `AjaxLink`, `AjaxFallbackLink`, `AjaxEventBehavior`, `AjaxRequestTarget.add` | `Link`, `ComponentExt::on`, `EventContext::add` |
 | `AjaxRequestTarget.IListener` | `AjaxRequestListener`, `AppBuilder::ajax_request_listener` |
 | `send(sink, Broadcast, payload)`, `onEvent(IEvent)` | `cx.announce(payload)`, `cx.announce_to(Reach, payload)`, `ComponentExt::on_announce` |
+| `onEvent` with the `AjaxRequestTarget` every Ajax request broadcasts | `AppBuilder::announce_ajax_answers(true)` and `.on_announce(\|_: &AjaxAnswer, _, cx\| cx.add_self())`: see [Events between components](#events-between-components-send-and-onevent) |
 | `AjaxCallListener`, `Wicket.Event.subscribe` | `ComponentExt::ajax_call_listener` with `Bails.ajaxCallListener`, `Bails.Event.subscribe` |
 | `AjaxFormComponentUpdatingBehavior` | `ComponentExt::on_update` |
 | `OnChangeAjaxBehavior`, `AjaxFormValidatingBehavior` | `ComponentExt::on_change`, `Form::validating` |
@@ -1401,6 +1402,21 @@ and says in which order the listeners hear and what they can do.
   error rather than run for ever.
 - Wicket's events reach the behaviors of a component too; in Bails what a component's decorations add,
   `.on_announce` among them, is the component's.
+- Wicket broadcasts each Ajax request's `AjaxRequestTarget`, so a component that adds itself in `onEvent` repaints in
+  every Ajax request, whatever sent it. Bails does it once the application asks (#1404), off by default so that an
+  Ajax request walks no page to find the listeners: it announces an `AjaxAnswer` to the page, after the handler's own
+  announcements, for each Ajax answer that updates components; an answer that loads the page anew repaints every
+  component anyway.
+
+  ```rust
+  let count = Label::new(|cart: &Cart| cart.items.len())
+      .with_markup_id()
+      .on_announce(|_: &AjaxAnswer, _cart: &mut Cart, cx| cx.add_self());
+
+  let app = App::builder().announce_ajax_answers(true).build();
+  ```
+
+  From the documentation of [`crates/bails/src/announce.rs`](../crates/bails/src/announce.rs).
 
 ## Walking the components: `visitChildren` and `IVisitor`
 

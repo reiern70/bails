@@ -1535,6 +1535,12 @@ impl<'r> EventContext<'r> {
         self.rejected
     }
 
+    /// Whether the handler kept the page, and sent the browser nowhere else: so far, its Ajax answer updates
+    /// components.
+    pub(crate) fn updates_components(&self) -> bool {
+        self.keep && self.redirect.is_none()
+    }
+
     /// The messages added and the input kept, which the page shows next.
     pub(crate) fn take_feedback(&mut self) -> Feedback {
         std::mem::take(&mut self.feedback)

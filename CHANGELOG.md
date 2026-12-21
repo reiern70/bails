@@ -172,6 +172,11 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   change the state and update themselves. Hidden and disabled components hear nothing; listeners that announce again
   are held to 8 deep and 64 announcements an event. The CRUD panel announces what it wrote, `crud::Changed`, which
   the crud example's line above the panel counts.
+- **Every Ajax answer announced** (#1404): with `AppBuilder::announce_ajax_answers(true)`, Bails announces an
+  `AjaxAnswer` to the page as each Ajax answer that updates components is made, as Wicket broadcasts its
+  `AjaxRequestTarget`, so a feedback panel or a cart's count adds itself to every such answer,
+  `.on_announce(|_: &AjaxAnswer, _, cx| cx.add_self())`. Not for an answer that loads the page or leaves it; off by
+  default, so that an Ajax request walks no page to find its listeners.
 - **Ajax answer** (#770): its `calls` are now `append`, the pair of `prepend`; the JSON key changed, with no alias.
 - **Forms** (#9): conversion, validation, form validators, several buttons, feedback per field, refused input shown
   again; fields that update by Ajax (#64), as the user changes them (`.on_change`), and forms that check their input

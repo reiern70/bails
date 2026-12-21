@@ -216,7 +216,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 pub use ajax::AjaxResponse;
-pub use announce::{Announcement, Reach};
+pub use announce::{AjaxAnswer, Announcement, Reach};
 pub use app::{
     App, AppBuilder, DefaultErrorPages, Document, DuplicateTabs, ErrorPage, ErrorPages, ExpiredPages, PageHost,
     SessionEndGuard,
