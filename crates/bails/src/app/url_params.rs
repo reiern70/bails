@@ -1,6 +1,6 @@
 //! The parameters of a URL as `serde` reads and writes them: a field takes one value, or a list of them (#1384).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt;
 
@@ -365,6 +365,20 @@ enum Cause {
     Other,
 }
 
+thread_local! {
+    /// Why values serde buffered were refused in the present read; serde discards the error of a flattened `Option`.
+    static REFUSALS: RefCell<Vec<Cause>> = const { RefCell::new(Vec::new()) };
+}
+
+impl Cause {
+    fn noted(self) -> Self {
+        if self != Self::Other {
+            REFUSALS.with_borrow_mut(|refusals| refusals.push(self));
+        }
+        self
+    }
+}
+
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.message)
@@ -388,14 +402,15 @@ impl de::Error for ReadError {
                 Unexpected::Str(text) => Cause::Text(text.as_ptr(), text.len()),
                 Unexpected::Seq => Cause::List,
                 _ => Cause::Other,
-            },
+            }
+            .noted(),
         }
     }
 
     fn missing_field(field: &'static str) -> Self {
         Self {
             message: format!("missing field `{field}`"),
-            cause: Cause::Missing(field),
+            cause: Cause::Missing(field).noted(),
         }
     }
 }
@@ -432,14 +447,31 @@ pub(crate) fn read<T: DeserializeOwned>(
     // its fields, so those are read again too, in the next form, when a field refuses the one it was given.
     let mut corrected = None;
     let mut corrections = 0;
+    let mut accepted = None;
+    let mut settled = Vec::new();
     loop {
-        let error = match T::deserialize(ParamsReader {
-            pairs: &pairs,
-            entries: &entries,
-        }) {
-            Err(error) => error,
-            read => return read,
+        let error = match read_entries(&pairs, &entries) {
+            (Err(error), _) => error,
+            (Ok(read), refusals) => {
+                let changed = correct_discarded::<T>(
+                    &pairs,
+                    &mut entries,
+                    segments,
+                    &refusals,
+                    &mut corrected,
+                    &mut corrections,
+                    &mut settled,
+                );
+                if !changed {
+                    return Ok(read);
+                }
+                accepted = Some(read);
+                continue;
+            }
         };
+        if let Some(read) = accepted {
+            return Ok(read);
+        }
         let at = match error.cause {
             Cause::Missing(field) => {
                 let tried = entries
@@ -475,6 +507,103 @@ pub(crate) fn read<T: DeserializeOwned>(
         corrected = Some(at);
         corrections += 1;
     }
+}
+
+/// Reads the entries once, and tells why buffered values were refused, also where serde discarded the error.
+fn read_entries<T: DeserializeOwned>(
+    pairs: &[(&str, &str)],
+    entries: &[Entry<'_>],
+) -> (Result<T, ReadError>, Vec<Cause>) {
+    REFUSALS.with_borrow_mut(Vec::clear);
+    let read = T::deserialize(ParamsReader { pairs, entries });
+    (read, REFUSALS.take())
+}
+
+/// Corrects the entry of one of the `refusals` of a read that succeeded, those of a struct flattened as an `Option`,
+/// and tells whether to read again. `settled` names the parameters that no correction helps.
+fn correct_discarded<'de, T: DeserializeOwned>(
+    pairs: &[(&str, &str)],
+    entries: &mut Vec<Entry<'de>>,
+    segments: &[&str],
+    refusals: &[Cause],
+    corrected: &mut Option<usize>,
+    corrections: &mut usize,
+    settled: &mut Vec<&'de str>,
+) -> bool {
+    // A list refused is the value last corrected, so it comes before the others.
+    if let Some(at) = corrected.filter(|_| refusals.contains(&Cause::List)) {
+        if entries[at].values.is_empty() {
+            settled.push(entries.remove(at).name);
+            *corrected = None;
+            return true;
+        }
+        if let Some(form) = entries[at].next_form(Cause::List) {
+            entries[at].form = form;
+            return true;
+        }
+    }
+    for &cause in refusals {
+        match cause {
+            Cause::Missing(field) => {
+                if settled.contains(&field)
+                    || segments.contains(&field)
+                    || entries.iter().any(|entry| entry.name == field)
+                {
+                    continue;
+                }
+                // The list is an empty one only in a struct that takes another value; without any, it is `None`.
+                let taken = (0..entries.len()).any(|at| {
+                    *corrections < MOST_CORRECTIONS && {
+                        *corrections += 1;
+                        let (read, refusals) = read_without::<T>(pairs, entries, at);
+                        read && !refusals.contains(&cause)
+                    }
+                });
+                if taken {
+                    *corrected = Some(entries.len());
+                    entries.push(Entry {
+                        form: Form::List,
+                        ..Entry::new(field, Vec::new(), Kind::Query)
+                    });
+                    return true;
+                }
+                settled.push(field);
+            }
+            Cause::Text(start, len) => {
+                let Some(at) = entries.iter().position(|entry| entry.holds(start, len)) else {
+                    continue;
+                };
+                let Some(form) = entries[at].next_form(cause) else {
+                    continue;
+                };
+                if settled.contains(&entries[at].name) || *corrections >= MOST_CORRECTIONS {
+                    continue;
+                }
+                *corrections += 1;
+                // An untagged enum discards the errors of its variants too, but not when every one refuses the value.
+                if read_without::<T>(pairs, entries, at).0 {
+                    entries[at].form = form;
+                    *corrected = Some(at);
+                    return true;
+                }
+                settled.push(entries[at].name);
+            }
+            Cause::List | Cause::Other => {}
+        }
+    }
+    false
+}
+
+/// Whether the parameters read with the entry `at` in a form that every field refuses, and the refusals then.
+fn read_without<T: DeserializeOwned>(
+    pairs: &[(&str, &str)],
+    entries: &mut [Entry<'_>],
+    at: usize,
+) -> (bool, Vec<Cause>) {
+    let form = std::mem::replace(&mut entries[at].form, Form::Refused);
+    let (read, refusals) = read_entries::<T>(pairs, entries);
+    entries[at].form = form;
+    (read.is_ok(), refusals)
 }
 
 /// A parameter with all its values.
@@ -529,6 +658,8 @@ enum Form {
     /// A number or a boolean.
     Parsed,
     ParsedList,
+    /// What no field takes.
+    Refused,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -582,7 +713,11 @@ impl<'de> de::MapAccess<'de> for EntriesReader<'de> {
         };
         match self.entry {
             Some((entry, _)) => seed.deserialize(Value::single(&entry.name)).map(Some),
-            None => Ok(None),
+            None => {
+                // The refusals so far are of fields read from the URL itself, whose errors serde does not discard.
+                REFUSALS.with_borrow_mut(Vec::clear);
+                Ok(None)
+            }
         }
     }
 
@@ -715,6 +850,7 @@ impl<'de> Deserializer<'de> for Value<'de> {
             },
             Form::Parsed => Parsed(self.text()?).deserialize_any(visitor),
             Form::List => visitor.visit_seq(SeqDeserializer::new(self.values.iter().map(Value::single))),
+            Form::Refused => visitor.visit_map(MapDeserializer::new(std::iter::empty::<(Value<'de>, Value<'de>)>())),
             Form::ParsedList => visitor.visit_seq(SeqDeserializer::new(self.values.iter().map(|text| Parsed(text)))),
         }
     }
@@ -1139,5 +1275,115 @@ mod tests {
         assert_eq!(read::<Outer<String>>(&path, &[], &["id"]).unwrap().inner.id, "7");
         assert!(read::<Outer<Vec<u32>>>(&path, &[], &["id"]).is_err());
         assert!(read::<Outer<Vec<String>>>(&path, &[], &["id"]).is_err());
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Optional {
+        page: Option<u32>,
+        #[serde(flatten)]
+        range: Option<Range>,
+        #[serde(flatten)]
+        tags: Option<Tags>,
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Range {
+        from: i32,
+        open: bool,
+        size: Vec<u8>,
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Tags {
+        tag: Vec<String>,
+        limit: Option<u8>,
+    }
+
+    #[test]
+    fn a_flattened_option_of_a_struct_takes_lists_and_numbers() {
+        let range = |size: &[u8]| {
+            Some(Range {
+                from: -3,
+                open: true,
+                size: size.to_vec(),
+            })
+        };
+        let tags = |tag: &[&str], limit| {
+            Some(Tags {
+                tag: tag.iter().map(|&tag| tag.to_owned()).collect(),
+                limit,
+            })
+        };
+        for (query, range, tags) in [
+            (
+                "page=2&from=-3&open=true&size=4&size=7&tag=a&tag=5&limit=3",
+                range(&[4, 7]),
+                tags(&["a", "5"], Some(3)),
+            ),
+            ("page=2&from=-3&open=true&size=4", range(&[4]), None),
+            ("page=2&from=-3&open=true", range(&[]), None),
+            ("page=2&tag=", None, tags(&[""], None)),
+            ("page=2&limit=3", None, tags(&[], Some(3))),
+            ("page=2", None, None),
+        ] {
+            let read: Optional = read_query(query).unwrap();
+            assert_eq!((&read.range, &read.tags), (&range, &tags), "{query}");
+            assert_eq!(write(&read), query);
+        }
+    }
+
+    #[test]
+    fn a_flattened_option_of_a_struct_that_refuses_a_value_is_none() {
+        for query in [
+            "from=x&open=true&size=4&tag=a&limit=3",
+            "open=true&size=4&tag=a&limit=3",
+            "from=1&open=true&size=x&tag=a&limit=3",
+            "from=1&from=2&open=true&tag=a&limit=3",
+        ] {
+            let read: Optional = read_query(query).unwrap();
+            assert_eq!(read.range, None, "{query}");
+            assert_eq!(read.tags.unwrap().limit, Some(3), "{query}");
+        }
+        assert!(read_query::<Optional>("page=x&from=1&open=true").is_err());
+
+        let many: String = (0..=2 * MOST_CORRECTIONS).map(|n| format!("&n{n}=a")).collect();
+        assert!(read_query::<Optional>(&format!("page=1{many}")).is_ok());
+    }
+
+    #[test]
+    fn a_flattened_option_takes_the_segments_of_the_path() {
+        #[derive(Debug, Deserialize)]
+        struct Outer<T> {
+            #[serde(flatten)]
+            inner: Option<Inner<T>>,
+        }
+        #[derive(Debug, Deserialize)]
+        struct Inner<T> {
+            id: T,
+        }
+        let path = [("id".to_owned(), "7".to_owned())];
+        assert_eq!(read::<Outer<u32>>(&path, &[], &["id"]).unwrap().inner.unwrap().id, 7);
+        assert!(read::<Outer<Vec<u32>>>(&path, &[], &["id"]).unwrap().inner.is_none());
+        assert!(read::<Outer<Vec<u32>>>(&[], &[], &["id"]).unwrap().inner.is_none());
+    }
+
+    #[test]
+    fn a_flattened_untagged_enum_keeps_the_variant_that_took_the_text() {
+        #[derive(Debug, Deserialize)]
+        struct Outer {
+            #[serde(flatten)]
+            by: By,
+        }
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(untagged)]
+        enum By {
+            Tags { tag: Vec<String> },
+            Id { id: u32 },
+            Name { id: String },
+        }
+        let path = [("id".to_owned(), "7".to_owned())];
+        let name = By::Name { id: "7".to_owned() };
+        assert_eq!(read::<Outer>(&path, &[], &["id"]).unwrap().by, name);
+        assert_eq!(read_query::<Outer>("id=7").unwrap().by, name);
     }
 }
