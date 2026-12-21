@@ -47,7 +47,6 @@ import {
 	TextNode,
 	TextSelection,
 	TiptapNode,
-	TrailingNode,
 	Underline,
 	UndoRedo,
 	type Chain,
@@ -689,8 +688,7 @@ function extensionsOf(options: Options): unknown[] {
 		HardBreak,
 		UndoRedo,
 		Dropcursor.configure({ class: 'antilia-rich-text-drop-cursor', color: false }),
-		Gapcursor,
-		TrailingNode
+		Gapcursor
 	];
 	const optional: Array<[string, unknown]> = [
 		['bold', Bold],
@@ -1111,6 +1109,11 @@ function toolKey(rich: RichEditor, event: KeyboardEvent): boolean {
 /** The tools putting something into the text, which can go wherever the cursor is. */
 const INSERTING_TOOLS = new Set(['image', 'storedImage', 'attachment']);
 
+/** `chain`, taking the mark `name` away first if the editor has it. */
+function without(editor: Editor, chain: Chain, name: string): Chain {
+	return editor.schema.marks[name] ? chain.unsetMark(name) : chain;
+}
+
 /** Runs the command of a tool without a menu, or tells whether it can run with `check`. */
 function command(editor: Editor, tool: string, check: boolean): boolean {
 	const alignments: Record<string, string | null> = {
@@ -1129,8 +1132,8 @@ function command(editor: Editor, tool: string, check: boolean): boolean {
 		underline: () => chain.toggleUnderline(),
 		strike: () => chain.toggleStrike(),
 		code: () => chain.toggleCode(),
-		superscript: () => chain.toggleSuperscript(),
-		subscript: () => chain.toggleSubscript(),
+		superscript: () => without(editor, chain, 'subscript').toggleSuperscript(),
+		subscript: () => without(editor, chain, 'superscript').toggleSubscript(),
 		bulletList: () => chain.toggleBulletList(),
 		orderedList: () => chain.toggleOrderedList(),
 		taskList: () => chain.toggleTaskList(),
@@ -1810,16 +1813,9 @@ function documentOf(editor: Editor, options: Options, text: string): PmNode {
 	return SchemaParser.fromSchema(editor.schema).parse(read.body);
 }
 
-/** Whether the text differs from the one last saved, but for the empty paragraph the editor adds after the last block. */
+/** Whether the text differs from the one last saved. */
 function isModified(rich: RichEditor): boolean {
-	const { doc } = rich.editor.state;
-	const { saved, savedDoc } = rich;
-	if (doc.eq(savedDoc) || textOf(rich.editor, rich.options) === saved) {
-		return false;
-	}
-	const last = doc.lastChild;
-	const added = last?.type.name === 'paragraph' && last.content.size === 0 && savedDoc.lastChild?.type.name !== 'paragraph';
-	return !(added && doc.cut(0, doc.content.size - last.nodeSize).eq(savedDoc));
+	return !rich.editor.state.doc.eq(rich.savedDoc) && textOf(rich.editor, rich.options) !== rich.saved;
 }
 
 /** Tells whether the text has changes not saved, as data-modified on the editor's element. */
