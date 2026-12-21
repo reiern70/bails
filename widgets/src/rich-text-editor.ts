@@ -60,6 +60,7 @@ import { imageSize, imageType } from './shared/image-headers.ts';
 import { announce, type Sends, sendsOf, tellChange } from './shared/editor-sends.ts';
 import { type KeptScroll, keepScroll } from './shared/kept-scroll.ts';
 import { onLeave, onTextHeard } from './shared/leaving.ts';
+import { onDiscard, onWritten } from './shared/restored.ts';
 import { countName, counted, countPasted, type Counted, LOSSES, lossesOf, lostOf, type Loss, stylesToElements, withoutInlineAttributes } from './shared/pasted-html.ts';
 import { onlyPicture } from './shared/pasted-picture.ts';
 
@@ -209,6 +210,8 @@ interface RichEditor {
 	editor: Editor;
 	host: HTMLElement;
 	area: HTMLTextAreaElement;
+	/** The text the editor last put into its text area, or found there. */
+	written: string;
 	content: HTMLElement;
 	scroll: KeptScroll;
 	toolbar: HTMLElement | null;
@@ -1695,6 +1698,30 @@ function wire(rich: RichEditor): void {
 	);
 }
 
+/** Shows the text of the text area in the editor, as its schema reads it. */
+function takeText(rich: RichEditor): void {
+	const contentType = rich.options.format === 'markdown' ? 'markdown' : 'html';
+	rich.editor.chain().setContent(rich.area.value, { contentType }).run();
+}
+
+/** Shows the text the page was written with again, as the user dropped the changes. */
+function restore(host: HTMLElement): void {
+	const rich = editors.get(host);
+	if (!rich) {
+		return;
+	}
+	const { area } = rich;
+	area.value = area.defaultValue;
+	const text = area.value;
+	if (text !== rich.written) {
+		takeText(rich);
+		// As the page was written, not as the editor writes it, so the window has no changes left.
+		area.value = text;
+		rich.written = text;
+		announce(host, 'antilia-rich-text-editor:discard');
+	}
+}
+
 function draw(host: HTMLElement): void {
 	if (editors.has(host)) {
 		return;
@@ -1798,6 +1825,7 @@ function draw(host: HTMLElement): void {
 		onUpdate: () => {
 			if (rich) {
 				area.value = textOf(rich.editor, rich.options);
+				rich.written = area.value;
 				if (!rich.pasting) {
 					notice(rich, '');
 				}
@@ -1835,6 +1863,7 @@ function draw(host: HTMLElement): void {
 		editor,
 		host,
 		area,
+		written: text,
 		content,
 		scroll: keepScroll(content, { top: shown.top, left: shown.left }, (restore) => window.requestAnimationFrame(restore)),
 		toolbar,
@@ -1873,6 +1902,8 @@ function draw(host: HTMLElement): void {
 			: null
 	};
 	editors.set(host, rich);
+	const taking = rich;
+	onWritten(area, () => taking.written, () => takeText(taking));
 	scheduleCheck(rich, 0);
 	if (shown.anchor > 0 || shown.head > 0) {
 		const doc = editor.state.doc;
@@ -3806,6 +3837,7 @@ function start(): void {
 	document.addEventListener('focusout', focusout);
 	document.addEventListener('pointerdown', pointerdown);
 	document.addEventListener('click', click);
+	onDiscard(() => editors.keys(), restore);
 	window.addEventListener('pagehide', () => editors.forEach((_, host) => announce(host, 'antilia-rich-text-editor:leave')));
 	document.addEventListener(EXTENSIONS_ADDED, () => scan(document));
 	const bails = window.Bails;

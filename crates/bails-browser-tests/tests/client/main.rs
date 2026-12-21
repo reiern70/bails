@@ -55,6 +55,7 @@ mod dropdown;
 mod duplicate_tabs;
 mod editable_label;
 mod editor_refused;
+mod editor_restored;
 mod editor_scroll;
 mod editor_sends;
 mod examples;
