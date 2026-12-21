@@ -707,6 +707,10 @@ impl<S, D> Submitter<Loaded<S, D>> for SubmitterInState<'_, S> {
         self.0.validates()
     }
 
+    fn kept_input(&self) -> Option<Vec<String>> {
+        self.0.kept_input()
+    }
+
     fn form(&self) -> Option<String> {
         self.0.form()
     }
@@ -726,6 +730,13 @@ impl<S, D, C: Component<S>> Submitter<Loaded<S, D>> for InState<C> {
         match self.0.form_part() {
             Some(FormPart::Button(button)) => button.validates(),
             _ => true,
+        }
+    }
+
+    fn kept_input(&self) -> Option<Vec<String>> {
+        match self.0.form_part() {
+            Some(FormPart::Button(button)) => button.kept_input(),
+            _ => None,
         }
     }
 
