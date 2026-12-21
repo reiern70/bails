@@ -245,6 +245,10 @@ where
         self.editor.carries(handle)
     }
 
+    fn timers(&self) -> usize {
+        self.editor.timers()
+    }
+
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
         self.editor.presence(state, presence, cx);
     }

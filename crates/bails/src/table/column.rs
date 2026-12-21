@@ -723,6 +723,10 @@ impl<S> Component<S> for Attributed<'_, S> {
         self.inner.carries(handle)
     }
 
+    fn timers(&self) -> usize {
+        self.inner.timers()
+    }
+
     fn control_id(&self, id: String) -> String {
         self.inner.control_id(id)
     }

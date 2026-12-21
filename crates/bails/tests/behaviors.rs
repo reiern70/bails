@@ -450,12 +450,6 @@ fn only_a_behavior_that_hears_its_removal_is_looked_for() {
 }
 
 #[test]
-#[should_panic(expected = "a component has one timer")]
-fn a_component_has_one_timer_with_its_behaviors() {
-    let _ = Label::new(Constant(1)).with_behavior(Ticking).with_behavior(Ticking);
-}
-
-#[test]
 #[should_panic(expected = "starts the names of the behaviors' own")]
 fn a_components_resource_takes_no_behaviors_name() {
     let _ =

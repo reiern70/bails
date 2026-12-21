@@ -520,6 +520,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         self.0.carries(handle)
     }
 
+    fn timers(&self) -> usize {
+        self.0.timers()
+    }
+
     fn control_id(&self, id: String) -> String {
         self.0.control_id(id)
     }
@@ -908,6 +912,10 @@ impl<S> Component<S> for Held<'_, S> {
 
     fn carries(&self, handle: crate::Handle) -> bool {
         self.child.component().carries(handle)
+    }
+
+    fn timers(&self) -> usize {
+        self.child.component().timers()
     }
 
     fn control_id(&self, id: String) -> String {

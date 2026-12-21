@@ -1549,6 +1549,10 @@ impl<S> Component<S> for Slot<'_, S> {
         self.placed.content.component().carries(handle)
     }
 
+    fn timers(&self) -> usize {
+        self.placed.content.component().timers()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let Placed {
             key,

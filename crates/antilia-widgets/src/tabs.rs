@@ -1834,6 +1834,10 @@ impl<S> Component<S> for Panel<'_, S> {
         self.inner.component().carries(handle)
     }
 
+    fn timers(&self) -> usize {
+        self.inner.component().timers()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let tabs = cx.path().parent().unwrap_or_else(ComponentPath::root);
         let button = button_id(&tabs_id(self.tabs, &tabs), &self.key);

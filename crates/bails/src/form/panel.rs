@@ -395,6 +395,10 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Component<S> for Inside<'_, S, P
         self.child.component().carries(handle)
     }
 
+    fn timers(&self) -> usize {
+        self.child.component().timers()
+    }
+
     fn control_id(&self, id: String) -> String {
         self.child.component().control_id(id)
     }

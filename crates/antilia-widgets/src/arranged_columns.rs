@@ -282,6 +282,10 @@ where
         self.inner.carries(handle)
     }
 
+    fn timers(&self) -> usize {
+        self.inner.timers()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let refused = |why: &str| Error::new(ErrorKind::Internal, format!("{}: {why}", markup.location()));
         let own = markup
