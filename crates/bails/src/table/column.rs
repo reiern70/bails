@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::fmt::Display;
 use std::marker::PhantomData;
 
-use super::{Parts, ancestor, part, text};
+use super::{Parts, TagAttributes, ancestor, part, text};
 use crate::{
     Binding, Child, Component, ComponentExt, Constant, EventContext, Given, Label, Link, Markup, Model, Place, Reach,
     RenderContext, Result, TextField,
@@ -29,6 +29,14 @@ pub trait Column<S, R>: Send + Sync {
         self.id()
     }
 
+    /// The component the column's header shows in place of the text [`header`](Self::header) names (#1389), as an icon
+    /// with a tooltip, or the check box that checks the whole page; `None`, the default, for that text. It renders into
+    /// a `<span>`, at `<table>:top:headers:<column's id>`, or, for a column that [sorts](Self::sort) the rows, inside
+    /// the link that sorts them, at `<table>:top:headers:<column's id>:title`, where it can hold no link nor field.
+    fn header_component(&self) -> Option<&dyn Component<S>> {
+        None
+    }
+
     /// The key a click on the column's header sorts the rows by, up and then down, as the table's provider knows it
     /// ([`Sort`](crate::data::Sort)); `None`, the default, for a column that does not sort them. The key comes from
     /// the code, never from the request, so a provider can trust it.
@@ -39,6 +47,12 @@ pub trait Column<S, R>: Send + Sync {
     /// The CSS class of the column's cells and of its header.
     fn css_class(&self) -> Option<&str> {
         None
+    }
+
+    /// The classes and attributes of the `<td>` that shows `row` in the column (#1389), after
+    /// [`css_class`](Self::css_class); none by default.
+    fn cell_attributes(&self, _row: &R) -> TagAttributes {
+        TagAttributes::new()
     }
 
     /// The component that shows `row` in the column's cell: it renders inside the cell's `<td>`, into a `<span>`, as a
@@ -64,13 +78,18 @@ pub enum Filter<'a, S> {
 }
 
 /// What every built-in column holds besides its cells.
-struct Base<S> {
+struct Base<S, R> {
     id: Cow<'static, str>,
     header: Option<Cow<'static, str>>,
+    header_component: Option<Box<dyn Component<S>>>,
     sort: Option<Cow<'static, str>>,
     class: Option<Cow<'static, str>>,
+    attributes: Option<Box<CellAttributes<R>>>,
     filter: Option<Stored<S>>,
 }
+
+/// What gives the attributes of a row's cell.
+type CellAttributes<R> = dyn Fn(&R) -> TagAttributes + Send + Sync;
 
 /// The filter a built-in column holds.
 enum Stored<S> {
@@ -78,13 +97,15 @@ enum Stored<S> {
     Buttons,
 }
 
-impl<S> Base<S> {
+impl<S, R> Base<S, R> {
     fn new(id: Cow<'static, str>) -> Self {
         Self {
             id,
             header: None,
+            header_component: None,
             sort: None,
             class: None,
+            attributes: None,
             filter: None,
         }
     }
@@ -110,6 +131,13 @@ macro_rules! builders {
             self
         }
 
+        /// The same column, whose header shows `component` in place of its text
+        /// ([`Column::header_component`]).
+        pub fn header_component(mut self, component: impl Component<S> + 'static) -> Self {
+            self.base.header_component = Some(Box::new(component));
+            self
+        }
+
         /// The same column, whose header sorts the rows by `key` when it is clicked, up and then down: a key of the
         /// table's provider ([`Sort`](crate::data::Sort)).
         pub fn sortable(mut self, key: impl Into<Cow<'static, str>>) -> Self {
@@ -120,6 +148,12 @@ macro_rules! builders {
         /// The same column, whose cells and header have the CSS class `class`.
         pub fn class(mut self, class: impl Into<Cow<'static, str>>) -> Self {
             self.base.class = Some(class.into());
+            self
+        }
+
+        /// The same column, whose cells' `<td>`s have the classes and attributes `attributes` gives for their rows.
+        pub fn cell_attributes(mut self, attributes: impl Fn(&R) -> TagAttributes + Send + Sync + 'static) -> Self {
+            self.base.attributes = Some(Box::new(attributes));
             self
         }
 
@@ -150,6 +184,18 @@ macro_rules! base_column {
             self.base.header()
         }
 
+        fn header_component(&self) -> Option<&dyn Component<S>> {
+            self.base.header_component.as_deref()
+        }
+
+        fn cell_attributes(&self, row: &R) -> TagAttributes {
+            self.base
+                .attributes
+                .as_ref()
+                .map(|of| of(row))
+                .unwrap_or_default()
+        }
+
         fn sort(&self) -> Option<&str> {
             self.base.sort.as_deref()
         }
@@ -175,7 +221,7 @@ macro_rules! base_column {
 /// let name = PropertyColumn::<Shown, Customer, _>::new("name", lens!(Customer => name)).sortable("name");
 /// ```
 pub struct PropertyColumn<S, R, M> {
-    base: Base<S>,
+    base: Base<S, R>,
     model: M,
     row: PhantomData<fn(&R)>,
 }
@@ -238,7 +284,7 @@ enum LinkText<R> {
 /// });
 /// ```
 pub struct LinkColumn<S, R> {
-    base: Base<S>,
+    base: Base<S, R>,
     handler: Box<RowHandler<S, R>>,
     text: LinkText<R>,
     button: bool,
@@ -377,7 +423,7 @@ type CellBuilder<S, R> = dyn Fn(&R) -> Box<dyn Component<S>> + Send + Sync;
 /// # let _: &dyn bails::table::Column<Shown, Customer> = &vip;
 /// ```
 pub struct PanelColumn<S, R> {
-    base: Base<S>,
+    base: Base<S, R>,
     build: Box<CellBuilder<S, R>>,
 }
 
