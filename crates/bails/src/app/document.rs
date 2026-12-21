@@ -137,7 +137,7 @@ impl Outside<'_> {
 
 /// Keeps what was first asked of the events and resources of the components, which have no URL.
 #[derive(Default)]
-struct NoEvents(OnceLock<String>);
+pub(super) struct NoEvents(pub(super) OnceLock<String>);
 
 impl EventUrls for NoEvents {
     fn event_url(&self, path: &ComponentPath, event: &str) -> String {

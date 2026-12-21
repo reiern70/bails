@@ -175,6 +175,7 @@ pub(crate) mod security;
 mod session_end;
 pub(crate) mod sites;
 pub(crate) mod socket;
+mod stateless;
 mod tabs;
 pub(crate) mod updates;
 mod url_params;
@@ -3299,6 +3300,8 @@ impl Inner {
             && opened.is_ok()
             && !resource
             && prefix::is_own_navigation(&exchange.parts, ajax)
+            // A stateless page starts no session to keep it in (#1381).
+            && !(exchange.new_session() && mounted.as_ref().is_some_and(|(route, _)| route.is_stateless()))
         {
             keep_url_language(&exchange, language);
         }
@@ -3485,6 +3488,23 @@ impl Inner {
                 .headers_mut()
                 .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             response.headers_mut().append(SET_COOKIE, cookie);
+        }
+        // Caches share an answer that is nobody's alone (#1381).
+        if response
+            .extensions_mut()
+            .remove::<crate::page_answer::Shared>()
+            .is_some()
+        {
+            let personal = exchange.session.is_personal()
+                || exchange.session.cookies().chosen_language().is_some()
+                || exchange.parts.headers.contains_key(http::header::AUTHORIZATION)
+                || response.headers().contains_key(SET_COOKIE);
+            let headers = response.headers_mut();
+            if personal {
+                headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            } else {
+                headers.append(http::header::VARY, HeaderValue::from_static("accept-language, cookie"));
+            }
         }
         response
     }
@@ -4106,7 +4126,7 @@ impl Inner {
     /// The error page `html`, subscribed to the application's topic of development with live reload (#291): only when
     /// the request asked for a page, not for an event a reload would run again, and the browser keeps its session.
     fn reloading(&self, exchange: &Exchange, html: String) -> String {
-        let (Some(live), Some(started)) = (&self.live_reload, &exchange.started) else {
+        let Some(started) = &exchange.started else {
             return html;
         };
         let parts = &exchange.parts;
@@ -4114,8 +4134,21 @@ impl Inner {
             && !exchange.resource
             && !form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
                 .any(|(name, _)| name == EVENT_PARAM);
-        if !asks_page || !exchange.session.lock().outlives_failure() {
+        if !asks_page {
             return html;
+        }
+        match self.live_tokens(exchange, started) {
+            Some((token, mark)) => pages::with_live_reload(html, &token, &mark, exchange.nonce(), self.base.as_ref()),
+            None => html,
+        }
+    }
+
+    /// The push token and the mark, `started`, with which an answer without a stored page reloads as a file changes
+    /// (#291): only with live reload, when the browser keeps its session.
+    pub(super) fn live_tokens(&self, exchange: &Exchange, started: &push::Mark) -> Option<(String, String)> {
+        let live = self.live_reload.as_ref()?;
+        if !exchange.session.lock().outlives_failure() {
+            return None;
         }
         let instance = InstanceId::generate();
         let params = security::push_params(None).expect("no parameters fit a token");
@@ -4124,7 +4157,7 @@ impl Inner {
             .push_token(instance, MountId::ERROR_PAGE, &params, &live.topic);
         let session = SessionKey::new(security::session_key(&self.secret, &exchange.session_id()));
         let mark = security::push_mark(&self.secret, &session, instance, &started.to_string());
-        pages::with_live_reload(html, &token, &mark, exchange.nonce(), self.base.as_ref())
+        Some((token, mark))
     }
 
     /// Logs `failure` of the request of `exchange`, unless it was logged where it was caught, as a panic is (#156), and
