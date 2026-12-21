@@ -3689,7 +3689,7 @@ async fn the_rich_text_editor_highlights_the_code_in_the_language_its_menu_choos
     let (_server, browser, tab) = page("/rich-text-editor").await;
     let code = format!("{ARTICLE}.querySelector('.antilia-rich-text-content pre')");
     tab.wait_for(&format!(
-        "{code}?.dataset.antiliaLanguage === 'java' && {code}.querySelector('.tok-keyword')?.textContent === 'record' \
+        "{code}?.dataset.antiliaLanguage === 'Java' && {code}.querySelector('.tok-keyword')?.textContent === 'record' \
          && {code}.querySelector('.tok-comment')?.textContent === '/** A bird we saw, and how many. */' \
          && byPath('cases:article_case:saved:view')?.querySelector('pre .tok-typeName')?.textContent === 'Sighting'"
     ))
@@ -3714,7 +3714,7 @@ async fn the_rich_text_editor_highlights_the_code_in_the_language_its_menu_choos
     ))
     .await;
     tab.wait_for(&format!(
-        "{code}?.dataset.antiliaLanguage === 'json' && {code}.querySelector('.tok-keyword') === null && \
+        "{code}?.dataset.antiliaLanguage === 'JSON' && {code}.querySelector('.tok-keyword') === null && \
          {code}.firstElementChild?.className === 'language-json'"
     ))
     .await;

@@ -190,7 +190,9 @@ declare module 'tiptap' {
 	/** ProseMirror's parser of a schema. */
 	const SchemaParser: { fromSchema(schema: unknown): { parse(dom: ParentNode): PmNode; parseSlice(dom: ParentNode, how: unknown): unknown } };
 
-	const TextSelection: { between(anchor: unknown, head: unknown): unknown };
+	class TextSelection {
+		static between(anchor: unknown, head: unknown): unknown;
+	}
 
 	/** A widget of ProseMirror's, drawn at a position of the text without being of it. */
 	interface Decoration {
