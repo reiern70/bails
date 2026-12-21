@@ -3063,9 +3063,21 @@ async fn a_desktops_grid_edits_a_user_by_its_last_name_and_asks_before_its_windo
     tab.wait_for(&format!("!{bean}.hidden && {bean}.hasAttribute('data-active')"))
         .await;
     // What is typed in the search is nothing to lose.
-    tab.click(&in_window("bean", "input[name$='text']")).await;
+    let search = in_window("bean", "input[name$='text']");
+    tab.run(&format!(
+        "(() => {{ const search = document.querySelector({search:?}); const events = Bails.Event; \
+         search.addEventListener('input', () => {{ window.typed = performance.now(); }}); \
+         events.subscribe(events.Topic.AJAX_CALL_BEFORE, (_event, call) => \
+         {{ if (call?.c === search.id) window.asked = performance.now(); }}); \
+         events.subscribe(events.Topic.AJAX_CALL_DONE, (_event, call) => \
+         {{ if (call?.c === search.id) window.found = window.asked; }}); }})()"
+    ))
+    .await;
+    tab.click(&search).await;
     tab.type_text("al").await;
     assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
+    // As a user waits for the rows found: an answer that redraws them under the pointer takes the click (#1259).
+    tab.wait_for("window.found > window.typed").await;
 
     let field = "document.querySelector('.user-edit input')";
     let form_open = format!("{field} !== null && {field}.checkVisibility()");
