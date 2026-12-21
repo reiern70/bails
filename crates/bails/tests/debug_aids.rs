@@ -445,7 +445,10 @@ async fn the_panel_tells_the_components_rendered_and_what_each_took() {
         ]
     );
     assert_eq!(page.left_out, 0);
-    assert!(at(&page, "").type_name.starts_with("debug_aids::PanelView<"), "{page:?}");
+    assert!(
+        at(&page, "").type_name.starts_with("debug_aids::PanelView<"),
+        "{page:?}"
+    );
     assert!(at(&page, "").location.ends_with("debug_panel.html"), "{page:?}");
     let secret = at(&page, "group:secret");
     assert!(secret.type_name.contains("Label"), "{secret:?}");

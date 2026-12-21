@@ -122,13 +122,15 @@ describe('the panel of the components', () => {
 
 		button('Pick').click();
 		const shield = document.querySelector(`.${PICK_CLASS}`)!;
-		document.elementsFromPoint = () => [shield, document.getElementById('b')!, document.getElementById('t')!];
+		expect(document.querySelector<HTMLElement>(`.${PANEL_CLASS}`)!.hidden, 'the panel leaves the page to the pointer').toBe(true);
+		document.elementsFromPoint = () => [shield, document.querySelector(`.${BAR_CLASS} span`)!, document.getElementById('b')!, document.getElementById('t')!];
 		shield.dispatchEvent(new MouseEvent('mousemove'));
 		expect(marked()).toEqual(['t']);
 		shield.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
 		expect(heard).not.toHaveBeenCalled();
 		expect(document.querySelector(`.${PICK_CLASS}`)).toBeNull();
+		expect(document.querySelector<HTMLElement>(`.${PANEL_CLASS}`)!.hidden).toBe(false);
 		expect(paths()).toHaveLength(5);
 		expect(document.activeElement).toBe(rows()[4]!.querySelector('button'));
 

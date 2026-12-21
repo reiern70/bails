@@ -99,10 +99,12 @@ async fn the_panel_marks_a_row_s_element_and_finds_the_row_of_one_picked() {
         "the page heard the click"
     );
 
-    // An event's answer puts what it rendered in the tree.
+    // An event's answer puts what it rendered in the tree; the open panel would cover the button.
+    tab.click(".bails-debug-bar button[aria-expanded]").await;
     tab.click(&by_path("ajax:increment")).await;
     tab.wait_for("document.querySelector('.bails-debug-bar span').textContent.endsWith(' · version 1')")
         .await;
+    tab.click(".bails-debug-bar button[aria-expanded]").await;
     let latest: usize = tab
         .eval("document.querySelectorAll('.bails-debug-latest').length")
         .await;

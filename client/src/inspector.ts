@@ -240,12 +240,11 @@ export class Inspector {
 	}
 
 	#open(open: boolean): void {
+		this.stop();
 		this.panel.hidden = !open;
 		this.toggle.setAttribute('aria-expanded', String(open));
 		if (open) {
 			this.#show(this.#view);
-		} else {
-			this.stop();
 		}
 	}
 
@@ -299,8 +298,12 @@ export class Inspector {
 		}
 	}
 
-	/** Covers the page while an element is picked, so that the page hears nothing of it. */
+	/** Covers the page while an element is picked, so that the page hears nothing of it, and hides the panel over it. */
 	#picking(picking: boolean): void {
+		if (picking === this.#shield.isConnected) {
+			return;
+		}
+		this.panel.hidden = picking;
 		this.#pick.setAttribute('aria-pressed', String(picking));
 		if (picking) {
 			this.panel.after(this.#shield);
@@ -308,7 +311,7 @@ export class Inspector {
 		} else {
 			this.#shield.remove();
 			this.#document.removeEventListener('keydown', this.#escape, true);
-			this.#mark(null);
+			this.#show(this.#view);
 		}
 	}
 
@@ -320,9 +323,9 @@ export class Inspector {
 		}
 	};
 
-	/** The path of the component whose element is under the pointer, of those the panel has; `null` for none. */
+	/** The path of the component whose element is under the pointer, below the bar, of those the panel has; `null` for none. */
 	#at({ clientX, clientY }: MouseEvent): string | null {
-		const under = this.#document.elementsFromPoint(clientX, clientY).find((element) => element !== this.#shield);
+		const under = this.#document.elementsFromPoint(clientX, clientY).find((element) => !this.#shield.parentElement?.contains(element));
 		const known = new Set(this.#page.map(({ path }) => path));
 		for (let element = under ?? null; element; element = element.parentElement) {
 			const path = element.getAttribute(PATH_ATTRIBUTE);
