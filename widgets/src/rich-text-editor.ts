@@ -53,6 +53,7 @@ import {
 	type Chain,
 	type EditorState,
 	type EditorView,
+	type PmNode,
 	type Transaction
 } from 'tiptap';
 import { highlight } from './shared/code-highlight.ts';
@@ -66,6 +67,21 @@ import { onlyPicture } from './shared/pasted-picture.ts';
 
 /** An editor's element, its options as JSON. */
 const HOST = '[data-antilia-rich-text-editor]';
+
+/** The attribute of the text last saved, which the server writes while the text differs from it. */
+const SAVED_ATTRIBUTE = 'data-antilia-rich-text-saved';
+
+/** The attribute of whether the text has changes not saved, which the tabs and the desktop read. */
+const MODIFIED_ATTRIBUTE = 'data-modified';
+
+/** The attribute of the editor's key, which the server names it by. */
+const KEY_ATTRIBUTE = 'data-antilia-rich-text-key';
+
+/** The most characters of a key. */
+const MOST_KEY = 1000;
+
+/** The function the server calls once it saved an editor's text: `(key, text)`. */
+const SAVED_CALL = 'antilia-rich-text-editor-saved';
 
 /** The class of an editor Tiptap draws. */
 const DRAWN = 'antilia-rich-text-editor';
@@ -212,6 +228,9 @@ interface RichEditor {
 	area: HTMLTextAreaElement;
 	/** The text the editor last put into its text area, or found there. */
 	written: string;
+	/** The text last saved, or the one the page was written with, and its document as the schema reads it. */
+	saved: string;
+	savedDoc: PmNode;
 	content: HTMLElement;
 	scroll: KeptScroll;
 	toolbar: HTMLElement | null;
@@ -1704,18 +1723,66 @@ function takeText(rich: RichEditor): void {
 	rich.editor.chain().setContent(rich.area.value, { contentType }).run();
 }
 
-/** Shows the text the page was written with again, as the user dropped the changes. */
+/** The document of `text`, as the editor's schema reads it. */
+function documentOf(editor: Editor, options: Options, text: string): PmNode {
+	if (options.format === 'markdown' && editor.markdown && text.trim()) {
+		return editor.schema.nodeFromJSON(editor.markdown.parse(text));
+	}
+	// A document of its own, which runs no script and loads nothing.
+	const read = new DOMParser().parseFromString(text, 'text/html');
+	return SchemaParser.fromSchema(editor.schema).parse(read.body);
+}
+
+/** Whether the text differs from the one last saved, but for the empty paragraph the editor adds after the last block. */
+function isModified(rich: RichEditor): boolean {
+	const { doc } = rich.editor.state;
+	const { saved, savedDoc } = rich;
+	if (doc.eq(savedDoc) || textOf(rich.editor, rich.options) === saved) {
+		return false;
+	}
+	const last = doc.lastChild;
+	const added = last?.type.name === 'paragraph' && last.content.size === 0 && savedDoc.lastChild?.type.name !== 'paragraph';
+	return !(added && doc.cut(0, doc.content.size - last.nodeSize).eq(savedDoc));
+}
+
+/** Tells whether the text has changes not saved, as data-modified on the editor's element. */
+function showModified(rich: RichEditor): void {
+	const modified = isModified(rich);
+	const told = rich.host.getAttribute(MODIFIED_ATTRIBUTE) === 'true';
+	rich.host.setAttribute(MODIFIED_ATTRIBUTE, String(modified));
+	if (told !== modified) {
+		// The tabs count the changes of their panels again.
+		rich.area.dispatchEvent(new Event('input', { bubbles: true }));
+		announce(rich.host, 'antilia-rich-text-editor:modified', { modified });
+	}
+}
+
+/** The server saved the text of the editor `key`, which it gives. */
+function savedCall(key: unknown, text: unknown): void {
+	if (typeof key !== 'string' || key === '' || key.length > MOST_KEY || typeof text !== 'string') {
+		return;
+	}
+	const host = document.querySelector<HTMLElement>(`${HOST}[${KEY_ATTRIBUTE}="${CSS.escape(key)}"]`);
+	const rich = host && editors.get(host);
+	if (rich) {
+		rich.saved = text;
+		rich.savedDoc = documentOf(rich.editor, rich.options, text);
+		showModified(rich);
+	}
+}
+
+/** Shows the text last saved again, or the one the page was written with, as the user dropped the changes. */
 function restore(host: HTMLElement): void {
 	const rich = editors.get(host);
 	if (!rich) {
 		return;
 	}
 	const { area } = rich;
-	area.value = area.defaultValue;
+	area.value = rich.saved;
 	const text = area.value;
 	if (text !== rich.written) {
 		takeText(rich);
-		// As the page was written, not as the editor writes it, so the window has no changes left.
+		// As it was saved, not as the editor writes it.
 		area.value = text;
 		rich.written = text;
 		announce(host, 'antilia-rich-text-editor:discard');
@@ -1826,6 +1893,7 @@ function draw(host: HTMLElement): void {
 			if (rich) {
 				area.value = textOf(rich.editor, rich.options);
 				rich.written = area.value;
+				showModified(rich);
 				if (!rich.pasting) {
 					notice(rich, '');
 				}
@@ -1853,6 +1921,7 @@ function draw(host: HTMLElement): void {
 	// a click on a label of the text area comes to it as one of its own
 	area.addEventListener('click', () => editor.view.focus());
 	host.classList.add(DRAWN);
+	const saved = host.getAttribute(SAVED_ATTRIBUTE) ?? area.defaultValue;
 	const toolbar = host.querySelector<HTMLElement>(':scope > .antilia-rich-text-toolbar');
 	const bubble = host.querySelector<HTMLElement>(':scope > .antilia-rich-text-bubble');
 	if (toolbar) {
@@ -1864,6 +1933,8 @@ function draw(host: HTMLElement): void {
 		host,
 		area,
 		written: text,
+		saved,
+		savedDoc: saved === text ? editor.state.doc : documentOf(editor, options, saved),
 		content,
 		scroll: keepScroll(content, { top: shown.top, left: shown.left }, (restore) => window.requestAnimationFrame(restore)),
 		toolbar,
@@ -1902,6 +1973,7 @@ function draw(host: HTMLElement): void {
 			: null
 	};
 	editors.set(host, rich);
+	showModified(rich);
 	const taking = rich;
 	onWritten(area, () => taking.written, () => takeText(taking));
 	scheduleCheck(rich, 0);
@@ -3842,6 +3914,7 @@ function start(): void {
 	document.addEventListener(EXTENSIONS_ADDED, () => scan(document));
 	const bails = window.Bails;
 	bails?.onNodeAdded((element) => scan(element));
+	bails?.register(SAVED_CALL, savedCall as (...args: never[]) => unknown);
 	bails?.onNodeRemoving((element) => {
 		for (const host of hostsIn(element)) {
 			forget(host);

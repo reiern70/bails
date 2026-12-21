@@ -4,8 +4,8 @@
 
 use antilia_widgets::rich_text::{
     BLUR_EVENT, CHANGE_EVENT, CleaningReport, FOCUS_EVENT, MOST_POSITION, MOST_SELECTED, PASTE_CLEANED_EVENT,
-    RichTextBackground, RichTextCleaning, RichTextColor, RichTextEditor, RichTextEditorOptions, RichTextState,
-    RichTextTool, SAVE_EVENT,
+    RichTextBackground, RichTextCleaning, RichTextColor, RichTextEditor, RichTextEditorAt, RichTextEditorOptions,
+    RichTextState, RichTextTool, SAVE_EVENT, SAVED_CALL,
 };
 use antilia_widgets::{ResizableSize, ResizeAxis, RichTextFeature, WidgetTextsExt};
 use bails::form::FeedbackPanel;
@@ -13,6 +13,7 @@ use bails::text::Texts;
 use bails::{App, Button, Component, ComponentExt, Form, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 #[template("templates/rich_text_editor.html")]
 struct EditorsView;
@@ -78,8 +79,10 @@ impl Page for EditorsPage {
                         articles.heard.push(format!("paste lost {report} ({:?})", report.attributes()));
                         cx.add("known");
                     })
+                    .saved(lens!(Articles => saved))
                     .on_save(|articles: &mut Articles, cx| {
                         articles.saved = articles.article.clone();
+                        RichTextEditorAt::new("form:article").saved(cx, &articles.saved);
                         articles.heard.push("save".to_owned());
                         cx.add("known");
                     }),
@@ -711,4 +714,41 @@ async fn what_a_paste_lost_is_heard_by_an_editor_that_listens() {
             .await;
         tester.assert_status(StatusCode::BAD_REQUEST);
     }
+}
+
+#[tokio::test]
+async fn an_editor_tells_whether_its_text_has_changes_not_saved() {
+    let mut tester = page().await;
+    tester
+        .fire_with("form:article", SAVE_EVENT, &[("text", "<p>Saved</p>")])
+        .await;
+    let calls = tester.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].name, SAVED_CALL);
+    assert_eq!(calls[0].args, [json!("bails-form:article"), json!("<p>Saved</p>")]);
+    tester.reload().await;
+    let article = written(&tester, "form:article");
+    has_all(
+        &article,
+        &[
+            r#"data-antilia-rich-text-key="bails-form:article""#,
+            r#"data-modified="false""#,
+        ],
+    );
+    assert!(!article.contains("data-antilia-rich-text-saved"), "{article}");
+    tester
+        .fire_with("form:article", CHANGE_EVENT, &[("text", "<p>Changed</p>")])
+        .await;
+    tester.reload().await;
+    has_all(
+        &written(&tester, "form:article"),
+        &[
+            r#"data-modified="true""#,
+            r#"data-antilia-rich-text-saved="&lt;p&gt;Saved&lt;/p&gt;""#,
+        ],
+    );
+    assert!(
+        !written(&tester, "form:notes").contains("data-modified"),
+        "without a text saved, the browser tells"
+    );
 }

@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use antilia_widgets::rich_text::{
     CleaningReport, LanguageTool, LanguageToolHttp, LanguageToolProofreader, RichTextBackground, RichTextCleaning,
-    RichTextColor, RichTextDeletion, RichTextEditor, RichTextEditorOptions, RichTextExtension, RichTextFeature,
-    RichTextFormat, RichTextMention, RichTextPolicy, RichTextProofreader, RichTextState, RichTextTool,
+    RichTextColor, RichTextDeletion, RichTextEditor, RichTextEditorAt, RichTextEditorOptions, RichTextExtension,
+    RichTextFeature, RichTextFormat, RichTextMention, RichTextPolicy, RichTextProofreader, RichTextState, RichTextTool,
     RichTextUploadOptions, RichTextView,
 };
 use antilia_widgets::{
@@ -38,6 +38,11 @@ struct RichTextEditorView;
 
 /// The form of the article's editor, which the options render again.
 const EDITOR_FORM: &str = "cases:article_case:editor_form";
+
+/// The editors of the article, the notes and the writing.
+const ARTICLE_EDITOR: &str = "cases:article_case:editor_form:editor";
+const NOTES_EDITOR: &str = "cases:notes_case:notes_form:editor";
+const WRITING_EDITOR: &str = "cases:writing_case:writing_form:editor";
 
 /// What the server heard last.
 const HEARD: &str = "cases:article_case:editor_form:heard";
@@ -683,6 +688,7 @@ fn save(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
             .saved
             .clone_from(&state.text);
     }
+    RichTextEditorAt::new(ARTICLE_EDITOR).saved(cx, &state.saved);
     hear(state, Heard::Save, cx);
     cx.add(SAVED);
     cx.add(VIEWS);
@@ -715,6 +721,7 @@ fn save_notes(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
             .saved
             .clone_from(&state.notes);
     }
+    RichTextEditorAt::new(NOTES_EDITOR).saved(cx, &state.notes_saved);
     cx.add(NOTES_STATUS);
     cx.add(NOTES_KEPT);
     cx.add(VIEWS);
@@ -746,6 +753,7 @@ fn save_writing(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
             .saved
             .clone_from(&state.writing);
     }
+    RichTextEditorAt::new(WRITING_EDITOR).saved(cx, &state.writing_saved);
     cx.add(WRITING_STATUS);
     cx.add(WRITING_KEPT);
     cx.add(VIEWS);
@@ -1000,17 +1008,14 @@ impl Page for RichTextEditorPage {
                                 hear(state, Heard::Blur(state.focused, now), cx);
                             })
                             .on_extension_event(OUTLINE_EVENT, outline_heard)
+                            .saved(bails::lens!(RichTextDemo => saved))
                             .on_save(save),
                             save: Button::new(save)
                                 .drawn_as_button(|_: &RichTextDemo| small("rich-text-save", ButtonVariant::Primary)),
                             heard: Label::new(RichTextDemo::heard).with_markup_id(),
                         })
                         .with_markup_id(),
-                        known: Label::new(RichTextDemo::known)
-                            .set_attribute("data-rich-text-demo-modified", |state: &RichTextDemo| {
-                                state.modified().to_string()
-                            })
-                            .with_markup_id(),
+                        known: Label::new(RichTextDemo::known).with_markup_id(),
                         selection: Label::new(RichTextDemo::selection_heard).with_markup_id(),
                         outline: Label::new(RichTextDemo::outline_heard).with_markup_id(),
                         saved: Container::new(rich_text_editor_view::cases::article_case::Saved {
@@ -1032,6 +1037,7 @@ impl Page for RichTextEditorPage {
                             .max_length(MOST_CHARACTERS)
                             .label("rich-text-notes-label")
                             .on_change(notes_changed)
+                            .saved(bails::lens!(RichTextDemo => notes_saved))
                             .on_save(save_notes),
                             save: Button::new(save_notes)
                                 .drawn_as_button(|_: &RichTextDemo| small("rich-text-save", ButtonVariant::Primary)),
@@ -1144,6 +1150,7 @@ impl Page for RichTextEditorPage {
                             .max_length(MOST_CHARACTERS)
                             .label("rich-text-writing-label")
                             .on_change(writing_changed)
+                            .saved(bails::lens!(RichTextDemo => writing_saved))
                             .on_save(save_writing),
                             save: Button::new(save_writing)
                                 .drawn_as_button(|_: &RichTextDemo| small("rich-text-save", ButtonVariant::Primary)),

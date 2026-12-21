@@ -54,7 +54,7 @@ const VIEW_ATTRIBUTE: &str = "data-antilia-code-view";
 pub(crate) const KEY_ATTRIBUTE: &str = "data-antilia-code-key";
 
 /// The attribute of whether the text has changes not saved.
-const MODIFIED_ATTRIBUTE: &str = "data-modified";
+pub(crate) const MODIFIED_ATTRIBUTE: &str = "data-modified";
 
 /// The attribute of the text last saved, while the text differs from it.
 const SAVED_ATTRIBUTE: &str = "data-antilia-code-saved";
