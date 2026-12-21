@@ -51,6 +51,8 @@ impl Page for ToolsPage {
                     toolbar: vec![vec![
                         RichTextTool::Heading,
                         RichTextTool::Bold,
+                        RichTextTool::Superscript,
+                        RichTextTool::Subscript,
                         RichTextTool::TextColor,
                         RichTextTool::Link,
                         RichTextTool::CodeBlock,
@@ -205,5 +207,32 @@ async fn the_tools_that_cannot_act_at_the_cursor_are_disabled_and_a_block_of_cod
     tab.click(&format!("{toolbar} [data-command=\"insertTable\"]")).await;
     tab.wait_for(&disabled("[data-command=\"insertTable\"]", true)).await;
     tab.wait_for(&disabled(&tool("table"), false)).await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_text_ending_in_a_list_is_written_without_an_empty_paragraph_and_text_is_raised_or_lowered_not_both() {
+    let (_server, browser, tab) = page().await;
+    let editor = by_path("full");
+    let content = one(&format!("{editor} .ProseMirror"));
+    let written = one(&format!("{editor} textarea"));
+    assert_eq!(
+        tab.eval::<String>(&format!("{content}.lastElementChild.tagName")).await,
+        "UL"
+    );
+
+    tab.double_click(&format!("{editor} .ProseMirror li p")).await;
+    for (tool, tag) in [("superscript", "sup"), ("subscript", "sub"), ("superscript", "sup")] {
+        tab.click(&format!(
+            "{editor} > .antilia-rich-text-toolbar button[data-tool=\"{tool}\"]"
+        ))
+        .await;
+        tab.wait_for(&format!(
+            "{written}.value.endsWith('<ul><li><p><{tag}>item</{tag}></p></li></ul>')"
+        ))
+        .await;
+    }
+    assert!(browser.take_violations().is_empty());
     browser.close().await;
 }

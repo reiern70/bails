@@ -3999,7 +3999,7 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
         "{}?.textContent === 'Curlew' && \
          {ARTICLE}.querySelectorAll('.antilia-rich-text-content .antilia-text-center').length === 2 && {}",
         cell("td.antilia-text-center"),
-        article_known("1904 characters of HTML")
+        article_known("1897 characters of HTML")
     ))
     .await;
     tab.click(&content).await;
@@ -4030,7 +4030,7 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
         .await;
     tab.run("document.activeElement.blur()").await;
     tab.wait_for(&article_heard(
-        "The server heard you left the article, with its text changed: 1876 characters before, 33 now.",
+        "The server heard you left the article, with its text changed: 1869 characters before, 33 now.",
     ))
     .await;
 

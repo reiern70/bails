@@ -35,7 +35,7 @@ pub const ARTICLE: &str = concat!(
     "    static int total(List&lt;Sighting&gt; all) {\n",
     "        return all.stream().mapToInt(Sighting::count).sum(); // 52\n",
     "    }\n",
-    "}</code></pre><p></p>",
+    "}</code></pre>",
 );
 
 /// The notes, in Markdown: a heading, marks, a link, the lists and a quote.
