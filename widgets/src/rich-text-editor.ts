@@ -16,6 +16,7 @@ import {
 	DocumentNode,
 	Dropcursor,
 	Editor,
+	elementFromString,
 	Extension,
 	Gapcursor,
 	HardBreak,
@@ -1784,9 +1785,7 @@ function documentOf(editor: Editor, options: Options, text: string): PmNode {
 	if (options.format === 'markdown' && editor.markdown && text.trim()) {
 		return editor.schema.nodeFromJSON(editor.markdown.parse(text));
 	}
-	// A document of its own, which runs no script and loads nothing.
-	const read = new DOMParser().parseFromString(text, 'text/html');
-	return SchemaParser.fromSchema(editor.schema).parse(read.body);
+	return SchemaParser.fromSchema(editor.schema).parse(elementFromString(text));
 }
 
 /** Whether the text differs from the one last saved. */

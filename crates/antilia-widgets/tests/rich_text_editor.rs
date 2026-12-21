@@ -4,8 +4,8 @@
 
 use antilia_widgets::rich_text::{
     BLUR_EVENT, CHANGE_EVENT, CleaningReport, FOCUS_EVENT, MOST_POSITION, MOST_SELECTED, PASTE_CLEANED_EVENT,
-    RichTextBackground, RichTextCleaning, RichTextColor, RichTextEditor, RichTextEditorAt, RichTextEditorOptions,
-    RichTextState, RichTextTool, SAVE_EVENT, SAVED_CALL,
+    RICH_TEXT_TRUSTED_TYPES, RichTextBackground, RichTextCleaning, RichTextColor, RichTextEditor, RichTextEditorAt,
+    RichTextEditorOptions, RichTextState, RichTextTool, SAVE_EVENT, SAVED_CALL,
 };
 use antilia_widgets::{ResizableSize, ResizeAxis, RichTextFeature, WidgetTextsExt};
 use bails::form::FeedbackPanel;
@@ -593,6 +593,13 @@ async fn a_state_reset_writes_the_editor_anew() {
         version(&written(&tester, "form:article")),
         "the state is not in the version"
     );
+}
+
+#[test]
+fn the_module_parses_html_through_the_policy_the_page_lets_through() {
+    let module = include_str!("../modules/rich-text-editor.js");
+    assert!(module.contains(&format!("createPolicy(\"{RICH_TEXT_TRUSTED_TYPES}\"")));
+    assert!(!module.contains("window.DOMParser"), "Tiptap parses through the policy");
 }
 
 #[test]

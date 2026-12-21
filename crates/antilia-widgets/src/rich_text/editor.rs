@@ -125,6 +125,11 @@ const KEY_ATTRIBUTE: &str = "data-antilia-rich-text-key";
 /// The function of the module that takes the text last saved, which [`RichTextEditorAt::saved`] calls.
 pub const SAVED_CALL: &str = "antilia-rich-text-editor-saved";
 
+/// The editor's Trusted Types policy (#1096), through which the HTML it is given and the HTML pasted are parsed: a
+/// page that [requires them](bails::headers::Csp::trusted_types) lets it through with
+/// `.allow(Directive::TrustedTypes, RICH_TEXT_TRUSTED_TYPES)`.
+pub const RICH_TEXT_TRUSTED_TYPES: &str = "antilia-rich-text";
+
 /// The levels of the headings of an editor not told otherwise.
 const DEFAULT_HEADING_LEVELS: [u8; 4] = [1, 2, 3, 4];
 

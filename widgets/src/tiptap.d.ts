@@ -186,6 +186,8 @@ declare module 'tiptap' {
 	const Mark: { create(config: Config): Configurable };
 	const TiptapNode: { create(config: Config): Configurable };
 	function mergeAttributes(...attributes: Attributes[]): Attributes;
+	/** The body of a document of its own that holds `html`, parsed through the editor's Trusted Types policy (#1096). */
+	function elementFromString(html: string): HTMLElement;
 
 	/** ProseMirror's parser of a schema. */
 	const SchemaParser: { fromSchema(schema: unknown): { parse(dom: ParentNode): PmNode; parseSlice(dom: ParentNode, how: unknown): unknown } };
