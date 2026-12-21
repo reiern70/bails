@@ -164,7 +164,7 @@ impl Seen {
 }
 
 /// A hash of a path that every server computes alike (FNV-1a), as a rolling deploy needs.
-fn hash(path: &str) -> u64 {
+pub(crate) fn hash(path: &str) -> u64 {
     path.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     })

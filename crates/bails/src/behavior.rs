@@ -2,11 +2,15 @@
 
 use std::borrow::Cow;
 
-use crate::component::ChangeKind;
-use crate::{Event, EventContext, Head, Markup, RenderContext, Result};
+use crate::ajax::{AjaxAttributes, Timer};
+use crate::component::{ChangeKind, no_such_resource};
+use crate::configure::Configure;
+use crate::hooks::HookContext;
+use crate::push::Topic;
+use crate::{Announcement, Answer, Event, EventContext, Head, Markup, Params, RenderContext, ResourceContext, Result};
 
 /// What is added to any component with [`ComponentExt::with_behavior`](crate::ComponentExt::with_behavior) (#1128):
-/// its head items, attributes of its element, events and hooks, as one object.
+/// its head items, attributes of its element, events, hooks, announcements, pushes, timer and resources, as one object.
 ///
 /// ```
 /// use bails::behavior::{Behavior, Tag};
@@ -32,7 +36,8 @@ use crate::{Event, EventContext, Head, Markup, RenderContext, Result};
 ///
 /// Several behaviors of a component run in the order they were attached.
 pub trait Behavior<S>: Send + Sync {
-    /// Whether it acts in this state: otherwise none of its other methods runs, and its events are refused.
+    /// Whether it acts in this state: otherwise none of its other methods runs with it, its events and resources are
+    /// refused, and its pushes and ticks change nothing.
     fn is_enabled(&self, _state: &S) -> bool {
         true
     }
@@ -68,17 +73,92 @@ pub trait Behavior<S>: Send + Sync {
 
     /// Answers one of its [`events`](Self::events), as the handler of [`on`](crate::ComponentExt::on) does.
     fn on_event(&self, _event: &Event, _state: &mut S, _cx: &mut EventContext<'_>) {}
+
+    /// How the client sends `event`, one of its [`events`](Self::events) that it answers, as
+    /// [`ajax_attributes`](crate::ComponentExt::ajax_attributes), whose own for the event are set over these.
+    fn ajax_attributes(&self, _event: &str) -> Option<AjaxAttributes> {
+        None
+    }
+
+    /// Changes whether the component is visible and enabled, after its own
+    /// [`on_configure`](crate::ComponentExt::on_configure).
+    fn on_configure(&self, _state: &S, _configure: &mut Configure) {}
+
+    /// Whether [`on_remove`](Self::on_remove) does something, for the page to look for the component after each event.
+    fn hears_removal(&self) -> bool {
+        false
+    }
+
+    /// Runs when an event took the component out of the page, with the state before the event, as
+    /// [`on_remove`](crate::ComponentExt::on_remove): only when [`hears_removal`](Self::hears_removal) says `true`.
+    fn on_remove(&self, _state: &S, _cx: &mut HookContext<'_>) {}
+
+    /// Hears the announcements that reach the component, after its own handlers: calls [`Announcement::hear`] for each
+    /// type it listens for, as [`Component::on_announcement`](crate::Component::on_announcement).
+    ///
+    /// ```
+    /// use bails::behavior::Behavior;
+    /// use bails::{Announcement, EventContext};
+    ///
+    /// struct Saved;
+    ///
+    /// /// Renders its component again when an order is saved.
+    /// struct UpdatedOnSave;
+    ///
+    /// impl<S> Behavior<S> for UpdatedOnSave {
+    ///     fn needs_markup_id(&self) -> bool {
+    ///         true
+    ///     }
+    ///
+    ///     fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
+    ///         announcement.hear(|_: &Saved, _: &mut S, cx: &mut EventContext<'_>| {
+    ///             cx.add_self();
+    ///             Ok(())
+    ///         });
+    ///     }
+    /// }
+    /// ```
+    fn on_announcement(&self, _announcement: &mut Announcement<'_, S>) {}
+
+    /// The topics whose pushes [`on_push`](Self::on_push) answers, to which it subscribes the page. Asked once, as it
+    /// is attached.
+    fn topics(&self) -> Vec<Topic> {
+        Vec::new()
+    }
+
+    /// Runs when a push fires one of its [`topics`](Self::topics), as the handler of
+    /// [`on_push`](crate::ComponentExt::on_push), after the component's own and those of the behaviors before it.
+    /// `data` comes back from the browser: take it as the user's input.
+    fn on_push(&self, _topic: &Topic, _data: &serde_json::Value, _state: &mut S, _cx: &mut EventContext<'_>) {}
+
+    /// The timer whose ticks [`on_timer`](Self::on_timer) answers. Asked once, as it is attached; a component has one,
+    /// its own or a behavior's.
+    fn timer(&self) -> Option<Timer<S>> {
+        None
+    }
+
+    /// Runs at each tick of its [`timer`](Self::timer), as the handler of [`on_timer`](crate::ComponentExt::on_timer).
+    fn on_timer(&self, _state: &mut S, _cx: &mut EventContext<'_>) {}
+
+    /// Answers requests for its resource `name`, at the URL [`Tag::resource_url`] gives, as
+    /// [`Component::on_resource`](crate::Component::on_resource). The names are its own: neither the component's nor
+    /// another behavior's clash with them.
+    fn on_resource(&self, name: &str, _params: &Params, _state: &mut S, _cx: &ResourceContext<'_>) -> Result<Answer> {
+        Err(no_such_resource(name))
+    }
 }
 
 /// The start tag a [`Behavior`] changes.
 pub struct Tag<'a, 'r> {
     markup: &'a Markup,
     cx: &'a mut RenderContext<'r>,
+    /// What the names of the behavior's resources start with.
+    resources: &'a str,
 }
 
 impl<'a, 'r> Tag<'a, 'r> {
-    pub(crate) fn new(markup: &'a Markup, cx: &'a mut RenderContext<'r>) -> Self {
-        Self { markup, cx }
+    pub(crate) fn new(markup: &'a Markup, cx: &'a mut RenderContext<'r>, resources: &'a str) -> Self {
+        Self { markup, cx, resources }
     }
 
     /// The component's place in its template, with the element as the template has it.
@@ -89,6 +169,11 @@ impl<'a, 'r> Tag<'a, 'r> {
     /// The context of the render, for a text or a URL.
     pub fn context(&self) -> &RenderContext<'r> {
         self.cx
+    }
+
+    /// The URL of the behavior's resource `name`, which [`Behavior::on_resource`] answers: ASCII letters, digits and `-`.
+    pub fn resource_url(&self, name: &str) -> String {
+        self.cx.resource_url(&format!("{}{name}", self.resources))
     }
 
     /// Sets the attribute `name` to `value`, escaped.
