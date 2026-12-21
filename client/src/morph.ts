@@ -5,7 +5,7 @@
  * one with data-bails-replace="1" is replaced whole (#852).
  */
 
-import { REPLACE_ATTRIBUTE, WIDGET_ATTRIBUTE } from './protocol.ts';
+import { REPLACE_ATTRIBUTE, WIDGET_ATTRIBUTE, WIDGET_KEPT_EVENT } from './protocol.ts';
 import { trustedAttribute, trustedHtml } from './trusted.ts';
 
 /** What a morph tells the client, and what it asks it. */
@@ -153,6 +153,8 @@ function morphNode(from: ChildNode, to: ChildNode, cx: MorphContext, byPlace: bo
 	if (version !== null || nextVersion !== null) {
 		if (version !== nextVersion) {
 			replace(element, next, cx);
+		} else {
+			element.dispatchEvent(new CustomEvent(WIDGET_KEPT_EVENT, { detail: next, bubbles: true }));
 		}
 		return;
 	}

@@ -251,6 +251,12 @@ export const CANCEL_EVENT = 'cancel';
 export const WIDGET_ATTRIBUTE = 'data-bails-widget';
 
 /**
+ * The event of an element with {@link WIDGET_ATTRIBUTE} that an update leaves alone, as its version stays the same: its
+ * detail is the element the update brings, whose attributes the widget may read. It bubbles.
+ */
+export const WIDGET_KEPT_EVENT = 'bails:widget-kept';
+
+/**
  * The attribute of an element that an update replaces whole, `1`, or morphs, `0`, whatever the page's
  * {@link REPLACE_META} says (#852).
  */
