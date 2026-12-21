@@ -4571,6 +4571,61 @@ async fn the_article_uploads_pictures_and_files_by_its_forms_and_its_dialog_scal
     assert!(violations.is_empty(), "{violations:?}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_upload_dialogs_of_the_article_and_what_the_module_writes_into_them_take_the_look() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.run("document.cookie = 'bails-look=default.bootstrap; path=/'; window.before = true; location.reload()")
+        .await;
+    tab.wait_for("window.before === undefined && document.readyState === 'complete'")
+        .await;
+    started(&tab).await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    // Bootstrap scrolls smoothly, which would move what a click aims at.
+    tab.run("document.documentElement.style.scrollBehavior = 'auto'").await;
+    let editor = by_path("cases:article_case:editor_form:editor");
+    let visible = |selector: &str| format!("document.querySelector({selector:?})?.checkVisibility() === true");
+    tab.click(&by_path("cases:article_case:controls:upload_dialog")).await;
+    let button = format!("{editor} > .antilia-rich-text-toolbar [data-action=\"dialog\"].btn");
+    tab.wait_for(&format!(
+        "document.querySelector({button:?}) !== null && {}",
+        article_shown("<h2>Field notes from the coast</h2>")
+    ))
+    .await;
+    tab.click(&format!("{editor} > .antilia-rich-text-toolbar [data-tool=\"image\"]"))
+        .await;
+    tab.wait_for(&visible(&button)).await;
+    tab.click(&button).await;
+    let dialog = format!("{editor} > [data-dialog=\"image\"]");
+    tab.wait_for(&visible(&format!(
+        "{dialog} .modal-content > .modal-footer > .btn.btn-primary"
+    )))
+    .await;
+    tab.run(&dropped(&format!("{dialog} [data-dropzone]"), "wide.png", 3000, 30))
+        .await;
+    let scale = format!("{editor} > [data-dialog=\"scale\"]");
+    tab.wait_for(&visible(&format!(
+        "{scale} .modal-body .form-check > .form-check-input"
+    )))
+    .await;
+    tab.click(&format!("{scale} [data-action=\"upload\"]")).await;
+    let remove = format!("{dialog} .antilia-rich-text-upload-done .antilia-rich-text-upload-remove.btn.btn-sm");
+    tab.wait_for(&visible(&remove)).await;
+    tab.click(&remove).await;
+    tab.wait_for(&format!("document.querySelector({remove:?}) === null"))
+        .await;
+    tab.click(&format!("{dialog} .modal-header > .btn-close")).await;
+    tab.wait_for(&format!(
+        "document.querySelector({:?}).matches(':popover-open') === false",
+        format!("{dialog} .modal-dialog-overlay")
+    ))
+    .await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
 /// The JavaScript pasting into the article `html` beside a picture `width` pixels wide named `name`.
 fn pasted_with_picture(html: &str, name: &str, width: u32) -> String {
     format!(

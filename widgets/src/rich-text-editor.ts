@@ -2386,8 +2386,8 @@ function askScale(rich: RichEditor, big: Checked['big']): Promise<File[]> {
 	}
 	const boxes = big.map((each) => {
 		const item = element('li');
-		const label = element('label', 'antilia-rich-text-form-check');
-		const box = element('input', 'antilia-rich-text-form-checkbox');
+		const label = element('label', list.dataset['checkClass']);
+		const box = element('input', list.dataset['checkboxClass']);
 		box.type = 'checkbox';
 		box.checked = true;
 		const size = scaledSize(rich, each.width, each.height);
@@ -2658,14 +2658,14 @@ function refreshDialog(rich: RichEditor): void {
 }
 
 /** The line of an upload in the dialog: its name, what became of it, its bar, its box and the button taking it out. */
-function rowOf(rich: RichEditor, upload: Upload): { row: HTMLElement; status: HTMLElement; set: (share: number) => void } {
+function rowOf(rich: RichEditor, upload: Upload, list: HTMLElement): { row: HTMLElement; status: HTMLElement; set: (share: number) => void } {
 	const row = element('li', 'antilia-rich-text-upload-file');
 	const status = element('span', 'antilia-rich-text-upload-status', say(rich, upload.kind === 'image' ? 'uploading' : 'attaching', upload.file.name));
 	const { bar, set } = progressBar();
 	row.append(element('span', 'antilia-rich-text-upload-name', upload.file.name), status, bar);
 	if (upload.kind === 'image' && rich.options.images?.permanent) {
-		const label = element('label', 'antilia-rich-text-form-check antilia-rich-text-upload-permanent');
-		const box = element('input', 'antilia-rich-text-form-checkbox');
+		const label = element('label', `${list.dataset['checkClass'] ?? ''} antilia-rich-text-upload-permanent`);
+		const box = element('input', list.dataset['checkboxClass']);
 		box.type = 'checkbox';
 		box.addEventListener('change', () => {
 			upload.permanent = box.checked;
@@ -2673,7 +2673,7 @@ function rowOf(rich: RichEditor, upload: Upload): { row: HTMLElement; status: HT
 		label.append(box, document.createTextNode(say(rich, 'store-permanently')));
 		row.append(label);
 	}
-	const remove = element('button', 'ant-button ant-button--ghost ant-button--small ant-button--icon-only antilia-rich-text-upload-remove');
+	const remove = element('button', `${list.dataset['removeClass'] ?? ''} antilia-rich-text-upload-remove`);
 	remove.type = 'button';
 	remove.setAttribute('aria-label', say(rich, 'remove-file', upload.file.name));
 	remove.append(cross());
@@ -2715,7 +2715,7 @@ async function intoDialog(rich: RichEditor, files: File[]): Promise<void> {
 	}
 	for (const file of taken) {
 		const upload: Upload = { id: ++uploadIds, kind: open.kind, file, xhr: null, answered: null, refused: null, permanent: false, row: null };
-		const { row, status, set } = rowOf(rich, upload);
+		const { row, status, set } = rowOf(rich, upload, list);
 		upload.row = row;
 		list.append(row);
 		open.uploads.push(upload);
