@@ -58,6 +58,7 @@ import {
 	PUSH_ATTRIBUTE,
 	PUSH_EVENT,
 	SESSION_PATH,
+	SOCKET_HEADER,
 	SHORTEST_TIMER_INTERVAL,
 	SOCKET_META,
 	STATE_FIELD,
@@ -1686,9 +1687,10 @@ export class Client {
 		const init: RequestInit = {
 			method: 'POST',
 			headers: files
-				? { [AJAX_HEADER]: '1', Accept: 'application/json' }
+				? { [AJAX_HEADER]: '1', ...this.#socketHeader(), Accept: 'application/json' }
 				: {
 						[AJAX_HEADER]: '1',
+						...this.#socketHeader(),
 						'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
 						Accept: 'application/json'
 					},
@@ -2069,6 +2071,11 @@ export class Client {
 		return base;
 	}
 
+	/** The header that tells the server the page's socket is open (#1118), which another server may hold. */
+	#socketHeader(): Record<string, string> {
+		return this.#push?.socketOpen ? { [SOCKET_HEADER]: '1' } : {};
+	}
+
 	/** The URL of the page's WebSocket (#14), when the application takes them and the page's scripts did not refuse. */
 	#socketUrl(): string {
 		const path = this.options.websocket ? meta(this.#document, SOCKET_META) : '';
@@ -2154,6 +2161,7 @@ export class Client {
 				method: 'POST',
 				headers: {
 					[AJAX_HEADER]: '1',
+					...this.#socketHeader(),
 					'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
 					Accept: 'application/json'
 				},

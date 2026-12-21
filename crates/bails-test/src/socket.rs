@@ -71,9 +71,14 @@ impl Connection {
         self.ended
     }
 
+    /// Whether the socket is open: it sent its first frame, and did not close.
+    pub(crate) fn open(&self) -> bool {
+        self.greeted && !self.ended
+    }
+
     /// Whether the page's events go over the socket: it is open, and takes them.
     pub(crate) fn events(&self) -> bool {
-        self.greeted && self.events && !self.ended
+        self.open() && self.events
     }
 
     /// Takes what the socket sends now, without waiting; whether it sent anything or closed.

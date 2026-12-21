@@ -9,6 +9,9 @@ export const PROTOCOL_VERSION = 1;
 /** The request header that marks an Ajax request, with the value `1`. */
 export const AJAX_HEADER = 'Bails-Ajax';
 
+/** The header of an event sent by Ajax while the page's socket is open, with the value `1` (#1118). */
+export const SOCKET_HEADER = 'Bails-Socket';
+
 /** The prefix of the attributes that send events: `data-bails-on-click="<url>"`. */
 export const EVENT_ATTRIBUTE_PREFIX = 'data-bails-on-';
 

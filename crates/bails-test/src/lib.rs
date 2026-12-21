@@ -187,6 +187,7 @@ use bails::ajax::{
 use bails::form::{DEFAULT_BUTTON_CLASS, Level};
 use bails::head::{CrossOrigin, LinkRel, Preload};
 use bails::push::MARK_META;
+use bails::socket::SOCKET_HEADER;
 use bails::state::SessionId;
 use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, HeadKind, Mode, Resource};
 use bytes::Bytes;
@@ -1899,6 +1900,12 @@ impl Tester {
         let mut request = self.request(method.clone(), url);
         if ajax {
             request = request.header(AJAX_HEADER, "1");
+            if let Some(push::Connection::Socket(socket)) = &mut self.push {
+                socket.read_now();
+                if socket.open() {
+                    request = request.header(SOCKET_HEADER, "1");
+                }
+            }
         }
         let body = match form {
             Some(form) => {

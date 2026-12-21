@@ -6,14 +6,16 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use bails::ajax::{STATE_FIELD, TOKEN_FIELD};
+use bails::ajax::{AJAX_HEADER, STATE_FIELD, TOKEN_FIELD};
 use bails::push::{Audience, MARK_META, MARK_PARAM, PUSH_ATTRIBUTE, Push, TOKEN_PARAM, Timer};
 use bails::session::SESSION_DATA_COOKIE;
-use bails::socket::{Accepted, COOKIE_FIELD, COOKIE_PATH, Close, Outgoing, SOCKET_META, SOCKET_PATH, Socket, Upgrades};
+use bails::socket::{
+    Accepted, COOKIE_FIELD, COOKIE_PATH, Close, Outgoing, SOCKET_HEADER, SOCKET_META, SOCKET_PATH, Socket, Upgrades,
+};
 use bails::state::{SESSION_COOKIE, SealingKey};
 use bails::{
     App, Body, Component, ComponentExt, Container, Label, Link, MemorySessionStore, Mode, Page, PageContext, Result,
-    SealedSessionStore, SessionStore, template,
+    SealedSessionStore, SealedStore, SessionStore, template,
 };
 use bails_test::Tester;
 use http::header::{HOST, ORIGIN, SET_COOKIE};
@@ -789,6 +791,74 @@ async fn a_handler_knows_whether_its_page_has_an_open_socket() {
     other.click("ask").await;
     other.assert_text("open", "false");
 
+    tester.disconnect();
+    tester.click("ask").await;
+    tester.assert_text("open", "false");
+}
+
+/// Posts the click on the page's `ask` to `app` by Ajax, saying its socket is open when `said`, and gives what the
+/// handler heard.
+async fn asked(app: &App, page: &Opened, said: Option<&str>) -> bool {
+    let body = form_urlencoded::Serializer::new(String::new())
+        .append_pair(STATE_FIELD, &page.meta(STATE_FIELD))
+        .append_pair(TOKEN_FIELD, &page.meta(TOKEN_FIELD))
+        .finish();
+    let mut request = Request::post(page.tester.event_url("ask", "click"))
+        .header(HOST, "bails.test")
+        .header(ORIGIN, "http://bails.test")
+        .header("cookie", page.cookie())
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header(AJAX_HEADER, "1");
+    if let Some(said) = said {
+        request = request.header(SOCKET_HEADER, said);
+    }
+    let response = app.clone().call(request.body(Body::from(body)).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let answer = response.into_body().collect().await.unwrap().to_bytes();
+    let answer = String::from_utf8(answer.to_vec()).unwrap();
+    let heard = [">true<", ">false<"].map(|text| answer.contains(text));
+    assert!(heard[0] != heard[1], "{answer}");
+    heard[0]
+}
+
+#[tokio::test]
+async fn a_handler_knows_of_the_socket_its_page_has_open_to_another_server() {
+    let sessions = Arc::new(MemorySessionStore::new());
+    let key = SealingKey::generate(1);
+    let server = || {
+        builder()
+            .secret([7; 32])
+            .session_store(sessions.clone())
+            .store(SealedStore::signed(vec![key.clone()]))
+    };
+    let first = server().websockets().build();
+    // A new one for each click: a server answers a render's events once.
+    let other = || server().websockets().build();
+    let page = Opened::new(&first).await;
+    let mut socket = page.socket(&first).await;
+    frame(&mut socket).await;
+
+    assert!(asked(&first, &page, None).await, "the server that holds the socket");
+    assert!(!asked(&other(), &page, None).await, "the page says nothing");
+    assert!(!asked(&other(), &page, Some("0")).await);
+    assert!(asked(&other(), &page, Some("1")).await, "the other server");
+
+    let without = server().build();
+    assert!(
+        !asked(&without, &page, Some("1")).await,
+        "an application without sockets"
+    );
+}
+
+#[tokio::test]
+async fn the_tester_says_its_socket_is_open_with_the_events_it_sends_by_ajax() {
+    let sessions = || SealedSessionStore::signed(vec![SealingKey::generate(1)]);
+    let mut tester = Tester::new(builder().websockets().session_store(sessions()).build());
+    tester.start::<ChatPage>(()).await.connect().await;
+    tester.click("note").await;
+    assert!(!tester.events_by_socket());
+    tester.click("ask").await;
+    tester.assert_text("open", "true");
     tester.disconnect();
     tester.click("ask").await;
     tester.assert_text("open", "false");

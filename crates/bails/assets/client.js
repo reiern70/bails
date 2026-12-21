@@ -1,6 +1,6 @@
 /* Bails' JavaScript client, built from client/src by client/scripts/build.mjs. Apache-2.0. */
 (()=>{"use strict";
-const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const STATE_PARAM='s';const EVENT_PARAM='e';const LINK_KEY_SEPARATOR='~';function linkEventUrl(href){const at=href.indexOf('?');if(at<0){return null;}
+const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const SOCKET_HEADER='Bails-Socket';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const STATE_PARAM='s';const EVENT_PARAM='e';const LINK_KEY_SEPARATOR='~';function linkEventUrl(href){const at=href.indexOf('?');if(at<0){return null;}
 let url=href.slice(0,at);let first=true;let events=0;for(const pair of href.slice(at+1).split('&')){const equals=pair.indexOf('=');const name=equals<0?pair:pair.slice(0,equals);let kept=pair;if(name===STATE_PARAM){continue;}
 if(name===EVENT_PARAM){const key=pair.indexOf(LINK_KEY_SEPARATOR);if(key<0){return null;}
 kept=pair.slice(0,key);events+=1;}
@@ -145,6 +145,7 @@ update(tokens,socket='',mark='',base=''){const same=tokens.length===this.#tokens
 this.close();this.#tokens=tokens;this.#mark=mark;this.#base=base;this.#socketUrl=this.#openSocket&&!this.#refused?socket:'';this.#ended=false;this.#failures=0;if(tokens.length>MAX_PUSH_TOKENS){console.error(`Bails: the page subscribes to more than ${MAX_PUSH_TOKENS} topics, so it gets no pushes`);this.#ended=true;}else if(tokens.length>0){this.#connect();}}
 close(){const source=this.#source;const opened=source!==null&&this.#opened;this.#source=null;this.#opened=false;source?.close();const socket=this.#socket;const greeted=socket!==null&&this.#greeted;this.#socket=null;this.#greeted=false;this.#events=false;socket?.close();this.#fail(new Error('the socket closed'));clearTimeout(this.#timer);this.#timer=undefined;if(opened){this.#tell(Topic.PUSH_CLOSED);}
 if(greeted){this.#tell(Topic.WEBSOCKET_CLOSED);}}
+get socketOpen(){return this.#socket!==null&&this.#greeted;}
 get events(){return this.#socket!==null&&this.#greeted&&this.#events&&this.#pending===null;}
 send(url,body,signal){const socket=this.#socket;if(!socket||!this.events){return Promise.reject(new Error('the socket takes no events'));}
 const re=++this.#sent;return new Promise((resolve,reject)=>{const pending={re,resolve,reject};this.#pending=pending;signal.addEventListener('abort',()=>{if(this.#pending===pending){this.#pending=null;reject(new DOMException('aborted','AbortError'));}},{once:true});try{socket.send(JSON.stringify({event:re,url,body}));}catch(error){this.#pending=null;reject(error);}});}
@@ -491,8 +492,8 @@ status=200;answer=reply.answer;}catch(error){if(this.#current===request){this.#f
 return;}finally{clearTimeout(timer);}
 await this.#answered(request,answer,since,controller,status,sent);return;}
 const init={method:'POST',headers:files
-?{[AJAX_HEADER]:'1',Accept:'application/json'}
-:{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:files?body:body.toString(),credentials:'same-origin',signal:controller.signal};const upload=files?this.#environment.upload:undefined;const bars=upload?progressBars(request.form):[];const letGo=upload?this.#session.hold():null;let fetching;request.uploading=files;try{if(upload){if(bars.length>0){this.#busy.hold();this.#localVeils.hold();showBars(bars);}
+?{[AJAX_HEADER]:'1',...this.#socketHeader(),Accept:'application/json'}
+:{[AJAX_HEADER]:'1',...this.#socketHeader(),'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:files?body:body.toString(),credentials:'same-origin',signal:controller.signal};const upload=files?this.#environment.upload:undefined;const bars=upload?progressBars(request.form):[];const letGo=upload?this.#session.hold():null;let fetching;request.uploading=files;try{if(upload){if(bars.length>0){this.#busy.hold();this.#localVeils.hold();showBars(bars);}
 fetching=upload.call(this.#environment,request.url,init,(loaded,total)=>{if(this.#current!==request||controller.signal.aborted){return;}
 fillBars(bars,loaded,total);this.#moment('progress',request,loaded,total);if(total>0&&loaded>=total){this.#busy.release();this.#localVeils.release();}});}else{fetching=this.#environment.fetch(request.url,init);}}catch(error){fetching=Promise.reject(error);}
 this.#moment('after',request);try{const response=await fetching;status=response.status;errorPage=response.headers.get(ERROR_PAGE_HEADER);if(status!==200||!isJson(response)){throw new Error(`the answer is ${status}, not JSON`);}
@@ -541,6 +542,7 @@ if(!mayLoadAgain(this.#environment.window)){console.error('Bails: the server ref
 this.#leave();this.#environment.reload();}
 #base(){const base=basePathOf(this.#document);if(base===null&&!this.#wrongBase){this.#wrongBase=true;console.error(`Bails: the page's ${BASE_META} is not a base path, so the client sends nothing to its own paths`);}
 return base;}
+#socketHeader(){return this.#push?.socketOpen?{[SOCKET_HEADER]:'1'}:{};}
 #socketUrl(){const path=this.options.websocket?meta(this.#document,SOCKET_META):'';if(path===''){return'';}
 const url=new URL(path,this.#environment.window.location.href);url.protocol=url.protocol==='https:'?'wss:':'ws:';url.search='';url.hash='';return url.href;}
 #halt(){this.#stopped=true;this.#release();this.#push?.close();this.#session.stop();this.#probe?.abort();this.#probe=null;this.#queue=[];this.#current=null;const controller=this.#controller;this.#controller=null;controller?.abort();this.#busy.end();this.#indicators.end();this.#localVeils.end();this.#stopTimers();}
@@ -548,7 +550,7 @@ const url=new URL(path,this.#environment.window.location.href);url.protocol=url.
 #cancelUpload(){const request=this.#uploading();if(!request){return false;}
 request.cancelled=true;this.#controller?.abort();return true;}
 async#sendBeside(request){this.#moment('before',request);if(!this.#moment('precondition',request)){this.#moment('done',request);return;}
-const state=meta(this.#document,STATE_FIELD);const token=meta(this.#document,TOKEN_FIELD);const body=bodyOf(this.#document,sentFields(request.attrs.ep),[state,token,this.#tabId()]);body.append(BESIDE_FIELD,'1');request.attrs.socket=false;this.#moment('beforeSend',request);const since=this.#editCount;const controller=new AbortController();const timeout=this.#timeout(request);const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;let status=0;let answer;let fetching;try{fetching=this.#environment.fetch(request.url,{method:'POST',headers:{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:body.toString(),credentials:'same-origin',signal:controller.signal});}catch(error){fetching=Promise.reject(error);}
+const state=meta(this.#document,STATE_FIELD);const token=meta(this.#document,TOKEN_FIELD);const body=bodyOf(this.#document,sentFields(request.attrs.ep),[state,token,this.#tabId()]);body.append(BESIDE_FIELD,'1');request.attrs.socket=false;this.#moment('beforeSend',request);const since=this.#editCount;const controller=new AbortController();const timeout=this.#timeout(request);const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;let status=0;let answer;let fetching;try{fetching=this.#environment.fetch(request.url,{method:'POST',headers:{[AJAX_HEADER]:'1',...this.#socketHeader(),'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:body.toString(),credentials:'same-origin',signal:controller.signal});}catch(error){fetching=Promise.reject(error);}
 this.#moment('after',request);try{const response=await fetching;status=response.status;if(status!==200||!isJson(response)){throw new Error(`the answer is ${status}, not JSON`);}
 answer=await response.json();if(this.#stopped||this.#leaving){return;}
 await this.#apply(answer,since,controller.signal);}catch(error){console.error(`Bails: the request beside the upload failed (${status})`,error);this.#moment('failure',request,error,status);this.#moment('complete',request,status);this.#moment('done',request);return;}finally{clearTimeout(timer);}

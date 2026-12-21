@@ -169,6 +169,11 @@ export class PushConnection {
 		}
 	}
 
+	/** Whether the page's socket is open, whether or not it takes the page's events (#1118). */
+	get socketOpen(): boolean {
+		return this.#socket !== null && this.#greeted;
+	}
+
 	/** Whether the page's events go over the socket now: it is open, takes them, and no event is on its way. */
 	get events(): boolean {
 		return this.#socket !== null && this.#greeted && this.#events && this.#pending === null;

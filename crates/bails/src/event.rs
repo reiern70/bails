@@ -23,6 +23,7 @@ use crate::given::{self, Gifts};
 use crate::handle::{Address, Handle, Named};
 use crate::push::{Audience, PageKey, Push};
 use crate::session::SessionCell;
+use crate::socket::SOCKET_HEADER;
 use crate::text::Scope;
 use crate::{
     Args, ComponentPath, DataPage, Error, ErrorKind, InstanceId, Language, PageContext, Resource, Result, SessionData,
@@ -320,6 +321,8 @@ pub struct EventContext<'r> {
     instance: Option<InstanceId>,
     /// This server's connections, which the page's socket is one of (#1031).
     hub: Option<&'r Hub>,
+    /// Whether the page said its socket is open (#1118): another server may hold it.
+    said_socket: bool,
     /// What the handler pushed, which goes once the event is handled (#13).
     pushes: Vec<(Audience, Push)>,
     /// The download the handler ordered (#179).
@@ -469,6 +472,7 @@ impl<'r> EventContext<'r> {
             form: None,
             instance: None,
             hub: None,
+            said_socket: false,
             pushes: Vec::new(),
             download: None,
             compression: None,
@@ -481,8 +485,10 @@ impl<'r> EventContext<'r> {
         }
     }
 
-    /// The context of an event sent to the page `instance` (#13), whose connection is one of `hub`'s.
-    pub(crate) fn for_page(mut self, instance: InstanceId, hub: &'r Hub) -> Self {
+    /// The context of an event sent to the page `instance` (#13), whose connection is one of `hub`'s, or, as the page
+    /// says when the application takes `sockets`, a socket open to another server (#1118).
+    pub(crate) fn for_page(mut self, instance: InstanceId, hub: &'r Hub, sockets: bool) -> Self {
+        self.said_socket = sockets && self.parts.headers.get(SOCKET_HEADER).is_some_and(|value| value == "1");
         self.instance = Some(instance);
         self.hub = Some(hub);
         self
@@ -1500,11 +1506,13 @@ impl<'r> EventContext<'r> {
     }
 
     /// Whether the page the event is sent to has an open WebSocket, which brings it what is pushed to it (#1031),
-    /// however the event itself came: an event sent by Ajax while the socket is open finds it too. `false` for a page
-    /// connected by server-sent events, and for one whose socket is open to another server of the application.
+    /// however the event itself came: an event sent by Ajax while the socket is open finds it too, also when the socket
+    /// is open to another server of the application, which the page's client tells with the event (#1118). `false` for
+    /// a page connected by server-sent events. The browser can claim a socket its page does not have, so it says where
+    /// a push goes, never what the user may do.
     pub fn has_open_socket(&self) -> bool {
         match (self.hub, self.instance) {
-            (Some(hub), Some(instance)) => hub.has_socket(&self.session.page_key(instance)),
+            (Some(hub), Some(instance)) => self.said_socket || hub.has_socket(&self.session.page_key(instance)),
             _ => false,
         }
     }
