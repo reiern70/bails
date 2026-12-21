@@ -668,6 +668,24 @@ describe('answers', () => {
 		expect(document.querySelector('.bails-veil')).not.toBeNull();
 	});
 
+	test.each([
+		['/counter#payment', true],
+		[`${location.origin}/counter#payment`, true],
+		['/counter', false],
+		['/customers/42#payment', false]
+	])('a redirect that differs from the page only in its fragment loads the page too (#1385): %s', async (redirect, left) => {
+		page(COUNTER);
+		window.history.replaceState(null, '', '/counter');
+
+		click('#bails-increment');
+		server.requests[0].answer(json({ v: 1, redirect }));
+		await settle();
+
+		expect(environment.assign).toHaveBeenCalledWith(redirect);
+		// Another URL than the redirect's but for the fragment, so the browser loads it.
+		expect(new URLSearchParams(location.search).has('s')).toBe(left);
+	});
+
 	test('an answer that would send the browser to another host without a scheme leaves the page where it is', async () => {
 		page(COUNTER);
 		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);

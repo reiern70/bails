@@ -643,7 +643,13 @@ impl Tester {
                     self.ajax = None;
                     self.downloaded = None;
                     self.redirects.clear();
-                    self.navigate(Method::GET, link, None).await;
+                    let page = self.current.as_mut().expect("a link is followed from a current page");
+                    if link.contains('#') && without_fragment(&link) == without_fragment(&page.url) {
+                        // A place within the page (#1385): the browser goes there without a request.
+                        page.url = link;
+                    } else {
+                        self.navigate(Method::GET, link, None).await;
+                    }
                 }
                 None => self.post_event(url, Posted::form(&sent)).await,
             }
@@ -652,7 +658,7 @@ impl Tester {
     }
 
     /// The `href` a click on the component at `path` follows, with the client too: that of an `<a>` that takes no event,
-    /// to a path of the application (#159).
+    /// to a path of the application (#159) or a place within the page (#1385).
     #[track_caller]
     fn plain_href(&self, path: &str, event: &str, fields: &[(&str, &str)]) -> Option<String> {
         let href = self.link_href(path, event, fields).ok()?;
@@ -660,7 +666,9 @@ impl Tester {
             return None;
         };
         let takes_clicks = element.attribute(&format!("{EVENT_ATTRIBUTE_PREFIX}click")).is_some();
-        (!takes_clicks && href.starts_with('/') && !href.starts_with("//")).then_some(href)
+        let within = href.len() > 1 && href.starts_with('#');
+        (!takes_clicks && (within || href.starts_with('/') && !href.starts_with("//")))
+            .then(|| resolve(&self.current().url, &href))
     }
 
     /// The `href` a browser without JavaScript follows for a click on the component at `path` (#131): its element is
@@ -2988,12 +2996,20 @@ fn leaves(location: &str) -> bool {
     })
 }
 
+/// `url` without its fragment.
+fn without_fragment(url: &str) -> &str {
+    url.split('#').next().unwrap_or_default()
+}
+
 fn resolve(from: &str, location: &str) -> String {
+    if location.len() > 1 && location.starts_with('#') {
+        return format!("{}{location}", without_fragment(from));
+    }
     if location.starts_with('/') && !location.starts_with("//") {
         return location.to_owned();
     }
     if location.starts_with('?') {
-        let path = from.split('?').next().unwrap_or_default();
+        let path = from.split(['?', '#']).next().unwrap_or_default();
         return format!("{path}{location}");
     }
     for scheme in ["http://", "https://"] {

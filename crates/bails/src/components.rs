@@ -487,11 +487,15 @@ where
 /// [`AppBuilder::mount_named`](crate::AppBuilder::mount_named).
 pub struct PageLink<S, C = ()> {
     target: Box<dyn LinkTarget<S>>,
+    fragment: Option<Box<Fragment<S>>>,
     children: C,
     current_class: Cow<'static, str>,
     any_params: bool,
     disabled_when_current: bool,
 }
+
+/// The place within its page a link goes to, for the state (#1385).
+type Fragment<S> = dyn Fn(&S) -> Cow<'static, str> + Send + Sync;
 
 /// The URL of a link's page for the state, and whether the page shown is that one; with any parameters when the flag
 /// says so.
@@ -506,6 +510,33 @@ impl<S> PageLink<S> {
             target: Box::new(move |state: &S, any_params: bool, cx: &RenderContext<'_>| {
                 cx.link_to::<P>(&params.get(state), any_params)
             }),
+            fragment: None,
+            children: (),
+            current_class: Cow::Borrowed(DEFAULT_CURRENT_CLASS),
+            any_params: false,
+            disabled_when_current: false,
+        }
+    }
+
+    /// A link to the component of the same page that carries `handle` (#1385), as Wicket's `Link.setAnchor`: the
+    /// browser goes to its element without a request. Of several, the one nearest to the link is meant, so a row's link
+    /// reaches its own row.
+    ///
+    /// ```
+    /// # use bails::{ComponentExt, Container, Handle, PageLink};
+    /// let comments = Handle::new();
+    /// let section = ComponentExt::<()>::handle(Container::empty(), comments);
+    /// let link = PageLink::<()>::to_component(comments);
+    /// ```
+    ///
+    /// No component carrying it, or two equally near, is an error when the link renders. The link never counts as the
+    /// one to the page shown.
+    pub fn to_component(handle: crate::Handle) -> Self {
+        Self {
+            target: Box::new(move |_: &S, _: bool, cx: &RenderContext<'_>| {
+                cx.url_of_component(handle).map(|url| (url, false))
+            }),
+            fragment: None,
             children: (),
             current_class: Cow::Borrowed(DEFAULT_CURRENT_CLASS),
             any_params: false,
@@ -519,11 +550,32 @@ impl<S, C> PageLink<S, C> {
     pub fn with_children<D>(self, children: D) -> PageLink<S, D> {
         PageLink {
             target: self.target,
+            fragment: self.fragment,
             children,
             current_class: self.current_class,
             any_params: self.any_params,
             disabled_when_current: self.disabled_when_current,
         }
+    }
+
+    /// Links to the place within the page that `fragment` gives for the state (#1385), as the `id` of an element:
+    /// `payment` for `/orders/7#payment`. It is percent-encoded here; an empty one is none. Whether the link is the one
+    /// to the page shown does not depend on it.
+    ///
+    /// ```
+    /// # use bails::PageLink;
+    /// # struct OrderPage;
+    /// # impl bails::Page for OrderPage {
+    /// #     type Params = ();
+    /// #     type State = ();
+    /// #     async fn init(_: (), _: &bails::PageContext<'_>) -> bails::Result<()> { Ok(()) }
+    /// #     fn build(_: &()) -> Box<dyn bails::Component<()>> { unimplemented!() }
+    /// # }
+    /// let link = PageLink::to::<OrderPage>(|_: &()| ()).with_fragment(|_: &()| "payment");
+    /// ```
+    pub fn with_fragment<T: Into<Cow<'static, str>>>(mut self, fragment: impl Model<S, Value = T> + 'static) -> Self {
+        self.fragment = Some(Box::new(move |state| fragment.get(state).into()));
+        self
     }
 
     /// The class the link gets while it links to the page shown, in place of `current`.
@@ -566,7 +618,7 @@ impl<S, C: Children<S>> Component<S> for PageLink<S, C> {
                 format!("the page link `{}` at {} needs an <a>", cx.path(), markup.location()),
             ));
         }
-        let (url, current) = (self.target)(state, self.any_params, cx).map_err(|error| {
+        let (mut url, current) = (self.target)(state, self.any_params, cx).map_err(|error| {
             Error::new(
                 error.kind(),
                 format!(
@@ -577,6 +629,9 @@ impl<S, C: Children<S>> Component<S> for PageLink<S, C> {
                 ),
             )
         })?;
+        if let Some(fragment) = &self.fragment {
+            url = crate::app::routes::with_fragment(url, &fragment(state));
+        }
         if cx.is_enabled() && !(current && self.disabled_when_current) {
             cx.set_attribute("href", &url);
         } else {

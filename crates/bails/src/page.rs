@@ -1412,7 +1412,20 @@ impl<'r> PageContext<'r> {
             return Ok(false);
         };
         let (route, url) = routes.written_of::<P>(&params)?;
-        self.go(routes, route, url)
+        self.go(routes, route, url, "")
+    }
+
+    /// Sends the browser to page `P` as [`redirect`](Self::redirect) does, to the place within it that `fragment` names
+    /// (#1385), as the `id` of an element: `payment` for `/orders/7#payment`. It is percent-encoded here; an empty one
+    /// is none. This page with the parameters of its visit is itself whatever the fragment, which no request brings:
+    /// `false`.
+    #[must_use = "`false` means the browser does not go there, and the page renders"]
+    pub fn redirect_to_fragment<P: DataPage>(&self, params: P::Params, fragment: &str) -> Result<bool> {
+        let Some(routes) = self.routes else {
+            return Ok(false);
+        };
+        let (route, url) = routes.written_of::<P>(&params)?;
+        self.go(routes, route, url, fragment)
     }
 
     /// Sends the browser to the application's [home page](crate::AppBuilder::home) instead of showing this page (#184,
@@ -1429,7 +1442,7 @@ impl<'r> PageContext<'r> {
         let Some((route, url)) = routes.home_written() else {
             return Ok(false);
         };
-        self.go(routes, route, url.to_owned())
+        self.go(routes, route, url.to_owned(), "")
     }
 
     /// Sends the browser to `url`, another site's, instead of showing this page (#372), as Wicket's
@@ -1478,8 +1491,8 @@ impl<'r> PageContext<'r> {
     }
 
     /// Sends the browser to `url`, written by `route` without the URL listeners, the language and the base path, from a
-    /// page about to be shown, but to the page itself.
-    fn go(&self, routes: &Routes, route: &Route, url: String) -> Result<bool> {
+    /// page about to be shown, but to the page itself; to the place `fragment` names, when it is not empty.
+    fn go(&self, routes: &Routes, route: &Route, url: String, fragment: &str) -> Result<bool> {
         let Some(going) = self.going else {
             tracing::debug!(
                 to = route.pattern(),
@@ -1494,7 +1507,7 @@ impl<'r> PageContext<'r> {
             );
             return Ok(false);
         }
-        let url = routes.mapped(route, url)?;
+        let url = crate::app::routes::with_fragment(routes.mapped(route, url)?, fragment);
         tracing::debug!(
             from = going.route.pattern(),
             to = route.pattern(),

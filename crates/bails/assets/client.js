@@ -556,11 +556,12 @@ async#apply(answer,since,signal,submitted=false,sent=null){if(!isAnswer(answer))
 if(typeof answer.redirect==='string'){if(isProtocolRelative(answer.redirect)){console.error(`Bails: the answer sends the browser to "${answer.redirect}", another host's URL without a scheme, so the page stays`,);return;}
 const target=webUrl(answer.redirect,this.#document.baseURI);if(target===null){console.error(`Bails: the answer sends the browser to "${answer.redirect}", which is not the URL of a page, so the page stays`,);return;}
 if(target.origin!==this.#environment.window.location.origin){sendNoReferrer(this.#document);}
-this.#leave();this.#environment.assign(answer.redirect);return;}
+this.#leave();const{location,history}=this.#environment.window;const[there,here]=[target.href,location.href].map((url)=>url.split('#',1)[0]);if(target.href.includes('#')&&there===here){history.replaceState(history.state,'',withState(here,versionOf(meta(this.#document,STATE_FIELD))));}
+this.#environment.assign(answer.redirect);return;}
 if(answer.reload===true){this.#leave();this.#environment.reload();return;}
 if(typeof answer.state==='string'){setMeta(this.#document,STATE_FIELD,answer.state);keepVersion(this.#document,answer.state);}
 if(typeof answer.mark==='string'&&meta(this.#document,MARK_META)===''){setMeta(this.#document,MARK_META,answer.mark);}
-if(typeof answer.url==='string'){const history=this.#environment.window.history;history.replaceState(history.state,'',answer.url);}else if(typeof answer.base==='string'&&typeof answer.state==='string'){const history=this.#environment.window.history;const end=answer.state.lastIndexOf('~');const token=end<0?answer.state:answer.state.slice(0,end);history.replaceState(history.state,'',withState(answer.base,token));}
+if(typeof answer.url==='string'){const history=this.#environment.window.history;history.replaceState(history.state,'',answer.url);}else if(typeof answer.base==='string'&&typeof answer.state==='string'){const history=this.#environment.window.history;history.replaceState(history.state,'',withState(answer.base,versionOf(answer.state)));}
 await this.#head(list(answer.head),signal);if(signal.aborted){return;}
 for(const call of list(answer.prepend)){this.#call(call);}
 const focus=saveFocus(this.#document);for(const update of list(answer.updates)){this.#update(update,since,submitted,sent);}
@@ -696,6 +697,7 @@ const link=new RegExp(`[?&]${EVENT_PARAM}=[^&#]*${LINK_KEY_SEPARATOR}`);const ve
 const STATED=new WeakSet();function addState(target){const link=target.closest('a[href]');const href=link?.getAttribute('href');if(!link||!href||!isSameOrigin(link.ownerDocument,href)||linkEventUrl(href)===null){return;}
 const version=new RegExp(`&${STATE_PARAM}=[^&#]*`);if(!STATED.has(link)&&new RegExp(`[?&]${STATE_PARAM}=`).test(href)){return;}
 const state=meta(link.ownerDocument,STATE_FIELD);if(state!==''){link.setAttribute('href',withState(href.replace(version,''),state));STATED.add(link);}}
+function versionOf(state){const end=state.lastIndexOf('~');return end<0?state:state.slice(0,end);}
 function withState(url,state){const end=url.indexOf('#');const[start,hash]=end<0?[url,'']:[url.slice(0,end),url.slice(end)];return`${start}${start.includes('?') ? '&' : '?'}${STATE_PARAM}=${queryValue(state)}${hash}`;}
 function queryValue(text){let value='';for(const byte of new TextEncoder().encode(text)){const char=String.fromCharCode(byte);value+=byte<0x20||byte>=0x7f||' "#%&+<=>`'.includes(char)
 ?`%${byte.toString(16).toUpperCase().padStart(2, '0')}`

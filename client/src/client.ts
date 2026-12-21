@@ -2241,6 +2241,13 @@ export class Client {
 				sendNoReferrer(this.#document);
 			}
 			this.#leave();
+			// To a URL that differs only in its fragment the browser scrolls and loads nothing, while after a `303` it loads
+			// the page and goes to the place (#1385): so the page left takes its version's URL first, for the back button too.
+			const { location, history } = this.#environment.window;
+			const [there, here] = [target.href, location.href].map((url) => url.split('#', 1)[0]);
+			if (target.href.includes('#') && there === here) {
+				history.replaceState(history.state, '', withState(here, versionOf(meta(this.#document, STATE_FIELD))));
+			}
 			this.#environment.assign(answer.redirect);
 			return;
 		}
@@ -2263,9 +2270,7 @@ export class Client {
 		} else if (typeof answer.base === 'string' && typeof answer.state === 'string') {
 			// The token is long, so the answer holds it once, in its state, with the render's id after its last `~` (#999).
 			const history = this.#environment.window.history;
-			const end = answer.state.lastIndexOf('~');
-			const token = end < 0 ? answer.state : answer.state.slice(0, end);
-			history.replaceState(history.state, '', withState(answer.base, token));
+			history.replaceState(history.state, '', withState(answer.base, versionOf(answer.state)));
 		}
 		await this.#head(list<HeadItem>(answer.head), signal);
 		if (signal.aborted) {
@@ -3160,6 +3165,12 @@ function addState(target: Element): void {
 		link.setAttribute('href', withState(href.replace(version, ''), state));
 		STATED.add(link);
 	}
+}
+
+/** The state token `state` without the render's id, after its last `~`. */
+function versionOf(state: string): string {
+	const end = state.lastIndexOf('~');
+	return end < 0 ? state : state.slice(0, end);
 }
 
 /** `url` with the state token `state` as the last parameter of its query. */

@@ -278,12 +278,13 @@ impl PathAttribute {
 
 /// A `bails:page="orders?tab=open"` of a plain `<a>` of a template (#159), as Wicket's `<wicket:link>`: a link to the
 /// page mounted under the name `orders` ([`AppBuilder::mount_named`](crate::AppBuilder::mount_named)), with the
-/// parameters after the `?`. While the page shown is that one ([`RenderContext::shows`](crate::RenderContext::shows)),
+/// parameters after the `?`, and to the place within it after a `#`, if any (#1385). While the page shown is that one ([`RenderContext::shows`](crate::RenderContext::shows)),
 /// it has `aria-current="page"` and a class more, and no `href` when it has a `bails:current-disabled`.
 #[derive(Clone, Copy, Debug)]
 pub struct PageAttribute {
     page: &'static str,
     query: &'static str,
+    fragment: &'static str,
     class: Option<&'static str>,
     current_class: &'static str,
     current_disabled: bool,
@@ -304,11 +305,23 @@ impl PageAttribute {
         Self {
             page,
             query,
+            fragment: "",
             class,
             current_class,
             current_disabled,
             location,
         }
+    }
+
+    /// The same link, to the place `fragment` names within the page (#1385), not encoded.
+    pub const fn with_fragment(mut self, fragment: &'static str) -> Self {
+        self.fragment = fragment;
+        self
+    }
+
+    /// The place within the page the link goes to, not encoded; empty without any.
+    pub fn fragment(&self) -> &'static str {
+        self.fragment
     }
 
     /// The name the page is mounted under.
