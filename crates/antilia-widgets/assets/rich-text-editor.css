@@ -500,6 +500,11 @@
 	margin-top: 0.25rem;
 }
 
+/* a button's own display would show it while it is hidden */
+.antilia-rich-text-form-buttons > [hidden] {
+	display: none;
+}
+
 /*
  * The issues a proofreader found in the text: a wavy line under their words, in the color of
  * their kind, which a page or a theme sets by --antilia-rich-text-spelling, -grammar and -style.
