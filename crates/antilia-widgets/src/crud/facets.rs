@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use super::filters::{self as typed, ColumnFilter};
 use super::picks::{Pick, Picked};
-use super::{CrudState, TABLE, ancestor, below};
+use super::{CrudState, MasterKey, MasterOf, TABLE, ancestor, below, within};
 use crate::collapsible::{OPEN_FIELD, TOGGLE_EVENT};
 use crate::look::{self, Part};
 use crate::{ChoiceProvider, FindAutocomplete, input, modules, table};
@@ -364,9 +364,14 @@ impl Faceting {
         });
     }
 
-    fn loader<T, R>(&self, state: &Arc<dyn Lens<T, Target = CrudState<R, Filters>>>) -> AllCounts<T, R> {
+    fn loader<T, R>(
+        &self,
+        state: &Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
+        master: &Option<Arc<MasterOf<T>>>,
+    ) -> AllCounts<T, R> {
         AllCounts {
             state: Arc::clone(state),
+            master: master.clone(),
             facets: Arc::clone(&self.facets),
             counts: Arc::clone(&self.counts),
         }
@@ -377,6 +382,7 @@ impl Faceting {
         &self,
         state: &Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
         filters: &Arc<Vec<ColumnFilter>>,
+        master: &Option<Arc<MasterOf<T>>>,
     ) -> impl Component<T> + use<T, R>
     where
         T: Send + Sync + 'static,
@@ -392,7 +398,7 @@ impl Faceting {
                 groups: Groups {
                     facets: Arc::clone(&self.facets),
                     state: Arc::clone(state),
-                    loader: self.loader(state),
+                    loader: self.loader(state, master),
                     counts: Arc::clone(&self.counts),
                 },
                 apply: look::dressed(
@@ -419,6 +425,7 @@ impl Faceting {
         &self,
         state: &Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
         filters: &Arc<Vec<ColumnFilter>>,
+        master: &Option<Arc<MasterOf<T>>>,
     ) -> impl Component<T> + use<T, R>
     where
         T: Send + Sync + 'static,
@@ -432,7 +439,7 @@ impl Faceting {
                 (0..count).collect()
             }
         };
-        let loader = self.loader(state);
+        let loader = self.loader(state, master);
         let row = {
             let state = Arc::clone(state);
             let facets = Arc::clone(&self.facets);
@@ -500,7 +507,7 @@ impl Faceting {
             clear: clear.visible_when(any),
         })
         .with_markup_id()
-        .loads(self.loader(state))
+        .loads(self.loader(state, master))
     }
 }
 
@@ -593,6 +600,7 @@ fn asked(chosen: &Chosen, facet: &Facet) -> usize {
 /// Loads the counts of every facet for a request, together: a query a group, run at once.
 struct AllCounts<T, R> {
     state: Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
+    master: Option<Arc<MasterOf<T>>>,
     facets: Arc<Vec<Facet>>,
     counts: Arc<dyn Counts>,
 }
@@ -601,6 +609,7 @@ impl<T, R> Clone for AllCounts<T, R> {
     fn clone(&self) -> Self {
         Self {
             state: Arc::clone(&self.state),
+            master: self.master.clone(),
             facets: Arc::clone(&self.facets),
             counts: Arc::clone(&self.counts),
         }
@@ -616,16 +625,19 @@ struct Loaded {
 }
 
 impl<T: 'static, R: 'static> Loader<T> for AllCounts<T, R> {
-    /// Each facet's key, the filters its values are counted under, as JSON, how many it asks for, none while its
-    /// group is closed, and its values chosen.
-    type Key = Vec<(String, String, usize, Vec<String>)>;
+    /// A detail's id of its master's row, none for a panel that is no detail (#1003), and each facet's key, the
+    /// filters its values are counted under, as JSON, how many it asks for, none while its group is closed, and its
+    /// values chosen.
+    type Key = (Option<Option<MasterKey>>, Vec<(String, String, usize, Vec<String>)>);
     type Value = Vec<Loaded>;
 
     fn key(&self, state: &T) -> Self::Key {
+        let master = self.master.as_ref().map(|master| master(state));
         let Some(crud) = self.state.get(state) else {
-            return Vec::new();
+            return (master, Vec::new());
         };
-        self.facets
+        let facets = self
+            .facets
             .iter()
             .map(|facet| {
                 let mut filters = counted_under(crud, facet);
@@ -647,12 +659,17 @@ impl<T: 'static, R: 'static> Loader<T> for AllCounts<T, R> {
                 };
                 (facet.key.to_string(), filters, asked, chosen)
             })
-            .collect()
+            .collect();
+        (master, facets)
     }
 
     /// A query a group, but a closed one, and a second one for a group whose values chosen are not all among those
-    /// most held, as its chips name them.
-    async fn load(&self, key: &Self::Key, cx: &PageContext<'_>) -> Result<Self::Value> {
+    /// most held, as its chips name them; a detail's within its master's row, and none without it.
+    async fn load(&self, (master, key): &Self::Key, cx: &PageContext<'_>) -> Result<Self::Value> {
+        let Some(master) = MasterKey::checked(master.as_ref().map(Option::as_ref), *cx).await? else {
+            return Ok(Vec::new());
+        };
+        let cx = &within(&master, *cx);
         let asked = key.iter().map(|(key, filters, max, chosen)| async move {
             let facet = self
                 .facets
@@ -861,6 +878,7 @@ where
             facets: Arc::clone(&self.facets),
             n,
             state: Arc::clone(&self.state),
+            master: self.loader.master.clone(),
             counts: Arc::clone(&self.counts),
         };
         FindAutocomplete::new(
@@ -1154,6 +1172,7 @@ struct Matching<T, R> {
     facets: Arc<Vec<Facet>>,
     n: usize,
     state: Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
+    master: Option<Arc<MasterOf<T>>>,
     counts: Arc<dyn Counts>,
 }
 
@@ -1174,12 +1193,18 @@ where
         let facet = &self.facets[self.n];
         let filters = self.state.get(state).map(|crud| counted_under(crud, facet));
         let term: String = term.chars().take(filter::MAX_CHARS).collect();
+        let master = self.master.as_ref().map(|master| master(state));
         Box::pin(async move {
             let Some(filters) = filters else {
                 return Ok(Vec::new());
             };
+            // A detail's values are those of its master's row (#1003), none without it.
+            let Some(master) = MasterKey::checked(master.as_ref().map(Option::as_ref), *cx).await? else {
+                return Ok(Vec::new());
+            };
+            let cx = within(&master, *cx);
             self.counts
-                .matching(facet, &filters, &term, max.min(MAX_FACET_VALUES), cx)
+                .matching(facet, &filters, &term, max.min(MAX_FACET_VALUES), &cx)
                 .await
         })
     }

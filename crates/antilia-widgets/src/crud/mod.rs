@@ -870,8 +870,57 @@ type ViewsOf<T> = dyn Fn() -> Box<dyn Component<T>> + Send + Sync;
 /// What names a record in the panel's messages.
 type Describe<R> = dyn Fn(&R) -> String + Send + Sync;
 
-/// Reads the master's row of a detail panel from the page's state, checked by the master's records.
-type MasterOf<T> = dyn for<'a> Fn(&T, PageContext<'a>) -> BoxFuture<'a, Result<Option<Master>>> + Send + Sync;
+/// Reads the id of the master's row of a detail panel from the page's state: none while the state holds none.
+type MasterOf<T> = dyn Fn(&T) -> Option<MasterKey> + Send + Sync;
+
+/// Checks the id of a master's row with the master's records.
+type CheckMaster = dyn for<'a> Fn(PageContext<'a>) -> BoxFuture<'a, Result<Option<Master>>> + Send + Sync;
+
+/// The id of the master's row a detail panel's state holds, equal to another by the id it shows (#1003).
+#[derive(Clone)]
+struct MasterKey {
+    shown: String,
+    check: Arc<CheckMaster>,
+}
+
+impl PartialEq for MasterKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.shown == other.shown
+    }
+}
+
+impl Eq for MasterKey {}
+
+impl std::hash::Hash for MasterKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.shown.hash(state);
+    }
+}
+
+impl MasterKey {
+    /// The master's row, when the master's records give it.
+    async fn check(&self, cx: PageContext<'_>) -> Result<Option<Master>> {
+        (self.check)(cx).await
+    }
+
+    /// The master's row of `key`, read from a detail's state: `Some(None)` for a panel that is no detail, and `None`
+    /// for a detail without its master's row.
+    async fn checked(key: Option<Option<&Self>>, cx: PageContext<'_>) -> Result<Option<Option<Master>>> {
+        match key {
+            None => Ok(Some(None)),
+            Some(None) => Ok(None),
+            Some(Some(key)) => Ok(key.check(cx).await?.map(Some)),
+        }
+    }
+}
+
+/// The master's row `master` reads from `state`, checked: none without it.
+async fn master_row<T: ?Sized>(master: &MasterOf<T>, state: &T, cx: PageContext<'_>) -> Result<Option<Master>> {
+    match master(state) {
+        Some(key) => key.check(cx).await,
+        None => Ok(None),
+    }
+}
 
 /// The context `cx`, within the row of `master` when there is one.
 fn within<'p>(master: &'p Option<Master>, cx: PageContext<'p>) -> PageContext<'p> {
@@ -1064,10 +1113,12 @@ where
                 faceting: facets::Faceting::new(records),
                 parts: Box::new({
                     let state = Arc::clone(&state);
-                    move |faceting: &facets::Faceting, filters: &Arc<Vec<ColumnFilter>>| {
+                    move |faceting: &facets::Faceting,
+                          filters: &Arc<Vec<ColumnFilter>>,
+                          master: &Option<Arc<MasterOf<T>>>| {
                         (
-                            Box::new(faceting.part(&state, filters)) as Box<dyn Component<T>>,
-                            Box::new(faceting.chips(&state, filters)) as Box<dyn Component<T>>,
+                            Box::new(faceting.part(&state, filters, master)) as Box<dyn Component<T>>,
+                            Box::new(faceting.chips(&state, filters, master)) as Box<dyn Component<T>>,
                         )
                     }
                 }),
@@ -1150,7 +1201,8 @@ where
 }
 
 /// Builds the two parts of a panel's facets: the form at the side of the table and the chips above it.
-type FacetParts<T> = dyn Fn(&facets::Faceting, &Arc<Vec<ColumnFilter>>) -> Parts<T> + Send + Sync;
+type FacetParts<T> =
+    dyn Fn(&facets::Faceting, &Arc<Vec<ColumnFilter>>, &Option<Arc<MasterOf<T>>>) -> Parts<T> + Send + Sync;
 
 /// The form of a panel's facets and their chips.
 type Parts<T> = (Box<dyn Component<T>>, Box<dyn Component<T>>);
@@ -1166,11 +1218,12 @@ struct FacetingOf<T> {
 }
 
 impl<T> FacetingOf<T> {
-    /// The parts, the panel's `filters` among the facets, unless there is no facet.
-    fn parts<F>(&self, filters: Option<&filters::Filtering<F>>) -> Option<Parts<T>> {
+    /// The parts, the panel's `filters` among the facets, unless there is no facet; a detail's counted within the row
+    /// of its `master` (#1003).
+    fn parts<F>(&self, filters: Option<&filters::Filtering<F>>, master: &Option<Arc<MasterOf<T>>>) -> Option<Parts<T>> {
         let none = Arc::new(Vec::new());
         let filters = filters.map_or(&none, filters::Filtering::columns);
-        (!self.faceting.is_empty()).then(|| (self.parts)(&self.faceting, filters))
+        (!self.faceting.is_empty()).then(|| (self.parts)(&self.faceting, filters, master))
     }
 
     fn is_empty(&self) -> bool {
@@ -1232,21 +1285,23 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// [`Master::key`], as the value of their scope: `SqlCrud::scope("customer_id", Master::key::<i64>)`. While
     /// `key` reads none, or `master` gives no such row, the panel opens nothing and saves nothing, and its records are
     /// not read; the page's [`load`](bails::DataPage::load) reads its rows with [`CrudState::detail_rows`].
-    /// Its [JSON rows](Self::json_rows) and exports are read in the same context, from the key the request's state
-    /// holds: none without the master's row.
+    /// Its [JSON rows](Self::json_rows), exports and [facets](Self::facet)' counts are read in the same context, from
+    /// the key the request's state holds: none without the master's row.
     pub fn detail_of<M, G>(mut self, master: M, key: G) -> Self
     where
         M: DataProvider<Row: Identifiable> + Clone + Send + Sync + 'static,
         G: Fn(&T) -> Option<<M::Row as Keyed>::Key> + Send + Sync + 'static,
     {
-        let check: Arc<MasterOf<T>> = Arc::new(move |state, cx| {
-            let key = key(state);
+        let check: Arc<MasterOf<T>> = Arc::new(move |state: &T| {
+            let key = key(state)?;
             let master = master.clone();
-            Box::pin(async move {
-                match key {
-                    Some(key) => Master::check(&master, &key, &cx).await,
-                    None => Ok(None),
-                }
+            Some(MasterKey {
+                shown: key.to_string(),
+                check: Arc::new(move |cx: PageContext<'_>| {
+                    let master = master.clone();
+                    let key = key.clone();
+                    Box::pin(async move { Master::check(&master, &key, &cx).await })
+                }),
             })
         });
         self.master = Some(check);
@@ -1699,7 +1754,7 @@ where
     async fn master(&self, state: &T, cx: &EventContext<'_>) -> Result<Option<Option<Master>>> {
         match &self.master {
             None => Ok(Some(None)),
-            Some(check) => Ok(check(state, cx.page_context()).await?.map(Some)),
+            Some(check) => Ok(master_row(&**check, state, cx.page_context()).await?.map(Some)),
         }
     }
 
@@ -2117,7 +2172,7 @@ where
     fn faceted(&self) -> Option<Parts<T>> {
         self.faceting
             .as_ref()
-            .and_then(|faceting| faceting.parts(self.filtering.as_ref()))
+            .and_then(|faceting| faceting.parts(self.filtering.as_ref(), &self.master))
     }
 
     /// The filters, when they show above the table: a panel with facets shows them among the facets (#896).
@@ -2663,7 +2718,7 @@ where
             return self.0.table.on_resource(name, params, state, cx);
         };
         Box::pin(async move {
-            let master = check(state, cx.page_context()).await?;
+            let master = master_row(&**check, state, cx.page_context()).await?;
             let page = master.as_ref().map(|master| master.context(&cx.page_context()));
             self.0.table.resource_within(name, params, state, cx, page).await
         })
