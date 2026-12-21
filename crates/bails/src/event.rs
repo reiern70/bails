@@ -328,8 +328,47 @@ pub struct EventContext<'r> {
     room: Option<usize>,
     /// The markup of the field the event is sent to, which its update looks at the components inside it with (#946).
     field_markup: Option<crate::Markup>,
+    /// The fields of the form whose button keeps the input, while its handler runs (#1383).
+    sent: Option<SentInput>,
     /// How the Ajax answer is compressed, when the handler says (#768).
     compression: Option<crate::Compression>,
+}
+
+/// The fields of a form whose button keeps the input (#1383).
+pub(crate) struct SentInput {
+    /// The form's path.
+    pub(crate) form: ComponentPath,
+    pub(crate) fields: Vec<SentField>,
+}
+
+pub(crate) struct SentField {
+    pub(crate) path: ComponentPath,
+    /// The name of its form control.
+    pub(crate) name: String,
+    /// Whether a handler may read it: not when it was sent more than it takes.
+    pub(crate) readable: bool,
+}
+
+impl SentInput {
+    /// The path `path` names for the button at `button`: from the component around it, or the nearest one around that
+    /// has a field there, up to the form.
+    pub(crate) fn find(&self, button: &ComponentPath, path: &str) -> Option<ComponentPath> {
+        let relative = ComponentPath::parse(path).ok().filter(|path| !path.is_root())?;
+        button
+            .ancestors()
+            .skip(1)
+            .take_while(|around| around.is_within(&self.form))
+            .chain([self.form.clone()])
+            .find_map(|mut found| {
+                for segment in relative.segments() {
+                    found.push(segment).ok()?;
+                }
+                self.fields
+                    .iter()
+                    .any(|field| field.path.is_within(&found))
+                    .then_some(found)
+            })
+    }
 }
 
 /// A handler holds the context while it awaits, so it is `Send` and `Sync`.
@@ -425,6 +464,7 @@ impl<'r> EventContext<'r> {
             given: Gifts::new(),
             room: None,
             field_markup: None,
+            sent: None,
         }
     }
 
@@ -618,6 +658,74 @@ impl<'r> EventContext<'r> {
     }
 
     /// The language of the request (#11).
+    /// What the field at `path` was sent, as it was sent, while the handler of a button that
+    /// [keeps the input](crate::Button::keep_input) runs, as Wicket's `getInput` (#1383): nothing was checked. The
+    /// first of its values; `None` when it was sent none, as an unchecked check box, when the form has no such field,
+    /// visible and enabled, when it was sent more than the field takes, and in every other handler.
+    ///
+    /// The path is looked up from the component the button sits in, then from those around it up to the form: in a
+    /// row, `quantity` is the row's own.
+    ///
+    /// ```
+    /// use bails::{Button, EventContext};
+    ///
+    /// # struct Person { hint: String }
+    /// let look_up = Button::new(|person: &mut Person, cx: &mut EventContext<'_>| {
+    ///     person.hint = format!("Looked up {}", cx.input("zip").unwrap_or("nothing"));
+    /// })
+    /// .keep_input();
+    /// # fn of<C: bails::Component<Person>>(_: C) {}
+    /// # of(look_up);
+    /// ```
+    pub fn input(&self, path: &str) -> Option<&'r str> {
+        self.inputs(path).into_iter().next()
+    }
+
+    /// Every value the field at `path` was sent, as [`input`](Self::input) gives the first: a choice of several sends
+    /// one for each.
+    pub fn inputs(&self, path: &str) -> Vec<&'r str> {
+        let event = self.event;
+        let field = self.sent.as_ref().and_then(|sent| {
+            let path = sent.find(&self.path, path)?;
+            sent.fields.iter().find(|field| field.path == path && field.readable)
+        });
+        field.map_or_else(Vec::new, |field| {
+            event
+                .form()
+                .iter()
+                .filter(|(name, _)| *name == field.name)
+                .map(|(_, value)| value)
+                .collect()
+        })
+    }
+
+    /// Drops the input of the field at `path`, or of every field in the component there, while the handler of a button
+    /// that [keeps the input](crate::Button::keep_input) runs, as Wicket's `clearInput` (#1383): the field shows its
+    /// value again, as one the handler wrote. The path is looked up as [`input`](Self::input)'s.
+    pub fn clear_input(&mut self, path: &str) {
+        if let Some(sent) = &mut self.sent
+            && let Some(path) = sent.find(&self.path, path)
+        {
+            sent.fields.retain(|field| !field.path.is_within(&path));
+        }
+    }
+
+    /// The handler that runs next may read and drop the input of the fields of `sent` (#1383).
+    pub(crate) fn set_sent(&mut self, sent: SentInput) {
+        self.sent = Some(sent);
+    }
+
+    /// The fields whose input the handler left.
+    pub(crate) fn take_sent(&mut self) -> Vec<SentField> {
+        self.sent.take().map(|sent| sent.fields).unwrap_or_default()
+    }
+
+    /// The form's fields show `input`, the values they were sent, by their paths, though the form took the event
+    /// (#1383).
+    pub(crate) fn show_sent(&mut self, input: Vec<(ComponentPath, Vec<String>)>) {
+        self.feedback.set_input(input);
+    }
+
     /// The language of the request (#11): the one the user chose, kept in the session, or else the one its
     /// `Accept-Language` asks for (#28).
     pub fn language(&self) -> &Language {
