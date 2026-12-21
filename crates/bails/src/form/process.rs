@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::future::ready;
 
 use super::panel::{AroundParts, KeptParts, Reading};
-use super::validate::{Later, Named};
+use super::validate::{Later, Named, characters};
 use super::{
     Field, FormHandler, FormPart, Level, Message, MessageText, Outside, SentTwice, Submitter, ValidationError,
     default_message,
@@ -1108,7 +1108,7 @@ pub(crate) fn too_long(values: &[String], max: Option<usize>) -> Option<Validati
     // A text of no more bytes than `max` has no more characters; only a longer one is counted.
     values
         .iter()
-        .any(|value| value.len() > max && value.chars().count() - value.matches("\r\n").count() > max)
+        .any(|value| value.len() > max && characters(value) > max)
         .then(|| ValidationError::new("too-long").with("max", max))
 }
 
