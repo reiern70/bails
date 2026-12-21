@@ -29,6 +29,7 @@ struct CodeEditorView;
 
 /// The form of the editor, which the options render again.
 const EDITOR_FORM: &str = "cases:editor_case:editor_form";
+const EDITOR: &str = "cases:editor_case:editor_form:editor";
 
 /// What the server heard last.
 const HEARD: &str = "cases:editor_case:editor_form:heard";
@@ -226,8 +227,8 @@ pub struct CodeEditorDemo {
     pub text: String,
     /// What its editor shows.
     pub view: CodeView,
-    /// Whether it has changes not saved.
-    pub modified: bool,
+    /// The text it was last saved with.
+    pub saved: String,
     /// What the server heard last.
     pub heard: Option<Heard>,
     /// The notes in Markdown, and how they show.
@@ -294,7 +295,7 @@ impl CodeEditorDemo {
             view: CodeView::default(),
         });
         sample.key.clone_into(&mut self.shown);
-        self.modified = kept.text != kept.saved;
+        self.saved = kept.saved;
         self.text = kept.text;
         self.view = kept.view;
     }
@@ -340,7 +341,7 @@ impl CodeEditorDemo {
             .with("size", size)
             .with(
                 "saved",
-                text(if self.modified {
+                text(if self.text != self.saved {
                     "code-editor-unsaved"
                 } else {
                     "code-editor-all-saved"
@@ -588,7 +589,7 @@ fn keep(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
         });
         entry.text.clone_from(&state.text);
         entry.view = state.view.clone();
-        state.modified = entry.text != entry.saved;
+        state.saved.clone_from(&entry.saved);
     }
 }
 
@@ -607,8 +608,9 @@ fn save(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
         && let Some(entry) = kept.samples.get_mut(state.sample().key)
     {
         entry.saved.clone_from(&entry.text);
-        state.modified = false;
+        state.saved.clone_from(&entry.saved);
     }
+    CodeEditorAt::new(EDITOR).saved(cx, &state.saved);
     hear(state, Heard::Save, cx);
 }
 
@@ -713,6 +715,7 @@ impl Page for CodeEditorPage {
                                 bails::lens!(CodeEditorDemo => view),
                             )
                             .options_with(CodeEditorDemo::options)
+                            .saved(bails::lens!(CodeEditorDemo => saved))
                             .max_length(MOST_CHARACTERS)
                             .on_change(|state: &mut CodeEditorDemo, cx: &mut EventContext<'_>| {
                                 keep(state, cx);

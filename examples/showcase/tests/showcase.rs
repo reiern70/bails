@@ -5849,7 +5849,8 @@ async fn the_code_editor_keeps_each_sample_in_the_session_and_says_what_the_serv
         editor.contains(r#""language":"java""#)
             && editor.contains(r#""lineNumbers":true"#)
             && editor.contains("antilia-resizable-vertical")
-            && editor.contains(r#"maxlength="10000""#),
+            && editor.contains(r#"maxlength="10000""#)
+            && editor.contains(r#"data-modified="false""#),
         "{editor}"
     );
 
@@ -5876,6 +5877,14 @@ async fn the_code_editor_keeps_each_sample_in_the_session_and_says_what_the_serv
          px; changes not saved.",
     );
     tester.fire_with(CODE_EDITOR, "code-save", &[("ranges", "0:0")]).await;
+    assert!(
+        tester
+            .calls()
+            .iter()
+            .any(|call| call.name == antilia_widgets::code_editor::SAVED_CALL
+                && call.args.get(1).and_then(serde_json::Value::as_str) == Some("class A {}\nclass B {}\n")),
+        "the browser is told the text saved"
+    );
     tester.assert_text(CODE_HEARD, "Saved Order.java.").assert_text(
         CODE_KNOWN,
         "The server knows: Order.java, 3 lines; the cursor on line 1, column 1; 0 characters selected; auto × \
