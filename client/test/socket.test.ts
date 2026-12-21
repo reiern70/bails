@@ -282,6 +282,25 @@ describe('the socket', () => {
 		expect(socket().sent).toHaveLength(0);
 	});
 
+	test('is told to the server with the events sent by Ajax while it is open (#1118)', async () => {
+		page();
+		await settle();
+		post();
+		expect(server.requests[0].init.headers).not.toHaveProperty('Bails-Socket');
+		server.requests[0].answer(json({ v: 1 }));
+		await settle();
+
+		socket().greet(false);
+		post();
+		expect(server.requests[1].init.headers).toMatchObject({ 'Bails-Ajax': '1', 'Bails-Socket': '1' });
+		server.requests[1].answer(json({ v: 1 }));
+		await settle();
+
+		socket().break();
+		post();
+		expect(server.requests[2].init.headers).not.toHaveProperty('Bails-Socket');
+	});
+
 	test('goes to the error page an event that failed names (#1138)', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		page();

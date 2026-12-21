@@ -614,7 +614,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 before_outcome.as_ref(),
             );
             let mut cx = EventContext::new(exchange, &app.routes, target.clone(), &event, &exchange.texts)
-                .for_page(stored.key.instance, &app.hub)
+                .for_page(stored.key.instance, &app.hub, app.push.sockets)
                 .of_version(came_from)
                 .with_room(room);
             if event.is_sent_twice() {
