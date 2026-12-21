@@ -2,14 +2,16 @@
 //! the same user finds them under the URLs they had, another user's does not, and a logout removes them.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bails::state::{BackedStore, FileBacking};
 use bails::{
-    App, AppBuilder, Component, DataPage, EventContext, Label, Link, Loaded, Mode, PageContext, Result, SealedStore,
-    SealingKey,
+    App, AppBuilder, BoxFuture, Component, DataPage, EventContext, Forgotten, Label, Link, Loaded, MemorySessionStore,
+    Mode, PageContext, Result, SealedStore, SealingKey, SessionId, SessionStore,
 };
 use bails_test::{StatusCode, Tester};
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
 #[bails::template("templates/resumable.html")]
@@ -66,23 +68,59 @@ fn log_in(cx: &mut EventContext<'_>, user: Option<&str>) {
     cx.session::<Visit>().expect("the session").user = Some(user.unwrap_or("ana").to_owned());
 }
 
-const IDLE: Duration = Duration::from_millis(300);
+/// Sessions whose time runs out when the test says so (#1440): a real timeout short enough to wait for also runs out
+/// between two requests of a slow machine.
+#[derive(Default)]
+struct Sessions {
+    kept: MemorySessionStore,
+    saved: Mutex<Vec<SessionId>>,
+}
 
-fn builder() -> AppBuilder {
+impl Sessions {
+    /// Ends the time of every session kept.
+    async fn run_out(&self) {
+        let saved = std::mem::take(&mut *self.saved.lock().unwrap());
+        for id in saved {
+            if let Some(session) = self.kept.load(&id, None).await.unwrap() {
+                self.kept.save(&id, session, Duration::ZERO).await.unwrap();
+            }
+        }
+    }
+}
+
+impl SessionStore for Sessions {
+    fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
+        self.saved.lock().unwrap().push(id.clone());
+        self.kept.save(id, session, ttl)
+    }
+
+    fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {
+        self.kept.load(id, carried)
+    }
+
+    fn remove<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<()>> {
+        self.kept.remove(id)
+    }
+
+    fn take<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<bool>> {
+        self.kept.take(id)
+    }
+
+    fn take_expired<'a>(&'a self, limit: usize) -> BoxFuture<'a, Result<Vec<(SessionId, Forgotten)>>> {
+        self.kept.take_expired(limit)
+    }
+}
+
+fn builder(sessions: &Arc<Sessions>) -> AppBuilder {
     App::builder()
         .mount::<DraftPage>("/draft")
         .session::<Visit>()
-        .session_idle_timeout(IDLE)
+        .session_store(sessions.clone())
         .mode(Mode::Development)
 }
 
-fn resumable() -> App {
-    builder().resumable_pages(Duration::from_secs(3600)).build()
-}
-
-/// Waits until the session's time ran out.
-fn idle() {
-    std::thread::sleep(IDLE + Duration::from_millis(150));
+fn resumable(sessions: &Arc<Sessions>) -> App {
+    builder(sessions).resumable_pages(Duration::from_secs(3600)).build()
 }
 
 /// Logs in with the link `login`, writes `lines` lines, and gives the URL of the draft.
@@ -98,9 +136,10 @@ async fn write(tester: &mut Tester, login: &str, lines: u32) -> String {
 
 #[tokio::test]
 async fn a_browser_that_finds_its_session_ended_goes_on_with_its_pages_once_the_same_user_logs_in() {
-    let mut tester = Tester::new(resumable());
+    let sessions = Arc::<Sessions>::default();
+    let mut tester = Tester::new(resumable(&sessions));
     let draft = write(&mut tester, "ana", 2).await;
-    idle();
+    sessions.run_out().await;
 
     tester.get(&draft).await.assert_status(StatusCode::GONE);
     tester.start::<DraftPage>(()).await.assert_text("user", "nobody");
@@ -117,10 +156,11 @@ async fn a_browser_that_finds_its_session_ended_goes_on_with_its_pages_once_the_
 
 #[tokio::test]
 async fn the_sweep_sets_the_pages_aside_and_another_browser_finds_them_at_the_users_login() {
-    let app = resumable();
+    let sessions = Arc::<Sessions>::default();
+    let app = resumable(&sessions);
     let mut tester = Tester::new(app.clone());
     let draft = write(&mut tester, "ana", 1).await;
-    idle();
+    sessions.run_out().await;
     assert_eq!(app.sweep_sessions().await.unwrap(), 1);
 
     let mut elsewhere = Tester::new(app);
@@ -137,9 +177,10 @@ async fn the_sweep_sets_the_pages_aside_and_another_browser_finds_them_at_the_us
 
 #[tokio::test]
 async fn another_users_login_finds_none_and_leaves_them_to_the_user() {
-    let mut tester = Tester::new(resumable());
+    let sessions = Arc::<Sessions>::default();
+    let mut tester = Tester::new(resumable(&sessions));
     let draft = write(&mut tester, "ana", 1).await;
-    idle();
+    sessions.run_out().await;
 
     tester.start::<DraftPage>(()).await;
     tester.click("luis").await.assert_text("user", "luis");
@@ -153,10 +194,11 @@ async fn another_users_login_finds_none_and_leaves_them_to_the_user() {
 
 #[tokio::test]
 async fn a_logout_removes_the_pages_as_always() {
-    let mut tester = Tester::new(resumable());
+    let sessions = Arc::<Sessions>::default();
+    let mut tester = Tester::new(resumable(&sessions));
     let draft = write(&mut tester, "ana", 1).await;
     tester.click("logout").await.assert_text("user", "nobody");
-    idle();
+    sessions.run_out().await;
 
     tester.start::<DraftPage>(()).await;
     tester.click("ana").await;
@@ -165,7 +207,8 @@ async fn a_logout_removes_the_pages_as_always() {
 
 #[tokio::test]
 async fn a_login_again_of_the_same_user_keeps_the_pages_of_the_session_before() {
-    let mut tester = Tester::new(resumable());
+    let sessions = Arc::<Sessions>::default();
+    let mut tester = Tester::new(resumable(&sessions));
     let draft = write(&mut tester, "ana", 1).await;
 
     tester.start::<DraftPage>(()).await;
@@ -175,9 +218,10 @@ async fn a_login_again_of_the_same_user_keeps_the_pages_of_the_session_before() 
 
 #[tokio::test]
 async fn the_pages_of_a_login_that_named_no_user_go_with_their_session() {
-    let mut tester = Tester::new(resumable());
+    let sessions = Arc::<Sessions>::default();
+    let mut tester = Tester::new(resumable(&sessions));
     let draft = write(&mut tester, "plain", 1).await;
-    idle();
+    sessions.run_out().await;
 
     tester.start::<DraftPage>(()).await;
     tester.click("ana").await;
@@ -186,9 +230,10 @@ async fn the_pages_of_a_login_that_named_no_user_go_with_their_session() {
 
 #[tokio::test]
 async fn without_resumable_pages_a_login_that_names_its_user_finds_none() {
-    let mut tester = Tester::new(builder().build());
+    let sessions = Arc::<Sessions>::default();
+    let mut tester = Tester::new(builder(&sessions).build());
     let draft = write(&mut tester, "ana", 1).await;
-    idle();
+    sessions.run_out().await;
 
     tester.start::<DraftPage>(()).await;
     tester.click("ana").await;
@@ -216,8 +261,9 @@ impl Drop for Folder {
 #[tokio::test]
 async fn the_pages_set_aside_on_disk_are_found_after_a_restart() {
     let folder = Folder::new();
+    let sessions = Arc::<Sessions>::default();
     let on_disk = || {
-        builder()
+        builder(&sessions)
             .secret([7; 32])
             .store(BackedStore::new(FileBacking::open(&folder.0).unwrap()))
             .resumable_pages(Duration::from_secs(3600))
@@ -226,7 +272,7 @@ async fn the_pages_set_aside_on_disk_are_found_after_a_restart() {
     let before = on_disk();
     let mut tester = Tester::new(before.clone());
     let draft = write(&mut tester, "ana", 2).await;
-    idle();
+    sessions.run_out().await;
     assert_eq!(before.sweep_sessions().await.unwrap(), 1);
     drop(before);
 
@@ -239,7 +285,7 @@ async fn the_pages_set_aside_on_disk_are_found_after_a_restart() {
 #[test]
 #[should_panic(expected = "sets no pages aside")]
 fn a_store_that_sets_nothing_aside_is_refused() {
-    builder()
+    builder(&Arc::default())
         .store(SealedStore::signed(vec![SealingKey::generate(1)]))
         .resumable_pages(Duration::from_secs(3600))
         .build();
