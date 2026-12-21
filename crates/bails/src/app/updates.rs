@@ -273,7 +273,7 @@ impl Wanted {
                         head.add(item);
                     }
                 }
-                Updated::Hidden => {}
+                Updated::Hidden | Updated::Again => {}
                 Updated::Page => return Ok(None),
             }
         }
@@ -327,6 +327,8 @@ enum Updated {
     Hidden,
     /// The page renders anew (#158).
     Page,
+    /// Nothing: another target's update holds the component updated in its place (#1113).
+    Again,
 }
 
 /// The update of the component at each target's path, in the targets' order: of the enclosure that shows with it, or
@@ -335,7 +337,7 @@ enum Updated {
 /// A component whose element carries no id (#140), or that writes none of its own, cannot be updated: the page has no
 /// element the answer could name. In development that is an error, which says so; in production the nearest component
 /// around it that carries one is updated in its place, or the page renders anew when none does, with a warning the
-/// first time for each place in a template.
+/// first time for each place in a template. A component updated in the place of many targets renders once (#1113).
 fn update<S>(
     root: &dyn Component<S>,
     state: &S,
@@ -347,39 +349,72 @@ fn update<S>(
     walk(root, state, targets, true, true, &mut |at, reached| {
         ends[at] = Some(reached.and_then(|reached| render(&targets[at].path, reached, state, rendering, panels)));
     });
-    targets
-        .iter()
-        .zip(ends)
-        .map(|(target, end)| {
-            let around = match end {
-                None => return Ok(Updated::Hidden),
-                Some(end) => match end? {
-                    End::Updated(updated) => return Ok(updated),
-                    End::NoId { problem, location } => {
-                        if rendering.mode == Mode::Development {
-                            return Err(Error::new(ErrorKind::Internal, problem));
-                        }
-                        warn_once("update without an id", location, || {
-                            format!("{problem}; the component around it that carries an id is updated in its place")
-                        });
-                        match target.path.parent() {
-                            Some(parent) if !parent.is_root() => parent,
-                            _ => return Ok(Updated::Page),
-                        }
-                    }
-                    End::Holder { at: 0, enclosure } => return page_level(&target.path, enclosure, rendering.mode),
-                    End::Holder { at, .. } => ancestor(&target.path, at),
-                },
-            };
-            let around = Target {
-                path: around,
-                lenient: target.lenient,
-            };
-            update(root, state, &[&around], rendering, panels)
-                .pop()
-                .unwrap_or(Ok(Updated::Hidden))
-        })
-        .collect()
+    let mut arounds: Vec<Target> = Vec::new();
+    let mut places: HashMap<ComponentPath, usize> = HashMap::new();
+    let mut updated: Vec<Result<Updated>> = Vec::with_capacity(targets.len());
+    let mut waiting = Vec::new();
+    for (index, (target, end)) in targets.iter().zip(ends).enumerate() {
+        match outcome(&target.path, end, rendering.mode) {
+            Outcome::Done(done) => updated.push(done),
+            Outcome::Around(path) => {
+                let place = *places.entry(path).or_insert_with_key(|path| {
+                    arounds.push(Target {
+                        path: path.clone(),
+                        lenient: true,
+                    });
+                    arounds.len() - 1
+                });
+                arounds[place].lenient &= target.lenient;
+                waiting.push((index, place));
+                updated.push(Ok(Updated::Again));
+            }
+        }
+    }
+    if !arounds.is_empty() {
+        let around: Vec<&Target> = arounds.iter().collect();
+        let mut done: Vec<Option<Result<Updated>>> = update(root, state, &around, rendering, panels)
+            .into_iter()
+            .map(Some)
+            .collect();
+        for (index, place) in waiting {
+            if let Some(first) = done[place].take() {
+                updated[index] = first;
+            }
+        }
+    }
+    updated
+}
+
+enum Outcome {
+    Done(Result<Updated>),
+    /// The component around it at this path is updated in its place.
+    Around(ComponentPath),
+}
+
+/// What comes of the update of the component at `path` whose walk ended at `end`, `None` when the page hides it.
+fn outcome(path: &ComponentPath, end: Option<Result<End>>, mode: Mode) -> Outcome {
+    let end = match end {
+        None => return Outcome::Done(Ok(Updated::Hidden)),
+        Some(Err(error)) => return Outcome::Done(Err(error)),
+        Some(Ok(end)) => end,
+    };
+    match end {
+        End::Updated(updated) => Outcome::Done(Ok(updated)),
+        End::NoId { problem, location } => {
+            if mode == Mode::Development {
+                return Outcome::Done(Err(Error::new(ErrorKind::Internal, problem)));
+            }
+            warn_once("update without an id", location, || {
+                format!("{problem}; the component around it that carries an id is updated in its place")
+            });
+            match path.parent() {
+                Some(parent) if !parent.is_root() => Outcome::Around(parent),
+                _ => Outcome::Done(Ok(Updated::Page)),
+            }
+        }
+        End::Holder { at: 0, enclosure } => Outcome::Done(page_level(path, enclosure, mode)),
+        End::Holder { at, .. } => Outcome::Around(ancestor(path, at)),
+    }
 }
 
 /// What rendering where a walk ended gives.
