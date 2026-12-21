@@ -143,11 +143,11 @@ fn recreating(runs: &Runs, notice: bool) -> App {
     builder(runs).expired_pages(ExpiredPages::Recreate { notice }).build()
 }
 
-/// An application whose versions expire at once, recreating its pages with the notice.
+/// An application whose versions expire soon, recreating its pages with the notice.
 fn forgetful(runs: &Runs) -> App {
     builder(runs)
         .expired_pages(ExpiredPages::Recreate { notice: true })
-        .state_ttl(Duration::from_millis(100))
+        .state_ttl(Duration::from_millis(500))
         .build()
 }
 
@@ -159,14 +159,9 @@ fn late(runs: &Runs) -> App {
         .build()
 }
 
-/// Waits until the versions of a [`late`] application have expired.
-async fn expire_late() {
-    tokio::time::sleep(Duration::from_millis(600)).await;
-}
-
-/// Waits until the versions of a [`forgetful`] application have expired.
+/// Waits until the versions of a [`forgetful`] or [`late`] application have expired.
 async fn expire() {
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
 }
 
 #[tokio::test]
@@ -338,7 +333,7 @@ async fn an_expired_event_runs_on_the_state_of_its_url_s_parameters() {
             let mut tester = Tester::new(late(&runs));
             tester.set_javascript(javascript);
             tester.get("/orders/7?tab=lines").await;
-            expire_late().await;
+            expire().await;
 
             let count = if link {
                 tester.click("add").await;
@@ -382,7 +377,7 @@ async fn the_page_guards_refuse_the_page_an_expired_event_starts_again() {
     let mut tester = Tester::new(app);
     tester.set_javascript(false);
     tester.get("/orders/7").await;
-    expire_late().await;
+    expire().await;
     closed.0.store(true, Ordering::SeqCst);
 
     tester.click("add").await;
