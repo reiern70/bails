@@ -43,6 +43,10 @@ impl Component<()> for Wrapper {
         self.shows && self.inner.is_required(state)
     }
 
+    fn field_label(&self, state: &()) -> Option<bails::form::MessageText> {
+        self.inner.field_label(state).filter(|_| self.shows)
+    }
+
     fn placeholder(&self) -> bool {
         self.shows && Component::<()>::placeholder(&self.inner)
     }

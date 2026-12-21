@@ -3004,6 +3004,12 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
             .is_some_and(|record| self.inner().is_required(record))
     }
 
+    fn field_label(&self, state: &T) -> Option<bails::form::MessageText> {
+        self.draft
+            .get(state)
+            .and_then(|record| self.inner().field_label(record))
+    }
+
     fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, T>> {
         let submitter = self.inner().form_submitter(event)?;
         Some(FormSubmitter::new(SubmitterOnDraft(submitter, self.draft)))

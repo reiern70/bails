@@ -6,7 +6,8 @@ use std::future::ready;
 use super::panel::{AroundParts, KeptParts, Reading};
 use super::validate::{Later, Named};
 use super::{
-    Field, FormHandler, FormPart, Level, Message, Outside, SentTwice, Submitter, ValidationError, default_message,
+    Field, FormHandler, FormPart, Level, Message, MessageText, Outside, SentTwice, Submitter, ValidationError,
+    default_message,
 };
 use crate::component::{below, shown};
 use crate::given::{Gifts, Given, SharedGifts, givers};
@@ -304,6 +305,11 @@ async fn process<S: Send + Sync>(
         (None, None) => None,
     };
 
+    let labels = Labels {
+        root: form,
+        markup,
+        base: &base,
+    };
     if purpose == Purpose::Submit && event.is_sent_twice() && handler.sent_twice() == SentTwice::Refused {
         // The errors the first submit left stay, with the input it refused.
         let input = cx.keep_errors(&base);
@@ -315,7 +321,7 @@ async fn process<S: Send + Sync>(
                 input: None,
                 labels: Vec::new(),
             };
-            let text = message(cx, &refusal)?;
+            let text = message(&labels, state, cx, &refusal)?;
             cx.message_for(refusal.path, Level::Error, text);
         }
         cx.reject(input.unwrap_or_default());
@@ -427,11 +433,11 @@ async fn process<S: Send + Sync>(
 
     if purpose == Purpose::Validate {
         for refusal in &refusals {
-            let text = message(cx, refusal)?;
+            let text = message(&labels, state, cx, refusal)?;
             cx.message_for(refusal.path.clone(), Level::Error, text);
         }
         // Nothing is taken: the state goes back, and the fields show what they were sent.
-        let input = keep(cx, input, &refusals)?;
+        let input = keep(&labels, state, cx, input, &refusals)?;
         cx.reject(input);
         cx.keep_page();
         handler.validated(state, cx).await;
@@ -439,10 +445,10 @@ async fn process<S: Send + Sync>(
     }
     if !refusals.is_empty() {
         for refusal in &refusals {
-            let text = message(cx, refusal)?;
+            let text = message(&labels, state, cx, refusal)?;
             cx.message_for(refusal.path.clone(), Level::Error, text);
         }
-        let input = keep(cx, input, &refusals)?;
+        let input = keep(&labels, state, cx, input, &refusals)?;
         cx.reject(input);
         if let Some(button) = &button {
             press(button, state, cx, Press::Refused).await?;
@@ -730,11 +736,16 @@ pub async fn update_field<S: Send>(
     if refusals.is_empty() {
         return Ok(true);
     }
+    let labels = Labels {
+        root: component,
+        markup,
+        base: &base,
+    };
     for refusal in &refusals {
-        let text = message(cx, refusal)?;
+        let text = message(&labels, state, cx, refusal)?;
         cx.message_for(refusal.path.clone(), Level::Error, text);
     }
-    let input = keep(cx, input, &refusals)?;
+    let input = keep(&labels, state, cx, input, &refusals)?;
     cx.reject(input);
     Ok(false)
 }
@@ -951,7 +962,9 @@ fn shown_input(values: &[String]) -> String {
 /// empty, until it fits: first the fields with an error among `refusals`, then the others, each of which gets the
 /// message `input-not-kept`; in each, the one sent the most bytes first, and of those sent as many, the last in the
 /// form first, so the form keeps its first fields, and the same submit always keeps the same.
-fn keep(
+fn keep<S>(
+    labels: &Labels<'_, S>,
+    state: &mut S,
     cx: &mut EventContext<'_>,
     mut kept: Vec<Kept>,
     refusals: &[Refusal],
@@ -984,7 +997,7 @@ fn keep(
                         input: None,
                         labels: Vec::new(),
                     };
-                    let text = message(cx, &refusal)?;
+                    let text = message(&labels, state, cx, &refusal)?;
                     // A message more may take a byte more for the count of the messages.
                     size += encoded_len(&Message::new(refusal.path.clone(), Level::Error, text.as_str())) + 1;
                     cx.message_for(refusal.path, Level::Error, text);
@@ -1159,17 +1172,41 @@ fn path_of(base: &ComponentPath, segments: &[String]) -> Result<ComponentPath> {
     Ok(path)
 }
 
-/// The text of `refusal`'s message, looked up for the component it is about.
-fn message(cx: &mut EventContext<'_>, refusal: &Refusal) -> Result<String> {
-    let mut labels = Vec::new();
-    for (relative, path, scope) in &refusal.labels {
-        let outer = cx.enter(path.clone(), scope.clone(), None);
-        let label = label_of(cx, path);
-        cx.leave(outer);
-        labels.push((relative.as_str(), label?));
+/// What finds the fields inside `root`, a form or a field at `base`, for their own labels (#1382).
+struct Labels<'a, S> {
+    root: &'a dyn Component<S>,
+    markup: &'a Markup,
+    base: &'a ComponentPath,
+}
+
+impl<S> Labels<'_, S> {
+    /// The own [label](Component::field_label) of the component at `path`; `None` when it has none, or is not there.
+    fn own(&self, state: &mut S, path: &ComponentPath) -> Option<MessageText> {
+        if !path.is_within(self.base) {
+            return None;
+        }
+        let segments: Vec<String> = path.segments().skip(self.base.depth()).map(str::to_owned).collect();
+        let at = self.base.as_str();
+        with_part(self.root, self.markup, at, state, &segments, &mut |component, state| {
+            component.field_label(state)
+        })
+        .flatten()
     }
+}
+
+/// The text of `refusal`'s message, looked up for the component it is about.
+fn message<S>(labels: &Labels<'_, S>, state: &mut S, cx: &mut EventContext<'_>, refusal: &Refusal) -> Result<String> {
+    let mut named = Vec::new();
+    for (relative, path, scope) in &refusal.labels {
+        let own = labels.own(state, path);
+        let outer = cx.enter(path.clone(), scope.clone(), None);
+        let label = label_of(cx, path, own);
+        cx.leave(outer);
+        named.push((relative.as_str(), label?));
+    }
+    let own = labels.own(state, &refusal.path);
     let outer = cx.enter(refusal.path.clone(), refusal.scope.clone(), None);
-    let text = text_of(cx, refusal, &labels);
+    let text = text_of(cx, refusal, own, &named);
     cx.leave(outer);
     if let Some(key) = refusal.error.key() {
         super::unshown::note_key(&refusal.path, key);
@@ -1177,15 +1214,31 @@ fn message(cx: &mut EventContext<'_>, refusal: &Refusal) -> Result<String> {
     text
 }
 
-/// The text `label` of the component at `path`, which the context acts for, or its id when it has none.
-fn label_of(cx: &EventContext<'_>, path: &ComponentPath) -> Result<String> {
-    Ok(cx
-        .find_text("label", None)?
-        .unwrap_or_else(|| path.id().unwrap_or_default().to_owned()))
+/// What names the component at `path`, which the context acts for: `own`, its own label, else its text `label`, else its
+/// id.
+fn label_of(cx: &EventContext<'_>, path: &ComponentPath, own: Option<MessageText>) -> Result<String> {
+    match own {
+        Some(MessageText::Plain(label)) => Ok(label),
+        Some(MessageText::Text(text)) => cx.find_text(text.key(), Some(text.args()))?.ok_or_else(|| {
+            Error::new(
+                ErrorKind::Internal,
+                format!("no text `{}` for the label of the component at `{path}`", text.key()),
+            )
+        }),
+        None => Ok(cx
+            .find_text("label", None)?
+            .unwrap_or_else(|| path.id().unwrap_or_default().to_owned())),
+    }
 }
 
-/// The text of `refusal`'s message, with `labels`, those of the components it names by their paths.
-fn text_of(cx: &EventContext<'_>, refusal: &Refusal, labels: &[(&str, String)]) -> Result<String> {
+/// The text of `refusal`'s message, with `own`, the own label of its component, and `labels`, those of the components it
+/// names by their paths.
+fn text_of(
+    cx: &EventContext<'_>,
+    refusal: &Refusal,
+    own: Option<MessageText>,
+    labels: &[(&str, String)],
+) -> Result<String> {
     if let Some(text) = refusal.error.literal() {
         return Ok(text.to_owned());
     }
@@ -1193,7 +1246,7 @@ fn text_of(cx: &EventContext<'_>, refusal: &Refusal, labels: &[(&str, String)]) 
     let mut args = refusal.error.args().clone();
     let has = |name: &str| refusal.error.args().iter().any(|(given, _)| given == name);
     if !has("label") {
-        args.set("label", label_of(cx, &refusal.path)?);
+        args.set("label", label_of(cx, &refusal.path, own)?);
     }
     for (name, named) in refusal.error.named() {
         let value = match named {

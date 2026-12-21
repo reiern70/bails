@@ -342,6 +342,10 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Component<S> for Inside<'_, S, P
         self.child.component().is_required(&self.parts)
     }
 
+    fn field_label(&self, _state: &S) -> Option<crate::form::MessageText> {
+        self.child.component().field_label(&self.parts)
+    }
+
     fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, S>> {
         let submitter = self.child.component().form_submitter(event)?;
         Some(FormSubmitter::new(SubmitterInside(submitter, self)))

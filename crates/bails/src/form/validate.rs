@@ -108,7 +108,7 @@ pub(crate) fn default_message(key: &str, args: &Args) -> Result<Option<String>> 
 ///
 /// The message's text is looked up as every text is (#11), for the field: in the application's texts
 /// (`form-name-required`, then `required`), else among Bails' default messages, in English. Its arguments always hold
-/// `label`, the field's text `label` (or its id, when it has none), and `input`, what the field was sent.
+/// `label`, the field's [label](crate::ComponentExt::label) (or its text `label`, or its id), and `input`, what the field was sent.
 ///
 /// ```
 /// use bails::form::ValidationError;
@@ -184,7 +184,8 @@ impl ValidationError {
     }
 
     /// The same error, of a form's validator, with the argument `name` of its text set to the label of the component at
-    /// `path` from the form, in the page's language: its text `label`, or its id when it has none.
+    /// `path` from the form, in the page's language: its own [label](crate::ComponentExt::label), else its text `label`,
+    /// or its id when it has none.
     pub fn with_label(mut self, name: impl Into<Cow<'static, str>>, path: impl Into<String>) -> Self {
         self.named.push((name.into(), Named::Label(path.into())));
         self
