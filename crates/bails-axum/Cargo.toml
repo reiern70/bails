@@ -16,6 +16,7 @@ axum = { workspace = true, features = ["ws"] }
 bails.workspace = true
 http.workspace = true
 tokio = { workspace = true, features = ["time"] }
+tower-layer.workspace = true
 tower-service.workspace = true
 tracing.workspace = true
 

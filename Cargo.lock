@@ -716,6 +716,7 @@ dependencies = [
  "tokio-tungstenite 0.29.0",
  "tower",
  "tower-http",
+ "tower-layer",
  "tower-service",
  "tracing",
  "tracing-core",

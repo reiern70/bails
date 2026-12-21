@@ -129,6 +129,7 @@ tokio = { version = "1", features = ["macros", "rt"] }
 tokio-tungstenite = "0.29"
 tower = "0.5"
 tower-http = "0.6"
+tower-layer = "0.3"
 tower-service = "0.3"
 tracing = "0.1"
 # The current span of the tests' own subscriber, which `tracing` does not re-export (#176).

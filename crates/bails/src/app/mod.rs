@@ -246,8 +246,9 @@ use crate::state::{PAGE_STATE_FORMAT, SPENT_MARK_FORMAT};
 use crate::text::Shelf;
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext,
-    InstanceId, Language, MemorySessionStore, MemoryStore, Mode, Params, Resource, Result, SessionData, SessionId,
-    SessionKey, SessionStore, SpentSet, StateKey, StateStore, StateToken, StoredState, TabId, Texts,
+    InstanceId, Language, MemorySessionStore, MemoryStore, Mode, Params, ReadSession, Resource, Result, SessionData,
+    SessionId, SessionKey, SessionRenewal, SessionStore, SpentSet, StateKey, StateStore, StateToken, StoredState,
+    TabId, Texts,
 };
 use base::BasePath;
 use csp_reports::CspReports;
@@ -309,6 +310,28 @@ impl App {
     /// tools and tests, such as the tester, that read or send it.
     pub fn session_cookie_name(&self) -> &str {
         self.inner.sessions.id_cookie()
+    }
+
+    /// The session of a request the application does not answer, from its `headers` (#1392): for the routes and the
+    /// middleware beside it, which learn from it who is signed in. `None` for a request with no session the store keeps
+    /// data of, an expired one, or a cookie the application did not sign.
+    ///
+    /// `renewal` says whether the read keeps the session from its
+    /// [idle timeout](AppBuilder::session_idle_timeout), as a request of a page does.
+    ///
+    /// The data is a copy: a change to it is not kept. A route that changes something on the strength of the session
+    /// must check itself that the request comes from the application's own origin, by its `Origin` header or a token of
+    /// its own: the browser may send the session's cookie with a request another site made, and only the events of
+    /// Bails' pages are checked by their token.
+    ///
+    /// An error when the store fails, which says nothing of who is signed in, and one of kind
+    /// [`Internal`](ErrorKind::Internal) when `S` is not the application's [session data](AppBuilder::session).
+    pub async fn read_session<S: SessionData>(
+        &self,
+        headers: &HeaderMap,
+        renewal: SessionRenewal,
+    ) -> Result<Option<ReadSession<S>>> {
+        self.inner.sessions.read(headers, renewal).await
     }
 
     /// What the application is made of, for the tests of what reads it.
