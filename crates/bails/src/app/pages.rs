@@ -2208,14 +2208,14 @@ async fn render<P: DataPage>(
     let at = (key.instance, key.version);
     let root = begun::<P>(app, route, exchange, at, &loaded).await?;
     let base = base_url::<P>(app, route, exchange, &loaded.state)?;
-    let urls = Urls::Kept(PageUrls::new(
+    let urls = Urls::Kept(Box::new(PageUrls::new(
         &base,
         token.as_str(),
         &exchange.session,
         at.0,
         PushPage::of::<P>(&app.routes, route, &loaded.state)?,
         exchange.stateful_links(),
-    )?);
+    )?));
     let response = draw::<P>(
         app,
         route,
@@ -2230,6 +2230,9 @@ async fn render<P: DataPage>(
     Ok(response)
 }
 
+/// The tree of page `P`.
+type Tree<P> = Box<dyn Component<Loaded<<P as DataPage>::State, <P as DataPage>::Data>>>;
+
 /// Tells that the page's version `at` starts to render, and builds its tree.
 async fn begun<P: DataPage>(
     app: &Inner,
@@ -2237,7 +2240,7 @@ async fn begun<P: DataPage>(
     exchange: &Exchange,
     at: (InstanceId, u32),
     page: &Loaded<P::State, P::Data>,
-) -> Result<Box<dyn Component<Loaded<P::State, P::Data>>>> {
+) -> Result<Tree<P>> {
     tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
         listener.render_started(info, Rendered::Page);
     });
@@ -2292,7 +2295,7 @@ async fn stateless<P: DataPage>(
 /// The URLs a page's render writes.
 enum Urls<'a> {
     /// Those of a version the store keeps.
-    Kept(PageUrls<'a>),
+    Kept(Box<PageUrls<'a>>),
     /// Those of a page that takes no events (#1381).
     Stateless(StatelessUrls<'a>),
 }
@@ -2300,7 +2303,7 @@ enum Urls<'a> {
 impl<'a> Urls<'a> {
     fn events(&self) -> &(dyn EventUrls + 'a) {
         match self {
-            Self::Kept(urls) => urls,
+            Self::Kept(urls) => &**urls,
             Self::Stateless(urls) => urls,
         }
     }
