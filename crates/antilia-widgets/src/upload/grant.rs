@@ -7,7 +7,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
-use super::FileType;
+use super::{FileType, UploadRecord};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -53,6 +53,17 @@ impl Grant {
         let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
         mac(key, session, &json).verify_slice(&tag).ok()?;
         serde_json::from_slice(&json).ok()
+    }
+
+    /// Whether a request with the grant goes on with `record`, made in another session: an upload of the grant's owner,
+    /// for its field, or for a field of its context (#1176).
+    pub(crate) fn goes_on_with(&self, record: &UploadRecord) -> bool {
+        self.owner.is_some()
+            && record.owner == self.owner
+            && match &self.context {
+                Some(context) => record.context.as_ref() == Some(context),
+                None => record.context.is_none() && record.field == self.field,
+            }
     }
 }
 
@@ -104,5 +115,70 @@ mod tests {
         );
         assert_eq!(Grant::open(&forged, &[1; 32], "ana"), None, "another context");
         assert_eq!(Grant::open("nonsense", &[1; 32], "ana"), None);
+    }
+
+    #[test]
+    fn a_grant_goes_on_with_the_uploads_of_its_owner_for_its_field_or_context() {
+        let grant = Grant {
+            field: "form:photos".into(),
+            max_size: 1024,
+            max_files: 2,
+            max_total: None,
+            types: Vec::new(),
+            expires: 2_000_000_000,
+            owner: Some("ana".into()),
+            context: None,
+        };
+        let record = UploadRecord {
+            id: super::super::UploadId::generate(),
+            session: "laptop".into(),
+            owner: Some("ana".into()),
+            field: "form:photos".into(),
+            context: None,
+            name: "sea.png".into(),
+            content_type: "image/png".into(),
+            told_type: "image/png".into(),
+            modified: 0,
+            length: 10,
+            offset: 0,
+            max_size: 1024,
+            types: Vec::new(),
+            detected: None,
+            typed: false,
+            created: 0,
+            touched: 0,
+        };
+        assert!(grant.goes_on_with(&record));
+        let luis = UploadRecord {
+            owner: Some("luis".into()),
+            ..record.clone()
+        };
+        assert!(!grant.goes_on_with(&luis), "another owner's");
+        let sessions = UploadRecord {
+            owner: None,
+            ..record.clone()
+        };
+        assert!(!grant.goes_on_with(&sessions), "a session's");
+        let notes = UploadRecord {
+            field: "form:notes".into(),
+            ..record.clone()
+        };
+        assert!(!grant.goes_on_with(&notes), "another field's");
+        let unnamed = Grant {
+            owner: None,
+            ..grant.clone()
+        };
+        assert!(!unnamed.goes_on_with(&sessions), "a grant of no owner");
+
+        let trip = Grant {
+            context: Some("trip".into()),
+            ..grant
+        };
+        let in_trip = UploadRecord {
+            context: Some("trip".into()),
+            ..notes
+        };
+        assert!(trip.goes_on_with(&in_trip), "a field of its context");
+        assert!(!trip.goes_on_with(&record), "outside its context");
     }
 }

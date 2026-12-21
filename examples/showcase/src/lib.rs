@@ -5,6 +5,7 @@ mod autocomplete;
 mod bean_grid;
 mod breadcrumbs;
 mod buttons;
+pub mod captcha;
 pub mod catalog;
 mod code_editor;
 mod code_samples;
@@ -61,6 +62,7 @@ mod tree_grid;
 mod tree_of_life;
 mod units;
 mod upload;
+mod upload_gate;
 mod user_details;
 mod users;
 mod users_grid;
@@ -123,6 +125,7 @@ pub use theme_editor::ThemeEditorPage;
 pub use tree::TreePage;
 pub use tree_grid::TreeGridPage;
 pub use upload::UploadPage;
+pub use upload_gate::AskingInDevelopment;
 pub use validation::ValidationPage;
 pub use wizard::WizardPage;
 
@@ -415,6 +418,9 @@ pub struct Kept {
     /// The name of the visitor, whose images and files the rich text editor page keeps apart.
     #[serde(default)]
     pub visitor: String,
+    /// Whether the visitor typed the letters of an image, so that the demos take their files (#1179).
+    #[serde(default)]
+    pub person: bool,
 }
 
 /// The application, to be built, its CRUD demo on a database of SQLite in memory that every visitor shares.
@@ -463,7 +469,7 @@ fn builder_of(mode: Mode, folder: &Path, products: Products) -> AppBuilder {
         .mount::<UploadPage>("/upload")
         .mount::<ResumableUploadPage>("/resumable-upload")
         .uploads(
-            "/resumable-uploads",
+            upload_gate::RESUMABLE_UPLOADS,
             resumable_upload::uploads(folder).expect("the folder of the showcase's uploads"),
         )
         .body_limit(usize::try_from(resumable_upload::CHUNK_SIZE).unwrap_or(usize::MAX) + 64 * 1024)
@@ -486,6 +492,9 @@ fn builder_of(mode: Mode, folder: &Path, products: Products) -> AppBuilder {
         .mount::<ListsPage>("/lists")
         .mount::<PanelsPage>("/panels")
         .mount::<PartialUpdatesPage>("/partial-updates")
+        .mount_resource::<captcha::CaptchaImage>("/captcha")
+        .extension(upload_gate::Attempts::default())
+        .request_listener(upload_gate::UploadGate)
         .redirect_origins([links::GITHUB])
         .home::<HomePage>()
         .websockets()

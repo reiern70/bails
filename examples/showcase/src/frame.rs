@@ -15,8 +15,8 @@ use bails::cookie::Cookie;
 use bails::head::{HeadContext, HeadItem, HeadItems};
 use bails::model::{Constant, Lens};
 use bails::{
-    Args, Component, ComponentExt, Container, EventContext, Head, Label, Language, Link, ListView, Markup, PageContext,
-    RenderContext, Result, Text, WithChildren, current, template,
+    Args, Button, Component, ComponentExt, Container, EventContext, Form, Head, Label, Language, Link, ListView,
+    Markup, PageContext, RenderContext, Result, Text, TextField, WithChildren, current, template,
 };
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use frameworks::{BOOTSTRAP, DAISYUI, Frameworks};
@@ -25,6 +25,7 @@ use site_bar::{COOKIE, MAX_AGE, SiteIndex};
 
 use crate::catalog::{DEMOS, Demo, Status};
 use crate::style;
+use crate::upload_gate::{self, GateState};
 
 #[template("frame.html")]
 pub struct FrameView;
@@ -51,6 +52,8 @@ pub struct Frame {
     pub notifications: Position,
     pub frameworks: Option<Frameworks>,
     pub throttle: ThrottleState,
+    #[serde(default)]
+    pub gate: GateState,
 }
 
 impl Frame {
@@ -61,6 +64,7 @@ impl Frame {
             look: chosen.look,
             language: language_of(cx.language()),
             throttle: ThrottleState::new(cx.slowdown()),
+            gate: GateState::of_page(),
             ..Frame::default()
         }
     }
@@ -440,6 +444,16 @@ pub fn demo<S: Framed>(
     impl Component<S>,
     impl Component<S>,
     impl Component<S>,
+    impl Component<S>
+    + WithChildren<
+        Children = demo_view::UploadGate<
+            impl Component<S>,
+            impl Component<S>,
+            impl Component<S>,
+            impl Component<S>,
+            impl Component<S>,
+        >,
+    >,
     impl Component<S> + WithChildren<Children = demo_view::About<impl Component<S>, impl Component<S>>>,
 > {
     DemoView {
@@ -448,6 +462,16 @@ pub fn demo<S: Framed>(
         next: Step::after(demo),
         demo_title: Label::new(move |_: &S| Text::new(demo.title_key())),
         gap: Container::empty().visible_when(move |_: &S| demo.gap()),
+        upload_gate: Form::new(demo_view::UploadGate {
+            gate_error: Label::new(|state: &S| state.frame().gate.error.clone().unwrap_or_default())
+                .visible_when(|state: &S| state.frame().gate.error.is_some()),
+            captcha_image: Container::empty().set_attribute("src", upload_gate::image_url::<S>),
+            captcha_another: Link::new(upload_gate::another::<S>),
+            captcha_answer: TextField::new(part(|frame| &frame.gate.answer, |frame| &mut frame.gate.answer))
+                .max_length(16),
+            gate_submit: Button::new(upload_gate::answer::<S>),
+        })
+        .visible_when(move |_: &S| demo.takes_files() && !upload_gate::is_open()),
         about_open: Link::new(|state: &mut S, cx| state.frame_mut().about.open(cx, "about")),
         code: Container::empty().set_attribute("href", Constant(demo.source_url().unwrap_or_default())),
         about: Dialog::new(part(|frame| &frame.about, |frame| &mut frame.about))

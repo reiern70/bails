@@ -2,8 +2,9 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
+use std::ops::Bound;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -1036,7 +1037,7 @@ pub(crate) struct Panels<'a, S> {
     /// The language and the style of the page's templates (#245).
     look: (Language, Option<Style>),
     /// The components the Ajax answer renders; `None` when the whole page shows the messages.
-    rendered: Option<&'a [ComponentPath]>,
+    rendered: Option<Rendered<'a>>,
     /// The components that carry the handles asked for so far.
     carriers: Mutex<HashMap<Handle, Arc<[ComponentPath]>>>,
 }
@@ -1054,7 +1055,7 @@ impl<'a, S: Sync> Panels<'a, S> {
 
     /// Only those the Ajax answer renders, at or below `paths`.
     pub(crate) fn rendered(mut self, paths: &'a [ComponentPath]) -> Self {
-        self.rendered = Some(paths);
+        self.rendered = Some(Rendered(paths.iter().map(ComponentPath::as_str).collect()));
         self
     }
 
@@ -1070,23 +1071,16 @@ impl<'a, S: Sync> Panels<'a, S> {
         panels: &mut Vec<Shown>,
     ) -> Result<()> {
         let state = self.state;
-        let mut ids: Vec<&str> = Vec::new();
-        for id in about.iter().filter_map(|about| about.segments().nth(path.depth())) {
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
+        let (ids, groups) = by_child(about, path.depth());
+        let children = configure::asking(markup, path.as_str(), || component.find_children(markup, state, &ids));
         let mut rows = false;
-        for id in ids {
-            let Some(child) = configure::asking(markup, path.as_str(), || component.child(markup, state, id)) else {
-                continue;
-            };
+        for ((id, about), child) in ids.iter().zip(groups).zip(children) {
+            let Some(child) = child else { continue };
             rows |= std::ptr::eq(markup, child.markup());
             let Ok(at) = path.child(id) else { continue };
             if configure::visible(child.component(), at.as_str(), state)
                 && shown(component, path.as_str(), markup, child.markup(), state)
             {
-                let about: Vec<&ComponentPath> = about.iter().copied().filter(|about| about.is_within(&at)).collect();
                 self.walk(child.component(), child.markup(), &at, &about, panels)?;
             }
         }
@@ -1104,12 +1098,11 @@ impl<'a, S: Sync> Panels<'a, S> {
                 panels.extend(panel.shown_at(&at, self));
             }
         };
-        configure::asking(markup, path.as_str(), || match self.rendered {
-            Some(rendered) if !self.renders(path) => {
-                for at in rendered.iter().filter(|at| at.parent().as_ref() == Some(path)) {
-                    if let Some(id) = at.segments().last()
-                        && let Some(child) = component.child(markup, state, id)
-                    {
+        configure::asking(markup, path.as_str(), || match &self.rendered {
+            Some(rendered) if !rendered.holds(path) => {
+                let ids = rendered.toward(path, true);
+                for (id, child) in ids.iter().zip(component.find_children(markup, state, &ids)) {
+                    if let Some(child) = child {
                         add(id, &child);
                     }
                 }
@@ -1150,18 +1143,11 @@ impl<'a, S: Sync> Panels<'a, S> {
                 None => self.walk_all(child.component(), child.markup(), &at, counts, panels),
             }
         };
-        configure::asking(markup, path.as_str(), || match self.rendered {
-            Some(rendered) if !self.renders(path) => {
-                let mut ids: Vec<&str> = Vec::new();
-                for at in rendered.iter().filter(|at| at.is_within(path)) {
-                    if let Some(id) = at.segments().nth(path.depth())
-                        && !ids.contains(&id)
-                    {
-                        ids.push(id);
-                    }
-                }
-                for id in ids {
-                    if let Some(child) = component.child(markup, state, id) {
+        configure::asking(markup, path.as_str(), || match &self.rendered {
+            Some(rendered) if !rendered.holds(path) => {
+                let ids = rendered.toward(path, false);
+                for (id, child) in ids.iter().zip(component.find_children(markup, state, &ids)) {
+                    if let Some(child) = child {
                         visit(id, child)?;
                     }
                 }
@@ -1173,8 +1159,56 @@ impl<'a, S: Sync> Panels<'a, S> {
 
     /// Whether the component at `path` renders: in an Ajax answer, when it or one around it is updated.
     fn renders(&self, path: &ComponentPath) -> bool {
-        self.rendered
-            .is_none_or(|rendered| rendered.iter().any(|rendered| path.is_within(rendered)))
+        self.rendered.as_ref().is_none_or(|rendered| rendered.holds(path))
+    }
+}
+
+/// The ids of the children at `depth` the paths go through, with the paths through each, in the order they came.
+fn by_child<'p>(about: &[&'p ComponentPath], depth: usize) -> (Vec<&'p str>, Vec<Vec<&'p ComponentPath>>) {
+    let mut places: HashMap<&str, usize> = HashMap::new();
+    let mut ids = Vec::new();
+    let mut groups: Vec<Vec<&ComponentPath>> = Vec::new();
+    for about in about {
+        let Some(id) = about.segments().nth(depth) else {
+            continue;
+        };
+        let place = *places.entry(id).or_insert_with(|| {
+            ids.push(id);
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        groups[place].push(*about);
+    }
+    (ids, groups)
+}
+
+/// The paths of the components an Ajax answer renders, sorted so that none is looked for over them all (#1113).
+struct Rendered<'a>(BTreeSet<&'a str>);
+
+impl<'a> Rendered<'a> {
+    fn holds(&self, path: &ComponentPath) -> bool {
+        (0..=path.depth()).any(|depth| self.0.contains(path.prefix(depth)))
+    }
+
+    /// The ids of the children of the component at `path` that are one of them, or with `own` false hold one, once.
+    fn toward(&self, path: &ComponentPath, own: bool) -> Vec<&'a str> {
+        let within = if path.is_root() {
+            String::new()
+        } else {
+            format!("{path}{}", ComponentPath::SEPARATOR)
+        };
+        let mut seen = HashSet::new();
+        self.0
+            .range::<str, _>((Bound::Included(within.as_str()), Bound::Unbounded))
+            .take_while(|at| at.starts_with(&within))
+            .filter_map(|at| {
+                let rest = &at[within.len()..];
+                let (id, deeper) = rest
+                    .split_once(ComponentPath::SEPARATOR)
+                    .map_or((rest, false), |(id, _)| (id, true));
+                (!id.is_empty() && !(own && deeper) && seen.insert(id)).then_some(id)
+            })
+            .collect()
     }
 }
 

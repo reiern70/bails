@@ -14,7 +14,8 @@ use chromiumoxide::cdp::browser_protocol::input::{
     DispatchKeyEventParams, DispatchKeyEventType, DispatchMouseEventParams, DispatchMouseEventType, MouseButton,
 };
 use chromiumoxide::cdp::browser_protocol::page::{
-    DialogType, EventJavascriptDialogOpening, HandleJavaScriptDialogParams, NavigateParams,
+    DialogType, EventJavascriptDialogOpening, GetNavigationHistoryParams, HandleJavaScriptDialogParams, NavigateParams,
+    NavigateToHistoryEntryParams,
 };
 use chromiumoxide::cdp::js_protocol::runtime::{AddBindingParams, EvaluateParams, EventBindingCalled};
 use chromiumoxide::keys::USKEYBOARD_LAYOUT;
@@ -506,6 +507,42 @@ impl Tab {
     /// When the new page is not loaded within [`PATIENCE`](crate::PATIENCE).
     pub async fn go(&self, url: &str) {
         self.leave(&format!("location.href = {}", quoted(url))).await;
+    }
+
+    /// Goes back one entry in the tab's history, as `history.back()`, without waiting for the page shown then: the
+    /// browser is asked, not the page, which the navigation may end before it answers (#1431).
+    ///
+    /// # Panics
+    ///
+    /// When there is no entry before the one shown, or the browser does not go there.
+    pub async fn back(&self) {
+        self.traverse(-1).await;
+    }
+
+    /// Goes forward one entry in the tab's history, as [`back`](Self::back) goes back.
+    ///
+    /// # Panics
+    ///
+    /// When there is no entry after the one shown, or the browser does not go there.
+    pub async fn forward(&self) {
+        self.traverse(1).await;
+    }
+
+    async fn traverse(&self, offset: i64) {
+        let history = self
+            .page
+            .execute(GetNavigationHistoryParams::default())
+            .await
+            .unwrap_or_else(|error| panic!("cannot read the tab's history: {error}"))
+            .result;
+        let entry = usize::try_from(history.current_index + offset)
+            .ok()
+            .and_then(|index| history.entries.get(index))
+            .unwrap_or_else(|| panic!("the tab's history has no entry {offset} from {}", history.current_index));
+        self.page
+            .execute(NavigateToHistoryEntryParams::new(entry.id))
+            .await
+            .unwrap_or_else(|error| panic!("cannot go to {}: {error}", entry.url));
     }
 
     async fn leave(&self, script: &str) {

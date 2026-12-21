@@ -239,6 +239,14 @@ impl Demo {
         )
     }
 
+    /// Whether it takes files, which a visitor sends once they typed the letters of an image (#1179).
+    pub fn takes_files(&self) -> bool {
+        matches!(
+            self.id,
+            "upload" | "resumable-upload" | "rich-text-editor" | "wizard" | "forms"
+        )
+    }
+
     /// `demo-<id>-description`.
     pub fn description_key(&self) -> String {
         format!("demo-{}-description", self.id)

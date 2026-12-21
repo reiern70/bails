@@ -165,7 +165,7 @@ async fn the_state_saved_as_the_page_is_left_is_there_on_reload_and_back() {
             String::new,
         )
         .await;
-        tab.run("history.back()").await;
+        tab.back().await;
         tab.wait_for(&format!("{} === '{count}'", text_of("count"))).await;
         tab.wait_for(&format!("{} === 'Loaded {count}'", text_of("lazy"))).await;
         tab.run("window.before = true; location.reload()").await;

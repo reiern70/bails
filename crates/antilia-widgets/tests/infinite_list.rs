@@ -203,6 +203,12 @@ impl DataPage for ListsPage {
                 repaint_entry(cx, &USERS, &5);
             }),
             gone: Container::empty().on("click", |_: &mut View, cx| repaint_entry(cx, "users", &40)),
+            several: Container::empty().on("click", |page: &mut View, cx| {
+                page.renamed = Some(5);
+                for key in [7, 40, 5] {
+                    repaint_entry(cx, &USERS, &key);
+                }
+            }),
         })
     }
 }
@@ -506,6 +512,32 @@ async fn an_entry_the_list_no_longer_shows_leaves_when_repainted() {
         !answer.updates[0].html.contains("data-key"),
         "{}",
         answer.updates[0].html
+    );
+}
+
+#[tokio::test]
+async fn entries_repainted_together_are_found_in_one_pass_each_with_its_row() {
+    let mut tester = page().await;
+    tester.fire("several", "click").await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(
+        updated(&tester),
+        [
+            "bails-users:entries:7",
+            "bails-users:entries:40",
+            "bails-users:entries:5"
+        ]
+    );
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    let [seven, gone, renamed] = [0, 1, 2].map(|at| answer.updates[at].html.as_str());
+    assert!(
+        seven.contains(r#"data-key="7" tabindex="0" aria-posinset="7""#) && !seven.contains("Renamed"),
+        "{seven}"
+    );
+    assert!(gone.contains(" hidden") && !gone.contains("data-key"), "{gone}");
+    assert!(
+        renamed.contains(r#"data-key="5" tabindex="0" aria-posinset="5""#) && renamed.contains("<h3>Renamed</h3>"),
+        "{renamed}"
     );
 }
 

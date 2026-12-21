@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use bails::ajax::{EVENT_ATTRIBUTE_PREFIX, TIMER_ATTRIBUTE, TIMER_EVENT};
 use bails::markup::Node;
+use bails::path::find_each;
 use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic};
 use bails::{
     Args, BoxFuture, Child, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Keyed,
@@ -290,6 +291,15 @@ struct EntryOf<'a, S, R, L> {
     key: Cow<'a, str>,
     /// What the entries share, the row and its number, as the list renders them.
     rendered: Option<(&'a Shared, &'a R, u64)>,
+    sought: Sought,
+}
+
+/// The index of an entry's row, found in one pass with the other entries an answer renders (#1113).
+#[derive(Clone, Copy)]
+enum Sought {
+    No,
+    At(usize),
+    Gone,
 }
 
 impl<S, R, L> Component<S> for EntryOf<'_, S, R, L>
@@ -314,11 +324,22 @@ where
                 .write_entry(Some(markup), &cx.path().clone(), shared, row, number, cx);
         }
         let data = (self.list.rows)(state);
-        let found = data
-            .rows()
-            .iter()
-            .enumerate()
-            .find(|(_, row)| row.key().to_string() == self.key);
+        let search = || {
+            data.rows()
+                .iter()
+                .enumerate()
+                .find(|(_, row)| row.key().to_string() == self.key)
+        };
+        let found = match self.sought {
+            Sought::No => search(),
+            Sought::At(index) => data
+                .rows()
+                .get(index)
+                .filter(|row| row.key().to_string() == self.key)
+                .map(|row| (index, row))
+                .or_else(search),
+            Sought::Gone => None,
+        };
         let Some((index, row)) = found else {
             // The list no longer shows the row: the entry leaves the page.
             cx.set_attribute("hidden", "");
@@ -381,13 +402,35 @@ where
     }
 
     fn child<'b>(&'b self, _markup: &'b Markup, _state: &S, id: &str) -> Option<Child<'b, S>> {
+        Some(self.entry(id, Sought::No))
+    }
+
+    fn find_children<'b>(&'b self, _markup: &'b Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'b, S>>> {
+        let rows = (self.list.rows)(state).rows().iter().enumerate();
+        let found = find_each(ids, rows, |(_, row)| row.key().to_string());
+        ids.iter()
+            .zip(found)
+            .map(|(id, found)| Some(self.entry(id, found.map_or(Sought::Gone, |(index, _)| Sought::At(index)))))
+            .collect()
+    }
+}
+
+impl<'a, S, R, L> Entries<'a, S, R, L>
+where
+    S: Send + Sync,
+    R: Keyed + Serialize + Clone + Send + Sync,
+    L: Lens<S>,
+    L::Target: AsTableState,
+{
+    fn entry(&self, id: &str, sought: Sought) -> Child<'a, S> {
         let entry = EntryOf {
             list: self.list,
             markup: self.markup,
             key: Cow::Owned(id.to_owned()),
             rendered: None,
+            sought,
         };
-        Some(Child::owned(Box::new(entry), entry_markup()))
+        Child::owned(Box::new(entry), entry_markup())
     }
 }
 
@@ -501,6 +544,7 @@ where
                     markup,
                     key: Cow::Borrowed(&key),
                     rendered: Some((&shared, row, number)),
+                    sought: Sought::No,
                 };
                 if within {
                     cx.render_child(&key, &entry, entry_markup(), state)?;

@@ -1,5 +1,10 @@
 <!DOCTYPE html>
 <html>
+<head>
+<bails:head>
+<script type="module" bails:asset="upload_gate.js"></script>
+</bails:head>
+</head>
 <body>
 <bails:extend layout="frame.html">
 <main class="container demo">
@@ -22,6 +27,15 @@
 </a>
 </div>
 <div bails:id="gap" class="demo__gap"></div>
+<form bails:id="upload_gate" class="upload-gate" data-upload-gate="" novalidate="novalidate">
+<p class="upload-gate__lead"><bails:message key="upload-gate-lead">Anybody may try this demo. Before it takes files, we ask once whether there is a person.</bails:message></p>
+<p class="upload-gate__refused" role="alert" hidden="hidden"><bails:message key="upload-gate-refused">The file was not sent: type the letters of the image first.</bails:message></p>
+<p class="upload-gate__error" role="alert" bails:id="gate_error">The letters are not those of the image.</p>
+<p class="register__captcha-lead"><bails:message key="captcha-lead">To show you are a person, type the letters of the image.</bails:message></p>
+<p class="register__captcha-image"><img bails:id="captcha_image" bails:message-alt="captcha-image" width="240" height="80"> <a bails:id="captcha_another"><bails:message key="captcha-another">Show other letters</bails:message></a></p>
+<label class="register__field register__field--wide"><span><bails:message key="captcha-letters">The letters of the image</bails:message></span> <input type="text" bails:id="captcha_answer" autocomplete="off" spellcheck="false" autocapitalize="characters"></label>
+<p class="register__actions"><button type="submit" bails:id="gate_submit" class="register__submit"><bails:message key="upload-gate-submit">Allow uploads</bails:message></button></p>
+</form>
 <bails:child/>
 <div class="demo__dialog">
 <div bails:id="about">

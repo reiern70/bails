@@ -258,10 +258,11 @@ impl RequestListener for Journal {
         Box::pin(std::future::ready(Ok(())))
     }
 
-    fn resolved(&self, request: &RequestInfo<'_>) {
+    fn resolved(&self, request: &RequestInfo<'_>) -> Result<()> {
         if let Some(trace) = request.extension::<Trace>() {
             trace.push(Heard::Resolved(request.resolved().clone()));
         }
+        Ok(())
     }
 
     fn completing<'a>(&'a self, request: &'a RequestInfo<'_>) -> BoxFuture<'a, Result<()>> {

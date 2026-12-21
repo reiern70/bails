@@ -3660,17 +3660,21 @@ fn article_shown(html: &str) -> String {
 const ARTICLE_TOOLS: &str = "[...byPath('cases:article_case:editor_form:editor').querySelectorAll(':scope > .antilia-rich-text-toolbar \
      [data-tool]')].map((tool) => tool.dataset.tool)";
 
-/// Waits until the server answered every event sent as a page was left, at least one.
-async fn left(server: &Server) {
+/// Waits until the server answered the event the page at `path` sent as it was left: an earlier page's answered event
+/// does not do.
+async fn left(server: &Server, path: &str) {
     bails_browser_tests::eventually(
-        "the event sent as the page was left is answered",
+        &format!("the event sent as {path} was left is answered"),
         async || {
-            let sent = server.ajax();
-            let mut leaving = sent
+            server
+                .ajax()
                 .iter()
-                .filter(|exchange| exchange.field("bails-leaving") == Some("1"))
-                .peekable();
-            (leaving.peek().is_some() && leaving.all(|exchange| exchange.status.is_some())).then_some(())
+                .any(|exchange| {
+                    exchange.field("bails-leaving") == Some("1")
+                        && exchange.uri.starts_with(&format!("{path}?"))
+                        && exchange.status.is_some()
+                })
+                .then_some(())
         },
         String::new,
     )
@@ -3691,8 +3695,8 @@ async fn the_editors_send_the_last_typing_as_the_page_is_left() {
     tab.press_ctrl("a").await;
     tab.type_text("class Back {}").await;
     tab.go(&server.url("/rich-text-editor")).await;
-    left(&server).await;
-    tab.run("history.back()").await;
+    left(&server, "/code-editor").await;
+    tab.back().await;
     tab.wait_for(&code_shown("class Back {}")).await;
 
     tab.go(&server.url("/rich-text-editor")).await;
@@ -3709,8 +3713,8 @@ async fn the_editors_send_the_last_typing_as_the_page_is_left() {
     tab.press_ctrl("a").await;
     tab.type_text("Low tide at six").await;
     tab.go(&server.url("/code-editor")).await;
-    left(&server).await;
-    tab.run("history.back()").await;
+    left(&server, "/rich-text-editor").await;
+    tab.back().await;
     tab.wait_for(&format!("{content}?.textContent === 'Low tide at six'"))
         .await;
     browser.close().await;
