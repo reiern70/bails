@@ -16,6 +16,8 @@ import {
 	EDITOR_ATTRIBUTE,
 	PAGE_SUBMIT_ATTRIBUTE,
 	POPUP_ATTRIBUTE,
+	POPUP_CLOSE_ATTRIBUTE,
+	POPUP_CLOSED_ATTRIBUTE,
 	SAVE_EVENT,
 	SENT_TWICE_ATTRIBUTE,
 	SENT_TWICE_FIELD,
@@ -428,6 +430,9 @@ export class Client {
 	readonly topics = new Topics();
 	readonly #functions = new Map<string, (...args: unknown[]) => unknown>();
 	readonly #callListeners = new Map<string, AjaxCallListener>();
+	/** The popup windows whose closing the page hears (#1395), each with its topic and its name. */
+	readonly #popups = new Map<Window, [string, string]>();
+	#popupTimer: number | undefined;
 	/** The functions that give calls' parameters (#186), by name. */
 	readonly #parameters = new Map<string, Parameters>();
 	readonly #environment: Environment;
@@ -600,7 +605,13 @@ export class Client {
 		for (const type of EVENTS) {
 			this.#document.addEventListener(type, handle);
 		}
-		const popup = (event: Event): void => openPopup(this.#environment.window, event as MouseEvent);
+		const popup = (event: Event): void => {
+			closePopup(window, event as MouseEvent);
+			const opened = openPopup(window, event as MouseEvent);
+			if (opened) {
+				this.#watchPopup(...opened);
+			}
+		};
 		this.#document.addEventListener('click', popup);
 		for (const type of TARGET_EVENTS) {
 			this.#document.addEventListener(type, handle, true);
@@ -648,6 +659,9 @@ export class Client {
 				this.#document.removeEventListener(type, handle);
 			}
 			this.#document.removeEventListener('click', popup);
+			window.clearInterval(this.#popupTimer);
+			this.#popupTimer = undefined;
+			this.#popups.clear();
 			for (const type of TARGET_EVENTS) {
 				this.#document.removeEventListener(type, handle, true);
 			}
@@ -663,6 +677,28 @@ export class Client {
 			this.#afterCheck = [];
 			this.#halt();
 		};
+	}
+
+	/** Publishes `topic`, or nothing without one, once the popup window `opened` closed (#1395). */
+	#watchPopup(opened: Window, name: string, topic: string | null): void {
+		if (topic === null || !POPUP_TOPIC.test(topic)) {
+			this.#popups.delete(opened);
+			return;
+		}
+		this.#popups.set(opened, [topic, name]);
+		// No event tells a page that a window it opened closed.
+		this.#popupTimer ??= this.#environment.window.setInterval(() => {
+			for (const [popup, [closed, named]] of [...this.#popups]) {
+				if (popup.closed) {
+					this.#popups.delete(popup);
+					this.#publish(closed, named);
+				}
+			}
+			if (this.#popups.size === 0) {
+				this.#environment.window.clearInterval(this.#popupTimer);
+				this.#popupTimer = undefined;
+			}
+		}, POPUP_INTERVAL);
 	}
 
 	/**
@@ -2241,6 +2277,9 @@ export class Client {
 				sendNoReferrer(this.#document);
 			}
 			this.#leave();
+			if (answer.close === true && closeWindow(this.#environment.window)) {
+				return;
+			}
 			// To a URL that differs only in its fragment the browser scrolls and loads nothing, while after a `303` it loads
 			// the page and goes to the place (#1385): so the page left takes its version's URL first, for the back button too.
 			const { location, history } = this.#environment.window;
@@ -2813,26 +2852,58 @@ function postsPage(event: Event): boolean {
 const POPUP_FEATURES =
 	/^popup(?:,(?:width|height|left|top)=-?\d{1,5}|,(?:location|menubar|resizable|scrollbars|status|toolbar))*$/;
 
+/** The topics of a popup's closing: what `Popup` writes, and nothing else (#1395). */
+const POPUP_TOPIC = /^[\w.:/-]{1,128}$/;
+
+/** The milliseconds between two looks at whether a popup closed (#1395). */
+const POPUP_INTERVAL = 250;
+
+/** Whether a click opens its link elsewhere, as the browser does with a key or another button. */
+function isModified(event: MouseEvent): boolean {
+	return event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
+}
+
+/** Closes the window when a script opened it (#1395); whether it did. */
+function closeWindow(window: Window): boolean {
+	// Some browsers let a script close a tab of the user's too, while its history is short.
+	if (!window.opener) {
+		return false;
+	}
+	window.close();
+	return window.closed;
+}
+
+/** Closes the popup window a clicked link with the attribute is in (#1395); the browser follows the link in any other. */
+function closePopup(window: Window, event: MouseEvent): void {
+	const link = isElement(event.target) ? event.target.closest(`a[href][${POPUP_CLOSE_ATTRIBUTE}]`) : null;
+	if (link && !isModified(event) && !event.defaultPrevented && closeWindow(window)) {
+		event.preventDefault();
+	}
+}
+
 /**
  * Opens the page of a clicked link with the attribute of a popup in the window its `target` names, and brings that to the
  * front (#1143). The browser follows the link itself, to a tab, when its URL is of another origin, a key says where it
  * opens, or it blocked the popup.
+ *
+ * @returns the window, its name and the topic of its closing (#1395); `null` when none opened
  */
-function openPopup(window: Window, event: MouseEvent): void {
+function openPopup(window: Window, event: MouseEvent): [Window, string, string | null] | null {
 	const link = isElement(event.target) ? event.target.closest<HTMLAnchorElement>(`a[href][${POPUP_ATTRIBUTE}]`) : null;
-	const modified = event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
-	if (!link || modified || event.defaultPrevented) {
-		return;
+	if (!link || isModified(event) || event.defaultPrevented) {
+		return null;
 	}
 	const features = link.getAttribute(POPUP_ATTRIBUTE)!;
 	if (!/^[A-Za-z0-9][\w-]*$/.test(link.target) || !POPUP_FEATURES.test(features) || !isSameOrigin(link.ownerDocument, link.href)) {
-		return;
+		return null;
 	}
 	const opened = window.open(link.href, link.target, features);
-	if (opened) {
-		event.preventDefault();
-		opened.focus();
+	if (!opened) {
+		return null;
 	}
+	event.preventDefault();
+	opened.focus();
+	return [opened, link.target, link.getAttribute(POPUP_CLOSED_ATTRIBUTE)];
 }
 
 /** Whether the element submits its form. */

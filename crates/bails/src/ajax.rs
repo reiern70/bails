@@ -356,6 +356,10 @@ pub struct AjaxResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redirect: Option<String>,
 
+    /// Whether to close the window in place of going to `redirect`, when a script opened it (#1395).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub close: bool,
+
     /// Whether to reload the page instead of applying anything, as when its state has expired.
     #[serde(default, skip_serializing_if = "is_false")]
     pub reload: bool,
@@ -409,6 +413,7 @@ impl Default for AjaxResponse {
             append: Vec::new(),
             download: None,
             redirect: None,
+            close: false,
             reload: false,
             debug: None,
             figures: Vec::new(),

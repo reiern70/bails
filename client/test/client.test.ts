@@ -669,6 +669,29 @@ describe('answers', () => {
 	});
 
 	test.each([
+		[true, 0],
+		[false, 1]
+	])('an answer closes the popup, or goes to its URL in another window (#1395): %s', async (opened, went) => {
+		page(COUNTER);
+		let closed = false;
+		const close = vi.spyOn(window, 'close').mockImplementation(() => {
+			closed = true;
+		});
+		Object.defineProperty(window, 'closed', { configurable: true, get: () => closed });
+		window.opener = opened ? {} : null;
+
+		click('#bails-increment');
+		server.requests[0].answer(json({ v: 1, redirect: '/customers/42', close: true }));
+		await settle();
+		window.opener = null;
+		Reflect.deleteProperty(window, 'closed');
+
+		expect(close).toHaveBeenCalledTimes(1 - went);
+		expect(environment.assign).toHaveBeenCalledTimes(went);
+		close.mockRestore();
+	});
+
+	test.each([
 		['/counter#payment', true],
 		[`${location.origin}/counter#payment`, true],
 		['/counter', false],

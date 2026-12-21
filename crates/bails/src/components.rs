@@ -29,7 +29,7 @@ use crate::hooks::{HookContext, Presence, Stage};
 use crate::html::escape_owned;
 use crate::load::{Loader, Loads};
 use crate::path::{find_each, key_search};
-use crate::popup::{POPUP_ATTRIBUTE, Popup};
+use crate::popup::{POPUP_ATTRIBUTE, POPUP_CLOSE_ATTRIBUTE, POPUP_CLOSED_ATTRIBUTE, Popup};
 use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
 use crate::{
     Announcement, Answer, Args, BoxFuture, Child, Children, Component, ComponentPath, Constant, DataPage,
@@ -492,6 +492,7 @@ pub struct PageLink<S, C = ()> {
     current_class: Cow<'static, str>,
     any_params: bool,
     disabled_when_current: bool,
+    closes_popup: bool,
 }
 
 /// The place within its page a link goes to, for the state (#1385).
@@ -515,6 +516,7 @@ impl<S> PageLink<S> {
             current_class: Cow::Borrowed(DEFAULT_CURRENT_CLASS),
             any_params: false,
             disabled_when_current: false,
+            closes_popup: false,
         }
     }
 
@@ -541,6 +543,7 @@ impl<S> PageLink<S> {
             current_class: Cow::Borrowed(DEFAULT_CURRENT_CLASS),
             any_params: false,
             disabled_when_current: false,
+            closes_popup: false,
         }
     }
 }
@@ -555,6 +558,7 @@ impl<S, C> PageLink<S, C> {
             current_class: self.current_class,
             any_params: self.any_params,
             disabled_when_current: self.disabled_when_current,
+            closes_popup: self.closes_popup,
         }
     }
 
@@ -596,6 +600,26 @@ impl<S, C> PageLink<S, C> {
         self.disabled_when_current = true;
         self
     }
+
+    /// Closes the popup window the link is in (#1395), as Wicket's `PopupCloseLink`. The browser goes to the link's page
+    /// instead when no script opened the window, and without the client. A link or a button that does something first
+    /// closes it from its handler, with [`EventContext::close_popup`](crate::EventContext::close_popup).
+    ///
+    /// ```
+    /// # use bails::PageLink;
+    /// # struct OrdersPage;
+    /// # impl bails::Page for OrdersPage {
+    /// #     type Params = ();
+    /// #     type State = ();
+    /// #     async fn init(_: (), _: &bails::PageContext<'_>) -> bails::Result<()> { Ok(()) }
+    /// #     fn build(_: &()) -> Box<dyn bails::Component<()>> { unimplemented!() }
+    /// # }
+    /// let close = PageLink::to::<OrdersPage>(|_: &()| ()).closes_popup();
+    /// ```
+    pub fn closes_popup(mut self) -> Self {
+        self.closes_popup = true;
+        self
+    }
 }
 
 impl<S, C> WithChildren for PageLink<S, C> {
@@ -634,6 +658,9 @@ impl<S, C: Children<S>> Component<S> for PageLink<S, C> {
         }
         if cx.is_enabled() && !(current && self.disabled_when_current) {
             cx.set_attribute("href", &url);
+            if self.closes_popup {
+                cx.set_attribute(POPUP_CLOSE_ATTRIBUTE, "");
+            }
         } else {
             cx.remove_attribute("href");
             cx.set_attribute("aria-disabled", "true");
@@ -2868,6 +2895,9 @@ fn write_popup(popup: &Popup, markup: &Markup, cx: &mut RenderContext<'_>) -> Re
     let set = |value: &str| ChangeKind::Set(Some(RenderContext::escape(value)));
     cx.change(Cow::Borrowed(POPUP_ATTRIBUTE), set(popup.features()), true);
     cx.change(Cow::Borrowed("target"), set(popup.name()), true);
+    if let Some(topic) = popup.closed() {
+        cx.change(Cow::Borrowed(POPUP_CLOSED_ATTRIBUTE), set(topic), true);
+    }
     // A tab the browser opens itself, which may show another site, cannot reach the page.
     let rel = link.attribute("rel").unwrap_or_default();
     if !rel

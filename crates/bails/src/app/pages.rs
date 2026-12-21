@@ -663,6 +663,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if let Some(scope) = scope.take() {
                 cx.targeted(scope.take_target(true));
             }
+            let closes_popup = cx.closes_popup();
             let redirect = cx.take_redirect();
             let opens = cx.take_opens();
             let destination = cx.take_destination();
@@ -737,7 +738,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     listener.saved(info)
                 });
                 app.push_all(pushes);
-                return app.redirect(exchange, &url);
+                return if closes_popup {
+                    app.close_popup(exchange, &url)
+                } else {
+                    app.redirect(exchange, &url)
+                };
             }
             // After a login or a logout, the next version is kept under the session's new id, and the whole page
             // renders anew, with the new tokens, as after a change of the language.
