@@ -205,6 +205,14 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   the browser made up. Records that are also inserted, updated and deleted, at the version they were read at and
   within what the user may see, records in memory for tests, and `InRequest`, which finds the records of each request
   in its extensions.
+- **Sort links** (#1388): `table::SortLink` sorts the rows of a `TableState` by a key in the page's own markup, a list
+  of cards as well as a table, and updates the component around it, as Wicket's `OrderByLink`; `table::SortHeader` is
+  the `<th>` around one, with its `aria-sort`, as `OrderByBorder`. An application that writes the table's texts in a
+  language of its own adds `table-sorted-ascending` and `table-sorted-descending`.
+- **Choice filter** (#1390): `table::ChoiceFilter`, a drop-down in the filter row of a `DataTable`, of an optional
+  choice's choices or of yes or no, as Wicket's `ChoiceFilter`. It applies the filters from the first page as the user
+  chooses, and without JavaScript with the row's button. Its empty option says `table-all` and its name is the
+  column's header, unless the application says others; `table-yes` and `table-no` are the other new texts.
 - **Sessions** (#28): a typed session in memory, in a sealed cookie, in a SQL database or in Redis, renewed at login,
   ended at logout and after its timeouts.
 - **Cookies** (#239): an event's handler, a page's `init` or `load` and a resource set a cookie on their answer with

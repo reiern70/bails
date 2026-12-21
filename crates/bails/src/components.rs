@@ -404,31 +404,7 @@ where
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        if cx.is_enabled() {
-            let url = cx.event_url("click");
-            let link = cx.writes_element(markup, "a").then(|| cx.link_url("click"));
-            match link {
-                // In a page the link's URL holds the event's, with a key (#131): the client takes it from there, so
-                // the page holds it once (#140).
-                Some(link) if link != url => {
-                    debug_assert_eq!(
-                        crate::ajax::link_event_url(&link).as_deref(),
-                        Some(url.as_str()),
-                        "a link's URL holds its event's"
-                    );
-                    cx.set_bails_attribute("href", &link);
-                    cx.set_bails_flag("data-bails-on-click");
-                }
-                Some(link) => {
-                    cx.set_bails_attribute("href", &link);
-                    cx.set_bails_attribute("data-bails-on-click", &url);
-                }
-                None => cx.set_bails_attribute("data-bails-on-click", &url),
-            }
-        } else {
-            cx.remove_bails_attribute("href");
-            cx.set_attribute("aria-disabled", "true");
-        }
+        set_click(markup, cx);
         cx.render_element(markup, &self.children, state)
     }
 
@@ -455,6 +431,35 @@ where
             return Box::pin(ready(Err(no_such_event(event))));
         }
         handled(self.handler.handle(state, cx))
+    }
+}
+
+/// Has the next element opened, that of `markup`, send its click to the component being rendered, as [`Link`] says.
+pub(crate) fn set_click(markup: &Markup, cx: &mut RenderContext<'_>) {
+    if cx.is_enabled() {
+        let url = cx.event_url("click");
+        let link = cx.writes_element(markup, "a").then(|| cx.link_url("click"));
+        match link {
+            // In a page the link's URL holds the event's, with a key (#131): the client takes it from there, so
+            // the page holds it once (#140).
+            Some(link) if link != url => {
+                debug_assert_eq!(
+                    crate::ajax::link_event_url(&link).as_deref(),
+                    Some(url.as_str()),
+                    "a link's URL holds its event's"
+                );
+                cx.set_bails_attribute("href", &link);
+                cx.set_bails_flag("data-bails-on-click");
+            }
+            Some(link) => {
+                cx.set_bails_attribute("href", &link);
+                cx.set_bails_attribute("data-bails-on-click", &url);
+            }
+            None => cx.set_bails_attribute("data-bails-on-click", &url),
+        }
+    } else {
+        cx.remove_bails_attribute("href");
+        cx.set_attribute("aria-disabled", "true");
     }
 }
 

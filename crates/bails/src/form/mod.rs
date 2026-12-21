@@ -343,6 +343,7 @@ pub use files::{FilePart, FileParts, FileSink};
 pub use groups::{Check, CheckGroup, CheckGroupSelector, Radio, RadioGroup};
 pub use lists::{ListChoice, ListMultipleChoice};
 pub use option_groups::{ChoiceGroup, ChoiceGroups, Ungrouped};
+pub(crate) use optional_choice::EmptyText;
 pub use optional_choice::OptionalChoice;
 pub(crate) use outside::{Outside, find as outside_button, path as outside_path, write_submits};
 pub use panel::FieldPanel;
