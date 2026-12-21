@@ -5054,6 +5054,11 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
     tab.wait_for(&format!("!({})", opened("edit_dialog"))).await;
     tab.wait_for("document.body.innerText.includes('Added Wanda Browserlist.')")
         .await;
+    // A call for more cards on its way veils the page, and the veil would take the click (#1340).
+    tab.wait_for(&format!(
+        "{IDLE} && byPath('users').getAttribute('aria-busy') !== 'true'"
+    ))
+    .await;
     tab.type_into(&by_path("options:filter"), "browserlist").await;
     tab.wait_for(&format!("{CARDS}.length === 1")).await;
     tab.wait_for("byPath('users').textContent.includes('All 1 shown')")
