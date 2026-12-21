@@ -262,6 +262,7 @@ dependencies = [
  "bails",
  "http",
  "tokio",
+ "tower-layer",
  "tower-service",
  "tracing",
 ]
