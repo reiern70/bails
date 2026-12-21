@@ -3,8 +3,8 @@
 
 use antilia_widgets::desktop::DesktopAt;
 use antilia_widgets::{
-    CodeEditor, CodeView, Desktop, DesktopState, DesktopWindow, RichTextEditor, RichTextState, WidgetTextsExt,
-    WidgetsExt,
+    CodeEditor, CodeView, Desktop, DesktopState, DesktopWindow, RichTextEditor, RichTextEditorAt, RichTextState,
+    WidgetTextsExt, WidgetsExt,
 };
 use axum::Router;
 use bails::text::Texts;
@@ -27,6 +27,7 @@ struct Restored {
     plain: String,
     plain_view: CodeView,
     rich: String,
+    rich_saved: String,
     state: RichTextState,
 }
 
@@ -45,6 +46,7 @@ impl Page for RestoredPage {
             plain: "plain".into(),
             plain_view: CodeView::default(),
             rich: "<p>one</p>\n<p>two</p>".into(),
+            rich_saved: "<p>one</p><p>two</p>".into(),
             state: RichTextState::default(),
         })
     }
@@ -61,6 +63,11 @@ impl Page for RestoredPage {
                         plain: CodeEditor::new(lens!(Restored => plain), lens!(Restored => plain_view))
                             .on_change(|_: &mut Restored, cx| cx.add("said")),
                         rich: RichTextEditor::new(lens!(Restored => rich), lens!(Restored => state))
+                            .saved(lens!(Restored => rich_saved))
+                            .on_save(|state: &mut Restored, cx| {
+                                state.rich_saved.clone_from(&state.rich);
+                                RichTextEditorAt::new("desktop:notes:rich").saved(cx, &state.rich_saved);
+                            })
                             .on_change(|_: &mut Restored, cx| cx.add("said")),
                     }),
                 }),
@@ -170,6 +177,41 @@ async fn an_editor_takes_the_text_the_page_writes_into_its_text_area() {
     assert_eq!(tab.eval::<String>(&shown("rich")).await, "c/d");
     tab.wait_for(&format!("{} === 'draft|a\\nb|<p>c</p><p>d</p>'", text_of("said")))
         .await;
+    assert!(browser.take_violations().is_empty());
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_rich_text_editor_tells_whether_its_text_has_changes_not_saved() {
+    const RICH: &str = "byPath('desktop:notes:rich')";
+    let (_server, browser, tab) = page().await;
+    let modified = |value: &str| format!("{RICH}.getAttribute('data-modified') === '{value}'");
+    // The same document, though the server writes its HTML another way.
+    tab.wait_for(&modified("false")).await;
+    tab.run(&format!(
+        "window.told = []; {RICH}.addEventListener('antilia-rich-text-editor:modified', \
+         (event) => told.push(event.detail.modified))"
+    ))
+    .await;
+    type_into(&tab, "rich", "draft|plain|<p>oneX</p><p>two</p>").await;
+    tab.wait_for(&modified("true")).await;
+    tab.press("Backspace").await;
+    tab.wait_for(&modified("false")).await;
+    tab.type_text("Y").await;
+    tab.wait_for(&modified("true")).await;
+    tab.press_ctrl("s").await;
+    tab.wait_for(&modified("false")).await;
+    assert_eq!(tab.eval::<Vec<bool>>("told").await, [true, false, true, false]);
+
+    // Changes dropped give way to the text saved since, not to the one the page was written with.
+    tab.type_text("Z").await;
+    tab.wait_for(&modified("true")).await;
+    tab.click(".antilia-window [data-action=close]").await;
+    tab.wait_for(&format!("!{CONFIRM}.hidden")).await;
+    tab.click("[data-desktop-dialog=confirm] [data-confirm=discard]").await;
+    tab.wait_for(&modified("false")).await;
+    assert_eq!(tab.eval::<String>(&shown("rich")).await, "oneY/two");
     assert!(browser.take_violations().is_empty());
     browser.close().await;
 }

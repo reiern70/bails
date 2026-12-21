@@ -250,3 +250,131 @@ async fn columns_move_with_the_keys_and_the_mouse_but_for_the_fixed_one() {
     tab.wait_for(&order("name,country,river")).await;
     browser.close().await;
 }
+
+#[template("shared_columns.html")]
+struct SharesView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Shares {
+    fill: ColumnsState,
+    fit: ColumnsState,
+    free: ColumnsState,
+    more: bool,
+}
+
+/// A table of the columns of [`COLUMNS`] and one that is not arranged, its second row the longest.
+struct Rows;
+
+impl Component<Shares> for Rows {
+    fn render(&self, markup: &Markup, state: &Shares, cx: &mut RenderContext<'_>) -> Result<()> {
+        cx.open_tag(markup);
+        let out = cx.out();
+        out.markup("<thead><tr>");
+        for id in COLUMNS {
+            out.markup("<th");
+            out.attribute(COLUMN_ATTRIBUTE, id);
+            out.markup(">");
+            out.text(id);
+            out.markup("</th>");
+        }
+        out.markup("<th></th></tr></thead><tbody>");
+        for row in ROWS.iter().take(1 + usize::from(state.more)) {
+            out.markup("<tr>");
+            for text in row {
+                out.markup("<td>");
+                out.text(text);
+                out.markup("</td>");
+            }
+            out.markup("<td>x</td></tr>");
+        }
+        out.markup("</tbody>");
+        cx.close_tag(markup);
+        Ok(())
+    }
+}
+
+struct SharesPage;
+
+impl Page for SharesPage {
+    type Params = ();
+    type State = Shares;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shares> {
+        Ok(Shares::default())
+    }
+
+    fn build(_state: &Shares) -> Box<dyn Component<Shares>> {
+        let given = [("name", 2.0)];
+        Box::new(SharesView {
+            fill: ArrangedColumns::new(Rows, COLUMNS, lens!(Shares => fill))
+                .resizable(Resizing::Stretch)
+                .fill()
+                .proportions(given)
+                .on_resize(|_: &mut Shares, cx| cx.add("told")),
+            fit: ArrangedColumns::new(Rows, COLUMNS, lens!(Shares => fit))
+                .resizable(Resizing::Fit)
+                .proportions(given),
+            free: ArrangedColumns::new(Rows, COLUMNS, lens!(Shares => free))
+                .resizable(Resizing::Stretch)
+                .proportions(given),
+            more: Container::empty().on("click", |state: &mut Shares, cx| {
+                state.more = true;
+                cx.add("fill");
+                cx.add("fit");
+                cx.add("free");
+            }),
+            told: Label::new(|state: &Shares| format!("{:?}", state.fill.widths)).with_markup_id(),
+        })
+    }
+}
+
+/// Whether the columns of `table` have their shares, twice as wide the first as the others, and the table is `whole`
+/// pixels wide.
+fn shared(table: &str, whole: u32) -> String {
+    let wide = |id: &str| format!("{}.getBoundingClientRect().width", cell(table, id));
+    let (name, country, river) = (wide("name"), wide("country"), wide("river"));
+    format!(
+        "Math.abs({name} - 2 * {country}) <= 3 && Math.abs({country} - {river}) <= 1.5 && \
+         Math.abs(document.querySelector('#bails-{table}').getBoundingClientRect().width - {whole}) <= 2"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn columns_share_the_tables_width_until_the_user_resizes_one() {
+    let texts = Texts::builder().widget_texts(&["en"]).build().expect("the texts read");
+    let app = App::builder()
+        .mount::<SharesPage>("/shares")
+        .widgets()
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    let server = Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/shares")).await;
+    tab.run("document.querySelector('#room').style.width = '800px'").await;
+    for (table, whole) in [("fill", 800), ("fit", 800), ("free", 600)] {
+        tab.wait_for(&shared(table, whole)).await;
+    }
+    tab.click("body > button").await;
+    tab.wait_for("document.querySelectorAll('tbody tr').length === 6").await;
+    for (table, whole) in [("fill", 800), ("fit", 800), ("free", 600)] {
+        tab.wait_for(&shared(table, whole)).await;
+    }
+    tab.run("document.querySelector('#room').style.width = '700px'").await;
+    for (table, whole) in [("fill", 700), ("fit", 700), ("free", 600)] {
+        tab.wait_for(&shared(table, whole)).await;
+    }
+    let (name, country) = (width(&tab, "fill", "name").await, width(&tab, "fill", "country").await);
+    tab.drag(&part("fill", "name", RESIZER), 40.0, 0.0).await;
+    tab.wait_for(&format!(
+        "document.body.textContent.includes('\"name\": {}')",
+        name + 40
+    ))
+    .await;
+    tab.run("document.querySelector('#room').style.width = '800px'").await;
+    tab.wait_for(&shared("fit", 800)).await;
+    assert_eq!(width(&tab, "fill", "name").await, name + 40);
+    assert_eq!(width(&tab, "fill", "country").await, country);
+    browser.close().await;
+}

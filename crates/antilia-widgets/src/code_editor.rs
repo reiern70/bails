@@ -54,7 +54,7 @@ const VIEW_ATTRIBUTE: &str = "data-antilia-code-view";
 pub(crate) const KEY_ATTRIBUTE: &str = "data-antilia-code-key";
 
 /// The attribute of whether the text has changes not saved.
-const MODIFIED_ATTRIBUTE: &str = "data-modified";
+pub(crate) const MODIFIED_ATTRIBUTE: &str = "data-modified";
 
 /// The attribute of the text last saved, while the text differs from it.
 const SAVED_ATTRIBUTE: &str = "data-antilia-code-saved";
@@ -215,9 +215,24 @@ pub enum CodeLanguage {
     /// A grammar of the page's own, which its script gives the module under this name: lower-case ASCII letters,
     /// digits and `-`, a letter first, at most 32.
     Page(Cow<'static, str>),
+    /// A grammar of the page's own as [`Page`](Self::Page), whose script the editor brings with it.
+    Scripted {
+        /// The name the script gives the grammar under.
+        name: Cow<'static, str>,
+        /// The URL of the script, an ES module.
+        script: Cow<'static, str>,
+    },
 }
 
 impl CodeLanguage {
+    /// The grammar the ES module at `script` gives under `name`, which the editor brings with it.
+    pub fn scripted(name: impl Into<Cow<'static, str>>, script: impl Into<Cow<'static, str>>) -> Self {
+        Self::Scripted {
+            name: name.into(),
+            script: script.into(),
+        }
+    }
+
     /// Its name in the markup, empty for plain text.
     pub fn name(&self) -> &str {
         match self {
@@ -227,14 +242,14 @@ impl CodeLanguage {
             Self::TypeScript => "typescript",
             Self::Json => "json",
             Self::Markdown => "markdown",
-            Self::Page(name) => name,
+            Self::Page(name) | Self::Scripted { name, .. } => name,
         }
     }
 
     fn checked(&self) -> Result<&str> {
         let name = self.name();
         let valid = match self {
-            Self::Page(name) => {
+            Self::Page(name) | Self::Scripted { name, .. } => {
                 (1..=32).contains(&name.len())
                     && name.starts_with(|first: char| first.is_ascii_lowercase())
                     && name
@@ -1005,9 +1020,12 @@ where
         Box::pin(std::future::ready(handled.map(|_| ())))
     }
 
-    fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::RESIZABLE_JS.url());
         head.script(modules::CODE_EDITOR_JS.url());
+        if let CodeLanguage::Scripted { script, .. } = (self.options)(state).language {
+            head.script(script);
+        }
         scrollbar::styles(head);
         for style in [&assets::THEMES_CSS, &assets::RESIZABLE_CSS, &assets::CODE_EDITOR_CSS] {
             head.style(style.url());

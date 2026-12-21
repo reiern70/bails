@@ -14,6 +14,9 @@ declare module 'tiptap' {
 		readonly text?: string;
 		readonly nodeSize: number;
 		readonly marks: readonly PmMark[];
+		readonly lastChild: PmNode | null;
+		eq(other: PmNode): boolean;
+		cut(from: number, to?: number): PmNode;
 		resolve(position: number): unknown;
 		forEach(visit: (child: PmNode, offset: number) => void): void;
 		textBetween(from: number, to: number, blockSeparator?: string, leafText?: string): string;
@@ -146,7 +149,13 @@ declare module 'tiptap' {
 
 	class Editor {
 		readonly isEditable: boolean;
-		readonly schema: { readonly nodes: Record<string, SchemaType>; readonly marks: Record<string, SchemaType> };
+		readonly schema: {
+			readonly nodes: Record<string, SchemaType>;
+			readonly marks: Record<string, SchemaType>;
+			nodeFromJSON(json: unknown): PmNode;
+		};
+		/** The reader and writer of Markdown, of an editor that keeps it. */
+		readonly markdown?: { parse(text: string): unknown };
 		constructor(options: {
 			element: Element;
 			extensions: Extensionish[];
@@ -179,7 +188,7 @@ declare module 'tiptap' {
 	function mergeAttributes(...attributes: Attributes[]): Attributes;
 
 	/** ProseMirror's parser of a schema. */
-	const SchemaParser: { fromSchema(schema: unknown): { parseSlice(dom: ParentNode, how: unknown): unknown } };
+	const SchemaParser: { fromSchema(schema: unknown): { parse(dom: ParentNode): PmNode; parseSlice(dom: ParentNode, how: unknown): unknown } };
 
 	const TextSelection: { between(anchor: unknown, head: unknown): unknown };
 
