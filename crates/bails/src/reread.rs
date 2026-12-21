@@ -599,6 +599,7 @@ impl Builder {
             Piece::PathAttribute(attribute) => Some(Node::PathAttribute(path_attribute(attribute))),
             Piece::PageAttribute(attribute) => Some(Node::PageAttribute(page_attribute(attribute))),
             Piece::LabelFor(label) => Some(Node::LabelFor(label_for(label))),
+            Piece::LabelText(label) => Some(Node::LabelText(label_for(label))),
             Piece::Child => None,
             Piece::Nonce => Some(Node::Nonce),
             Piece::Body => Some(Node::Body),
@@ -728,6 +729,7 @@ fn plain_head(piece: &HeadPiece) -> HeadPart {
                     | Piece::Enclosure(_)
                     | Piece::PageAttribute(_)
                     | Piece::LabelFor(_)
+                    | Piece::LabelText(_)
                     | Piece::Child
                     | Piece::Body => None,
                 })

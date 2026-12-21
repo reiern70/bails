@@ -1680,6 +1680,10 @@ impl<S> Component<S> for Slot<'_, S> {
         self.placed.content.component().is_required(state)
     }
 
+    fn field_label(&self, state: &S) -> Option<bails::form::MessageText> {
+        self.placed.content.component().field_label(state)
+    }
+
     fn form_submitter(&self, event: &str) -> Option<bails::form::FormSubmitter<'_, S>> {
         self.placed.content.component().form_submitter(event)
     }

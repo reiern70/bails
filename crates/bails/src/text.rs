@@ -1846,6 +1846,7 @@ fn body_messages(body: &'static [Node], ids: &mut Vec<&'static str>, found: &mut
             | Node::PathAttribute(_)
             | Node::PageAttribute(_)
             | Node::LabelFor(_)
+            | Node::LabelText(_)
             | Node::Nonce
             | Node::Body => {}
         }

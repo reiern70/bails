@@ -547,6 +547,10 @@ impl<S, C: Component<S>> Component<S> for Dressed<C> {
         self.inner.is_required(state)
     }
 
+    fn field_label(&self, state: &S) -> Option<bails::form::MessageText> {
+        self.inner.field_label(state)
+    }
+
     fn form_submitter(&self, event: &str) -> Option<bails::form::FormSubmitter<'_, S>> {
         self.inner.form_submitter(event)
     }

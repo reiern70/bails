@@ -69,6 +69,9 @@ impl Probe {
     /// The form [`Probe::Button`] submits, and every probe on [`Probe::EVENT`].
     pub const FORM: &str = "probe:form";
 
+    /// What names every probe, as a field.
+    pub const LABEL: &str = "Probe";
+
     /// The most characters each value of [`Probe::Field`] may have.
     pub const MAX_LENGTH: usize = 7;
 
@@ -113,6 +116,11 @@ impl Probe {
         self.check("Component::is_visible", wrapper.is_visible(state), false);
         self.check("Component::is_enabled", wrapper.is_enabled(state), false);
         self.check("Component::is_required", wrapper.is_required(state), true);
+        self.check(
+            "Component::field_label",
+            wrapper.field_label(state),
+            Some(Self::LABEL.into()),
+        );
         let submitter = wrapper.form_submitter(Self::EVENT);
         let form = submitter.as_ref().and_then(|submitter| submitter.form());
         self.check("Component::form_submitter", form.as_deref(), Some(Self::FORM));
@@ -162,6 +170,10 @@ impl<S> Component<S> for Probe {
 
     fn is_required(&self, _state: &S) -> bool {
         true
+    }
+
+    fn field_label(&self, _state: &S) -> Option<bails::form::MessageText> {
+        Some(Self::LABEL.into())
     }
 
     fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, S>> {
