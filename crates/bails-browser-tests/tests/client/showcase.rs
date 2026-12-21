@@ -4298,7 +4298,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     show_case(&tab, "notes_case").await;
     tab.wait_for(&format!(
         "{NOTES_PREVIEW}?.querySelector(':scope > h1')?.textContent === 'Release notes' && \
-         {NOTES_PREVIEW}.querySelectorAll('li.antilia-markdown-preview-task > p > input[type=checkbox][disabled]')\
+         {NOTES_PREVIEW}.querySelectorAll('li.antilia-markdown-preview-task > input[type=checkbox][disabled]')\
          .length === 3 && \
          [...{NOTES_PREVIEW}.querySelectorAll('li.antilia-markdown-preview-task')]\
          .map((task) => `${{task.querySelector('input').checked}} ${{task.textContent}}`).join('|') === \

@@ -67,7 +67,8 @@ impl Page for SettingsPage {
             }),
             shown: MarkdownPreview::of(|settings: &Settings| format!("**{}**", settings.saved))
                 .label("shown")
-                .placeholder("empty"),
+                .placeholder("empty")
+                .images_from_other_sites(true),
         })
     }
 }
@@ -300,7 +301,7 @@ async fn a_preview_follows_its_editor_or_shows_the_servers_text() {
     let shown = written(&tester, "shown");
     for part in [
         r#"&quot;text&quot;:&quot;**{ \&quot;theme\&quot;: \&quot;ocean\&quot; }**&quot;"#,
-        r#"&quot;placeholder&quot;:&quot;Nothing saved&quot;"#,
+        r#"&quot;placeholder&quot;:&quot;Nothing saved&quot;,&quot;otherSites&quot;:true}"#,
         r#"aria-label="What is saved""#,
     ] {
         assert!(shown.contains(part), "{part} in {shown}");
