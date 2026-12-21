@@ -1,10 +1,11 @@
 //! The parameters of a URL as `serde` reads and writes them: a field takes one value, or a list of them (#1384).
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
 
 use serde::de::value::{MapDeserializer, SeqDeserializer};
-use serde::de::{self, DeserializeOwned, DeserializeSeed, IntoDeserializer, Visitor};
+use serde::de::{self, DeserializeOwned, DeserializeSeed, IntoDeserializer, Unexpected, Visitor};
 use serde::ser::{self, Impossible, Serialize};
 use serde::{Deserializer, Serializer, forward_to_deserialize_any};
 use serde_urlencoded::ser::Error as WriteError;
@@ -350,8 +351,18 @@ impl ser::SerializeTuple for ValueWriter<'_> {
 #[derive(Debug)]
 pub(crate) struct ReadError {
     message: String,
-    /// The field that has no value.
-    missing: Option<&'static str>,
+    cause: Cause,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Cause {
+    /// This field has no value.
+    Missing(&'static str),
+    /// A field takes no text; the address and the length of the text it was given tell which one.
+    Text(*const u8, usize),
+    /// A field takes no list.
+    List,
+    Other,
 }
 
 impl fmt::Display for ReadError {
@@ -366,17 +377,31 @@ impl de::Error for ReadError {
     fn custom<T: fmt::Display>(message: T) -> Self {
         Self {
             message: message.to_string(),
-            missing: None,
+            cause: Cause::Other,
+        }
+    }
+
+    fn invalid_type(unexpected: Unexpected<'_>, expected: &dyn de::Expected) -> Self {
+        Self {
+            message: format!("invalid type: {unexpected}, expected {expected}"),
+            cause: match unexpected {
+                Unexpected::Str(text) => Cause::Text(text.as_ptr(), text.len()),
+                Unexpected::Seq => Cause::List,
+                _ => Cause::Other,
+            },
         }
     }
 
     fn missing_field(field: &'static str) -> Self {
         Self {
             message: format!("missing field `{field}`"),
-            missing: Some(field),
+            cause: Cause::Missing(field),
         }
     }
 }
+
+/// How many times the form of a value is corrected: a flattened map of lists needs it once per name of the query.
+const MOST_CORRECTIONS: usize = 128;
 
 /// The parameters in `path`, the values of the path's segments, and `query`. `segments` names all the path's segments,
 /// those without a value too.
@@ -387,20 +412,12 @@ pub(crate) fn read<T: DeserializeOwned>(
 ) -> Result<T, ReadError> {
     let mut entries: Vec<Entry<'_>> = path
         .iter()
-        .map(|(name, value)| Entry {
-            name,
-            values: vec![value],
-            kind: Kind::Segment,
-        })
+        .map(|(name, value)| Entry::new(name, vec![value], Kind::Segment))
         .collect();
     let mut by_name: HashMap<&str, usize> = HashMap::new();
     for &(name, value) in query {
         let at = *by_name.entry(name).or_insert_with(|| {
-            entries.push(Entry {
-                name,
-                values: Vec::new(),
-                kind: Kind::Query,
-            });
+            entries.push(Entry::new(name, Vec::new(), Kind::Query));
             entries.len() - 1
         });
         entries[at].values.push(value);
@@ -411,20 +428,52 @@ pub(crate) fn read<T: DeserializeOwned>(
         .chain(query.iter().copied())
         .collect();
     // Only the field's type says whether it is a list, so one without a value is read again as an empty list, which a
-    // field of one value refuses as missing.
-    let mut empty: Vec<&'static str> = Vec::new();
+    // field of one value refuses as missing. serde buffers the values of a flattened struct before it knows the types of
+    // its fields, so those are read again too, in the next form, when a field refuses the one it was given.
+    let mut corrected = None;
+    let mut corrections = 0;
     loop {
-        let reader = ParamsReader {
+        let error = match T::deserialize(ParamsReader {
             pairs: &pairs,
             entries: &entries,
-            empty: &empty,
-        };
-        match T::deserialize(reader) {
-            Err(ReadError {
-                missing: Some(field), ..
-            }) if !empty.contains(&field) && !segments.contains(&field) => empty.push(field),
+        }) {
+            Err(error) => error,
             read => return read,
+        };
+        let at = match error.cause {
+            Cause::Missing(field) => {
+                let tried = entries
+                    .iter()
+                    .any(|entry| entry.name == field && entry.values.is_empty());
+                if tried || segments.contains(&field) {
+                    return Err(error);
+                }
+                corrected = Some(entries.len());
+                entries.push(Entry {
+                    form: Form::List,
+                    ..Entry::new(field, Vec::new(), Kind::Query)
+                });
+                continue;
+            }
+            Cause::Text(start, len) => entries.iter().position(|entry| entry.holds(start, len)),
+            // Whatever comes before the value last corrected was accepted, so that value is the list refused.
+            Cause::List => corrected,
+            Cause::Other => None,
+        };
+        let Some(at) = at else { return Err(error) };
+        let entry = &mut entries[at];
+        if entry.values.is_empty() {
+            return Err(de::Error::custom(format!("missing field `{}`", entry.name)));
         }
+        let Some(form) = entry.next_form(error.cause) else {
+            return Err(error);
+        };
+        if corrections == MOST_CORRECTIONS {
+            return Err(error);
+        }
+        entry.form = form;
+        corrected = Some(at);
+        corrections += 1;
     }
 }
 
@@ -433,6 +482,53 @@ struct Entry<'de> {
     name: &'de str,
     values: Vec<&'de str>,
     kind: Kind,
+    form: Form,
+    /// Whether the field took one of the values rather than their list.
+    read_as_one: Cell<bool>,
+}
+
+impl<'de> Entry<'de> {
+    fn new(name: &'de str, values: Vec<&'de str>, kind: Kind) -> Self {
+        Self {
+            name,
+            values,
+            kind,
+            form: Form::Text,
+            read_as_one: Cell::new(false),
+        }
+    }
+
+    /// Whether the text at `start` is one of the values, or stands for an empty one.
+    fn holds(&self, start: *const u8, len: usize) -> bool {
+        let is = |text: &str| std::ptr::eq(text.as_ptr(), start) && text.len() == len;
+        is(empty_value(self.name)) || self.values.iter().any(|value| !value.is_empty() && is(value))
+    }
+
+    /// The form to buffer the values in once `cause` refused the present one.
+    fn next_form(&self, cause: Cause) -> Option<Form> {
+        match (self.form, cause) {
+            (Form::Text, Cause::Text(..)) if self.kind == Kind::Segment => Some(Form::Parsed),
+            (Form::Text, Cause::Text(..)) => Some(Form::List),
+            (Form::List, Cause::Text(..)) => Some(Form::ParsedList),
+            (Form::List, Cause::List) => Some(Form::Parsed),
+            _ => None,
+        }
+    }
+}
+
+/// An empty text with an address of its own, which the empty values of a query need not have.
+fn empty_value(name: &str) -> &str {
+    &name[name.len()..]
+}
+
+/// What a value is given as when serde buffers it, without the type of its field.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Form {
+    Text,
+    List,
+    /// A number or a boolean.
+    Parsed,
+    ParsedList,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -453,31 +549,57 @@ enum Kind {
 struct ParamsReader<'de> {
     pairs: &'de [(&'de str, &'de str)],
     entries: &'de [Entry<'de>],
-    empty: &'de [&'static str],
 }
 
 impl<'de> ParamsReader<'de> {
     fn visit_entries<V: Visitor<'de>>(self, in_struct: bool, visitor: V) -> Result<V::Value, ReadError> {
-        let given = self.entries.iter().map(|entry| {
-            let value = Value {
-                name: entry.name,
-                values: &entry.values,
-                kind: match entry.kind {
-                    Kind::Query if in_struct => Kind::Field,
-                    kind => kind,
-                },
-            };
-            (Value::single(&entry.name), value)
-        });
-        let empty = self.empty.iter().map(|name| {
-            let value = Value {
-                name,
-                values: &[],
-                kind: Kind::Field,
-            };
-            (Value::single(name), value)
-        });
-        visitor.visit_map(MapDeserializer::new(given.chain(empty)))
+        visitor.visit_map(EntriesReader {
+            left: self.entries.iter(),
+            entry: None,
+            in_struct,
+        })
+    }
+}
+
+/// Gives each entry once, and once more when it has several values and one was taken: a struct with a flattened one,
+/// which reads as a map does, then refuses the duplicate, and a map keeps the last value.
+struct EntriesReader<'de> {
+    left: std::slice::Iter<'de, Entry<'de>>,
+    entry: Option<(&'de Entry<'de>, bool)>,
+    in_struct: bool,
+}
+
+impl<'de> de::MapAccess<'de> for EntriesReader<'de> {
+    type Error = ReadError;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, ReadError> {
+        self.entry = match self.entry {
+            Some((entry, false)) if entry.values.len() > 1 && entry.read_as_one.get() => Some((entry, true)),
+            _ => self.left.next().map(|entry| {
+                entry.read_as_one.set(false);
+                (entry, false)
+            }),
+        };
+        match self.entry {
+            Some((entry, _)) => seed.deserialize(Value::single(&entry.name)).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    fn next_value_seed<S: DeserializeSeed<'de>>(&mut self, seed: S) -> Result<S::Value, ReadError> {
+        let (entry, _) = self
+            .entry
+            .ok_or_else(|| de::Error::custom("a value without its name"))?;
+        seed.deserialize(Value {
+            name: entry.name,
+            values: &entry.values,
+            kind: match entry.kind {
+                Kind::Query if self.in_struct => Kind::Field,
+                kind => kind,
+            },
+            form: entry.form,
+            read_as_one: Some(&entry.read_as_one),
+        })
     }
 }
 
@@ -525,6 +647,8 @@ struct Value<'de> {
     name: &'de str,
     values: &'de [&'de str],
     kind: Kind,
+    form: Form,
+    read_as_one: Option<&'de Cell<bool>>,
 }
 
 impl<'de> Value<'de> {
@@ -533,11 +657,16 @@ impl<'de> Value<'de> {
             name: text,
             values: std::slice::from_ref(text),
             kind: Kind::Single,
+            form: Form::Text,
+            read_as_one: None,
         }
     }
 
     /// The value of a field that takes one; the last of several in a map, as when each is put into it in turn.
     fn text(&self) -> Result<&'de str, ReadError> {
+        if let Some(read_as_one) = self.read_as_one {
+            read_as_one.set(true);
+        }
         match self.values {
             [] => Err(de::Error::custom(format!("missing field `{}`", self.name))),
             [_, _, ..] if self.kind == Kind::Field => {
@@ -579,6 +708,18 @@ impl<'de> Deserializer<'de> for Value<'de> {
     }
 
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, ReadError> {
+        match self.form {
+            Form::Text => match self.text()? {
+                "" if self.kind != Kind::Single => visitor.visit_borrowed_str(empty_value(self.name)),
+                text => visitor.visit_borrowed_str(text),
+            },
+            Form::Parsed => Parsed(self.text()?).deserialize_any(visitor),
+            Form::List => visitor.visit_seq(SeqDeserializer::new(self.values.iter().map(Value::single))),
+            Form::ParsedList => visitor.visit_seq(SeqDeserializer::new(self.values.iter().map(|text| Parsed(text)))),
+        }
+    }
+
+    fn deserialize_str<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, ReadError> {
         visitor.visit_borrowed_str(self.text()?)
     }
 
@@ -596,7 +737,7 @@ impl<'de> Deserializer<'de> for Value<'de> {
 
     fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, ReadError> {
         match self.kind {
-            Kind::Single => self.deserialize_any(visitor),
+            Kind::Single => self.deserialize_str(visitor),
             Kind::Segment => Err(de::Error::custom(format!(
                 "`{}` is a list, and a segment of the path holds one value",
                 self.name
@@ -627,8 +768,60 @@ impl<'de> Deserializer<'de> for Value<'de> {
         visitor.visit_unit()
     }
 
+    fn deserialize_char<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, ReadError> {
+        self.deserialize_str(visitor)
+    }
+
+    fn deserialize_string<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, ReadError> {
+        self.deserialize_str(visitor)
+    }
+
+    fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, ReadError> {
+        self.deserialize_str(visitor)
+    }
+
+    fn deserialize_byte_buf<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, ReadError> {
+        self.deserialize_str(visitor)
+    }
+
+    fn deserialize_identifier<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, ReadError> {
+        self.deserialize_str(visitor)
+    }
+
+    forward_to_deserialize_any! { unit unit_struct tuple_struct map struct }
+}
+
+/// A buffered value given as the number or the boolean its text reads as, or as the text.
+struct Parsed<'de>(&'de str);
+
+impl<'de> IntoDeserializer<'de, ReadError> for Parsed<'de> {
+    type Deserializer = Self;
+
+    fn into_deserializer(self) -> Self {
+        self
+    }
+}
+
+impl<'de> Deserializer<'de> for Parsed<'de> {
+    type Error = ReadError;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, ReadError> {
+        if let Ok(value) = self.0.parse() {
+            visitor.visit_u64(value)
+        } else if let Ok(value) = self.0.parse() {
+            visitor.visit_i64(value)
+        } else if let Ok(value) = self.0.parse() {
+            visitor.visit_f64(value)
+        } else if let Ok(value) = self.0.parse() {
+            visitor.visit_bool(value)
+        } else {
+            visitor.visit_borrowed_str(self.0)
+        }
+    }
+
     forward_to_deserialize_any! {
-        char str string bytes byte_buf unit unit_struct tuple_struct map struct identifier
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct
+        newtype_struct seq tuple tuple_struct map struct enum identifier ignored_any
     }
 }
 
@@ -816,5 +1009,135 @@ mod tests {
         assert_eq!(write(&outer), "tag=a&tag=b&q=x");
         assert_eq!(read_query::<Outer>("q=x").unwrap().tag, [""; 0]);
         assert!(read_query::<Outer>("tag=a").is_err());
+    }
+
+    #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+    struct Flattened {
+        page: u32,
+        #[serde(flatten)]
+        filter: Filter,
+        #[serde(flatten)]
+        more: More,
+    }
+
+    #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+    struct More {
+        tag: Vec<String>,
+        between: Option<[i32; 2]>,
+        open: Option<bool>,
+        limit: Option<u8>,
+    }
+
+    #[test]
+    fn a_flattened_struct_takes_lists_and_numbers() {
+        let query = "page=2&color=blue&color=red&size=4&size=7&price=2.5&price=1.5&q=5&tag=7&tag=&between=-1&between=9\
+                     &open=true&limit=3";
+        let read: Flattened = read_query(query).unwrap();
+        assert_eq!(
+            read,
+            Flattened {
+                page: 2,
+                filter: Filter {
+                    color: vec![Color::Blue, Color::Red],
+                    sizes: BTreeSet::from([4, 7]),
+                    price: Some(vec![2.5, 1.5]),
+                    q: Some("5".to_owned()),
+                },
+                more: More {
+                    tag: vec!["7".to_owned(), String::new()],
+                    between: Some([-1, 9]),
+                    open: Some(true),
+                    limit: Some(3),
+                },
+            }
+        );
+        assert_eq!(write(&read), query);
+        let one: Flattened = read_query("page=2&tag=&size=4").unwrap();
+        assert_eq!(
+            (one.more.tag, one.filter.sizes),
+            (vec![String::new()], BTreeSet::from([4]))
+        );
+    }
+
+    #[test]
+    fn a_flattened_list_without_values_is_empty() {
+        let read: Flattened = read_query("page=2").unwrap();
+        assert_eq!(
+            read,
+            Flattened {
+                page: 2,
+                ..Flattened::default()
+            }
+        );
+    }
+
+    #[test]
+    fn a_struct_with_a_flattened_one_refuses_what_a_plain_one_does() {
+        #[derive(Debug, Deserialize)]
+        #[allow(dead_code)]
+        struct Outer {
+            page: u32,
+            #[serde(flatten)]
+            inner: Inner,
+        }
+        #[derive(Debug, Deserialize)]
+        #[allow(dead_code)]
+        struct Inner {
+            q: String,
+            limit: Option<u8>,
+            size: Vec<u8>,
+        }
+        let refused = |query: &str| read_query::<Outer>(query).unwrap_err();
+        assert_eq!(refused("page=1&page=2&q=a"), "duplicate field `page`");
+        assert_eq!(refused("page=1&q=a&q=b"), "duplicate field `q`");
+        assert_eq!(refused("page=1&q=a&limit=1&limit=2"), "duplicate field `limit`");
+        assert_eq!(refused("page=1"), "missing field `q`");
+        assert_eq!(refused("q=a"), "missing field `page`");
+        for query in ["limit=x", "limit=", "limit=300", "size=x", "size=1&size=x", "size=-1"] {
+            refused(&format!("page=1&q=a&{query}"));
+        }
+        assert!(read_query::<Outer>("page=1&q=a&other=1&other=2").is_ok());
+    }
+
+    #[test]
+    fn a_flattened_map_holds_the_last_value_or_the_list() {
+        #[derive(Debug, Deserialize)]
+        struct Outer<T> {
+            page: u32,
+            #[serde(flatten)]
+            rest: BTreeMap<String, T>,
+        }
+        let last: Outer<String> = read_query("page=1&a=1&b=2&a=3").unwrap();
+        assert_eq!(
+            (last.page, last.rest["a"].as_str(), last.rest["b"].as_str()),
+            (1, "3", "2")
+        );
+        let lists: Outer<Vec<u8>> = read_query("page=1&a=1&b=2&a=3").unwrap();
+        assert_eq!(
+            lists.rest,
+            BTreeMap::from([("a".into(), vec![1, 3]), ("b".into(), vec![2])])
+        );
+
+        let many: String = (0..=MOST_CORRECTIONS).map(|n| format!("&n{n}=a")).collect();
+        assert!(read_query::<Outer<String>>(&format!("page=1{many}")).is_ok());
+        assert!(read_query::<Outer<Vec<String>>>(&format!("page=1{many}")).is_err());
+    }
+
+    #[test]
+    fn a_segment_of_the_path_is_a_number_in_a_flattened_struct_and_no_list() {
+        #[derive(Debug, Deserialize)]
+        struct Outer<T> {
+            #[serde(flatten)]
+            inner: Inner<T>,
+        }
+        #[derive(Debug, Deserialize)]
+        struct Inner<T> {
+            id: T,
+        }
+        let path = [("id".to_owned(), "7".to_owned())];
+        assert_eq!(read::<Outer<u32>>(&path, &[], &["id"]).unwrap().inner.id, 7);
+        assert_eq!(read::<Outer<String>>(&path, &[], &["id"]).unwrap().inner.id, "7");
+        assert!(read::<Outer<Vec<u32>>>(&path, &[], &["id"]).is_err());
+        assert!(read::<Outer<Vec<String>>>(&path, &[], &["id"]).is_err());
     }
 }
