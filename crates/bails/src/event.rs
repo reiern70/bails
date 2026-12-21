@@ -299,7 +299,6 @@ pub struct EventContext<'r> {
     /// What was asked for components by their handles (#1373).
     by_handle: ByHandle,
     /// The visits asked for (#1378): the components they start below, and their visitors.
-    /// The visits asked for (#1378): the components they start below, and their visitors.
     visits: Vec<(Address, AnswerVisitor)>,
     /// Where the components added the page lacks go (#409), all named by their paths.
     places: Vec<Placed>,
@@ -414,7 +413,6 @@ pub(crate) struct Requested {
     pub(crate) updates: Vec<String>,
     /// What was asked for components by their handles (#1373).
     pub(crate) by_handle: ByHandle,
-    /// The visits of the new version's components (#1378).
     /// The visits of the new version's components (#1378).
     pub(crate) visits: Vec<(Address, AnswerVisitor)>,
     /// Where the components the page lacks go (#409), all named by their paths.
