@@ -155,7 +155,7 @@ use crate::{
 };
 
 pub use column::{Column, Filter, LinkColumn, PanelColumn, PropertyColumn, TextFilter};
-pub use navigator::PagingNavigator;
+pub use navigator::{PageNavigation, PageRows, PagingNavigator};
 pub use state::{TableRows, TableState, last_page};
 pub use view::{DataView, GridCells, GridView};
 
@@ -297,6 +297,7 @@ pub struct DataTable<S, R, F = ()> {
     columns: Vec<Box<dyn Column<S, R>>>,
     top: Vec<Toolbar>,
     bottom: Vec<Toolbar>,
+    navigation: PageNavigation<S>,
     row_hooks: RowHooks<S, R>,
 }
 
@@ -316,6 +317,7 @@ impl<S, R, F> DataTable<S, R, F> {
             columns: Vec::new(),
             top: vec![Toolbar::Navigation, Toolbar::Headers],
             bottom: vec![Toolbar::NoRecords],
+            navigation: PageNavigation::new(),
             row_hooks: RowHooks::default(),
         }
     }
@@ -344,6 +346,12 @@ impl<S, R, F> DataTable<S, R, F> {
     /// counts once.
     pub fn bottom_toolbars(mut self, toolbars: impl IntoIterator<Item = Toolbar>) -> Self {
         self.bottom = distinct(toolbars);
+        self
+    }
+
+    /// The same table, whose [`Toolbar::Navigation`] shows what `navigation` says.
+    pub fn navigation(mut self, navigation: PageNavigation<S>) -> Self {
+        self.navigation = navigation;
         self
     }
 
@@ -403,6 +411,7 @@ impl<S, R, F> DataTable<S, R, F> {
             state: self.state.as_ref(),
             rows: self.rows.as_ref(),
             above: 2,
+            navigation: &self.navigation,
         }
     }
 }
