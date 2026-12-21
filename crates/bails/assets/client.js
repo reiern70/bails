@@ -26,6 +26,7 @@ return policy;}
 function isWebUrl(document,url){try{const protocol=new URL(url,document.baseURI).protocol;return protocol==='https:'||protocol==='http:';}catch{return false;}}
 function trustedHtml(document,html){return(policyOf(document)?.createHTML(html)??html);}
 function trustedScriptUrl(document,url){return(policyOf(document)?.createScriptURL(url)??url);}
+function trustedData(document,data){return(policyOf(document)?.createScript(data)??data);}
 function trustedAttribute(element,attribute){const{value}=attribute;const document=element.ownerDocument;const type=factoryOf(document)?.getAttributeType(element.localName,attribute.localName,element.namespaceURI,attribute.namespaceURI);switch(type){case'TrustedHTML':return trustedHtml(document,value);case'TrustedScript':return(policyOf(document)?.createScript(value)??value);case'TrustedScriptURL':try{return trustedScriptUrl(document,value);}catch(error){console.error(error);return null;}
 default:return value;}}
 const ELEMENT_NODE=1;const HTML_NAMESPACE='http://www.w3.org/1999/xhtml';const OPENABLE='details, dialog';const written=new WeakMap();const BODY_START=/^\s*<body[\s/>]/i;function parse(html,id,document){if(BODY_START.test(html)){const page=document.implementation.createHTMLDocument('');page.documentElement.innerHTML=trustedHtml(document,html);return page.body;}
@@ -575,7 +576,9 @@ const focus=saveFocus(this.#document);for(const update of list(answer.updates)){
 syncLabels(this.#document,answer.labels);restoreFocus(this.#document,focus);for(const call of list(answer.append)){this.#call(call);}
 this.#subscribe();this.#syncTimers();}
 async#head(items,signal){const has=new Set();for(const element of this.#document.querySelectorAll(`[${HEAD_ATTRIBUTE}]`)){has.add(element.getAttribute(HEAD_ATTRIBUTE)??'');}
-const loading=[];for(const item of items){const key=headKey(item);if(key===null||has.has(key)){continue;}
+const loading=[];for(const item of items){const key=headKey(item);if(item?.kind==='importmap'){if(this.#document.querySelector('script[type=importmap]')?.textContent!==item.content){console.error('Bails: an Ajax answer cannot add or change the import map of the page');}
+continue;}
+if(key===null||has.has(key)){continue;}
 const element=headElement(this.#document,item,key,this.#nonce);if(!element){continue;}
 has.add(key);if(item.kind==='script'||item.kind==='style'){loading.push(loaded(element,item.url??'',signal));}
 const parent=item.body===true?this.#document.body:this.#document.head;(parent??this.#document.documentElement).append(element);}
@@ -668,11 +671,11 @@ const input=control;if(control.localName==='input'&&(input.type==='checkbox'||in
 return[[name,input.value]];}
 function groupOf(input){if(input.name===''){return[input];}
 const all=input.form?Array.from(input.form.elements):Array.from(input.ownerDocument.querySelectorAll('input'));return all.filter((other)=>other.localName==='input'&&(other).type===input.type&&(other).name===input.name&&!(other).disabled);}
-function headKey(item){const text=(value)=>typeof value==='string'&&value!=='';switch(item?.kind){case'script':case'style':return text(item.url)?item.url:null;case'link':if(!text(item.url)||!text(item.rel)){return null;}
+const JSON_TYPE=/^((application|text)\/json|[a-z0-9+._-]+\/[a-z0-9+._-]*\+json)$/;function headKey(item){const text=(value)=>typeof value==='string'&&value!=='';switch(item?.kind){case'script':case'style':return text(item.url)?item.url:null;case'link':if(!text(item.url)||!text(item.rel)){return null;}
 return text(item.hreflang)?`${item.rel} ${item.url} ${item.hreflang}`:`${item.rel} ${item.url}`;case'meta':if(text(item.name)){return`name ${item.name}`;}
-return text(item.property)?`property ${item.property}`:null;default:return null;}}
+return text(item.property)?`property ${item.property}`:null;case'json':return text(item.type)&&JSON_TYPE.test(item.type)&&text(item.name)?`${item.type} ${item.name}`:null;case'speculationrules':return text(item.name)?`speculationrules ${item.name}`:null;default:return null;}}
 function headElement(document,item,key,nonce){let element;let fetches=true;if(item.kind==='meta'){const meta=document.createElement('meta');if(typeof item.name==='string'){meta.name=item.name;}else{meta.setAttribute('property',item.property??'');}
-meta.content=item.content??'';element=meta;fetches=false;}else{const url=item.url??'';if(!isWebUrl(document,url)){console.error(`Bails: the head item ${url} is not of the web`);return null;}
+meta.content=item.content??'';element=meta;fetches=false;}else if(item.kind==='json'||item.kind==='speculationrules'){const script=document.createElement('script');script.type=item.kind==='json'?(item.type??''):item.kind;script.text=trustedData(document,item.content??'');element=script;fetches=item.kind!=='json';}else{const url=item.url??'';if(!isWebUrl(document,url)){console.error(`Bails: the head item ${url} is not of the web`);return null;}
 if(item.kind==='script'){const script=document.createElement('script');if(item.classic!==true){script.type='module';}
 script.async=item.async===true;script.defer=item.defer===true;script.src=trustedScriptUrl(document,url);element=script;}else if(item.kind==='style'||item.kind==='link'){const link=document.createElement('link');link.rel=item.kind==='style'?'stylesheet':(item.rel??'');link.href=url;if(typeof item.as==='string'){link.setAttribute('as',item.as);}
 for(const name of['hreflang','type','title','sizes']){const value=item[name];if(item.kind==='link'&&typeof value==='string'){link.setAttribute(name,value);}}
