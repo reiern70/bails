@@ -207,3 +207,25 @@ async fn the_tools_that_cannot_act_at_the_cursor_are_disabled_and_a_block_of_cod
     tab.wait_for(&disabled(&tool("table"), false)).await;
     browser.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_bubble_raises_and_lowers_the_text_selected() {
+    let (_server, browser, tab) = page().await;
+    let editor = by_path("bare");
+    let bubble = format!("{editor} > .antilia-rich-text-bubble");
+
+    tab.double_click(&format!("{editor} .ProseMirror li p")).await;
+    for (tool, element) in [("superscript", "sup"), ("subscript", "sub")] {
+        let button = format!("{bubble} button[data-tool=\"{tool}\"]");
+        let written = one(&format!("{editor} .ProseMirror li {element}"));
+        tab.wait_for(&format!("({0} !== null && {0}.offsetParent !== null)", one(&button)))
+            .await;
+        tab.click(&button).await;
+        tab.wait_for(&format!("{written}?.textContent === 'item'")).await;
+        tab.click(&button).await;
+        tab.wait_for(&format!("{written} === null")).await;
+    }
+    assert!(browser.take_violations().is_empty());
+    browser.close().await;
+}

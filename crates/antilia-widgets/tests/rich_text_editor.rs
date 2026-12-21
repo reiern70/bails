@@ -262,7 +262,16 @@ async fn the_toolbar_holds_the_tools_of_the_features_with_their_menus_and_forms(
         .nth(1)
         .and_then(|rest| rest.split("antilia-rich-text-scroller").next())
         .expect("the bubble menu is there");
-    for tool in ["bold", "italic", "underline", "strike", "code", "link"] {
+    for tool in [
+        "bold",
+        "italic",
+        "underline",
+        "strike",
+        "code",
+        "superscript",
+        "subscript",
+        "link",
+    ] {
         assert!(bubble.contains(&format!(r#"data-tool="{tool}""#)), "{tool} in {bubble}");
     }
     assert!(
