@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 pub use crate::head::{HeadItem, HeadKind};
 pub use attributes::{AjaxAttributes, Channel, ChannelKind, EventPropagation, Throttle, VEILS_LIMIT};
 pub use filter::Filter;
-pub use timer::{SHORTEST_TIMER_INTERVAL, Timer};
+pub(crate) use timer::timer_number;
+pub use timer::{SHORTEST_TIMER_INTERVAL, Timer, timer_event, timer_token};
 pub use veil::{PageVeil, Veil};
 
 mod attributes;
@@ -185,13 +186,13 @@ pub const LOCAL_VEIL_ATTRIBUTE: &str = "data-bails-veil";
 /// [`EventContext::child`](crate::EventContext::child).
 pub const CHILD_FIELD: &str = "bails-child";
 
-/// The event a component's timer sends (#186, [`ComponentExt::on_timer`](crate::ComponentExt::on_timer)): the client
+/// The event a component's first timer sends, the others' being [`timer_event`]'s (#186, [`ComponentExt::on_timer`](crate::ComponentExt::on_timer)): the client
 /// sends it from an element with `data-bails-on-timer="<url>"` and [`TIMER_ATTRIBUTE`] at the element's interval,
 /// never from the browser's own events.
 pub const TIMER_EVENT: &str = "timer";
 
-/// The attribute of an element whose component has a timer (#186): `data-bails-timer="<milliseconds>"`, its interval,
-/// written with its event's attribute, `data-bails-on-timer`, while the timer runs.
+/// The attribute of an element whose component has timers (#186, #1442): the [`timer_token`] of each that runs, separated
+/// by spaces, as `data-bails-timer="1000 timer-2:5000"`, each written with its event's attribute, `data-bails-on-timer`.
 pub const TIMER_ATTRIBUTE: &str = "data-bails-timer";
 
 /// The event of a [validating](crate::Form::validating) form (#186): the form's element has `data-bails-on-input` with
@@ -247,6 +248,18 @@ pub const BASE_META: &str = "bails-base";
 /// [`download`](AjaxResponse::download) gives the client: a `GET` of it, by the session the ticket was made for,
 /// answers as the resource the ticket names, once and for a short while.
 pub const DOWNLOAD_PATH: &str = "/_bails/download";
+
+/// The path that tells how much of a submit with files, posted without Ajax, the server read (#1347),
+/// `/_bails/upload?u=<id>`: `{"loaded":1024,"total":4096}`, to the session that sends it alone, while this server reads
+/// and handles it; `{}` otherwise.
+pub const UPLOAD_PATH: &str = "/_bails/upload";
+
+/// The query parameter of [`UPLOAD_PATH`] that holds the upload's id.
+pub const UPLOAD_PARAM: &str = "u";
+
+/// The field of a submit with files, before them, that holds the id the page chose for the upload (#1347): up to 64
+/// letters, digits and `-`.
+pub const UPLOAD_FIELD: &str = "bails-upload";
 
 /// The path of the error page of a failed Ajax request (#1138), `/_bails/error?e=<error>`, with the error sealed.
 pub const ERROR_PATH: &str = "/_bails/error";

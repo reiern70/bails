@@ -178,6 +178,7 @@ pub(crate) mod socket;
 mod stateless;
 mod tabs;
 pub(crate) mod updates;
+mod upload_status;
 mod url_params;
 
 use std::any::TypeId;
@@ -219,7 +220,7 @@ use tabs::Tabs;
 use crate::access::{self, AccessRule, Requested, SignInPage};
 use crate::ajax::{
     AJAX_HEADER, BESIDE_FIELD, DOWNLOAD_PATH, ERROR_PATH, FORK_FIELD, LEAVING_FIELD, LINK_KEY_SEPARATOR, STATE_FIELD,
-    TAB_FIELD, TOKEN_FIELD,
+    TAB_FIELD, TOKEN_FIELD, UPLOAD_PATH,
 };
 use crate::announce::AppListener;
 use crate::asset::{Asset, Assets, Bundle, Minifier};
@@ -2353,6 +2354,7 @@ impl AppBuilder {
                 body_limit: self.body_limit,
                 body_idle_timeout: self.body_idle_timeout,
                 slowed: Arc::default(),
+                uploads_read: Arc::default(),
                 origins: self.origins,
                 cookie_domains: self.cookie_domains.into(),
                 language_cookie: self.language_cookie.map(Arc::new),
@@ -2542,6 +2544,8 @@ pub(crate) struct Inner {
     body_idle_timeout: Duration,
     /// The requests of each session its slowdown slows down now (#419).
     slowed: Arc<crate::slowdown::Slowed>,
+    /// How much of each session's uploads was read (#1347).
+    uploads_read: Arc<upload_status::UploadsRead>,
     origins: Vec<String>,
     /// The domains the application's cookies may name (#239).
     pub(crate) cookie_domains: Arc<[String]>,
@@ -3098,7 +3102,7 @@ impl Inner {
         B::Error: Into<BoxError>,
     {
         let path = request.uri().path();
-        if path != PUSH_PATH && path != SOCKET_PATH && path != COOKIE_PATH && path != SESSION_PATH {
+        if ![PUSH_PATH, SOCKET_PATH, COOKIE_PATH, SESSION_PATH, UPLOAD_PATH].contains(&path) {
             return self.answer(request).await;
         }
         let asks = Asks::of(&request);
@@ -3118,6 +3122,7 @@ impl Inner {
             PUSH_PATH => Resolved::Push,
             SOCKET_PATH => Resolved::Socket,
             SESSION_PATH => Resolved::SessionCheck,
+            UPLOAD_PATH => Resolved::UploadStatus,
             _ => Resolved::SocketCookies,
         };
         let (tracked, begun) = Begun::new(started, false, begun).tracked(resolved);
@@ -3155,6 +3160,7 @@ impl Inner {
                     PUSH_PATH => self.push(&parts).await,
                     SOCKET_PATH => self.socket(parts).await,
                     SESSION_PATH => self.session_check(&parts).await,
+                    UPLOAD_PATH => self.upload_status(&parts),
                     _ => self.cookies(&parts, body).await,
                 }
             },
@@ -3856,6 +3862,7 @@ impl Inner {
             files,
             instances,
             spent,
+            counted: _counted,
         } = submitted;
         let field = |name: &str| form.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str());
         if self.state_per_tab

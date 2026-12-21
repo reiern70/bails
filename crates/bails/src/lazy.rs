@@ -241,6 +241,10 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
         self.inner.carries(handle)
     }
 
+    fn timers(&self) -> usize {
+        self.inner.timers()
+    }
+
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
         self.inner.presence(state, presence, cx);
     }

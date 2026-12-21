@@ -56,8 +56,11 @@ declare module 'codemirror' {
 		readonly name: string;
 		readonly from: number;
 		readonly to: number;
+		readonly parent: SyntaxNode | null;
 		readonly firstChild: SyntaxNode | null;
+		readonly lastChild: SyntaxNode | null;
 		readonly nextSibling: SyntaxNode | null;
+		readonly prevSibling: SyntaxNode | null;
 		getChild(name: string): SyntaxNode | null;
 		getChildren(name: string): SyntaxNode[];
 	}

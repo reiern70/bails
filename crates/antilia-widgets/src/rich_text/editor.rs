@@ -795,6 +795,9 @@ struct Sent<'a> {
     suggesters: Vec<SentSuggester<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sends: Option<SentSends>,
+    /// The classes the look adds to Antilia's, by the name of their part, for the parts the module writes.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    classes: BTreeMap<&'static str, String>,
 }
 
 /// What the count under the text says, `{0}` in the place of the number, as the module reads it.
@@ -1936,6 +1939,44 @@ const TICK: &str = "<svg class=\"antilia-rich-text-palette-tick\" viewBox=\"0 0 
                     <path class=\"antilia-rich-text-palette-tick-halo\" d=\"m5 12 5 5 9-10\"/>\
                     <path class=\"antilia-rich-text-palette-tick-mark\" d=\"m5 12 5 5 9-10\"/></svg>";
 
+/// The parts the module writes, or marks as the cursor moves.
+const MODULE_PARTS: [Part; 16] = [
+    Part::RICH_TEXT_EDITOR,
+    Part::RICH_TEXT_EDITOR_FIELD,
+    Part::RICH_TEXT_TOOL_ACTIVE,
+    Part::RICH_TEXT_MENU,
+    Part::RICH_TEXT_MENU_ITEM,
+    Part::RICH_TEXT_MENU_ITEM_ACTIVE,
+    Part::RICH_TEXT_FORM_BUTTONS,
+    Part::BUTTON,
+    Part::BUTTON_SMALL,
+    Part::BUTTON_SECONDARY,
+    Part::BUTTON_GHOST,
+    Part::POPOVER,
+    Part::POPOVER_HEADER,
+    Part::POPOVER_TITLE,
+    Part::POPOVER_CLOSE,
+    Part::POPOVER_BODY,
+];
+
+fn sent_classes(look: Look) -> BTreeMap<&'static str, String> {
+    MODULE_PARTS
+        .iter()
+        .map(|part| (part.name(), look.added_classes(&[*part])))
+        .filter(|(_, classes)| !classes.is_empty())
+        .collect()
+}
+
+/// Writes the class of an element that is the parts `parts` in the look around the editor, with those of its `own`.
+fn class_of(out: &mut HtmlWriter, texts: &RenderContext<'_>, parts: &[Part], own: &str) {
+    let classes = Look::around(texts).classes(parts);
+    if own.is_empty() {
+        out.attribute("class", &classes);
+    } else {
+        out.attribute("class", &format!("{classes} {own}"));
+    }
+}
+
 /// Which tools of a bar carry the menu or the form they open.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Popups {
@@ -1960,11 +2001,13 @@ fn tool(
     if popup {
         out.markup("<span class=\"antilia-rich-text-tool-box\">");
     }
-    out.markup("<button type=\"button\" class=\"antilia-rich-text-tool");
-    if tool == RichTextTool::Heading {
-        out.markup(" antilia-rich-text-tool-wide");
-    }
-    out.markup("\"");
+    out.markup("<button type=\"button\"");
+    let wide = if tool == RichTextTool::Heading {
+        "antilia-rich-text-tool-wide"
+    } else {
+        ""
+    };
+    class_of(out, texts, &[Part::RICH_TEXT_TOOL], wide);
     out.attribute("data-tool", tool.name());
     out.attribute("title", &name);
     out.attribute("aria-label", &name);
@@ -2057,11 +2100,15 @@ fn color_text(class: &str) -> String {
 }
 
 fn heading_menu(out: &mut HtmlWriter, texts: &RenderContext<'_>, options: &RichTextEditorOptions) -> Result<()> {
-    out.markup("<ul class=\"antilia-rich-text-menu\" role=\"menu\"");
+    out.markup("<ul");
+    class_of(out, texts, &[Part::RICH_TEXT_MENU], "");
+    out.markup(" role=\"menu\"");
     out.attribute("aria-label", &texts.text(RichTextTool::Heading.text())?);
     out.markup(" hidden>");
     let item = |out: &mut HtmlWriter, level: u8, label: &str| {
-        out.markup("<li role=\"none\"><button type=\"button\" role=\"menuitemradio\" class=\"antilia-rich-text-menu-item\" tabindex=\"-1\" aria-checked=\"false\"");
+        out.markup("<li role=\"none\"><button type=\"button\" role=\"menuitemradio\"");
+        class_of(out, texts, &[Part::RICH_TEXT_MENU_ITEM], "");
+        out.markup(" tabindex=\"-1\" aria-checked=\"false\"");
         out.attribute("data-level", &level.to_string());
         out.markup(">");
         out.text(label);
@@ -2081,11 +2128,15 @@ fn heading_menu(out: &mut HtmlWriter, texts: &RenderContext<'_>, options: &RichT
 
 /// The menu of the tool code block: a paragraph again, a block without a language, and one in each language.
 fn code_menu(out: &mut HtmlWriter, texts: &RenderContext<'_>, options: &RichTextEditorOptions) -> Result<()> {
-    out.markup("<ul class=\"antilia-rich-text-menu\" role=\"menu\"");
+    out.markup("<ul");
+    class_of(out, texts, &[Part::RICH_TEXT_MENU], "");
+    out.markup(" role=\"menu\"");
     out.attribute("aria-label", &texts.text(RichTextTool::CodeBlock.text())?);
     out.markup(" hidden>");
     let item = |out: &mut HtmlWriter, language: Option<&str>, label: &str| {
-        out.markup("<li role=\"none\"><button type=\"button\" role=\"menuitemradio\" class=\"antilia-rich-text-menu-item\" tabindex=\"-1\" aria-checked=\"false\"");
+        out.markup("<li role=\"none\"><button type=\"button\" role=\"menuitemradio\"");
+        class_of(out, texts, &[Part::RICH_TEXT_MENU_ITEM], "");
+        out.markup(" tabindex=\"-1\" aria-checked=\"false\"");
         if let Some(language) = language {
             out.attribute("data-language", language);
         }
@@ -2094,7 +2145,9 @@ fn code_menu(out: &mut HtmlWriter, texts: &RenderContext<'_>, options: &RichText
         out.markup("</button></li>");
     };
     item(out, None, &texts.text("antilia-rich-text-editor-paragraph")?);
-    out.markup("<li role=\"separator\" class=\"antilia-rich-text-menu-separator\"></li>");
+    out.markup("<li role=\"separator\"");
+    class_of(out, texts, &[Part::RICH_TEXT_MENU_SEPARATOR], "");
+    out.markup("></li>");
     item(out, Some(""), &texts.text("antilia-rich-text-editor-plain-code")?);
     for language in options.languages() {
         item(out, Some(language), language_name(language));
@@ -2122,10 +2175,19 @@ fn palette(
     colors: &[(&str, String)],
 ) -> Result<()> {
     let background = tool == RichTextTool::TextBackground;
-    out.markup("<div class=\"antilia-rich-text-menu antilia-rich-text-palette\" role=\"menu\"");
+    out.markup("<div");
+    class_of(out, texts, &[Part::RICH_TEXT_MENU], "antilia-rich-text-palette");
+    out.markup(" role=\"menu\"");
     out.attribute("aria-label", &texts.text(tool.text())?);
     out.markup(" hidden>");
-    out.markup("<button type=\"button\" role=\"menuitemradio\" class=\"antilia-rich-text-menu-item antilia-rich-text-palette-default\" tabindex=\"-1\" data-color=\"\" aria-checked=\"true\">");
+    out.markup("<button type=\"button\" role=\"menuitemradio\"");
+    class_of(
+        out,
+        texts,
+        &[Part::RICH_TEXT_MENU_ITEM],
+        "antilia-rich-text-palette-default",
+    );
+    out.markup(" tabindex=\"-1\" data-color=\"\" aria-checked=\"true\">");
     if background {
         out.markup(
             "<span class=\"antilia-rich-text-swatch antilia-rich-text-swatch-none\" aria-hidden=\"true\"></span>",
@@ -2161,7 +2223,9 @@ fn palette(
         out.markup("</span></button>");
     }
     let recent = texts.text("antilia-rich-text-editor-recent-colors")?;
-    out.markup("</div><div class=\"antilia-rich-text-palette-recent\" hidden><div class=\"antilia-rich-text-menu-separator\" role=\"separator\"></div><div class=\"antilia-rich-text-palette-label\" aria-hidden=\"true\">");
+    out.markup("</div><div class=\"antilia-rich-text-palette-recent\" hidden><div");
+    class_of(out, texts, &[Part::RICH_TEXT_MENU_SEPARATOR], "");
+    out.markup(" role=\"separator\"></div><div class=\"antilia-rich-text-palette-label\" aria-hidden=\"true\">");
     out.text(&recent);
     out.markup("</div><div class=\"antilia-rich-text-palette-grid\" role=\"group\"");
     out.attribute("aria-label", &recent);
@@ -2186,19 +2250,27 @@ const TABLE_COMMANDS: [Option<(&str, &str)>; 12] = [
 ];
 
 fn table_menu(out: &mut HtmlWriter, texts: &RenderContext<'_>) -> Result<()> {
-    out.markup("<ul class=\"antilia-rich-text-menu\" role=\"menu\"");
+    out.markup("<ul");
+    class_of(out, texts, &[Part::RICH_TEXT_MENU], "");
+    out.markup(" role=\"menu\"");
     out.attribute("aria-label", &texts.text(RichTextTool::Table.text())?);
     out.markup(" hidden>");
     for command in TABLE_COMMANDS {
         match command {
             Some((command, key)) => {
-                out.markup("<li role=\"none\"><button type=\"button\" role=\"menuitem\" class=\"antilia-rich-text-menu-item\" tabindex=\"-1\"");
+                out.markup("<li role=\"none\"><button type=\"button\" role=\"menuitem\"");
+                class_of(out, texts, &[Part::RICH_TEXT_MENU_ITEM], "");
+                out.markup(" tabindex=\"-1\"");
                 out.attribute("data-command", command);
                 out.markup(">");
                 out.text(&texts.text(key)?);
                 out.markup("</button></li>");
             }
-            None => out.markup("<li role=\"separator\" class=\"antilia-rich-text-menu-separator\"></li>"),
+            None => {
+                out.markup("<li role=\"separator\"");
+                class_of(out, texts, &[Part::RICH_TEXT_MENU_SEPARATOR], "");
+                out.markup("></li>");
+            }
         }
     }
     out.markup("</ul>");
@@ -2207,9 +2279,13 @@ fn table_menu(out: &mut HtmlWriter, texts: &RenderContext<'_>) -> Result<()> {
 
 /// Writes a field of a form of a link or of an image: its label and its input.
 fn form_input(out: &mut HtmlWriter, texts: &RenderContext<'_>, field: &str, label: &str, kind: &str) -> Result<()> {
-    out.markup("<label class=\"antilia-rich-text-form-label\">");
+    out.markup("<label");
+    class_of(out, texts, &[Part::RICH_TEXT_FORM_LABEL], "");
+    out.markup(">");
     out.text(&texts.text(label)?);
-    out.markup("<input class=\"antilia-rich-text-form-input\" autocomplete=\"off\" maxlength=\"2048\"");
+    out.markup("<input");
+    class_of(out, texts, &[Part::RICH_TEXT_FORM_INPUT], "");
+    out.markup(" autocomplete=\"off\" maxlength=\"2048\"");
     out.attribute("type", kind);
     out.attribute("data-field", field);
     out.markup("></label>");
@@ -2218,24 +2294,20 @@ fn form_input(out: &mut HtmlWriter, texts: &RenderContext<'_>, field: &str, labe
 
 /// Writes the error and the buttons of a form of a link or of an image, and closes it.
 fn form_end(out: &mut HtmlWriter, texts: &RenderContext<'_>, invalid: &str, remove: &str) -> Result<()> {
-    out.markup("<p class=\"antilia-rich-text-form-error\" role=\"alert\" hidden>");
+    out.markup("<p");
+    class_of(out, texts, &[Part::RICH_TEXT_FORM_ERROR], "");
+    out.markup(" role=\"alert\" hidden>");
     out.text(&texts.text(invalid)?);
-    out.markup("</p><div class=\"antilia-rich-text-form-buttons\">");
-    for (action, key, class) in [
-        (
-            "apply",
-            "antilia-rich-text-editor-apply",
-            "ant-button ant-button--small ant-button--primary",
-        ),
-        ("remove", remove, "ant-button ant-button--small"),
-        (
-            "cancel",
-            "antilia-rich-text-editor-cancel",
-            "ant-button ant-button--small ant-button--ghost",
-        ),
+    out.markup("</p><div");
+    class_of(out, texts, &[Part::RICH_TEXT_FORM_BUTTONS], "");
+    out.markup(">");
+    for (action, key, variant) in [
+        ("apply", "antilia-rich-text-editor-apply", Part::BUTTON_PRIMARY),
+        ("remove", remove, Part::BUTTON_SECONDARY),
+        ("cancel", "antilia-rich-text-editor-cancel", Part::BUTTON_GHOST),
     ] {
         out.markup("<button type=\"button\"");
-        out.attribute("class", class);
+        class_of(out, texts, &[Part::BUTTON, Part::BUTTON_SMALL, variant], "");
         out.attribute("data-action", action);
         out.markup(">");
         out.text(&texts.text(key)?);
@@ -2246,11 +2318,17 @@ fn form_end(out: &mut HtmlWriter, texts: &RenderContext<'_>, invalid: &str, remo
 }
 
 fn link_form(out: &mut HtmlWriter, texts: &RenderContext<'_>) -> Result<()> {
-    out.markup("<div class=\"antilia-rich-text-menu antilia-rich-text-form\" role=\"dialog\"");
+    out.markup("<div");
+    class_of(out, texts, &[Part::RICH_TEXT_FORM], "antilia-rich-text-menu");
+    out.markup(" role=\"dialog\"");
     out.attribute("aria-label", &texts.text(RichTextTool::Link.text())?);
     out.markup(" hidden>");
     form_input(out, texts, "href", "antilia-rich-text-editor-link-address", "url")?;
-    out.markup("<label class=\"antilia-rich-text-form-check\"><input type=\"checkbox\" class=\"antilia-rich-text-form-checkbox\" data-field=\"blank\">");
+    out.markup("<label");
+    class_of(out, texts, &[Part::RICH_TEXT_FORM_CHECK], "");
+    out.markup("><input type=\"checkbox\"");
+    class_of(out, texts, &[Part::RICH_TEXT_FORM_CHECKBOX], "");
+    out.markup(" data-field=\"blank\">");
     out.text(&texts.text("antilia-rich-text-editor-link-new-tab")?);
     out.markup("</label>");
     form_end(
@@ -2262,7 +2340,9 @@ fn link_form(out: &mut HtmlWriter, texts: &RenderContext<'_>) -> Result<()> {
 }
 
 fn image_form(out: &mut HtmlWriter, texts: &RenderContext<'_>, uploading: &Uploading) -> Result<()> {
-    out.markup("<div class=\"antilia-rich-text-menu antilia-rich-text-form\" role=\"dialog\"");
+    out.markup("<div");
+    class_of(out, texts, &[Part::RICH_TEXT_FORM], "antilia-rich-text-menu");
+    out.markup(" role=\"dialog\"");
     out.attribute("aria-label", &texts.text(RichTextTool::Image.text())?);
     out.markup(" hidden>");
     form_input(out, texts, "src", "antilia-rich-text-editor-image-address", "url")?;
@@ -2381,7 +2461,9 @@ fn dropzone(out: &mut HtmlWriter, texts: &RenderContext<'_>, kind: &str) -> Resu
 fn permanent_box(out: &mut HtmlWriter, texts: &RenderContext<'_>, class: &str) -> Result<()> {
     out.markup("<label");
     out.attribute("class", class);
-    out.markup("><input type=\"checkbox\" class=\"antilia-rich-text-form-checkbox\" data-field=\"permanent\">");
+    out.markup("><input type=\"checkbox\"");
+    class_of(out, texts, &[Part::RICH_TEXT_FORM_CHECKBOX], "");
+    out.markup(" data-field=\"permanent\">");
     out.text(&texts.text("antilia-rich-text-editor-store-permanently")?);
     out.markup("</label>");
     Ok(())
@@ -2389,7 +2471,9 @@ fn permanent_box(out: &mut HtmlWriter, texts: &RenderContext<'_>, class: &str) -
 
 /// Writes the form attaching files.
 fn attachment_form(out: &mut HtmlWriter, texts: &RenderContext<'_>, uploading: &Uploading) -> Result<()> {
-    out.markup("<div class=\"antilia-rich-text-menu antilia-rich-text-form\" role=\"dialog\"");
+    out.markup("<div");
+    class_of(out, texts, &[Part::RICH_TEXT_FORM], "antilia-rich-text-menu");
+    out.markup(" role=\"dialog\"");
     out.attribute("aria-label", &texts.text(RichTextTool::Attachment.text())?);
     out.markup(" hidden>");
     let dialog = uploading.attachments.as_ref().is_some_and(|kind| kind.dialog);
@@ -2399,11 +2483,22 @@ fn attachment_form(out: &mut HtmlWriter, texts: &RenderContext<'_>, uploading: &
 
 /// Writes the form finding an image kept permanently: its field, the line telling the search, and the list.
 fn stored_form(out: &mut HtmlWriter, texts: &RenderContext<'_>) -> Result<()> {
-    out.markup("<div class=\"antilia-rich-text-menu antilia-rich-text-form antilia-rich-text-picker\" role=\"dialog\"");
+    out.markup("<div");
+    class_of(
+        out,
+        texts,
+        &[Part::RICH_TEXT_FORM],
+        "antilia-rich-text-menu antilia-rich-text-picker",
+    );
+    out.markup(" role=\"dialog\"");
     out.attribute("aria-label", &texts.text(RichTextTool::StoredImage.text())?);
-    out.markup(" hidden><label class=\"antilia-rich-text-form-label\">");
+    out.markup(" hidden><label");
+    class_of(out, texts, &[Part::RICH_TEXT_FORM_LABEL], "");
+    out.markup(">");
     out.text(&texts.text("antilia-rich-text-editor-find-images")?);
-    out.markup("<input class=\"antilia-rich-text-form-input\" type=\"search\" autocomplete=\"off\" maxlength=\"100\" data-field=\"query\" role=\"combobox\" aria-autocomplete=\"list\" aria-expanded=\"false\"></label>");
+    out.markup("<input");
+    class_of(out, texts, &[Part::RICH_TEXT_FORM_INPUT], "");
+    out.markup(" type=\"search\" autocomplete=\"off\" maxlength=\"100\" data-field=\"query\" role=\"combobox\" aria-autocomplete=\"list\" aria-expanded=\"false\"></label>");
     out.markup("<p class=\"antilia-rich-text-picker-status\" role=\"status\" hidden></p>");
     out.markup("<ul class=\"antilia-rich-text-picker-list\" role=\"listbox\" hidden></ul>");
     cancel_buttons(out, texts)
@@ -2411,7 +2506,11 @@ fn stored_form(out: &mut HtmlWriter, texts: &RenderContext<'_>) -> Result<()> {
 
 /// Writes the button closing a form, and closes it.
 fn cancel_buttons(out: &mut HtmlWriter, texts: &RenderContext<'_>) -> Result<()> {
-    out.markup("<div class=\"antilia-rich-text-form-buttons\"><button type=\"button\" class=\"ant-button ant-button--small ant-button--ghost\" data-action=\"cancel\">");
+    out.markup("<div");
+    class_of(out, texts, &[Part::RICH_TEXT_FORM_BUTTONS], "");
+    out.markup("><button type=\"button\"");
+    class_of(out, texts, &[Part::BUTTON, Part::BUTTON_SMALL, Part::BUTTON_GHOST], "");
+    out.markup(" data-action=\"cancel\">");
     out.text(&texts.text("antilia-rich-text-editor-cancel")?);
     out.markup("</button></div></div>");
     Ok(())
@@ -2419,7 +2518,9 @@ fn cancel_buttons(out: &mut HtmlWriter, texts: &RenderContext<'_>) -> Result<()>
 
 /// Writes the menu listing the images, or the files, of the text, which the module fills as it opens.
 fn list_menu(out: &mut HtmlWriter, texts: &RenderContext<'_>, tool: RichTextTool, list: &str) -> Result<()> {
-    out.markup("<div class=\"antilia-rich-text-menu\" role=\"menu\"");
+    out.markup("<div");
+    class_of(out, texts, &[Part::RICH_TEXT_MENU], "");
+    out.markup(" role=\"menu\"");
     out.attribute("aria-label", &texts.text(tool.text())?);
     out.attribute("data-list", list);
     out.markup(" hidden></div>");
@@ -2648,7 +2749,7 @@ fn module_texts(
 fn bar(
     out: &mut HtmlWriter,
     texts: &RenderContext<'_>,
-    class: &str,
+    part: Part,
     label: &str,
     groups: &[Vec<RichTextTool>],
     options: &RichTextEditorOptions,
@@ -2656,11 +2757,13 @@ fn bar(
     uploading: &Uploading,
 ) -> Result<()> {
     out.markup("<div role=\"toolbar\"");
-    out.attribute("class", class);
+    class_of(out, texts, &[part], "");
     out.attribute("aria-label", &texts.text(label)?);
     out.markup(" hidden>");
     for group in groups {
-        out.markup("<div class=\"antilia-rich-text-group\" role=\"group\">");
+        out.markup("<div");
+        class_of(out, texts, &[Part::RICH_TEXT_GROUP], "");
+        out.markup(" role=\"group\">");
         for each in group {
             tool(out, texts, *each, options, popups, uploading)?;
         }
@@ -2672,10 +2775,14 @@ fn bar(
         .filter_map(|extension| extension.tool_of().map(|(text, icon)| (extension.name(), text, icon)))
         .collect();
     if popups == Popups::All && !own.is_empty() {
-        out.markup("<div class=\"antilia-rich-text-group\" role=\"group\">");
+        out.markup("<div");
+        class_of(out, texts, &[Part::RICH_TEXT_GROUP], "");
+        out.markup(" role=\"group\">");
         for (name, text, paths) in own {
             let label = texts.text(text)?;
-            out.markup("<button type=\"button\" class=\"antilia-rich-text-tool\" data-extension=\"\"");
+            out.markup("<button type=\"button\"");
+            class_of(out, texts, &[Part::RICH_TEXT_TOOL], "");
+            out.markup(" data-extension=\"\"");
             out.attribute("data-tool", name);
             out.attribute("title", &label);
             out.attribute("aria-label", &label);
@@ -2877,6 +2984,7 @@ where
             Vec::new()
         };
         let aids = proofread || !suggesters.is_empty();
+        let look = Look::around(cx);
         let sent = Sent {
             format: options.format,
             features: options
@@ -2908,6 +3016,7 @@ where
             proofread,
             suggesters,
             sends: options.sends.sent(),
+            classes: sent_classes(look),
         };
         let json = serde_json::to_string(&sent)
             .map_err(|error| Error::internal("cannot write the options of a rich text editor", error))?;
@@ -2942,10 +3051,8 @@ where
         } else {
             Vec::new()
         };
-        // The toolbars, the edge it resizes by and the look of its uploads, which the options sent leave out, write the
-        // editor anew too.
+        // The toolbars, the edge it resizes by and the look, which the options sent leave out, write the editor anew too.
         let uploads = uploading.images.is_some() || uploading.attachments.is_some();
-        let look = uploads.then(|| Look::around(cx));
         let drawn = format!("{json}{groups:?}{bubble:?}{:?}{look:?}", options.resize);
         let mut toolbars = HtmlWriter::new();
         {
@@ -2954,7 +3061,7 @@ where
                 bar(
                     &mut toolbars,
                     texts,
-                    "antilia-rich-text-toolbar",
+                    Part::RICH_TEXT_TOOLBAR,
                     "antilia-rich-text-editor-toolbar",
                     &groups,
                     &options,
@@ -2967,7 +3074,7 @@ where
                 bar(
                     &mut toolbars,
                     texts,
-                    "antilia-rich-text-bubble",
+                    Part::RICH_TEXT_BUBBLE,
                     "antilia-rich-text-editor-bubble",
                     &[bubble],
                     &options,
@@ -3089,9 +3196,18 @@ where
         if sent.paste_notice.is_some() {
             out.markup("<div class=\"antilia-rich-text-notice\" role=\"status\"></div>");
         }
-        out.markup("<div class=\"antilia-rich-text-scroller antilia-scrollbar\"><div class=\"antilia-rich-text-content\" data-antilia-scrollbar=\"both\"></div></div>");
+        out.markup("<div");
+        out.attribute(
+            "class",
+            &format!("antilia-rich-text-scroller {}", look.classes(&[Part::SCROLLBAR])),
+        );
+        out.markup("><div");
+        out.attribute("class", &look.classes(&[Part::RICH_TEXT_CONTENT]));
+        out.markup(" data-antilia-scrollbar=\"both\"></div></div>");
         if sent.count.is_some() {
-            out.markup("<div class=\"antilia-rich-text-status\" aria-live=\"polite\" hidden></div>");
+            out.markup("<div");
+            out.attribute("class", &look.classes(&[Part::RICH_TEXT_STATUS]));
+            out.markup(" aria-live=\"polite\" hidden></div>");
         }
         out.markup("<textarea class=\"antilia-rich-text-editor-loading\"");
         if let Some(path) = &path {

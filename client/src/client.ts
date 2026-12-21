@@ -76,6 +76,7 @@ import {
 	TEXT_FIELD,
 	TIMER_ATTRIBUTE,
 	TIMER_EVENT,
+	TIMER_TOKEN,
 	TOKEN_FIELD,
 	TOPIC_FIELD,
 	UPLOAD_PROGRESS_ATTRIBUTE,
@@ -389,8 +390,10 @@ interface Request {
 	twice?: string;
 }
 
-/** A timer of an element (#186): its ticks are its element's event `timer`, one at a time. */
+/** A timer of an element (#186): its ticks are its event of the element, one at a time. */
 interface Ticking {
+	/** Its event: `timer`, or `timer-2` and so on for the others of its element (#1442). */
+	event: string;
 	/** The milliseconds between a tick's answer and the next tick. */
 	interval: number;
 	/** When the interval started: the timer's start, or the last tick's end. */
@@ -457,8 +460,8 @@ export class Client {
 	#leaving = false;
 	/** Whether the function `listen` returned stopped the client: it sends nothing more (#72). */
 	#stopped = false;
-	/** The timers of the page's elements (#186). */
-	readonly #timers = new Map<Element, Ticking>();
+	/** The timers of the page's elements (#186), each element's by their events. */
+	readonly #timers = new Map<Element, Map<string, Ticking>>();
 	/**
 	 * The elements that sent what the browser tells of itself (#186), by id, or themselves when they have none: each
 	 * sends it once while the page is shown, so an answer that renders it again does not make it send again.
@@ -577,8 +580,10 @@ export class Client {
 		};
 		// The timers wait while the browser hides the page, and the ticks they missed go once it shows it (#186).
 		const visibility = (): void => {
-			for (const [element, ticking] of this.#timers) {
-				this.#arm(element, ticking);
+			for (const [element, timers] of this.#timers) {
+				for (const ticking of timers.values()) {
+					this.#arm(element, ticking);
+				}
 			}
 		};
 		// A veil takes the keys that press what it covers too, before any other listener (#736).
@@ -1143,33 +1148,44 @@ export class Client {
 	}
 
 	/**
-	 * Starts the timers of the elements with `data-bails-timer` that the page shows (#186), one each, and stops those of
-	 * the elements that left it or lost the attribute; a timer whose interval changed starts anew. A timer that runs
+	 * Starts the timers of the elements with `data-bails-timer` that the page shows (#186), and stops those of the
+	 * elements that left it and those the attribute lost; a timer whose interval changed starts anew. A timer that runs
 	 * keeps its interval, and one that a failed tick stopped stays stopped.
 	 */
 	#syncTimers(): void {
 		if (this.#stopped || this.#leaving) {
 			return;
 		}
-		const shown = new Set<Element>();
-		for (const element of this.#document.querySelectorAll(`[${TIMER_ATTRIBUTE}][${EVENT_ATTRIBUTE_PREFIX}${TIMER_EVENT}]`)) {
-			const interval = Number(element.getAttribute(TIMER_ATTRIBUTE));
-			if (!(interval >= SHORTEST_TIMER_INTERVAL)) {
-				continue;
+		const shown = new Set<Ticking>();
+		for (const element of this.#document.querySelectorAll(`[${TIMER_ATTRIBUTE}]`)) {
+			for (const token of (element.getAttribute(TIMER_ATTRIBUTE) ?? '').split(/\s+/)) {
+				const [, event = TIMER_EVENT, milliseconds] = TIMER_TOKEN.exec(token) ?? [];
+				const interval = Number(milliseconds);
+				if (!(interval >= SHORTEST_TIMER_INTERVAL) || !element.hasAttribute(EVENT_ATTRIBUTE_PREFIX + event)) {
+					continue;
+				}
+				const timers = this.#timers.get(element) ?? new Map<string, Ticking>();
+				this.#timers.set(element, timers);
+				const ticking = timers.get(event);
+				if (ticking?.interval === interval) {
+					shown.add(ticking);
+					continue;
+				}
+				clearTimeout(ticking?.timeout);
+				const started: Ticking = { event, interval, since: Date.now(), busy: false, failed: false };
+				shown.add(started);
+				timers.set(event, started);
+				this.#arm(element, started);
 			}
-			shown.add(element);
-			const ticking = this.#timers.get(element);
-			if (ticking?.interval === interval) {
-				continue;
-			}
-			clearTimeout(ticking?.timeout);
-			const started: Ticking = { interval, since: Date.now(), busy: false, failed: false };
-			this.#timers.set(element, started);
-			this.#arm(element, started);
 		}
-		for (const [element, ticking] of this.#timers) {
-			if (!shown.has(element)) {
-				clearTimeout(ticking.timeout);
+		for (const [element, timers] of this.#timers) {
+			for (const [event, ticking] of timers) {
+				if (!shown.has(ticking)) {
+					clearTimeout(ticking.timeout);
+					timers.delete(event);
+				}
+			}
+			if (timers.size === 0) {
 				this.#timers.delete(element);
 			}
 		}
@@ -1179,7 +1195,7 @@ export class Client {
 	}
 
 	/**
-	 * Sets the timeout of the next tick of `element`'s timer, an interval after its start or its last tick's answer:
+	 * Sets the timeout of the next tick of a timer of `element`, an interval after its start or its last tick's answer:
 	 * none while a tick waits or is on its way, once one failed, and while the page is hidden; one that is due goes at
 	 * once.
 	 */
@@ -1193,15 +1209,20 @@ export class Client {
 		ticking.timeout = setTimeout(() => this.#tick(element, ticking), wait);
 	}
 
-	/** Sends a tick of `element`'s timer: its event `timer`, as the others, without the veil. */
+	/** Whether `ticking` is still a timer of `element`: it did not stop. */
+	#ticks(element: Element, ticking: Ticking): boolean {
+		return this.#timers.get(element)?.get(ticking.event) === ticking;
+	}
+
+	/** Sends a tick of a timer of `element`: its event, as the others, without the veil. */
 	#tick(element: Element, ticking: Ticking): void {
 		ticking.timeout = undefined;
-		const url = eventUrlOf(element, EVENT_ATTRIBUTE_PREFIX + TIMER_EVENT);
-		if (this.#timers.get(element) !== ticking || !element.isConnected || !url) {
+		const url = eventUrlOf(element, EVENT_ATTRIBUTE_PREFIX + ticking.event);
+		if (!this.#ticks(element, ticking) || !element.isConnected || !url) {
 			return;
 		}
 		ticking.busy = true;
-		const request = requestOf(url, element, TIMER_EVENT, [], { quiet: true });
+		const request = requestOf(url, element, ticking.event, [], { quiet: true });
 		request.ticking = ticking;
 		this.#take(request);
 	}
@@ -1228,8 +1249,10 @@ export class Client {
 
 	/** Stops every timer: the page goes away, or the client stops. */
 	#stopTimers(): void {
-		for (const ticking of this.#timers.values()) {
-			clearTimeout(ticking.timeout);
+		for (const timers of this.#timers.values()) {
+			for (const ticking of timers.values()) {
+				clearTimeout(ticking.timeout);
+			}
 		}
 		this.#timers.clear();
 		this.#lazy.stop();
@@ -1541,7 +1564,7 @@ export class Client {
 			request.ticking = undefined;
 			ticking.busy = false;
 			ticking.since = Date.now();
-			if (this.#timers.get(request.source) === ticking) {
+			if (this.#ticks(request.source, ticking)) {
 				this.#arm(request.source, ticking);
 			}
 		}
@@ -1605,7 +1628,7 @@ export class Client {
 	 */
 	async #send(request: Request): Promise<void> {
 		// A tick whose timer stopped while it waited, as its element left the page, is not sent (#186).
-		if (request.ticking && this.#timers.get(request.source) !== request.ticking) {
+		if (request.ticking && !this.#ticks(request.source, request.ticking)) {
 			this.#moment('done', request);
 			this.#current = null;
 			this.#next();

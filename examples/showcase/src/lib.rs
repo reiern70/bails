@@ -409,6 +409,9 @@ pub struct Kept {
     /// The shop of the shop's page, once the user changed it.
     #[serde(default)]
     pub shop: Option<shop_records::ShopRecords>,
+    /// The team of the modal dialog's page, once the user changed it.
+    #[serde(default)]
+    pub team: Option<modal_dialog::Team>,
     /// The name of the visitor, whose images and files the rich text editor page keeps apart.
     #[serde(default)]
     pub visitor: String,

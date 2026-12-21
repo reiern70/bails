@@ -17,6 +17,10 @@ const BYPASS = '[data-antilia-upload-bypass]';
 const BLOCKED = 'data-antilia-upload-blocked';
 const BLOCKED_MILLIS = 1200;
 const NOTE_MILLIS = 2500;
+const UPLOAD_FIELD = 'bails-upload';
+const UPLOAD_PATH = '/_bails/upload';
+const POLL_MILLIS = 500;
+const POLL_TIMEOUT_MILLIS = 10000;
 
 const START = 'antilia-upload:start';
 const PROGRESS = 'antilia-upload:progress';
@@ -65,7 +69,8 @@ const uploads = new Map<string, Upload>();
 const guards = new Set<Guard>();
 const formUploads = new WeakSet<object>();
 /** The forms the browser is posting whole, with files. */
-const posted = new Set<string>();
+/** The forms the browser posts whole, by their ids, each with what stops asking how far its upload got. */
+const posted = new Map<string, () => void>();
 
 /** The text `name` of the template of `host`, `{0}`, `{1}` replaced by `values`. */
 function text(host: Element, name: string, ...values: unknown[]): string {
@@ -792,6 +797,56 @@ function postedBytes(form: HTMLFormElement): number | null {
 	return files.length ? files.reduce((sum, file) => sum + file.size, 0) : null;
 }
 
+/**
+ * Names the upload of a form the browser posts whole, in a field before its files, and asks the server how much of it
+ * came, for the form's bars, until what it returns is called. A server that does not read the upload, as another node,
+ * leaves the bars without a percentage.
+ */
+function follow(form: HTMLFormElement): () => void {
+	const source = form.id;
+	const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+	const field = document.createElement('input');
+	field.type = 'hidden';
+	field.name = UPLOAD_FIELD;
+	field.value = id;
+	form.prepend(field);
+	const url = `${document.querySelector<HTMLMetaElement>('meta[name="bails-base"]')?.content ?? ''}${UPLOAD_PATH}?u=${id}`;
+	let timer: number | undefined;
+	let stopped = false;
+	const ask = async (): Promise<void> => {
+		const abort = new AbortController();
+		const timeout = window.setTimeout(() => abort.abort(), POLL_TIMEOUT_MILLIS);
+		try {
+			const response = await fetch(url, { cache: 'no-store', credentials: 'same-origin', signal: abort.signal });
+			const status = response.ok ? await response.json() as { loaded?: unknown; total?: unknown } : {};
+			if (!stopped && typeof status.loaded === 'number' && typeof status.total === 'number' && status.total > 0) {
+				fire(source, PROGRESS, { loaded: status.loaded, total: status.total });
+			}
+		} catch {
+			// The next answer may come.
+		} finally {
+			window.clearTimeout(timeout);
+			next();
+		}
+	};
+	const next = (): void => {
+		if (!stopped) {
+			timer = window.setTimeout(ask, POLL_MILLIS);
+		}
+	};
+	next();
+	return () => {
+		stopped = true;
+		window.clearTimeout(timer);
+		field.remove();
+	};
+}
+
+/** Whether a bar shows the uploads of `source`. */
+function hasBar(source: string): boolean {
+	return Array.from(document.querySelectorAll<HTMLElement>(BAR)).some((bar) => sourceOf(bar) === source);
+}
+
 // A form the browser posts whole: on the window, after the client and the page's listeners, unless one stopped it.
 window.addEventListener('submit', (event) => {
 	const form = event.target;
@@ -807,14 +862,16 @@ window.addEventListener('submit', (event) => {
 		event.preventDefault();
 		fire(form.id, REFUSED, { message: found.map((problem) => problem.message).join(' · ') });
 	} else {
-		posted.add(form.id);
+		posted.get(form.id)?.();
+		posted.set(form.id, hasBar(form.id) ? follow(form) : () => undefined);
 		fire(form.id, START, { total });
 	}
 });
 
 window.addEventListener('pageshow', (event) => {
 	if (event.persisted) {
-		for (const source of posted) {
+		for (const [source, stop] of posted) {
+			stop();
 			setBusy(source, false);
 			bindBars(source, (element, bar) => {
 				bar.running = false;

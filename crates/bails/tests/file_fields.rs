@@ -19,9 +19,9 @@ use bails::{
 use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
 use http::Request;
-use http::header::{CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN};
+use http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
 use http_body::Frame;
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
 
@@ -696,4 +696,66 @@ async fn a_file_larger_than_its_field_takes_is_refused_as_its_bytes_come_not_aft
     .await;
 
     assert_eq!(scratch.uploaded(), Vec::<PathBuf>::new());
+}
+
+/// What `app` answers at the path that tells how much of the upload `id` came, to the browser of `cookie`.
+async fn upload_status(app: &App, id: &str, cookie: Option<&str>) -> String {
+    let mut request = Request::get(format!("{}?u={id}", bails::ajax::UPLOAD_PATH)).header(HOST, bails_test::HOST_NAME);
+    if let Some(cookie) = cookie {
+        request = request.header(COOKIE, format!("bails-session={cookie}"));
+    }
+    let answer = app
+        .clone()
+        .call(request.body(Full::new(Bytes::new())).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert_eq!(answer.headers()[CACHE_CONTROL], "no-store");
+    assert!(!answer.headers().contains_key(SET_COOKIE), "it makes no session");
+    let bytes = answer.into_body().collect().await.unwrap().to_bytes();
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+#[tokio::test]
+async fn the_session_that_sends_an_upload_alone_hears_how_much_of_it_came() {
+    let scratch = Scratch::new();
+    let tester = claim(&scratch, true).await;
+    let mut other = Tester::new(tester.app().clone());
+    other.start::<ClaimPage>(()).await;
+    let cookie = tester.cookie("bails-session").unwrap().to_owned();
+    let (state, token) = (meta(&tester, "bails-state"), meta(&tester, "bails-token"));
+    let photo = control(&tester, "form:attachments");
+    let whole = body(&[
+        Part::Text("bails-upload", "up-1"),
+        Part::Text("bails-state", &state),
+        Part::Text("bails-token", &token),
+        Part::File(&photo, "a.txt", &[b'x'; 60]),
+    ]);
+    let came = whole.len() - 80;
+    let mut request = submit(
+        &tester,
+        Stalled(VecDeque::from([Bytes::copy_from_slice(&whole[..came])])),
+    );
+    request
+        .headers_mut()
+        .insert(CONTENT_LENGTH, whole.len().to_string().parse().unwrap());
+    let app = tester.app();
+    assert_eq!(upload_status(app, "up-1", Some(&cookie)).await, "{}");
+
+    let mut answer = app.clone().call(request);
+    tokio::select! {
+        _ = &mut answer => panic!("a stalled body has no answer"),
+        () = tokio::time::sleep(Duration::from_millis(200)) => {}
+    }
+    assert_eq!(
+        upload_status(app, "up-1", Some(&cookie)).await,
+        format!("{{\"loaded\":{came},\"total\":{}}}", whole.len())
+    );
+    assert_eq!(upload_status(app, "up-2", Some(&cookie)).await, "{}");
+    assert_eq!(upload_status(app, "up-1", None).await, "{}");
+    let stranger = other.cookie("bails-session").unwrap().to_owned();
+    assert_eq!(upload_status(app, "up-1", Some(&stranger)).await, "{}");
+
+    drop(answer);
+    assert_eq!(upload_status(app, "up-1", Some(&cookie)).await, "{}");
 }

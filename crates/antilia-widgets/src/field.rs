@@ -186,6 +186,10 @@ where
         self.inner.carries(handle)
     }
 
+    fn timers(&self) -> usize {
+        self.inner.timers()
+    }
+
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         self.inner.child(markup, state, id)
     }

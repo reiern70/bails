@@ -81,3 +81,8 @@
 	--ant-button-border: color-mix(in oklab, var(--color-base-200), #000000 calc(var(--depth, 1) * 5%));
 	--ant-button-hover: color-mix(in oklab, var(--color-base-200), #000000 7%);
 }
+
+/* Bootstrap's d-block, which the error of a form of the rich text editor takes, would show it while it is hidden. */
+.antilia-look-bootstrap .antilia-rich-text-form-error[hidden] {
+	display: none !important;
+}

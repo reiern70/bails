@@ -83,7 +83,8 @@
 use std::fmt;
 use std::future::poll_fn;
 use std::pin::Pin;
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -195,6 +196,8 @@ pub struct BodyStream {
     body: UnsyncBoxBody<Bytes, BoxError>,
     limit: u64,
     read: u64,
+    /// Told how many bytes came, as they come (#1347).
+    told: Option<Arc<AtomicU64>>,
     /// The length the request said it has, when it said one.
     declared: Option<u64>,
     idle: Option<Idle>,
@@ -231,6 +234,12 @@ impl BodyStream {
     /// How many bytes of the body came so far.
     pub fn read(&self) -> u64 {
         self.read
+    }
+
+    /// The same body, which tells `told` how many bytes came, as they come.
+    pub(crate) fn telling(mut self, told: Arc<AtomicU64>) -> Self {
+        self.told = Some(told);
+        self
     }
 
     /// The most bytes the body may have: the resource's [limit](ResourceBody::limit), or the application's.
@@ -283,6 +292,7 @@ impl BodyStream {
                 .map_err(|never| match never {})
                 .boxed_unsync(),
             read: 0,
+            told: None,
             idle: None,
             waiting: None,
             pace: None,
@@ -299,6 +309,7 @@ impl BodyStream {
                 .boxed_unsync(),
             limit: 0,
             read: 0,
+            told: None,
             declared: Some(0),
             idle: None,
             waiting: None,
@@ -339,6 +350,9 @@ impl BodyStream {
                         continue;
                     }
                     self.read = self.read.saturating_add(bytes.len() as u64);
+                    if let Some(told) = &self.told {
+                        told.store(self.read, Ordering::Relaxed);
+                    }
                     if self.read > self.limit {
                         let error = Error::new(
                             ErrorKind::TooLarge,
@@ -472,6 +486,7 @@ impl Unread {
             body: self.body,
             limit,
             read: 0,
+            told: None,
             declared: self.declared,
             idle: self.idle,
             waiting: None,

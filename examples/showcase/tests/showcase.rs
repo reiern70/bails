@@ -1068,6 +1068,43 @@ async fn a_member_is_added_edited_and_deleted_in_a_dialog() {
 }
 
 #[tokio::test]
+async fn the_team_is_the_sessions_and_a_page_behind_it_says_who_is_gone() {
+    let mut tester = team().await;
+    tester.fire_with("options:draggable", "change", &[]).await;
+    let behind = tester.url().to_owned();
+    assert!(behind.contains("?s="), "{behind}");
+
+    tester.start::<ModalDialogPage>(()).await;
+    tester.click("team:members:1:delete").await;
+    tester.click("delete_dialog:confirm").await;
+    tester.click("team:members:2:edit").await;
+    tester
+        .form("member_dialog:member_form")
+        .fill("name", "Rear Admiral Hopper")
+        .submit_with("save")
+        .await;
+    tester.start::<ModalDialogPage>(()).await;
+    tester
+        .assert_not_contains("Ada Lovelace</td>")
+        .assert_text("team:members:2:name", "Rear Admiral Hopper");
+
+    tester.get(&behind).await;
+    tester.assert_text("team:members:1:name", "Ada Lovelace");
+    tester.click("team:members:2:edit").await;
+    tester
+        .assert_text("member_dialog:member_title", "Edit Rear Admiral Hopper")
+        .assert_value("member_dialog:member_form:name", "Rear Admiral Hopper");
+    tester.click("team:members:1:edit").await;
+    tester
+        .assert_updated("team")
+        .assert_not_contains("Ada Lovelace</td>")
+        .assert_text("team:members:2:name", "Rear Admiral Hopper");
+    assert!(notifications(&tester).contains("That member no longer exists."));
+
+    team().await.assert_text("team:members:1:name", "Ada Lovelace");
+}
+
+#[tokio::test]
 async fn a_member_refused_stays_in_the_open_dialog_whose_form_shows_why() {
     let mut tester = team().await;
     tester.click("add").await;
@@ -1106,7 +1143,7 @@ async fn a_member_refused_stays_in_the_open_dialog_whose_form_shows_why() {
 #[tokio::test]
 async fn the_options_shape_the_nested_dialogs() {
     let mut tester = team().await;
-    tester.assert_attribute("options:width", "placeholder", "Width of its own");
+    tester.assert_attribute("options:width", "placeholder", "40em");
     tester.fire_with("options:close_on_escape", "change", &[]).await;
     tester.fire_with("options:close_button", "change", &[]).await;
     tester.fire_with("options:size", "change", &[("size", "large")]).await;

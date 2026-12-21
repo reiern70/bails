@@ -191,6 +191,8 @@ interface Options {
 	proofread: boolean;
 	suggesters: Suggester[];
 	sends: Sends;
+	/** The classes the look adds to those of the widgets, by the name of their part. */
+	classes: Map<string, string[]>;
 }
 
 /** The limits of the images the user uploads, as the server gives them. */
@@ -343,8 +345,26 @@ function optionsOf(host: HTMLElement): Options | null {
 		attachments: attachmentLimits(raw.attachments),
 		proofread: flag('proofread'),
 		suggesters: suggestersOf(raw.suggesters),
-		sends: sendsOf(raw.sends, WAIT)
+		sends: sendsOf(raw.sends, WAIT),
+		classes: new Map(Object.entries(record(raw.classes) ?? {}).map(([part, classes]) =>
+			[part, typeof classes === 'string' ? classes.split(/\s+/).filter(Boolean) : []]))
 	};
+}
+
+/** The classes `own`, with those the look adds to the parts `parts`. */
+function dressed(rich: RichEditor, own: string, ...parts: string[]): string {
+	return [own, ...parts.flatMap((part) => rich.options.classes.get(part) ?? [])].join(' ');
+}
+
+/** Shows an element as in the state `part`, `rich-text-tool-active` or `rich-text-menu-item-active`, or not. */
+function showState(rich: RichEditor, element: Element, part: string, on: boolean): void {
+	element.classList[on ? 'add' : 'remove'](`antilia-${part}`, ...(rich.options.classes.get(part) ?? []));
+}
+
+/** Marks an item of a menu as the one in force, or not. */
+function checkItem(rich: RichEditor, item: HTMLElement, on: boolean): void {
+	item.setAttribute('aria-checked', String(on));
+	showState(rich, item, 'rich-text-menu-item-active', on);
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -1190,17 +1210,21 @@ function refresh(rich: RichEditor): void {
 	for (const button of [...tools(rich.toolbar), ...tools(rich.bubble)]) {
 		const tool = button.dataset.tool ?? '';
 		if (button.hasAttribute('data-extension')) {
-			button.setAttribute('aria-pressed', String(rich.own.get(tool)?.active?.(editor) === true));
+			const active = rich.own.get(tool)?.active?.(editor) === true;
+			button.setAttribute('aria-pressed', String(active));
+			showState(rich, button, 'rich-text-tool-active', active);
 			continue;
 		}
 		if (button.hasAttribute('aria-pressed')) {
-			button.setAttribute('aria-pressed', String(pressed(editor, tool)));
+			const active = pressed(editor, tool);
+			button.setAttribute('aria-pressed', String(active));
+			showState(rich, button, 'rich-text-tool-active', active);
 		}
 		if (tool === 'heading') {
 			const level = [1, 2, 3, 4, 5, 6].find((each) => editor.isActive('heading', { level: each })) ?? 0;
 			const items = Array.from(button.parentElement?.querySelectorAll<HTMLElement>('[data-level]') ?? []);
 			for (const item of items) {
-				item.setAttribute('aria-checked', String(item.dataset.level === String(level)));
+				checkItem(rich, item, item.dataset.level === String(level));
 			}
 			const label = button.querySelector('.antilia-rich-text-tool-label');
 			const current = items.find((item) => item.dataset.level === String(level));
@@ -1218,9 +1242,9 @@ function refresh(rich: RichEditor): void {
 			const language = inBlock ? String(editor.getAttributes('codeBlock').language ?? '') : null;
 			const items = Array.from(button.parentElement?.querySelectorAll<HTMLElement>('.antilia-rich-text-menu-item') ?? []);
 			for (const item of items) {
-				item.setAttribute('aria-checked', String('language' in item.dataset ? item.dataset.language === language : !inBlock));
+				checkItem(rich, item, 'language' in item.dataset ? item.dataset.language === language : !inBlock);
 			}
-			button.classList.toggle('antilia-rich-text-tool-active', inBlock);
+			showState(rich, button, 'rich-text-tool-active', inBlock);
 			const block = inBlock || editor.can().chain().setCodeBlock().run();
 			const paragraph = !inBlock || editor.can().chain().setParagraph().run();
 			enableItems(button, items, (item) => ('language' in item.dataset ? block : paragraph));
@@ -1237,13 +1261,13 @@ function refresh(rich: RichEditor): void {
 			}
 			for (const item of button.parentElement?.querySelectorAll<HTMLElement>('[data-color]') ?? []) {
 				if (item !== button) {
-					item.setAttribute('aria-checked', String(item.dataset.color === color));
+					checkItem(rich, item, item.dataset.color === color);
 				}
 			}
 			enable(button, color !== '' || editor.can().chain().setMark(tool, {}).run());
 		} else if (tool === 'link') {
 			const linked = editor.isActive('link');
-			button.classList.toggle('antilia-rich-text-tool-active', linked);
+			showState(rich, button, 'rich-text-tool-active', linked);
 			enable(button, linked || editor.can().chain().setMark('link', {}).run());
 		} else if (tool === 'table') {
 			const items = Array.from(button.parentElement?.querySelectorAll<HTMLElement>('[data-command]') ?? []);
@@ -1253,7 +1277,7 @@ function refresh(rich: RichEditor): void {
 					&& tableCommand(editor.can().chain(), name)?.run() === true;
 			});
 		} else if (tool === 'image') {
-			button.classList.toggle('antilia-rich-text-tool-active', editor.isActive('image'));
+			showState(rich, button, 'rich-text-tool-active', editor.isActive('image'));
 		} else if (tool === 'images' || tool === 'attachments') {
 			const listed = tool === 'images' ? imagesOf(rich) : attachmentsOf(rich);
 			enable(button, listed.length > 0);
@@ -1966,11 +1990,12 @@ function draw(host: HTMLElement): void {
 		}
 	});
 	area.classList.replace('antilia-rich-text-editor-loading', 'antilia-rich-text-editor-field');
+	area.classList.add(...(options.classes.get('rich-text-editor-field') ?? []));
 	area.tabIndex = -1;
 	area.setAttribute('aria-hidden', 'true');
 	// a click on a label of the text area comes to it as one of its own
 	area.addEventListener('click', () => editor.view.focus());
-	host.classList.add(DRAWN);
+	host.classList.add(DRAWN, ...(options.classes.get('rich-text-editor') ?? []));
 	const saved = host.getAttribute(SAVED_ATTRIBUTE) ?? area.defaultValue;
 	const toolbar = host.querySelector<HTMLElement>(':scope > .antilia-rich-text-toolbar');
 	const bubble = host.querySelector<HTMLElement>(':scope > .antilia-rich-text-bubble');
@@ -2816,7 +2841,7 @@ function fillList(rich: RichEditor, menu: HTMLElement): void {
 		for (const image of imagesOf(rich)) {
 			const name = imageName(rich, image);
 			const item = element('div', 'antilia-rich-text-images-item');
-			const select = element('button', 'antilia-rich-text-menu-item antilia-rich-text-images-select');
+			const select = element('button', dressed(rich, 'antilia-rich-text-menu-item antilia-rich-text-images-select', 'rich-text-menu-item'));
 			select.type = 'button';
 			select.setAttribute('role', 'menuitem');
 			select.tabIndex = -1;
@@ -2827,7 +2852,7 @@ function fillList(rich: RichEditor, menu: HTMLElement): void {
 				thumbnail.src = image.src;
 			}
 			select.append(thumbnail, element('span', 'antilia-rich-text-images-name', name));
-			const remove = element('button', 'antilia-rich-text-menu-item antilia-rich-text-images-delete');
+			const remove = element('button', dressed(rich, 'antilia-rich-text-menu-item antilia-rich-text-images-delete', 'rich-text-menu-item'));
 			remove.type = 'button';
 			remove.setAttribute('role', 'menuitem');
 			remove.tabIndex = -1;
@@ -2841,7 +2866,7 @@ function fillList(rich: RichEditor, menu: HTMLElement): void {
 	} else {
 		for (const file of attachmentsOf(rich)) {
 			const item = element('div', 'antilia-rich-text-attachments-item');
-			const select = element('button', 'antilia-rich-text-menu-item antilia-rich-text-attachments-select');
+			const select = element('button', dressed(rich, 'antilia-rich-text-menu-item antilia-rich-text-attachments-select', 'rich-text-menu-item'));
 			select.type = 'button';
 			select.setAttribute('role', 'menuitem');
 			select.tabIndex = -1;
@@ -2851,7 +2876,7 @@ function fillList(rich: RichEditor, menu: HTMLElement): void {
 			kind.setAttribute('aria-hidden', 'true');
 			select.append(kind, element('span', 'antilia-rich-text-attachments-name', file.name),
 				element('span', 'antilia-rich-text-attachments-size', file.size));
-			const remove = element('button', 'antilia-rich-text-menu-item antilia-rich-text-attachments-delete');
+			const remove = element('button', dressed(rich, 'antilia-rich-text-menu-item antilia-rich-text-attachments-delete', 'rich-text-menu-item'));
 			remove.type = 'button';
 			remove.setAttribute('role', 'menuitem');
 			remove.tabIndex = -1;
@@ -3516,18 +3541,18 @@ function openIssue(rich: RichEditor, decoration: Decoration, byKey: boolean): vo
 	const text = decoration.spec.text as string;
 	const view = rich.editor.view;
 	const titleId = `${rich.host.id}-issue-title`;
-	const popover = element('div', 'antilia-popover antilia-rich-text-popover antilia-rich-text-issue-popover');
+	const popover = element('div', dressed(rich, 'antilia-popover antilia-rich-text-popover antilia-rich-text-issue-popover', 'popover'));
 	popover.setAttribute('popover', 'manual');
 	popover.setAttribute('role', 'dialog');
 	popover.setAttribute('aria-labelledby', titleId);
-	const header = element('div', 'antilia-popover-header');
-	const title = element('span', 'antilia-popover-title', say(rich, `issue-${issue.kind}`));
+	const header = element('div', dressed(rich, 'antilia-popover-header', 'popover-header'));
+	const title = element('span', dressed(rich, 'antilia-popover-title', 'popover-title'), say(rich, `issue-${issue.kind}`));
 	title.id = titleId;
-	const close = element('button', 'antilia-popover-close', '×');
+	const close = element('button', dressed(rich, 'antilia-popover-close', 'popover-close'), '×');
 	close.type = 'button';
 	close.setAttribute('aria-label', say(rich, 'issue-close'));
 	header.append(title, close);
-	const body = element('div', 'antilia-popover-body');
+	const body = element('div', dressed(rich, 'antilia-popover-body', 'popover-body'));
 	const content = element('div', 'antilia-rich-text-issue-body');
 	if (issue.message) {
 		content.append(element('p', 'antilia-rich-text-issue-message', issue.message));
@@ -3545,7 +3570,7 @@ function openIssue(rich: RichEditor, decoration: Decoration, byKey: boolean): vo
 		group.setAttribute('role', 'group');
 		group.setAttribute('aria-label', say(rich, 'issue-replacements'));
 		for (const replacement of issue.replacements) {
-			const button = element('button', 'ant-button ant-button--small', replacement.trim() === '' ? '␣' : replacement);
+			const button = element('button', dressed(rich, 'ant-button ant-button--secondary ant-button--small', 'button', 'button-secondary', 'button-small'), replacement.trim() === '' ? '␣' : replacement);
 			button.type = 'button';
 			button.setAttribute('aria-label', say(rich, 'issue-replace', replacement));
 			button.addEventListener('click', () => replace(replacement));
@@ -3555,8 +3580,9 @@ function openIssue(rich: RichEditor, decoration: Decoration, byKey: boolean): vo
 	} else {
 		content.append(element('p', 'antilia-rich-text-issue-none', say(rich, 'issue-none')));
 	}
-	const buttons = element('div', 'antilia-rich-text-form-buttons');
-	const ignore = element('button', 'ant-button ant-button--small ant-button--ghost', say(rich, 'issue-ignore'));
+	const buttons = element('div', dressed(rich, 'antilia-rich-text-form-buttons', 'rich-text-form-buttons'));
+	const ignore = element('button', dressed(rich, 'ant-button ant-button--ghost ant-button--small', 'button', 'button-ghost', 'button-small'),
+		say(rich, 'issue-ignore'));
 	ignore.type = 'button';
 	ignore.addEventListener('click', () => {
 		aids.ignored.add(ignoredKey(issue.rule, text));
@@ -3700,7 +3726,7 @@ function suggest(rich: RichEditor, suggesters: Suggester[], completing: boolean,
 		suggesting = null;
 	}
 	if (!suggesting) {
-		const list = element('ul', 'antilia-rich-text-menu antilia-rich-text-suggestions');
+		const list = element('ul', dressed(rich, 'antilia-rich-text-menu antilia-rich-text-suggestions', 'rich-text-menu'));
 		list.id = aids.listId;
 		list.setAttribute('role', 'listbox');
 		list.setAttribute('aria-label', say(rich, 'suggestions'));
@@ -3770,7 +3796,8 @@ function showSuggestions(rich: RichEditor): void {
 	}
 	const { list, items, active } = suggesting;
 	const options = items.map((item, index) => {
-		const option = element('li', `antilia-rich-text-menu-item${index === active ? ' antilia-rich-text-menu-item-active' : ''}`);
+		const option = element('li', dressed(rich, 'antilia-rich-text-menu-item', 'rich-text-menu-item'));
+		showState(rich, option, 'rich-text-menu-item-active', index === active);
 		option.id = `${list.id}-${index}`;
 		option.dataset.index = String(index);
 		option.setAttribute('role', 'option');

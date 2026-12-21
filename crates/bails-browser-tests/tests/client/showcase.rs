@@ -860,7 +860,26 @@ async fn a_form_posted_whole_stays_while_its_files_break_a_limit_and_shows_its_b
     assert_eq!(posts(), 0, "no byte of the file went");
     assert!(tab.eval::<bool>("window.unloaded === false").await, "the page stays");
 
+    // The tests' server takes the whole body before the application reads it, at the speed chosen here.
+    tab.click(&by_id("bails-speed:upload-control-toggle")).await;
+    tab.click(&by_id("bails-speed:upload-control-option-3")).await;
+    tab.wait_for("document.getElementById('bails-speed:upload-control').value === 'slow'")
+        .await;
+    tab.wait_for(IDLE).await;
+
     choose_sized(&tab, 400_000).await;
+    // No script of the test runs while the browser waits for the answer, so the page keeps what its bar shows.
+    tab.run(&format!(
+        "(() => {{
+            const shown = [];
+            new MutationObserver(() => {{
+                shown.push([{bar}.querySelector('progress').value,
+                    {bar}.querySelector('.antilia-upload-status').textContent]);
+                sessionStorage.setItem('shown', JSON.stringify(shown));
+            }}).observe({bar}, {{ subtree: true, childList: true, attributes: true }});
+        }})()"
+    ))
+    .await;
     crate::uploads::throttle(&tab, Some(100_000.0)).await;
     tab.click(&by_path("cases:form_case:form:submit")).await;
     tab.wait_for(&format!(
@@ -875,6 +894,14 @@ async fn a_form_posted_whole_stays_while_its_files_break_a_limit_and_shows_its_b
     tab.wait_for("byPath('received').querySelectorAll('tbody tr').length === 1")
         .await;
     assert_eq!(posts(), 1);
+    let shown: Vec<(f64, String)> = tab.eval("JSON.parse(sessionStorage.getItem('shown'))").await;
+    assert!(
+        shown
+            .iter()
+            .any(|(value, status)| (1.0..100.0).contains(value) && status.contains("/s · ")),
+        "the percentage, the rate and the time left: {shown:?}"
+    );
+    assert!(shown.is_sorted_by(|(one, _), (next, _)| one <= next), "{shown:?}");
     assert!(browser.take_violations().is_empty());
 }
 
@@ -1561,6 +1588,8 @@ async fn a_rows_action_of_either_grid_downloads_its_user_as_a_jcard() {
     ] {
         let (_server, browser, tab) = page(path).await;
         let folder = browser.allow_downloads().await;
+        // With room for the actions side by side: a narrow page scales their column as the others (#1032).
+        tab.resize(1600, 900).await;
         tab.run("window.kept = true").await;
         let row = "document.querySelectorAll('tr[data-key]')[1]";
         let key: String = tab.eval(&format!("{row}.dataset.key")).await;
@@ -2204,12 +2233,43 @@ async fn a_table_is_measured_again_once_what_holds_it_changes_its_width() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
     let table = "document.querySelector('table[data-antilia-table]')";
     let wider = format!("{table}.classList.contains('antilia-resizable-columns-wider')");
-    // Laid out by their content, the columns take theirs on one line (#797): a parent wider than the window has room.
-    for (width, is_wider) in [("2400px", false), ("300px", true), ("2400px", false)] {
-        tab.run(&format!("{table}.parentElement.style.width = '{width}'")).await;
-        tab.wait_for(&format!("{wider} === {is_wider}")).await;
+    let excess = format!("({table}.offsetWidth - {table}.parentElement.clientWidth)");
+    let address = format!("{table}.querySelector('th[data-dt-column-id=\"address\"]')");
+    tab.wait_for(&format!("{address} !== null")).await;
+    // The columns are scaled to their parent, but for one with a least width, which it then does not fit (#1032).
+    for (least, width, is_wider) in [
+        ("0", "2400px", false),
+        ("0", "300px", false),
+        ("400", "2400px", false),
+        ("400", "300px", true),
+        ("400", "2400px", false),
+    ] {
+        tab.run(&format!(
+            "{address}.setAttribute('data-min-width', '{least}'); {table}.parentElement.style.width = '{width}'"
+        ))
+        .await;
+        tab.wait_for(&format!("{wider} === {is_wider} && {excess} > 1 === {is_wider}"))
+            .await;
     }
     assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn on_a_phone_the_grids_laid_out_by_their_content_are_as_wide_as_the_page() {
+    for (_, path, _) in TWIN_GRIDS {
+        let (_server, browser, tab) = page(path).await;
+        tab.wait_for("document.querySelector('.ant-data-table-rows tr[data-key]') !== null")
+            .await;
+        tab.resize(390, 844).await;
+        tab.wait_for(
+            "window.innerWidth === 390 && document.documentElement.scrollWidth <= 390 \
+             && !document.querySelector('table[data-antilia-table]')\
+             .classList.contains('antilia-resizable-columns-wider')",
+        )
+        .await;
+        assert!(browser.take_violations().is_empty());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -4238,7 +4298,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     show_case(&tab, "notes_case").await;
     tab.wait_for(&format!(
         "{NOTES_PREVIEW}?.querySelector(':scope > h1')?.textContent === 'Release notes' && \
-         {NOTES_PREVIEW}.querySelectorAll('li.antilia-markdown-preview-task > p > input[type=checkbox][disabled]')\
+         {NOTES_PREVIEW}.querySelectorAll('li.antilia-markdown-preview-task > input[type=checkbox][disabled]')\
          .length === 3 && \
          [...{NOTES_PREVIEW}.querySelectorAll('li.antilia-markdown-preview-task')]\
          .map((task) => `${{task.querySelector('input').checked}} ${{task.textContent}}`).join('|') === \
@@ -4621,6 +4681,59 @@ async fn the_upload_dialogs_of_the_article_and_what_the_module_writes_into_them_
         format!("{dialog} .modal-dialog-overlay")
     ))
     .await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_bars_menus_and_forms_of_the_article_take_the_look() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.run("document.cookie = 'bails-look=default.bootstrap; path=/'; window.before = true; location.reload()")
+        .await;
+    tab.wait_for("window.before === undefined && document.readyState === 'complete'")
+        .await;
+    started(&tab).await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    tab.run("document.documentElement.style.scrollBehavior = 'auto'").await;
+    let editor = by_path("cases:article_case:editor_form:editor");
+    let bar = format!("{editor}.form-control > .antilia-rich-text-toolbar.btn-toolbar");
+    let visible = |selector: &str| format!("document.querySelector({selector:?})?.checkVisibility() === true");
+
+    tab.click(&format!("{editor} .antilia-rich-text-content h2")).await;
+    tab.click(&format!("{bar} > .btn-group [data-tool=\"heading\"].btn"))
+        .await;
+    tab.wait_for(&visible(&format!(
+        "{bar} .dropdown-menu .dropdown-item.active[data-level=\"2\"]"
+    )))
+    .await;
+    tab.click(&format!("{bar} .dropdown-menu [data-level=\"0\"]")).await;
+    tab.click(&format!("{bar} [data-tool=\"bold\"].btn")).await;
+    tab.wait_for(&visible(&format!("{bar} [data-tool=\"bold\"].btn.active")))
+        .await;
+    tab.click(&format!("{bar} [data-tool=\"bold\"].btn")).await;
+    tab.wait_for(&visible(&format!("{bar} [data-tool=\"bold\"].btn:not(.active)")))
+        .await;
+
+    tab.click(&format!("{bar} [data-tool=\"link\"].btn")).await;
+    let form = format!("{bar} .antilia-rich-text-form");
+    tab.wait_for(&visible(&format!("{form} .form-control"))).await;
+    let error = format!("{form} .invalid-feedback");
+    assert!(
+        tab.eval::<bool>(&format!("!document.querySelector({error:?}).checkVisibility()"))
+            .await
+    );
+    tab.run(&format!(
+        "document.querySelector({:?}).value = 'javascript:alert(1)'",
+        format!("{form} [data-field=\"href\"]")
+    ))
+    .await;
+    tab.click(&format!("{form} [data-action=\"apply\"].btn.btn-primary"))
+        .await;
+    tab.wait_for(&visible(&error)).await;
+    tab.click(&format!("{form} [data-action=\"cancel\"].btn")).await;
 
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");

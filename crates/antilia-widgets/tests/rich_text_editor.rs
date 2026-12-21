@@ -7,7 +7,7 @@ use antilia_widgets::rich_text::{
     RICH_TEXT_TRUSTED_TYPES, RichTextBackground, RichTextCleaning, RichTextColor, RichTextEditor, RichTextEditorAt,
     RichTextEditorOptions, RichTextState, RichTextTool, SAVE_EVENT, SAVED_CALL,
 };
-use antilia_widgets::{ResizableSize, ResizeAxis, RichTextFeature, WidgetTextsExt};
+use antilia_widgets::{Look, ResizableSize, ResizeAxis, RichTextFeature, WidgetTextsExt, WidgetsExt};
 use bails::form::FeedbackPanel;
 use bails::text::Texts;
 use bails::{App, Button, Component, ComponentExt, Form, Label, Mode, Page, PageContext, Result, lens, template};
@@ -154,6 +154,10 @@ impl Page for EditorsPage {
 }
 
 async fn page() -> Tester {
+    page_in(Look::ANTILIA).await
+}
+
+async fn page_in(look: Look) -> Tester {
     let texts = Texts::builder()
         .add("en", "notes = The notes\nempty = Nothing yet")
         .widget_texts(&["en", "de"])
@@ -162,6 +166,7 @@ async fn page() -> Tester {
         .expect("the texts read");
     let app = App::builder()
         .mount::<EditorsPage>("/editors")
+        .default_look(move |_| look)
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -183,6 +188,47 @@ fn has_all(html: &str, parts: &[&str]) {
     for part in parts {
         assert!(html.contains(part), "{part} in {html}");
     }
+}
+
+#[tokio::test]
+async fn the_bars_menus_and_forms_take_the_classes_of_the_look() {
+    let antilia = written(&page().await, "form:article");
+    assert!(!antilia.contains("&quot;classes&quot;"), "{antilia}");
+    let bootstrap = written(&page_in(Look::BOOTSTRAP).await, "form:article");
+    has_all(
+        &bootstrap,
+        &[
+            r#"<div role="toolbar" class="antilia-rich-text-toolbar btn-toolbar""#,
+            r#"<div role="toolbar" class="antilia-rich-text-bubble btn-toolbar""#,
+            r#"<div class="antilia-rich-text-group btn-group btn-group-sm" role="group">"#,
+            r#"class="antilia-rich-text-tool btn btn-outline-secondary antilia-rich-text-tool-wide" data-tool="heading""#,
+            r#"class="antilia-rich-text-tool btn btn-outline-secondary" data-tool="bold""#,
+            r#"<ul class="antilia-rich-text-menu dropdown-menu" role="menu" aria-label="Text style""#,
+            r#"class="antilia-rich-text-menu-item dropdown-item" tabindex="-1" aria-checked="false" data-level="0""#,
+            r#"class="antilia-rich-text-menu-item dropdown-item" tabindex="-1" data-command="insertTable""#,
+            r#"<li role="separator" class="antilia-rich-text-menu-separator dropdown-divider"></li>"#,
+            r#"<div class="antilia-rich-text-menu dropdown-menu antilia-rich-text-palette" role="menu""#,
+            r#"<div class="antilia-rich-text-form antilia-rich-text-menu" role="dialog" aria-label="Link""#,
+            r#"<label class="antilia-rich-text-form-label form-label">"#,
+            r#"<input class="antilia-rich-text-form-input form-control form-control-sm""#,
+            r#"<label class="antilia-rich-text-form-check form-check"><input type="checkbox" class="antilia-rich-text-form-checkbox form-check-input" data-field="blank">"#,
+            r#"<p class="antilia-rich-text-form-error invalid-feedback d-block" role="alert" hidden="">"#,
+            r#"class="ant-button btn ant-button--small btn-sm ant-button--primary btn-primary" data-action="apply""#,
+            r#"<div class="antilia-rich-text-status form-text""#,
+            r#"&quot;rich-text-editor&quot;:&quot;form-control&quot;"#,
+            r#"&quot;rich-text-tool-active&quot;:&quot;active&quot;"#,
+        ],
+    );
+    let daisyui = written(&page_in(Look::DAISYUI).await, "form:article");
+    has_all(
+        &daisyui,
+        &[
+            r#"<div class="antilia-rich-text-group join" role="group">"#,
+            r#"class="antilia-rich-text-tool btn btn-sm btn-ghost join-item" data-tool="bold""#,
+            r#"<ul class="antilia-rich-text-menu bg-base-100 rounded-box" role="menu""#,
+            r#"<input class="antilia-rich-text-form-input input input-sm""#,
+        ],
+    );
 }
 
 #[tokio::test]
@@ -247,7 +293,7 @@ async fn the_toolbar_holds_the_tools_of_the_features_with_their_menus_and_forms(
             r#"<span class="antilia-rich-text-swatch antilia-rich-text-swatch-none" aria-hidden="true"></span><span class="antilia-rich-text-palette-name">None</span>"#,
             r#"data-color="antilia-background-lime" title="Lime" aria-label="Lime"><span class="antilia-rich-text-swatch antilia-background-lime" aria-hidden="true">"#,
             r#"data-tool="link" title="Link" aria-label="Link" tabindex="-1" aria-haspopup="dialog" aria-expanded="false">"#,
-            r#"<div class="antilia-rich-text-menu antilia-rich-text-form" role="dialog" aria-label="Link" hidden=""><label class="antilia-rich-text-form-label">Address<input class="antilia-rich-text-form-input" autocomplete="off" maxlength="2048" type="url" data-field="href"></label><label class="antilia-rich-text-form-check"><input type="checkbox" class="antilia-rich-text-form-checkbox" data-field="blank">Open in a new tab</label><p class="antilia-rich-text-form-error" role="alert" hidden="">Links go to web or mail addresses only.</p><div class="antilia-rich-text-form-buttons"><button type="button" class="ant-button ant-button--small ant-button--primary" data-action="apply">Apply</button><button type="button" class="ant-button ant-button--small" data-action="remove">Remove link</button><button type="button" class="ant-button ant-button--small ant-button--ghost" data-action="cancel">Cancel</button></div></div></span>"#,
+            r#"<div class="antilia-rich-text-form antilia-rich-text-menu" role="dialog" aria-label="Link" hidden=""><label class="antilia-rich-text-form-label">Address<input class="antilia-rich-text-form-input" autocomplete="off" maxlength="2048" type="url" data-field="href"></label><label class="antilia-rich-text-form-check"><input type="checkbox" class="antilia-rich-text-form-checkbox" data-field="blank">Open in a new tab</label><p class="antilia-rich-text-form-error" role="alert" hidden="">Links go to web or mail addresses only.</p><div class="antilia-rich-text-form-buttons"><button type="button" class="ant-button ant-button--small ant-button--primary" data-action="apply">Apply</button><button type="button" class="ant-button ant-button--small ant-button--secondary" data-action="remove">Remove link</button><button type="button" class="ant-button ant-button--small ant-button--ghost" data-action="cancel">Cancel</button></div></div></span>"#,
             r#"<li role="none"><button type="button" role="menuitem" class="antilia-rich-text-menu-item" tabindex="-1" data-command="insertTable">Insert table</button></li><li role="separator" class="antilia-rich-text-menu-separator"></li>"#,
             r#"data-command="toggleHeaderRow">Header row</button>"#,
             r#"data-field="src"></label><label class="antilia-rich-text-form-label">Text for screen readers<input"#,

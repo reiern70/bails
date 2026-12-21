@@ -36,6 +36,8 @@ struct Sent<'a> {
     text: Option<String>,
     step: bool,
     placeholder: String,
+    #[serde(rename = "otherSites", skip_serializing_if = "std::ops::Not::not")]
+    other_sites: bool,
 }
 
 /// A preview of Markdown: the text as a page shows it, with GitHub's tables, task lists and strikethrough, its fenced
@@ -48,7 +50,8 @@ struct Sent<'a> {
 ///
 /// The module renders the text with the grammar of the editor, an element at a time: HTML in the text shows as text,
 /// links go to addresses of the application, web and mail ones, opening in a new tab but those to places in the page,
-/// and pictures come from the application or from `data:` addresses. So it shows safely what anyone wrote, under the
+/// and pictures come from the application or from `data:` addresses, those of
+/// [other sites](Self::images_from_other_sites) only when allowed. So it shows safely what anyone wrote, under the
 /// page's Content Security Policy. Without JavaScript it is empty.
 ///
 /// Its template's element is a `<div>`, a region of the page named by its [label](Self::label), which takes the focus
@@ -69,6 +72,7 @@ pub struct MarkdownPreview<S> {
     step: Flag<S>,
     label: Option<Cow<'static, str>>,
     placeholder: Option<Cow<'static, str>>,
+    other_sites: bool,
 }
 
 impl<S> MarkdownPreview<S> {
@@ -89,6 +93,7 @@ impl<S> MarkdownPreview<S> {
             step: Arc::new(|_| false),
             label: None,
             placeholder: None,
+            other_sites: false,
         }
     }
 
@@ -109,6 +114,12 @@ impl<S> MarkdownPreview<S> {
     /// `antilia-markdown-preview-placeholder`, "Nothing to preview".
     pub fn placeholder(mut self, key: impl Into<Cow<'static, str>>) -> Self {
         self.placeholder = Some(key.into());
+        self
+    }
+
+    /// Shows images from other sites too, else their alternative text; the page's `img-src` must allow them (#1237).
+    pub fn images_from_other_sites(mut self, allowed: bool) -> Self {
+        self.other_sites = allowed;
         self
     }
 }
@@ -164,6 +175,7 @@ where
             text,
             step: (self.step)(state),
             placeholder,
+            other_sites: self.other_sites,
         })
         .map_err(|error| Error::internal("cannot write the options of a preview of Markdown", error))?;
         cx.set_attribute(OPTIONS_ATTRIBUTE, &json);
@@ -204,6 +216,7 @@ impl<S> fmt::Debug for MarkdownPreview<S> {
             .field("source", source)
             .field("label", &self.label)
             .field("placeholder", &self.placeholder)
+            .field("other_sites", &self.other_sites)
             .finish_non_exhaustive()
     }
 }
