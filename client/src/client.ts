@@ -62,6 +62,7 @@ import {
 	SHORTEST_TIMER_INTERVAL,
 	SOCKET_META,
 	STATE_FIELD,
+	RESOURCE_PARAM,
 	STATE_PARAM,
 	STATUS_FIELD,
 	TAB_FIELD,
@@ -3242,21 +3243,35 @@ function keepVersion(document: Document, state: string): void {
 	}
 }
 
+/** The URL of a link to a component's resource whose state, last, is the client's to give (#1014). */
+const RESOURCE_LINK = new RegExp(`[?&]${RESOURCE_PARAM}=[^&#]+&${STATE_PARAM}=[^&#]*(?:#|$)`);
+
 /** The links {@link addState} gave the page's state. */
 const STATED = new WeakSet<Element>();
 
 /**
  * Gives the link around `target` the page's state, when it is a link with a key that the server wrote without it, as it
  * does a long one, which holds the state itself (#999): the browser is about to follow it, open it in a new tab or copy
- * it. One that has it since an earlier version gets the state the page has now.
+ * it. One that has it since an earlier version gets the state the page has now. So does a link to a component's
+ * resource, which names the version alone (#1014).
  */
 function addState(target: Element): void {
 	const link = target.closest<HTMLAnchorElement>('a[href]');
 	const href = link?.getAttribute('href');
-	if (!link || !href || !isSameOrigin(link.ownerDocument, href) || linkEventUrl(href) === null) {
+	if (!link || !href || !isSameOrigin(link.ownerDocument, href)) {
 		return;
 	}
 	const version = new RegExp(`&${STATE_PARAM}=[^&#]*`);
+	if (RESOURCE_LINK.test(href)) {
+		const shown = versionOf(meta(link.ownerDocument, STATE_FIELD));
+		if (shown !== '') {
+			link.setAttribute('href', withState(href.replace(version, ''), shown));
+		}
+		return;
+	}
+	if (linkEventUrl(href) === null) {
+		return;
+	}
 	if (!STATED.has(link) && new RegExp(`[?&]${STATE_PARAM}=`).test(href)) {
 		return;
 	}

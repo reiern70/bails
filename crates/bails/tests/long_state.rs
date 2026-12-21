@@ -3,8 +3,8 @@
 
 use bails::lazy::LAZY_ATTRIBUTE;
 use bails::{
-    App, Component, ComponentExt, Label, LazyPanel, Link, MemoryStore, Mode, Page, PageContext, Result, SealedStore,
-    SealingKey, template,
+    Answer, App, Component, ComponentExt, Label, LazyPanel, Link, Markup, MemoryStore, Mode, Page, PageContext, Params,
+    RenderContext, Result, SealedStore, SealingKey, template,
 };
 use bails_test::Tester;
 use http::header::REFERER;
@@ -101,6 +101,61 @@ async fn the_client_gets_links_without_the_token_and_answers_that_hold_it_once()
     assert_eq!(serde_json::to_string(answer).unwrap().matches(&token_now).count(), 1);
     assert_eq!(tester.url(), format!("/long?s={token_now}"));
     tester.reload().await.assert_text("count", "1");
+}
+
+/// A page with links to a component's resource, and no other.
+#[template("templates/long_state_file.html")]
+struct FileView;
+
+struct File;
+
+impl Component<Long> for File {
+    fn render(&self, markup: &Markup, state: &Long, cx: &mut RenderContext<'_>) -> Result<()> {
+        let url = cx.resource_link_url("text");
+        cx.set_attribute("href", &url);
+        cx.render_element(markup, &(), state)
+    }
+}
+
+struct FilePage;
+
+impl Page for FilePage {
+    type Params = ();
+    type State = Long;
+
+    async fn init(params: (), cx: &PageContext<'_>) -> Result<Long> {
+        LongPage::init(params, cx).await
+    }
+
+    fn build(_long: &Long) -> Box<dyn Component<Long>> {
+        Box::new(FileView {
+            file: File.with_resource("text", |_: &Params, long: &mut Long, _cx| {
+                Ok(Answer::bytes("text/plain", long.text.clone()))
+            }),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_link_to_a_resource_leaves_the_token_to_the_client_and_holds_it_without_one() {
+    let app = App::builder()
+        .mount::<FilePage>("/file")
+        .store(SealedStore::signed(vec![SealingKey::generate(1)]))
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<FilePage>(()).await;
+    tester.assert_attribute("file", "href", "/file?r=file.text&s=");
+    // In the meta element, and where a browser without the client goes.
+    assert_eq!(tester.html().matches(&token(&tester)).count(), 2);
+    let file = tester.fetch_url("/file?r=file.text&s=").await;
+    assert_eq!(file.text(), "state".repeat(100));
+
+    tester.set_javascript(false);
+    tester.start::<FilePage>(()).await;
+    let url = format!("/file?s={}&r=file.text", token(&tester));
+    tester.assert_attribute("file", "href", &url);
+    assert_eq!(tester.fetch_url(url).await.text(), "state".repeat(100));
 }
 
 #[tokio::test]

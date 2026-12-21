@@ -1424,7 +1424,7 @@ impl<S: Send + Sync> Component<S> for Download<S> {
             .get(state)
             .map(|edited| self.file.name(edited))
             .unwrap_or_default();
-        let url = cx.resource_url(FILE_RESOURCE);
+        let url = cx.resource_link_url(FILE_RESOURCE);
         cx.set_attribute("href", &url);
         cx.set_attribute("download", &name);
         cx.render_element(markup, &(), state)
