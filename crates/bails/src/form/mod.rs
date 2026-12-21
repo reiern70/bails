@@ -58,7 +58,8 @@
 //!    it, at any depth, unless one is [independent](Form::independent) (#163), and the button the request names, one
 //!    of the form's own.
 //! 2. A button that [skips validation](Button::skip_validation), such as Cancel, runs its handler, and that is all:
-//!    the fields' input is not read.
+//!    the fields' input is not read. One that [keeps the input](Button::keep_input), such as «Add a line», runs it
+//!    too, and the fields show again what they were sent.
 //! 3. Otherwise each field reads its input from the request's form body ([`Event::form`](crate::Event::form)),
 //!    checks that it is no longer than the field takes ([Input size](#input-size)), that it is there when it is
 //!    required, converts it ([`Convert`]), runs its validators ([`Validator`]), and
@@ -524,6 +525,13 @@ pub trait Submitter<S>: Send + Sync {
         true
     }
 
+    /// For a button that does not [validate](Self::validates), whether the fields keep what they were sent, and the
+    /// paths of the fields the form takes into the state before the handler runs (#1383): see [`Button::keep_input`]
+    /// and [`Button::take_input`]. `None`, the default, when the fields lose it.
+    fn kept_input(&self) -> Option<Vec<String>> {
+        None
+    }
+
     /// Runs when the button submitted the form: when the input passed every check, or at once when the button does
     /// not [validate](Self::validates).
     fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()>;
@@ -936,6 +944,7 @@ pub struct Button<F, C = (), E = NoRefusal> {
     handler: F,
     refused: E,
     validates: bool,
+    kept: Option<Vec<String>>,
     whole_page: bool,
     form: Option<Address>,
     children: C,
@@ -952,6 +961,7 @@ impl<F> Button<F> {
             handler,
             refused: NoRefusal,
             validates: true,
+            kept: None,
             whole_page: false,
             form: None,
             children: (),
@@ -969,6 +979,7 @@ impl<F> Button<Awaited<F>> {
             handler: Awaited(handler),
             refused: NoRefusal,
             validates: true,
+            kept: None,
             whole_page: false,
             form: None,
             children: (),
@@ -1029,6 +1040,7 @@ impl<F, C, E> Button<F, C, E> {
             handler: self.handler,
             refused: Refusal(handler),
             validates: self.validates,
+            kept: self.kept,
             whole_page: self.whole_page,
             form: self.form,
             children: self.children,
@@ -1044,6 +1056,7 @@ impl<F, C, E> Button<F, C, E> {
             handler: self.handler,
             refused: Refusal(Awaited(handler)),
             validates: self.validates,
+            kept: self.kept,
             whole_page: self.whole_page,
             form: self.form,
             children: self.children,
@@ -1051,9 +1064,56 @@ impl<F, C, E> Button<F, C, E> {
     }
 
     /// The same button, which runs its handler at once, without reading, checking or writing the form's input: a
-    /// Cancel button. The fields lose what the user typed.
+    /// Cancel button. The fields lose what the user typed; with [`keep_input`](Self::keep_input), they keep it.
     pub fn skip_validation(mut self) -> Self {
         self.validates = false;
+        self
+    }
+
+    /// The same button, which [skips validation](Self::skip_validation) and keeps the input, as Wicket's
+    /// `setDefaultFormProcessing(false)` (#1383): «Add a line» in a form half filled. Nothing is checked or written to
+    /// the state, the handler runs, and the fields show again what they were sent, as after a refused submit: a
+    /// password field stays empty, and input longer than its field takes, or than the page's state has room for, is
+    /// dropped with a message.
+    ///
+    /// The handler reads a field's input with [`EventContext::input`], and drops it with
+    /// [`EventContext::clear_input`], as that of a field whose value it writes, which else shows its input still.
+    ///
+    /// ```
+    /// # use bails::Button;
+    /// # struct Order { lines: Vec<String> }
+    /// let add = Button::new(|order: &mut Order, _| order.lines.push(String::new())).keep_input();
+    /// # fn of<C: bails::Component<Order>>(_: C) {}
+    /// # of(add);
+    /// ```
+    pub fn keep_input(mut self) -> Self {
+        self.validates = false;
+        self.kept.get_or_insert_default();
+        self
+    }
+
+    /// The same button, which [keeps the input](Self::keep_input), but has the form take the field at `path` into the
+    /// state before the handler runs, with its conversion and its validators, as Wicket's `processInput` (#1383); for
+    /// several fields, called for each, or with the path of a component that holds them. A field of a
+    /// [`FieldPanel`] is taken with its panel. The path is looked up as [`EventContext::input`]'s.
+    ///
+    /// When one of them is refused, it gets its error message, nothing is taken, and [`on_error`](Self::on_error)'s
+    /// handler runs in place of the button's. The event fails when the form has no such field, visible and enabled.
+    ///
+    /// ```
+    /// # use bails::Button;
+    /// # struct Person { zip: String, city: String }
+    /// let look_up = Button::new(|person: &mut Person, cx| {
+    ///     person.city = format!("The city of {}", person.zip);
+    ///     cx.clear_input("city");
+    /// })
+    /// .take_input("zip");
+    /// # fn of<C: bails::Component<Person>>(_: C) {}
+    /// # of(look_up);
+    /// ```
+    pub fn take_input(mut self, path: impl Into<String>) -> Self {
+        self.validates = false;
+        self.kept.get_or_insert_default().push(path.into());
         self
     }
 
@@ -1098,6 +1158,7 @@ impl<F, C, E> Button<F, C, E> {
             handler: self.handler,
             refused: self.refused,
             validates: self.validates,
+            kept: self.kept,
             whole_page: self.whole_page,
             form: self.form,
             children,
@@ -1167,6 +1228,10 @@ where
 {
     fn validates(&self) -> bool {
         self.validates
+    }
+
+    fn kept_input(&self) -> Option<Vec<String>> {
+        self.kept.clone()
     }
 
     fn form(&self) -> Option<String> {

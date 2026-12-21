@@ -133,6 +133,36 @@
 //!
 //! Served without it, the application cannot tell where a request comes from: it answers, and logs a warning once.
 //!
+//! # The session beside the application
+//!
+//! The router's own routes read the application's session through [`SessionLayer`] and the extractor [`Session`]
+//! (#1392). A route that changes something must check the request's origin itself: see
+//! [`App::read_session`](bails::App::read_session).
+//!
+//! ```
+//! use axum::Router;
+//! use axum::routing::get;
+//! use bails::{App, SessionRenewal};
+//! use bails_axum::{RouterExt, Session, SessionLayer};
+//! use serde::{Deserialize, Serialize};
+//!
+//! #[derive(Default, Serialize, Deserialize)]
+//! struct Visit {
+//!     user: Option<String>,
+//! }
+//!
+//! async fn me(session: Session<Visit>) -> String {
+//!     session.user.clone().unwrap_or_default()
+//! }
+//!
+//! fn router(app: App) -> Router {
+//!     Router::new()
+//!         .route("/api/me", get(me))
+//!         .route_layer(SessionLayer::<Visit>::new(app.clone(), SessionRenewal::Leave))
+//!         .bails(app)
+//! }
+//! ```
+//!
 //! # Start and stop
 //!
 //! An application with [session listeners](bails::lifecycle#sessions) (#181) has its sessions swept now and then,
@@ -158,6 +188,8 @@
 //! }
 //! ```
 
+mod session;
+
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::task::{Context, Poll};
@@ -173,6 +205,8 @@ use http::StatusCode;
 use tokio::task::AbortHandle;
 use tower_service::Service;
 use tracing::{Instrument, Span};
+
+pub use session::{ReadSessions, Session, SessionLayer, SessionRejection};
 
 /// Mounts a Bails application in a router.
 pub trait RouterExt {

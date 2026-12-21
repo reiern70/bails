@@ -55,6 +55,10 @@ pub const COOKIE_FIELD: &str = "c";
 /// [`SOCKET_PATH`].
 pub const SOCKET_META: &str = "bails-socket";
 
+/// The header of an event sent by Ajax while the page's own socket is open, with the value `1` (#1118): the server that
+/// handles the event may not be the one that holds the socket.
+pub const SOCKET_HEADER: &str = "Bails-Socket";
+
 /// Put into a request's extensions by a server's adapter that can upgrade it to a WebSocket and pass the frames of a
 /// [`Socket`]: without it, the application does not take a socket.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

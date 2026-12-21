@@ -111,6 +111,11 @@ pub trait Page: Send + Sync + 'static {
         let _ = (params, cx);
         Access::Allow
     }
+
+    /// Whether the page takes no events (#1381), as [`DataPage::stateless`]: `false` by default.
+    fn stateless() -> bool {
+        false
+    }
 }
 
 /// A page with data loaded for each request and never stored (#29): the customer whose id the state keeps, the rows of
@@ -278,6 +283,17 @@ pub trait DataPage: Send + Sync + 'static {
         let _ = (params, cx);
         Access::Allow
     }
+
+    /// Whether the page takes no events (#1381), as Wicket's `@StatelessComponent` says: `false` by default. A visit then
+    /// stores no state, starts no session and writes none of its tokens, and [`PageContext::set_header`] takes a public
+    /// `Cache-Control`.
+    ///
+    /// A render that writes the URL of an event or of a component's resource, or subscribes to a topic, fails in
+    /// [`Development`](crate::Mode::Development), naming the component; in production it is logged, and the page is
+    /// stored as any other.
+    fn stateless() -> bool {
+        false
+    }
 }
 
 /// A [`Page`] is a [`DataPage`] that loads nothing, whose tree reads the state alone.
@@ -304,6 +320,10 @@ impl<P: Page> DataPage for P {
 
     fn access(params: Option<&P::Params>, cx: &AccessContext<'_>) -> Access {
         P::access(params, cx)
+    }
+
+    fn stateless() -> bool {
+        P::stateless()
     }
 
     fn template() -> Option<&'static Markup> {
@@ -691,6 +711,10 @@ impl<S, D> Submitter<Loaded<S, D>> for SubmitterInState<'_, S> {
         self.0.validates()
     }
 
+    fn kept_input(&self) -> Option<Vec<String>> {
+        self.0.kept_input()
+    }
+
     fn form(&self) -> Option<String> {
         self.0.form()
     }
@@ -714,6 +738,13 @@ impl<S, D, C: Component<S>> Submitter<Loaded<S, D>> for InState<C> {
         match self.0.form_part() {
             Some(FormPart::Button(button)) => button.validates(),
             _ => true,
+        }
+    }
+
+    fn kept_input(&self) -> Option<Vec<String>> {
+        match self.0.form_part() {
+            Some(FormPart::Button(button)) => button.kept_input(),
+            _ => None,
         }
     }
 
@@ -1034,6 +1065,11 @@ impl<'r> PageContext<'r> {
         )
         .with_routes(routes)
         .with_texts(&exchange.texts, template)
+    }
+
+    /// Lets the page set any `Cache-Control`, as it is stateless (#1381).
+    pub(crate) fn allow_shared(&self) {
+        self.session.page_answer().allow_shared();
     }
 
     /// The style of the session's pages (#245); `None` while a handler holds the session's guard.
@@ -1387,7 +1423,20 @@ impl<'r> PageContext<'r> {
             return Ok(false);
         };
         let (route, url) = routes.written_of::<P>(&params)?;
-        self.go(routes, route, url)
+        self.go(routes, route, url, "")
+    }
+
+    /// Sends the browser to page `P` as [`redirect`](Self::redirect) does, to the place within it that `fragment` names
+    /// (#1385), as the `id` of an element: `payment` for `/orders/7#payment`. It is percent-encoded here; an empty one
+    /// is none. This page with the parameters of its visit is itself whatever the fragment, which no request brings:
+    /// `false`.
+    #[must_use = "`false` means the browser does not go there, and the page renders"]
+    pub fn redirect_to_fragment<P: DataPage>(&self, params: P::Params, fragment: &str) -> Result<bool> {
+        let Some(routes) = self.routes else {
+            return Ok(false);
+        };
+        let (route, url) = routes.written_of::<P>(&params)?;
+        self.go(routes, route, url, fragment)
     }
 
     /// Sends the browser to the application's [home page](crate::AppBuilder::home) instead of showing this page (#184,
@@ -1404,7 +1453,7 @@ impl<'r> PageContext<'r> {
         let Some((route, url)) = routes.home_written() else {
             return Ok(false);
         };
-        self.go(routes, route, url.to_owned())
+        self.go(routes, route, url.to_owned(), "")
     }
 
     /// Sends the browser to `url`, another site's, instead of showing this page (#372), as Wicket's
@@ -1453,8 +1502,8 @@ impl<'r> PageContext<'r> {
     }
 
     /// Sends the browser to `url`, written by `route` without the URL listeners, the language and the base path, from a
-    /// page about to be shown, but to the page itself.
-    fn go(&self, routes: &Routes, route: &Route, url: String) -> Result<bool> {
+    /// page about to be shown, but to the page itself; to the place `fragment` names, when it is not empty.
+    fn go(&self, routes: &Routes, route: &Route, url: String, fragment: &str) -> Result<bool> {
         let Some(going) = self.going else {
             tracing::debug!(
                 to = route.pattern(),
@@ -1469,7 +1518,7 @@ impl<'r> PageContext<'r> {
             );
             return Ok(false);
         }
-        let url = routes.mapped(route, url)?;
+        let url = crate::app::routes::with_fragment(routes.mapped(route, url)?, fragment);
         tracing::debug!(
             from = going.route.pattern(),
             to = route.pattern(),
@@ -1579,6 +1628,10 @@ impl<'r> PageContext<'r> {
     /// `Location`, `Content-Type`, the [security headers](crate::headers) and `Access-Control-…`, and for a
     /// `Cache-Control` without `private` or `no-store`, or with `public` or `s-maxage`: a page holds its session's
     /// tokens.
+    ///
+    /// A [stateless](DataPage::stateless) page takes any `Cache-Control` (#1381). The answer still goes as `no-store`
+    /// when it reads the session, its access rule does, it sets a cookie, or the request brings a session the store
+    /// keeps, a chosen language or an `Authorization`; else it varies by `Accept-Language` and `Cookie`.
     pub fn set_header(&self, name: http::HeaderName, value: http::HeaderValue) -> Result<()> {
         self.session.page_answer().set_header(name, value)
     }

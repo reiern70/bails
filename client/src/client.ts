@@ -9,13 +9,15 @@ import { SessionWatch } from './expiry.ts';
 import { readWarning } from './warning.ts';
 import { LazyPanels } from './lazy.ts';
 import { morph, parse, remember, replaces } from './morph.ts';
-import { isWebUrl, trustedScriptUrl } from './trusted.ts';
+import { isWebUrl, trustedData, trustedScriptUrl } from './trusted.ts';
 import {
 	AJAX_ATTRIBUTE,
 	CANCEL_EVENT,
 	EDITOR_ATTRIBUTE,
 	PAGE_SUBMIT_ATTRIBUTE,
 	POPUP_ATTRIBUTE,
+	POPUP_CLOSE_ATTRIBUTE,
+	POPUP_CLOSED_ATTRIBUTE,
 	SAVE_EVENT,
 	SENT_TWICE_ATTRIBUTE,
 	SENT_TWICE_FIELD,
@@ -56,6 +58,7 @@ import {
 	PUSH_ATTRIBUTE,
 	PUSH_EVENT,
 	SESSION_PATH,
+	SOCKET_HEADER,
 	SHORTEST_TIMER_INTERVAL,
 	SOCKET_META,
 	STATE_FIELD,
@@ -428,6 +431,9 @@ export class Client {
 	readonly topics = new Topics();
 	readonly #functions = new Map<string, (...args: unknown[]) => unknown>();
 	readonly #callListeners = new Map<string, AjaxCallListener>();
+	/** The popup windows whose closing the page hears (#1395), each with its topic and its name. */
+	readonly #popups = new Map<Window, [string, string]>();
+	#popupTimer: number | undefined;
 	/** The functions that give calls' parameters (#186), by name. */
 	readonly #parameters = new Map<string, Parameters>();
 	readonly #environment: Environment;
@@ -600,7 +606,13 @@ export class Client {
 		for (const type of EVENTS) {
 			this.#document.addEventListener(type, handle);
 		}
-		const popup = (event: Event): void => openPopup(this.#environment.window, event as MouseEvent);
+		const popup = (event: Event): void => {
+			closePopup(window, event as MouseEvent);
+			const opened = openPopup(window, event as MouseEvent);
+			if (opened) {
+				this.#watchPopup(...opened);
+			}
+		};
 		this.#document.addEventListener('click', popup);
 		for (const type of TARGET_EVENTS) {
 			this.#document.addEventListener(type, handle, true);
@@ -648,6 +660,9 @@ export class Client {
 				this.#document.removeEventListener(type, handle);
 			}
 			this.#document.removeEventListener('click', popup);
+			window.clearInterval(this.#popupTimer);
+			this.#popupTimer = undefined;
+			this.#popups.clear();
 			for (const type of TARGET_EVENTS) {
 				this.#document.removeEventListener(type, handle, true);
 			}
@@ -663,6 +678,28 @@ export class Client {
 			this.#afterCheck = [];
 			this.#halt();
 		};
+	}
+
+	/** Publishes `topic`, or nothing without one, once the popup window `opened` closed (#1395). */
+	#watchPopup(opened: Window, name: string, topic: string | null): void {
+		if (topic === null || !POPUP_TOPIC.test(topic)) {
+			this.#popups.delete(opened);
+			return;
+		}
+		this.#popups.set(opened, [topic, name]);
+		// No event tells a page that a window it opened closed.
+		this.#popupTimer ??= this.#environment.window.setInterval(() => {
+			for (const [popup, [closed, named]] of [...this.#popups]) {
+				if (popup.closed) {
+					this.#popups.delete(popup);
+					this.#publish(closed, named);
+				}
+			}
+			if (this.#popups.size === 0) {
+				this.#environment.window.clearInterval(this.#popupTimer);
+				this.#popupTimer = undefined;
+			}
+		}, POPUP_INTERVAL);
 	}
 
 	/**
@@ -1650,9 +1687,10 @@ export class Client {
 		const init: RequestInit = {
 			method: 'POST',
 			headers: files
-				? { [AJAX_HEADER]: '1', Accept: 'application/json' }
+				? { [AJAX_HEADER]: '1', ...this.#socketHeader(), Accept: 'application/json' }
 				: {
 						[AJAX_HEADER]: '1',
+						...this.#socketHeader(),
 						'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
 						Accept: 'application/json'
 					},
@@ -2033,6 +2071,11 @@ export class Client {
 		return base;
 	}
 
+	/** The header that tells the server the page's socket is open (#1118), which another server may hold. */
+	#socketHeader(): Record<string, string> {
+		return this.#push?.socketOpen ? { [SOCKET_HEADER]: '1' } : {};
+	}
+
 	/** The URL of the page's WebSocket (#14), when the application takes them and the page's scripts did not refuse. */
 	#socketUrl(): string {
 		const path = this.options.websocket ? meta(this.#document, SOCKET_META) : '';
@@ -2118,6 +2161,7 @@ export class Client {
 				method: 'POST',
 				headers: {
 					[AJAX_HEADER]: '1',
+					...this.#socketHeader(),
 					'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
 					Accept: 'application/json'
 				},
@@ -2241,6 +2285,16 @@ export class Client {
 				sendNoReferrer(this.#document);
 			}
 			this.#leave();
+			if (answer.close === true && closeWindow(this.#environment.window)) {
+				return;
+			}
+			// To a URL that differs only in its fragment the browser scrolls and loads nothing, while after a `303` it loads
+			// the page and goes to the place (#1385): so the page left takes its version's URL first, for the back button too.
+			const { location, history } = this.#environment.window;
+			const [there, here] = [target.href, location.href].map((url) => url.split('#', 1)[0]);
+			if (target.href.includes('#') && there === here) {
+				history.replaceState(history.state, '', withState(here, versionOf(meta(this.#document, STATE_FIELD))));
+			}
 			this.#environment.assign(answer.redirect);
 			return;
 		}
@@ -2263,9 +2317,7 @@ export class Client {
 		} else if (typeof answer.base === 'string' && typeof answer.state === 'string') {
 			// The token is long, so the answer holds it once, in its state, with the render's id after its last `~` (#999).
 			const history = this.#environment.window.history;
-			const end = answer.state.lastIndexOf('~');
-			const token = end < 0 ? answer.state : answer.state.slice(0, end);
-			history.replaceState(history.state, '', withState(answer.base, token));
+			history.replaceState(history.state, '', withState(answer.base, versionOf(answer.state)));
 		}
 		await this.#head(list<HeadItem>(answer.head), signal);
 		if (signal.aborted) {
@@ -2319,6 +2371,7 @@ export class Client {
 		}
 		this.#subscribe();
 		this.#syncTimers();
+		this.topics.publish(Topic.LAZY_SUCCESS, answer);
 	}
 
 	/**
@@ -2333,6 +2386,13 @@ export class Client {
 		const loading: Array<Promise<void>> = [];
 		for (const item of items) {
 			const key = headKey(item);
+			if (item?.kind === 'importmap') {
+				// The page's modules have started, so its import map stays as it is (#1386).
+				if (this.#document.querySelector('script[type=importmap]')?.textContent !== item.content) {
+					console.error('Bails: an Ajax answer cannot add or change the import map of the page');
+				}
+				continue;
+			}
 			// An element the page has stays as it is: an answer never changes its attributes, as its integrity (#182).
 			if (key === null || has.has(key)) {
 				continue;
@@ -2808,26 +2868,58 @@ function postsPage(event: Event): boolean {
 const POPUP_FEATURES =
 	/^popup(?:,(?:width|height|left|top)=-?\d{1,5}|,(?:location|menubar|resizable|scrollbars|status|toolbar))*$/;
 
+/** The topics of a popup's closing: what `Popup` writes, and nothing else (#1395). */
+const POPUP_TOPIC = /^[\w.:/-]{1,128}$/;
+
+/** The milliseconds between two looks at whether a popup closed (#1395). */
+const POPUP_INTERVAL = 250;
+
+/** Whether a click opens its link elsewhere, as the browser does with a key or another button. */
+function isModified(event: MouseEvent): boolean {
+	return event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
+}
+
+/** Closes the window when a script opened it (#1395); whether it did. */
+function closeWindow(window: Window): boolean {
+	// Some browsers let a script close a tab of the user's too, while its history is short.
+	if (!window.opener) {
+		return false;
+	}
+	window.close();
+	return window.closed;
+}
+
+/** Closes the popup window a clicked link with the attribute is in (#1395); the browser follows the link in any other. */
+function closePopup(window: Window, event: MouseEvent): void {
+	const link = isElement(event.target) ? event.target.closest(`a[href][${POPUP_CLOSE_ATTRIBUTE}]`) : null;
+	if (link && !isModified(event) && !event.defaultPrevented && closeWindow(window)) {
+		event.preventDefault();
+	}
+}
+
 /**
  * Opens the page of a clicked link with the attribute of a popup in the window its `target` names, and brings that to the
  * front (#1143). The browser follows the link itself, to a tab, when its URL is of another origin, a key says where it
  * opens, or it blocked the popup.
+ *
+ * @returns the window, its name and the topic of its closing (#1395); `null` when none opened
  */
-function openPopup(window: Window, event: MouseEvent): void {
+function openPopup(window: Window, event: MouseEvent): [Window, string, string | null] | null {
 	const link = isElement(event.target) ? event.target.closest<HTMLAnchorElement>(`a[href][${POPUP_ATTRIBUTE}]`) : null;
-	const modified = event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
-	if (!link || modified || event.defaultPrevented) {
-		return;
+	if (!link || isModified(event) || event.defaultPrevented) {
+		return null;
 	}
 	const features = link.getAttribute(POPUP_ATTRIBUTE)!;
 	if (!/^[A-Za-z0-9][\w-]*$/.test(link.target) || !POPUP_FEATURES.test(features) || !isSameOrigin(link.ownerDocument, link.href)) {
-		return;
+		return null;
 	}
 	const opened = window.open(link.href, link.target, features);
-	if (opened) {
-		event.preventDefault();
-		opened.focus();
+	if (!opened) {
+		return null;
 	}
+	event.preventDefault();
+	opened.focus();
+	return [opened, link.target, link.getAttribute(POPUP_CLOSED_ATTRIBUTE)];
 }
 
 /** Whether the element submits its form. */
@@ -2938,6 +3030,9 @@ function groupOf(input: HTMLInputElement): HTMLInputElement[] {
 	);
 }
 
+/** The types of a JSON block (#1386): data, never one the browser runs. */
+const JSON_TYPE = /^((application|text)\/json|[a-z0-9+._-]+\/[a-z0-9+._-]*\+json)$/;
+
 /**
  * The key of a head item, as the page writes it in `data-bails-head` (#182); `null` for an item the client does not
  * know.
@@ -2958,6 +3053,10 @@ function headKey(item: HeadItem): string | null {
 				return `name ${item.name}`;
 			}
 			return text(item.property) ? `property ${item.property}` : null;
+		case 'json':
+			return text(item.type) && JSON_TYPE.test(item.type) && text(item.name) ? `${item.type} ${item.name}` : null;
+		case 'speculationrules':
+			return text(item.name) ? `speculationrules ${item.name}` : null;
 		default:
 			return null;
 	}
@@ -2980,6 +3079,12 @@ function headElement(document: Document, item: HeadItem, key: string, nonce: str
 		meta.content = item.content ?? '';
 		element = meta;
 		fetches = false;
+	} else if (item.kind === 'json' || item.kind === 'speculationrules') {
+		const script = document.createElement('script');
+		script.type = item.kind === 'json' ? (item.type ?? '') : item.kind;
+		script.text = trustedData(document, item.content ?? '');
+		element = script;
+		fetches = item.kind !== 'json';
 	} else {
 		const url = item.url ?? '';
 		if (!isWebUrl(document, url)) {
@@ -3160,6 +3265,12 @@ function addState(target: Element): void {
 		link.setAttribute('href', withState(href.replace(version, ''), state));
 		STATED.add(link);
 	}
+}
+
+/** The state token `state` without the render's id, after its last `~`. */
+function versionOf(state: string): string {
+	const end = state.lastIndexOf('~');
+	return end < 0 ? state : state.slice(0, end);
 }
 
 /** `url` with the state token `state` as the last parameter of its query. */

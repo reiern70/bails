@@ -71,6 +71,17 @@ const QUERY_VALUE: &AsciiSet = &CONTROLS
     .add(b'>')
     .add(b'`');
 
+/// What a fragment percent-encodes, besides what is not ASCII: a browser looks for an `id` with it decoded.
+const FRAGMENT: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'%')
+    .add(b'<')
+    .add(b'>')
+    .add(b'\\')
+    .add(b'`');
+
 /// The pages and resources of an application, by path and by type.
 #[derive(Default)]
 pub(crate) struct Routes {
@@ -866,6 +877,11 @@ impl Route {
         matches!(self.target, Target::Resource(_))
     }
 
+    /// Whether a page that takes no events is mounted there (#1381).
+    pub(crate) fn is_stateless(&self) -> bool {
+        matches!(&self.target, Target::Page(page) if page.is_stateless())
+    }
+
     fn same_shape(&self, segments: &[Segment]) -> bool {
         self.segments.len() == segments.len()
             && self.segments.iter().zip(segments).all(|pair| match pair {
@@ -1221,6 +1237,16 @@ pub(crate) fn with_query(url: &str, name: &str, value: &str) -> String {
         out.push_str(pair);
     }
     out
+}
+
+/// `url` with `fragment`, not encoded yet, in place of the one it had (#1385); without any when it is empty.
+pub(crate) fn with_fragment(mut url: String, fragment: &str) -> String {
+    url.truncate(url.find('#').unwrap_or(url.len()));
+    if !fragment.is_empty() {
+        url.push('#');
+        url.extend(utf8_percent_encode(fragment, FRAGMENT));
+    }
+    url
 }
 
 /// `url` with one of Bails' own query parameters added.

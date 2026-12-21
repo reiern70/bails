@@ -843,6 +843,7 @@ fn page_attribute(attribute: &template::PageAttribute) -> TokenStream {
     let template::PageAttribute {
         page,
         query,
+        fragment,
         class,
         current_class,
         current_disabled,
@@ -855,7 +856,10 @@ fn page_attribute(attribute: &template::PageAttribute) -> TokenStream {
         None => quote!(::core::option::Option::None),
     };
     let location = format!("{label}:{line}:{column}");
-    quote!(::bails::markup::PageAttribute::new(#page, #query, #class, #current_class, #current_disabled, #location))
+    quote! {
+        ::bails::markup::PageAttribute::new(#page, #query, #class, #current_class, #current_disabled, #location)
+            .with_fragment(#fragment)
+    }
 }
 
 /// The `LabelFor` of a `bails:for` (#316).

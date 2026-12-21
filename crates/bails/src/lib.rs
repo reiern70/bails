@@ -195,6 +195,7 @@ mod page_answer;
 pub mod path;
 pub mod popup;
 pub mod push;
+mod recording;
 pub mod request_body;
 mod reread;
 pub mod resource;
@@ -258,8 +259,8 @@ pub use path::{ComponentPath, PathError};
 pub use request_body::{BodyStream, ResourceBody};
 pub use resource::{Answer, Callers, Resource, ResourceContext};
 pub use session::{
-    Forgotten, MemorySessionStore, SealedSessionStore, SessionData, SessionGuard, SessionKey, SessionStore,
-    SignInStore, SignedIn, SpillLimits, TokenHash,
+    Forgotten, MemorySessionStore, ReadSession, SealedSessionStore, SessionData, SessionGuard, SessionKey,
+    SessionRenewal, SessionStore, SignInStore, SignedIn, SpillLimits, TokenHash,
 };
 pub use state::{
     InstanceId, MemoryStore, RenderKey, SealedStore, SealingKey, SessionId, Spend, SpentId, SpentSet, StateKey,

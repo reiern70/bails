@@ -1,5 +1,6 @@
 //! Guards against cross-site requests: the session's request token and the `Origin` check.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
 use base64::Engine;
@@ -703,6 +704,18 @@ fn is_hex16(hex: &str) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
+/// The push `token` of a connection's query written whole: a short one, `<topic>~<mac>`, takes the page, mount and
+/// parameters of `last`, the whole token before it (#1013); `None` when there is none. What it makes proves nothing
+/// until [`read_push_token`] checks its signature.
+pub(crate) fn whole_push_token<'t>(token: &'t str, last: Option<&str>) -> Option<Cow<'t, str>> {
+    let Some((topic, mac)) = token.split_once('~').filter(|(_, mac)| !mac.contains('~')) else {
+        return Some(Cow::Borrowed(token));
+    };
+    let (_, rest) = last?.split_once('~')?;
+    let (page, _) = rest.rsplit_once('~')?;
+    Some(Cow::Owned(format!("{topic}~{page}~{mac}")))
+}
+
 /// What a push token names, when it is one of the session of key `session`; `None` otherwise, as for a token of
 /// another session, secret or format. The signatures are compared in constant time.
 pub(crate) fn read_push_token(secret: &[u8; 32], session: &SessionKey, token: &str) -> Option<PushToken> {
@@ -1185,6 +1198,38 @@ mod tests {
                 .map(str::to_owned)
         };
         assert_ne!(tag("a", "b-c"), tag("ab", "-c"), "each part is framed");
+    }
+
+    #[test]
+    fn a_cut_push_token_reads_as_its_whole_one_after_a_whole_token_of_the_same_page_and_parameters_alone() {
+        let (secret, mount) = ([1; 32], MountId(7));
+        let session = SessionKey::new(session_key(&secret, &SessionId::generate()));
+        let token = |instance, params: &str, topic| {
+            let params = push_params(Some(params)).unwrap();
+            push_token(
+                &secret,
+                &session,
+                InstanceId(instance),
+                false,
+                mount,
+                &params,
+                &Topic::new(topic),
+            )
+        };
+        let (orders, news) = (token(1, "id=7", "orders"), token(1, "id=7", "news"));
+        let cut = format!("news~{}", news.rsplit_once('~').unwrap().1);
+
+        assert_eq!(whole_push_token(&news, None).as_deref(), Some(news.as_str()));
+        assert_eq!(whole_push_token(&cut, Some(&orders)).as_deref(), Some(news.as_str()));
+        assert_eq!(whole_push_token(&cut, None), None, "nothing to complete it with");
+        let read = |cut: &str, last: &str| read_push_token(&secret, &session, &whole_push_token(cut, Some(last))?);
+        assert!(read(&cut, &orders).is_some());
+        assert_eq!(read(&cut, &token(1, "id=8", "orders")), None, "other parameters");
+        assert_eq!(read(&cut, &token(2, "id=7", "orders")), None, "another page");
+        assert_eq!(read(&cut.replacen("news", "olds", 1), &orders), None, "another topic");
+        for bad in ["", "~", "news", "news~", "news~~", "~~~~"] {
+            assert_eq!(read(bad, &orders), None, "{bad}");
+        }
     }
 
     #[test]

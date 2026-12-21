@@ -122,6 +122,7 @@ declare module 'tiptap' {
 		deleteColumn(): Chain;
 		toggleHeaderRow(): Chain;
 		deleteTable(): Chain;
+		setContent(content: string, options: { contentType: 'html' | 'markdown' }): Chain;
 	}
 
 	interface Extensionish {

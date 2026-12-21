@@ -169,6 +169,11 @@ export class PushConnection {
 		}
 	}
 
+	/** Whether the page's socket is open, whether or not it takes the page's events (#1118). */
+	get socketOpen(): boolean {
+		return this.#socket !== null && this.#greeted;
+	}
+
 	/** Whether the page's events go over the socket now: it is open, takes them, and no event is on its way. */
 	get events(): boolean {
 		return this.#socket !== null && this.#greeted && this.#events && this.#pending === null;
@@ -208,7 +213,7 @@ export class PushConnection {
 
 	#connect(): void {
 		const query = new URLSearchParams();
-		for (const token of this.#tokens) {
+		for (const token of cutTokens(this.#tokens)) {
 			query.append(TOKEN_PARAM, token);
 		}
 		if (this.#mark !== '') {
@@ -398,4 +403,23 @@ export class PushConnection {
 			this.#connect();
 		}, delay);
 	}
+}
+
+/**
+ * The tokens as the connection's URL holds them (#1013): those of the same page, mount and parameters together, the first
+ * whole and the others cut to `<topic>~<signature>`, so the URL holds the page's parameters once.
+ */
+function cutTokens(tokens: string[]): string[] {
+	const pages = new Map<string, string[]>();
+	for (const token of tokens) {
+		const [start, end] = [token.indexOf('~'), token.lastIndexOf('~')];
+		const page = token.slice(start, end);
+		const same = pages.get(page);
+		if (same) {
+			same.push(token.slice(0, start) + token.slice(end));
+		} else {
+			pages.set(page, [token]);
+		}
+	}
+	return [...pages.values()].flat();
 }

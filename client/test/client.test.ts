@@ -668,6 +668,47 @@ describe('answers', () => {
 		expect(document.querySelector('.bails-veil')).not.toBeNull();
 	});
 
+	test.each([
+		[true, 0],
+		[false, 1]
+	])('an answer closes the popup, or goes to its URL in another window (#1395): %s', async (opened, went) => {
+		page(COUNTER);
+		let closed = false;
+		const close = vi.spyOn(window, 'close').mockImplementation(() => {
+			closed = true;
+		});
+		Object.defineProperty(window, 'closed', { configurable: true, get: () => closed });
+		window.opener = opened ? {} : null;
+
+		click('#bails-increment');
+		server.requests[0].answer(json({ v: 1, redirect: '/customers/42', close: true }));
+		await settle();
+		window.opener = null;
+		Reflect.deleteProperty(window, 'closed');
+
+		expect(close).toHaveBeenCalledTimes(1 - went);
+		expect(environment.assign).toHaveBeenCalledTimes(went);
+		close.mockRestore();
+	});
+
+	test.each([
+		['/counter#payment', true],
+		[`${location.origin}/counter#payment`, true],
+		['/counter', false],
+		['/customers/42#payment', false]
+	])('a redirect that differs from the page only in its fragment loads the page too (#1385): %s', async (redirect, left) => {
+		page(COUNTER);
+		window.history.replaceState(null, '', '/counter');
+
+		click('#bails-increment');
+		server.requests[0].answer(json({ v: 1, redirect }));
+		await settle();
+
+		expect(environment.assign).toHaveBeenCalledWith(redirect);
+		// Another URL than the redirect's but for the fragment, so the browser loads it.
+		expect(new URLSearchParams(location.search).has('s')).toBe(left);
+	});
+
 	test('an answer that would send the browser to another host without a scheme leaves the page where it is', async () => {
 		page(COUNTER);
 		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -1105,6 +1146,60 @@ describe('head items', () => {
 			SRI,
 			'module'
 		]);
+	});
+
+	test('data blocks are added as text, with the nonce where the policy governs them, and never as code (#1386)', async () => {
+		stop();
+		client = new Client({ ...environment, nonce: 'n0' });
+		stop = client.listen();
+		page(COUNTER);
+		const data = '{"name":"\\u003c/script\\u003e"}';
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({
+				v: 1,
+				head: [
+					{ kind: 'json', type: 'application/ld+json', name: 'product', content: data },
+					{ kind: 'json', type: 'application/ld+json', name: 'product', content: '{}' },
+					{ kind: 'speculationrules', name: 'shop', content: '{"prefetch":[]}' },
+					{ kind: 'json', type: 'text/javascript', name: 'x', content: 'alert(1)' },
+					{ kind: 'json', type: 'module', name: 'x', content: 'alert(1)' },
+					{ kind: 'json', type: 'importmap', name: 'x', content: '{}' }
+				]
+			})
+		);
+		await settle();
+
+		expect(items()).toEqual(['script application/ld+json product', 'script speculationrules shop']);
+		const product = element('application/ld+json product') as HTMLScriptElement;
+		expect([product.type, product.textContent, product.nonce ?? '']).toEqual(['application/ld+json', data, '']);
+		const rules = element('speculationrules shop') as HTMLScriptElement;
+		expect([rules.type, rules.textContent, rules.nonce]).toEqual(['speculationrules', '{"prefetch":[]}', 'n0']);
+	});
+
+	test('an answer never adds or changes the import map, and says so unless the page has the same (#1386)', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(COUNTER);
+		const map = '{"imports":{"a":"/a.js"}}';
+		const answered = async (index: number) => {
+			click('#bails-increment');
+			server.requests[index].answer(json({ v: 1, state: `7f3a.${index + 4}`, head: [{ kind: 'importmap', content: map }] }));
+			await settle();
+		};
+
+		await answered(0);
+		expect(items()).toEqual([]);
+		expect(error).toHaveBeenCalledTimes(1);
+
+		const script = document.createElement('script');
+		script.type = 'importmap';
+		script.textContent = map;
+		script.setAttribute('data-bails-head', 'type importmap');
+		document.head.append(script);
+		await answered(1);
+		expect(items()).toEqual(['script type importmap']);
+		expect(error).toHaveBeenCalledTimes(1);
 	});
 
 	test('an item whose URL is not of the web is never added', async () => {

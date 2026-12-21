@@ -565,6 +565,7 @@ antilia-rich-text-editor-heading = Heading { $level }
 # The menus of the colors.
 antilia-rich-text-editor-default-color = Default
 antilia-rich-text-editor-no-background = None
+antilia-rich-text-editor-recent-colors = Recent
 antilia-rich-text-editor-color-gray = Gray
 antilia-rich-text-editor-color-brown = Brown
 antilia-rich-text-editor-color-red = Red

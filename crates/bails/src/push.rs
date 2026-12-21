@@ -93,7 +93,8 @@ pub const TOPIC_FIELD: &str = "topic";
 /// The field of a [`PUSH_EVENT`] that holds the data the push gave the topic, as JSON; missing when there is none.
 pub const DATA_FIELD: &str = "data";
 
-/// The query parameter of [`PUSH_PATH`] that holds a subscription's token; one per topic.
+/// The query parameter of [`PUSH_PATH`] that holds a subscription's token; one per topic. A token of the same page,
+/// mount and parameters as the last whole one before it may be cut to `<topic>~<signature>` (#1013).
 pub const TOKEN_PARAM: &str = "t";
 
 /// The query parameter of [`PUSH_PATH`] that holds the id of the last push the page got, when it opens its connection

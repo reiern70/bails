@@ -4,6 +4,7 @@ use std::borrow::Cow;
 
 use crate::asset::Asset;
 use crate::components::AttributeValue;
+use crate::handle::Handle;
 use crate::{DataPage, Error, ErrorKind, RenderContext, Resource, Result};
 
 /// The URL of a page, a resource or an asset, as the value of an attribute (#1125), written when the element renders.
@@ -66,6 +67,22 @@ impl UrlOf {
     pub fn path(path: impl Into<Cow<'static, str>>) -> Self {
         let path = path.into();
         Self(Box::new(move |cx| cx.url_of_path(&path)))
+    }
+
+    /// The place of the component that carries `handle` within the page shown (#1385), `#bails-form:name`, as Wicket's
+    /// `Link.setAnchor`: of several, the one nearest to the component being rendered. See
+    /// [`PageLink::to_component`](crate::PageLink::to_component).
+    pub fn component(handle: Handle) -> Self {
+        Self(Box::new(move |cx| cx.url_of_component(handle)))
+    }
+
+    /// The same URL, to the place within it that `fragment` names (#1385), as the `id` of an element: `payment` for
+    /// `/orders/7#payment`. It is percent-encoded here; an empty one is none.
+    pub fn with_fragment(self, fragment: impl Into<Cow<'static, str>>) -> Self {
+        let fragment = fragment.into();
+        Self(Box::new(move |cx| {
+            (self.0)(cx).map(|url| crate::app::routes::with_fragment(url, &fragment))
+        }))
     }
 
     fn write(self, cx: &RenderContext<'_>) -> Result<String> {

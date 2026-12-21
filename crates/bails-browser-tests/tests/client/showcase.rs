@@ -3779,6 +3779,90 @@ async fn the_rich_text_editor_names_the_keys_of_its_tools_and_takes_them() {
     assert!(violations.is_empty(), "{violations:?}");
 }
 
+/// The menus move with the arrows and by the letters of their items, and a palette shows its recent colors (#1226).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_rich_text_editor_moves_in_its_menus_by_keys_and_keeps_the_recent_colors() {
+    let (server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    let editor = by_path("cases:article_case:editor_form:editor");
+    let tool = |name: &str| {
+        format!("document.querySelector({:?})", {
+            format!("{editor} > .antilia-rich-text-toolbar button[data-tool=\"{name}\"]")
+        })
+    };
+    let menu = |name: &str| format!("{}.nextElementSibling", tool(name));
+    let on = |item: &str| format!("document.activeElement === {item}");
+    let square = |at: usize| {
+        format!(
+            "{}.querySelectorAll('.antilia-rich-text-palette-color')[{at}]",
+            menu("textColor")
+        )
+    };
+    let recent = format!(
+        "{}.querySelector('.antilia-rich-text-palette-recent')",
+        menu("textColor")
+    );
+    let default = format!(
+        "{}.querySelector('.antilia-rich-text-palette-default')",
+        menu("textColor")
+    );
+
+    // Up opens a menu at its last item; a letter goes to the next item that starts with it.
+    tab.run(&format!("{}.focus()", tool("heading"))).await;
+    tab.press("ArrowUp").await;
+    let levels = format!("[...{}.querySelectorAll('[data-level]')]", menu("heading"));
+    tab.wait_for(&on(&format!("{levels}.at(-1)"))).await;
+    tab.type_text("p").await;
+    tab.wait_for(&on(&format!("{levels}[0]"))).await;
+    tab.type_text("h").await;
+    tab.wait_for(&on(&format!("{levels}[1]"))).await;
+    tab.type_text("h").await;
+    tab.wait_for(&on(&format!("{levels}[2]"))).await;
+    tab.press("Escape").await;
+    tab.wait_for(&on(&tool("heading"))).await;
+
+    // Up and Down move by row in a palette, Left and Right along it.
+    tab.run(&format!("{}.focus()", tool("textColor"))).await;
+    tab.press("ArrowDown").await;
+    tab.wait_for(&on(&default)).await;
+    assert!(tab.eval::<bool>(&format!("{recent}.hidden")).await);
+    tab.press("ArrowDown").await;
+    tab.wait_for(&on(&square(0))).await;
+    tab.press("ArrowRight").await;
+    tab.wait_for(&on(&square(1))).await;
+    tab.press("ArrowDown").await;
+    tab.wait_for(&on(&square(7))).await;
+    tab.press("ArrowUp").await;
+    tab.wait_for(&on(&square(1))).await;
+    let chosen = tab.eval::<String>(&format!("{}.dataset.color", square(1))).await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!("{}.hidden", menu("textColor"))).await;
+
+    // The browser keeps the color, for the page opened again too.
+    tab.go(&server.url("/rich-text-editor")).await;
+    tab.wait_for(&format!("{ARTICLE}?.classList.contains('antilia-rich-text-editor')"))
+        .await;
+    tab.run(&format!("{}.focus()", tool("textColor"))).await;
+    tab.press("ArrowUp").await;
+    let kept = format!("{recent}.querySelector('.antilia-rich-text-palette-color')");
+    tab.wait_for(&on(&kept)).await;
+    assert_eq!(
+        tab.eval::<Vec<String>>(&format!(
+            "[...{recent}.querySelectorAll('[data-color]')].map((each) => each.dataset.color)"
+        ))
+        .await,
+        [chosen]
+    );
+    assert!(tab.eval::<bool>(&format!("{recent}.offsetHeight > 0")).await);
+    tab.press("ArrowDown").await;
+    tab.wait_for(&on(&default)).await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_rich_text_editor_is_left_with_escape_and_then_tab() {

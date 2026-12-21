@@ -60,9 +60,57 @@ async fn the_bar_shows_the_page_s_sizes_and_the_log_tells_each_call_without_a_to
         assert!(!text.contains(&token[..5]), "{meta} {token}: {text}");
     }
 
-    tab.click(".bails-debug-bar button").await;
+    tab.click(".bails-debug-bar button[title^=Hide]").await;
 
     tab.wait_for("document.querySelector('.bails-debug-bar') === null")
         .await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_panel_marks_a_row_s_element_and_finds_the_row_of_one_picked() {
+    let app = counter::builder(Mode::Development).debug_bar(true).build();
+    let server = Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/")).await;
+    tab.wait_for("document.querySelector('.bails-debug-bar button[aria-expanded]') !== null")
+        .await;
+
+    tab.click(".bails-debug-bar button[aria-expanded]").await;
+
+    let row = ".bails-debug-panel tr[data-path='ajax:increment']";
+    tab.wait_for(&format!("document.querySelector(\"{row}\") !== null"))
+        .await;
+    tab.hover(&format!("{row} td")).await;
+    tab.wait_for(
+        "document.querySelector('.bails-debug-mark')?.getAttribute('bails:path') === 'ajax:increment' && \
+         getComputedStyle(document.querySelector('.bails-debug-mark')).outlineStyle === 'solid'",
+    )
+    .await;
+
+    // The click that picks an element is not the page's: the counter stays as it is.
+    tab.click(".bails-debug-panel button[title^=Pick]").await;
+    tab.click_through(&by_path("ajax:increment")).await;
+    tab.wait_for("document.activeElement?.closest('tr')?.dataset.path === 'ajax:increment'")
+        .await;
+    assert!(
+        tab.text(".bails-debug-bar span").await.ends_with(" · version 0"),
+        "the page heard the click"
+    );
+
+    // An event's answer puts what it rendered in the tree; the open panel would cover the button.
+    tab.click(".bails-debug-bar button[aria-expanded]").await;
+    tab.click(&by_path("ajax:increment")).await;
+    tab.wait_for("document.querySelector('.bails-debug-bar span').textContent.endsWith(' · version 1')")
+        .await;
+    tab.click(".bails-debug-bar button[aria-expanded]").await;
+    let latest: usize = tab
+        .eval("document.querySelectorAll('.bails-debug-latest').length")
+        .await;
+    let all: usize = tab
+        .eval("document.querySelectorAll('.bails-debug-panel tbody tr').length")
+        .await;
+    assert!(latest > 0 && latest < all, "{latest} of {all}");
     browser.close().await;
 }

@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 #[cfg(test)]
 use super::CrossOrigin;
-use super::{Head, HeadItem, HeadMarkup};
+use super::{Head, HeadItem, HeadKind, HeadMarkup};
 use crate::app::base::BasePath;
 use crate::app::routes::{Route, is_bails_path, parse_prefix};
 use crate::asset::Bundles;
@@ -185,7 +185,7 @@ impl<'r> HeadContext<'r> {
 /// application's after them.
 ///
 /// Two items with one [key](HeadItem::key) are written once: the first, unless they differ in their kind, their
-/// integrity, their `crossorigin`, or module against classic. Then the page fails in development, and in production
+/// integrity, their `crossorigin`, module against classic, or their data. Then the page fails in development, and in production
 /// the application's item, or else the first, is written, with a warning logged once for the key; so no item without
 /// integrity takes the place of one with it.
 #[derive(Default)]
@@ -352,6 +352,7 @@ impl HeadItems {
             {
                 item.url = base.join(&item.url);
             }
+            item.settle_import_map(bundles, base);
             item.settle_path(base)
                 .map_err(|problem| Error::new(ErrorKind::Internal, format!("a head item: {problem}")))?;
         }
@@ -373,11 +374,11 @@ impl HeadItems {
                 continue;
             }
             let problem = format!(
-                "two head items have the key `{}` but differ in their kind, integrity, crossorigin, or module against \
-                 classic: {} and {}",
+                "two head items have the key `{}` but differ in their kind, integrity, crossorigin, module against \
+                 classic, or data: {} and {}",
                 item.key(),
-                other.html(),
-                item.html()
+                other.shown(),
+                item.shown()
             );
             if mode == Mode::Development {
                 return Err(Error::new(ErrorKind::Internal, problem));
@@ -458,6 +459,8 @@ impl Global {
 /// What a page writes of its head items: into its `<head>`, and before `</body>`.
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(crate) struct WrittenHead {
+    /// The import map, which goes before the page's first module (#1386).
+    pub(crate) import_map: String,
     pub(crate) head: String,
     pub(crate) body: String,
 }
@@ -471,7 +474,7 @@ impl PageHead {
     pub(crate) fn add(&mut self, global: GlobalHeadItem) {
         let under = global
             .check()
-            .unwrap_or_else(|problem| panic!("cannot add the head item {}: {problem}", global.item.html()));
+            .unwrap_or_else(|problem| panic!("cannot add the head item {}: {problem}", global.item.shown()));
         self.globals.push(Global {
             item: global.item,
             after: global.after,
@@ -531,14 +534,17 @@ impl PageHead {
         let items = self.items(head, route, false, mode)?;
         let mut written = HtmlWriter::new();
         let mut body = HtmlWriter::new();
+        let mut import_map = HtmlWriter::new();
         for entry in &items.entries {
             match entry {
+                Entry::Item(item, _) if item.kind == HeadKind::ImportMap => item.write(&mut import_map, nonce),
                 Entry::Item(item, _) if item.is_at_body_end() => item.write(&mut body, nonce),
                 Entry::Item(item, _) => item.write(&mut written, nonce),
                 Entry::Markup(part) => written.push_raw(&part.html),
             }
         }
         Ok(WrittenHead {
+            import_map: import_map.into_string(),
             head: written.into_string(),
             body: body.into_string(),
         })

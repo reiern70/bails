@@ -250,7 +250,7 @@ fn is_javascript_url(url: &str) -> bool {
     scheme.eq_ignore_ascii_case("javascript:")
 }
 
-/// Whether a `<script>` of `type` is a script the browser runs, not a block of data such as JSON.
+/// Whether a `<script>` of `type` is a script the browser runs, or an import map or rules the policy governs too, not a block of data such as JSON.
 fn is_script_type(kind: Option<&str>) -> bool {
     let Some(kind) = kind.map(|kind| kind.trim().to_ascii_lowercase()) else {
         return true;
@@ -258,6 +258,7 @@ fn is_script_type(kind: Option<&str>) -> bool {
     kind.is_empty()
         || kind == "module"
         || kind == "importmap"
+        || kind == "speculationrules"
         || kind.contains("javascript")
         || kind.contains("ecmascript")
         || kind.contains("jscript")

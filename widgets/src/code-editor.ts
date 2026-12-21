@@ -49,6 +49,7 @@ import {
 import { announce, type Sends, sendsOf, tellChange } from './shared/editor-sends.ts';
 import { type KeptScroll, keepScroll } from './shared/kept-scroll.ts';
 import { onLeave, onTextHeard } from './shared/leaving.ts';
+import { onDiscard, onWritten } from './shared/restored.ts';
 import type { Diagnostic, Parser, SyntaxNode } from 'codemirror';
 
 declare global {
@@ -88,11 +89,20 @@ const SAVED_ATTRIBUTE = 'data-antilia-code-saved';
 /** The attribute of whether the text has changes not saved, which the tabs read. */
 const MODIFIED_ATTRIBUTE = 'data-modified';
 
-/** The attribute of the errors the server found in the text, as JSON: `[[from, to, message], …]`. */
+/**
+ * The attribute of the errors the server found in the text, as JSON: `[[from, to, message], …]`, `from` and `to` null
+ * for one about the whole text.
+ */
 const ERRORS_ATTRIBUTE = 'data-antilia-code-errors';
 
 /** The function the server calls once it saved an editor's text: `(id, text)`. */
 const SAVED_CALL = 'antilia-code-editor-saved';
+
+/** The attribute of an editor whose form refused its text: the errors of the markup say why. */
+const REFUSED_ATTRIBUTE = 'data-antilia-code-refused';
+
+/** The event of an editor an update leaves as it is, with the element the update brings. */
+const KEPT_EVENT = 'bails:widget-kept';
 
 /** The function the server calls with the errors it found in an editor's text: `(id, [[from, to, message], …])`. */
 const ERRORS_CALL = 'antilia-code-editor-errors';
@@ -140,8 +150,8 @@ interface Update {
 }
 
 interface Problem {
-	from: number;
-	to: number;
+	/** Where in the text it is; null for one about the whole text. */
+	at: { from: number; to: number } | null;
 	message: string;
 }
 
@@ -165,6 +175,8 @@ interface Editor {
 	saved: string | null;
 	/** The errors shown. */
 	errors: Problem[];
+	/** Whether they say why the form refused the text. */
+	refused: boolean;
 	timer: number;
 	focused: boolean;
 	/** The text as the editor took the focus. */
@@ -475,25 +487,36 @@ function problemsOf(raw: unknown, length: number): Problem[] {
 		.filter((each): each is unknown[] => Array.isArray(each) && each.length === 3 && typeof each[2] === 'string')
 		.map((each) => {
 			const from = offset(each[0]);
-			return { from, to: Math.max(from, offset(each[1])), message: (each[2] as string).slice(0, MOST_MESSAGE) };
+			return {
+				at: each[0] === null ? null : { from, to: Math.max(from, offset(each[1])) },
+				message: (each[2] as string).slice(0, MOST_MESSAGE)
+			};
 		});
 }
 
-/** The bar along the editor's bottom that lists its errors, each a button that selects where it is. */
+/** The bar along the editor's bottom that lists its errors, each that has a place a button that selects it. */
 function errorsPanel(host: HTMLElement, editor: Editor): (view: EditorView) => { dom: HTMLElement; top: boolean } {
 	return (view) => {
 		const dom = document.createElement('div');
 		dom.className = 'antilia-code-editor-errors';
 		dom.id = `${host.id}-errors`;
-		dom.setAttribute('role', 'group');
+		dom.setAttribute('role', 'alert');
 		dom.setAttribute('aria-label', editor.options.phrases['Errors in the text'] ?? 'Errors in the text');
 		for (const problem of editor.errors) {
+			const at = problem.at;
+			if (!at) {
+				const item = document.createElement('div');
+				item.className = 'antilia-code-editor-error';
+				item.textContent = problem.message;
+				dom.append(item);
+				continue;
+			}
 			const button = document.createElement('button');
 			button.type = 'button';
 			button.className = 'antilia-code-editor-error';
 			button.textContent = problem.message;
 			button.addEventListener('click', () => {
-				view.dispatch({ selection: { anchor: problem.from, head: problem.to }, scrollIntoView: true });
+				view.dispatch({ selection: { anchor: at.from, head: at.to }, scrollIntoView: true });
 				view.focus();
 			});
 			dom.append(button);
@@ -502,17 +525,25 @@ function errorsPanel(host: HTMLElement, editor: Editor): (view: EditorView) => {
 	};
 }
 
-/** Shows `errors` in the editor: each underlined where it is and listed in a bar along its bottom; none, no bar. */
+/**
+ * Shows `errors` in the editor: each underlined where it is, if it has a place, and listed in a bar along its bottom;
+ * none, no bar. Those it shows already stay, so they are not announced again.
+ */
 function showErrors(host: HTMLElement, editor: Editor, errors: Problem[]): void {
 	const length = editor.view.state.doc.length;
-	editor.errors = errors.map((error) => ({
-		from: Math.min(error.from, length),
-		to: Math.min(error.to, length),
-		message: error.message
+	const shown = errors.map(({ at, message }) => ({
+		at: at && { from: Math.min(at.from, length), to: Math.min(at.to, length) },
+		message
 	}));
+	if (JSON.stringify(shown) === JSON.stringify(editor.errors)) {
+		return;
+	}
+	editor.errors = shown;
 	const invalid = editor.errors.length > 0;
 	host.classList.toggle(INVALID, invalid);
-	const diagnostics: Diagnostic[] = editor.errors.map((error) => ({ ...error, severity: 'error' }));
+	const diagnostics: Diagnostic[] = editor.errors.flatMap(({ at, message }) =>
+		at ? [{ ...at, message, severity: 'error' }] : []
+	);
 	const effects = [
 		editor.invalid.reconfigure(
 			invalid
@@ -535,6 +566,29 @@ function showModified(host: HTMLElement, editor: Editor): void {
 		host.setAttribute(MODIFIED_ATTRIBUTE, String(modified));
 		if (told !== String(modified)) {
 			announce(host, 'antilia-code-editor:modified', { modified });
+		}
+	}
+}
+
+/** Shows the text of the text area in the editor, which its longest text may refuse. */
+function takeText(editor: Editor): void {
+	const { area, view } = editor;
+	const shown = view.state.doc.toString();
+	if (area.value !== shown) {
+		view.dispatch({ changes: { from: 0, to: shown.length, insert: area.value } });
+		area.value = view.state.doc.toString();
+	}
+}
+
+/** Shows the text last saved again, else the one the page was written with, as the user dropped the changes. */
+function restore(host: HTMLElement): void {
+	const editor = editors.get(host);
+	if (editor) {
+		const before = editor.view.state.doc.toString();
+		editor.area.value = editor.saved ?? editor.area.defaultValue;
+		takeText(editor);
+		if (editor.view.state.doc.toString() !== before) {
+			announce(host, 'antilia-code-editor:discard');
 		}
 	}
 }
@@ -562,7 +616,23 @@ function errorsCall(key: unknown, errors: unknown): void {
 	const host = hostByKey(key);
 	const editor = host && editors.get(host);
 	if (host && editor) {
+		editor.refused = false;
 		showErrors(host, editor, problemsOf(errors, editor.view.state.doc.length));
+	}
+}
+
+/** An update left an editor as it is: it shows why the form refused its text, or no longer. */
+function kept(event: Event): void {
+	const host = event.target as HTMLElement;
+	const editor = editors.get(host);
+	const next: unknown = (event as CustomEvent).detail;
+	if (!editor || !(next instanceof Element)) {
+		return;
+	}
+	const refused = next.hasAttribute(REFUSED_ATTRIBUTE);
+	if (refused || editor.refused) {
+		editor.refused = refused;
+		showErrors(host, editor, problemsOf(jsonOf(next, ERRORS_ATTRIBUTE), editor.view.state.doc.length));
 	}
 }
 
@@ -631,10 +701,9 @@ function draw(host: HTMLElement): void {
 			if (update.docChanged) {
 				area.value = update.state.doc.toString();
 				if (editor) {
-					editor.errors = editor.errors.map((error) => ({
-						from: update.changes.mapPos(error.from, 1),
-						to: update.changes.mapPos(error.to, -1),
-						message: error.message
+					editor.errors = editor.errors.map(({ at, message }) => ({
+						at: at && { from: update.changes.mapPos(at.from, 1), to: update.changes.mapPos(at.to, -1) },
+						message
 					}));
 					showModified(host, editor);
 				}
@@ -666,6 +735,9 @@ function draw(host: HTMLElement): void {
 		extensions.push(EditorView.editable.of(false));
 	} else {
 		extensions.push(highlightActiveLine());
+	}
+	if (area.getAttribute('aria-required') === 'true') {
+		extensions.push(EditorView.contentAttributes.of({ 'aria-required': 'true' }));
 	}
 	if (options.placeholder) {
 		extensions.push(placeholder(options.placeholder));
@@ -706,11 +778,13 @@ function draw(host: HTMLElement): void {
 		left: '',
 		saved,
 		errors: [],
+		refused: host.hasAttribute(REFUSED_ATTRIBUTE),
 		timer: 0,
 		focused: false,
 		entered: null
 	};
 	editors.set(host, editor);
+	onWritten(area, () => view.state.doc.toString(), () => takeText(editor));
 	editor.sent = fieldsOf(editor).key;
 	showModified(host, editor);
 	const errors = problemsOf(jsonOf(host, ERRORS_ATTRIBUTE), text.length);
@@ -1549,6 +1623,8 @@ function start(): void {
 	document.addEventListener('focusout', focusout);
 	document.addEventListener('click', click);
 	window.addEventListener('pagehide', () => editors.forEach((_, host) => announce(host, 'antilia-code-editor:leave')));
+	document.addEventListener(KEPT_EVENT, kept);
+	onDiscard(() => editors.keys(), restore);
 	document.addEventListener(LANGUAGES_ADDED, languagesAdded);
 	const bails = window.Bails;
 	bails?.onNodeAdded((element) => scan(element));

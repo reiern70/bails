@@ -868,7 +868,12 @@ impl Page for CodeEditorPage {
                                 keep_settings(state, cx);
                             })
                             .on_save(save_settings),
-                            save: Button::new(save_settings).drawn_as_button(|_: &CodeEditorDemo| small_primary()),
+                            save: Button::new(save_settings)
+                                .on_error(|_: &mut CodeEditorDemo, cx| {
+                                    cx.add(JSON_FORM);
+                                    cx.add("notifications");
+                                })
+                                .drawn_as_button(|_: &CodeEditorDemo| small_primary()),
                             json_status: Label::new(CodeEditorDemo::json_status).with_markup_id(),
                         })
                         .with_markup_id(),

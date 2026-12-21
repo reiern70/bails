@@ -23,7 +23,7 @@ export const MODULES = ['protocol', 'topics', 'trusted', 'morph', 'caught', 'vei
 export const OUTPUT = join(import.meta.dirname, '../../crates/bails/assets/client.js');
 
 /** The modules of the development aids (#184), each after those it imports. */
-export const DEBUG_MODULES = ['debug', 'debug-main'];
+export const DEBUG_MODULES = ['inspector', 'debug', 'debug-main'];
 
 /** Where the built development aids go. */
 export const DEBUG_OUTPUT = join(import.meta.dirname, '../../crates/bails/assets/debug.js');

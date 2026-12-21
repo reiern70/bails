@@ -60,6 +60,7 @@ import { imageSize, imageType } from './shared/image-headers.ts';
 import { announce, type Sends, sendsOf, tellChange } from './shared/editor-sends.ts';
 import { type KeptScroll, keepScroll } from './shared/kept-scroll.ts';
 import { onLeave, onTextHeard } from './shared/leaving.ts';
+import { onDiscard, onWritten } from './shared/restored.ts';
 import { countName, counted, countPasted, type Counted, LOSSES, lossesOf, lostOf, type Loss, stylesToElements, withoutInlineAttributes } from './shared/pasted-html.ts';
 import { onlyPicture } from './shared/pasted-picture.ts';
 
@@ -209,6 +210,8 @@ interface RichEditor {
 	editor: Editor;
 	host: HTMLElement;
 	area: HTMLTextAreaElement;
+	/** The text the editor last put into its text area, or found there. */
+	written: string;
 	content: HTMLElement;
 	scroll: KeptScroll;
 	toolbar: HTMLElement | null;
@@ -391,6 +394,75 @@ function safeUrl(url: string): boolean {
 function siteUrl(url: string): boolean {
 	const bare = url.replace(IGNORED, '').replaceAll('\\', '/');
 	return bare !== '' && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(bare) && !bare.startsWith('//');
+}
+
+/** The columns of the grid of a palette. */
+const PALETTE_COLUMNS = 6;
+
+/** The recent colors a palette shows, at most. */
+const RECENT_SHOWN = 4;
+
+/** The recent colors kept, at most: more than shown, for the palettes that do not have them all. */
+const RECENT_KEPT = 12;
+
+/** Where the browser keeps the recent colors of the editors of the site. */
+const RECENT_KEY = 'antilia-rich-text-recent-colors';
+
+/** The name of a color, as the browser keeps it. */
+const COLOR_NAME = /^[a-z]{1,16}$/;
+
+type ColorTool = 'textColor' | 'textBackground';
+
+/** The start of the classes of each palette, before the name of the color. */
+const COLOR_PREFIX: Record<ColorTool, string> = { textColor: 'antilia-color-', textBackground: 'antilia-background-' };
+
+/** The recent colors, while the browser keeps none. */
+let recentInMemory: Record<ColorTool, string[]> = { textColor: [], textBackground: [] };
+
+/** The names of the recent colors, the last first. */
+function recentColors(): Record<ColorTool, string[]> {
+	let kept: Record<string, unknown> | null;
+	try {
+		kept = JSON.parse(window.localStorage.getItem(RECENT_KEY) ?? 'null');
+	} catch {
+		return recentInMemory;
+	}
+	if (!kept || typeof kept !== 'object') {
+		return recentInMemory;
+	}
+	return {
+		textColor: strings(kept.textColor, COLOR_NAME).slice(0, RECENT_KEPT),
+		textBackground: strings(kept.textBackground, COLOR_NAME).slice(0, RECENT_KEPT)
+	};
+}
+
+/** Puts a color chosen, a class of its palette, first among the recent ones. */
+function rememberColor(tool: ColorTool, color: string): void {
+	const name = color.slice(COLOR_PREFIX[tool].length);
+	const recent = recentColors();
+	recentInMemory = { ...recent, [tool]: [name, ...recent[tool].filter((each) => each !== name)].slice(0, RECENT_KEPT) };
+	try {
+		window.localStorage.setItem(RECENT_KEY, JSON.stringify(recentInMemory));
+	} catch {
+		// The page keeps them in memory.
+	}
+}
+
+/** Shows the recent colors a palette has below its grid, as copies of their squares. */
+function fillRecent(popup: HTMLElement, tool: ColorTool): void {
+	const box = popup.querySelector<HTMLElement>('.antilia-rich-text-palette-recent');
+	const grid = box?.querySelector('.antilia-rich-text-palette-grid');
+	if (!box || !grid) {
+		return;
+	}
+	grid.replaceChildren();
+	const squares = Array.from(popup.querySelectorAll<HTMLElement>('.antilia-rich-text-palette-color'));
+	const shown = recentColors()[tool]
+		.map((name) => squares.find((square) => square.dataset.color === COLOR_PREFIX[tool] + name))
+		.filter((square) => square !== undefined)
+		.slice(0, RECENT_SHOWN);
+	grid.append(...shown.map((square) => square.cloneNode(true)));
+	box.hidden = shown.length === 0;
 }
 
 /** The class of the palette `classes` an element has, if any. */
@@ -1211,7 +1283,8 @@ function fill(rich: RichEditor, tool: string, form: HTMLElement): void {
 	}
 }
 
-function openPopup(rich: RichEditor, button: HTMLButtonElement): void {
+/** Opens the menu or the form of a tool; a menu at its item in force, or at its last one. */
+function openPopup(rich: RichEditor, button: HTMLButtonElement, last = false): void {
 	const popup = popupOf(button);
 	if (!popup) {
 		return;
@@ -1228,6 +1301,8 @@ function openPopup(rich: RichEditor, button: HTMLButtonElement): void {
 			query.value = '';
 		}
 		findStored(rich, popup);
+	} else if (tool === 'textColor' || tool === 'textBackground') {
+		fillRecent(popup, tool);
 	}
 	for (const status of popup.querySelectorAll<HTMLElement>('.antilia-rich-text-form-status')) {
 		status.hidden = true;
@@ -1236,11 +1311,12 @@ function openPopup(rich: RichEditor, button: HTMLButtonElement): void {
 	button.setAttribute('aria-expanded', 'true');
 	rich.open = button;
 	within(rich, popup);
-	const first =
+	const items = itemsOf(popup);
+	const target =
 		popup.querySelector<HTMLElement>('input') ??
-		itemsOf(popup).find((item) => item.getAttribute('aria-checked') === 'true') ??
-		itemsOf(popup)[0];
-	first?.focus();
+		(last ? items.at(-1) : items.find((item) => item.getAttribute('aria-checked') === 'true')) ??
+		items[0];
+	target?.focus();
 }
 
 /** Moves a menu opened left as far as it passes the editor's right edge, never past its left one. */
@@ -1339,7 +1415,12 @@ function choose(rich: RichEditor, item: HTMLElement): void {
 	} else if (tool === 'textColor' || tool === 'textBackground') {
 		const color = item.dataset.color ?? '';
 		const palette = tool === 'textColor' ? rich.options.colors : rich.options.backgrounds;
-		(palette.includes(color) ? chain.setMark(tool, { color }) : chain.unsetMark(tool)).run();
+		if (palette.includes(color)) {
+			rememberColor(tool, color);
+			chain.setMark(tool, { color }).run();
+		} else {
+			chain.unsetMark(tool).run();
+		}
 	} else if (tool === 'codeBlock') {
 		const language = item.dataset.language ?? '';
 		const attributes = { language: CODE_LANGUAGE.test(language) ? language : null };
@@ -1437,13 +1518,63 @@ function toolbarKey(rich: RichEditor, bar: HTMLElement, event: KeyboardEvent): v
 			button.tabIndex = button === next ? 0 : -1;
 		}
 		next.focus();
-	} else if (event.key === 'ArrowDown' && (event.target as HTMLElement).hasAttribute('aria-haspopup')) {
+	} else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && all[at].hasAttribute('aria-haspopup')) {
 		event.preventDefault();
-		openPopup(rich, event.target as HTMLButtonElement);
+		if (all[at].getAttribute('aria-disabled') !== 'true') {
+			openPopup(rich, all[at], event.key === 'ArrowUp');
+		}
 	} else if (event.key === 'Escape') {
 		event.preventDefault();
 		rich.editor.chain().focus().run();
 	}
+}
+
+/** The rows of a palette: its default, those of its grid, and the recent colors. */
+function paletteRows(popup: HTMLElement): HTMLElement[][] {
+	const rows = [Array.from(popup.querySelectorAll<HTMLElement>('.antilia-rich-text-palette-default'))];
+	for (const grid of popup.querySelectorAll('.antilia-rich-text-palette-grid')) {
+		const squares = Array.from(grid.querySelectorAll<HTMLElement>('.antilia-rich-text-palette-color'));
+		for (let at = 0; at < squares.length; at += PALETTE_COLUMNS) {
+			rows.push(squares.slice(at, at + PALETTE_COLUMNS));
+		}
+	}
+	return rows;
+}
+
+/** The item of a menu a key moves to from `current`, if any. */
+function itemByKey(popup: HTMLElement, current: HTMLElement, event: KeyboardEvent): HTMLElement | undefined {
+	const items = itemsOf(popup);
+	const at = items.indexOf(current);
+	const palette = popup.classList.contains('antilia-rich-text-palette');
+	const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+	if (event.key === 'Home') {
+		return items[0];
+	}
+	if (event.key === 'End') {
+		return items.at(-1);
+	}
+	if (step !== undefined) {
+		const across = event.key === 'ArrowRight' || event.key === 'ArrowLeft';
+		if (across && !palette) {
+			return undefined;
+		}
+		if (palette && !across) {
+			const rows = paletteRows(popup);
+			const row = rows.findIndex((each) => each.includes(current));
+			if (row >= 0) {
+				const next = rows[(row + step + rows.length) % rows.length];
+				return next[Math.min(rows[row].indexOf(current), next.length - 1)];
+			}
+		}
+		return items[(at + step + items.length) % items.length];
+	}
+	if (event.key.length !== 1 || event.key === ' ' || event.ctrlKey || event.metaKey || event.altKey) {
+		return undefined;
+	}
+	const letter = event.key.toLowerCase();
+	return [...items.slice(at + 1), ...items.slice(0, at + 1)].find((item) =>
+		(item.getAttribute('aria-label') ?? item.textContent ?? '').trim().toLowerCase().startsWith(letter)
+	);
 }
 
 /** The keys of an open menu or form. */
@@ -1464,19 +1595,10 @@ function popupKey(rich: RichEditor, popup: HTMLElement, event: KeyboardEvent): v
 		}
 		return;
 	}
-	const items = itemsOf(popup);
-	const at = items.indexOf(event.target as HTMLElement);
-	const to = {
-		ArrowDown: at + 1,
-		ArrowRight: at + 1,
-		ArrowUp: at - 1,
-		ArrowLeft: at - 1,
-		Home: 0,
-		End: items.length - 1
-	}[event.key];
-	if (to !== undefined && items.length > 0) {
+	const next = itemByKey(popup, event.target as HTMLElement, event);
+	if (next) {
 		event.preventDefault();
-		items[(to + items.length) % items.length].focus();
+		next.focus();
 	} else if (event.key === 'Tab') {
 		close(rich);
 	}
@@ -1574,6 +1696,30 @@ function wire(rich: RichEditor): void {
 		},
 		true
 	);
+}
+
+/** Shows the text of the text area in the editor, as its schema reads it. */
+function takeText(rich: RichEditor): void {
+	const contentType = rich.options.format === 'markdown' ? 'markdown' : 'html';
+	rich.editor.chain().setContent(rich.area.value, { contentType }).run();
+}
+
+/** Shows the text the page was written with again, as the user dropped the changes. */
+function restore(host: HTMLElement): void {
+	const rich = editors.get(host);
+	if (!rich) {
+		return;
+	}
+	const { area } = rich;
+	area.value = area.defaultValue;
+	const text = area.value;
+	if (text !== rich.written) {
+		takeText(rich);
+		// As the page was written, not as the editor writes it, so the window has no changes left.
+		area.value = text;
+		rich.written = text;
+		announce(host, 'antilia-rich-text-editor:discard');
+	}
 }
 
 function draw(host: HTMLElement): void {
@@ -1679,6 +1825,7 @@ function draw(host: HTMLElement): void {
 		onUpdate: () => {
 			if (rich) {
 				area.value = textOf(rich.editor, rich.options);
+				rich.written = area.value;
 				if (!rich.pasting) {
 					notice(rich, '');
 				}
@@ -1716,6 +1863,7 @@ function draw(host: HTMLElement): void {
 		editor,
 		host,
 		area,
+		written: text,
 		content,
 		scroll: keepScroll(content, { top: shown.top, left: shown.left }, (restore) => window.requestAnimationFrame(restore)),
 		toolbar,
@@ -1754,6 +1902,8 @@ function draw(host: HTMLElement): void {
 			: null
 	};
 	editors.set(host, rich);
+	const taking = rich;
+	onWritten(area, () => taking.written, () => takeText(taking));
 	scheduleCheck(rich, 0);
 	if (shown.anchor > 0 || shown.head > 0) {
 		const doc = editor.state.doc;
@@ -3687,6 +3837,7 @@ function start(): void {
 	document.addEventListener('focusout', focusout);
 	document.addEventListener('pointerdown', pointerdown);
 	document.addEventListener('click', click);
+	onDiscard(() => editors.keys(), restore);
 	window.addEventListener('pagehide', () => editors.forEach((_, host) => announce(host, 'antilia-rich-text-editor:leave')));
 	document.addEventListener(EXTENSIONS_ADDED, () => scan(document));
 	const bails = window.Bails;

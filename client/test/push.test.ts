@@ -163,7 +163,7 @@ describe('the connection', () => {
 
 		expect(opened).toHaveLength(1);
 		expect(events().url.pathname).toBe('/_bails/push');
-		expect(events().tokens).toEqual(['notes~0a~m1', 'news~0a~m2']);
+		expect(events().tokens).toEqual(['notes~0a~m1', 'news~m2']);
 		expect(events().mark).toBe('1f.2a.~mk');
 		expect(events().last).toBeNull();
 	});
@@ -175,7 +175,7 @@ describe('the connection', () => {
 
 		expect(opened).toHaveLength(1);
 		expect(events().url.pathname).toBe('/shop/admin/_bails/push');
-		expect(events().tokens).toEqual(['notes~0a~m1', 'news~0a~m2']);
+		expect(events().tokens).toEqual(['notes~0a~m1', 'news~m2']);
 	});
 
 	test('is not opened when the page names no base path that is right, which the console hears once (#199)', async () => {
@@ -242,6 +242,13 @@ describe('the connection', () => {
 		expect(opened).toHaveLength(2);
 	});
 
+	test("writes the page's part of the tokens once for each set of parameters (#1013)", async () => {
+		page('<p data-bails-push="a~0a~0b~n~m1 b~0a~0b~pX~m2">A</p><p data-bails-push="c~0a~0b~n~m3 d~0a~0b~pX~m4">C</p>');
+		await settle();
+
+		expect(events().tokens).toEqual(['a~0a~0b~n~m1', 'c~m3', 'b~0a~0b~pX~m2', 'd~m4']);
+	});
+
 	test('opens anew when an answer changes the subscriptions of the page', async () => {
 		page(BOARD);
 		await settle();
@@ -256,7 +263,7 @@ describe('the connection', () => {
 
 		expect(opened).toHaveLength(2);
 		expect(opened[0].closed).toBe(true);
-		expect(events().tokens).toEqual(['notes~0a~m1', 'news~0a~m2', 'user:1~0a~m3']);
+		expect(events().tokens).toEqual(['notes~0a~m1', 'news~m2', 'user:1~m3']);
 		expect(events().last).toBe('a1');
 	});
 

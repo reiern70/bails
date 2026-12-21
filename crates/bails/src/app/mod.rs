@@ -175,6 +175,7 @@ pub(crate) mod security;
 mod session_end;
 pub(crate) mod sites;
 pub(crate) mod socket;
+mod stateless;
 mod tabs;
 pub(crate) mod updates;
 mod url_params;
@@ -245,8 +246,9 @@ use crate::state::{PAGE_STATE_FORMAT, SPENT_MARK_FORMAT};
 use crate::text::Shelf;
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext,
-    InstanceId, Language, MemorySessionStore, MemoryStore, Mode, Params, Resource, Result, SessionData, SessionId,
-    SessionKey, SessionStore, SpentSet, StateKey, StateStore, StateToken, StoredState, TabId, Texts,
+    InstanceId, Language, MemorySessionStore, MemoryStore, Mode, Params, ReadSession, Resource, Result, SessionData,
+    SessionId, SessionKey, SessionRenewal, SessionStore, SpentSet, StateKey, StateStore, StateToken, StoredState,
+    TabId, Texts,
 };
 use base::BasePath;
 use csp_reports::CspReports;
@@ -308,6 +310,28 @@ impl App {
     /// tools and tests, such as the tester, that read or send it.
     pub fn session_cookie_name(&self) -> &str {
         self.inner.sessions.id_cookie()
+    }
+
+    /// The session of a request the application does not answer, from its `headers` (#1392): for the routes and the
+    /// middleware beside it, which learn from it who is signed in. `None` for a request with no session the store keeps
+    /// data of, an expired one, or a cookie the application did not sign.
+    ///
+    /// `renewal` says whether the read keeps the session from its
+    /// [idle timeout](AppBuilder::session_idle_timeout), as a request of a page does.
+    ///
+    /// The data is a copy: a change to it is not kept. A route that changes something on the strength of the session
+    /// must check itself that the request comes from the application's own origin, by its `Origin` header or a token of
+    /// its own: the browser may send the session's cookie with a request another site made, and only the events of
+    /// Bails' pages are checked by their token.
+    ///
+    /// An error when the store fails, which says nothing of who is signed in, and one of kind
+    /// [`Internal`](ErrorKind::Internal) when `S` is not the application's [session data](AppBuilder::session).
+    pub async fn read_session<S: SessionData>(
+        &self,
+        headers: &HeaderMap,
+        renewal: SessionRenewal,
+    ) -> Result<Option<ReadSession<S>>> {
+        self.inner.sessions.read(headers, renewal).await
     }
 
     /// What the application is made of, for the tests of what reads it.
@@ -925,7 +949,11 @@ impl AppBuilder {
     /// bottom of the page, the size of the page's state as the store keeps it, the size of the session's data, and
     /// the page's version, after every event too. Off by default.
     ///
-    /// It shows sizes and the version only, never an id, a token or what the session holds. Its script and style
+    /// Its panel shows the components rendered: their paths, types and places in the templates, whether they are
+    /// visible and enabled, and the time each took, the slowest first when asked; it marks a component's element in the
+    /// page, and finds the component of an element picked there (#1394).
+    ///
+    /// It never shows a token, or what the state, the session or the components hold. Its script and style
     /// sheet are Bails' own, served only to an application in development mode that asks for an aid, and so only to
     /// the machines near it (#272); the bar keeps to the default Content Security Policy (#183). The sizes come in a
     /// `<meta>` of the page, and in the [`debug`](crate::ajax::AjaxResponse::debug) of each event's answer.
@@ -3314,6 +3342,8 @@ impl Inner {
             && opened.is_ok()
             && !resource
             && prefix::is_own_navigation(&exchange.parts, ajax)
+            // A stateless page starts no session to keep it in (#1381).
+            && !(exchange.new_session() && mounted.as_ref().is_some_and(|(route, _)| route.is_stateless()))
         {
             keep_url_language(&exchange, language);
         }
@@ -3500,6 +3530,23 @@ impl Inner {
                 .headers_mut()
                 .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             response.headers_mut().append(SET_COOKIE, cookie);
+        }
+        // Caches share an answer that is nobody's alone (#1381).
+        if response
+            .extensions_mut()
+            .remove::<crate::page_answer::Shared>()
+            .is_some()
+        {
+            let personal = exchange.session.is_personal()
+                || exchange.session.cookies().chosen_language().is_some()
+                || exchange.parts.headers.contains_key(http::header::AUTHORIZATION)
+                || response.headers().contains_key(SET_COOKIE);
+            let headers = response.headers_mut();
+            if personal {
+                headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            } else {
+                headers.append(http::header::VARY, HeaderValue::from_static("accept-language, cookie"));
+            }
         }
         response
     }
@@ -4017,11 +4064,22 @@ impl Inner {
     /// of what is not a page, `javascript:` (#372), and for another site's of an origin the application does not allow
     /// (#374); another site's goes as it was parsed. The `303` to another site's sends it no `Referer` (#372).
     pub(crate) fn redirect(&self, exchange: &Exchange, url: &str) -> Result<Response<Body>> {
+        self.send_away(exchange, url, false)
+    }
+
+    /// Closes the popup window the page is in, or sends the browser to `url`, as [`redirect`](Self::redirect) does, when
+    /// no script opened it (#1395).
+    pub(crate) fn close_popup(&self, exchange: &Exchange, url: &str) -> Result<Response<Body>> {
+        self.send_away(exchange, url, true)
+    }
+
+    fn send_away(&self, exchange: &Exchange, url: &str, close: bool) -> Result<Response<Body>> {
         let url = self.routes.sites().fit(url)?;
         let url = url.as_str();
         if exchange.ajax {
             return Ok(json_response(&AjaxResponse {
                 redirect: Some(url.to_owned()),
+                close,
                 ..AjaxResponse::default()
             }));
         }
@@ -4121,7 +4179,7 @@ impl Inner {
     /// The error page `html`, subscribed to the application's topic of development with live reload (#291): only when
     /// the request asked for a page, not for an event a reload would run again, and the browser keeps its session.
     fn reloading(&self, exchange: &Exchange, html: String) -> String {
-        let (Some(live), Some(started)) = (&self.live_reload, &exchange.started) else {
+        let Some(started) = &exchange.started else {
             return html;
         };
         let parts = &exchange.parts;
@@ -4129,8 +4187,21 @@ impl Inner {
             && !exchange.resource
             && !form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
                 .any(|(name, _)| name == EVENT_PARAM);
-        if !asks_page || !exchange.session.lock().outlives_failure() {
+        if !asks_page {
             return html;
+        }
+        match self.live_tokens(exchange, started) {
+            Some((token, mark)) => pages::with_live_reload(html, &token, &mark, exchange.nonce(), self.base.as_ref()),
+            None => html,
+        }
+    }
+
+    /// The push token and the mark, `started`, with which an answer without a stored page reloads as a file changes
+    /// (#291): only with live reload, when the browser keeps its session.
+    pub(super) fn live_tokens(&self, exchange: &Exchange, started: &push::Mark) -> Option<(String, String)> {
+        let live = self.live_reload.as_ref()?;
+        if !exchange.session.lock().outlives_failure() {
+            return None;
         }
         let instance = InstanceId::generate();
         let params = security::push_params(None).expect("no parameters fit a token");
@@ -4139,7 +4210,7 @@ impl Inner {
             .push_token(instance, MountId::ERROR_PAGE, &params, &live.topic);
         let session = SessionKey::new(security::session_key(&self.secret, &exchange.session_id()));
         let mark = security::push_mark(&self.secret, &session, instance, &started.to_string());
-        pages::with_live_reload(html, &token, &mark, exchange.nonce(), self.base.as_ref())
+        Some((token, mark))
     }
 
     /// Logs `failure` of the request of `exchange`, unless it was logged where it was caught, as a panic is (#156), and

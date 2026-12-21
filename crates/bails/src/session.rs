@@ -224,10 +224,12 @@ use crate::{
     BoxFuture, Error, ErrorKind, InstanceId, Language, Result, SealingKey, SessionId, StateKey, StateStore, StateToken,
 };
 
+mod beside;
 mod by_expiry;
 mod sign_in;
 mod spill;
 
+pub use beside::{ReadSession, SessionRenewal};
 use by_expiry::ByExpiry;
 pub(crate) use sign_in::{Answered, Asked, SignInCell, SignIns};
 pub use sign_in::{HOST_SIGN_IN_COOKIE, SIGN_IN_COOKIE, SignInStore, SignedIn, TokenHash};
@@ -828,6 +830,27 @@ impl SessionType {
     pub(crate) fn is<S: SessionData>(&self) -> bool {
         self.id == TypeId::of::<S>()
     }
+
+    /// The application's type `ty`, when it is `S`; an error of kind [`Internal`](ErrorKind::Internal) otherwise.
+    fn check<S: SessionData>(ty: Option<Self>) -> Result<Self> {
+        let Some(ty) = ty else {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                "the application keeps no session data: give it its type with `AppBuilder::session`",
+            ));
+        };
+        if !ty.is::<S>() {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the application's session data is `{}`, not `{}`",
+                    ty.name,
+                    type_name::<S>()
+                ),
+            ));
+        }
+        Ok(ty)
+    }
 }
 
 /// The language and the encoded data of the session's record `saved`, as the store keeps it, for the session
@@ -1109,6 +1132,8 @@ pub(crate) struct RequestSession {
     claim: Option<String>,
     /// What the handlers asked of the sign-in that outlasts the session (#1127).
     sign_in: Option<Asked>,
+    /// Whether the browser gets no cookie of a new session the store keeps nothing of, as for a stateless page (#1381).
+    unstarted: bool,
 }
 
 impl RequestSession {
@@ -1143,7 +1168,13 @@ impl RequestSession {
             touched: false,
             claim: None,
             sign_in: None,
+            unstarted: false,
         }
+    }
+
+    /// Whether the browser gets no cookie of a new session the store keeps nothing of (#1381).
+    pub(crate) fn set_unstarted(&mut self, unstarted: bool) {
+        self.unstarted = unstarted;
     }
 
     /// Renews the session at the end of the request, even when nothing changed in it (#793).
@@ -1403,22 +1434,7 @@ impl RequestSession {
 
     /// The data, as `S`: decoded from what the store keeps the first time it is asked for, or the default.
     fn data<S: SessionData>(&mut self) -> Result<&mut S> {
-        let Some(ty) = self.ty else {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                "the application keeps no session data: give it its type with `AppBuilder::session`",
-            ));
-        };
-        if ty.id != TypeId::of::<S>() {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!(
-                    "the application's session data is `{}`, not `{}`",
-                    ty.name,
-                    type_name::<S>()
-                ),
-            ));
-        }
+        let ty = SessionType::check::<S>(self.ty)?;
         let data = self.data.get_or_insert_with(|| {
             let stored = self.stored.as_ref().and_then(|record| record.data.as_deref());
             let data = stored.map_or_else(S::default, |bytes| {
@@ -1478,6 +1494,8 @@ pub(crate) struct SessionCell {
     page_answer: crate::page_answer::PageAnswer,
     /// What the answer does with the sign-in's cookie (#1127).
     sign_in: SignInCell,
+    /// Whether the request's code read the session, so no cache shares its answer (#1381).
+    read: AtomicBool,
 }
 
 impl SessionCell {
@@ -1489,7 +1507,18 @@ impl SessionCell {
             cookies: crate::cookie::AnswerCookies::default(),
             page_answer: Default::default(),
             sign_in: SignInCell::default(),
+            read: AtomicBool::new(false),
         }
+    }
+
+    /// Keeps the answer out of the caches users share (#1381).
+    pub(crate) fn mark_read(&self) {
+        self.read.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the answer is of this session: the request's code read it, or the store keeps it (#1381).
+    pub(crate) fn is_personal(&self) -> bool {
+        self.read.load(Ordering::Relaxed) || self.lock().found()
     }
 
     /// The same cell, whose request's handlers set `cookies` on its answer (#239).
@@ -1529,7 +1558,10 @@ impl SessionCell {
 
     /// The session's key (#66); `None` when the request brought no session and keeps none.
     pub(crate) fn key(&self) -> Option<SessionKey> {
-        let session = self.lock();
+        self.mark_read();
+        let mut session = self.lock();
+        // The application may keep the key, so its session goes on (#1381).
+        session.unstarted = false;
         (session.brought() || self.keeps_new)
             .then(|| SessionKey(crate::app::security::session_key(&self.secret, session.id())))
     }
@@ -1602,6 +1634,7 @@ impl SessionCell {
     /// The session's data, for a context. An error when the application's data is not an `S`, or a guard of it lives
     /// still.
     pub(crate) fn data<S: SessionData>(&self) -> Result<SessionGuard<'_, S>> {
+        self.mark_read();
         let mut session = self.borrow()?;
         session.data::<S>()?;
         Ok(SessionGuard {
@@ -2055,6 +2088,9 @@ impl Sessions {
         }
         closing.kept = kept_now.is_some() || matches!(closing.write, Write::Save(..));
         closing.send_id = !session.adopted || session.moved() || session.resign || closing.kept != session.sent_kept;
+        if session.unstarted && session.sent.is_none() && !session.moved() && !closing.kept {
+            closing.send_id = false;
+        }
         Ok(closing)
     }
 
@@ -2114,20 +2150,7 @@ impl Sessions {
         }
         match carried {
             Some(value) => {
-                if value.is_empty()
-                    || !value
-                        .bytes()
-                        .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'"' | b',' | b';' | b'\\'))
-                {
-                    return Err(Error::new(
-                        ErrorKind::Internal,
-                        "the session store gave a value that cannot be a cookie's",
-                    ));
-                }
-                cookies.push(header(&format!(
-                    "{}={value}; Path=/; Secure; HttpOnly; SameSite=Lax",
-                    self.data_cookie()
-                ))?);
+                cookies.push(self.carried_cookie(&value)?);
             }
             None if closing.drop_carried => cookies.push(header(&format!(
                 "{}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax",
@@ -2136,6 +2159,24 @@ impl Sessions {
             None => {}
         }
         Ok(Closed { cookies, told })
+    }
+
+    /// The `Set-Cookie` header of a session kept in the browser, whose store gave `value`.
+    fn carried_cookie(&self, value: &str) -> Result<HeaderValue> {
+        if value.is_empty()
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'"' | b',' | b';' | b'\\'))
+        {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                "the session store gave a value that cannot be a cookie's",
+            ));
+        }
+        header(&format!(
+            "{}={value}; Path=/; Secure; HttpOnly; SameSite=Lax",
+            self.data_cookie()
+        ))
     }
 }
 

@@ -194,6 +194,8 @@ pub struct PageAttribute {
     pub page: String,
     /// The page's parameters, URL-encoded, as in a query; empty without any.
     pub query: String,
+    /// The place within the page the link goes to, after the `#` (#1385), not encoded; empty without any.
+    pub fragment: String,
     /// The value of the element's `class`, ready to be written between double quotes.
     pub class: Option<String>,
     /// The class the link to the page shown gets, ready to be written between double quotes.
@@ -1367,16 +1369,23 @@ impl Reader<'_> {
             ));
         }
         let value = attribute.value.as_deref().unwrap_or("");
+        let unfit = |part: &str| part.bytes().any(|byte| byte <= b' ' || byte == 0x7f);
         let named = unescape(value).filter(|named| {
-            let (page, query) = named.split_once('?').unwrap_or((named, ""));
-            is_valid_id(page) && !query.bytes().any(|byte| byte <= b' ' || byte == 0x7f || byte == b'#')
+            let (page, fragment) = named
+                .split_once('#')
+                .map_or((&**named, None), |(page, fragment)| (page, Some(fragment)));
+            let (page, query) = page.split_once('?').unwrap_or((page, ""));
+            is_valid_id(page)
+                && !unfit(query)
+                && !fragment.is_some_and(|fragment| fragment.is_empty() || unfit(fragment))
         });
         let Some(named) = named else {
             return Err(refused(
                 attribute,
                 format!(
                     "{PAGE} `{value}` must be the name a page is mounted under, of ASCII letters, digits, `_` and `-`, \
-                     and its parameters after a `?`, if any, as `orders?tab=open`"
+                     and its parameters after a `?` and a place within it after a `#`, if any, as \
+                     `orders?tab=open#list`"
                 ),
             ));
         };
@@ -1390,11 +1399,13 @@ impl Reader<'_> {
         {
             return Err(refused(disabled, format!("{CURRENT_DISABLED} takes no value")));
         }
-        let (page, query) = named.split_once('?').unwrap_or((&named, ""));
+        let (page, fragment) = named.split_once('#').unwrap_or((&named, ""));
+        let (page, query) = page.split_once('?').unwrap_or((page, ""));
         let (line, column) = html::line_column(self.source, attribute.offset);
         Ok(Some(PageAttribute {
             page: page.to_owned(),
             query: query.to_owned(),
+            fragment: fragment.to_owned(),
             class: find("class").map(quoted),
             current_class: class.map_or_else(|| DEFAULT_CURRENT_CLASS.to_owned(), quoted),
             current_disabled: disabled.is_some(),
@@ -2473,9 +2484,13 @@ mod tests {
                     format!("{{{key} at {line}:{column}{}}}", parts.concat())
                 }
                 Piece::PageAttribute(link) => format!(
-                    "{{{}?{} class={:?}+{} disabled={} at {}:{}}}",
+                    "{{{}?{}{} class={:?}+{} disabled={} at {}:{}}}",
                     link.page,
                     link.query,
+                    match &*link.fragment {
+                        "" => String::new(),
+                        fragment => format!("#{fragment}"),
+                    },
                     link.class,
                     link.current_class,
                     link.current_disabled,
@@ -2572,8 +2587,9 @@ mod tests {
             ),
             (r#"<a bails:page></a>"#, "must be the name"),
             (r#"<a bails:page="/orders"></a>"#, "must be the name"),
-            (r#"<a bails:page="orders#top"></a>"#, "must be the name"),
-            (r#"<a bails:page="orders?a=b#top"></a>"#, "must be the name"),
+            (r##"<a bails:page="orders#"></a>"##, "must be the name"),
+            (r##"<a bails:page="orders?a=b#the top"></a>"##, "must be the name"),
+            (r##"<a bails:page="#top"></a>"##, "must be the name"),
             (
                 r#"<a bails:page="orders" bails:current-class=" "></a>"#,
                 "needs a class",

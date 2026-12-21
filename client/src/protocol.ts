@@ -9,6 +9,9 @@ export const PROTOCOL_VERSION = 1;
 /** The request header that marks an Ajax request, with the value `1`. */
 export const AJAX_HEADER = 'Bails-Ajax';
 
+/** The header of an event sent by Ajax while the page's socket is open, with the value `1` (#1118). */
+export const SOCKET_HEADER = 'Bails-Socket';
+
 /** The prefix of the attributes that send events: `data-bails-on-click="<url>"`. */
 export const EVENT_ATTRIBUTE_PREFIX = 'data-bails-on-';
 
@@ -235,6 +238,12 @@ export const PAGE_SUBMIT_ATTRIBUTE = 'data-bails-page-submit';
 /** The attribute of an `<a>` that opens a popup window, with the window's features (#1143). */
 export const POPUP_ATTRIBUTE = 'data-bails-popup';
 
+/** The attribute of an `<a>` that opens a popup window, with the topic to publish once the window closed (#1395). */
+export const POPUP_CLOSED_ATTRIBUTE = 'data-bails-popup-closed';
+
+/** The attribute of an `<a>` that closes the popup window it is in (#1395). */
+export const POPUP_CLOSE_ATTRIBUTE = 'data-bails-popup-close';
+
 /**
  * The attribute of the control of an open editable label (#1133), which sends {@link SAVE_EVENT} with its value once it
  * is left or Enter is pressed, and {@link CANCEL_EVENT} at Escape.
@@ -249,6 +258,12 @@ export const CANCEL_EVENT = 'cancel';
 
 /** The attribute of an element whose content a component draws itself: `data-bails-widget="<version>"`. */
 export const WIDGET_ATTRIBUTE = 'data-bails-widget';
+
+/**
+ * The event of an element with {@link WIDGET_ATTRIBUTE} that an update leaves alone, as its version stays the same: its
+ * detail is the element the update brings, whose attributes the widget may read. It bubbles.
+ */
+export const WIDGET_KEPT_EVENT = 'bails:widget-kept';
 
 /**
  * The attribute of an element that an update replaces whole, `1`, or morphs, `0`, whatever the page's
@@ -268,7 +283,7 @@ export const HEAD_ATTRIBUTE = 'data-bails-head';
  * has one, `name <name>` or `property <property>` for a `<meta>`.
  */
 export interface HeadItem {
-	kind: 'script' | 'style' | 'link' | 'meta';
+	kind: 'script' | 'style' | 'link' | 'meta' | 'json' | 'importmap' | 'speculationrules';
 	url?: string;
 	rel?: string;
 	as?: string;
@@ -332,6 +347,8 @@ export const LABEL_CLASSES = ['bails-required', 'bails-invalid', 'bails-disabled
 export interface Answer {
 	v: number;
 	redirect?: string;
+	/** Whether to close the window in place of going to `redirect`, when a script opened it (#1395). */
+	close?: boolean;
 	reload?: boolean;
 	state?: string;
 	url?: string;
@@ -408,7 +425,7 @@ export const DATA_FIELD = 'data';
 /** The most push events of one element and topic that wait in the client's queue, each of its own data (#973). */
 export const WAITING_PUSHES_LIMIT = 64;
 
-/** The query parameter of the push connection that holds a subscription's token. */
+/** The query parameter of the push connection that holds a subscription's token, whole or cut (#1013). */
 export const TOKEN_PARAM = 't';
 
 /** The query parameter of the push connection that holds the id of the last push the page got. */

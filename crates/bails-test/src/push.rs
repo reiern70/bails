@@ -432,8 +432,8 @@ pub(crate) struct Since {
 /// The query of a page's connection: its `tokens`, and where it starts.
 pub(crate) fn push_query(tokens: &[String], since: &Since) -> String {
     let mut query = form_urlencoded::Serializer::new(String::new());
-    for token in tokens {
-        query.append_pair(TOKEN_PARAM, token);
+    for token in cut_tokens(tokens) {
+        query.append_pair(TOKEN_PARAM, &token);
     }
     if let Some(mark) = &since.mark {
         query.append_pair(MARK_PARAM, mark);
@@ -442,4 +442,21 @@ pub(crate) fn push_query(tokens: &[String], since: &Since) -> String {
         query.append_pair(LAST_PARAM, last);
     }
     query.finish()
+}
+
+/// The tokens as the client writes them into the URL (#1013): those of the same page, mount and parameters together, the
+/// first whole and the others cut to `<topic>~<signature>`.
+fn cut_tokens(tokens: &[String]) -> Vec<String> {
+    let mut pages: Vec<(&str, Vec<String>)> = Vec::new();
+    for token in tokens {
+        let parts = token
+            .split_once('~')
+            .and_then(|(topic, rest)| rest.rsplit_once('~').map(|(page, mac)| (topic, page, mac)));
+        let (topic, page, mac) = parts.unwrap_or_else(|| panic!("`{token}` is no push token"));
+        match pages.iter_mut().find(|(own, _)| *own == page) {
+            Some((_, same)) => same.push(format!("{topic}~{mac}")),
+            None => pages.push((page, vec![token.clone()])),
+        }
+    }
+    pages.into_iter().flat_map(|(_, tokens)| tokens).collect()
 }

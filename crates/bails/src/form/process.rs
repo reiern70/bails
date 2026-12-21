@@ -4,12 +4,13 @@ use std::cmp::Reverse;
 use std::future::ready;
 
 use super::panel::{AroundParts, KeptParts, Reading};
-use super::validate::{Later, Named, Spot};
+use super::validate::{Later, Named, Spot, characters};
 use super::{
     Field, FormHandler, FormPart, Level, Message, MessageText, Outside, SentTwice, Submitter, ValidationError,
     default_message,
 };
 use crate::component::{below, shown};
+use crate::event::{SentField, SentInput};
 use crate::given::{Gifts, Given, SharedGifts, givers};
 use crate::hooks::carriers_within;
 use crate::state::encoded_len;
@@ -334,7 +335,17 @@ async fn process<S: Send + Sync>(
     }
 
     if let Some(button) = button.as_ref().filter(|button| !button.validates) {
-        return press(button, state, cx, Press::Taken).await;
+        let Some(takes) = kept_input(button, state) else {
+            return press(button, state, cx, Press::Taken).await;
+        };
+        let reader = Reader {
+            root: form,
+            markup,
+            base: &base,
+            event,
+            kept: KeptParts::default(),
+        };
+        return press_keeping(&reader, &parts, button, &takes, state, cx).await;
     }
 
     let mut input = Vec::new();
@@ -659,6 +670,169 @@ impl<S: Send> Reader<'_, S> {
     }
 }
 
+/// The paths of the fields the form takes before the handler of `button` runs; `None` when the button does not keep the
+/// input (#1383).
+fn kept_input<S>(button: &Pressed<'_, S>, state: &mut S) -> Option<Vec<String>> {
+    let at = button.base.as_str();
+    with_part(
+        button.root,
+        button.markup,
+        at,
+        state,
+        &button.segments,
+        &mut |component, _| match (&button.event, component.form_part()) {
+            (Some(event), _) => component.form_submitter(event)?.kept_input(),
+            (None, Some(FormPart::Button(button))) => button.kept_input(),
+            _ => None,
+        },
+    )
+    .flatten()
+}
+
+/// Takes the fields at `takes`, then runs the handler of `button`, which skips validation and keeps the input of the
+/// fields of `parts`, the form's, which `reader` reads (#1383).
+async fn press_keeping<S: Send>(
+    reader: &Reader<'_, S>,
+    parts: &[Part],
+    button: &Pressed<'_, S>,
+    takes: &[String],
+    state: &mut S,
+    cx: &mut EventContext<'_>,
+) -> Result<()> {
+    let labels = Labels {
+        root: reader.root,
+        markup: reader.markup,
+        base: reader.base,
+    };
+    let mut sent = SentInput {
+        form: reader.base.clone(),
+        fields: Vec::new(),
+    };
+    let mut input = Vec::new();
+    let mut too_long_ones = Vec::new();
+    let mut fields = Vec::new();
+    for part in parts {
+        let Kind::Field {
+            max_length,
+            keeps_input,
+            panel,
+            ..
+        } = part.kind
+        else {
+            continue;
+        };
+        let path = path_of(reader.base, &part.segments)?;
+        fields.push((part, path.clone()));
+        if panel {
+            continue;
+        }
+        let values: Vec<String> = reader.event.form().get_all(&part.name).map(str::to_owned).collect();
+        let error = too_long(&values, max_length);
+        sent.fields.push(SentField {
+            path: path.clone(),
+            name: part.name.clone(),
+            readable: error.is_none(),
+        });
+        input.push(Kept {
+            path: path.clone(),
+            scope: part.scope.clone(),
+            values: if keeps_input && error.is_none() {
+                values
+            } else {
+                Vec::new()
+            },
+        });
+        too_long_ones.extend(error.map(|error| Refusal {
+            path,
+            scope: part.scope.clone(),
+            error,
+            input: None,
+            labels: Vec::new(),
+        }));
+    }
+
+    let pressed = path_of(&button.base, &button.segments)?;
+    let mut targets = Vec::new();
+    for take in takes {
+        let mut target = sent.find(&pressed, take).ok_or_else(|| {
+            Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the button at `{pressed}` takes the input of `{take}`, but the form at `{}` has no such field, \
+                     visible and enabled",
+                    reader.base
+                ),
+            )
+        })?;
+        // The value of a panel is made of all its fields.
+        let around = fields
+            .iter()
+            .filter(|(_, path)| path.is_within(&target))
+            .find_map(|(part, _)| part.panels.first())
+            .and_then(|panel| ComponentPath::parse(panel).ok());
+        if let Some(panel) = around.filter(|panel| target.is_within(panel)) {
+            target = panel;
+        }
+        targets.push(target);
+    }
+    let is_taken = |path: &ComponentPath| targets.iter().any(|target| path.is_within(target));
+    let taken: Vec<&Part> = fields
+        .iter()
+        .filter(|(_, path)| is_taken(path))
+        .map(|(part, _)| *part)
+        .collect();
+    let mut refusals = Vec::new();
+    if !taken.is_empty() {
+        let mut read = Vec::new();
+        let page = cx.page_context();
+        for part in &taken {
+            reader.read(part, state, page, &mut read, &mut refusals).await?;
+        }
+        reader
+            .require(taken.iter().copied(), state, page, &read, &mut refusals)
+            .await?;
+    }
+    too_long_ones.retain(|refusal| !is_taken(&refusal.path));
+    if !refusals.is_empty() {
+        refusals.append(&mut too_long_ones);
+        for refusal in &refusals {
+            let text = message(&labels, state, cx, refusal)?;
+            cx.message_for(refusal.path.clone(), Level::Error, text);
+        }
+        let input = keep(&labels, state, cx, input, &refusals)?;
+        cx.reject(input);
+        return press(button, state, cx, Press::Refused).await;
+    }
+
+    cx.set_sent(sent);
+    press(button, state, cx, Press::Taken).await?;
+    // The handler may have removed fields, as a line's.
+    crate::configure::forget();
+    let mut left = Vec::new();
+    for field in cx.take_sent() {
+        let segments: Vec<String> = field
+            .path
+            .segments()
+            .skip(reader.base.depth())
+            .map(str::to_owned)
+            .collect();
+        let at = reader.base.as_str();
+        let is_there = with_part(reader.root, reader.markup, at, state, &segments, &mut |_, _| ()).is_some();
+        if is_there && !is_taken(&field.path) {
+            left.push(field.path);
+        }
+    }
+    input.retain(|field| left.contains(&field.path));
+    too_long_ones.retain(|refusal| left.contains(&refusal.path));
+    for refusal in &too_long_ones {
+        let text = message(&labels, state, cx, refusal)?;
+        cx.message_for(refusal.path.clone(), Level::Error, text);
+    }
+    let input = keep(&labels, state, cx, input, &too_long_ones)?;
+    cx.show_sent(input);
+    Ok(())
+}
+
 /// The handler of no form, for the walk of a [panel](super::FieldPanel) read on its own.
 struct NoForm;
 
@@ -960,7 +1134,7 @@ pub(crate) fn too_long(values: &[String], max: Option<usize>) -> Option<Validati
     // A text of no more bytes than `max` has no more characters; only a longer one is counted.
     values
         .iter()
-        .any(|value| value.len() > max && value.chars().count() - value.matches("\r\n").count() > max)
+        .any(|value| value.len() > max && characters(value) > max)
         .then(|| ValidationError::new("too-long").with("max", max))
 }
 

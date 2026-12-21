@@ -356,6 +356,10 @@ pub struct AjaxResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redirect: Option<String>,
 
+    /// Whether to close the window in place of going to `redirect`, when a script opened it (#1395).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub close: bool,
+
     /// Whether to reload the page instead of applying anything, as when its state has expired.
     #[serde(default, skip_serializing_if = "is_false")]
     pub reload: bool,
@@ -370,6 +374,39 @@ pub struct AjaxResponse {
     /// [`AppBuilder::debug_figure`](crate::AppBuilder::debug_figure), with `debug` alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub figures: Vec<DebugFigure>,
+
+    /// The components the answer rendered, for the debug bar's panel (#1394): only with the bar, as `debug`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered: Option<DebugRender>,
+}
+
+/// The components a page or an answer rendered, as the debug bar's panel shows them (#1394).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DebugRender {
+    /// The components, each after the one it is in.
+    pub components: Vec<DebugComponent>,
+    /// How many more there were, which took the least time.
+    pub left_out: usize,
+}
+
+/// A component in the debug bar's panel (#1394): where it is and what it cost, never what it shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DebugComponent {
+    /// Its path, `form:name`; empty for the page's root.
+    pub path: String,
+    /// Its [type's name](crate::Component::type_name), cut to 300 characters.
+    #[serde(rename = "type")]
+    pub type_name: String,
+    /// The [place](crate::Markup::location) of its element, `counter.html:3:5`; the page's template for its root.
+    pub location: String,
+    /// Whether it is visible, and the enclosure around it.
+    pub visible: bool,
+    /// Whether it and those around it are enabled; for one in a hidden enclosure, those around it alone.
+    pub enabled: bool,
+    /// The microseconds it took, its rules and the components inside it included.
+    pub time: u64,
+    /// The microseconds it took without the components inside it.
+    pub own: u64,
 }
 
 /// A figure of the application's own in the debug bar (#1149), both shown as text.
@@ -409,9 +446,11 @@ impl Default for AjaxResponse {
             append: Vec::new(),
             download: None,
             redirect: None,
+            close: false,
             reload: false,
             debug: None,
             figures: Vec::new(),
+            rendered: None,
         }
     }
 }

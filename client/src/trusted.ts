@@ -73,6 +73,11 @@ export function trustedScriptUrl(document: Document, url: string): string {
 	return (policyOf(document)?.createScriptURL(url) ?? url) as string;
 }
 
+/** The text of a `<script>` that holds data, not code (#1386), for `text`. */
+export function trustedData(document: Document, data: string): string {
+	return (policyOf(document)?.createScript(data) ?? data) as string;
+}
+
 /**
  * The value of an attribute of a server's answer, for `setAttribute` on `element`: an event handler, a frame's
  * `srcdoc` and a script's URL need a type of their own. `null` for a script's URL the policy refuses.

@@ -50,6 +50,8 @@ pub(crate) struct Rendering<'a> {
     pub(crate) poll: std::time::Duration,
     /// The lazy panel whose content the answer loads (#771).
     pub(crate) lazy: Option<&'a ComponentPath>,
+    /// What the debug bar's panel shows of the answer (#1394).
+    pub(crate) recording: Option<&'a crate::recording::Recording>,
 }
 
 /// What a handler, and the application's Ajax listeners (#152), asked the answer for, with its paths read.
@@ -362,6 +364,7 @@ fn render<S>(
             .with_panels(panels)
             .with_page(rendering.page)
             .with_lazy(rendering.lazy)
+            .with_recording(rendering.recording)
     };
     Ok(match reached {
         Reached::Nowhere => End::Updated(Updated::Hidden),

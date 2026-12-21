@@ -5,13 +5,15 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
 
+use super::data::escape_json;
 use crate::HtmlWriter;
 use crate::ajax::HEAD_ATTRIBUTE;
 use crate::app::base::{self, BasePath};
 
-/// An item of a page's `<head>`, and of an Ajax answer's `head`: a script, a style sheet, a `<meta>` or a `<link>`.
+/// An item of a page's `<head>`, and of an Ajax answer's `head`: a script, a style sheet, a `<meta>`, a `<link>` or a
+/// data block.
 ///
-/// An item is always an element with a URL or a typed value, never code: no item holds an inline script or style, so a
+/// An item is always an element with a URL, a typed value or data, never code: no item holds an inline script or style, so a
 /// page keeps a strict Content Security Policy (#183) whatever its components, the application's items
 /// ([`AppBuilder::head`](crate::AppBuilder::head)) and its decorators ([`HeadDecorator`](crate::head::HeadDecorator))
 /// ask for. The nonce of the page's policy is no part of an item: the page sets it when it writes the item.
@@ -36,7 +38,7 @@ use crate::app::base::{self, BasePath};
 pub struct HeadItem {
     /// What the item is.
     pub kind: HeadKind,
-    /// The script's, the style sheet's or the link's URL; empty for a `<meta>`. A decorator may change it: the page
+    /// The script's, the style sheet's or the link's URL; empty for a `<meta>` and a data block. A decorator may change it: the page
     /// checks it again before it writes it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub url: String,
@@ -46,11 +48,11 @@ pub struct HeadItem {
     #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
     preload: Option<Preload>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
+    pub(super) name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     property: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    content: Option<String>,
+    pub(super) content: Option<String>,
     /// A classic script, not an ES module.
     #[serde(default, skip_serializing_if = "is_false")]
     classic: bool,
@@ -59,24 +61,24 @@ pub struct HeadItem {
     #[serde(default, rename = "async", skip_serializing_if = "is_false")]
     asynchronous: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    media: Option<String>,
+    pub(super) media: Option<String>,
     /// The language of what a link leads to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hreflang: Option<Box<str>>,
-    /// The content type of what a link leads to.
+    /// The content type of what a link leads to, or of a JSON block.
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
-    content_type: Option<Box<str>>,
+    pub(super) content_type: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     title: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sizes: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    integrity: Option<String>,
+    pub(super) integrity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    crossorigin: Option<CrossOrigin>,
+    pub(super) crossorigin: Option<CrossOrigin>,
     /// Written at the end of the `<body>`, not in the `<head>`.
     #[serde(default, skip_serializing_if = "is_false")]
-    body: bool,
+    pub(super) body: bool,
     /// Its URL is a path within the application (#331), which the page has yet to write the base path in front of.
     #[serde(default, skip_serializing_if = "is_false")]
     in_app: bool,
@@ -87,7 +89,7 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl HeadItem {
-    fn new(kind: HeadKind, url: String) -> Self {
+    pub(super) fn new(kind: HeadKind, url: String) -> Self {
         Self {
             kind,
             url,
@@ -142,9 +144,9 @@ impl HeadItem {
 
     /// The item with its URL a path within the application (#331), as `/site.css` or `/favicon.svg`, which the page
     /// writes with the [base path](crate::AppBuilder::base_path) in front: `/shop/site.css`. The path starts with one
-    /// `/` and has no `.` or `..` segment. A `<meta>`, which has no URL, stays as it is.
+    /// `/` and has no `.` or `..` segment. A `<meta>` or a data block, which has no URL, stays as it is.
     pub fn in_app(mut self) -> Self {
-        self.in_app = self.kind != HeadKind::Meta;
+        self.in_app = self.kind != HeadKind::Meta && !self.is_data();
         self
     }
 
@@ -276,7 +278,7 @@ impl HeadItem {
         self.preload
     }
 
-    /// A `<meta>`'s name.
+    /// A `<meta>`'s or a data block's name.
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
     }
@@ -286,7 +288,7 @@ impl HeadItem {
         self.property.as_deref()
     }
 
-    /// A `<meta>`'s content.
+    /// A `<meta>`'s content, or a data block's JSON.
     pub fn content(&self) -> Option<&str> {
         self.content.as_deref()
     }
@@ -333,7 +335,8 @@ impl HeadItem {
 
     /// The item's key, which a page has once, the value of its element's `data-bails-head` ([`HEAD_ATTRIBUTE`]): the
     /// URL of a script or a style sheet, `<rel> <url>` for a link, with ` <hreflang>` after it when it has one,
-    /// `name <name>` or `property <property>` for a `<meta>`. A URL holds no space, so the keys of the kinds never meet.
+    /// `name <name>` or `property <property>` for a `<meta>`, `<type> <name>` for a data block and `type importmap` for
+    /// the import map. A URL holds no space, so the keys of the kinds never meet.
     pub fn key(&self) -> Cow<'_, str> {
         match self.key_parts() {
             (None, value, _) => Cow::Borrowed(value),
@@ -356,6 +359,10 @@ impl HeadItem {
                 (None, Some(property)) => (Some("property"), property, None),
                 (None, None) => (Some("name"), "", None),
             },
+            HeadKind::ImportMap => (Some("type"), "importmap", None),
+            HeadKind::Json | HeadKind::SpeculationRules => {
+                (Some(self.data_type()), self.name.as_deref().unwrap_or_default(), None)
+            }
         }
     }
 
@@ -365,12 +372,13 @@ impl HeadItem {
     }
 
     /// Whether `other`, of the same key, differs in what keeps the page safe or the item working: its kind, its
-    /// integrity, its `crossorigin`, or module against classic. Neither may silently take the other's place (#182).
+    /// integrity, its `crossorigin`, module against classic, or a data block's data. Neither may silently take the other's place (#182).
     pub(crate) fn conflicts(&self, other: &Self) -> bool {
         self.kind != other.kind
             || self.integrity != other.integrity
             || self.crossorigin != other.crossorigin
             || self.classic != other.classic
+            || (self.is_data() && self.content != other.content)
     }
 
     /// The item without its URL, its integrity and its place: what a bundle's part's item must agree on with the
@@ -406,20 +414,12 @@ impl HeadItem {
                     (Some(name), None) | (None, Some(name)) => name,
                     _ => return Err("a <meta> has a name or a property, not both".into()),
                 };
-                if named.is_empty()
-                    || !named
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'.' | b'_' | b'-'))
-                {
-                    return Err(format!(
-                        "the <meta>'s name `{named}` holds other characters than ASCII letters, digits, `:`, `.`, `_` \
-                         and `-`"
-                    ));
-                }
+                check_name("<meta>", named)?;
                 if named.eq_ignore_ascii_case("http-equiv") || named.eq_ignore_ascii_case("charset") {
                     return Err(format!("a <meta> named `{named}` is not a head item"));
                 }
             }
+            HeadKind::Json | HeadKind::ImportMap | HeadKind::SpeculationRules => return self.check_data(),
         }
         if self.kind == HeadKind::Related {
             match self.rel {
@@ -470,6 +470,21 @@ impl HeadItem {
     /// `nonce`, the answer's, on a script, a style sheet or a preload link when the page renders under a Content
     /// Security Policy (#183).
     pub(crate) fn write(&self, out: &mut HtmlWriter, nonce: Option<&str>) {
+        if self.is_data() {
+            out.markup("<script");
+            out.attribute("type", self.data_type());
+            out.attribute(HEAD_ATTRIBUTE, &self.key());
+            // The policy governs the import map and the speculation rules, not data the browser does not read (#1386).
+            if self.kind != HeadKind::Json
+                && let Some(nonce) = nonce
+            {
+                out.attribute("nonce", nonce);
+            }
+            out.markup(">");
+            out.push_raw(&escape_json(self.content.as_deref().unwrap_or_default()));
+            out.markup("</script>");
+            return;
+        }
         let fetches = match self.kind {
             HeadKind::Script => {
                 out.markup(if self.classic {
@@ -521,6 +536,7 @@ impl HeadItem {
                 out.attribute("content", self.content.as_deref().unwrap_or_default());
                 false
             }
+            HeadKind::Json | HeadKind::ImportMap | HeadKind::SpeculationRules => unreachable!("written above"),
         };
         if let Some(media) = &self.media {
             out.attribute("media", media);
@@ -557,6 +573,12 @@ pub enum HeadKind {
     Related,
     /// A `<meta name="<name>" content="<content>">`, or with `property`.
     Meta,
+    /// JSON data: `<script type="application/ld+json">`.
+    Json,
+    /// The page's import map: `<script type="importmap">`.
+    ImportMap,
+    /// Speculation rules: `<script type="speculationrules">`.
+    SpeculationRules,
 }
 
 /// The `rel` of a [`HeadItem::link`]. A style sheet is a [`HeadItem::style`].
@@ -802,6 +824,18 @@ fn check_authority(url: &str, rest: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Checks the name of a `<meta>` or of a data block.
+pub(super) fn check_name(what: &str, name: &str) -> Result<(), String> {
+    let known = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'.' | b'_' | b'-');
+    if name.is_empty() || !name.bytes().all(known) {
+        return Err(format!(
+            "the {what}'s name `{}` holds other characters than ASCII letters, digits, `:`, `.`, `_` and `-`",
+            name.escape_debug()
+        ));
+    }
+    Ok(())
+}
+
 /// `text` with its `%`-escapes decoded, as bytes.
 fn decode(text: &str) -> Cow<'_, [u8]> {
     if text.contains('%') {
@@ -813,7 +847,7 @@ fn decode(text: &str) -> Cow<'_, [u8]> {
 
 /// Checks the form of an `integrity`: one or more `sha256-`, `sha384-` or `sha512-` and a hash in base64, separated by
 /// spaces.
-fn check_integrity(integrity: &str) -> Result<(), String> {
+pub(super) fn check_integrity(integrity: &str) -> Result<(), String> {
     let wrong = || {
         format!(
             "the integrity `{}` is not one or more `sha256-`, `sha384-` or `sha512-` and a hash in base64, separated \

@@ -482,6 +482,10 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Submitter<S> for SubmitterInside
         self.0.validates()
     }
 
+    fn kept_input(&self) -> Option<Vec<String>> {
+        self.0.kept_input()
+    }
+
     fn form(&self) -> Option<String> {
         self.0.form()
     }

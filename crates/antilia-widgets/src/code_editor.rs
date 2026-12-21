@@ -9,7 +9,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use bails::form::{Field, FormPart, ValidationError};
+use bails::form::{Field, FormPart, Level, ValidationError, Validator};
 use bails::markup::ElementKind;
 use bails::{
     Args, Binding, BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, Lens, Markup,
@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::editor_sends::SentSends;
 use crate::resizable::{self, Bounds, RESIZE_EVENT};
-use crate::{EditorSends, ResizableSize, ResizeAxis, assets, modules, scrollbar};
+use crate::{EditorSends, ResizableSize, ResizeAxis, assets, input, modules, scrollbar};
 
 /// The event the module sends, a while after the user typed, selected or scrolled, with the view and, when it
 /// changed, the text.
@@ -59,8 +59,12 @@ const MODIFIED_ATTRIBUTE: &str = "data-modified";
 /// The attribute of the text last saved, while the text differs from it.
 const SAVED_ATTRIBUTE: &str = "data-antilia-code-saved";
 
-/// The attribute of the problems the editor starts with, as JSON: `[[from, to, message], …]`.
+/// The attribute of the problems the editor starts with, as JSON: `[[from, to, message], …]`, `from` and `to` null for
+/// one about the whole text.
 const ERRORS_ATTRIBUTE: &str = "data-antilia-code-errors";
+
+/// The attribute of an editor whose text the form refused, whose problems an editor that stays shows too.
+const REFUSED_ATTRIBUTE: &str = "data-antilia-code-refused";
 
 /// The function of the module that takes the text last saved, which [`CodeEditorAt::saved`] calls.
 pub const SAVED_CALL: &str = "antilia-code-editor-saved";
@@ -359,7 +363,10 @@ pub struct CodeProblem {
 }
 
 /// The problems as the module reads them, their messages in the language of the page, at most [`MOST_PROBLEMS`].
-fn sent_problems(problems: &[CodeProblem], text: impl Fn(&str, &Args) -> Result<String>) -> Result<serde_json::Value> {
+fn sent_problems(
+    problems: &[CodeProblem],
+    text: impl Fn(&str, &Args) -> Result<String>,
+) -> Result<Vec<serde_json::Value>> {
     let mut sent = Vec::with_capacity(problems.len().min(MOST_PROBLEMS));
     for problem in problems.iter().take(MOST_PROBLEMS) {
         let from = problem.from.min(problem.to);
@@ -369,7 +376,26 @@ fn sent_problems(problems: &[CodeProblem], text: impl Fn(&str, &Args) -> Result<
             text(&problem.key, &problem.args)?
         ]));
     }
-    Ok(serde_json::Value::Array(sent))
+    Ok(sent)
+}
+
+/// The text as the browser holds it, whose line breaks are one character each.
+fn browser_text(text: &str) -> Cow<'_, str> {
+    if text.contains('\r') {
+        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// The error of a field whose text has `problem`.
+fn refusal(problem: CodeProblem) -> ValidationError {
+    problem
+        .args
+        .iter()
+        .fold(ValidationError::new(problem.key), |error, (name, value)| {
+            error.with(name.to_owned(), value.clone())
+        })
 }
 
 /// A code editor: a form field whose value is the text where `text` reaches, the selection, the scroll and the size
@@ -414,6 +440,9 @@ pub struct CodeEditor<S, T, V, K = Place> {
     on_save: Option<Handler<S>>,
     saved: Option<Saved<S>>,
     check: Option<Check<S>>,
+    required: bool,
+    validators: Vec<Box<dyn Validator<String>>>,
+    show_errors: bool,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -445,6 +474,9 @@ where
             on_save: None,
             saved: None,
             check: None,
+            required: false,
+            validators: Vec::new(),
+            show_errors: true,
             _kind: PhantomData,
         }
     }
@@ -541,10 +573,40 @@ impl<S, T, V, K> CodeEditor<S, T, V, K> {
 
     /// The same editor, whose text `check` finds the problems of, as [`json_problems`] does: as it is written, and as
     /// the user leaves it or saves it, before the handlers run. The editor underlines each problem and lists it along
-    /// its bottom, each a button that takes the user there, until the check finds none.
+    /// its bottom, each a button that takes the user there, until the check finds none. The form refuses a text with
+    /// problems (#1235); the handlers of the editor's own events run all the same. An empty text is not checked:
+    /// [`required`](Self::required) refuses it.
     pub fn check(mut self, check: impl Fn(&S, &str) -> Vec<CodeProblem> + Send + Sync + 'static) -> Self {
         self.check = Some(Arc::new(check));
         self
+    }
+
+    /// The same editor, whose text must not be left empty, nor hold only spaces.
+    pub fn required(mut self) -> Self {
+        self.required = true;
+        self
+    }
+
+    /// The same editor, whose text `validator` checks too as the form is sent, after those it has, once the
+    /// [check](Self::check) finds no problem. The first that fails gives the error, which the editor lists.
+    pub fn validator(mut self, validator: impl Validator<String> + 'static) -> Self {
+        self.validators.push(Box::new(validator));
+        self
+    }
+
+    /// The same editor, which shows its problems and the errors of its form's validation in itself, as by default, or
+    /// leaves them to the page's feedback panels.
+    pub fn show_errors(mut self, show: bool) -> Self {
+        self.show_errors = show;
+        self
+    }
+
+    /// The problems the check finds in `text`, at their places in the browser's.
+    fn problems_of(&self, state: &S, text: &str) -> Vec<CodeProblem> {
+        match &self.check {
+            Some(check) if !text.is_empty() => check(state, &browser_text(text)),
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -581,7 +643,10 @@ impl<'a> CodeEditorAt<'a> {
             return Ok(());
         };
         let sent = sent_problems(problems, |key, args| cx.text_with(key, args))?;
-        cx.call(ERRORS_CALL, vec![serde_json::Value::String(path.markup_id()), sent]);
+        cx.call(
+            ERRORS_CALL,
+            vec![serde_json::Value::String(path.markup_id()), sent.into()],
+        );
         Ok(())
     }
 }
@@ -688,14 +753,41 @@ where
 
     /// Shows the problems the check finds in the text, if the editor has one.
     fn check_text(&self, state: &S, cx: &mut EventContext<'_>) -> Result<()> {
-        if let Some(check) = &self.check {
-            let problems = self
-                .text
-                .read(state, |text| check(state, text))
-                .unwrap_or_else(|| check(state, ""));
+        if self.check.is_some() && self.show_errors {
+            let text = self.text.read(state, Clone::clone).unwrap_or_default();
+            if self.required && text.trim().is_empty() {
+                // What the form said of it still holds.
+                return Ok(());
+            }
+            let problems = self.problems_of(state, &text);
             let path = cx.path().as_str().to_owned();
             CodeEditorAt::new(&path).problems(cx, &problems)?;
         }
+        Ok(())
+    }
+
+    /// Writes the text of `input` into `state` unless it is missing, the check finds problems or a validator refuses it.
+    fn take_input(
+        &self,
+        input: &[String],
+        state: &mut S,
+        cx: &PageContext<'_>,
+    ) -> std::result::Result<(), ValidationError> {
+        if !(self.options)(state).takes_text() {
+            return Ok(());
+        }
+        let text = input.first().cloned().unwrap_or_default();
+        if text.trim().is_empty() && (self.required || cx.is_required()) {
+            return Err(input::required());
+        }
+        let problems = self.problems_of(state, &text);
+        ValidationError::all(problems.into_iter().take(MOST_PROBLEMS).map(refusal))?;
+        if !text.is_empty() {
+            for validator in &self.validators {
+                validator.validate_in(&text, cx)?;
+            }
+        }
+        self.text.write(state, text);
         Ok(())
     }
 
@@ -810,13 +902,28 @@ where
                 cx.set_attribute(SAVED_ATTRIBUTE, &saved);
             }
         }
-        if let Some(check) = &self.check {
-            let problems = check(state, &text);
-            if !problems.is_empty() {
-                let sent = sent_problems(&problems, |key, args| cx.text_with(key, args))?;
-                cx.set_attribute(ERRORS_ATTRIBUTE, &sent.to_string());
+        let mut has_errors = cx.is_invalid();
+        if self.show_errors {
+            let problems = self.problems_of(state, &text);
+            let mut errors = sent_problems(&problems, |key, args| cx.text_with(key, args))?;
+            let placed = errors.len();
+            let refusals = cx.feedback().messages().iter();
+            for message in refusals.filter(|message| message.level() == Level::Error && message.path() == cx.path()) {
+                let said = cx.message_text(message)?;
+                // The form says the problems of the check too, whose places are known.
+                if errors.len() < MOST_PROBLEMS && !errors[..placed].iter().any(|error| error[2] == said) {
+                    errors.push(serde_json::json!([null, null, said]));
+                }
+            }
+            if has_errors {
+                cx.set_flag(REFUSED_ATTRIBUTE);
+            }
+            if !errors.is_empty() {
+                has_errors = true;
+                cx.set_attribute(ERRORS_ATTRIBUTE, &serde_json::Value::Array(errors).to_string());
             }
         }
+        let required = self.required || cx.is_required();
         // The edge it resizes by is no option the module reads, yet a change of it writes the editor anew too.
         let resize = options.resize.map_or("", ResizeAxis::name);
         cx.set_attribute(bails::ajax::WIDGET_ATTRIBUTE, &version(&format!("{json}{resize}")));
@@ -860,6 +967,12 @@ where
         out.attribute("spellcheck", "false");
         if let Some(label) = &sent.label {
             out.attribute("aria-label", label);
+        }
+        if required {
+            out.attribute("aria-required", "true");
+        }
+        if has_errors {
+            out.attribute("aria-invalid", "true");
         }
         if !options.takes_text() {
             out.markup(" readonly");
@@ -917,16 +1030,17 @@ where
     T: Binding<S, K, Value = String>,
     V: Lens<S, Target = CodeView>,
 {
+    fn always_required(&self) -> bool {
+        self.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        if (self.options)(state).takes_text() {
-            self.text.write(state, input.first().cloned().unwrap_or_default());
-        }
-        Box::pin(std::future::ready(Ok(())))
+        Box::pin(std::future::ready(self.take_input(input, state, cx)))
     }
 
     fn max_length(&self) -> Option<usize> {

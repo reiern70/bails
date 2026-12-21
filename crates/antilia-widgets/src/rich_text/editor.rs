@@ -2101,7 +2101,12 @@ fn palette(
         out.markup(TICK);
         out.markup("</span></button>");
     }
-    out.markup("</div></div>");
+    let recent = texts.text("antilia-rich-text-editor-recent-colors")?;
+    out.markup("</div><div class=\"antilia-rich-text-palette-recent\" hidden><div class=\"antilia-rich-text-menu-separator\" role=\"separator\"></div><div class=\"antilia-rich-text-palette-label\" aria-hidden=\"true\">");
+    out.text(&recent);
+    out.markup("</div><div class=\"antilia-rich-text-palette-grid\" role=\"group\"");
+    out.attribute("aria-label", &recent);
+    out.markup("></div></div></div>");
     Ok(())
 }
 

@@ -195,6 +195,7 @@ use bails::form::{DEFAULT_BUTTON_CLASS, Level};
 use bails::handle::Address;
 use bails::head::{CrossOrigin, LinkRel, Preload};
 use bails::push::MARK_META;
+use bails::socket::SOCKET_HEADER;
 use bails::state::SessionId;
 use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, Handle, HeadItem, HeadKind, Mode, NamedRef, Resource};
 use bytes::Bytes;
@@ -668,7 +669,13 @@ impl Tester {
                     self.ajax = None;
                     self.downloaded = None;
                     self.redirects.clear();
-                    self.navigate(Method::GET, link, None).await;
+                    let page = self.current.as_mut().expect("a link is followed from a current page");
+                    if link.contains('#') && without_fragment(&link) == without_fragment(&page.url) {
+                        // A place within the page (#1385): the browser goes there without a request.
+                        page.url = link;
+                    } else {
+                        self.navigate(Method::GET, link, None).await;
+                    }
                 }
                 None => self.post_event(url, Posted::form(&sent)).await,
             }
@@ -677,7 +684,7 @@ impl Tester {
     }
 
     /// The `href` a click on the component at `path` follows, with the client too: that of an `<a>` that takes no event,
-    /// to a path of the application (#159).
+    /// to a path of the application (#159) or a place within the page (#1385).
     #[track_caller]
     fn plain_href(&self, path: &str, event: &str, fields: &[(&str, &str)]) -> Option<String> {
         let href = self.link_href(path, event, fields).ok()?;
@@ -685,7 +692,9 @@ impl Tester {
             return None;
         };
         let takes_clicks = element.attribute(&format!("{EVENT_ATTRIBUTE_PREFIX}click")).is_some();
-        (!takes_clicks && href.starts_with('/') && !href.starts_with("//")).then_some(href)
+        let within = href.len() > 1 && href.starts_with('#');
+        (!takes_clicks && (within || href.starts_with('/') && !href.starts_with("//")))
+            .then(|| resolve(&self.current().url, &href))
     }
 
     /// The `href` a browser without JavaScript follows for a click on the component at `path` (#131): its element is
@@ -1886,7 +1895,8 @@ impl Tester {
             page.url = resolve(&page.url, &url);
         }
         for item in &ajax.head {
-            if markup::has_attribute(&page.body, HEAD_ATTRIBUTE, &item.key()) {
+            // The page's modules have started: the client adds no import map (#1386).
+            if item.kind == HeadKind::ImportMap || markup::has_attribute(&page.body, HEAD_ATTRIBUTE, &item.key()) {
                 continue;
             }
             let at = if item.is_at_body_end() {
@@ -1988,6 +1998,12 @@ impl Tester {
         let mut request = self.request(method.clone(), url);
         if ajax {
             request = request.header(AJAX_HEADER, "1");
+            if let Some(push::Connection::Socket(socket)) = &mut self.push {
+                socket.read_now();
+                if socket.open() {
+                    request = request.header(SOCKET_HEADER, "1");
+                }
+            }
         }
         let body = match form {
             Some(form) => {
@@ -2120,6 +2136,9 @@ fn head_item(element: ElementRef<'_>) -> HeadItem {
     let attr = |name: &str| value.attr(name).unwrap_or_default();
     let mut item = match value.name() {
         "script" if value.attr("type") == Some("module") => HeadItem::script(attr("src")),
+        "script" if value.attr("src").is_none() => {
+            data_item(attr("type"), attr(HEAD_ATTRIBUTE), element.text().collect())
+        }
         "script" => HeadItem::script(attr("src")).classic(),
         "link" if attr("rel").eq_ignore_ascii_case("stylesheet") => HeadItem::style(attr("href")),
         "link" => match (LinkRel::parse(attr("rel")), Preload::parse(attr("as"))) {
@@ -2168,6 +2187,18 @@ fn head_item(element: ElementRef<'_>) -> HeadItem {
         item = item.at_body_end();
     }
     item
+}
+
+/// The data block of `data_type` with `key` and `text`.
+#[track_caller]
+fn data_item(data_type: &str, key: &str, text: String) -> HeadItem {
+    let name = key.rsplit_once(' ').map(|(_, name)| name);
+    let item = match data_type {
+        "importmap" => serde_json::json!({ "kind": "importmap", "content": text }),
+        "speculationrules" => serde_json::json!({ "kind": "speculationrules", "name": name, "content": text }),
+        _ => serde_json::json!({ "kind": "json", "type": data_type, "name": name, "content": text }),
+    };
+    serde_json::from_value(item).expect("a data block is a head item")
 }
 
 /// The ids of the elements an Ajax answer updates.
@@ -3132,12 +3163,20 @@ fn leaves(location: &str) -> bool {
     })
 }
 
+/// `url` without its fragment.
+fn without_fragment(url: &str) -> &str {
+    url.split('#').next().unwrap_or_default()
+}
+
 fn resolve(from: &str, location: &str) -> String {
+    if location.len() > 1 && location.starts_with('#') {
+        return format!("{}{location}", without_fragment(from));
+    }
     if location.starts_with('/') && !location.starts_with("//") {
         return location.to_owned();
     }
     if location.starts_with('?') {
-        let path = from.split('?').next().unwrap_or_default();
+        let path = from.split(['?', '#']).next().unwrap_or_default();
         return format!("{path}{location}");
     }
     for scheme in ["http://", "https://"] {

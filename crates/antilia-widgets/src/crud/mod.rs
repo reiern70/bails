@@ -3237,6 +3237,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for Subm
         self.0.validates()
     }
 
+    fn kept_input(&self) -> Option<Vec<String>> {
+        self.0.kept_input()
+    }
+
     fn form(&self) -> Option<String> {
         self.0.form()
     }
@@ -3265,6 +3269,13 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for OnDr
         match self.inner().form_part() {
             Some(FormPart::Button(button)) => button.validates(),
             _ => true,
+        }
+    }
+
+    fn kept_input(&self) -> Option<Vec<String>> {
+        match self.inner().form_part() {
+            Some(FormPart::Button(button)) => button.kept_input(),
+            _ => None,
         }
     }
 

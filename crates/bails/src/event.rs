@@ -23,6 +23,7 @@ use crate::given::{self, Gifts};
 use crate::handle::{Address, Handle, Named};
 use crate::push::{Audience, PageKey, Push};
 use crate::session::SessionCell;
+use crate::socket::SOCKET_HEADER;
 use crate::text::Scope;
 use crate::visit::{AnswerVisit, AnswerVisitor, Visited};
 use crate::{
@@ -287,6 +288,8 @@ pub struct EventContext<'r> {
     /// changes.
     prefix: Option<&'r UrlPrefix>,
     redirect: Option<String>,
+    /// Whether the browser closes the popup window in place of following `redirect` (#1395).
+    closes_popup: bool,
     /// The page `redirect` goes to, when the handler gave its state (#1136); in a `Mutex`, as the context is `Sync` for
     /// the handlers that await, and the parameters of a page's URL need not be.
     opens: Mutex<Option<Box<dyn Opens>>>,
@@ -319,6 +322,8 @@ pub struct EventContext<'r> {
     instance: Option<InstanceId>,
     /// This server's connections, which the page's socket is one of (#1031).
     hub: Option<&'r Hub>,
+    /// Whether the page said its socket is open (#1118): another server may hold it.
+    said_socket: bool,
     /// What the handler pushed, which goes once the event is handled (#13).
     pushes: Vec<(Audience, Push)>,
     /// The download the handler ordered (#179).
@@ -334,8 +339,47 @@ pub struct EventContext<'r> {
     room: Option<usize>,
     /// The markup of the field the event is sent to, which its update looks at the components inside it with (#946).
     field_markup: Option<crate::Markup>,
+    /// The fields of the form whose button keeps the input, while its handler runs (#1383).
+    sent: Option<SentInput>,
     /// How the Ajax answer is compressed, when the handler says (#768).
     compression: Option<crate::Compression>,
+}
+
+/// The fields of a form whose button keeps the input (#1383).
+pub(crate) struct SentInput {
+    /// The form's path.
+    pub(crate) form: ComponentPath,
+    pub(crate) fields: Vec<SentField>,
+}
+
+pub(crate) struct SentField {
+    pub(crate) path: ComponentPath,
+    /// The name of its form control.
+    pub(crate) name: String,
+    /// Whether a handler may read it: not when it was sent more than it takes.
+    pub(crate) readable: bool,
+}
+
+impl SentInput {
+    /// The path `path` names for the button at `button`: from the component around it, or the nearest one around that
+    /// has a field there, up to the form.
+    pub(crate) fn find(&self, button: &ComponentPath, path: &str) -> Option<ComponentPath> {
+        let relative = ComponentPath::parse(path).ok().filter(|path| !path.is_root())?;
+        button
+            .ancestors()
+            .skip(1)
+            .take_while(|around| around.is_within(&self.form))
+            .chain([self.form.clone()])
+            .find_map(|mut found| {
+                for segment in relative.segments() {
+                    found.push(segment).ok()?;
+                }
+                self.fields
+                    .iter()
+                    .any(|field| field.path.is_within(&found))
+                    .then_some(found)
+            })
+    }
 }
 
 /// A handler holds the context while it awaits, so it is `Send` and `Sync`.
@@ -468,6 +512,7 @@ impl<'r> EventContext<'r> {
             base: exchange.base_path.as_ref(),
             prefix: exchange.prefix.as_ref(),
             redirect: None,
+            closes_popup: false,
             opens: Mutex::new(None),
             version: None,
             destination: None,
@@ -485,6 +530,7 @@ impl<'r> EventContext<'r> {
             form: None,
             instance: None,
             hub: None,
+            said_socket: false,
             pushes: Vec::new(),
             download: None,
             compression: None,
@@ -493,11 +539,14 @@ impl<'r> EventContext<'r> {
             given: Gifts::new(),
             room: None,
             field_markup: None,
+            sent: None,
         }
     }
 
-    /// The context of an event sent to the page `instance` (#13), whose connection is one of `hub`'s.
-    pub(crate) fn for_page(mut self, instance: InstanceId, hub: &'r Hub) -> Self {
+    /// The context of an event sent to the page `instance` (#13), whose connection is one of `hub`'s, or, as the page
+    /// says when the application takes `sockets`, a socket open to another server (#1118).
+    pub(crate) fn for_page(mut self, instance: InstanceId, hub: &'r Hub, sockets: bool) -> Self {
+        self.said_socket = sockets && self.parts.headers.get(SOCKET_HEADER).is_some_and(|value| value == "1");
         self.instance = Some(instance);
         self.hub = Some(hub);
         self
@@ -686,6 +735,74 @@ impl<'r> EventContext<'r> {
     }
 
     /// The language of the request (#11).
+    /// What the field at `path` was sent, as it was sent, while the handler of a button that
+    /// [keeps the input](crate::Button::keep_input) runs, as Wicket's `getInput` (#1383): nothing was checked. The
+    /// first of its values; `None` when it was sent none, as an unchecked check box, when the form has no such field,
+    /// visible and enabled, when it was sent more than the field takes, and in every other handler.
+    ///
+    /// The path is looked up from the component the button sits in, then from those around it up to the form: in a
+    /// row, `quantity` is the row's own.
+    ///
+    /// ```
+    /// use bails::{Button, EventContext};
+    ///
+    /// # struct Person { hint: String }
+    /// let look_up = Button::new(|person: &mut Person, cx: &mut EventContext<'_>| {
+    ///     person.hint = format!("Looked up {}", cx.input("zip").unwrap_or("nothing"));
+    /// })
+    /// .keep_input();
+    /// # fn of<C: bails::Component<Person>>(_: C) {}
+    /// # of(look_up);
+    /// ```
+    pub fn input(&self, path: &str) -> Option<&'r str> {
+        self.inputs(path).into_iter().next()
+    }
+
+    /// Every value the field at `path` was sent, as [`input`](Self::input) gives the first: a choice of several sends
+    /// one for each.
+    pub fn inputs(&self, path: &str) -> Vec<&'r str> {
+        let event = self.event;
+        let field = self.sent.as_ref().and_then(|sent| {
+            let path = sent.find(&self.path, path)?;
+            sent.fields.iter().find(|field| field.path == path && field.readable)
+        });
+        field.map_or_else(Vec::new, |field| {
+            event
+                .form()
+                .iter()
+                .filter(|(name, _)| *name == field.name)
+                .map(|(_, value)| value)
+                .collect()
+        })
+    }
+
+    /// Drops the input of the field at `path`, or of every field in the component there, while the handler of a button
+    /// that [keeps the input](crate::Button::keep_input) runs, as Wicket's `clearInput` (#1383): the field shows its
+    /// value again, as one the handler wrote. The path is looked up as [`input`](Self::input)'s.
+    pub fn clear_input(&mut self, path: &str) {
+        if let Some(sent) = &mut self.sent
+            && let Some(path) = sent.find(&self.path, path)
+        {
+            sent.fields.retain(|field| !field.path.is_within(&path));
+        }
+    }
+
+    /// The handler that runs next may read and drop the input of the fields of `sent` (#1383).
+    pub(crate) fn set_sent(&mut self, sent: SentInput) {
+        self.sent = Some(sent);
+    }
+
+    /// The fields whose input the handler left.
+    pub(crate) fn take_sent(&mut self) -> Vec<SentField> {
+        self.sent.take().map(|sent| sent.fields).unwrap_or_default()
+    }
+
+    /// The form's fields show `input`, the values they were sent, by their paths, though the form took the event
+    /// (#1383).
+    pub(crate) fn show_sent(&mut self, input: Vec<(ComponentPath, Vec<String>)>) {
+        self.feedback.set_input(input);
+    }
+
     /// The language of the request (#11): the one the user chose, kept in the session, or else the one its
     /// `Accept-Language` asks for (#28).
     pub fn language(&self) -> &Language {
@@ -1272,8 +1389,47 @@ impl<'r> EventContext<'r> {
     /// path.
     pub fn redirect<P: DataPage>(&mut self, params: P::Params) -> Result<()> {
         self.redirect = Some(self.routes.url_of::<P>(&params)?);
+        self.closes_popup = false;
         self.opens = Mutex::new(None);
         self.destination = None;
+        Ok(())
+    }
+
+    /// Closes the popup window the page is in once the event is handled (#1395), as Wicket's `PopupCloseLink`: a form's
+    /// submit handler calls it once it saved, so a refused form stays open. A window no script opened, and a browser
+    /// without the client, goes to page `P` with `params` instead, as [`redirect`](Self::redirect) does. The last of the
+    /// calls that close the window or send the browser away counts.
+    ///
+    /// ```
+    /// # use bails::{EventContext, Result};
+    /// # struct OrdersPage;
+    /// # impl bails::Page for OrdersPage {
+    /// #     type Params = ();
+    /// #     type State = ();
+    /// #     async fn init(_: (), _: &bails::PageContext<'_>) -> Result<()> { Ok(()) }
+    /// #     fn build(_: &()) -> Box<dyn bails::Component<()>> { unimplemented!() }
+    /// # }
+    /// fn saved(cx: &mut EventContext<'_>) -> Result<()> {
+    ///     cx.close_popup::<OrdersPage>(())
+    /// }
+    /// ```
+    ///
+    /// An error as [`redirect`](Self::redirect)'s.
+    pub fn close_popup<P: DataPage>(&mut self, params: P::Params) -> Result<()> {
+        self.redirect::<P>(params)?;
+        self.closes_popup = true;
+        Ok(())
+    }
+
+    /// Sends the browser to page `P` as [`redirect`](Self::redirect) does, to the place within it that `fragment` names
+    /// (#1385), as the `id` of an element: `payment` for `/orders/7#payment`. It is percent-encoded here; an empty one
+    /// is none.
+    pub fn redirect_to_fragment<P: DataPage>(&mut self, params: P::Params, fragment: &str) -> Result<()> {
+        self.redirect::<P>(params)?;
+        self.redirect = self
+            .redirect
+            .take()
+            .map(|url| crate::app::routes::with_fragment(url, fragment));
         Ok(())
     }
 
@@ -1315,6 +1471,7 @@ impl<'r> EventContext<'r> {
     /// An error as [`redirect`](Self::redirect)'s.
     pub fn redirect_with_state<P: DataPage>(&mut self, params: P::Params, state: P::State) -> Result<()> {
         self.redirect = Some(self.routes.url_of::<P>(&params)?);
+        self.closes_popup = false;
         self.opens = Mutex::new(Some(Box::new(Opening::<P> { params, state })));
         self.destination = None;
         Ok(())
@@ -1352,6 +1509,7 @@ impl<'r> EventContext<'r> {
             Some(version) => version_url(self.ajax, url, version),
             None => url.clone(),
         });
+        self.closes_popup = false;
         self.opens = Mutex::new(None);
         self.destination = None;
         Ok(())
@@ -1378,6 +1536,7 @@ impl<'r> EventContext<'r> {
             return Ok(false);
         };
         self.redirect = Some(home);
+        self.closes_popup = false;
         self.opens = Mutex::new(None);
         self.destination = None;
         Ok(true)
@@ -1410,6 +1569,7 @@ impl<'r> EventContext<'r> {
     /// or one too long. A mistake of the handler's, as the URL it sends the browser to is the application's to check.
     pub fn redirect_to_site(&mut self, url: &str) -> Result<()> {
         self.redirect = Some(self.routes.site(url)?);
+        self.closes_popup = false;
         self.opens = Mutex::new(None);
         self.destination = None;
         Ok(())
@@ -1453,6 +1613,7 @@ impl<'r> EventContext<'r> {
         let url = self.routes.url_of::<P>(&params)?;
         self.destination = security::destination(&self.page_url, &url);
         self.redirect = Some(url);
+        self.closes_popup = false;
         self.opens = Mutex::new(None);
         Ok(())
     }
@@ -1473,6 +1634,7 @@ impl<'r> EventContext<'r> {
             return false;
         }
         self.redirect = Some(destination);
+        self.closes_popup = false;
         self.opens = Mutex::new(None);
         self.destination = None;
         true
@@ -1539,11 +1701,13 @@ impl<'r> EventContext<'r> {
     }
 
     /// Whether the page the event is sent to has an open WebSocket, which brings it what is pushed to it (#1031),
-    /// however the event itself came: an event sent by Ajax while the socket is open finds it too. `false` for a page
-    /// connected by server-sent events, and for one whose socket is open to another server of the application.
+    /// however the event itself came: an event sent by Ajax while the socket is open finds it too, also when the socket
+    /// is open to another server of the application, which the page's client tells with the event (#1118). `false` for
+    /// a page connected by server-sent events. The browser can claim a socket its page does not have, so it says where
+    /// a push goes, never what the user may do.
     pub fn has_open_socket(&self) -> bool {
         match (self.hub, self.instance) {
-            (Some(hub), Some(instance)) => hub.has_socket(&self.session.page_key(instance)),
+            (Some(hub), Some(instance)) => self.said_socket || hub.has_socket(&self.session.page_key(instance)),
             _ => false,
         }
     }
@@ -1709,6 +1873,11 @@ impl<'r> EventContext<'r> {
     /// Where [`redirect`](Self::redirect) sends the browser, if it was called.
     pub(crate) fn take_redirect(&mut self) -> Option<String> {
         self.redirect.take()
+    }
+
+    /// Whether [`close_popup`](Self::close_popup) was the last to send the browser away.
+    pub(crate) fn closes_popup(&self) -> bool {
+        self.closes_popup
     }
 
     /// The page [`redirect_with_state`](Self::redirect_with_state) opens, if it was the last to send the browser away.

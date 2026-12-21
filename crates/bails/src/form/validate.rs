@@ -544,8 +544,14 @@ pub fn validate_within<T: ?Sized>(
     Ok(())
 }
 
-/// Checks the length of a text, in characters: `too-short` with `$min`, `too-long` with `$max`, or, between two,
-/// `length-out-of-range` with both.
+/// How many characters `text` has, a CRLF counting as one, as a browser's `maxlength` and `minlength` count a line break
+/// (#379, #1405).
+pub(crate) fn characters(text: &str) -> usize {
+    text.chars().count() - text.matches("\r\n").count()
+}
+
+/// Checks the length of a text, in characters, a line break sent as CRLF counting as one: `too-short` with `$min`,
+/// `too-long` with `$max`, or, between two, `length-out-of-range` with both.
 ///
 /// A [`TextField`](crate::TextField), a [`TextArea`](crate::TextArea) and a [`PasswordField`](crate::PasswordField)
 /// write its most as their `maxlength`, and its least as their `minlength` only [when asked for](Self::in_browser)
@@ -607,7 +613,7 @@ impl Validator<str> for Length {
     }
 
     fn validate(&self, value: &str) -> Result<(), ValidationError> {
-        let length = value.chars().count();
+        let length = characters(value);
         let short = self.min.is_some_and(|min| length < min);
         let long = self.max.is_some_and(|max| length > max);
         if !short && !long {
@@ -1610,6 +1616,15 @@ mod tests {
             "Name must be between 2 and 4 characters long."
         );
         assert_eq!(Length::min(3).validate(&None::<String>), Ok(()));
+    }
+
+    #[test]
+    fn lengths_count_a_crlf_as_one_character() {
+        assert_eq!(Validator::<str>::validate(&Length::max(5), "a\r\nb\r\nc"), Ok(()));
+        assert!(Validator::<str>::validate(&Length::max(5), "a\r\nb\r\ncd").is_err());
+        assert_eq!(Validator::<str>::validate(&Length::min(3), "a\r\nb"), Ok(()));
+        assert!(Validator::<str>::validate(&Length::min(4), "a\r\nb").is_err());
+        assert!(Validator::<str>::validate(&Length::max(3), "a\n\rb").is_err());
     }
 
     #[test]

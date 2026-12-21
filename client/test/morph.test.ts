@@ -390,6 +390,22 @@ describe('widgets', () => {
 		expect(document.getElementById('w')).toBe(widget);
 		expect(widget.textContent).toBe('drawn');
 	});
+
+	test('a widget left alone hears of the element the update brings, one replaced does not', () => {
+		const { cx } = context();
+		document.body.innerHTML = '<div id="w" data-bails-widget="v">drawn</div>';
+		const heard: unknown[] = [];
+		const listener = (event: Event): void => {
+			heard.push([(event.target as Element).id, ((event as CustomEvent).detail as Element).getAttribute('data-a')]);
+		};
+		document.addEventListener('bails:widget-kept', listener);
+
+		morph(document.getElementById('w')!, parse('<div id="w" data-bails-widget="v" data-a="1"></div>', 'w', document)!, cx);
+		morph(document.getElementById('w')!, parse('<div id="w" data-bails-widget="u" data-a="2"></div>', 'w', document)!, cx);
+
+		document.removeEventListener('bails:widget-kept', listener);
+		expect(heard).toEqual([['w', '1']]);
+	});
 });
 
 describe('form controls', () => {
