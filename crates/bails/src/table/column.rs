@@ -5,11 +5,11 @@ use std::borrow::Cow;
 use std::fmt::Display;
 use std::marker::PhantomData;
 
-use super::{Parts, part, text};
+use super::{Parts, ancestor, part, text};
 use crate::{
-    Binding, Child, Component, Constant, EventContext, Label, Link, Markup, Model, Place, RenderContext, Result,
-    TextField,
-    form::{Convert, FormPart},
+    Binding, Child, Component, ComponentExt, Constant, EventContext, Given, Label, Link, Markup, Model, Place, Reach,
+    RenderContext, Result, TextField,
+    form::{ChoiceRenderer, Convert, EmptyText, FormPart, OptionalChoice},
 };
 
 /// A column of a [`DataTable`](super::DataTable) of rows `R` in a page of state `S`: the text of its header, the key a
@@ -55,7 +55,7 @@ pub trait Column<S, R>: Send + Sync {
 
 /// What a column shows in the filter row of its table ([`Toolbar::Filters`](super::Toolbar::Filters)).
 pub enum Filter<'a, S> {
-    /// A component that writes into the table's filter as a form's field does, such as a [`TextFilter`]: it renders
+    /// A component that writes into the table's filter as a form's field does, such as a [`TextFilter`] or a [`ChoiceFilter`]: it renders
     /// inside the filter row's cell, into a `<span>`, or writes its own field without it, as a [`TextFilter`].
     Field(&'a dyn Component<S>),
     /// The buttons that apply the filter the fields hold, from the first page, and that clear it: Wicket's
@@ -470,6 +470,135 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         visit("field", Child::borrowed(&self.field, part("field")))
+    }
+}
+
+/// Told to the table by a filter of its filter row that applies itself, once its form took the filters.
+pub(super) struct FilterApplied;
+
+/// The keys of the headers' texts of the columns with a filter, by the columns' ids: given to the filters.
+pub(super) struct FilterHeaders(pub(super) Vec<(String, String)>);
+
+/// A filter that is a drop-down, whose choice is an `Option<T>` in the page's state, a part of the table's filter:
+/// Wicket's `ChoiceFilter`, in a `ChoiceFilteredPropertyColumn` (#1390).
+///
+/// ```
+/// # use bails::table::ChoiceFilter;
+/// # use bails::{DropDownChoice, lens};
+/// # #[derive(Default)] struct Search { status: Option<String>, paid: Option<bool> }
+/// # #[derive(Default)] struct Shown { orders: bails::table::TableState<Search> }
+/// let status = ChoiceFilter::new(DropDownChoice::optional(
+///     lens!(Shown => orders.filter.status),
+///     |_: &Shown| vec!["new".to_owned(), "sent".to_owned()],
+/// ))
+/// .all("every-status");
+/// let paid = ChoiceFilter::yes_or_no(lens!(Shown => orders.filter.paid));
+/// # fn of<C: bails::Component<Shown>>(_: C) {}
+/// # of(status);
+/// # of(paid);
+/// ```
+///
+/// With the JavaScript client it applies itself when the user chooses: it submits the form the table sits in, as the
+/// filter row's button does, so the other filters are taken too, and the table shows the first page of the rows they
+/// keep. Without it, the button does ([`Filter::Buttons`]).
+///
+/// Its empty option, no filter, says the table's text `table-all`, «All», or another with [`all`](Self::all). Its
+/// `aria-label` is the column's header, or another text with [`label`](Self::label). The field is at
+/// `<table>:top:filters:<column's id>:field`.
+pub struct ChoiceFilter<S> {
+    field: Box<dyn Component<S>>,
+    all: Cow<'static, str>,
+    label: Option<Cow<'static, str>>,
+}
+
+impl<S: Send + Sync + 'static> ChoiceFilter<S> {
+    /// A filter of `choice`, a [`DropDownChoice::optional`](crate::DropDownChoice::optional), with its choices, their
+    /// renderer and their groups.
+    pub fn new<L, M, R, D, K, W, G>(choice: OptionalChoice<L, M, R, D, K, W, G>) -> Self
+    where
+        OptionalChoice<L, M, R, D, K, W, G>: Component<S> + 'static,
+    {
+        let field = choice.submit_on("change", |_: &mut S, cx| {
+            // From `<table>:top:filters:<column>:field` to the table.
+            let table = ancestor(cx.path(), 4);
+            cx.announce_to(Reach::Component(table), FilterApplied);
+        });
+        Self {
+            field: Box::new(field),
+            all: Cow::Borrowed("table-all"),
+            label: None,
+        }
+    }
+
+    /// A filter of yes or no, the table's texts `table-yes` and `table-no`, over the `Option<bool>` `lens` points at.
+    pub fn yes_or_no<L, K>(lens: L) -> Self
+    where
+        L: Binding<S, K, Value = Option<bool>> + 'static,
+        K: 'static,
+    {
+        Self::new(OptionalChoice::new(lens, |_: &S| vec![true, false]).renderer(YesOrNo))
+    }
+
+    /// The same filter, whose empty option says the text `key`: `every-status`, «Every status».
+    pub fn all(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+        self.all = key.into();
+        self
+    }
+
+    /// The same filter, whose field's `aria-label` is the text `key`, in place of the column's header.
+    pub fn label(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+        self.label = Some(key.into());
+        self
+    }
+}
+
+impl<S> Component<S> for ChoiceFilter<S> {
+    fn provide(&self, _state: &S, given: &mut Given<'_>) {
+        given.give(EmptyText(self.all.clone()));
+    }
+
+    fn render(&self, _markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let header = cx.given::<FilterHeaders>().and_then(|FilterHeaders(headers)| {
+            let column = cx.path().id()?;
+            let (_, header) = headers.iter().find(|(id, _)| id == column)?;
+            Some(header.as_str())
+        });
+        let attributes = match self.label.as_deref().or(header) {
+            Some(key) => vec![("aria-label", text(cx, key, None)?)],
+            None => Vec::new(),
+        };
+        let field = Attributed {
+            inner: self.field.as_ref(),
+            attributes,
+        };
+        cx.render_child("field", &field, part("choice"), state)
+    }
+
+    fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        (id == "field").then(|| Child::borrowed(self.field.as_ref(), part("choice")))
+    }
+
+    fn for_each_child(
+        &self,
+        _markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        visit("field", Child::borrowed(self.field.as_ref(), part("choice")))
+    }
+}
+
+/// Shows `true` and `false` as the table's texts for yes and no.
+struct YesOrNo;
+
+impl ChoiceRenderer<bool> for YesOrNo {
+    fn value(&self, choice: &bool) -> String {
+        choice.to_string()
+    }
+
+    fn label(&self, choice: &bool, cx: &RenderContext<'_>) -> String {
+        let key = if *choice { "table-yes" } else { "table-no" };
+        cx.text(key).unwrap_or_else(|_| key.to_owned())
     }
 }
 

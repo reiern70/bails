@@ -39,12 +39,12 @@
 //! # Filters
 //!
 //! A filter row ([`Toolbar::Filters`]) shows each column's filter under its header: a component that writes into the
-//! table's filter as a form's field does, such as a [`TextFilter`], through a lens into
-//! [`TableState::filter`]; and, under one column, the buttons that apply the filter from the first page and clear it
-//! ([`Filter::Buttons`]). Its fields are a form's (#9): the table sits in a [`Form`](crate::Form), whose submit takes
-//! their input, checks it and writes it into the filter, as Wicket's `FilterForm` does. The Enter key in a field
-//! submits the form with its first button, so a table whose filter buttons come first in the form applies its filter
-//! with it.
+//! table's filter as a form's field does, such as a [`TextFilter`], through a lens into [`TableState::filter`], or a
+//! [`ChoiceFilter`], a drop-down that applies itself; and, under one column, the buttons that apply the filter from
+//! the first page and clear it ([`Filter::Buttons`]). Its fields are a form's (#9): the table sits in a
+//! [`Form`](crate::Form), whose submit takes their input, checks it and writes it into the filter, as Wicket's
+//! `FilterForm` does. The Enter key in a field submits the form with its first button, so a table whose filter buttons
+//! come first in the form applies its filter with it.
 //!
 //! # Rows in markup of the page's own
 //!
@@ -157,16 +157,17 @@ use crate::form::Button;
 use crate::hooks::{HookContext, KeptRow, Presence, RowHooks, RowPresence};
 use crate::path::{find_each, key_search};
 use crate::{
-    Args, Child, Children, Component, ComponentPath, Constant, Container, Error, ErrorKind, EventContext, Keyed, Label,
-    Lens, Link, Markup, RenderContext, Result, Template, TextsBuilder, template,
+    Announcement, Args, Child, Children, Component, ComponentPath, Constant, Container, Error, ErrorKind, EventContext,
+    Given, Keyed, Label, Lens, Link, Markup, RenderContext, Result, Template, TextsBuilder, template,
 };
 
-pub use column::{Column, Filter, LinkColumn, PanelColumn, PropertyColumn, TextFilter};
+pub use column::{ChoiceFilter, Column, Filter, LinkColumn, PanelColumn, PropertyColumn, TextFilter};
 pub use navigator::{PageNavigation, PageRows, PagingNavigator};
 pub use sort::{SortHeader, SortLink};
 pub use state::{TableRows, TableState, last_page};
 pub use view::{DataView, GridCells, GridView};
 
+use column::{FilterApplied, FilterHeaders};
 use navigator::Pager;
 use sort::{aria_sort, order_class};
 
@@ -195,7 +196,7 @@ fn navigation_markup() -> &'static Markup {
 /// The part `id` of the cells: a cell's `<span>`, a link column's `<a>` or `<button>`, a header's link, a
 /// text filter's field, the filter row's buttons.
 fn part(id: &str) -> &'static Markup {
-    <PartsView<(), (), (), (), (), ()> as Template>::markup()
+    <PartsView<(), (), (), (), (), (), ()> as Template>::markup()
         .find(id)
         .unwrap_or_else(|| panic!("the template of the table's parts has no `{id}`"))
 }
@@ -499,6 +500,14 @@ where
 
     fn row_presence(&self) -> Option<&dyn RowPresence<S>> {
         (!self.row_hooks.is_empty()).then_some(self as &dyn RowPresence<S>)
+    }
+
+    /// A filter that applies itself says so once its form took the filters (#1390).
+    fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
+        announcement.hear(|FilterApplied, state, cx| {
+            self.change(state, cx, 0, |table| table.set_page(0));
+            Ok(())
+        });
     }
 
     fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
@@ -829,6 +838,14 @@ where
             Toolbar::Navigation => rows.pages() > 1,
             Toolbar::NoRecords => rows.count() == 0,
             Toolbar::Headers | Toolbar::Filters => true,
+        }
+    }
+
+    fn provide(&self, _state: &S, given: &mut Given<'_>) {
+        if self.kind == Toolbar::Filters {
+            let columns = self.table.columns.iter().filter(|column| column.filter().is_some());
+            let headers = columns.map(|column| (column.id().to_owned(), column.header().to_owned()));
+            given.give(FilterHeaders(headers.collect()));
         }
     }
 

@@ -76,6 +76,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `AjaxDownloadBehavior` | `EventContext::download` with a `Download`, `ComponentExt::on_downloaded`, `on_download_failed` |
 | `ListView`, `RepeatingView` | `ListView` (rows by key), `RepeatingView` |
 | `DataTable`, `SortableDataProvider`, `FilterToolbar` | `bails::table::DataTable`, `DataProvider`, `Toolbar::Filters` |
+| `TextFilter`, `ChoiceFilter`, `GoAndClearFilter` | `TextFilter`, `ChoiceFilter` and `Filter::Buttons`, of `bails::table` |
 | `DataView`, `GridView`, `PagingNavigator`, `OrderByLink`, `OrderByBorder` | `DataView`, `GridView`, `PagingNavigator`, `SortLink`, `SortHeader`, of `bails::table` |
 | A `DataTable` with a `ModalDialog` to create, edit and delete, wired by hand | `antilia_widgets::crud::Crud` over a `CrudProvider` |
 | Advanced Widgets' `ThemeEditorPanel` | `antilia_widgets::theme_editor::ThemeEditor`, rendered on the server with no script, the theme in the page state |
@@ -1707,6 +1708,21 @@ The paging, the sort and the filter are kept in the page's state (a `TableState`
 by a `DataProvider` (`count`, `rows` for a page of them sorted and filtered, `row` for one by key), never
 stored. The table writes Wicket's CSS classes (`navigator`, `headers`,
 `wicket_orderUp`…), so a style sheet made for Wicket's table dresses it.
+
+A column's filter is a `TextFilter`, a `ChoiceFilter` or a component of the application's (#1390). A `ChoiceFilter` is
+the drop-down of `ChoiceFilteredPropertyColumn`, which applies itself as the user chooses, and `yes_or_no` one of an
+`Option<bool>`:
+
+```rust
+let status = ChoiceFilter::new(DropDownChoice::optional(
+    lens!(Shown => orders.filter.status),
+    |_: &Shown| vec!["new".to_owned(), "sent".to_owned()],
+))
+.all("every-status");
+let paid = ChoiceFilter::yes_or_no(lens!(Shown => orders.filter.paid));
+```
+
+From the documentation of [`crates/bails/src/table/column.rs`](../crates/bails/src/table/column.rs).
 
 In markup of the page's own, a `DataView` repeats the rows, a `PagingNavigator` turns their pages and a `SortLink`
 sorts them, with a `SortHeader` for the `<th>` around it (#1388): Wicket's `OrderByLink` and `OrderByBorder`, over the
