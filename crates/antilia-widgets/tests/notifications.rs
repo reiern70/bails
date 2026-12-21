@@ -4,9 +4,9 @@
 //! new render beside those shown; the notifications handlers send, as calls of the widgets' own module; a page
 //! without JavaScript, which shows them and loads its next version without them; and the markup of each state the
 //! server writes is that of the contract of `@antilia/rendered` (#400). A kind of the application's own, with its
-//! class, icon and title, a notification of markup the server writes in the Ajax answer alone, and closing them all
-//! (#405). A notification the user cannot close, and a kind without an icon (#442). A stack in each place, and a
-//! notification in a place of its own (#461).
+//! class, icon and title, a notification of markup the server writes in the Ajax answer, or in the page after a
+//! redirect or without JavaScript (#1025), and closing them all (#405). A notification the user cannot close, and a
+//! kind without an icon (#442). A stack in each place, and a notification in a place of its own (#461).
 
 mod markup_contract;
 
@@ -15,7 +15,10 @@ use std::collections::BTreeSet;
 use antilia_widgets::{Kind, Look, Notification, Notifications, NotifyExt, Position, WidgetTextsExt, WidgetsExt};
 use bails::form::Level;
 use bails::html::TrustedHtml;
-use bails::{App, Button, Component, Form, Link, Mode, Page, PageContext, Result, TextField, lens, template};
+use bails::{
+    App, Button, Component, Form, Link, Mode, Page, PageContext, Result, SealedSessionStore, SealingKey, TextField,
+    lens, template,
+};
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -143,6 +146,18 @@ impl Page for NoticesPage {
                 let html = TrustedHtml::trust("<i>Bare</i>");
                 cx.notify_with(Notification::markup(Level::Info, html).kind("bare").closable(false));
                 cx.notify(Level::Info, "Closable.");
+            }),
+            away: Link::new(|_: &mut Notices, cx| {
+                let html = TrustedHtml::trust("<b>Moved</b>.");
+                cx.notify_with(Notification::markup(Level::Info, html).title("<Away>").kind("note"));
+                cx.notify(Level::Info, "Plain <b>text</b>.");
+                let setup = Setup {
+                    kinds: true,
+                    ..Setup::default()
+                };
+                if let Err(error) = cx.redirect::<NoticesPage>(setup) {
+                    cx.fail(error);
+                }
             }),
             placed: Link::new(|_: &mut Notices, cx| {
                 cx.info("Hello <b>you</b>.");
@@ -607,7 +622,7 @@ async fn a_kind_whose_name_is_no_name_fails_the_render() {
 }
 
 #[tokio::test]
-async fn a_notification_of_markup_is_written_by_the_server_in_the_ajax_answer_alone() {
+async fn a_notification_of_markup_is_written_by_the_server_in_the_ajax_answer_once() {
     let mut tester = notices(Setup {
         kinds: true,
         ..Setup::default()
@@ -648,6 +663,57 @@ async fn a_notification_of_markup_is_written_by_the_server_in_the_ajax_answer_al
     assert_eq!(
         written(&incoming(&tester, "notifications")),
         [("info".to_owned(), "Hello.".to_owned())]
+    );
+}
+
+/// What the page after the redirect of `away` shows, once.
+async fn assert_shown_after_a_redirect(mut tester: Tester) {
+    tester.click("away").await;
+    let html = incoming(&tester, "notifications");
+    assert_eq!(
+        written(&html),
+        [
+            ("info".to_owned(), "Plain &lt;b&gt;text&lt;/b&gt;.".to_owned()),
+            ("note".to_owned(), "<b>Moved</b>.".to_owned()),
+        ],
+        "{html}"
+    );
+    assert!(html.contains(">&lt;Away&gt;</span>"), "{html}");
+    tester.reload().await;
+    assert!(written(&incoming(&tester, "notifications")).is_empty(), "once");
+}
+
+#[tokio::test]
+async fn a_notification_of_markup_shows_in_the_page_after_a_redirect_once() {
+    assert_shown_after_a_redirect(notices(Setup::default()).await).await;
+
+    let mut tester = notices(Setup::default()).await;
+    tester.set_javascript(false);
+    assert_shown_after_a_redirect(tester).await;
+}
+
+#[tokio::test]
+async fn a_notification_of_markup_kept_in_a_sealed_cookie_shows_after_a_redirect() {
+    let app = App::builder()
+        .mode(Mode::Development)
+        .session_store(SealedSessionStore::signed(vec![SealingKey::generate(1)]))
+        .mount::<NoticesPage>("/notices")
+        .widgets()
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<NoticesPage>(Setup::default()).await;
+    assert_shown_after_a_redirect(tester).await;
+}
+
+#[tokio::test]
+async fn without_javascript_a_notification_of_markup_shows_in_the_page_s_next_version() {
+    let mut tester = notices(Setup::default()).await;
+    tester.set_javascript(false);
+    tester.click("placed").await;
+    let html = incoming(&tester, "notifications");
+    assert!(
+        written(&html).contains(&("warning".to_owned(), "Mind the stairs.".to_owned())),
+        "{html}"
     );
 }
 
@@ -916,8 +982,8 @@ async fn a_notification_the_user_cannot_close_is_written_by_the_server_without_a
         written(&written_now),
         [
             ("info".to_owned(), "Closable.".to_owned()),
-            ("warning".to_owned(), "Wait &lt;b&gt;here&lt;/b&gt;.".to_owned()),
             ("bare".to_owned(), "<i>Bare</i>".to_owned()),
+            ("warning".to_owned(), "Wait &lt;b&gt;here&lt;/b&gt;.".to_owned()),
         ],
         "{written_now}"
     );
