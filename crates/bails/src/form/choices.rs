@@ -1,6 +1,7 @@
 //! The groups of choices (#211): [`RadioChoice`], one of a list as radio buttons, and [`CheckBoxMultipleChoice`],
 //! several of a list as check boxes, as Wicket's.
 
+use std::collections::HashSet;
 use std::future::ready;
 use std::marker::PhantomData;
 
@@ -154,7 +155,7 @@ where
         let choices = self.choices.get(state);
         let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
         let held = self.lens.read(state, |value| self.renderer.value(value));
-        let chosen = Vec::from_iter(disabled.shown_one(cx.input(), held));
+        let chosen = HashSet::from_iter(disabled.shown_one(cx.input(), held));
         render_group(
             markup,
             cx,
@@ -445,7 +446,7 @@ impl<L, M, R, D, K, W> CheckBoxMultipleChoice<L, M, R, D, K, W> {
         let choices = self.choices.get(state);
         let disabled = DisabledValues::of(&choices, state, &self.renderer, disabled);
         let held = self.held(state);
-        let taken = disabled.take_several(input.iter().map(String::as_str).collect(), &held)?;
+        let taken = disabled.take_several(input.iter().map(String::as_str), &held)?;
         if taken.is_empty() && (self.required || cx.is_required()) {
             return Err(ValidationError::required());
         }
@@ -453,16 +454,14 @@ impl<L, M, R, D, K, W> CheckBoxMultipleChoice<L, M, R, D, K, W> {
             .into_iter()
             .map(|choice| (self.renderer.value(&choice), choice))
             .collect();
-        if taken
-            .iter()
-            .any(|taken| choices.iter().all(|(value, _)| value != taken))
-        {
+        let known: HashSet<&str> = choices.iter().map(|(value, _)| value.as_str()).collect();
+        if !taken.is_subset(&known) {
             return Err(ValidationError::new("not-a-choice"));
         }
         let none = taken.is_empty();
         let chosen = choices
             .into_iter()
-            .filter(|(value, _)| taken.contains(&value.as_str()))
+            .filter(|(value, _)| taken.contains(value.as_str()))
             .map(|(_, choice)| choice)
             .collect();
         if !none {
@@ -510,7 +509,7 @@ fn render_group<'c, T: 'c, R: ChoiceRenderer<T>>(
     cx: &mut RenderContext<'_>,
     group: &Group,
     choices: impl Iterator<Item = (String, &'c T)>,
-    chosen: &[String],
+    chosen: &HashSet<String>,
     disabled: &DisabledValues,
     renderer: &R,
 ) -> Result<()> {

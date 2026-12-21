@@ -1,6 +1,7 @@
 //! The drop-down choice that writes its empty option itself (#1157): [`OptionalChoice`].
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::future::ready;
 
 use super::fields::{expect_element, render_select};
@@ -176,7 +177,7 @@ where
         let disabled = DisabledOrGrouped(&field.disabled, &field.groups);
         let disabled = DisabledValues::of(&choices, state, &field.renderer, &disabled);
         // A value that is no choice any more shows none chosen, as the browser would choose the first.
-        let chosen: Vec<String> = disabled
+        let chosen: HashSet<String> = disabled
             .shown_one(cx.input(), self.held(state))
             .into_iter()
             .filter(|chosen| choices.iter().any(|choice| field.renderer.value(choice) == *chosen))

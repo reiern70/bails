@@ -48,6 +48,7 @@
 //! hold, is the error `not-a-choice`, whatever the browser sent; [required](Dropdown::required)
 //! fields refuse no choice at all with `required`.
 
+use std::collections::HashSet;
 use std::future::ready;
 use std::marker::PhantomData;
 
@@ -266,7 +267,7 @@ impl<M, R, G, D> Choices<M, R, G, D> {
         let chosen = if multiple {
             disabled.shown_several(cx.input(), held)
         } else {
-            Vec::from_iter(disabled.shown_one(cx.input(), held.into_iter().next()))
+            HashSet::from_iter(disabled.shown_one(cx.input(), held.into_iter().next()))
         };
         let entries: Vec<Entry> = choices
             .iter()
@@ -1167,18 +1168,19 @@ impl<L, M, R, G, D, K> MultiDropdown<L, M, R, G, D, K> {
         let disabled = DisabledValues::of(&choices, state, &self.list.renderer, &self.list.disabled);
         let held = self.held(state);
         let sent = input.iter().map(String::as_str).filter(|value| !value.is_empty());
-        let taken = disabled.take_several(sent.collect(), &held)?;
+        let taken = disabled.take_several(sent, &held)?;
         if taken.is_empty() && (required || self.list.required) {
             return Err(input::required());
         }
         let values: Vec<String> = choices.iter().map(|choice| self.list.renderer.value(choice)).collect();
-        if taken.iter().any(|value| !values.iter().any(|known| known == value)) {
+        let known: HashSet<&str> = values.iter().map(String::as_str).collect();
+        if !taken.is_subset(&known) {
             return Err(ValidationError::new("not-a-choice"));
         }
         let chosen = choices
             .into_iter()
             .zip(values)
-            .filter(|(_, value)| taken.contains(&value.as_str()))
+            .filter(|(_, value)| taken.contains(value.as_str()))
             .map(|(choice, _)| choice)
             .collect();
         self.lens.write(state, chosen);

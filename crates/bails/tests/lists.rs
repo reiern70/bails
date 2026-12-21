@@ -201,6 +201,17 @@ async fn a_value_that_is_none_of_the_choices_is_refused() {
 }
 
 #[tokio::test]
+async fn a_value_sent_many_times_is_chosen_once() {
+    let mut tester = started().await;
+
+    let mut values = vec![("size", "M"), ("sauces", "salt"), ("save", "")];
+    values.extend([("toppings", "Olives"), ("toppings", "Ham"), ("toppings", "Cheese")].repeat(100));
+    tester.fire_with("order", "submit", &values).await;
+
+    tester.assert_text("summary", "\"M\" Paper [\"Cheese\", \"Ham\", \"Olives\"] {Salt} 1");
+}
+
+#[tokio::test]
 async fn an_ajax_behavior_takes_every_value_the_event_brings() {
     let mut tester = started().await;
 
