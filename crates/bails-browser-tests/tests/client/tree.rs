@@ -330,6 +330,8 @@ async fn a_json_tree_loads_a_branchs_children_once_builds_them_as_text_and_the_s
     tab.click("#bails-json li[data-key=ferns] button[data-antilia-tree-action]")
         .await;
     tab.wait_for(&format!("{CHOSEN} === 'info class'")).await;
+    tab.run("window.before = document.querySelector('meta[name=bails-state]').content")
+        .await;
     tab.click("#bails-json li[data-key=animals] > .antilia-tree-row > .antilia-tree-toggle")
         .await;
     tab.wait_for(&format!(
@@ -337,6 +339,8 @@ async fn a_json_tree_loads_a_branchs_children_once_builds_them_as_text_and_the_s
         shown("json")
     ))
     .await;
+    tab.wait_for("document.querySelector('meta[name=bails-state]').content !== window.before")
+        .await;
     let answers = server.wait_for_answers(6).await;
     assert!(
         answers.iter().all(|answer| {
