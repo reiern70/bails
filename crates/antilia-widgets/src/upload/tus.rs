@@ -73,10 +73,13 @@ impl Resource for Start {
 /// Where an upload's pieces go: below the path of the starts, by its id.
 pub(crate) struct Piece;
 
-/// The parameters of an upload's URL: its id.
+/// The parameters of an upload's URL: its id, and the grant the uploader adds, which lets the owner's other sessions
+/// go on with it.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct PieceParams {
     pub(crate) id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) grant: Option<String>,
 }
 
 impl Resource for Piece {
@@ -176,7 +179,7 @@ fn speaks_tus(cx: &ResourceContext<'_>) -> std::result::Result<(), Refused> {
 
 /// When `record` expires, as `Upload-Expires` writes it.
 fn expires(uploads: &Uploads, record: &UploadRecord) -> String {
-    let at = record.touched.saturating_add(uploads.inner.expiry.as_secs());
+    let at = uploads.expires(record);
     httpdate::fmt_http_date(SystemTime::UNIX_EPOCH + Duration::from_secs(at))
 }
 
@@ -263,6 +266,7 @@ fn start(uploads: &Uploads, params: StartParams, cx: &ResourceContext<'_>) -> An
     let location = cx
         .url_of_resource::<Piece>(&PieceParams {
             id: record.id.to_string(),
+            grant: None,
         })
         .map_err(|error| {
             tracing::warn!("{error}");
@@ -290,7 +294,14 @@ fn piece(uploads: &Uploads, params: &PieceParams, cx: &ResourceContext<'_>) -> A
     let gone = || plain(StatusCode::NOT_FOUND, "there is no such upload");
     let id = UploadId::parse(&params.id).ok_or_else(gone)?;
     let session = cx.session_key().map(|key| key.to_string());
-    let mine = |record: &UploadRecord| Some(&record.session) == session.as_ref() && !uploads.expired(record, now());
+    let grant = session
+        .as_deref()
+        .zip(params.grant.as_deref())
+        .and_then(|(session, grant)| Grant::open(grant, uploads.key(), session));
+    let mine = |record: &UploadRecord| {
+        (Some(&record.session) == session.as_ref() || grant.as_ref().is_some_and(|grant| grant.goes_on_with(record)))
+            && !uploads.expired(record, now())
+    };
     let record = uploads.store().record(&id).map_err(|error| failed(&error))?;
     let record = record.filter(mine).ok_or_else(gone)?;
     if method == Method::HEAD {
