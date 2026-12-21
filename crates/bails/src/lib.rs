@@ -195,6 +195,7 @@ mod page_answer;
 pub mod path;
 pub mod popup;
 pub mod push;
+mod recording;
 pub mod request_body;
 mod reread;
 pub mod resource;

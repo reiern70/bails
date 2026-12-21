@@ -2363,6 +2363,7 @@ export class Client {
 		}
 		this.#subscribe();
 		this.#syncTimers();
+		this.topics.publish(Topic.LAZY_SUCCESS, answer);
 	}
 
 	/**

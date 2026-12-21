@@ -5,10 +5,13 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
-use bails::ajax::AJAX_HEADER;
+use bails::ajax::{AJAX_HEADER, DebugComponent, DebugRender};
 use bails::app::PeerAddress;
-use bails::{App, AppBuilder, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{
+    App, AppBuilder, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template,
+};
 use bails_test::Tester;
 use bytes::Bytes;
 use http::header::{CONTENT_TYPE, COOKIE, HOST, ORIGIN, SET_COOKIE};
@@ -361,4 +364,128 @@ async fn development_serves_the_aids_only_to_the_machines_near_it() {
             );
         }
     }
+}
+
+#[template("templates/debug_panel.html")]
+struct PanelView;
+
+struct PanelPage;
+
+impl Page for PanelPage {
+    type Params = ();
+    type State = Count;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Count> {
+        Ok(Count(0))
+    }
+
+    fn build(_count: &Count) -> Box<dyn Component<Count>> {
+        Box::new(PanelView {
+            group: Container::new(panel_view::Group {
+                secret: Label::new(|_: &Count| {
+                    std::thread::sleep(Duration::from_millis(5));
+                    "what the page shows"
+                }),
+                off: Link::new(|_: &mut Count, _| {}).enabled_when(|_: &Count| false),
+            })
+            .with_markup_id(),
+            hidden: Label::new(|_: &Count| "x").visible_when(|_: &Count| false),
+            reason: Label::new(|_: &Count| "x").visible_when(|_: &Count| false),
+            beside: Label::new(|_: &Count| "x"),
+            renew: Link::new(|_: &mut Count, cx| cx.add("group")),
+        })
+    }
+}
+
+fn panel_builder(mode: Mode) -> AppBuilder {
+    App::builder().mount::<PanelPage>("/panel").mode(mode)
+}
+
+fn paths(render: &DebugRender) -> Vec<&str> {
+    render
+        .components
+        .iter()
+        .map(|component| component.path.as_str())
+        .collect()
+}
+
+fn at<'a>(render: &'a DebugRender, path: &str) -> &'a DebugComponent {
+    render
+        .components
+        .iter()
+        .find(|component| component.path == path)
+        .unwrap_or_else(|| panic!("no `{path}` in {render:?}"))
+}
+
+#[tokio::test]
+async fn the_panel_tells_the_components_rendered_and_what_each_took() {
+    let mut tester = Tester::new(panel_builder(Mode::Development).debug_bar(true).build());
+    tester.start::<PanelPage>(()).await;
+    let html = tester.html().to_owned();
+    let json = attribute(debug_meta(&html).expect("the aids' meta"), "data-rendered")
+        .expect("the components")
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    assert!(!json.contains("what the page shows"), "{json}");
+    let page: DebugRender = serde_json::from_str(&json).unwrap();
+
+    assert_eq!(
+        paths(&page),
+        [
+            "",
+            "group",
+            "group:secret",
+            "group:off",
+            "hidden",
+            "reason",
+            "beside",
+            "renew"
+        ]
+    );
+    assert_eq!(page.left_out, 0);
+    assert!(
+        at(&page, "").type_name.starts_with("debug_aids::PanelView<"),
+        "{page:?}"
+    );
+    assert!(at(&page, "").location.ends_with("debug_panel.html"), "{page:?}");
+    let secret = at(&page, "group:secret");
+    assert!(secret.type_name.contains("Label"), "{secret:?}");
+    assert!(secret.location.ends_with("debug_panel.html:5:23"), "{secret:?}");
+    assert!(secret.visible && secret.enabled && secret.own >= 5000, "{secret:?}");
+    let group = at(&page, "group");
+    assert!(group.time >= secret.time && group.own < group.time, "{group:?}");
+    assert!(at(&page, "").time >= group.time, "{page:?}");
+    let off = at(&page, "group:off");
+    assert!(off.visible && !off.enabled, "{off:?}");
+    // Those of a hidden enclosure are not rendered, whatever their own rules say.
+    for path in ["hidden", "reason", "beside"] {
+        assert!(!at(&page, path).visible, "{path}: {page:?}");
+    }
+
+    // An event's answer tells those it rendered alone.
+    tester.click("renew").await;
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    let rendered = answer.rendered.as_ref().expect("the components");
+    assert_eq!(paths(rendered), ["group", "group:secret", "group:off"]);
+    assert!(at(rendered, "group").time >= 5000, "{rendered:?}");
+}
+
+#[tokio::test]
+async fn the_components_are_told_with_the_bar_alone_and_never_in_production() {
+    for app in [
+        panel_builder(Mode::Development).client_log(true).build(),
+        panel_builder(Mode::Production).debug_bar(true).build(),
+    ] {
+        let mut tester = Tester::new(app);
+        tester.start::<PanelPage>(()).await;
+        tester
+            .assert_not_contains("data-rendered")
+            .assert_not_contains("debug_panel.html");
+    }
+    let mut tester = Tester::new(panel_builder(Mode::Development).client_log(true).build());
+    tester.start::<PanelPage>(()).await;
+    tester.click("renew").await;
+    assert_eq!(tester.ajax_answer().expect("an Ajax answer").rendered, None);
 }

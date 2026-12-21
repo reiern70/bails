@@ -44,6 +44,83 @@
 	outline: 1px solid #fbbf24;
 }
 
+.bails-debug-bar button[aria-pressed='true'],
+.bails-debug-bar button[aria-expanded='true'] {
+	background: #374151;
+}
+
+.bails-debug-panel {
+	position: fixed;
+	right: 0.5rem;
+	bottom: 3rem;
+	z-index: 1;
+	box-sizing: border-box;
+	width: min(70rem, calc(100vw - 1rem));
+	max-height: 45vh;
+	overflow: auto;
+	padding: 0.5em;
+	border-radius: 0.4em;
+	background: #1f2937;
+	box-shadow: 0 2px 8px rgb(0 0 0 / 25%);
+}
+
+.bails-debug-panel[hidden] {
+	display: none;
+}
+
+.bails-debug-panel table {
+	width: 100%;
+	margin: 0.4em 0 0;
+	border-collapse: collapse;
+}
+
+.bails-debug-panel :is(th, td) {
+	padding: 0.1em 0.5em;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	vertical-align: top;
+}
+
+.bails-debug-panel :is(th, td):first-child {
+	white-space: pre;
+}
+
+.bails-debug-panel :is(th, td):is(:nth-child(4), :nth-child(5)) {
+	text-align: right;
+	white-space: nowrap;
+}
+
+.bails-debug-panel th {
+	color: #9ca3af;
+}
+
+.bails-debug-panel tbody tr:hover {
+	background: #374151;
+}
+
+.bails-debug-panel .bails-debug-latest td:is(:nth-child(4), :nth-child(5)) {
+	color: #fbbf24;
+}
+
+.bails-debug-panel .bails-debug-off {
+	opacity: 0.6;
+}
+
+.bails-debug-pick {
+	position: fixed;
+	inset: 0;
+	z-index: 2;
+	cursor: crosshair;
+}
+
+.bails-debug-mark {
+	outline: 2px solid #f59e0b !important;
+	outline-offset: 1px !important;
+}
+
 @media print {
 	.bails-debug-bar {
 		display: none;

@@ -923,7 +923,11 @@ impl AppBuilder {
     /// bottom of the page, the size of the page's state as the store keeps it, the size of the session's data, and
     /// the page's version, after every event too. Off by default.
     ///
-    /// It shows sizes and the version only, never an id, a token or what the session holds. Its script and style
+    /// Its panel shows the components rendered: their paths, types and places in the templates, whether they are
+    /// visible and enabled, and the time each took, the slowest first when asked; it marks a component's element in the
+    /// page, and finds the component of an element picked there (#1394).
+    ///
+    /// It never shows a token, or what the state, the session or the components hold. Its script and style
     /// sheet are Bails' own, served only to an application in development mode that asks for an aid, and so only to
     /// the machines near it (#272); the bar keeps to the default Content Security Policy (#183). The sizes come in a
     /// `<meta>` of the page, and in the [`debug`](crate::ajax::AjaxResponse::debug) of each event's answer.

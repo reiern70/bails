@@ -40,6 +40,7 @@ use crate::markup::{
     StaticElement,
 };
 use crate::push::Topic;
+use crate::recording::Recording;
 use crate::text::Scope;
 use crate::{
     AjaxAttributesContext, AjaxRequestListener, Announcement, Answer, Args, BoxFuture, ComponentPath, DataPage, Error,
@@ -1333,6 +1334,8 @@ pub struct RenderContext<'r> {
     poll: std::time::Duration,
     /// The path of the lazy panel whose content the render loads (#771).
     lazy: Option<ComponentPath>,
+    /// What the debug bar's panel shows of the render (#1394).
+    recording: Option<&'r Recording>,
 }
 
 /// A form being rendered (#124).
@@ -1518,7 +1521,14 @@ impl<'r> RenderContext<'r> {
             unguarded: false,
             poll: crate::reread::POLL_INTERVAL,
             lazy: None,
+            recording: None,
         }
+    }
+
+    /// Tells `recording` each component rendered (#1394).
+    pub(crate) fn with_recording(mut self, recording: Option<&'r Recording>) -> Self {
+        self.recording = recording;
+        self
     }
 
     /// Looks at the files of the templates again at most once per `poll`, in [`Mode::Development`] (#255).
@@ -1778,11 +1788,25 @@ impl<'r> RenderContext<'r> {
         // The templates' structs give their forms in the page's language while it renders (#245).
         let _chosen = crate::markup::choosing(self.locale(), self.style());
         self.head.set_locale(self.locale().clone(), self.style().cloned());
+        if let Some(recording) = self.recording {
+            recording.start("", root.type_name(), "");
+        }
+        let result = self.render_root_configured(root, state);
+        if let Some(recording) = self.recording {
+            recording.finish();
+        }
+        result
+    }
+
+    fn render_root_configured<S>(&mut self, root: &dyn Component<S>, state: &S) -> Result<()> {
         let configured = crate::configure::configured_in(Some(&self.configured), root, self.path.as_str(), state);
+        self.enabled = self.enabled && configured.is_enabled();
+        if let Some(recording) = self.recording {
+            recording.configured(configured.is_visible(), self.enabled);
+        }
         if !configured.is_visible() {
             return Ok(());
         }
-        self.enabled = self.enabled && configured.is_enabled();
         root.rendering(state, crate::hooks::Stage::Before, self);
         root.head(state, &mut self.head)?;
         let around = self.given.len();
@@ -2493,8 +2517,14 @@ impl<'r> RenderContext<'r> {
         let row = address == self.markup;
         self.scope.push(row);
         let parent = std::mem::replace(&mut self.markup, address);
+        if let Some(recording) = self.recording {
+            recording.start(self.path.as_str(), component.type_name(), markup.location());
+        }
         let configured = crate::configure::configured_in(Some(&self.configured), component, self.path.as_str(), state);
         let visible = (!self.enclosed.is_empty() && self.enclosed.contains(&self.path)) || configured.is_visible();
+        if let Some(recording) = self.recording {
+            recording.configured(visible, self.enabled && configured.is_enabled());
+        }
         if !row
             && markup.is_labelled()
             && let Some(labels) = &mut self.labels
@@ -2580,6 +2610,9 @@ impl<'r> RenderContext<'r> {
             }
             Ok(())
         };
+        if let Some(recording) = self.recording {
+            recording.finish();
+        }
         self.markup = parent;
         self.scope.pop();
         self.changes.clear();
@@ -2684,6 +2717,9 @@ impl<'r> RenderContext<'r> {
         let template = markup.element().is_none() && !std::ptr::eq(markup, Markup::empty());
         if template {
             self.scope.enter(markup);
+            if let Some(recording) = self.recording {
+                recording.template(markup.location());
+            }
         }
         let result = if template {
             self.render_head(markup)
@@ -3002,6 +3038,9 @@ impl<'r> RenderContext<'r> {
             .map(|element| self.enclosure_id(enclosure, element))
             .transpose()?;
         if !shows {
+            if let Some(recording) = self.recording {
+                self.record_hidden(recording, enclosure.body(), children);
+            }
             if let Some(id) = &id {
                 self.write_enclosure_placeholder(id);
             }
@@ -3031,6 +3070,22 @@ impl<'r> RenderContext<'r> {
         }
         self.enclosed.truncate(mark);
         result.map(|()| id)
+    }
+
+    /// Tells `recording` the components of `body`, which a hidden enclosure holds, with ids among `children` (#1394).
+    fn record_hidden<S>(&self, recording: &Recording, body: &[Node], children: &dyn Children<S>) {
+        for node in body {
+            match node {
+                Node::Child(child) => {
+                    if let Some(component) = children.get(child.id()) {
+                        let path = below(self.path.as_str(), child.id());
+                        recording.hidden(&path, component.type_name(), child.location(), self.enabled);
+                    }
+                }
+                Node::Enclosure(enclosure) => self.record_hidden(recording, enclosure.body(), children),
+                _ => {}
+            }
+        }
     }
 
     /// Whether the child of `enclosure`, whose ids are among `children`, shows: it and the components on the way to
