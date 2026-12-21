@@ -530,6 +530,7 @@ antilia-rich-text-editor-plain-code = Klartext
 antilia-rich-text-editor-heading = Überschrift { $level }
 antilia-rich-text-editor-default-color = Standard
 antilia-rich-text-editor-no-background = Keine
+antilia-rich-text-editor-recent-colors = Zuletzt verwendet
 antilia-rich-text-editor-color-gray = Grau
 antilia-rich-text-editor-color-brown = Braun
 antilia-rich-text-editor-color-red = Rot
