@@ -2221,7 +2221,7 @@ async fn render<P: DataPage>(
         app,
         route,
         exchange,
-        (&loaded, root.as_ref()),
+        (&loaded, &root),
         (&base, &urls),
         (at, size),
         feedback,
@@ -2268,7 +2268,7 @@ async fn stateless<P: DataPage>(
         app,
         route,
         exchange,
-        (&page, root.as_ref()),
+        (&page, &root),
         (&base, &urls),
         (at, 0),
         &feedback,
@@ -2331,7 +2331,7 @@ fn draw<P: DataPage>(
     app: &Inner,
     route: &Route,
     exchange: &Exchange,
-    (page, root): (&Loaded<P::State, P::Data>, &dyn Component<Loaded<P::State, P::Data>>),
+    (page, root): (&Loaded<P::State, P::Data>, &Tree<P>),
     (base, urls): (&str, &Urls<'_>),
     (at, size): ((InstanceId, u32), usize),
     feedback: &Feedback,
@@ -2339,7 +2339,7 @@ fn draw<P: DataPage>(
 ) -> Result<Response<Body>> {
     let kept = urls.kept();
     let context = PageContext::new(exchange, &app.routes, P::template());
-    let panels = Panels::of_page(root, page, (context.locale().clone(), context.style()));
+    let panels = Panels::of_page(root.as_ref(), page, (context.locale().clone(), context.style()));
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, urls.events())
         .with_poll(app.poll_interval)
         .with_size_hint(route.size_hint())
@@ -2352,7 +2352,7 @@ fn draw<P: DataPage>(
         .with_page(PageContext::new(exchange, &app.routes, P::template()))
         .with_nonce(exchange.nonce())
         .whole_page();
-    cx.render_root(root, page)?;
+    cx.render_root(root.as_ref(), page)?;
     if let Some(broken) = urls.broken::<P>() {
         return Err(broken);
     }
