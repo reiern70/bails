@@ -3,13 +3,16 @@
 //! [`FileParts`](crate::form::FileParts).
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use bytes::Bytes;
 use http::request::Parts;
 
 use super::renders::Spent;
+use super::upload_status::Counted;
 use super::{Exchange, Failure, Inner, security};
-use crate::ajax::{STATE_FIELD, TOKEN_FIELD};
+use crate::ajax::{STATE_FIELD, TOKEN_FIELD, UPLOAD_FIELD};
 use crate::form::uploaded_human_size as human_size;
 use crate::form::{
     FileLimits, FilePart, FileSink, GRANT_SEPARATOR, Spool, Stop, UploadedFiles, ValidationError, file_keys,
@@ -40,6 +43,8 @@ pub(crate) struct Submitted {
     pub(crate) files: UploadedFiles,
     pub(crate) instances: Vec<InstanceId>,
     pub(crate) spent: Option<SpentEarly>,
+    /// The upload, counted until its submit is handled (#1347).
+    pub(crate) counted: Option<Counted>,
 }
 
 /// The render a body with files spent before the files' bytes came (#176), with the version it is of.
@@ -59,6 +64,7 @@ impl Submitted {
             files: UploadedFiles::default(),
             instances: Vec::new(),
             spent: None,
+            counted: None,
         }
     }
 }
@@ -117,6 +123,8 @@ impl Inner {
             .saturating_add(self.file_limit)
             .saturating_add(HEADROOM);
         let stream = self.unread_slowed(exchange, body).stream(whole)?;
+        let read = Arc::new(AtomicU64::new(0));
+        let stream = stream.telling(Arc::clone(&read));
         let declared = stream.declared();
         let bounds = Bounds {
             parts: MAX_PARTS,
@@ -136,6 +144,7 @@ impl Inner {
         let mut file_count = 0usize;
         let mut session: Option<SessionKey> = None;
         let mut spent: Option<SpentEarly> = None;
+        let mut counted: Option<Counted> = None;
         // Whether the body's length says its files cannot fit in the room left (#307), so none is kept.
         let mut crowded = false;
 
@@ -185,6 +194,14 @@ impl Inner {
                         spent = Some(early);
                     }
                     crowded = self.crowded(declared, &key);
+                    counted = fields
+                        .iter()
+                        .find(|(name, _)| name == UPLOAD_FIELD)
+                        .zip(declared)
+                        .and_then(|((_, id), total)| {
+                            let session = exchange.session_id();
+                            self.uploads_read.count(&session, id, Arc::clone(&read), total)
+                        });
                     session.insert(key).clone()
                 }
             };
@@ -324,6 +341,7 @@ impl Inner {
             files: UploadedFiles::new(kept),
             instances,
             spent,
+            counted,
         })
     }
 

@@ -340,6 +340,20 @@ impl Drop for Server {
     }
 }
 
+/// The most bytes of a request's body the application gets at once.
+const PIECE: usize = 16 * 1024;
+
+/// `body` in pieces, as a connection gives it.
+fn pieces(mut body: Bytes) -> Body {
+    if body.len() <= PIECE {
+        return Body::from(body);
+    }
+    Body::from_stream(futures_util::stream::iter(std::iter::from_fn(move || {
+        let piece = body.split_to(body.len().min(PIECE));
+        (!piece.is_empty()).then_some(Ok::<_, std::convert::Infallible>(piece))
+    })))
+}
+
 async fn log_and_hold(shared: Arc<Shared>, request: Request, next: Next) -> Response {
     let (parts, body) = request.into_parts();
     let read = to_bytes(body, usize::MAX).await;
@@ -373,7 +387,7 @@ async fn log_and_hold(shared: Arc<Shared>, request: Request, next: Next) -> Resp
         shared.gate.acquire().await.expect("the gate is never closed").forget();
     }
 
-    let response = next.run(Request::from_parts(parts, Body::from(body))).await;
+    let response = next.run(Request::from_parts(parts, pieces(body))).await;
 
     let (parts, body) = response.into_parts();
     let events = parts

@@ -542,6 +542,8 @@ pub enum Resolved {
     Asset,
     /// The error page of a failed Ajax request (#1138).
     AjaxError,
+    /// How much of an upload the server read (#1347).
+    UploadStatus,
     /// A page's stream of pushes (#13).
     Push,
     /// A page's socket (#14).

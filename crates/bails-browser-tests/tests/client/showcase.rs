@@ -860,7 +860,26 @@ async fn a_form_posted_whole_stays_while_its_files_break_a_limit_and_shows_its_b
     assert_eq!(posts(), 0, "no byte of the file went");
     assert!(tab.eval::<bool>("window.unloaded === false").await, "the page stays");
 
+    // The tests' server takes the whole body before the application reads it, at the speed chosen here.
+    tab.click(&by_id("bails-speed:upload-control-toggle")).await;
+    tab.click(&by_id("bails-speed:upload-control-option-3")).await;
+    tab.wait_for("document.getElementById('bails-speed:upload-control').value === 'slow'")
+        .await;
+    tab.wait_for(IDLE).await;
+
     choose_sized(&tab, 400_000).await;
+    // No script of the test runs while the browser waits for the answer, so the page keeps what its bar shows.
+    tab.run(&format!(
+        "(() => {{
+            const shown = [];
+            new MutationObserver(() => {{
+                shown.push([{bar}.querySelector('progress').value,
+                    {bar}.querySelector('.antilia-upload-status').textContent]);
+                sessionStorage.setItem('shown', JSON.stringify(shown));
+            }}).observe({bar}, {{ subtree: true, childList: true, attributes: true }});
+        }})()"
+    ))
+    .await;
     crate::uploads::throttle(&tab, Some(100_000.0)).await;
     tab.click(&by_path("cases:form_case:form:submit")).await;
     tab.wait_for(&format!(
@@ -875,6 +894,14 @@ async fn a_form_posted_whole_stays_while_its_files_break_a_limit_and_shows_its_b
     tab.wait_for("byPath('received').querySelectorAll('tbody tr').length === 1")
         .await;
     assert_eq!(posts(), 1);
+    let shown: Vec<(f64, String)> = tab.eval("JSON.parse(sessionStorage.getItem('shown'))").await;
+    assert!(
+        shown
+            .iter()
+            .any(|(value, status)| (1.0..100.0).contains(value) && status.contains("/s · ")),
+        "the percentage, the rate and the time left: {shown:?}"
+    );
+    assert!(shown.is_sorted_by(|(one, _), (next, _)| one <= next), "{shown:?}");
     assert!(browser.take_violations().is_empty());
 }
 

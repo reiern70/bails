@@ -248,6 +248,18 @@ pub const BASE_META: &str = "bails-base";
 /// answers as the resource the ticket names, once and for a short while.
 pub const DOWNLOAD_PATH: &str = "/_bails/download";
 
+/// The path that tells how much of a submit with files, posted without Ajax, the server read (#1347),
+/// `/_bails/upload?u=<id>`: `{"loaded":1024,"total":4096}`, to the session that sends it alone, while this server reads
+/// and handles it; `{}` otherwise.
+pub const UPLOAD_PATH: &str = "/_bails/upload";
+
+/// The query parameter of [`UPLOAD_PATH`] that holds the upload's id.
+pub const UPLOAD_PARAM: &str = "u";
+
+/// The field of a submit with files, before them, that holds the id the page chose for the upload (#1347): up to 64
+/// letters, digits and `-`.
+pub const UPLOAD_FIELD: &str = "bails-upload";
+
 /// The path of the error page of a failed Ajax request (#1138), `/_bails/error?e=<error>`, with the error sealed.
 pub const ERROR_PATH: &str = "/_bails/error";
 
