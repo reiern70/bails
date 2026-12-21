@@ -48,7 +48,7 @@ declare module 'codemirror' {
 	interface Text {
 		readonly length: number;
 		toString(): string;
-		lineAt(position: number): { readonly from: number; readonly number: number };
+		lineAt(position: number): { readonly from: number; readonly to: number; readonly number: number };
 	}
 
 	/** A node of a syntax tree of Lezer's. */
@@ -101,6 +101,7 @@ declare module 'codemirror' {
 		readonly documentTop: number;
 		dispatch(spec: { changes?: { from: number; to: number; insert: string }; effects?: unknown; selection?: { anchor: number; head?: number }; scrollIntoView?: boolean }): void;
 		dispatch(transaction: Transaction): void;
+		lineBlockAt(position: number): { readonly from: number; readonly top: number };
 		lineBlockAtHeight(height: number): { readonly from: number; readonly top: number };
 		coordsAtPos(position: number): { readonly top: number; readonly bottom: number } | null;
 		requestMeasure(request: { read: () => null; write: () => void }): void;
