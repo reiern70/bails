@@ -113,13 +113,13 @@ async fn without_the_client_a_link_sends_its_click_and_the_browser_loads_the_new
     }
 
     // Back, then forward: the browser shows the versions again, and sends no event.
-    tab.run("history.back()").await;
+    tab.back().await;
     tab.wait_for(&format!(
         "location.href === '{once}' && document.readyState === 'complete' && {} === '0'",
         text_of("ajax:count")
     ))
     .await;
-    tab.run("history.forward()").await;
+    tab.forward().await;
     tab.wait_for(&format!(
         "location.href === '{twice}' && document.readyState === 'complete' && {} === '1'",
         text_of("ajax:count")
