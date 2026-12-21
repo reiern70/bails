@@ -470,6 +470,8 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
         .await;
     tab.wait_for(&shown(documents, "notes", "notes.txt")).await;
     tab.type_into(notes, " and bread").await;
+    // Each key typed is a call: their veil may come up as the next click goes, and take it (#1426).
+    tab.wait_for(IDLE).await;
     tab.click(&by_path("cases:documents_case:new_document")).await;
     tab.wait_for(&shown(documents, "untitled-1", "untitled-1.txt")).await;
     tab.wait_for("location.search.includes('document=untitled-1')").await;
@@ -482,6 +484,7 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
     );
     tab.type_into(&by_path(&format!("{documents}:untitled-1:form:text")), "A new idea")
         .await;
+    tab.wait_for(IDLE).await;
     tab.click(&by_path(&format!("{documents}:untitled-1:form:save"))).await;
     tab.wait_for("byPath('cases:documents_case:status').textContent === 'Saved untitled-1.txt.'")
         .await;
@@ -539,6 +542,7 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
         .await;
     // The page asks before it is left while a tab that closes has changes (#685).
     assert!(tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
+    tab.wait_for(IDLE).await;
     tab.click(&format!("{} .antilia-tab-close", head(drafts, "letter")))
         .await;
     tab.wait_for(&opened("cases:documents_case:drafts:-confirm")).await;
