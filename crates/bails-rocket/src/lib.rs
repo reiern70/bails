@@ -7,6 +7,8 @@
 //!
 //! ```no_run
 //! use bails::App;
+//! use bails_rocket::Watched;
+//! use rocket::listener::DefaultListener;
 //!
 //! #[rocket::get("/health")]
 //! fn health() -> &'static str {
@@ -15,7 +17,8 @@
 //!
 //! # async fn serve(app: App) -> Result<(), rocket::Error> {
 //! let rocket = rocket::build().mount("/", rocket::routes![health]);
-//! bails_rocket::mount(rocket, app.clone()).launch().await?;
+//! let rocket = bails_rocket::mount(rocket, app.clone());
+//! rocket.launch_with::<Watched<DefaultListener>>().await?;
 //! app.stop().await;
 //! # Ok(())
 //! # }
@@ -31,9 +34,9 @@
 //! once the application took it (#14). Stop the application with [`App::stop`] once Rocket stopped.
 //!
 //! Rocket reads the start of a URL-encoded form's body before routing it, so it answers `Expect: 100-continue` itself
-//! for those alone (#754): the application asks for every other body when it reads it. And it runs each request on a
-//! task of its own that a dropped connection does not cancel, so an event past
-//! [`detached_events`](bails::AppBuilder::detached_events) runs to its end (#755).
+//! for those alone (#754): the application asks for every other body when it reads it. And it runs each request to its
+//! end once its connection closed, so an event past [`detached_events`](bails::AppBuilder::detached_events) would too:
+//! on a [`Watched`] listener, a request stops with its connection unless the application detached it (#755).
 
 use std::future::Future;
 use std::io;
@@ -64,6 +67,10 @@ use tokio_tungstenite::tungstenite::protocol::frame::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 use tracing::{Instrument, Span};
+
+pub use listener::{Watched, WatchedConnection};
+
+mod listener;
 
 /// The rank of the application's routes, `/` one before: after those Rocket gives a site's own routes, which come
 /// first.
@@ -168,8 +175,13 @@ impl Bailed {
         if socket {
             return upgrade(self.app, converted).await;
         }
+        let closed = listener::closed(request);
         if !sends_event(&converted) {
-            return respond(beside(call(&mut self.app, converted), pump).await);
+            return tokio::select! {
+                biased;
+                answer = beside(call(&mut self.app, converted), pump) => respond(answer),
+                () = closed => Response::build().status(Status::ServiceUnavailable).finalize(),
+            };
         }
         // An event runs on a task of its own, in the request's span, which a dropped request cancels until the
         // application detached it: then it runs to its end, and the next request finds the version it makes (#176).
@@ -180,12 +192,17 @@ impl Bailed {
             task: task.abort_handle(),
             detach,
         };
-        let answer = beside(task, pump).await;
+        let answer = tokio::select! {
+            biased;
+            answer = beside(task, pump) => Some(answer),
+            () = closed => None,
+        };
         drop(guard);
         match answer {
-            Ok(response) => respond(response),
-            // The application catches its panics itself (#156): the task ended as the runtime shuts down.
-            Err(_) => Response::build().status(Status::ServiceUnavailable).finalize(),
+            Some(Ok(response)) => respond(response),
+            // The application catches its panics itself (#156): the task ended as the runtime shuts down, or its
+            // connection closed (#755).
+            _ => Response::build().status(Status::ServiceUnavailable).finalize(),
         }
     }
 }
