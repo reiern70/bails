@@ -883,7 +883,8 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   application's, from the request (`WidgetsExt::default_look`), else Antilia's, as the widgets the browser draws take
   the one of the element around them (#301); `Look::around` gives it to a component of the application's own. It
   holds in an Ajax update of a widget alone, and a component whose look changed by Ajax renders again with every
-  widget inside it in the new one (#104).
+  widget inside it in the new one (#104). A widget with a `.look(model)` of its own asks for the style sheets that
+  bridge that look to the widgets, as a component in a look does (#317).
   The examples' site bar gives the look of its cookie, read only from the fixed list of looks, Antilia's for any other
   value. Without a look anywhere, the parts are written as before. `Styled::brings` asks for
   the framework's own style sheet before the others; the booking example offers every theme and look, and loads

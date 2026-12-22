@@ -22,6 +22,12 @@
 //!    visitor chose, kept in a cookie;
 //! 4. [`Look::ANTILIA`].
 //!
+//! The style sheets that bridge a look to the widgets ([`Look::styles`]) come with it: a widget with a look of its own
+//! asks for those of that look (#317), as [`LookExt::look`](crate::LookExt::look) does for those of the look it puts
+//! on its element. Those of the application's look are the application's to bring. The rules in them are under the
+//! class `antilia-look-<name>`, which [`LookExt::look`](crate::LookExt::look) writes and a widget's own `look` does
+//! not (#1502): they draw the parts inside an element that has it.
+//!
 //! [`Look::around`] gives the last three, for a component of the application's own. They hold in an Ajax update of
 //! the widget alone as in its page, so a component in a look that changed renders again with everything inside it in
 //! the new one (#104). The widgets the browser draws read their look from the element around them
@@ -486,6 +492,18 @@ impl<S> WidgetLook<S> {
     pub(crate) fn provide(&self, state: &S, given: &mut Given<'_>) {
         if let Some(look) = &self.0 {
             given.give(look.get(state));
+        }
+    }
+
+    /// Asks `head` for the style sheets of the widget's own look, when it has one, in its
+    /// [`Component::head`](bails::Component::head), before the widget's own: the themes' and the look's
+    /// ([`Look::styles`]), in the order [`LookExt::look`](crate::LookExt::look) asks for them. Those of a look around
+    /// the widget are asked for by the component that gives it, and those of the application's by the application.
+    pub(crate) fn head(&self, state: &S, head: &mut Head<'_>) {
+        if let Some(look) = &self.0 {
+            for style in Theme::styles().into_iter().chain(look.get(state).styles()) {
+                head.style(style.url());
+            }
         }
     }
 }

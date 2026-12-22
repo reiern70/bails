@@ -788,7 +788,8 @@ where
         self.look.provide(state, given);
     }
 
-    fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        self.look.head(state, head);
         head.script(modules::INFINITE_LIST_JS.url());
         if self.scrolling {
             crate::scrollbar::styles(head);

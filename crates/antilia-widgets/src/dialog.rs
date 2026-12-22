@@ -886,7 +886,8 @@ where
         }
     }
 
-    fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        self.look.head(state, head);
         head.script(modules::DIALOG_JS.url());
         for style in [&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::DIALOG_CSS] {
             head.style(style.url());
