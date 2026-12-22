@@ -519,7 +519,9 @@ pub trait StateStore: Send + Sync {
 ///   it (#361); the formats before keep a `Text` as it read when it was added.
 /// - 5: as 4, with the messages Bails adds itself, as those of a refused input, looked up by the render that shows them
 ///   (#1087); the formats before keep them as they read when they were added.
-pub const PAGE_STATE_FORMAT: u8 = 5;
+/// - 6: as 5, with the hashed paths of the components that hear their presence after the rows (#842), or nothing when
+///   there are too many, so an event need not walk the page's tree before it to find them.
+pub const PAGE_STATE_FORMAT: u8 = 6;
 
 /// Encodes a page's state for a [`StateStore`], with `postcard`; an error when it is larger than `limit` bytes.
 pub fn encode<T: Serialize + ?Sized>(state: &T, limit: usize) -> Result<Bytes> {

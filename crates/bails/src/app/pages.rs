@@ -543,8 +543,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 (Err(error), _) => return Err(gone(error)),
             };
             let outside = outside_button(root.as_ref(), &page, &target, &event).map_err(gone)?;
-            // The components the page holds before the event, which the event may remove (#766).
-            let before = crate::hooks::paths(root.as_ref(), &page)?;
+            // The components the page holds before the event, which the event may remove (#766): as its version keeps
+            // them, or found by walking the tree (#842).
+            let before = match &seen.heard {
+                Some(heard) => heard.0.clone(),
+                None => crate::hooks::heard(root.as_ref(), &page)?,
+            };
             // The page listeners may refuse the event before its handler runs and before it spends its render (#181).
             if listening(app) {
                 let info = PageInfo::new::<P>(route.pattern(), opened, &page.state, &exchange.parts.extensions);
@@ -1141,10 +1145,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
             .arrived(body, app.body_limit as u64);
             // A `POST` may change the state, and so the components the page holds (#766).
             let posted = exchange.parts.method == Method::POST;
-            let before = if posted {
-                crate::hooks::paths(root.as_ref(), &page)?
+            let before = if !posted {
+                Vec::new()
+            } else if let Some(heard) = &seen.heard {
+                heard.0.clone()
             } else {
-                Default::default()
+                crate::hooks::heard(root.as_ref(), &page)?
             };
             let answer = dispatch_resource(
                 root.as_ref(),
@@ -1989,7 +1995,7 @@ async fn presences<P: DataPage>(
     route: &Route,
     exchange: &Exchange,
     stored: &StoredState,
-    before: &std::collections::BTreeSet<String>,
+    before: &[u64],
     page: &mut Loaded<P::State, P::Data>,
     seen: &mut Kept,
 ) -> Result<(Vec<Call>, Option<Mark>)> {
@@ -2024,6 +2030,7 @@ async fn presences<P: DataPage>(
     changed.leave(&mut seen.paths);
     rows_changed.leave(&mut seen.paths);
     seen.rows = rows;
+    seen.heard = crate::hooks::kept_heard(now.paths.iter().map(String::as_str));
     crate::configure::forget();
     Ok((calls, fresh))
 }
@@ -2087,17 +2094,23 @@ fn seal_state<S: Serialize>(
 ) -> Result<Bytes> {
     debug_assert!((1..=PAGE_STATE_FORMAT).contains(&format), "format {format}");
     // The format's number, then the route, the state, from format 2 the paths the page held (#766), from format 3 the
-    // rows it shows (#782), the feedback, whose messages keep their texts from format 4 (#361), those Bails adds
-    // itself from format 5 (#1087), and the outcome.
-    let (paths, rows) = (&seen.paths, &seen.rows);
+    // rows it shows (#782), from format 6 the paths of those that hear their presence (#842), the feedback, whose
+    // messages keep their texts from format 4 (#361), those Bails adds itself from format 5 (#1087), and the outcome.
+    let (paths, rows, heard) = (&seen.paths, &seen.rows, &seen.heard);
     let feedback = &feedback.kept_as(format);
     match (format, outcome) {
         (1, None) => encode_after(vec![format], &(pattern, state, feedback), limit),
         (1, Some(outcome)) => encode_after(vec![format], &(pattern, state, feedback, outcome), limit),
         (2, None) => encode_after(vec![format], &(pattern, state, paths, feedback), limit),
         (2, Some(outcome)) => encode_after(vec![format], &(pattern, state, paths, feedback, outcome), limit),
-        (_, None) => encode_after(vec![format], &(pattern, state, paths, rows, feedback), limit),
-        (_, Some(outcome)) => encode_after(vec![format], &(pattern, state, paths, rows, feedback, outcome), limit),
+        (3..=5, None) => encode_after(vec![format], &(pattern, state, paths, rows, feedback), limit),
+        (3..=5, Some(outcome)) => encode_after(vec![format], &(pattern, state, paths, rows, feedback, outcome), limit),
+        (_, None) => encode_after(vec![format], &(pattern, state, paths, rows, heard, feedback), limit),
+        (_, Some(outcome)) => encode_after(
+            vec![format],
+            &(pattern, state, paths, rows, heard, feedback, outcome),
+            limit,
+        ),
     }
 }
 
@@ -2184,16 +2197,21 @@ fn unseal<S: DeserializeOwned>(pattern: &str, bytes: &[u8]) -> Result<Opened<S>,
         3 => {
             let ((state, paths, rows, feedback), outcome): ((S, Seen, _, PlainFeedback), &[u8]) =
                 postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
-            ((state, Kept { paths, rows }, feedback.into()), outcome)
+            ((state, Kept::before_heard(paths, rows), feedback.into()), outcome)
         }
         4 => {
             let ((state, paths, rows, feedback), outcome): ((S, Seen, _, TextFeedback), &[u8]) =
                 postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
-            ((state, Kept { paths, rows }, feedback.into()), outcome)
+            ((state, Kept::before_heard(paths, rows), feedback.into()), outcome)
+        }
+        5 => {
+            let ((state, paths, rows, feedback), outcome) = postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
+            ((state, Kept::before_heard(paths, rows), feedback), outcome)
         }
         _ => {
-            let ((state, paths, rows, feedback), outcome) = postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
-            ((state, Kept { paths, rows }, feedback), outcome)
+            let ((state, paths, rows, heard, feedback), outcome) =
+                postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
+            ((state, Kept { paths, rows, heard }, feedback), outcome)
         }
     };
     let outcome = match outcome {
@@ -2203,7 +2221,8 @@ fn unseal<S: DeserializeOwned>(pattern: &str, bytes: &[u8]) -> Result<Opened<S>,
     Ok((state, seen, feedback, outcome))
 }
 
-/// A version's state, the paths its page held (#766) and the rows it shows (#782), its feedback and its outcome.
+/// A version's state, the paths its page held (#766), the rows it shows (#782) and the paths of those that hear their
+/// presence (#842), its feedback and its outcome.
 type Opened<S> = (S, Kept, Feedback, Option<Outcome>);
 
 /// The event URLs of a page: its URL with the component's path and the event, `/counter?e=increment.click`. The
@@ -3324,6 +3343,7 @@ mod tests {
         let seen = Kept {
             paths: Seen(vec![3, 1 << 40]),
             rows: crate::hooks::Rows(vec![("people".into(), vec![row])]),
+            heard: Some(Seen(vec![2, 1 << 50])),
         };
         for format in 1..=PAGE_STATE_FORMAT {
             let feedback = match format {
@@ -3336,12 +3356,16 @@ mod tests {
 
             assert_eq!(kept[0], format);
             let (state, read_seen, read, outcome) = unseal::<Cart>("/cart/{id}", &kept).unwrap();
-            // Format 1 keeps no paths (#766), format 2 no rows (#782).
+            // Format 1 keeps no paths (#766), format 2 no rows (#782), those before 6 no paths of those that hear (#842).
             let seen = match format {
                 1 => Kept::default(),
                 2 => Kept {
                     paths: seen.paths.clone(),
                     ..Kept::default()
+                },
+                3..=5 => Kept {
+                    heard: None,
+                    ..seen.clone()
                 },
                 _ => seen.clone(),
             };

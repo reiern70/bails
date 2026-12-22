@@ -1,7 +1,8 @@
 //! How often a request builds a page's rows (#842): a list builds each of its rows on each walk of the tree, so a page
 //! of many rows pays for each walk. The presence hooks (#766, #782) walk the tree for the components that hear them:
 //! made, a page builds its rows once to load what its components load (#769), once for its hooks and once for its
-//! render; an event that updates no row builds them once before it and once after it, for the hooks. A list whose rows
+//! render; an event that updates no row builds them once after it, for the hooks, since its version keeps the paths of
+//! the components that hear (#842), so nothing is walked before it. A list whose rows
 //! are of [deaf](bails::Component::deaf) types is not walked for the hooks: made, it builds its rows twice, and an event
 //! that updates no row builds none. A walk more fails here, before a release shows it in the benchmarks (#844).
 
@@ -117,14 +118,14 @@ async fn rows_of_deaf_types_are_built_twice_when_made_and_never_for_an_event() {
 }
 
 #[tokio::test]
-async fn rows_that_do_not_say_they_hear_nothing_are_built_three_times_when_made_and_twice_an_event() {
+async fn rows_that_do_not_say_they_hear_nothing_are_built_three_times_when_made_and_once_an_event() {
     let mut tester = list_page::<BOXED>().await;
     assert_eq!(counted::<BOXED>(), (3 * ROWS, 0), "made");
 
     for _ in 0..2 {
         tester.click("count").await;
         tester.assert_updated("clicks");
-        assert_eq!(counted::<BOXED>(), (2 * ROWS, 0), "an event");
+        assert_eq!(counted::<BOXED>(), (ROWS, 0), "an event");
     }
 }
 
@@ -133,9 +134,11 @@ async fn rows_that_hear_their_presence_are_built_as_often_and_initialized_once()
     let mut tester = list_page::<HEARD>().await;
     assert_eq!(counted::<HEARD>(), (3 * ROWS, ROWS), "made");
 
-    tester.click("count").await;
-    tester.assert_updated("clicks");
-    assert_eq!(counted::<HEARD>(), (2 * ROWS, 0), "an event");
+    for _ in 0..2 {
+        tester.click("count").await;
+        tester.assert_updated("clicks");
+        assert_eq!(counted::<HEARD>(), (ROWS, 0), "an event");
+    }
 }
 
 /// The loaders of an event reach its target with `child()` (#851): a click on a row builds that row, not the list's.

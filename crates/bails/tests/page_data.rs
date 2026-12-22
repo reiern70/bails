@@ -393,9 +393,9 @@ async fn the_stored_state_does_not_grow_with_the_data() {
     let db = Db::default();
     db.put(42, "Ana", 1);
     db.put(43, "Luis", 5000);
-    // 33 bytes, the format's (#233), the empty list of the components that hear their presence (#766) and the empty
-    // list of the rows that do (#782).
-    let (mut tester, states) = tester(&db, 35);
+    // 33 bytes, the format's (#233), the empty list of the components that left (#766), the empty list of the rows
+    // that hear their presence (#782) and that of the components that do (#842).
+    let (mut tester, states) = tester(&db, 37);
 
     tester.start::<CustomerPage>(customer(42)).await;
     tester.assert_status(StatusCode::OK);
@@ -409,11 +409,11 @@ async fn the_stored_state_does_not_grow_with_the_data() {
     );
     let sizes: Vec<usize> = states.saved().iter().map(Bytes::len).collect();
     assert_eq!(sizes[0], sizes[1], "{sizes:?}");
-    assert!(sizes[1] <= 34, "{sizes:?}");
+    assert!(sizes[1] <= 36, "{sizes:?}");
 
     tester.click("mark").await;
     tester.assert_text("seen", "5000");
-    assert!(states.saved().iter().all(|state| state.len() <= 35));
+    assert!(states.saved().iter().all(|state| state.len() <= 37));
 }
 
 #[tokio::test]
