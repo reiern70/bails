@@ -812,10 +812,10 @@ fn message_attribute(attribute: &bails_template::template::MessageAttribute) -> 
     )
 }
 
-/// Whether `new` has the components of `old`: the same ids in the same order at each level, of kinds that render
-/// alike, in the same enclosures. `at` is the path of their level; the error says what changed.
+/// Whether `new` has the components of `old`: the same ids at each level, in any order since a component is found by
+/// its id (#990), of kinds that render alike, in the same enclosures. `at` is the path of their level; the error says what changed.
 fn same_components(old: &Markup, new: &Markup, at: &str) -> std::result::Result<(), String> {
-    shape::compare(&shapes(old), &shapes(new), at)
+    shape::compare_in_any_order(&shapes(old), &shapes(new), at)
 }
 
 /// The components `markup` holds.

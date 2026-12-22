@@ -453,8 +453,16 @@ fn changed_components_are_an_error_that_names_the_ids_and_says_to_rebuild() {
         error.contains("form.html changed its components: in `form`, added `email` and removed `name`; rebuild"),
         "{error}"
     );
-    let error = refused("<form bails:id=\"form\"><button bails:id=\"save\">S</button><input bails:id=\"name\"></form>");
-    assert!(error.contains("ordered `name`, `save` as `save`, `name`"), "{error}");
+    // A reorder renders as written, without a rebuild (#990).
+    dir.write(
+        "form.html",
+        "<form bails:id=\"form\"><button bails:id=\"save\">S</button><input bails:id=\"name\"></form>",
+    );
+    let rendered = checked(source, 0, Duration::ZERO).unwrap();
+    assert!(
+        rendered.find("save").unwrap() < rendered.find("name").unwrap(),
+        "{rendered}"
+    );
     let error =
         refused("<form bails:id=\"form\"><span bails:id=\"name\"></span><button bails:id=\"save\">S</button></form>");
     assert!(
