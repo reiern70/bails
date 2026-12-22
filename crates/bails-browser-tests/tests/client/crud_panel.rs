@@ -159,6 +159,30 @@ async fn the_table_shows_the_products_and_searches_sorts_and_pages_them() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn in_a_narrow_window_each_column_keeps_a_sort_link_to_press() {
+    let server = Server::start(shop(products(database().await))).await;
+    let browser = Browser::launch().await;
+    let tab = started(&browser, &server).await;
+    shows(&tab, 10, "1").await;
+    tab.resize(800, 600).await;
+
+    // The columns are scaled to the window (#1032), the price's to less than its header takes in any font (#1491).
+    let links = format!("[...document.querySelectorAll('{TABLE} a.ant-data-table-sort')]");
+    tab.wait_for(&format!(
+        "{links}.length === 5 && {links}.some((link) => link.firstElementChild.scrollWidth > link.offsetWidth)"
+    ))
+    .await;
+    tab.wait_for(&format!(
+        "{links}.every((link) => {{ link.scrollIntoViewIfNeeded(true); const box = link.getBoundingClientRect(); \
+         return box.width >= 12 && link.contains(document.elementFromPoint(box.left + box.width / 2, \
+           box.top + box.height / 2)); }})"
+    ))
+    .await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_grid_fills_its_rows_from_json_and_the_date_picker_is_one_field() {
     let server = Server::start(shop(products(database().await))).await;
     let browser = Browser::launch().await;
