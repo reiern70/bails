@@ -8,6 +8,7 @@ mod editor;
 mod extension;
 mod files;
 mod highlight;
+mod json;
 mod languagetool;
 mod markdown;
 mod view;
@@ -33,6 +34,7 @@ pub use files::{
     RichTextStoredImage, RichTextUploadKind, RichTextUploadScanner, RichTextUploads,
 };
 pub use highlight::{HIGHLIGHTED_LANGUAGES, Piece as CodePiece, highlight as highlight_code, highlight_html};
+pub use json::{CleanedJson, JsonSanitizer};
 #[cfg(feature = "languagetool")]
 pub use languagetool::LanguageToolHttp;
 pub use languagetool::{
@@ -57,6 +59,9 @@ pub enum RichTextFormat {
     /// cleans the addresses of its links and images. The HTML written in it is the renderer's to show as text or
     /// leave out.
     Markdown,
+    /// The editor's document as JSON, its nodes and marks those of the features; a [`RichTextPolicy`] cleans it as it
+    /// cleans HTML.
+    Json,
 }
 
 /// What a rich text holds, each feature with the HTML it writes.
@@ -277,7 +282,7 @@ pub(crate) fn language_class(value: &str) -> bool {
     })
 }
 
-fn attachment_class(value: &str) -> bool {
+pub(crate) fn attachment_class(value: &str) -> bool {
     value == "antilia-attachment"
         || value
             .strip_prefix("antilia-attachment antilia-attachment-")
@@ -286,7 +291,7 @@ fn attachment_class(value: &str) -> bool {
             })
 }
 
-fn size(value: &str) -> bool {
+pub(crate) fn size(value: &str) -> bool {
     let Some((amount, unit)) = value.split_once(' ') else {
         return false;
     };
@@ -296,14 +301,14 @@ fn size(value: &str) -> bool {
         && matches!(unit, "B" | "KB" | "MB" | "GB")
 }
 
-fn mention_name(value: &str) -> bool {
+pub(crate) fn mention_name(value: &str) -> bool {
     (1..=40).contains(&value.len())
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
-fn mention_id(value: &str) -> bool {
+pub(crate) fn mention_id(value: &str) -> bool {
     (1..=200).contains(&value.chars().count())
         && value
             .chars()

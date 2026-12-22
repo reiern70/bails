@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use super::files::{Addresses, Grant, HEAD_BYTES, head_of};
 use super::writing::{SentIssue, SentSuggestion};
 use super::{
-    CleaningReport, HtmlSanitizer, MOST_PROOFREAD_CHARACTERS, MOST_PROOFREAD_TEXTS, MOST_SUGGEST_QUERY,
+    CleaningReport, HtmlSanitizer, JsonSanitizer, MOST_PROOFREAD_CHARACTERS, MOST_PROOFREAD_TEXTS, MOST_SUGGEST_QUERY,
     MOST_SUGGESTIONS, MarkdownPolicy, MarkdownSanitizer, RichTextAttachmentFormat, RichTextBackground, RichTextColor,
     RichTextExtension, RichTextFeature, RichTextFiles, RichTextFormat, RichTextImageDimensions, RichTextImageType,
     RichTextPolicy, RichTextProofreader, RichTextScan, RichTextScanner, RichTextSuggester, RichTextSuggestionInsert,
@@ -441,7 +441,8 @@ pub enum RichTextCleaning {
 /// How an editor shows and takes its text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RichTextEditorOptions {
-    /// How the text is kept: HTML by default, or Markdown, which leaves out the features it has no syntax for.
+    /// How the text is kept: HTML by default, Markdown, which leaves out the features it has no syntax for, or the
+    /// editor's document as JSON.
     pub format: RichTextFormat,
     /// What the text may hold; every feature but mentions and attachments by default.
     pub features: BTreeSet<RichTextFeature>,
@@ -643,7 +644,7 @@ impl RichTextEditorOptions {
 
     /// Whether the text holds `feature`: one of the features, which its format writes.
     pub fn holds(&self, feature: RichTextFeature) -> bool {
-        self.features.contains(&feature) && (self.format == RichTextFormat::Html || feature.in_markdown())
+        self.features.contains(&feature) && (self.format != RichTextFormat::Markdown || feature.in_markdown())
     }
 
     /// Whether the editor has the tool: its feature, and the palette of a tool of colors.
@@ -925,6 +926,7 @@ pub struct RichTextEditor<S, T, V, K = Place> {
     options: Options<S>,
     sanitizer: Option<Arc<dyn HtmlSanitizer>>,
     markdown_sanitizer: Option<Arc<dyn MarkdownSanitizer>>,
+    json_sanitizer: Option<Arc<dyn JsonSanitizer>>,
     max_length: usize,
     label: Option<Cow<'static, str>>,
     placeholder: Option<Cow<'static, str>>,
@@ -958,6 +960,7 @@ where
             options: Arc::new(|_| RichTextEditorOptions::default()),
             sanitizer: None,
             markdown_sanitizer: None,
+            json_sanitizer: None,
             max_length: RICH_TEXT_EDITOR_MAX_LENGTH,
             label: None,
             placeholder: None,
@@ -1012,6 +1015,13 @@ impl<S, T, V, K> RichTextEditor<S, T, V, K> {
     /// [policy](RichTextEditorOptions::markdown_policy) of its options.
     pub fn markdown_sanitizer(mut self, sanitizer: impl MarkdownSanitizer + 'static) -> Self {
         self.markdown_sanitizer = Some(Arc::new(sanitizer));
+        self
+    }
+
+    /// The same editor, whose JSON `sanitizer` cleans, in place of the [policy](RichTextEditorOptions::policy) of its
+    /// options.
+    pub fn json_sanitizer(mut self, sanitizer: impl JsonSanitizer + 'static) -> Self {
+        self.json_sanitizer = Some(Arc::new(sanitizer));
         self
     }
 
@@ -1265,7 +1275,7 @@ where
     T: Binding<S, K, Value = String>,
     V: Lens<S, Target = RichTextState>,
 {
-    /// Cleans `text`, HTML or Markdown, and puts it, as the cleaning says, into the page state, and what the cleaning
+    /// Cleans `text`, HTML, Markdown or JSON, and puts it, as the cleaning says, into the page state, and what the cleaning
     /// took away into the editor's state.
     fn clean_into(&self, options: &RichTextEditorOptions, text: &str, state: &mut S) -> Taken {
         let (clean, report) = match (options.format, &self.sanitizer, &self.markdown_sanitizer) {
@@ -1282,6 +1292,13 @@ where
                     None => options.markdown_policy().clean(text),
                 };
                 (cleaned.markdown, cleaned.report)
+            }
+            (RichTextFormat::Json, _, _) => {
+                let cleaned = match &self.json_sanitizer {
+                    Some(sanitizer) => sanitizer.clean(text),
+                    None => options.policy().clean_json(text),
+                };
+                (cleaned.json, cleaned.report)
             }
         };
         let taken = match options.cleaning {
@@ -2966,7 +2983,7 @@ where
             scaling: images.as_ref().is_some_and(|images| images.scaling),
         };
         let proofread = writable && self.proofreader_of(state, &options).is_some();
-        let mentions = options.format == RichTextFormat::Html && options.holds(RichTextFeature::Mention);
+        let mentions = options.format != RichTextFormat::Markdown && options.holds(RichTextFeature::Mention);
         let suggesters: Vec<SentSuggester> = if writable {
             self.suggesters_of(&options)
                 .iter()

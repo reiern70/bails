@@ -745,7 +745,61 @@ impl Addresses {
         match format {
             RichTextFormat::Html => Self::of_html(text),
             RichTextFormat::Markdown => Self::of_markdown(text),
+            RichTextFormat::Json => Self::of_json(text),
         }
+    }
+
+    fn of_json(json: &str) -> Self {
+        fn walk(node: &serde_json::Value, depth: usize, addresses: &mut Addresses) {
+            let Some(node) = node.as_object() else { return };
+            let attribute = |attributes: Option<&serde_json::Value>, name: &str| {
+                attributes
+                    .and_then(|attributes| attributes.get(name))
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|url| url.len() <= MOST_ADDRESS)
+                    .map(str::to_owned)
+            };
+            if node.get("type").and_then(serde_json::Value::as_str) == Some("image")
+                && let Some(src) = attribute(node.get("attrs"), "src")
+                && addresses.images.len() < MOST_KNOWN
+            {
+                addresses.images.insert(src);
+            }
+            for mark in node
+                .get("marks")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let attributes = mark.get("attrs");
+                let attachment = attributes
+                    .and_then(|attributes| attributes.get("class"))
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|class| class.split(' ').any(|each| each == "antilia-attachment"));
+                if attachment
+                    && mark.get("type").and_then(serde_json::Value::as_str) == Some("link")
+                    && let Some(href) = attribute(attributes, "href")
+                    && addresses.attachments.len() < MOST_KNOWN
+                {
+                    addresses.attachments.insert(href);
+                }
+            }
+            if depth < 128 {
+                for child in node
+                    .get("content")
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    walk(child, depth + 1, addresses);
+                }
+            }
+        }
+        let mut addresses = Self::default();
+        if let Ok(document) = serde_json::from_str::<serde_json::Value>(json) {
+            walk(&document, 0, &mut addresses);
+        }
+        addresses
     }
 
     fn of_markdown(markdown: &str) -> Self {
@@ -1081,6 +1135,18 @@ mod tests {
             RichTextFormat::Markdown,
         );
         assert_eq!(found.images, ["/a.png".to_owned(), "/e.png".to_owned()].into());
+        assert_eq!(found.attachments, ["/b.pdf".to_owned()].into());
+    }
+
+    #[test]
+    fn finds_the_addresses_of_json() {
+        let found = Addresses::of(
+            r#"{"type":"doc","content":[{"type":"image","attrs":{"src":"/a.png"}},{"type":"paragraph","content":[
+            {"type":"text","text":"b","marks":[{"type":"link","attrs":{"href":"/b.pdf","class":"antilia-attachment antilia-attachment-pdf"}}]},
+            {"type":"text","text":"c","marks":[{"type":"link","attrs":{"href":"/c"}}]}]}]}"#,
+            RichTextFormat::Json,
+        );
+        assert_eq!(found.images, ["/a.png".to_owned()].into());
         assert_eq!(found.attachments, ["/b.pdf".to_owned()].into());
     }
 }

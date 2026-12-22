@@ -125,7 +125,7 @@ declare module 'tiptap' {
 		deleteColumn(): Chain;
 		toggleHeaderRow(): Chain;
 		deleteTable(): Chain;
-		setContent(content: string, options: { contentType: 'html' | 'markdown' }): Chain;
+		setContent(content: string | object, options: { contentType: 'html' | 'markdown' | 'json' }): Chain;
 	}
 
 	interface Extensionish {
@@ -159,8 +159,8 @@ declare module 'tiptap' {
 		constructor(options: {
 			element: Element;
 			extensions: Extensionish[];
-			content: string;
-			contentType: 'html' | 'markdown';
+			content: string | object;
+			contentType: 'html' | 'markdown' | 'json';
 			editable: boolean;
 			injectCSS: boolean;
 			editorProps: Record<string, unknown>;
@@ -175,6 +175,7 @@ declare module 'tiptap' {
 		readonly storage: Record<string, { characters?: () => number; words?: () => number }>;
 		getHTML(): string;
 		getMarkdown(): string;
+		getJSON(): object;
 		chain(): Chain;
 		can(): { chain(): Chain };
 		isActive(name: string | Attributes, attributes?: Attributes): boolean;
