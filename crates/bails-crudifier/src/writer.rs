@@ -1550,12 +1550,12 @@ use sqlx::{{FromRow, Row}};
         let filtered = |page: &Page<'_>| {
             page.fields
                 .iter()
-                .any(|f| f.filtered().is_some() && facet_of(page, None, f).is_none())
+                .any(|f| f.filtered().is_some() && facet_of(page, f).is_none())
         };
         let detailed = page.scoped().any(|scoped| {
             page.fields
                 .iter()
-                .any(|f| f.filtered().is_some() && f.ident != scoped.ident)
+                .any(|f| f.filtered().is_some() && f.ident != scoped.ident && facet_of(page, f).is_none())
         });
         let column_filter =
             if filtered(page) || detailed || page.pickers.iter().any(|p| p.panel.contains("ColumnFilter::")) {
@@ -2204,16 +2204,16 @@ fn searched_sorted_filtered(page: &Page<'_>, rs: &mut String) {
 /// How many facets of a panel are open from the start; a closed one counts nothing.
 const OPEN_FACETS: usize = 5;
 
-/// Whether the panel of `page`, or of its rows with the field `scoped`, narrows its rows with facets: neither a list
-/// of a view's rows (#1002) nor a detail of a row (#1003) counts them yet.
-fn faceted(page: &Page<'_>, scoped: Option<&Field<'_>>) -> bool {
-    !page.read_only && scoped.is_none()
+/// Whether the panel of `page` narrows its rows with facets: a list of a view's rows (#1002) counts none yet; a
+/// detail of a row counts them within that row (#1003).
+fn faceted(page: &Page<'_>) -> bool {
+    !page.read_only
 }
 
 /// The field's facet in the panel of `page`, if it has one there; a key has a value of its own in each row.
-fn facet_of(page: &Page<'_>, scoped: Option<&Field<'_>>, f: &Field<'_>) -> Option<&'static str> {
+fn facet_of(page: &Page<'_>, f: &Field<'_>) -> Option<&'static str> {
     let is_key = matches!(page.key.as_slice(), [key] if page.fields[*key].ident == f.ident);
-    f.facet().filter(|_| faceted(page, scoped) && !is_key)
+    f.facet().filter(|_| faceted(page) && !is_key)
 }
 
 /// The lines of the CRUD panel of `page` that add its facets and its column filters, each captioned by the text whose
@@ -2227,7 +2227,7 @@ fn narrowing(page: &Page<'_>, scoped: Option<&Field<'_>>, key: &dyn Fn(&str) -> 
             continue;
         }
         let (name, caption) = (lit(f.ident), lit(&key(f.ident)));
-        if let Some(kind) = facet_of(page, scoped, f) {
+        if let Some(kind) = facet_of(page, f) {
             facets += 1;
             let mut facet = format!("antilia_widgets::crud::Facet::{kind}({name}, {caption})");
             if facets > OPEN_FACETS {
