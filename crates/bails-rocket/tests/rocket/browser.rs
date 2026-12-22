@@ -4,6 +4,7 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Mutex;
 
+use bails_rocket::Watched;
 use bytes::Bytes;
 use http::header::{CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
 use http::{HeaderMap, HeaderName, Request, StatusCode, request};
@@ -13,7 +14,7 @@ use hyper_util::rt::TokioIo;
 use rocket::config::{CliColors, Config, ShutdownConfig};
 use rocket::fairing::AdHoc;
 use rocket::figment::Figment;
-use rocket::listener::Endpoint;
+use rocket::listener::{DefaultListener, Endpoint};
 use rocket::{Build, Rocket};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
@@ -70,7 +71,7 @@ pub async fn serve(rocket: Rocket<Build>) -> (SocketAddr, Server) {
         Box::pin(async {})
     }));
     let task = tokio::spawn(async move {
-        let _ = rocket.launch().await;
+        let _ = rocket.launch_with::<Watched<DefaultListener>>().await;
     });
     let (address, shutdown) = bound.await.expect("Rocket lifts off");
     (address, Server { shutdown, task })
