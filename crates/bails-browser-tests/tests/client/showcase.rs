@@ -1683,15 +1683,81 @@ async fn a_row_of_the_json_grid_pushed_while_its_action_is_pressed_keeps_the_cli
         Audience::topic(showcase::progress::TOPIC),
         RowsPush::changed([key.as_str()]).fire(showcase::progress::TOPIC),
     );
-    tab.wait_for(&format!(
-        "{bar}.getAttribute('value') !== '0.5' && {left} === window.left"
-    ))
-    .await;
+    // The columns are laid out again before the next paint (#991): the action stays where it was pressed.
+    tab.wait_for(&format!("{bar}.getAttribute('value') !== '0.5'")).await;
+    assert!(
+        tab.eval::<bool>(&format!("{left} === window.left")).await,
+        "the action stayed in place"
+    );
     tab.mouse_up(&action).await;
 
     downloaded(&tab, path).await;
     saved(&folder, &format!("user-{key}.json")).await;
     assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn either_grid_keeps_its_columns_laid_out_as_the_server_draws_it_again() {
+    // A push of the JSON grid's rows; the bean grid's whole table, drawn again as its page is selected.
+    for (path, click) in [
+        ("/dynamic-data-table", None),
+        ("/bean-dynamic-data-table", Some("input.ant-data-table-select-page")),
+    ] {
+        let app = showcase::app(Mode::Development);
+        let server = Server::start(Router::new().bails(app.clone())).await;
+        let browser = Browser::launch().await;
+        let tab = browser.open(&server.url(path)).await;
+        started(&tab).await;
+        tab.resize(1600, 900).await;
+        let table = "document.querySelector('table.antilia-resizable-columns-laid-out')";
+        tab.wait_for(&format!("{table} !== null && {IDLE}")).await;
+        // The JSON grid subscribed to the pushes of its rows, the first of which has landed.
+        if click.is_none() {
+            rows_pushed(&tab).await;
+        } else {
+            tab.run(CALLS).await;
+        }
+        // Sampled on every frame: a table without its layout, or a column of another width (#991). The widths the
+        // table takes once it has fitted the window are those it keeps.
+        tab.run(
+            "window.widths = () => { const table = document.querySelector('table[data-antilia-table]'); \
+             return (table.classList.contains('antilia-resizable-columns-laid-out') ? '' : 'not laid out: ') + \
+             [...table.tHead.rows[0].cells].map((cell) => Math.round(cell.getBoundingClientRect().width)).join(); }; \
+             window.laid = null; window.lost = []; window.same = 0; window.last = ''; \
+             const sample = () => { const widths = window.widths(); \
+             if (window.laid === null) { window.same = widths === window.last ? window.same + 1 : 0; \
+             window.last = widths; if (window.same === 10) window.laid = widths; } \
+             else if (widths !== window.laid) window.lost.push(widths); requestAnimationFrame(sample); }; \
+             requestAnimationFrame(sample)",
+        )
+        .await;
+        tab.wait_for(&format!("window.laid !== null && {IDLE}")).await;
+        for _ in 0..4 {
+            tab.run("window.topics = []").await;
+            match click {
+                Some(click) => tab.click(click).await,
+                None => {
+                    let key: String = tab.eval("document.querySelector('tr[data-key]').dataset.key").await;
+                    app.pusher().send(
+                        Audience::topic(showcase::progress::TOPIC),
+                        RowsPush::changed([key.as_str()]).fire(showcase::progress::TOPIC),
+                    );
+                }
+            }
+            tab.wait_for(&format!(
+                "window.topics.includes('/ajax/call/done') && window.calls.length === 0 && {IDLE}"
+            ))
+            .await;
+        }
+        let lost: Vec<String> = tab.eval("window.lost").await;
+        assert!(
+            lost.is_empty(),
+            "{path}: laid out {}, then {lost:?}",
+            tab.eval::<String>("window.laid").await
+        );
+        assert!(browser.take_violations().is_empty());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
