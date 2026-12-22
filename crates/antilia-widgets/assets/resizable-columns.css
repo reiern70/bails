@@ -25,6 +25,21 @@ table.antilia-resizable-columns th:has(> .antilia-col-resizer) {
 	padding-right: 12px;
 }
 
+/*
+ * A column scaled narrower than its header keeps the link that names and sorts it: the arrows, a second link to the
+ * same, give way once the name is down to its least (#1491).
+ */
+table.antilia-resizable-columns .ant-data-table-header > a.ant-data-table-sort {
+	flex-shrink: 1000;
+	min-width: 1em;
+}
+
+table.antilia-resizable-columns .ant-data-table-header > .ant-data-table-sort-arrows {
+	flex-shrink: 1;
+	min-width: 0;
+	overflow: hidden;
+}
+
 .antilia-col-resizer {
 	position: absolute;
 	top: 0;

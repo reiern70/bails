@@ -709,6 +709,8 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   after a question, each at the version it was read at. A form inside that record form, one that checks its input as
   the user types or an independent one, works as anywhere else, and the record's file fields are left out of such a
   check (#384).
+- **Narrow columns keep their sort link** (#1491): a column of a grid scaled to a narrow page keeps the link that names
+  and sorts it, where the column's handle and arrows could leave it no room; the arrows give way first.
 - **Widgets rendered on the server** (#229): the widgets become plain Bails components one by one, rendered on the
   server in the markup Advanced Widgets' style sheets, themes and looks draw unchanged, with a small module of Bails'
   own in the browser, plain TypeScript built by `widgets/scripts/build.mjs` into `crates/antilia-widgets/modules/` and
