@@ -178,8 +178,14 @@ async fn the_focus_stays_on_the_link_that_turned_the_page_or_goes_to_the_table()
     let next = "[data-dt-action=\"_bails-next\"]";
     tab.run(&format!("document.querySelector('#bails-people {next}').focus()"))
         .await;
+    // The focus comes back in the task that applies the answer, so it is never late; a page loaded anew has lost it (#993).
+    tab.run("window.turnedHere = true").await;
     tab.press("Enter").await;
     shows(&tab, 20, 21, "Showing 21 to 40 of 1000").await;
+    assert!(
+        tab.eval::<bool>("window.turnedHere === true").await,
+        "the page turned in place, not loaded anew"
+    );
     assert!(
         tab.eval::<bool>(&focused(next)).await,
         "the link «next» keeps the focus"
