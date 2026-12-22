@@ -162,7 +162,7 @@ interface CountTexts {
 }
 
 interface Options {
-	format: 'html' | 'markdown';
+	format: 'html' | 'markdown' | 'json';
 	features: Set<string>;
 	colors: string[];
 	backgrounds: string[];
@@ -320,7 +320,7 @@ function optionsOf(host: HTMLElement): Options | null {
 	const limit = raw.limit;
 	const language = text('language');
 	return {
-		format: raw.format === 'markdown' ? 'markdown' : 'html',
+		format: raw.format === 'markdown' || raw.format === 'json' ? raw.format : 'html',
 		features: new Set(strings(raw.features, /^[a-zA-Z]{1,32}$/)),
 		colors: strings(raw.colors, PALETTE_CLASS),
 		backgrounds: strings(raw.backgrounds, PALETTE_CLASS),
@@ -793,12 +793,39 @@ function extensionsOf(options: Options): unknown[] {
 	return extensions;
 }
 
-/** The text in its format, HTML or Markdown, empty for none. */
+/** The text in its format, HTML, Markdown or JSON, empty for none. */
 function textOf(editor: Editor, options: Options): string {
 	if (editor.isEmpty) {
 		return '';
 	}
+	if (options.format === 'json') {
+		return JSON.stringify(editor.getJSON());
+	}
 	return options.format === 'markdown' ? editor.getMarkdown() : editor.getHTML();
+}
+
+/** An empty document of the editor's schema. */
+const EMPTY_DOCUMENT = { type: 'doc', content: [{ type: 'paragraph' }] };
+
+/** The document `text` holds as JSON, an empty one for a text that holds none. */
+function jsonOf(text: string): object {
+	try {
+		const parsed: unknown = JSON.parse(text);
+		if (parsed !== null && typeof parsed === 'object' && (parsed as { type?: unknown }).type === 'doc') {
+			return parsed;
+		}
+	} catch {
+		// no document: an empty one
+	}
+	return EMPTY_DOCUMENT;
+}
+
+/** What the editor shows of `text`, and how it reads it. */
+function contentOf(options: Options, text: string): { content: string | object; contentType: 'html' | 'markdown' | 'json' } {
+	if (options.format === 'json') {
+		return { content: jsonOf(text), contentType: 'json' };
+	}
+	return { content: text, contentType: options.format };
 }
 
 /** The fields of what the editor shows, the text among them when the server has not heard it. */
@@ -1800,12 +1827,19 @@ function wire(rich: RichEditor): void {
 
 /** Shows the text of the text area in the editor, as its schema reads it. */
 function takeText(rich: RichEditor): void {
-	const contentType = rich.options.format === 'markdown' ? 'markdown' : 'html';
-	rich.editor.chain().setContent(rich.area.value, { contentType }).run();
+	const { content, contentType } = contentOf(rich.options, rich.area.value);
+	rich.editor.chain().setContent(content, { contentType }).run();
 }
 
 /** The document of `text`, as the editor's schema reads it. */
 function documentOf(editor: Editor, options: Options, text: string): PmNode {
+	if (options.format === 'json') {
+		try {
+			return editor.schema.nodeFromJSON(jsonOf(text));
+		} catch {
+			return editor.schema.nodeFromJSON(EMPTY_DOCUMENT);
+		}
+	}
 	if (options.format === 'markdown' && editor.markdown && text.trim()) {
 		return editor.schema.nodeFromJSON(editor.markdown.parse(text));
 	}
@@ -1900,8 +1934,7 @@ function draw(host: HTMLElement): void {
 	const editor = new Editor({
 		element: content,
 		extensions: (writable && aidsOf(options) ? [...extensions, writingAids(() => rich)] : extensions) as never[],
-		content: text,
-		contentType: options.format === 'markdown' ? 'markdown' : 'html',
+		...contentOf(options, text),
 		editable: writable,
 		injectCSS: false,
 		editorProps: {
