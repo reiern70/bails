@@ -512,10 +512,11 @@ in a way the older client does not read, it falls back to what the browser does 
 new version. The answers' JSON is the same, so the protocol stays at version 1.
 
 While a request waits or is on its way, `<html>` has the class `bails-busy`. When it takes longer than a moment
-(`veilDelay`), the client puts the veil over the page: an element of class `bails-veil` that takes the clicks. On an
-error it sends the event `bails:error` to the document, with `{ status }` as its `detail` (`0` for no answer); unless a
-listener cancels it, the client shows its message (`errorText`) in an element of class `bails-error` with
-`role="alert"`, which a click takes away.
+(`veilDelay`), the client puts the veil over the page: an element of class `bails-veil` that takes the clicks, and
+leaves the focus where it is, so the user types on in a field under it (#1259). On an error it sends the event
+`bails:error` to the document, with `{ status }` as its `detail` (`0` for no answer); unless a listener cancels it, the
+client shows its message (`errorText`) in an element of class `bails-error` with `role="alert"`, which a click takes
+away.
 
 Once the page has loaded (`DOMContentLoaded`), after its deferred scripts and modules, which register their functions,
 the client makes the calls of the page's `<meta name="bails-calls">`, in order, as an answer's (#63).
