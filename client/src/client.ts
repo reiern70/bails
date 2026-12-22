@@ -1456,7 +1456,7 @@ export class Client {
 			}
 			this.#queue = this.#queue.filter((other) => !isRequest(other) || !dropped.includes(other));
 			this.#drop(dropped);
-		} else if (!request.indicated && request.attrs.nv !== true) {
+		} else if (marksBusy(request)) {
 			this.#busy.start(request.veiled === undefined);
 		}
 		if (first) {
@@ -1614,8 +1614,14 @@ export class Client {
 			return;
 		}
 		const item = this.#queue.shift();
-		if (!item) {
+		// The page stays busy and veiled for the calls left that want it, not for those that follow them (#1485).
+		const left = [item, ...this.#queue].filter(marksBusy);
+		if (left.length === 0) {
 			this.#busy.stop();
+		} else if (left.every((request) => request.veiled !== undefined)) {
+			this.#busy.unwanted();
+		}
+		if (!item) {
 			return;
 		}
 		this.#current = item;
@@ -2666,6 +2672,11 @@ function fieldsOf(fields: Fields | undefined): Array<[string, string]> {
 
 function isRequest(item: Request | Pushed | null | undefined): item is Request {
 	return item !== null && item !== undefined && !('push' in item);
+}
+
+/** Whether `item` marks the page busy while it waits or is on its way: a call without an indicator, quiet or nv. */
+function marksBusy(item: Request | Pushed | null | undefined): item is Request {
+	return isRequest(item) && !item.quiet && !item.indicated && item.attrs.nv !== true;
 }
 
 /** The value of the first field `name` of `request`. */
