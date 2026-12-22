@@ -202,7 +202,8 @@ In `Mode::Development` a template is also read again when its file, or a layout 
 reads markup again in its development mode: the next render shows the new texts, attributes and elements, without a
 rebuild. The application looks at the files on a render of the template, at most once per
 `AppBuilder::poll_interval`, 250 milliseconds by default, as Wicket's resource poll frequency. The components stay
-those compiled: a change that adds, removes, reorders or renames a `bails:id`, turns a component's element into one of
+those compiled: a `bails:id` moved among those of its level renders where it now is (#990), but a change that
+adds, removes or renames one, moves it to another level, turns a component's element into one of
 another kind, or changes the enclosures, the fragments or the layouts a template extends is answered with an error page
 that names the change and asks for a rebuild, and the page renders again once the change is undone. A file that
 cannot be read or parsed is answered the same way.

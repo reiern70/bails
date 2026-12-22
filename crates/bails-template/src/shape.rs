@@ -92,8 +92,18 @@ fn add(body: &[Piece], around: &mut Vec<Vec<String>>, found: &mut Vec<Shape>) {
     }
 }
 
-/// Whether `new` holds the components of `old`, at the level `at`; the error says what changed.
+/// Whether `new` holds the components of `old`, at the level `at`, in the same order; the error says what changed.
 pub fn compare(old: &[Shape], new: &[Shape], at: &str) -> Result<(), String> {
+    compare_at(old, new, at, true)
+}
+
+/// Whether `new` holds the components of `old`, at the level `at`, in any order at each level (#990); the error says
+/// what changed.
+pub fn compare_in_any_order(old: &[Shape], new: &[Shape], at: &str) -> Result<(), String> {
+    compare_at(old, new, at, false)
+}
+
+fn compare_at(old: &[Shape], new: &[Shape], at: &str, ordered: bool) -> Result<(), String> {
     let old_ids: Vec<&str> = old.iter().map(|shape| shape.id.as_str()).collect();
     let new_ids: Vec<&str> = new.iter().map(|shape| shape.id.as_str()).collect();
     let level = if at.is_empty() {
@@ -111,13 +121,19 @@ pub fn compare(old: &[Shape], new: &[Shape], at: &str) -> Result<(), String> {
         if !removed.is_empty() {
             changes.push(format!("removed {}", listed(&removed)));
         }
-        if changes.is_empty() {
+        if changes.is_empty() && ordered {
             changes.push(format!("ordered {} as {}", listed(&old_ids), listed(&new_ids)));
         }
-        return Err(format!("{level}, {}", changes.join(" and ")));
+        if !changes.is_empty() {
+            return Err(format!("{level}, {}", changes.join(" and ")));
+        }
     }
-    for (old, new) in old.iter().zip(new) {
+    for old in old {
         let id = &old.id;
+        // A bails:id appears once at a level, so the ids being the same set finds each.
+        let Some(new) = new.iter().find(|new| new.id == *id) else {
+            return Err(format!("{level}, removed `{id}`"));
+        };
         if old.kind != new.kind {
             return Err(format!("{level}, `{id}` became {} where it was {}", new.kind, old.kind));
         }
@@ -129,7 +145,7 @@ pub fn compare(old: &[Shape], new: &[Shape], at: &str) -> Result<(), String> {
         } else {
             format!("{at}:{id}")
         };
-        compare(&old.children, &new.children, &path)?;
+        compare_at(&old.children, &new.children, &path, ordered)?;
     }
     Ok(())
 }
@@ -195,6 +211,26 @@ mod tests {
         for (source, change) in cases {
             assert_eq!(compare(&old, &shapes(source), "").unwrap_err(), change, "{source}");
         }
+    }
+
+    #[test]
+    fn reordered_components_are_the_same_in_any_order() {
+        let old = shapes(
+            r#"<form bails:id="form"><input bails:id="name"><input bails:id="email"></form><p bails:id="note"></p>"#,
+        );
+        let new = shapes(
+            r#"<p bails:id="note"></p><form bails:id="form"><input bails:id="email"><input bails:id="name"></form>"#,
+        );
+        assert_eq!(compare_in_any_order(&old, &new, ""), Ok(()));
+        assert_eq!(
+            compare(&old, &new, "").unwrap_err(),
+            "at its root, ordered `form`, `note` as `note`, `form`"
+        );
+        let changed = shapes(r#"<p bails:id="note"></p><form bails:id="form"><input bails:id="email"></form>"#);
+        assert_eq!(
+            compare_in_any_order(&old, &changed, "").unwrap_err(),
+            "in `form`, removed `name`"
+        );
     }
 
     #[test]
