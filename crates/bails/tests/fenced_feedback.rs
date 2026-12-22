@@ -2,7 +2,7 @@
 //! shows the others, in the whole page and in an Ajax answer, which finds the rows of many messages in one pass over
 //! their list (#1113).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 use bails::form::{FeedbackPanel, Level};
 use bails::{
@@ -28,8 +28,12 @@ struct Entry {
     people: u32,
 }
 
-/// How many times a list of more than two people gave its keys since the link's handler ran.
-static READ: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// How many times a list of more than two people gave its keys since the link's handler ran. Each test has its own:
+    /// `#[tokio::test]` runs a test, its requests included, on the test's thread. One counter for all of them was set
+    /// back to zero by the link of another test (#1498).
+    static READ: Cell<usize> = const { Cell::new(0) };
+}
 
 struct FencedPage;
 
@@ -69,7 +73,7 @@ impl Page for FencedPage {
             people: ListView::new(
                 |entry: &Entry| {
                     if entry.people > 2 {
-                        READ.fetch_add(1, Ordering::SeqCst);
+                        READ.set(READ.get() + 1);
                     }
                     (1..=entry.people).collect()
                 },
@@ -83,7 +87,7 @@ impl Page for FencedPage {
                     cx.message_for(ComponentPath::parse(path).unwrap(), Level::Info, path);
                 }
                 entry.updates.iter().for_each(|path| cx.add(path));
-                READ.store(0, Ordering::SeqCst);
+                READ.set(0);
             }),
         })
     }
@@ -197,7 +201,8 @@ async fn an_ajax_answer_finds_the_rows_of_many_messages_in_one_pass() {
     let mut one = started_with(false, "people:7:name", "rows-feedback", true, PEOPLE).await;
     one.click("say").await;
     one.assert_feedback("rows-feedback", &["people:7:name"]);
-    let read_for_one = READ.load(Ordering::SeqCst);
+    let read_for_one = READ.get();
+    assert!(read_for_one > 0, "the answer reads the list on the test's thread");
 
     let all: Vec<u32> = (1..=PEOPLE).collect();
     let mut many = started_with(false, &about(&all).join(" "), "rows-feedback", true, PEOPLE).await;
@@ -206,5 +211,5 @@ async fn an_ajax_answer_finds_the_rows_of_many_messages_in_one_pass() {
     let shown = about(&all);
     many.assert_updated("rows-feedback")
         .assert_feedback("rows-feedback", &shown.iter().map(String::as_str).collect::<Vec<_>>());
-    assert_eq!(READ.load(Ordering::SeqCst), read_for_one);
+    assert_eq!(READ.get(), read_for_one);
 }
