@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use bails::data::filter::{Criterion, Filters};
-use bails::data::{DataProvider, Query, Sort};
+use bails::data::{DataProvider, FacetCount, Faceted, Query, Sort};
 use bails::{Answer, App, BoxFuture, Error, ErrorKind, Keyed, Mode, PageContext, Resource, ResourceContext, Result};
 use bails_test::Tester;
 use http::StatusCode;
@@ -52,6 +52,8 @@ pub struct Read {
     pub count: u64,
     #[serde(default)]
     pub place: i64,
+    #[serde(default)]
+    pub term: String,
 }
 
 /// The rows of a database, behind the test's resource.
@@ -59,10 +61,10 @@ pub trait Lines: Send + Sync {
     fn read<'a>(&'a self, read: &'a Read, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>>;
 }
 
-/// [`Lines`] of a [`DataProvider`] of [`Line`]s filtered by [`Filters`].
+/// [`Lines`] of a [`DataProvider`] of [`Line`]s filtered by [`Filters`], whose levels it counts as a facet (#1002).
 pub struct Listed<P>(pub P);
 
-impl<P: DataProvider<Row = Line, Filter = Filters>> Lines for Listed<P> {
+impl<P: DataProvider<Row = Line, Filter = Filters> + Faceted> Lines for Listed<P> {
     fn read<'a>(&'a self, read: &'a Read, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
         Box::pin(async move {
             let mut filters = Filters::new().with_text(&read.search);
@@ -78,7 +80,16 @@ impl<P: DataProvider<Row = Line, Filter = Filters>> Lines for Listed<P> {
                 .0
                 .rows(&Query::new(read.first, read.count, sort.as_ref(), &filters), cx)
                 .await?;
+            let counted = |facets: Vec<FacetCount>| {
+                facets
+                    .into_iter()
+                    .map(|facet| json!([facet.value, facet.count, facet.more]))
+                    .collect::<Vec<_>>()
+            };
+            let matching = self.0.facet_matching("level", &filters, &read.term, 10, 1, cx).await?;
             Ok(json!({
+                "facets": counted(self.0.facet("level", &filters, 10, 100, cx).await?),
+                "matching": counted(matching),
                 "count": self.0.count(&filters, cx).await?,
                 "rows": rows,
                 "row": self.0.row(&read.place, cx).await?,
@@ -156,6 +167,25 @@ pub async fn check(lines: Arc<dyn Lines>) {
         "the rows in their places"
     );
     assert_eq!(all["row"]["line"], "b", "a row is found by its place");
+    assert_eq!(
+        all["facets"],
+        json!([["info", 2, false], ["error", 1, false], ["warn", 1, false]]),
+        "the levels counted, the most held first"
+    );
+
+    let matching = read(
+        &mut tester,
+        Read {
+            term: "R".to_owned(),
+            ..Read::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        matching["matching"],
+        json!([["error", 1, true], ["warn", 1, true]]),
+        "the levels that hold the term, among the first rows counted"
+    );
 
     let sorted = read(
         &mut tester,
@@ -186,6 +216,11 @@ pub async fn check(lines: Arc<dyn Lines>) {
     )
     .await;
     assert_eq!(searched["count"], 2);
+    assert_eq!(
+        searched["facets"],
+        json!([["info", 2, false]]),
+        "a search narrows the facet"
+    );
     assert_eq!(
         shown(&searched["rows"]),
         [row(1, "a", "info"), row(2, "a", "info")],

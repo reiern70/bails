@@ -2204,16 +2204,10 @@ fn searched_sorted_filtered(page: &Page<'_>, rs: &mut String) {
 /// How many facets of a panel are open from the start; a closed one counts nothing.
 const OPEN_FACETS: usize = 5;
 
-/// Whether the panel of `page` narrows its rows with facets: a list of a view's rows (#1002) counts none yet; a
-/// detail of a row counts them within that row (#1003).
-fn faceted(page: &Page<'_>) -> bool {
-    !page.read_only
-}
-
 /// The field's facet in the panel of `page`, if it has one there; a key has a value of its own in each row.
 fn facet_of(page: &Page<'_>, f: &Field<'_>) -> Option<&'static str> {
     let is_key = matches!(page.key.as_slice(), [key] if page.fields[*key].ident == f.ident);
-    f.facet().filter(|_| faceted(page) && !is_key)
+    f.facet().filter(|_| !is_key)
 }
 
 /// The lines of the CRUD panel of `page` that add its facets and its column filters, each captioned by the text whose
@@ -2672,7 +2666,10 @@ mod tests {
                     "item_list",
                     RelationKind::View,
                     &[],
-                    vec![column("name", "text", TypeKind::Base, false)],
+                    vec![
+                        column("name", "text", TypeKind::Base, false),
+                        column("in_stock", "bool", TypeKind::Base, false),
+                    ],
                 ),
             ],
             enums: vec![EnumType {
@@ -2983,12 +2980,17 @@ mod tests {
             "            bails_place: row.try_get(bails_sqlx::records::PLACE)?,",
             "pub type Records = SqlList<bails_sqlx::Postgres, ItemList>;",
             ".searched([\"name\"])",
-            "SqlList::new(pool, table).placed_by([\"name\"])",
+            "SqlList::new(pool, table).placed_by([\"name\", \"in_stock\"])",
             "pub const RECORDS: ReadOnly<InRequest<Records>> = ReadOnly(InRequest::new());",
             ".filter(ColumnFilter::text(\"name\", \"name\"))",
+            ".facet(antilia_widgets::crud::Facet::yes_no(\"in_stock\", \"in_stock\"))",
         ] {
             assert!(list.contains(line), "{line}\n{list}");
         }
+        assert!(
+            !list.contains("collapsible_filters"),
+            "the filters are among the facets: {list}"
+        );
         assert!(!list.contains("TableRecord"), "a view is never written");
         let html = &project.files["src/public/public-item_list.html"];
         assert!(!html.contains("form"), "{html}");
