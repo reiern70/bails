@@ -107,8 +107,9 @@ impl<'a> HookContext<'a> {
     }
 }
 
-/// The last paths that left a page, hashed, which a version keeps: one that comes back is readded, not initialized.
-/// Kept as 8 bytes a path, the last to leave at the end, [`Seen::MOST`] at most (#1011).
+/// Hashed paths a version keeps: the last that left its page, so one that comes back is readded, not initialized, or
+/// those of the components that hear their presence (#842). Kept as 8 bytes a path, [`Seen::MOST`] at most (#1011);
+/// of those that left, the last to leave at the end.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Seen(pub(crate) Vec<u64>);
 
@@ -170,9 +171,25 @@ pub(crate) fn hash(path: &str) -> u64 {
     })
 }
 
-/// The paths of the components `root` builds with `state` that hear their presence, hidden ones too.
-pub(crate) fn paths<S>(root: &dyn Component<S>, state: &S) -> Result<BTreeSet<String>> {
-    Ok(present(root, state, false)?.paths)
+/// The hashed paths of the components `root` builds with `state` that hear their presence, hidden ones too: walked when
+/// the version does not keep them (#842).
+pub(crate) fn heard<S>(root: &dyn Component<S>, state: &S) -> Result<Vec<u64>> {
+    Ok(present(root, state, false)?
+        .paths
+        .iter()
+        .map(|path| hash(path))
+        .collect())
+}
+
+/// What a version keeps of `paths`, those of the components that hear their presence (#842): their hashes, sorted, or
+/// nothing when there are more than [`Seen::MOST`], which the next event finds by walking the tree again.
+pub(crate) fn kept_heard<'p>(paths: impl ExactSizeIterator<Item = &'p str>) -> Option<Seen> {
+    if paths.len() > Seen::MOST {
+        return None;
+    }
+    let mut hashes: Vec<u64> = paths.map(hash).collect();
+    hashes.sort_unstable();
+    Some(Seen(hashes))
 }
 
 /// What the components of a page, `root` built with `state`, hold: the paths of those that hear their presence and,
@@ -383,8 +400,10 @@ pub(crate) fn made<S>(root: &dyn Component<S>, state: &S, calls: &mut Vec<Call>)
     // One walk initializes the components and finds their paths and rows (#842); the rows' hooks need one more when a
     // widget hears them.
     let mut found = Vec::new();
+    let mut heard = Vec::new();
     visit(root, Markup::empty(), state, &mut |path, component| {
         if component.hears_presence() {
+            heard.push(path.as_str().to_owned());
             component.presence(state, Presence::Initialized, &mut HookContext::new(path, false, calls));
         }
         if let Some(hooks) = component.row_presence() {
@@ -396,23 +415,27 @@ pub(crate) fn made<S>(root: &dyn Component<S>, state: &S, calls: &mut Vec<Call>)
     let mut kept = Kept {
         paths: Seen::default(),
         rows: Rows(found),
+        heard: kept_heard(heard.iter().map(String::as_str)),
     };
     let changed = RowsChanged::between(&Rows::default(), &kept.rows);
     changed.add(root, state, &mut kept.paths, false, calls)?;
     Ok(kept)
 }
 
-/// What an event changed in a page's components: those `before` held that `now` lacks, and the others `now` holds.
+/// What an event changed in a page's components: those `before`, hashed paths, held that `now` lacks, and the others
+/// `now` holds.
 pub(crate) struct Changed {
-    removed: BTreeSet<String>,
+    removed: HashSet<u64>,
     added: BTreeSet<String>,
 }
 
 impl Changed {
-    pub(crate) fn between(before: &BTreeSet<String>, now: &BTreeSet<String>) -> Self {
+    pub(crate) fn between(before: &[u64], now: &BTreeSet<String>) -> Self {
+        let had: HashSet<u64> = before.iter().copied().collect();
+        let has: HashSet<u64> = now.iter().map(|path| hash(path)).collect();
         Self {
-            removed: before.difference(now).cloned().collect(),
-            added: now.difference(before).cloned().collect(),
+            removed: had.difference(&has).copied().collect(),
+            added: now.iter().filter(|path| !had.contains(&hash(path))).cloned().collect(),
         }
     }
 
@@ -426,7 +449,7 @@ impl Changed {
         if self.removed.is_empty() {
             return Ok(());
         }
-        let wanted = |path: &str| self.removed.contains(path).then_some(Presence::Removed);
+        let wanted = |path: &str| self.removed.contains(&hash(path)).then_some(Presence::Removed);
         run(old, state, &wanted, ajax, calls)
     }
 
@@ -458,7 +481,8 @@ impl Changed {
 
     /// Adds the components removed to `seen`, after [`add`](Self::add), so that they push out none that comes back.
     pub(crate) fn leave(&self, seen: &mut Seen) {
-        let left: Vec<u64> = self.removed.iter().map(|path| hash(path)).collect();
+        let mut left: Vec<u64> = self.removed.iter().copied().collect();
+        left.sort_unstable();
         seen.leave(&left);
     }
 }
@@ -618,6 +642,20 @@ pub(crate) struct Kept {
     pub(crate) paths: Seen,
     /// The rows the version shows.
     pub(crate) rows: Rows,
+    /// The hashed paths of the components that hear their presence in the version, so an event need not walk the tree
+    /// before it to find them (#842); nothing when the version's format keeps none, or there are too many.
+    pub(crate) heard: Option<Seen>,
+}
+
+impl Kept {
+    /// What a version of a format before 6 keeps: no paths of those that hear (#842).
+    pub(crate) fn before_heard(paths: Seen, rows: Rows) -> Self {
+        Self {
+            paths,
+            rows,
+            heard: None,
+        }
+    }
 }
 
 /// What an event changed in the rows of a page's widgets (#782).
