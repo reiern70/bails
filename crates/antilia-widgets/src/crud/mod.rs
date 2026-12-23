@@ -2837,12 +2837,11 @@ where
         let state = Arc::clone(&crud.state);
         let form = Form::new(crud_view::edit::Form {
             messages: FeedbackPanel::within_parent(),
-            fields: DraftFields {
+            fields: OnDraft {
                 draft: &crud.draft,
-                panel_state: &*crud.state,
-                key_fields: &crud.key_fields,
-                panel: fields,
-                markup,
+                child: Child::borrowed(fields, markup),
+                fixed: false,
+                key_fields: Some(&crud.key_fields),
             },
             save: look::dressed(
                 Button::new(|_: &mut T, _: &mut EventContext<'_>| {}),
@@ -2979,107 +2978,51 @@ where
     }
 }
 
-/// The application's fields, in the dialog's form, writing into the record the dialog edits: its element is the
-/// panel's `form`, in the page's template.
-struct DraftFields<'a, T, R, F> {
-    draft: &'a Within<T, R, F, R>,
-    panel_state: &'a dyn Lens<T, Target = CrudState<R, F>>,
-    /// The fields of the key, disabled on a record edited.
-    key_fields: &'a [&'static str],
-    panel: &'a dyn Component<R>,
-    markup: &'a Markup,
-}
-
-impl<T, R, F> DraftFields<'_, T, R, F> {
-    /// Whether `id` is a field of the key and the record was read: its key is not the user's to change.
-    fn fixed(&self, state: &T, id: &str) -> bool {
-        self.key_fields.contains(&id) && self.panel_state.get(state).is_some_and(|panel| !panel.is_new())
-    }
-}
-
-impl<T, R, F: 'static> Component<T> for DraftFields<'_, T, R, F>
-where
-    T: Send + Sync,
-    R: Send + Sync + 'static,
-{
-    fn render(&self, _markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
-        match self.draft.get(state) {
-            Some(record) => self.panel.render(self.markup, record, cx),
-            None => Ok(()),
-        }
-    }
-
-    fn child<'b>(&'b self, _markup: &'b Markup, state: &T, id: &str) -> Option<Child<'b, T>> {
-        let record = self.draft.get(state)?;
-        let child = self.panel.child(self.markup, record, id)?;
-        let markup = child.markup();
-        Some(Child::owned(
-            Box::new(OnDraft {
-                draft: self.draft,
-                child,
-                fixed: self.fixed(state, id),
-            }),
-            markup,
-        ))
-    }
-
-    fn for_each_child(
-        &self,
-        _markup: &Markup,
-        state: &T,
-        visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
-    ) -> Result<()> {
-        let Some(record) = self.draft.get(state) else {
-            return Ok(());
-        };
-        self.panel.for_each_child(self.markup, record, &mut |id, child| {
-            let markup = child.markup();
-            visit(
-                id,
-                Child::owned(
-                    Box::new(OnDraft {
-                        draft: self.draft,
-                        child,
-                        fixed: self.fixed(state, id),
-                    }),
-                    markup,
-                ),
-            )
-        })
-    }
-
-    fn head(&self, state: &T, head: &mut Head<'_>) -> Result<()> {
-        match self.draft.get(state) {
-            Some(record) => self.panel.head(record, head),
-            None => Ok(()),
-        }
-    }
-
-    fn provide(&self, state: &T, given: &mut bails::Given<'_>) {
-        if let Some(record) = self.draft.get(state) {
-            self.panel.provide(record, given);
-        }
-    }
-
-    fn on_announcement(&self, announcement: &mut Announcement<'_, T>) {
-        announcement.within(
-            |state| self.draft.get_mut(state),
-            |record| self.panel.on_announcement(record),
-        );
-    }
-}
-
 /// A component of the record, in the tree of the page: it reads and writes the record the dialog edits.
 struct OnDraft<'a, T, R, F> {
     draft: &'a Within<T, R, F, R>,
     child: Child<'a, R>,
     /// A field of the key of a record edited: disabled, so its input is never taken.
     fixed: bool,
+    /// The fields of the key, on the application's fields as a whole: they are written with their element of the page's
+    /// template, not with the one of the form's.
+    key_fields: Option<&'a [&'static str]>,
 }
 
-impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> OnDraft<'_, T, R, F> {
+impl<'a, T: Send + Sync, R: Send + Sync + 'static, F: 'static> OnDraft<'a, T, R, F> {
     fn inner(&self) -> &dyn Component<R> {
         self.child.component()
+    }
+
+    /// The element `inner` is written with, where the tree gives `markup`.
+    fn own_markup<'b>(&self, markup: &'b Markup) -> &'b Markup
+    where
+        'a: 'b,
+    {
+        match self.key_fields {
+            Some(_) => self.child.markup(),
+            None => markup,
+        }
+    }
+
+    /// `child`, the one of `inner` at `id`: a field of the key is fixed if the record was read.
+    fn below<'b>(&self, state: &T, id: &str, child: Child<'b, R>) -> Child<'b, T>
+    where
+        'a: 'b,
+        T: 'b,
+    {
+        let markup = child.markup();
+        let fixed = self.key_fields.is_some_and(|ids| ids.contains(&id))
+            && self.draft.state.get(state).is_some_and(|panel| !panel.is_new());
+        Child::owned(
+            Box::new(OnDraft {
+                draft: self.draft,
+                child,
+                fixed,
+                key_fields: None,
+            }),
+            markup,
+        )
     }
 }
 
@@ -3091,7 +3034,7 @@ fn no_draft() -> Error {
 impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDraft<'_, T, R, F> {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         match self.draft.get(state) {
-            Some(record) => self.inner().render(markup, record, cx),
+            Some(record) => self.inner().render(self.own_markup(markup), record, cx),
             None => Ok(()),
         }
     }
@@ -3192,16 +3135,8 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
 
     fn child<'b>(&'b self, markup: &'b Markup, state: &T, id: &str) -> Option<Child<'b, T>> {
         let record = self.draft.get(state)?;
-        let child = self.inner().child(markup, record, id)?;
-        let markup = child.markup();
-        Some(Child::owned(
-            Box::new(OnDraft {
-                draft: self.draft,
-                child,
-                fixed: false,
-            }),
-            markup,
-        ))
+        let child = self.inner().child(self.own_markup(markup), record, id)?;
+        Some(self.below(state, id, child))
     }
 
     fn for_each_child(
@@ -3213,20 +3148,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
         let Some(record) = self.draft.get(state) else {
             return Ok(());
         };
-        self.inner().for_each_child(markup, record, &mut |id, child| {
-            let markup = child.markup();
-            visit(
-                id,
-                Child::owned(
-                    Box::new(OnDraft {
-                        draft: self.draft,
-                        child,
-                        fixed: false,
-                    }),
-                    markup,
-                ),
-            )
-        })
+        self.inner()
+            .for_each_child(self.own_markup(markup), record, &mut |id, child| {
+                visit(id, self.below(state, id, child))
+            })
     }
 
     fn on_event<'b>(
@@ -3668,13 +3593,17 @@ mod tests {
             }),
             ..CrudState::default()
         };
+        let fields_as_a_whole: Option<&[&str]> = Some(&[]);
         for probe in Probe::ALL {
-            let wrapper = OnDraft {
-                draft: &draft,
-                child: Child::owned(Box::new(probe), Markup::empty()),
-                fixed: false,
-            };
-            probe.assert_forwarded_by(&wrapper, &editing);
+            for key_fields in [None, fields_as_a_whole] {
+                let wrapper = OnDraft {
+                    draft: &draft,
+                    child: Child::owned(Box::new(probe), Markup::empty()),
+                    fixed: false,
+                    key_fields,
+                };
+                probe.assert_forwarded_by(&wrapper, &editing);
+            }
         }
     }
 
@@ -3701,6 +3630,7 @@ mod tests {
                 draft: &draft,
                 child: Child::owned(Box::new(field), Markup::empty()),
                 fixed,
+                key_fields: None,
             };
             bails::configure::of(&wrapper, "key", &editing).is_enabled()
         };

@@ -1355,6 +1355,39 @@ async fn an_own_button_that_changes_the_step_keeps_the_input_of_the_one_left() {
     }
 }
 
+#[tokio::test]
+async fn previous_and_first_keep_neither_a_password_nor_what_is_too_long() {
+    for button in ["previous", "first"] {
+        for javascript in [true, false] {
+            let mut tester = kept(javascript).await;
+            tester
+                .form("wizard:form")
+                .fill("body:where:zip", "12")
+                .fill("body:where:city", "far too long for it")
+                .fill("body:where:floor", "3")
+                .check("body:where:gift", false)
+                .fill("body:where:secret", "hush")
+                .submit_with(button)
+                .await;
+            tester.assert_status(StatusCode::OK);
+            assert!(tester.element("wizard:form:body:who").is_some());
+            tester.assert_feedback("wizard:form:feedback", &[]);
+            tester.reload().await;
+            tester.assert_text(
+                "log",
+                r#"0|||{"body:where:city":[],"body:where:floor":["3"],"body:where:gift":[],"body:where:secret":[],"body:where:zip":["12"]}"#,
+            );
+            tester.form("wizard:form").submit_with("next").await;
+            tester
+                .assert_value("wizard:form:body:where:zip", "12")
+                .assert_value("wizard:form:body:where:city", "")
+                .assert_value("wizard:form:body:where:floor", "3")
+                .assert_value("wizard:form:body:where:secret", "")
+                .assert_no_attribute("wizard:form:body:where:gift", "checked");
+        }
+    }
+}
+
 // The buttons a step shows and enables (#1205).
 
 #[derive(Default, Serialize, Deserialize)]

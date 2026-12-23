@@ -242,6 +242,33 @@ impl ValidationError {
         self
     }
 
+    /// The same error, with what `write` gives in place of each moment, a `DateTime<Utc>`, among its arguments, and
+    /// those of the errors [`and`](Self::and) added (#1543): for a field that shows moments on the clock of a time
+    /// zone, which its validators do not know.
+    ///
+    /// ```
+    /// use bails::form::ValidationError;
+    /// use chrono::{DateTime, FixedOffset, Utc};
+    ///
+    /// let opening: DateTime<Utc> = "2026-12-31T14:30:00Z".parse().unwrap();
+    /// let zone = FixedOffset::east_opt(3600).unwrap();
+    /// let error = ValidationError::new("too-small").with("min", opening);
+    /// let shown = error.with_moments(|moment| moment.with_timezone(&zone).naive_local());
+    ///
+    /// let local = opening.with_timezone(&zone).naive_local();
+    /// assert_eq!(shown, ValidationError::new("too-small").with("min", local));
+    /// ```
+    #[cfg(feature = "chrono")]
+    pub fn with_moments<A: Into<Arg>>(mut self, write: impl Fn(chrono::DateTime<chrono::Utc>) -> A) -> Self {
+        let write = |moment| write(moment).into();
+        let mut next = Some(&mut self);
+        while let Some(error) = next {
+            error.args.write_moments(&write);
+            next = error.more.as_deref_mut();
+        }
+        self
+    }
+
     /// What a validator that found `errors` gives: `Ok` when there are none, else the first [and](Self::and) the others
     /// (#1162).
     ///
@@ -755,8 +782,9 @@ where
 
 /// Checks that a value lies in a range: `too-small` with `$min`, `too-large` with `$max`, or, between two,
 /// `out-of-range` with both. The bounds belong to the range, and are the message's arguments as they are any text's
-/// (#244): an integer as it is, a decimal or a date in the request's locale, `0,01` and `31/12/2026` in Spain. A type
-/// of an application's own is a bound once it converts into an [`Arg`].
+/// (#244): an integer as it is, a decimal or a date in the request's locale, `0,01` and `31/12/2026` in Spain; a
+/// `DateTime<Utc>` in UTC, unless the field has a time zone (#1543). A type of an application's own is a bound once it
+/// converts into an [`Arg`].
 ///
 /// A [`TextField`](crate::TextField) writes them as its element's `min` and `max` when the template's `type` is
 /// `number`, `range`, `date`, `time` or `datetime-local` (#1159); a stricter one in the template stays.

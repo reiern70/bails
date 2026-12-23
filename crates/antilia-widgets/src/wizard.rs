@@ -29,7 +29,8 @@
 //!   (#9), then the step's own [validators](Wizard::validator) check the state; when all pass, the next step shows.
 //!   The fields of the other steps are not read, nor checked.
 //! - **Previous** shows the step before, without reading or checking the step shown: the input the user typed in it is
-//!   kept in the wizard's state, as it was typed, and shown again when the user comes back to the step.
+//!   kept in the wizard's state, as it was typed, and shown again when the user comes back to the step; a password, and
+//!   input longer than its field takes, is not kept.
 //! - **Finish**, on the last step in place of Next, submits it as Next does, checks the state with the validators of
 //!   every step shown, and runs the wizard's [handler](Wizard::on_finish).
 //! - A step says which buttons it shows and enables with [`Wizard::show_when`] and [`Wizard::enable_when`]: Finish shown
@@ -751,6 +752,18 @@ impl<S, C: Children<S>> Wizard<S, C> {
             .ok_or_else(|| Error::new(ErrorKind::Internal, "the lens of the wizard's state points at nothing"))
     }
 
+    /// Keeps the input of the step left, in the form at `form`, as the form keeps it: without passwords and what is
+    /// too long.
+    fn keep(&self, state: &mut S, form: &ComponentPath, cx: &EventContext<'_>) -> Result<()> {
+        let sep = ComponentPath::SEPARATOR.to_string();
+        let input = cx.kept_inputs().into_iter().map(|(path, values)| {
+            let name: Vec<&str> = path.segments().skip(form.depth()).collect();
+            (name.join(&sep), values)
+        });
+        self.wizard_state(state)?.kept.extend(input);
+        Ok(())
+    }
+
     /// Takes the input kept of step `key` out of the state.
     fn forget(&self, state: &mut S, key: &str) {
         if let Some(wizard) = self.state.get_mut(state) {
@@ -1468,6 +1481,10 @@ impl<S, C: Children<S>> Submitter<S> for Button<'_, S, C> {
         self.kind.validates()
     }
 
+    fn kept_input(&self) -> Option<Vec<String>> {
+        matches!(self.kind, WizardButton::First | WizardButton::Previous).then(Vec::new)
+    }
+
     fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         if let Err(error) = self.press(state, cx) {
             cx.error(error.to_string());
@@ -1497,26 +1514,13 @@ impl<S, C: Children<S>> Button<'_, S, C> {
                 }
             }
             WizardButton::First | WizardButton::Previous => {
-                let mut kept = Vec::new();
-                let step = &steps[current];
-                let mut at = vec![BODY.to_owned(), key.to_owned()];
-                fields(step.component, step.markup, state, &mut at, &mut kept)?;
-                // The fields are named after their paths from the outermost form, the button's too (#142).
-                let named = |name: &str| sibling_name(&cx.field_name(), name);
-                let input: Vec<(String, Vec<String>)> = kept
-                    .into_iter()
-                    .map(|name| {
-                        let values = cx.params().get_all(&named(&name)).map(str::to_owned).collect();
-                        (name, values)
-                    })
-                    .collect();
                 let to = match self.kind {
                     WizardButton::First => 0,
                     _ => current.saturating_sub(1),
                 };
                 let to = steps[to].key;
                 drop(steps);
-                wizard.wizard_state(state)?.kept.extend(input);
+                wizard.keep(state, &form, cx)?;
                 wizard.show(state, to)?;
                 wizard.tell_step(self.steps, key, state, cx);
             }
@@ -1703,12 +1707,7 @@ impl<S, C: Children<S>> OwnButtonView<'_, S, C> {
             return Ok(());
         }
         if keeps {
-            let sep = ComponentPath::SEPARATOR.to_string();
-            let input = cx.kept_inputs().into_iter().map(|(path, values)| {
-                let name: Vec<&str> = path.segments().skip(form.depth()).collect();
-                (name.join(&sep), values)
-            });
-            wizard.wizard_state(state)?.kept.extend(input);
+            wizard.keep(state, &form, cx)?;
         }
         wizard.tell_step(self.steps, from, state, cx);
         update(cx, &form, wizard.dialog);
@@ -1724,34 +1723,6 @@ fn sibling_name(name: &str, path: &str) -> String {
         Some(at) => format!("{}{path}", &name[..=at]),
         None => path.to_owned(),
     }
-}
-
-/// Collects the names of the visible and enabled fields in `component`, whose element is `markup`, `at` the path from
-/// the form, as the form reads them: with those of a form inside, unless it is independent (#163).
-fn fields<S>(
-    component: &dyn Component<S>,
-    markup: &Markup,
-    state: &S,
-    at: &mut Vec<String>,
-    names: &mut Vec<String>,
-) -> Result<()> {
-    component.for_each_child(markup, state, &mut |id, child| {
-        let inner = child.component();
-        if !inner.is_visible(state) || !inner.is_enabled(state) {
-            return Ok(());
-        }
-        at.push(id.to_owned());
-        let result = match inner.form_part() {
-            Some(FormPart::Form(form)) if form.independent() => Ok(()),
-            Some(FormPart::Field(_)) => {
-                names.push(at.join(&ComponentPath::SEPARATOR.to_string()));
-                fields(inner, child.markup(), state, at, names)
-            }
-            _ => fields(inner, child.markup(), state, at, names),
-        };
-        at.pop();
-        result
-    })
 }
 
 #[cfg(test)]
