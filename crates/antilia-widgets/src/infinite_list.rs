@@ -711,6 +711,7 @@ where
         let look = self.look.get(state, cx);
         let label = self.label.as_deref().map(|key| cx.text(key)).transpose()?;
         let loading = cx.text("antilia-infinite-list-loading")?;
+        self.look.mark(state, cx);
         for class in look.classes(&[Part::LIST]).split_whitespace() {
             cx.append_attribute("class", class, " ");
         }

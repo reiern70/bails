@@ -738,6 +738,7 @@ impl<S> Drawn<'_, S> {
         let Self {
             dialog, options, asks, ..
         } = self;
+        self.look.mark(state, cx);
         cx.append_attribute("class", THEME_CLASS, " ");
         cx.set_attribute(HOST, &dialog.opened.to_string());
         if cx.is_enabled() {

@@ -801,6 +801,7 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for Wizard<S, C> {
         }
         let texts = self.texts(markup, state, cx)?;
         if !self.dialog {
+            self.look.mark(state, cx);
             cx.append_attribute("class", "antilia-wizard-host", " ");
             cx.open_tag(markup);
         }
@@ -927,6 +928,9 @@ impl<'a, S, C: Children<S>> WizardForm<'a, S, C> {
 
 impl<S: Send + Sync, C: Children<S>> Component<S> for WizardForm<'_, S, C> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        if self.wizard.dialog {
+            self.wizard.look.mark(state, cx);
+        }
         if self.wizard.dialog
             && self
                 .wizard

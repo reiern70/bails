@@ -1,6 +1,6 @@
 //! The look of the parts the widgets' server side writes (#223): the CRUD panel's buttons, its table and its
 //! dialogs' frames, and the wizard's buttons. Without a look, and in Antilia's, the page is written as before, byte
-//! for byte; in Bootstrap's, those parts take Bootstrap's classes too, whether the widgets' own `look` gives it, a
+//! for byte, but for the look a widget with its own writes on its element (#1502); in Bootstrap's, those parts take Bootstrap's classes too, whether the widgets' own `look` gives it, a
 //! component around them in it, or the application's (#301), and the widgets' own wins over the application's. Driven
 //! with the tester, without the client, so each step loads the page whole.
 
@@ -194,6 +194,22 @@ fn written(tester: &Tester) -> String {
     html
 }
 
+/// `html`, a page whose panel and wizard have `look` of their own, without what they write of it on their elements
+/// (#1502): its classes and its name.
+fn unmarked(html: &str, look: Look) -> String {
+    let (classes, name) = (
+        format!("{} ", look.element_classes()),
+        format!(" data-antilia-look=\"{}\"", look.name()),
+    );
+    assert_eq!(
+        html.matches(&classes).count(),
+        2,
+        "the panel and the wizard have {classes}"
+    );
+    assert_eq!(html.matches(&name).count(), 2, "the panel and the wizard have{name}");
+    html.replace(&classes, "").replace(&name, "")
+}
+
 /// The address of the table's link `action` of the product `1`, an icon button of the data table in every look.
 fn link(tester: &Tester, action: &str) -> String {
     let html = tester.html();
@@ -254,7 +270,12 @@ async fn without_a_look_and_in_antilias_the_page_is_written_as_before() {
     let antilia = steps::<ANTILIA>().await;
     assert_eq!(before.len(), antilia.len());
     for (step, (before, antilia)) in before.iter().zip(&antilia).enumerate() {
-        assert_eq!(before, antilia, "step {step} is written as without a look");
+        assert!(!before.contains("antilia-look"), "step {step} names no look");
+        assert_eq!(
+            before,
+            &unmarked(antilia, Look::ANTILIA),
+            "step {step} is written as without a look"
+        );
     }
 
     // The parts as they were written before the looks.
@@ -295,7 +316,11 @@ async fn the_widgets_own_look_wins_over_the_applications() {
     let own = steps::<ANTILIA_IN_APP>().await;
     assert_eq!(before.len(), own.len());
     for (step, (before, own)) in before.iter().zip(&own).enumerate() {
-        assert_eq!(before, own, "step {step} is written in Antilia's look");
+        assert_eq!(
+            before,
+            &unmarked(own, Look::ANTILIA),
+            "step {step} is written in Antilia's look"
+        );
     }
 }
 
@@ -306,7 +331,7 @@ async fn in_the_applications_look_the_page_is_written_as_in_the_widgets_own() {
     assert_eq!(own.len(), app.len());
     for (step, (own, app)) in own.iter().zip(&app).enumerate() {
         // The widgets' own look brings its style sheets (#317); the application brings those of its own look.
-        let mut own = own.clone();
+        let mut own = unmarked(own, Look::BOOTSTRAP);
         for style in Look::BOOTSTRAP.styles() {
             let url = style.url();
             let link = format!("<link rel=\"stylesheet\" href=\"{url}\" data-bails-head=\"{url}\" nonce=\"\">");

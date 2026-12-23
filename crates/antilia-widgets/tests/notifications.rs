@@ -109,14 +109,11 @@ impl Page for NoticesPage {
                 .feedback_matching(|message| message.text().plain() != Some("7")),
             Filter::None => notifications,
         };
+        if notices.setup.bootstrap {
+            notifications = notifications.look(|_: &Notices| Look::BOOTSTRAP);
+        }
         Box::new(NoticesView {
-            notifications: notifications.feedback().position(position).look(|notices: &Notices| {
-                if notices.setup.bootstrap {
-                    Look::BOOTSTRAP
-                } else {
-                    Look::ANTILIA
-                }
-            }),
+            notifications: notifications.feedback().position(position),
             greet: Link::new(|_: &mut Notices, cx| {
                 cx.info("Hello <b>you</b>.");
                 cx.add("notifications");

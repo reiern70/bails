@@ -6,7 +6,7 @@
 
 use antilia_widgets::font_awesome;
 use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardButton, WizardState, title_id};
-use antilia_widgets::{Dialog, DialogSize, DialogState, WidgetTextsExt, WidgetsExt, Wizard};
+use antilia_widgets::{Dialog, DialogSize, DialogState, Look, WidgetTextsExt, WidgetsExt, Wizard};
 use bails::form::{Awaiting, ValidationError};
 use bails::{
     App, Args, Button, CheckBox, Component, ComponentExt, Container, Form, Label, Link, Mode, Page, PageContext,
@@ -1317,9 +1317,10 @@ impl InDialog {
     }
 }
 
-struct InDialogPage;
+/// The trip, whose wizard has a look of its own when `OWN`, daisyUI's.
+struct InDialogPage<const OWN: bool>;
 
-impl Page for InDialogPage {
+impl<const OWN: bool> Page for InDialogPage<OWN> {
     type Params = ();
     type State = InDialog;
 
@@ -1328,6 +1329,10 @@ impl Page for InDialogPage {
     }
 
     fn build(_state: &InDialog) -> Box<dyn Component<InDialog>> {
+        let mut wizard = Wizard::new(lens!(InDialog => wizard)).in_dialog();
+        if OWN {
+            wizard = wizard.look(|_: &InDialog| Look::DAISYUI);
+        }
         Box::new(InDialogView {
             open: Link::new(|state: &mut InDialog, cx| state.dialog.open(cx, "dialog")),
             dialog: Dialog::new(lens!(InDialog => dialog))
@@ -1339,8 +1344,7 @@ impl Page for InDialogPage {
                     cx.add("said");
                 })
                 .with_children(in_dialog_view::Dialog {
-                    wizard: Wizard::new(lens!(InDialog => wizard))
-                        .in_dialog()
+                    wizard: wizard
                         .on_cancel(|state: &mut InDialog, cx| state.done("Cancelled.", cx))
                         .on_finish(|state: &mut InDialog, cx| {
                             let said = format!("{} goes to {}.", state.name, state.city);
@@ -1361,20 +1365,24 @@ impl Page for InDialogPage {
 }
 
 async fn in_dialog(javascript: bool) -> Tester {
+    shown_in_dialog::<false>(javascript).await
+}
+
+async fn shown_in_dialog<const OWN: bool>(javascript: bool) -> Tester {
     let texts = Texts::builder()
         .add("en", "who = Who\nwhere = Where\n")
         .widget_texts(&["en"])
         .build()
         .expect("the texts read");
     let app = App::builder()
-        .mount::<InDialogPage>("/trip")
+        .mount::<InDialogPage<OWN>>("/trip")
         .widgets()
         .texts(texts)
         .mode(Mode::Development)
         .build();
     let mut tester = Tester::new(app);
     tester.set_javascript(javascript);
-    tester.start::<InDialogPage>(()).await;
+    tester.start::<InDialogPage<OWN>>(()).await;
     tester.click("open").await;
     tester
 }
@@ -1419,6 +1427,20 @@ async fn a_wizard_in_a_dialog_is_laid_out_in_its_parts_as_advanced_widgets_dialo
         ],
         "{html}"
     );
+}
+
+#[tokio::test]
+async fn a_wizard_in_a_dialog_writes_its_own_look_on_its_form_and_not_on_the_dialog() {
+    let tester = shown_in_dialog::<true>(true).await;
+    tester.assert_attribute("dialog:wizard:form", "data-antilia-look", "daisyui");
+    let classes = |path: &str| {
+        let element = tester.element(path).expect("it shows");
+        element.attribute("class").unwrap_or_default().to_owned()
+    };
+    let form = classes("dialog:wizard:form");
+    assert!(form.split(' ').any(|class| class == "antilia-look-daisyui"), "{form}");
+    let dialog = classes("dialog");
+    assert!(!dialog.contains("antilia-look-"), "{dialog}");
 }
 
 #[tokio::test]
