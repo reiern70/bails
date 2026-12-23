@@ -94,6 +94,16 @@ fn iso(time: NaiveTime) -> String {
     }
 }
 
+/// The minutes of `step`, the seconds between the times a validator takes from `from`, else midnight, when the clock,
+/// whose steps start again each hour, offers no others.
+fn clock_step(step: &str, from: Option<&str>) -> Option<u32> {
+    let seconds: u32 = step.parse().ok()?;
+    let minutes = seconds / 60;
+    let from = from.map_or(Some(NaiveTime::MIN), parse_time)?;
+    let hourly = seconds.is_multiple_of(60) && (1..=59).contains(&minutes) && 60_u32.is_multiple_of(minutes);
+    (hourly && from.num_seconds_from_midnight().is_multiple_of(seconds)).then_some(minutes)
+}
+
 /// The time `bound`, which must be one.
 fn checked(bound: impl Display, name: &str) -> NaiveTime {
     let text = bound.to_string();
@@ -122,7 +132,7 @@ pub struct TimeField<L, T, K = Place> {
     validators: Vec<Box<dyn Validator<T>>>,
     min: Option<NaiveTime>,
     max: Option<NaiveTime>,
-    step: u32,
+    step: Option<u32>,
     hour12: Option<bool>,
     _kind: PhantomData<fn() -> K>,
 }
@@ -137,7 +147,7 @@ impl<L, T, K> TimeField<L, T, K> {
             validators: Vec::new(),
             min: None,
             max: None,
-            step: 1,
+            step: None,
             hour12: None,
         }
     }
@@ -148,7 +158,9 @@ impl<L, T, K> TimeField<L, T, K> {
         self
     }
 
-    /// The same time field, whose value `validator` checks too, once it is converted and in the range.
+    /// The same time field, whose value `validator` checks too, once it is converted and in the range. The
+    /// [bounds](Validator::bounds) it has narrow what the picker offers, as does a step of
+    /// whole minutes, unless [`minute_step`](Self::minute_step) gives one.
     pub fn validator(mut self, validator: impl Validator<T> + 'static) -> Self {
         self.validators.push(Box::new(validator));
         self
@@ -176,7 +188,7 @@ impl<L, T, K> TimeField<L, T, K> {
 
     /// The same time field, whose minute steps by `minutes`, from 1 to 59.
     pub fn minute_step(mut self, minutes: u32) -> Self {
-        self.step = minutes.clamp(1, 59);
+        self.step = Some(minutes.clamp(1, 59));
         self
     }
 
@@ -185,6 +197,26 @@ impl<L, T, K> TimeField<L, T, K> {
     pub fn hour12(mut self, hour12: bool) -> Self {
         self.hour12 = Some(hour12);
         self
+    }
+
+    /// The first and last times the field shows, the narrower of its own and its validators', and the minutes its
+    /// clock steps by.
+    fn shown(&self) -> (Option<NaiveTime>, Option<NaiveTime>, u32)
+    where
+        T: Convert,
+    {
+        let mut range = (self.min, self.max);
+        let mut step = 1;
+        for validator in &self.validators {
+            let bounds = validator.bounds();
+            let [min, max] = [bounds.min, bounds.max].map(|bound| bound.map(|bound| bound.to_input()));
+            let time = |text: &Option<String>| parse_time(input::whole_seconds(text.as_deref()?));
+            range = input::narrower(range, (time(&min), time(&max)));
+            if let Some(minutes) = bounds.step.and_then(|step| clock_step(&step, min.as_deref())) {
+                step = step.max(minutes);
+            }
+        }
+        (range.0, range.1, self.step.unwrap_or(step))
     }
 }
 
@@ -257,13 +289,21 @@ where
         if kind.is_none() {
             cx.set_attribute("type", "time");
         }
-        if let Some(min) = self.min {
+        let (min, max, step) = self.shown();
+        if let Some(min) = min {
             cx.set_attribute("min", &iso(min));
         }
-        if let Some(max) = self.max {
+        if let Some(max) = max {
             cx.set_attribute("max", &iso(max));
         }
-        cx.set_attribute("step", &(self.step * 60).to_string());
+        // The browser counts the steps from the `min`, and would refuse the times the clock offers from another.
+        let seconds = step * 60;
+        let apart = min.is_some_and(|min| {
+            !min.num_seconds_from_midnight().is_multiple_of(seconds)
+                || parse_time(&value).is_some_and(|value| value.second() != 0)
+        });
+        let native_step = if apart { "any".to_owned() } else { seconds.to_string() };
+        cx.set_attribute("step", &native_step);
         let control = Control {
             name,
             required: self.required,
@@ -278,7 +318,7 @@ where
             look: &look,
             time: parse_time(&value),
             hour12,
-            step: self.step,
+            step,
             enabled,
             invalid,
             texts: &texts,

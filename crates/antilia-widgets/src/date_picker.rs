@@ -300,7 +300,8 @@ impl<L, T, K> DatePicker<L, T, K> {
         self
     }
 
-    /// The same date picker, whose value `validator` checks too, once it is converted and in the range.
+    /// The same date picker, whose value `validator` checks too, once it is converted and in the range. The
+    /// [bounds](Validator::bounds) it has narrow what the picker offers.
     pub fn validator(mut self, validator: impl Validator<T> + 'static) -> Self {
         self.validators.push(Box::new(validator));
         self
@@ -334,6 +335,19 @@ impl<L, T, K> DatePicker<L, T, K> {
     pub fn configure(mut self, configure: impl Fn(&mut DatePickerOptions) + Send + Sync + 'static) -> Self {
         self.configure = Some(Box::new(configure));
         self
+    }
+
+    /// The first and last dates the validators take, of those a picker of a date, or of a date and a `time`, can show.
+    fn validated(&self, time: bool) -> (Option<Moment>, Option<Moment>)
+    where
+        T: Convert,
+    {
+        let shown = |bound: Option<T>| Moment::parse(input::whole_seconds(&bound?.to_input()), time);
+        self.validators
+            .iter()
+            .map(|validator| validator.bounds())
+            .map(|bounds| (shown(bounds.min), shown(bounds.max)))
+            .fold((None, None), input::narrower)
     }
 
     /// `options` with the first and last dates, changed by [`configure`](Self::configure).
@@ -436,6 +450,7 @@ where
             time,
             set_type: kind.is_none().then_some("date"),
             zone: None,
+            validated: self.validated(time),
         };
         render_picker(markup, cx, &options, &picked, || {
             self.lens.read(state, T::to_input).unwrap_or_default()
@@ -453,12 +468,13 @@ where
 }
 
 /// What a date picker is, besides its options: whether it is required, picks a time, the type the server writes on a
-/// template's `<input>` that has none, and the zone shown next to its time.
+/// template's `<input>` that has none, the zone shown next to its time, and the first and last dates its validators take.
 pub(crate) struct Picked {
     pub(crate) required: bool,
     pub(crate) time: bool,
     pub(crate) set_type: Option<&'static str>,
     pub(crate) zone: Option<String>,
+    pub(crate) validated: (Option<Moment>, Option<Moment>),
 }
 
 /// Renders the date picker of `markup`'s `<input>` with `options`, its value the input sent, or else `value`'s, the
@@ -473,8 +489,9 @@ pub(crate) fn render_picker(
     let name = input::control_name(cx, markup)?;
     let read_only = cx.take_presence(markup, "readonly");
     let time = picked.time;
-    let (min, max) = bounds(options, time)
+    let own = bounds(options, time)
         .map_err(|problem| Error::new(ErrorKind::Internal, format!("{}: {problem}", markup.location())))?;
+    let (min, max) = input::narrower(own, picked.validated);
     let language = own_locale(options)?.as_ref().unwrap_or(cx.language()).to_string();
     let locale = cx.locale().clone();
     let calendar = {
@@ -701,6 +718,14 @@ fn draw(markup: &Markup, drawing: &Drawing<'_>, cx: &mut RenderContext<'_>) -> R
     }
     if let Some(min) = &drawing.min {
         cx.set_attribute("min", &min.iso(drawing.time));
+        // The browser counts whole minutes from the `min`, and would refuse those the calendar offers.
+        let seconds = min.second != 0 || Moment::parse(&drawing.value, true).is_some_and(|value| value.second != 0);
+        let stepped = markup
+            .element()
+            .is_some_and(|element| element.attribute("step").is_some());
+        if drawing.time && seconds && !stepped {
+            cx.set_attribute("step", "any");
+        }
     }
     if let Some(max) = &drawing.max {
         cx.set_attribute("max", &max.iso(drawing.time));
