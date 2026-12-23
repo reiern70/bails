@@ -10,7 +10,7 @@ use antilia_widgets::{Dialog, DialogSize, DialogState, Look, WidgetTextsExt, Wid
 use bails::form::{Awaiting, ValidationError};
 use bails::{
     App, Args, Button, CheckBox, Component, ComponentExt, Container, Form, Label, Link, Mode, Page, PageContext,
-    Result, TextArea, TextField, Texts, lens, template,
+    PasswordField, Result, TextArea, TextField, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,7 @@ confirm = Your order
 not-a-place = { $label } is not a place we deliver to.
 too-long-for-a-gift = The note is too long for a gift card.
 no-gifts-there = We send no gifts to { $city }.
+elsewhere = Somewhere else
 ";
 
 #[template("templates/order.html")]
@@ -434,6 +435,15 @@ impl Page for OrderInFormPage {
                 code: TextField::new(lens!(Order => city)),
                 wizard: Wizard::new(lens!(Order => wizard))
                     .plain()
+                    .button(
+                        "delivery",
+                        OwnButton::new("elsewhere", |order: &mut Order, cx| {
+                            order.city = cx.input("street").unwrap_or_default().to_owned();
+                            "customer".clone_into(&mut order.wizard.step);
+                            cx.add("page:code");
+                        })
+                        .keep_input(),
+                    )
                     .with_children(order_in_form_view::page::Wizard {
                         customer: Container::new(order_in_form_view::page::wizard::Customer {
                             name: TextField::new(lens!(Order => name)).required(),
@@ -518,6 +528,17 @@ async fn a_wizard_in_a_form_names_its_fields_and_buttons_from_the_outer_form() {
         tester.form("page:wizard:form").submit_with("next").await;
         assert!(shows(&tester, "delivery"));
         tester.assert_value("page:wizard:form:body:delivery:street", "1 Sea Road");
+
+        // So does a step's own button that keeps the input (#1527).
+        tester
+            .form("page:wizard:form")
+            .fill("body:delivery:street", "2 Sea Road")
+            .submit_with("own:elsewhere")
+            .await;
+        assert!(shows(&tester, "customer"));
+        tester.assert_value("page:code", "2 Sea Road");
+        tester.form("page:wizard:form").submit_with("next").await;
+        tester.assert_value("page:wizard:form:body:delivery:street", "2 Sea Road");
     }
 }
 
@@ -1116,6 +1137,222 @@ async fn a_step_s_own_button_runs_its_handler_without_reading_the_step() {
     tester.assert_value("wizard:form:body:where:city", "Cusco");
     tester.form("wizard:form").submit_with("own:suggest").await;
     tester.assert_value("wizard:form:body:where:city", "Lima");
+}
+
+// A step's own button that keeps its input (#1527).
+
+#[template("templates/wizard_kept.html")]
+struct KeptView;
+
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    wizard: WizardState,
+    name: String,
+    zip: String,
+    city: String,
+    floor: String,
+    gift: bool,
+    secret: String,
+    lines: u32,
+    log: String,
+}
+
+struct KeptPage;
+
+impl Page for KeptPage {
+    type Params = ();
+    type State = Kept;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Kept> {
+        Ok(Kept {
+            wizard: WizardState {
+                step: "where".into(),
+                ..WizardState::new()
+            },
+            name: "Ana".into(),
+            zip: String::new(),
+            city: "Quito".into(),
+            floor: "1".into(),
+            gift: true,
+            secret: String::new(),
+            lines: 0,
+            log: String::new(),
+        })
+    }
+
+    fn build(_state: &Kept) -> Box<dyn Component<Kept>> {
+        let go = |to: &'static str| {
+            move |state: &mut Kept, cx: &mut bails::EventContext<'_>| {
+                to.clone_into(&mut state.wizard.step);
+                cx.clear_input("floor");
+            }
+        };
+        Box::new(KeptView {
+            wizard: Wizard::new(lens!(Kept => wizard))
+                .button(
+                    "where",
+                    OwnButton::new("add", |state: &mut Kept, cx| {
+                        state.lines += 1;
+                        state.log = format!("{:?} {:?}", cx.input("zip"), cx.input("body:where:city"));
+                        cx.add("log");
+                    })
+                    .keep_input(),
+                )
+                .button(
+                    "where",
+                    OwnButton::new("look-up", |state: &mut Kept, cx| {
+                        state.city = format!("City of {}", state.zip);
+                        cx.clear_input("city");
+                    })
+                    .take_input("zip"),
+                )
+                .button("where", OwnButton::new("back", go("who")).keep_input())
+                .button("where", OwnButton::new("skip", go("check")).take_input("zip"))
+                .with_children(kept_view::Wizard {
+                    who: Container::new(kept_view::wizard::Who {
+                        name: TextField::new(lens!(Kept => name)).required(),
+                    }),
+                    r#where: Container::new(kept_view::wizard::Where {
+                        zip: TextField::new(lens!(Kept => zip)).required().max_length(5),
+                        city: TextField::new(lens!(Kept => city)).required().max_length(9),
+                        floor: TextField::new(lens!(Kept => floor)),
+                        gift: CheckBox::new(lens!(Kept => gift)),
+                        secret: PasswordField::new(lens!(Kept => secret)),
+                    }),
+                    check: Container::new(kept_view::wizard::Check {
+                        summary: Label::new(|state: &Kept| format!("{} {}", state.zip, state.city)),
+                    }),
+                }),
+            log: Label::new(|state: &Kept| {
+                let kept = serde_json::to_string(&state.wizard.kept).expect("JSON");
+                format!("{}|{}|{}|{kept}", state.lines, state.log, state.zip)
+            })
+            .with_markup_id(),
+        })
+    }
+}
+
+async fn kept(javascript: bool) -> Tester {
+    let texts = Texts::builder()
+        .add(
+            "en",
+            "who = Who\nwhere = Where\ncheck = Check\nadd = Add a line\nlook-up = Look up\nback = Back\nskip = Skip\n",
+        )
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<KeptPage>("/kept")
+        .widgets()
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.set_javascript(javascript);
+    tester.start::<KeptPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+}
+
+#[tokio::test]
+async fn an_own_button_that_keeps_the_input_shows_the_step_again_as_it_was_typed() {
+    for javascript in [true, false] {
+        let mut tester = kept(javascript).await;
+        tester
+            .form("wizard:form")
+            .fill("body:where:zip", "12")
+            .fill("body:where:city", "")
+            .check("body:where:gift", false)
+            .fill("body:where:secret", "hush")
+            .submit_with("own:add")
+            .await;
+        tester.assert_status(StatusCode::OK);
+        for reloaded in [false, true] {
+            if reloaded {
+                tester.reload().await;
+            }
+            tester
+                .assert_text("log", r#"1|Some("12") Some("")||{}"#)
+                .assert_feedback("wizard:form:feedback", &[])
+                .assert_value("wizard:form:body:where:zip", "12")
+                .assert_value("wizard:form:body:where:city", "")
+                .assert_no_attribute("wizard:form:body:where:gift", "checked")
+                .assert_value("wizard:form:body:where:secret", "");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_own_button_takes_a_field_of_its_step_and_shows_why_it_was_refused() {
+    for javascript in [true, false] {
+        let mut tester = kept(javascript).await;
+        tester
+            .form("wizard:form")
+            .fill("body:where:city", "typed")
+            .submit_with("own:look-up")
+            .await;
+        tester
+            .assert_status(StatusCode::OK)
+            .assert_attribute("wizard:form:body:where:zip", "aria-invalid", "true")
+            .assert_value("wizard:form:body:where:city", "typed");
+        if javascript {
+            tester.assert_updated("wizard");
+        }
+        tester
+            .form("wizard:form")
+            .fill("body:where:zip", " 12 ")
+            .fill("body:where:floor", "3")
+            .submit_with("own:look-up")
+            .await;
+        tester
+            .assert_feedback("wizard:form:feedback", &[])
+            .assert_value("wizard:form:body:where:zip", "12")
+            .assert_value("wizard:form:body:where:city", "City of 12")
+            .assert_value("wizard:form:body:where:floor", "3");
+    }
+}
+
+#[tokio::test]
+async fn an_own_button_that_changes_the_step_keeps_the_input_of_the_one_left() {
+    for javascript in [true, false] {
+        let mut tester = kept(javascript).await;
+        tester
+            .form("wizard:form")
+            .fill("body:where:zip", "12")
+            .fill("body:where:city", "far too long for it")
+            .fill("body:where:floor", "3")
+            .check("body:where:gift", false)
+            .fill("body:where:secret", "hush")
+            .submit_with("own:back")
+            .await;
+        tester.assert_status(StatusCode::OK);
+        assert!(tester.element("wizard:form:body:who").is_some());
+        // Neither the password nor what is too long reaches the state, nor the field the handler cleared.
+        tester.reload().await;
+        tester.assert_text(
+            "log",
+            r#"0|||{"body:where:city":[],"body:where:gift":[],"body:where:secret":[],"body:where:zip":["12"]}"#,
+        );
+        tester.form("wizard:form").submit_with("next").await;
+        tester
+            .assert_value("wizard:form:body:where:zip", "12")
+            .assert_value("wizard:form:body:where:city", "")
+            .assert_value("wizard:form:body:where:floor", "1")
+            .assert_no_attribute("wizard:form:body:where:gift", "checked");
+
+        // The field it takes is in the state, not among the input kept.
+        tester
+            .form("wizard:form")
+            .fill("body:where:city", "Cusco")
+            .submit_with("own:skip")
+            .await;
+        assert!(tester.element("wizard:form:body:check").is_some());
+        tester.reload().await;
+        tester.assert_text(
+            "log",
+            r#"0||12|{"body:where:city":["Cusco"],"body:where:gift":[],"body:where:secret":[]}"#,
+        );
+    }
 }
 
 // The buttons a step shows and enables (#1205).

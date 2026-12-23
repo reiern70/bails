@@ -351,6 +351,8 @@ pub struct EventContext<'r> {
 pub(crate) struct SentInput {
     /// The form's path.
     pub(crate) form: ComponentPath,
+    /// The component a path is looked up from before those around the button (#1527).
+    pub(crate) first: Option<ComponentPath>,
     pub(crate) fields: Vec<SentField>,
 }
 
@@ -360,6 +362,10 @@ pub(crate) struct SentField {
     pub(crate) name: String,
     /// Whether a handler may read it: not when it was sent more than it takes.
     pub(crate) readable: bool,
+    /// Whether the field shows its input again: not a password's.
+    pub(crate) keeps_input: bool,
+    /// Whether the form took the input into the state.
+    pub(crate) taken: bool,
 }
 
 impl SentInput {
@@ -367,10 +373,14 @@ impl SentInput {
     /// has a field there, up to the form.
     pub(crate) fn find(&self, button: &ComponentPath, path: &str) -> Option<ComponentPath> {
         let relative = ComponentPath::parse(path).ok().filter(|path| !path.is_root())?;
-        button
+        let around = button
             .ancestors()
             .skip(1)
-            .take_while(|around| around.is_within(&self.form))
+            .take_while(|around| around.is_within(&self.form));
+        self.first
+            .clone()
+            .into_iter()
+            .chain(around)
             .chain([self.form.clone()])
             .find_map(|mut found| {
                 for segment in relative.segments() {
@@ -802,6 +812,35 @@ impl<'r> EventContext<'r> {
         {
             sent.fields.retain(|field| !field.path.is_within(&path));
         }
+    }
+
+    /// Has [`input`](Self::input), [`inputs`](Self::inputs) and [`clear_input`](Self::clear_input) look a path up from
+    /// the component at `around` first, a path from the page's root, while the handler of a button that keeps the input
+    /// runs: for a component whose button sits apart from the fields it is about, as a wizard's from its step (#1527).
+    pub fn look_up_input_from(&mut self, around: ComponentPath) {
+        if let Some(sent) = &mut self.sent {
+            sent.first = Some(around);
+        }
+    }
+
+    /// The input the form's fields are to show again once the handler of a button that
+    /// [keeps the input](crate::Button::keep_input) ran, by their paths: without the fields the form took or whose input
+    /// was [cleared](Self::clear_input), and with no values for a password, and for input longer than its field takes.
+    /// For a component that keeps it itself while the fields are not shown, and gives it back with
+    /// [`RenderContext::show_input`](crate::RenderContext::show_input) (#1527). Empty in every other handler.
+    pub fn kept_inputs(&self) -> Vec<(ComponentPath, Vec<String>)> {
+        let fields = self.sent.iter().flat_map(|sent| &sent.fields);
+        fields
+            .filter(|field| !field.taken)
+            .map(|field| {
+                let values = if field.readable && field.keeps_input {
+                    self.event.form().get_all(&field.name).map(str::to_owned).collect()
+                } else {
+                    Vec::new()
+                };
+                (field.path.clone(), values)
+            })
+            .collect()
     }
 
     /// The handler that runs next may read and drop the input of the fields of `sent` (#1383).
