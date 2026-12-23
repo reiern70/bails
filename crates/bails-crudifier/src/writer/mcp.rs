@@ -2,8 +2,8 @@
 
 use std::fmt::Write as _;
 
-use super::{Page, lit, sql_ident};
-use crate::model::Column;
+use super::{Page, lit};
+use crate::model::{Column, Engine};
 use crate::names::{Scope, words};
 use crate::plan::{Note, SchemaPlan};
 use crate::types::RustType;
@@ -82,7 +82,7 @@ pub const TABLES: &[Table] = &[
         columns: &[",
                 lit(&tools.claim(tool)),
                 lit(&page.rights_name()),
-                lit(&page.sql_name()),
+                lit(&page.raw_name()),
                 lit(page.relation.comment.as_deref().unwrap_or_default()),
                 page.read_only
             );
@@ -93,11 +93,14 @@ pub const TABLES: &[Table] = &[
                     continue;
                 }
                 let numbered = column.generated_key || column.computed;
-                let cast = format!(
-                    "{}.{}",
-                    sql_ident(&column.data_type.schema),
-                    sql_ident(&column.data_type.name)
-                );
+                let key = page.key.contains(&n);
+                let (schema, name) = (&column.data_type.schema, &column.data_type.name);
+                let cast = match page.engine {
+                    Engine::Postgres => format!("{}.{}", page.engine.ident(schema), page.engine.ident(name)),
+                    Engine::MySql => name.clone(),
+                };
+                // MySQL tells the key it numbered, and none it gave by a default.
+                let default = column.default.is_some() && !(key && page.engine == Engine::MySql);
                 let _ = writeln!(
                     rs,
                     "            Column {{
@@ -112,13 +115,13 @@ pub const TABLES: &[Table] = &[
                 written: {},
             }},",
                     lit(&column.name),
-                    lit(&sql_ident(&column.name)),
+                    lit(&page.engine.raw_ident(&column.name)),
                     lit(&cast),
                     kind(&f.mapping.rust, schemas),
                     lit(column.comment.as_deref().unwrap_or_default()),
-                    page.key.contains(&n),
+                    key,
                     column.not_null,
-                    column.not_null && !numbered && column.default.is_none(),
+                    column.not_null && !numbered && !default,
                     !page.read_only && !numbered,
                 );
             }
@@ -133,7 +136,7 @@ pub const TABLES: &[Table] = &[
 fn kind(rust: &RustType, schemas: &[(&SchemaPlan, Vec<Page<'_>>)]) -> String {
     let name = match rust {
         RustType::Bool => "Bool",
-        RustType::I16 | RustType::I32 | RustType::I64 => "Integer",
+        whole if whole.is_whole() => "Integer",
         RustType::F32 | RustType::F64 => "Float",
         RustType::Decimal => "Decimal",
         RustType::Text => "Text",
@@ -153,6 +156,7 @@ fn kind(rust: &RustType, schemas: &[(&SchemaPlan, Vec<Page<'_>>)]) -> String {
                 .collect();
             return format!("Kind::Enum(&[{}])", values.join(", "));
         }
+        _ => unreachable!("a whole number"),
     };
     format!("Kind::{name}")
 }

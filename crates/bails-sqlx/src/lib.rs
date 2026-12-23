@@ -242,7 +242,7 @@
 
 mod backing;
 mod dialect;
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 pub mod records;
 mod sql;
 pub mod views;

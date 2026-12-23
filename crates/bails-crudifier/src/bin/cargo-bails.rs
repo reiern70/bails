@@ -1,4 +1,4 @@
-//! `cargo bails admin`: writes an admin application on Bails for a PostgreSQL database (#864), or checks the database
+//! `cargo bails admin`: writes an admin application on Bails for a database (#864), or checks the database
 //! against the schema of one written (`--check`), or updates one written after a migration (`--update`).
 
 use std::process::ExitCode;
@@ -88,7 +88,7 @@ fn main() -> ExitCode {
             println!("Wrote {} files into {}.", written.files, admin.out.display());
             if admin.with_migrations {
                 println!(
-                    "Record the baseline as applied: run {} on the database, as psql -f does",
+                    "Record the baseline as applied: run {} on the database, as psql -f or the mysql client does",
                     admin.out.join(FOLDER).join(MARK).display()
                 );
             }

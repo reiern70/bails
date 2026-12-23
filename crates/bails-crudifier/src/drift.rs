@@ -4,14 +4,15 @@
 
 use std::fmt;
 
-use sqlx::postgres::PgPool;
-
 use crate::model::{Column, Database, Relation, RelationKind};
 use crate::plan::AUDIT_LOG;
-use crate::{ReadOptions, read_schema};
+use crate::reader::SchemaPool;
 
 /// The file of the project that keeps the schema it was written from.
 pub const SNAPSHOT: &str = "schema.json";
+
+/// Why a project is not compared with a database of another server.
+pub(crate) const OTHER_SERVER: &str = "the project was written from a database of another kind of server";
 
 /// How a table or a view changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,16 +169,12 @@ fn kind(kind: RelationKind) -> &'static str {
 /// # Errors
 ///
 /// When `snapshot` is not a schema, or the database cannot be read.
-pub async fn check(pool: &PgPool, snapshot: &str) -> Result<Vec<Drift>, String> {
+pub async fn check<P: SchemaPool>(pool: &P, snapshot: &str) -> Result<Vec<Drift>, String> {
     let snapshot: Database = serde_json::from_str(snapshot).map_err(|e| format!("{SNAPSHOT} is not a schema: {e}"))?;
-    let live = read_schema(
-        pool,
-        &ReadOptions {
-            schemas: snapshot.schemas.clone(),
-        },
-    )
-    .await
-    .map_err(|e| e.to_string())?;
+    let live = pool.read_again(&snapshot.schemas).await.map_err(|e| e.to_string())?;
+    if live.engine != snapshot.engine {
+        return Err(OTHER_SERVER.to_owned());
+    }
     Ok(drift(&snapshot, &live))
 }
 
@@ -224,6 +221,7 @@ mod tests {
 
     fn database(relations: Vec<Relation>) -> Database {
         Database {
+            engine: crate::model::Engine::Postgres,
             schemas: vec!["public".to_owned()],
             relations,
             enums: Vec::new(),
