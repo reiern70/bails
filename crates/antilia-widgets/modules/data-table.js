@@ -195,4 +195,4 @@ function rowsVeiled(adapter){return{...adapter,fire(table,event,fields){if(field
 const sent=fields?.action===MORE?{...fields,...showing(table)}:fields;const own=fields?.key!==undefined||fields?.action===MORE;const rows=own&&table.id?document.getElementById(`${table.id}-rows`):null;return rows&&window.Bails
 ?window.Bails.fire(table,event,sent,rows)
 :adapter.fire(table,event,sent);}};}
-bailsAdapter().onNodeAdded(focusQuestion);focusQuestion(document);bailsAdapter().register(ADDED_CALL,(sent)=>added(sent));startDataTable(rowsVeiled(bailsAdapter()));
+bailsAdapter().onNodeAdded(focusQuestion);focusQuestion(document);bailsAdapter().register(ADDED_CALL,(sent)=>added(sent));document.addEventListener('dragstart',(event)=>{const target=event.target instanceof Element?event.target:(event.target)?.parentElement;if(target?.closest('a.ant-data-table-sort, a.ant-data-table-sort-arrows')){event.preventDefault();}});startDataTable(rowsVeiled(bailsAdapter()));
