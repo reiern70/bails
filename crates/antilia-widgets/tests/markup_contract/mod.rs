@@ -4,7 +4,8 @@
 //! path of the inner form that starts the names of its fields and buttons, the hidden inputs of the page's state and
 //! token, and its markup ids, which stand for the fixture's ids, or are left out where the fixture has none; and names
 //! only the `data-antilia-*` attributes the contract names. Stricter than the contract, it compares the values a server
-//! chooses (`server`) and the classes a part may have besides its own (`optional-classes`) as the fixture has them.
+//! chooses (`server`) and the classes a part may have besides its own (`optional-classes`) as the fixture has them. An
+//! element may have another of its part's `tags` than the fixture's (#450).
 
 pub mod schema;
 
@@ -32,12 +33,13 @@ pub struct Part {
     pub name: String,
     /// What finds it in the element of the part it is in.
     #[serde(default)]
-    #[allow(dead_code)]
     pub selector: String,
     /// The part it is in; the root's when `None`.
     #[serde(default, rename = "in")]
-    #[allow(dead_code)]
     pub within: Option<String>,
+    /// The tags its element may have, lower case; any when `None`.
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
     /// Its attributes, by their names.
     #[serde(default)]
     pub attributes: BTreeMap<String, Attribute>,
@@ -110,8 +112,11 @@ pub fn check(contract: &Contract, state: &str, name: &str, html: &str, selector:
     if let Some(part) = contract.parts.first() {
         problems.extend(attributes(part, rendered));
     }
+    problems.extend(tags(contract, rendered));
     let mut ids = Ids::default();
     let mut walk = Walk {
+        contract,
+        roots: (rendered, root),
         problems: &mut problems,
         ids: &mut ids,
     };
@@ -126,7 +131,10 @@ pub fn check(contract: &Contract, state: &str, name: &str, html: &str, selector:
         match found {
             Some(element) => {
                 problems.extend(inline(element));
+                problems.extend(tags(contract, element));
                 Walk {
+                    contract,
+                    roots: (element, other),
                     problems: &mut problems,
                     ids: &mut ids,
                 }
@@ -157,6 +165,7 @@ pub fn parts(contract: &Contract, names: &[&str], html: &str, selector: &str) ->
             problems.push(format!("the page has no {name}"));
         }
         for element in found {
+            problems.extend(wrong_tag(part, element));
             problems.extend(attributes(part, element));
         }
     }
@@ -165,7 +174,6 @@ pub fn parts(contract: &Contract, names: &[&str], html: &str, selector: &str) ->
 }
 
 /// The elements of `part` in `root`, each in an element of the part it is in.
-#[allow(dead_code)]
 fn found<'a>(contract: &Contract, part: &Part, root: ElementRef<'a>) -> Vec<ElementRef<'a>> {
     let selector = Selector::parse(&part.selector).unwrap_or_else(|_| panic!("{}: {}", part.name, part.selector));
     let Some(within) = &part.within else {
@@ -194,6 +202,28 @@ fn found<'a>(contract: &Contract, part: &Part, root: ElementRef<'a>) -> Vec<Elem
 /// The name of an element in messages.
 fn tag(element: ElementRef<'_>) -> String {
     format!("<{}>", element.value().name())
+}
+
+/// The parts in `root` whose elements have a tag the contract does not list.
+fn tags(contract: &Contract, root: ElementRef<'_>) -> Vec<String> {
+    contract
+        .parts
+        .iter()
+        .filter(|part| part.tags.is_some())
+        .flat_map(|part| {
+            found(contract, part, root)
+                .into_iter()
+                .filter_map(|element| wrong_tag(part, element))
+        })
+        .collect()
+}
+
+/// The problem of an element of `part` whose tag is not one of the part's.
+fn wrong_tag(part: &Part, element: ElementRef<'_>) -> Option<String> {
+    let tags = part.tags.as_ref()?;
+    let name = element.value().name();
+    (!tags.iter().any(|each| each == name))
+        .then(|| format!("{} is a <{name}>, not one of {}", part.name, tags.join(", ")))
 }
 
 /// What in the element a strict Content Security Policy refuses: style attributes, `<style>`, `<script>`, event
@@ -401,6 +431,10 @@ fn nested(element: ElementRef<'_>) -> Option<(String, String)> {
 
 /// A comparison of the rendered markup with a fixture's.
 struct Walk<'a> {
+    /// The contract.
+    contract: &'a Contract,
+    /// The outermost elements compared, the rendered one and the fixture's.
+    roots: (ElementRef<'a>, ElementRef<'a>),
     /// What breaks the contract.
     problems: &'a mut Vec<String>,
     /// The page's ids as the fixture's.
@@ -408,9 +442,20 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
+    /// Whether both elements are of one part that lists the tags of both.
+    fn may_differ(&self, rendered: ElementRef<'_>, fixture: ElementRef<'_>) -> bool {
+        self.contract.parts.iter().any(|part| {
+            part.tags.is_some()
+                && wrong_tag(part, rendered).is_none()
+                && wrong_tag(part, fixture).is_none()
+                && found(self.contract, part, self.roots.0).contains(&rendered)
+                && found(self.contract, part, self.roots.1).contains(&fixture)
+        })
+    }
+
     /// Compares the rendered element with the fixture's, and what they hold.
     fn same(&mut self, rendered: ElementRef<'_>, fixture: ElementRef<'_>, path: String) {
-        if rendered.value().name() != fixture.value().name() {
+        if rendered.value().name() != fixture.value().name() && !self.may_differ(rendered, fixture) {
             self.problems
                 .push(format!("{path} of the fixture is a <{}>", rendered.value().name()));
             return;
