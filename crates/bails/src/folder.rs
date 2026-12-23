@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bails_template::assets::content_type as asset_content_type;
 
-use crate::{Answer, Error, ErrorKind, Result};
+use crate::{Answer, ContentHash, Error, ErrorKind, Result};
 
 /// The content type of a file whose extension names no other: bytes, which a browser saves.
 const UNKNOWN_TYPE: &str = "application/octet-stream";
@@ -127,6 +127,12 @@ impl Folder {
             Some(changed) => answer.last_modified(changed),
             None => answer,
         })
+    }
+
+    /// The hash of the file at `path`, [found](Self::find) below the folder, for a resource's
+    /// [`content_hash`](crate::Resource::content_hash) (#1576); `None` when there is none, or it cannot be read.
+    pub fn content_hash(&self, path: &str) -> Option<ContentHash> {
+        ContentHash::of_file(self.find(path).ok()?).ok()
     }
 
     /// Whether `part`, a segment of a path, names a file or a folder in the one before it, and nothing else.

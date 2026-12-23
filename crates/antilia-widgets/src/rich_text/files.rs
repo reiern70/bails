@@ -562,6 +562,8 @@ pub trait RichTextImageStore: Send + Sync + 'static {
     /// no wider or higher than it takes. Its name and its type are the browser's, not to be trusted. Answers the
     /// address it is served at, one the editor's cleaning takes, [safe](super::is_safe_url) and of the site unless
     /// the editor takes images of other sites.
+    /// The address is a new one for each image, never one of another before, as the browser keeps what it was served
+    /// there.
     fn store(&self, image: &UploadedFile, kind: RichTextImageType) -> io::Result<String>;
 
     /// Deletes an image a user took out of a text, if the store wants to: it may be in another text still. Only the
@@ -608,7 +610,8 @@ pub trait RichTextImageStore: Send + Sync + 'static {
 /// address each is served at, as [`RichTextImageStore`] does the images.
 pub trait RichTextAttachmentStore: Send + Sync + 'static {
     /// Keeps a file a user attached, checked already: of a format the editor takes, no larger than it takes. Its
-    /// name and its type are the browser's, not to be trusted. Answers the address it is served at.
+    /// name and its type are the browser's, not to be trusted. Answers the address it is served at, a new one for each
+    /// file, as the browser keeps what it was served there.
     fn store(&self, file: &UploadedFile, format: RichTextAttachmentFormat) -> io::Result<String>;
 
     /// Deletes a file a user took out of a text, if the store wants to; only those the editor knows come here.

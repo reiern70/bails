@@ -26,6 +26,47 @@
 //! when the answer has such a validator, so the browser keeps its copy and asks each time whether it is still the
 //! current one, and `no-store` when it has none.
 //!
+//! # URLs that change with the content
+//!
+//! A resource whose content its parameters alone decide, as an image compiled in or a file of a
+//! [`Folder`](crate::folder::Folder), can say its hash with [`Resource::content_hash`] (#1576). The URLs Bails writes for
+//! it then hold the hash, `/logo.png?bails-v=9f86d081884c7d65`, so a changed content has a new URL, and its answer at that
+//! URL is kept for a year without asking again, as an [asset](mod@crate::asset)'s: `public, max-age=31536000, immutable`,
+//! in place of the resource's own `Cache-Control`. Of that one, `private` stays, which a resource whose
+//! [`access`](Resource::access) is not everyone's sets to keep its content out of the proxies' caches, and one with
+//! `no-store` or `no-cache` is left as it is.
+//!
+//! Bails compares the bytes it answers with the hash the URL holds. When they are not that content, as at the URL of an
+//! earlier version, or on a server not updated yet, the resource's own `max-age` does not hold: the answer has the
+//! default `Cache-Control` above. A [stream](Answer::stream) and a [temporary file](Answer::temporary_file) are never
+//! compared, so they are answered so too. A URL written by hand, without the hash, keeps the resource's own.
+//!
+//! ```
+//! use std::sync::LazyLock;
+//!
+//! use bails::{Answer, ContentHash, Resource, ResourceContext, Result};
+//!
+//! const LOGO: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+//! static LOGO_HASH: LazyLock<ContentHash> = LazyLock::new(|| ContentHash::of(LOGO));
+//!
+//! struct Logo;
+//!
+//! impl Resource for Logo {
+//!     type Params = ();
+//!
+//!     fn content_hash(_params: &()) -> Option<ContentHash> {
+//!         Some(*LOGO_HASH)
+//!     }
+//!
+//!     async fn respond(_params: (), _cx: &ResourceContext<'_>) -> Result<Answer> {
+//!         Ok(Answer::bytes("image/svg+xml", LOGO))
+//!     }
+//! }
+//!
+//! let app = bails::App::builder().mount_resource::<Logo>("/logo.svg").build();
+//! assert_eq!(app.url_of_resource::<Logo>(&()).unwrap(), format!("/logo.svg?bails-v={}", *LOGO_HASH));
+//! ```
+//!
 //! # Ranges
 //!
 //! An answer of bytes or of a [file](Answer::file) takes a `GET` of a part of it (`Range: bytes=100-199`), as a video's
@@ -107,6 +148,7 @@ use crate::access::{Access, AccessContext};
 use crate::app::routes::Routes;
 use crate::app::sites::Sites;
 use crate::body::{AnswerStream, FileBody, StreamBody};
+use crate::content_hash::Stamp;
 use crate::form::TempStore;
 use crate::given::{self, Gifts};
 use crate::multipart::{Files, Multipart, MultipartLimits};
@@ -114,8 +156,8 @@ use crate::request_body::{self, BodyStream, ResourceBody, Taken, Unread};
 use crate::session::SessionCell;
 use crate::text::Scope;
 use crate::{
-    Args, Body, ComponentPath, DataPage, Error, ErrorKind, Language, PageContext, Result, SessionData, SessionGuard,
-    SessionId, Texts,
+    Args, Body, ComponentPath, ContentHash, DataPage, Error, ErrorKind, Language, PageContext, Result, SessionData,
+    SessionGuard, SessionId, Texts,
 };
 
 /// The request header that brings the session's request token to a resource, for the requests that change things:
@@ -128,6 +170,9 @@ pub const STATE_HEADER: &str = "Bails-State";
 
 /// What a browser keeps a resource for when its URL changes with its content: a year, without asking again.
 const CACHE_FOREVER: &str = "public, max-age=31536000, immutable";
+
+/// The same, for the browser alone.
+const CACHE_FOREVER_PRIVATE: &str = "private, max-age=31536000, immutable";
 
 /// What a file name's `filename*` percent-encodes: all but the characters RFC 8187 lets stand.
 const ATTR_CHAR: &AsciiSet = &NON_ALPHANUMERIC
@@ -181,6 +226,15 @@ pub trait Resource: Send + Sync + 'static {
     /// The answer to a request with `params`. An error of kind [`NotFound`](ErrorKind::NotFound) when they point at
     /// nothing, as for a page; every error is answered with its status.
     fn respond(params: Self::Params, cx: &ResourceContext<'_>) -> impl Future<Output = Result<Answer>> + Send;
+
+    /// The hash of the content [`respond`](Self::respond) answers `params` with, which the URLs Bails writes for them
+    /// then hold (#1576): `None`, the default, for a content that depends on more than the parameters, as the user or
+    /// the language, or is not known before it is asked for. Asked each time a URL is written, and for a request whose
+    /// URL holds a hash. See [the module](self#urls-that-change-with-the-content).
+    fn content_hash(params: &Self::Params) -> Option<ContentHash> {
+        let _ = params;
+        None
+    }
 
     /// Whether the request with `params` may reach the resource (#160): asked once its method is taken, before its body
     /// is read, and before the application's [rule](crate::access::AccessRule::resource), which a
@@ -577,6 +631,18 @@ pub struct Answer {
     cache_control: Option<HeaderValue>,
     /// What a builder method was given that cannot be a header's value; the answer is then an internal error.
     fault: Option<String>,
+    asked: Asked,
+}
+
+/// The version of its content the URL of a resource's request names (#1576).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Asked {
+    /// None.
+    Any,
+    /// One that is not the resource's now.
+    Other,
+    /// The one of this hash.
+    Hash(ContentHash),
 }
 
 impl Answer {
@@ -740,6 +806,47 @@ impl Answer {
             last_modified: None,
             cache_control: None,
             fault: None,
+            asked: Asked::Any,
+        }
+    }
+
+    /// The same answer, to a request whose URL names the version `asked` of its content (#1576).
+    pub(crate) fn asked(mut self, asked: Asked) -> Self {
+        self.asked = asked;
+        self
+    }
+
+    /// Keeps the answer for a year when `body` is the version its URL names, and not for a time the resource chose when
+    /// it is another (#1576).
+    fn keep_version(&mut self, body: &Opened) {
+        let is_asked = match self.asked {
+            Asked::Any => return,
+            Asked::Other => false,
+            Asked::Hash(asked) => self.status == StatusCode::OK && body.content_hash() == Some(asked),
+        };
+        // The resource may have set the header itself.
+        let given = self.cache_control.take().or_else(|| self.headers.remove(CACHE_CONTROL));
+        let says = |wanted: &str| {
+            let given = given.as_ref().and_then(|value| value.to_str().ok()).unwrap_or_default();
+            given.split(',').any(|part| {
+                let name = part.split('=').next().unwrap_or_default();
+                name.trim().eq_ignore_ascii_case(wanted)
+            })
+        };
+        self.cache_control = if says("no-store") || says("no-cache") {
+            given
+        } else if !is_asked {
+            None
+        } else if says("private") {
+            Some(HeaderValue::from_static(CACHE_FOREVER_PRIVATE))
+        } else {
+            Some(HeaderValue::from_static(CACHE_FOREVER))
+        };
+        if let Asked::Hash(hash) = self.asked
+            && is_asked
+            && self.etag.is_none()
+        {
+            self.etag = Some(format!("\"{hash}\""));
         }
     }
 
@@ -758,12 +865,13 @@ impl Answer {
     /// cannot be a header's value, and when the answer is a redirect, a `3xx` with a `Location`, that `sites` does not
     /// let go (#374): see [`Sites::fit`]. Another site's `Location` goes as it was parsed, with
     /// `Referrer-Policy: no-referrer` (#372).
-    pub(crate) fn into_response(self, parts: &Parts, sites: &Sites) -> Result<Response<Body>> {
+    pub(crate) fn into_response(mut self, parts: &Parts, sites: &Sites) -> Result<Response<Body>> {
         if let Some(fault) = self.fault {
             return Err(Error::new(ErrorKind::Internal, fault));
         }
         // Opened first, so a temporary file goes with the body whatever is answered.
-        let body = self.body.open()?;
+        let body = std::mem::replace(&mut self.body, Content::Bytes(Bytes::new())).open()?;
+        self.keep_version(&body);
         let mut headers = self.headers;
         if self.status.is_redirection() {
             redirect_to_sites(&mut headers, sites)?;
@@ -859,11 +967,13 @@ impl Content {
             Self::Bytes(bytes) => Ok(Opened::Bytes(bytes)),
             Self::Stream(stream) => Ok(Opened::Stream(stream)),
             Self::File { path, temporary } => {
-                let opened = File::open(&path).and_then(|file| Ok((file.metadata()?.len(), file)));
+                let opened = File::open(&path).and_then(|file| Ok((file.metadata()?, file)));
                 match opened {
-                    Ok((length, file)) => Ok(Opened::File {
-                        body: FileBody::new(file, path, length, temporary),
-                        length,
+                    Ok((found, file)) => Ok(Opened::File {
+                        stamp: Stamp::of(&found),
+                        path: path.clone(),
+                        body: FileBody::new(file, path, found.len(), temporary),
+                        length: found.len(),
                         temporary,
                     }),
                     Err(error) => {
@@ -886,6 +996,9 @@ enum Opened {
     Bytes(Bytes),
     File {
         body: FileBody,
+        path: PathBuf,
+        /// What the file opened was.
+        stamp: Stamp,
         length: u64,
         temporary: bool,
     },
@@ -893,6 +1006,20 @@ enum Opened {
 }
 
 impl Opened {
+    /// The hash of its bytes, when they are kept to be compared (#1576); `None` for a file replaced since it was opened.
+    fn content_hash(&self) -> Option<ContentHash> {
+        match self {
+            Self::Bytes(bytes) => Some(ContentHash::of(bytes)),
+            Self::File {
+                path,
+                stamp,
+                temporary: false,
+                ..
+            } => ContentHash::of_file_at(path, stamp).ok().flatten(),
+            Self::File { .. } | Self::Stream(_) => None,
+        }
+    }
+
     /// Its length when a request may ask for a part of it (#1123).
     fn ranged_length(&self) -> Option<u64> {
         match self {

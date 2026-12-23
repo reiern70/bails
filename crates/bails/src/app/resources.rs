@@ -10,15 +10,15 @@ use http::request::Parts;
 use http::{Method, Response};
 
 use super::pages::PageHandler;
-use super::routes::{Route, STATE_PARAM};
+use super::routes::{HASH_PARAM, Route, STATE_PARAM};
 use super::{Exchange, Failure, Inner, is_form, parse_target, security};
 use crate::access::{Access, AccessContext, Requested, Target};
 use crate::ajax::{STATE_FIELD, TOKEN_FIELD};
 use crate::request_body::{BodyStream, Taken, check_encoding};
-use crate::resource::{Arrived, TOKEN_HEADER};
+use crate::resource::{Arrived, Asked, TOKEN_HEADER};
 use crate::{
-    Answer, Body, BoxFuture, Callers, ComponentPath, Error, ErrorKind, Params, Resource, ResourceBody, ResourceContext,
-    Result, StateToken,
+    Answer, Body, BoxFuture, Callers, ComponentPath, ContentHash, Error, ErrorKind, Params, Resource, ResourceBody,
+    ResourceContext, Result, StateToken,
 };
 
 /// A mounted resource type, with its types erased, so the routes can hold resources of any type.
@@ -46,6 +46,14 @@ pub(crate) trait ResourceHandler: Send + Sync {
         query: &[(String, String)],
         cx: &AccessContext<'_>,
     ) -> Result<Access>;
+
+    /// [`Resource::content_hash`] for a request with the path's parameters and the query.
+    fn content_hash(
+        &self,
+        route: &Route,
+        path: &[(String, String)],
+        query: &[(String, String)],
+    ) -> Result<Option<ContentHash>>;
 
     /// The resource's answer to a request with the path's parameters and the query.
     fn respond<'a>(
@@ -96,6 +104,16 @@ impl<R: Resource> ResourceHandler for ResourceType<R> {
     ) -> Result<Access> {
         let params = route.params::<R::Params>(path.to_vec(), query)?;
         Ok(R::access(&params, cx))
+    }
+
+    fn content_hash(
+        &self,
+        route: &Route,
+        path: &[(String, String)],
+        query: &[(String, String)],
+    ) -> Result<Option<ContentHash>> {
+        let params = route.params::<R::Params>(path.to_vec(), query)?;
+        Ok(R::content_hash(&params))
     }
 
     fn respond<'a>(
@@ -180,8 +198,17 @@ impl Inner {
             &exchange.texts,
             &self.uploads,
         );
+        // The version of the content the URL names (#1576): only one that is the resource's now is looked for in the
+        // answer, so that a made-up one has no file read.
+        let asked = match query.iter().find(|(name, _)| name == HASH_PARAM).filter(|_| reads) {
+            None => Asked::Any,
+            Some((_, asked)) => resource
+                .content_hash(route, &path, query)?
+                .filter(|hash| hash.to_string() == *asked)
+                .map_or(Asked::Other, Asked::Hash),
+        };
         let answer = resource.respond(route, path, query, &cx).await?;
-        Ok(answer.into_response(parts, self.routes.sites())?)
+        Ok(answer.asked(asked).into_response(parts, self.routes.sites())?)
     }
 }
 

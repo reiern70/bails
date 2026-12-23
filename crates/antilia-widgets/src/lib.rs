@@ -675,4 +675,30 @@ mod tests {
         assert_ne!(one, version("clipboard", r#"{"text":"a"}"#, "cells"));
         assert_ne!(version("ab", "c", ""), version("a", "bc", ""));
     }
+
+    #[test]
+    fn a_file_a_style_sheet_names_has_the_hash_of_its_content_in_its_name() {
+        for font in &font_awesome::FONTS {
+            let hash = bails::ContentHash::of(font.bytes()).to_string();
+            assert!(font.url().contains(&hash), "{}: {hash}", font.url());
+        }
+        for sheet in assets().iter().chain([&&font_awesome::STYLE]) {
+            if !sheet.content_type().starts_with("text/css") {
+                continue;
+            }
+            let css = std::str::from_utf8(sheet.bytes()).unwrap();
+            assert!(!css.contains("@import"), "{}", sheet.name());
+            for named in css.split("url(").skip(1) {
+                let named = named.split(')').next().unwrap().trim_matches(['"', '\'']);
+                assert!(
+                    named.starts_with("data:")
+                        || font_awesome::FONTS
+                            .iter()
+                            .any(|font| font.url().ends_with(&format!("/{named}"))),
+                    "{} names {named}",
+                    sheet.name()
+                );
+            }
+        }
+    }
 }
