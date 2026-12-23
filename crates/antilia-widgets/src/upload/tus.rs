@@ -4,9 +4,11 @@
 use std::io;
 use std::time::{Duration, SystemTime};
 
-use bails::{Answer, Error, ErrorKind, Resource, ResourceContext, Result};
+use bails::{Answer, Error, ErrorKind, Resource, ResourceBody, ResourceContext, Result};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use bytes::BytesMut;
+use futures_util::StreamExt;
 use http::header::{CONTENT_TYPE, LOCATION};
 use http::{HeaderName, HeaderValue, Method, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -90,9 +92,17 @@ impl Resource for Piece {
 
     const METHODS: &'static [Method] = &[Method::HEAD, Method::PATCH, Method::DELETE, Method::POST];
 
+    const BODY: ResourceBody = ResourceBody::streamed();
+
     async fn respond(params: PieceParams, cx: &ResourceContext<'_>) -> Result<Answer> {
         let uploads = uploads(cx)?;
-        Ok(piece(uploads, &params, cx).unwrap_or_else(|refused| *refused))
+        let mut broken = None;
+        let answered = piece(uploads, &params, cx, &mut broken).await;
+        match (answered, broken) {
+            (Err(refused), _) => Ok(*refused),
+            (Ok(_), Some(error)) => Err(error),
+            (Ok(answer), None) => Ok(answer),
+        }
     }
 }
 
@@ -277,8 +287,14 @@ fn start(uploads: &Uploads, params: StartParams, cx: &ResourceContext<'_>) -> An
     Ok(with(created, LOCATION.as_str(), location))
 }
 
-/// Answers a request about an upload: its offset, a piece, or its end.
-fn piece(uploads: &Uploads, params: &PieceParams, cx: &ResourceContext<'_>) -> Answered {
+/// Answers a request about an upload: its offset, a piece, or its end. A piece that breaks off leaves its error in
+/// `broken`, once the bytes that came before it are kept.
+async fn piece(
+    uploads: &Uploads,
+    params: &PieceParams,
+    cx: &ResourceContext<'_>,
+    broken: &mut Option<Error>,
+) -> Answered {
     speaks_tus(cx)?;
     uploads.sweep_now_and_then();
     let method = match (cx.method(), header(cx, "x-http-method-override")) {
@@ -310,6 +326,24 @@ fn piece(uploads: &Uploads, params: &PieceParams, cx: &ResourceContext<'_>) -> A
         return Ok(with(told, "upload-expires", expires(uploads, &record)));
     }
 
+    // Read before the upload is locked, so a client that stalls does not keep it from its next request.
+    let mut bytes = BytesMut::new();
+    if method == Method::PATCH {
+        match cx.body_stream() {
+            Ok(body) => {
+                let mut body = uploads.wrapped(body, &record);
+                while broken.is_none() && bytes.len() as u64 <= record.length {
+                    match body.next().await {
+                        Some(Ok(piece)) => bytes.extend_from_slice(&piece),
+                        Some(Err(error)) => *broken = Some(error),
+                        None => break,
+                    }
+                }
+            }
+            Err(error) => *broken = Some(error),
+        }
+    }
+
     let _busy = uploads
         .lock(&id)
         .ok_or_else(|| plain(StatusCode::LOCKED, "the upload is in use"))?;
@@ -337,7 +371,6 @@ fn piece(uploads: &Uploads, params: &PieceParams, cx: &ResourceContext<'_>) -> A
         let conflict = plain(StatusCode::CONFLICT, "the upload is not at that offset");
         return Err(Box::new(with(conflict, "upload-offset", record.offset)));
     }
-    let bytes = cx.body();
     let end = offset + bytes.len() as u64;
     if end > record.length {
         return Err(Box::new(plain(
@@ -356,9 +389,9 @@ fn piece(uploads: &Uploads, params: &PieceParams, cx: &ResourceContext<'_>) -> A
 
     uploads
         .store()
-        .write(&id, offset, bytes)
+        .write(&id, offset, &bytes)
         .map_err(|error| failed(&error))?;
-    let checked = check_type(uploads, &mut record, offset, bytes);
+    let checked = check_type(uploads, &mut record, offset, &bytes);
     if let Err(refused) = checked {
         uploads.store().delete(&id).map_err(|error| failed(&error))?;
         return Err(refused);

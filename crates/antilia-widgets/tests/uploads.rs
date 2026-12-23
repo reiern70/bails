@@ -23,11 +23,12 @@ use antilia_widgets::upload::{
 use antilia_widgets::upload::{DiskStore, UploadsExt};
 use antilia_widgets::{WidgetTextsExt, WidgetsExt};
 use bails::{
-    App, Body, Button, Component, ComponentExt, Container, EventContext, FeedbackPanel, Form, Label, Link, ListView,
-    Mode, Page, PageContext, Result, TextField,
+    App, Body, Button, Component, ComponentExt, Container, Error, ErrorKind, EventContext, FeedbackPanel, Form, Label,
+    Link, ListView, Mode, Page, PageContext, Result, TextField,
 };
 use bails::{Texts, lens, template};
 use bails_test::Tester;
+use futures_util::{StreamExt, TryStreamExt, future, stream};
 use http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
@@ -881,6 +882,90 @@ async fn a_file_comes_in_pieces_and_goes_on_where_it_stopped() {
         )
         .await;
     assert_eq!(overridden.status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn the_application_wraps_the_body_of_each_chunk_with_its_uploads_record() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (wrapped, counted) = (seen.clone(), Arc::new(AtomicUsize::new(0)));
+    let count = counted.clone();
+    let setup = setup("wrapped", |store| {
+        Uploads::builder(store)
+            .wrap_chunks(move |body, record| {
+                wrapped.lock().unwrap().push((record.name.clone(), record.offset));
+                let count = count.clone();
+                Box::pin(body.inspect_ok(move |bytes| {
+                    count.fetch_add(bytes.len(), Ordering::Relaxed);
+                }))
+            })
+            .build()
+    });
+    let mut uploader = Uploader::of(&visit(&setup).await, "form:photos");
+    let url = uploader.started(PNG.len() as u64, "beach.png").await;
+    for (offset, bytes) in [(0, &PNG[..10]), (10, &PNG[10..])] {
+        assert_eq!(uploader.patch(&url, offset, bytes).await.status, StatusCode::NO_CONTENT);
+        uploader.head(&url).await;
+    }
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [("beach.png".to_owned(), 0), ("beach.png".to_owned(), 10)]
+    );
+    assert_eq!(counted.load(Ordering::Relaxed), PNG.len());
+
+    // Another session's request never reaches the hook.
+    let mut other = Uploader::of(&visit(&setup).await, "form:photos");
+    assert_eq!(other.patch(&url, 0, PNG).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(seen.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_chunk_its_wrapper_breaks_off_keeps_the_bytes_before_and_goes_on_from_there() {
+    let setup = setup("wrapped-broken", |store| {
+        Uploads::builder(store)
+            .wrap_chunks(|body, record| {
+                let whole = record.offset > 0;
+                let broken = stream::once(async { Err(Error::new(ErrorKind::Internal, "broken off")) });
+                Box::pin(
+                    body.map_ok(move |mut bytes| {
+                        bytes.truncate(if whole { usize::MAX } else { 10 });
+                        bytes
+                    })
+                    .chain(broken.filter(move |_| future::ready(!whole))),
+                )
+            })
+            .build()
+    });
+    let mut uploader = Uploader::of(&visit(&setup).await, "form:photos");
+    let url = uploader.started(PNG.len() as u64, "beach.png").await;
+    assert_eq!(
+        uploader.patch(&url, 0, PNG).await.status,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(uploader.head(&url).await.header("upload-offset"), Some("10"));
+    assert_eq!(
+        uploader.patch(&url, 10, &PNG[10..]).await.status,
+        StatusCode::NO_CONTENT
+    );
+    let record = record(&setup, &url).unwrap();
+    assert!(record.is_finished());
+    assert_eq!(
+        setup.uploads.store().read(&record.id, 0, PNG.len()).unwrap(),
+        PNG,
+        "nothing lost, nothing twice"
+    );
+}
+
+#[tokio::test]
+async fn a_wrapper_can_make_a_chunk_no_longer_than_its_file() {
+    let setup = setup("wrapped-longer", |store| {
+        Uploads::builder(store)
+            .wrap_chunks(|body, _| Box::pin(body.chain(stream::repeat_with(|| Ok(PNG.into())))))
+            .build()
+    });
+    let mut uploader = Uploader::of(&visit(&setup).await, "form:photos");
+    let url = uploader.started(PNG.len() as u64, "beach.png").await;
+    assert_eq!(uploader.patch(&url, 0, PNG).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(uploader.head(&url).await.header("upload-offset"), Some("0"));
 }
 
 #[tokio::test]
