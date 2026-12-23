@@ -747,7 +747,8 @@ if(count&&(event.key==='Enter'||event.key==='Tab')&&!mod&&!event.shiftKey&&!even
 if(event.key==='Escape'&&aids.popover){aids.popover.close(true);return true;}
 if(mod&&!event.altKey&&!event.shiftKey&&event.key==='.'&&rich.options.proofread){const state=rich.editor.state;const all=issuesAt(state,0,state.doc.content.size).sort((one,other)=>one.from-other.from);const at=state.selection.from;const found=all.find((each)=>each.from<=at&&at<=each.to)??all.find((each)=>each.from>at)??all[0];if(found){rich.editor.view.dispatch(state.tr.setSelection(TextSelection.create(state.doc,found.from,found.to)).scrollIntoView());openIssue(rich,found,true);}
 return true;}
-if(event.ctrlKey&&!event.metaKey&&!event.altKey&&(event.code==='Space'||event.key===' ')){const completions=rich.options.suggesters.filter((suggester)=>!suggester.char);if(!completions.length){return false;}
+if(event.ctrlKey&&!event.metaKey&&!event.altKey&&(event.code==='Space'||event.key===' ')){const before=textBefore(rich);const typed=before===null?null:typedQuery(rich,before);if(typed){aids.dismissed=-1;suggest(rich,typed.suggesters,false,typed.from,typed.to,typed.query);return true;}
+const completions=rich.options.suggesters.filter((suggester)=>!suggester.char);if(!completions.length){return false;}
 const word=wordBefore(rich);if(word){suggest(rich,completions,true,word.from,word.to,word.query);}
 return true;}
 return false;}
@@ -767,14 +768,16 @@ const query=/[\p{L}\p{N}_-]*$/u.exec(before)?.[0]??'';const to=rich.editor.state
 function textBefore(rich){const selection=rich.editor.state.selection;if(!selection.empty||!rich.editor.isFocused){return null;}
 const $from=selection.$from;const parent=$from.parent;if(!parent.isTextblock||parent.type.name==='codeBlock'||$from.marks().some((mark)=>mark.type.name==='code')){return null;}
 return parent.textBetween(0,$from.parentOffset,undefined,LEAF);}
-function followSuggestions(rich){const aids=rich.aids;if(!aids||!rich.options.suggesters.length){return;}
-const before=textBefore(rich);if(before===null){closeSuggestions(rich);return;}
-const cursor=rich.editor.state.selection.from;let found=null;for(const suggester of rich.options.suggesters){const char=suggester.char;if(!char){continue;}
+function typedQuery(rich,before){let found=null;for(const suggester of rich.options.suggesters){const char=suggester.char;if(!char){continue;}
 const at=before.lastIndexOf(char);if(at<0||(at>0&&!/[\s([{"'«“]/u.test(before[at-1]))){continue;}
 const query=before.slice(at+char.length);if(query.length>50||/[\s￼]/u.test(query)||(found&&found.at>at)){continue;}
 found={char,at};}
-if(found){const from=cursor-before.length+found.at;if(aids.dismissed===from){closeSuggestions(rich);return;}
-aids.dismissed=-1;const char=found.char;suggest(rich,rich.options.suggesters.filter((suggester)=>suggester.char===char),false,from,cursor,before.slice(found.at+char.length));return;}
+if(!found){return null;}
+const{char,at}=found;const to=rich.editor.state.selection.from;return{suggesters:rich.options.suggesters.filter((suggester)=>suggester.char===char),from:to-before.length+at,to,query:before.slice(at+char.length)};}
+function followSuggestions(rich){const aids=rich.aids;if(!aids||!rich.options.suggesters.length){return;}
+const before=textBefore(rich);if(before===null){closeSuggestions(rich);return;}
+const typed=typedQuery(rich,before);if(typed){if(aids.dismissed===typed.from){closeSuggestions(rich);return;}
+aids.dismissed=-1;suggest(rich,typed.suggesters,false,typed.from,typed.to,typed.query);return;}
 aids.dismissed=-1;const suggesting=aids.suggesting;const word=suggesting?.completing?wordBefore(rich):null;if(suggesting&&word&&word.from===suggesting.from){suggest(rich,suggesting.suggesters,true,word.from,word.to,word.query);}else{closeSuggestions(rich);}}
 function namesOf(suggesters){return suggesters.map((suggester)=>suggester.name).join();}
 function suggest(rich,suggesters,completing,from,to,query){const aids=rich.aids;if(!aids){return;}
