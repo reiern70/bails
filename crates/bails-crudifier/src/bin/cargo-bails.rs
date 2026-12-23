@@ -88,7 +88,7 @@ fn main() -> ExitCode {
             println!("Wrote {} files into {}.", written.files, admin.out.display());
             if admin.with_migrations {
                 println!(
-                    "Record the baseline as applied: run {} on the database, as psql -f or the mysql client does",
+                    "Record the baseline as applied: run {} on the database, as psql -f, or the mysql or sqlite3 client, does",
                     admin.out.join(FOLDER).join(MARK).display()
                 );
             }

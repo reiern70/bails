@@ -135,6 +135,8 @@ const RELATION_ITEMS: &[&str] = &[
     "PgRow",
     "MySqlPool",
     "MySqlRow",
+    "SqlitePool",
+    "SqliteRow",
     "FromRow",
     "Row",
     "DatePicker",

@@ -222,12 +222,99 @@ const RESERVED_MYSQL: &[&str] = &[
     "zerofill",
 ];
 
+/// The words SQLite reserves, or takes for its own where a name may be, besides [`RESERVED`].
+const RESERVED_SQLITE: &[&str] = &[
+    "abort",
+    "action",
+    "add",
+    "after",
+    "alter",
+    "always",
+    "attach",
+    "autoincrement",
+    "before",
+    "begin",
+    "between",
+    "by",
+    "cascade",
+    "commit",
+    "conflict",
+    "current",
+    "database",
+    "delete",
+    "detach",
+    "drop",
+    "each",
+    "escape",
+    "exclude",
+    "exclusive",
+    "exists",
+    "explain",
+    "fail",
+    "filter",
+    "first",
+    "following",
+    "generated",
+    "glob",
+    "groups",
+    "if",
+    "ignore",
+    "immediate",
+    "index",
+    "indexed",
+    "insert",
+    "instead",
+    "key",
+    "last",
+    "match",
+    "materialized",
+    "no",
+    "nothing",
+    "nulls",
+    "of",
+    "others",
+    "over",
+    "partition",
+    "plan",
+    "pragma",
+    "preceding",
+    "query",
+    "raise",
+    "range",
+    "recursive",
+    "regexp",
+    "reindex",
+    "release",
+    "rename",
+    "replace",
+    "restrict",
+    "rollback",
+    "row",
+    "rowid",
+    "rows",
+    "savepoint",
+    "set",
+    "temp",
+    "temporary",
+    "ties",
+    "transaction",
+    "trigger",
+    "unbounded",
+    "update",
+    "vacuum",
+    "values",
+    "view",
+    "virtual",
+    "without",
+];
+
 impl Engine {
     /// Its name, as the generated code's comments give it.
     pub(super) fn title(self) -> &'static str {
         match self {
             Self::Postgres => "PostgreSQL",
             Self::MySql => "MySQL or MariaDB",
+            Self::Sqlite => "SQLite",
         }
     }
 
@@ -236,6 +323,7 @@ impl Engine {
         match self {
             Self::Postgres => "postgres://user:password@host/name",
             Self::MySql => "mysql://user:password@host/name",
+            Self::Sqlite => "sqlite://path/to/file.db",
         }
     }
 
@@ -244,6 +332,7 @@ impl Engine {
         match self {
             Self::Postgres => "postgres",
             Self::MySql => "mysql",
+            Self::Sqlite => "sqlite",
         }
     }
 
@@ -252,6 +341,7 @@ impl Engine {
         match self {
             Self::Postgres => "Postgres",
             Self::MySql => "MySql",
+            Self::Sqlite => "Sqlite",
         }
     }
 
@@ -260,6 +350,7 @@ impl Engine {
         match self {
             Self::Postgres => "PgPool",
             Self::MySql => "MySqlPool",
+            Self::Sqlite => "SqlitePool",
         }
     }
 
@@ -268,6 +359,7 @@ impl Engine {
         match self {
             Self::Postgres => "PgRow",
             Self::MySql => "MySqlRow",
+            Self::Sqlite => "SqliteRow",
         }
     }
 
@@ -280,11 +372,21 @@ impl Engine {
                 .replace("sqlx::Postgres", "sqlx::MySql")
                 .replace("PgPool", "MySqlPool")
                 .replace("PgConnection", "MySqlConnection"),
+            Self::Sqlite => code
+                .replace("sqlx::postgres::", "sqlx::sqlite::")
+                .replace("sqlx::Postgres", "sqlx::Sqlite")
+                .replace("PgPool", "SqlitePool")
+                .replace("PgConnection", "SqliteConnection"),
         }
     }
 
-    /// Whether `name` can be written unquoted: lower case letters, digits and underscores, not a reserved word.
+    /// Whether `name` can be written unquoted: lower case letters, digits and underscores, not a reserved word; in
+    /// SQLite, which takes a name in any case, letters of both.
     pub(super) fn plain(self, name: &str) -> bool {
+        if self == Self::Sqlite {
+            let lower = name.to_ascii_lowercase();
+            return Self::Postgres.plain(&lower) && !RESERVED_SQLITE.contains(&lower.as_str());
+        }
         name.len() < 64
             && name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
             && name

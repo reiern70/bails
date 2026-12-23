@@ -15,6 +15,8 @@ pub enum Engine {
     Postgres,
     /// MySQL or MariaDB, whose schemas are the databases of a server.
     MySql,
+    /// SQLite, whose database is a file of one schema.
+    Sqlite,
 }
 
 impl Engine {
@@ -51,7 +53,7 @@ impl Database {
     }
 
     /// Names its only schema `name`.
-    #[cfg(feature = "mysql")]
+    #[cfg(any(feature = "mysql", feature = "sqlite"))]
     pub(crate) fn rename_schema(&mut self, name: &str) {
         let [was] = self.schemas.as_slice() else { return };
         let was = was.clone();
@@ -149,7 +151,7 @@ pub struct Column {
     /// Its default, as the database writes the expression.
     pub default: Option<String>,
     /// Whether the database numbers it on its own: an identity column, a `serial`'s default from a
-    /// sequence, or `AUTO_INCREMENT`.
+    /// sequence, `AUTO_INCREMENT`, or the number of the row in SQLite.
     pub generated_key: bool,
     /// Whether it is computed by the database (`GENERATED ALWAYS AS (...)`) and so never written.
     pub computed: bool,
@@ -163,7 +165,8 @@ pub struct Column {
 /// A column's type.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DataType {
-    /// The schema of the type, `pg_catalog` for the built-in ones of PostgreSQL and `mysql` for MySQL's.
+    /// The schema of the type, `pg_catalog` for the built-in ones of PostgreSQL, `mysql` for MySQL's and
+    /// `sqlite` for SQLite's.
     pub schema: String,
     /// The type's own name, such as `int4`, `varchar` or an enum's name.
     pub name: String,

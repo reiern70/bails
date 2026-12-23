@@ -1,5 +1,5 @@
 //! Reads a database's schema into a [`Database`]: PostgreSQL's from `pg_catalog`, MySQL's and MariaDB's from
-//! `information_schema`.
+//! `information_schema`, SQLite's from `sqlite_schema` and its pragmas.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -13,6 +13,8 @@ use crate::model::{
 
 #[cfg(feature = "mysql")]
 mod mysql;
+#[cfg(feature = "sqlite")]
+mod sqlite;
 
 /// The most rows of a table that is not [large](Relation::large): as many values as a facet counts.
 const LARGE: f32 = 200.0;
@@ -24,7 +26,8 @@ const FEW_VALUES: f32 = 50.0;
 #[derive(Debug, Clone, Default)]
 pub struct ReadOptions {
     /// The schemas to read; none reads every schema of PostgreSQL but its own and those of extensions, and of MySQL
-    /// and MariaDB, whose schemas are the databases of a server, the one the connection names.
+    /// and MariaDB, whose schemas are the databases of a server, the one the connection names; a file of SQLite has one,
+    /// named as the file.
     pub schemas: Vec<String>,
 }
 
@@ -89,8 +92,8 @@ pub trait SchemaPool: sealed::Sealed {
     /// Reads the schemas `options` names.
     fn read(&self, options: &ReadOptions) -> impl Future<Output = Result<Database, ReadError>> + Send;
 
-    /// Reads the `schemas` a project was written from again: the only one of MySQL or MariaDB is the database the
-    /// connection names, which may have another name than where the project was written.
+    /// Reads the `schemas` a project was written from again: the only one of MySQL, MariaDB or SQLite is the database
+    /// the connection names, which may have another name than where the project was written.
     fn read_again(&self, schemas: &[String]) -> impl Future<Output = Result<Database, ReadError>> + Send;
 }
 
