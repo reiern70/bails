@@ -3532,7 +3532,7 @@ function followAids(rich: RichEditor, changed: boolean): void {
 	followSuggestions(rich);
 }
 
-/** The keys of the writing aids: Mod-. opens the issue at the cursor, Ctrl+Space completes, the list's own. */
+/** The keys of the writing aids: Mod-. opens the issue at the cursor, Ctrl+Space suggests, the list's own. */
 function aidsKey(rich: RichEditor, event: KeyboardEvent): boolean {
 	const aids = rich.aids;
 	if (!aids) {
@@ -3574,6 +3574,13 @@ function aidsKey(rich: RichEditor, event: KeyboardEvent): boolean {
 		return true;
 	}
 	if (event.ctrlKey && !event.metaKey && !event.altKey && (event.code === 'Space' || event.key === ' ')) {
+		const before = textBefore(rich);
+		const typed = before === null ? null : typedQuery(rich, before);
+		if (typed) {
+			aids.dismissed = -1;
+			suggest(rich, typed.suggesters, false, typed.from, typed.to, typed.query);
+			return true;
+		}
 		const completions = rich.options.suggesters.filter((suggester) => !suggester.char);
 		if (!completions.length) {
 			return false;
@@ -3727,18 +3734,8 @@ function textBefore(rich: RichEditor): string | null {
 	return parent.textBetween(0, $from.parentOffset, undefined, LEAF);
 }
 
-/** Opens, follows or closes the list of the suggestions as the cursor moves and the user types. */
-function followSuggestions(rich: RichEditor): void {
-	const aids = rich.aids;
-	if (!aids || !rich.options.suggesters.length) {
-		return;
-	}
-	const before = textBefore(rich);
-	if (before === null) {
-		closeSuggestions(rich);
-		return;
-	}
-	const cursor = rich.editor.state.selection.from;
+/** The query of the suggesters with a character the cursor is in, as `@gr`, in the text `before` it; null in none. */
+function typedQuery(rich: RichEditor, before: string): { suggesters: Suggester[]; from: number; to: number; query: string } | null {
 	let found: { char: string; at: number } | null = null;
 	for (const suggester of rich.options.suggesters) {
 		const char = suggester.char;
@@ -3755,16 +3752,38 @@ function followSuggestions(rich: RichEditor): void {
 		}
 		found = { char, at };
 	}
-	if (found) {
-		const from = cursor - before.length + found.at;
-		if (aids.dismissed === from) {
+	if (!found) {
+		return null;
+	}
+	const { char, at } = found;
+	const to = rich.editor.state.selection.from;
+	return {
+		suggesters: rich.options.suggesters.filter((suggester) => suggester.char === char),
+		from: to - before.length + at,
+		to,
+		query: before.slice(at + char.length)
+	};
+}
+
+/** Opens, follows or closes the list of the suggestions as the cursor moves and the user types. */
+function followSuggestions(rich: RichEditor): void {
+	const aids = rich.aids;
+	if (!aids || !rich.options.suggesters.length) {
+		return;
+	}
+	const before = textBefore(rich);
+	if (before === null) {
+		closeSuggestions(rich);
+		return;
+	}
+	const typed = typedQuery(rich, before);
+	if (typed) {
+		if (aids.dismissed === typed.from) {
 			closeSuggestions(rich);
 			return;
 		}
 		aids.dismissed = -1;
-		const char = found.char;
-		suggest(rich, rich.options.suggesters.filter((suggester) => suggester.char === char), false, from, cursor,
-			before.slice(found.at + char.length));
+		suggest(rich, typed.suggesters, false, typed.from, typed.to, typed.query);
 		return;
 	}
 	aids.dismissed = -1;
