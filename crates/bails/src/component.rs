@@ -2226,6 +2226,14 @@ impl<'r> RenderContext<'r> {
         self.head.items()
     }
 
+    /// Asks for `item` in the page's `<head>`, as [`Head::add`] does, for one made of what only the render knows, its
+    /// texts or its URLs (#1530). It applies when the whole page renders; in an Ajax answer it does nothing.
+    pub fn page_head(&mut self, item: HeadItem) {
+        if self.html.is_some() {
+            self.head.add(item);
+        }
+    }
+
     /// The head the components and templates rendered so far asked for: their items and the templates' markup (#36),
     /// for the page to write into its `<head>`.
     pub(crate) fn take_head(&mut self) -> Head<'r> {
@@ -2348,6 +2356,13 @@ impl<'r> RenderContext<'r> {
             Some(page) => page.full_url(url),
             None => self.own_url(url.to_owned()),
         }
+    }
+
+    /// The full URL of the path `url` with the application's own origin,
+    /// [`AppBuilder::public_origin`](crate::AppBuilder::public_origin), never the request's `Host` (#1530): `None`
+    /// without one, outside a page, or when `url` is no path.
+    pub fn public_url(&self, url: &str) -> Option<String> {
+        crate::origin::public_url(self.page.as_ref()?.extensions(), url)
     }
 
     /// What the component can see of the request the page renders for (#66): its extensions, such as the store of a

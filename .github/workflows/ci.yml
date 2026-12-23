@@ -98,7 +98,7 @@ jobs:
           echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
       # Without a PostgreSQL server the admin generator's database tests are ignored; here the service is one.
       - name: The admin generator, tested on PostgreSQL
-        run: cargo test -p bails-crudifier --locked -- --include-ignored
+        run: cargo test -p bails-crudifier --locked --lib --test cli --test reader --test writer -- --include-ignored
         env:
           BAILS_CRUDIFIER_ONE_CRATE: ${{ runner.temp }}/one-crate
           BAILS_CRUDIFIER_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
@@ -133,6 +133,53 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: deploy/admin/test.sh
+
+  # The admin generator on MySQL and MariaDB (#1253): its tests, the project it writes for the shop of its fixtures, and
+  # Sakila's, every page opened.
+  admin-mysql:
+    name: The admin generator on MySQL and MariaDB
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      BAILS_CRUDIFIER_MYSQL_URL: mysql://root:root@127.0.0.1:33061/mysql
+      BAILS_CRUDIFIER_MARIADB_URL: mysql://root:root@127.0.0.1:33062/mysql
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 33061:3306
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1" --health-interval 5s --health-timeout 5s --health-retries 20
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 33062:3306
+        options: --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p bails-crudifier --no-default-features --locked -- -D warnings
+      - name: The admin generator, tested on MySQL and MariaDB
+        run: cargo test -p bails-crudifier --locked --test mysql -- --include-ignored
+        env:
+          BAILS_CRUDIFIER_MYSQL_PROJECT: ${{ runner.temp }}/shop
+      - name: The admin generator's project, built and tested on MySQL and MariaDB
+        run: |
+          cp crates/bails-crudifier/tests/snapshots/shop/Cargo.lock "$RUNNER_TEMP/shop/"
+          cd "$RUNNER_TEMP/shop"
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace -- --include-ignored
+          BAILS_CRUDIFIER_MYSQL_URL=$BAILS_CRUDIFIER_MARIADB_URL cargo test --workspace -- --include-ignored
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/crudifier-shop
+      - name: Sakila's application, every page opened
+        run: deploy/admin/test_mysql.sh
 
   msrv:
     name: Build on the minimum supported Rust version

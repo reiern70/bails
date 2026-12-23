@@ -1,8 +1,11 @@
-//! The Rust type of a column, by its PostgreSQL type.
+//! The Rust type of a column, by its type in the database.
 
 use serde::{Deserialize, Serialize};
 
 use crate::model::{DataType, Database, TypeKind};
+
+/// The schema of MySQL's and MariaDB's own types.
+pub(crate) const MYSQL: &str = "mysql";
 
 /// The Rust type a column is read into and written from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,6 +13,16 @@ use crate::model::{DataType, Database, TypeKind};
 pub enum RustType {
     /// `bool`.
     Bool,
+    /// `i8`, of MySQL's `tinyint`.
+    I8,
+    /// `u8`, of MySQL's `tinyint unsigned`.
+    U8,
+    /// `u16`, of MySQL's `smallint unsigned` and `year`.
+    U16,
+    /// `u32`, of MySQL's `int unsigned`.
+    U32,
+    /// `u64`, of MySQL's `bigint unsigned`.
+    U64,
     /// `i16`, of `smallint`.
     I16,
     /// `i32`, of `integer`.
@@ -28,23 +41,36 @@ pub enum RustType {
     Date,
     /// `chrono::NaiveTime`, of `time`.
     Time,
-    /// `chrono::NaiveDateTime`, of `timestamp`.
+    /// `chrono::NaiveDateTime`, of `timestamp`, MySQL's `datetime`.
     Timestamp,
-    /// `chrono::DateTime<chrono::Utc>`, of `timestamp with time zone`.
+    /// `chrono::DateTime<chrono::Utc>`, of `timestamp with time zone`, MySQL's `timestamp`.
     TimestampTz,
     /// `uuid::Uuid`.
     Uuid,
     /// `serde_json::Value`, of `json` and `jsonb`.
     Json,
-    /// The generated enum of a PostgreSQL enum of a schema read: its schema and name.
+    /// The generated enum of an enum of a schema read: its schema and name.
     Enum(String, String),
 }
 
 impl RustType {
+    /// Whether it is a whole number.
+    pub fn is_whole(&self) -> bool {
+        matches!(
+            self,
+            Self::I8 | Self::U8 | Self::I16 | Self::U16 | Self::I32 | Self::U32 | Self::I64 | Self::U64
+        )
+    }
+
     /// The type as the generated code writes it, an enum by its `enum_path`.
     pub fn path<'a>(&'a self, enum_path: &'a str) -> &'a str {
         match self {
             Self::Bool => "bool",
+            Self::I8 => "i8",
+            Self::U8 => "u8",
+            Self::U16 => "u16",
+            Self::U32 => "u32",
+            Self::U64 => "u64",
             Self::I16 => "i16",
             Self::I32 => "i32",
             Self::I64 => "i64",
@@ -105,7 +131,37 @@ pub fn map(data_type: &DataType, database: &Database) -> Result<Mapping, String>
                 rust: RustType::Text,
                 cast: Some("text".to_owned()),
             }),
+            (MYSQL, name) => match mysql(name) {
+                Some(rust) => plain(rust),
+                None => Err(format!("{} has no field yet", data_type.sql)),
+            },
             _ => Err(format!("{} has no field yet", data_type.sql)),
         },
     }
+}
+
+/// The Rust type of MySQL's or MariaDB's type `name`, as the reader names it.
+fn mysql(name: &str) -> Option<RustType> {
+    Some(match name {
+        "bool" => RustType::Bool,
+        "tinyint" => RustType::I8,
+        "tinyint unsigned" => RustType::U8,
+        "smallint" => RustType::I16,
+        "smallint unsigned" | "year" => RustType::U16,
+        "mediumint" | "int" => RustType::I32,
+        "mediumint unsigned" | "int unsigned" => RustType::U32,
+        "bigint" => RustType::I64,
+        "bigint unsigned" => RustType::U64,
+        "float" => RustType::F32,
+        "double" => RustType::F64,
+        "decimal" => RustType::Decimal,
+        // MariaDB sends an uuid as its text.
+        "char" | "varchar" | "tinytext" | "text" | "mediumtext" | "longtext" | "uuid" => RustType::Text,
+        "date" => RustType::Date,
+        "time" => RustType::Time,
+        "datetime" => RustType::Timestamp,
+        "timestamp" => RustType::TimestampTz,
+        "json" => RustType::Json,
+        _ => return None,
+    })
 }

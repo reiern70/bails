@@ -32,7 +32,7 @@ pub struct SchemaPlan {
 /// An enum, generated in its schema's module.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnumPlan {
-    /// The PostgreSQL enum's name.
+    /// The enum's name in the database.
     pub name: String,
     /// The Rust enum's name.
     pub type_name: String,
@@ -133,6 +133,8 @@ const RELATION_ITEMS: &[&str] = &[
     "Values",
     "PgPool",
     "PgRow",
+    "MySqlPool",
+    "MySqlRow",
     "FromRow",
     "Row",
     "DatePicker",
@@ -266,7 +268,7 @@ fn relation_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Column, DataType, EnumType, Key, RelationKind, TypeKind};
+    use crate::model::{Column, DataType, Engine, EnumType, Key, RelationKind, TypeKind};
     use crate::types::RustType;
 
     fn column(name: &str, type_name: &str, kind: TypeKind) -> Column {
@@ -313,6 +315,7 @@ mod tests {
             kind: TypeKind::Base,
         }));
         Database {
+            engine: Engine::Postgres,
             schemas: vec!["public".to_owned(), "main".to_owned()],
             relations: vec![
                 relation(

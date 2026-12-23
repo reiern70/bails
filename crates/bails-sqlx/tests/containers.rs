@@ -1,5 +1,5 @@
 //! The database store on PostgreSQL, MySQL and MariaDB, each in Docker through testcontainers (#15), and the records
-//! in a table of PostgreSQL (#155), and the saved views of lists in each (#903).
+//! in a table of each (#155, #1253), and the saved views of lists in each (#903).
 //!
 //! They need Docker, so they run only with the feature `containers`, and not in CI:
 //! `cargo test -p bails-sqlx --features containers,sqlite --test containers`.
@@ -28,7 +28,7 @@ use bails::state::{BackingLimits, InstanceId, RenderKey, SessionId, Spend, Spent
 use bails_sqlx::records::{
     AuditEntry, Filtered, Join, PLACE, SqlCrud, SqlList, Table, TableRecord, Values, audit_log_table,
 };
-use bails_sqlx::sqlx::mysql::MySqlPoolOptions;
+use bails_sqlx::sqlx::mysql::{MySqlPool, MySqlPoolOptions, MySqlRow};
 use bails_sqlx::sqlx::postgres::PgPoolOptions;
 use bails_sqlx::sqlx::postgres::PgRow;
 use bails_sqlx::sqlx::{self, FromRow, Row};
@@ -665,4 +665,275 @@ async fn check_views_on_mysql(url: &str) {
         .await
         .expect("the table is created");
     views::check(&ViewTable::<MySql>::new(pool, "saved_view")).await;
+}
+
+impl FromRow<'_, MySqlRow> for Note {
+    fn from_row(row: &MySqlRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            text: row.try_get("text")?,
+            rank: row.try_get("rank")?,
+        })
+    }
+}
+
+impl TableRecord<sqlx::MySql> for Note {
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::MySql>) {
+        values.add(self.text.as_str()).add(self.rank);
+    }
+}
+
+impl FromRow<'_, MySqlRow> for keys::Currency {
+    fn from_row(row: &MySqlRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            code: row.try_get("code")?,
+            name: row.try_get("name")?,
+        })
+    }
+}
+
+impl TableRecord<sqlx::MySql> for keys::Currency {
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::MySql>) {
+        values.add(self.name.as_str());
+    }
+}
+
+impl FromRow<'_, MySqlRow> for keys::Cast {
+    fn from_row(row: &MySqlRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            actor_id: row.try_get("actor_id")?,
+            film_id: row.try_get("film_id")?,
+            role: row.try_get("role")?,
+        })
+    }
+}
+
+impl TableRecord<sqlx::MySql> for keys::Cast {
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::MySql>) {
+        values.add(self.role.as_str());
+    }
+}
+
+impl FromRow<'_, MySqlRow> for keys::Coded<u64> {
+    fn from_row(row: &MySqlRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            code: row.try_get::<u64, _>("code")?.to_string(),
+            name: row.try_get("name")?,
+            key: std::marker::PhantomData,
+        })
+    }
+}
+
+impl TableRecord<sqlx::MySql> for keys::Coded<u64> {
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::MySql>) {
+        values.add(self.name.as_str());
+    }
+}
+
+impl FromRow<'_, MySqlRow> for keys::Price {
+    fn from_row(row: &MySqlRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            code: row.try_get("code")?,
+            currency: row.try_get("currency")?,
+            currency_name: row.try_get("currency_name")?,
+            amount: row.try_get("amount")?,
+        })
+    }
+}
+
+impl TableRecord<sqlx::MySql> for keys::Price {
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::MySql>) {
+        values.add(self.currency.as_deref()).add(self.amount);
+    }
+}
+
+impl FromRow<'_, MySqlRow> for list::Line {
+    fn from_row(row: &MySqlRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            place: row.try_get(PLACE)?,
+            line: row.try_get("line")?,
+            level: row.try_get("level")?,
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_records_in_tables_of_mysql_pass_the_suites() {
+    let container = Mysql::default().with_tag("8.4").start().await.expect("MySQL starts");
+    let port = container.get_host_port_ipv4(3306).await.unwrap();
+    check_records_on_mysql(&format!("mysql://root@127.0.0.1:{port}")).await;
+}
+
+#[tokio::test]
+async fn the_records_in_tables_of_mariadb_pass_the_suites() {
+    let container = Mariadb::default()
+        .with_tag("11.4")
+        .start()
+        .await
+        .expect("MariaDB starts");
+    let port = container.get_host_port_ipv4(3306).await.unwrap();
+    check_records_on_mysql(&format!("mysql://root@127.0.0.1:{port}")).await;
+}
+
+/// A new database `name` on the server at `server`, with what `statements` create.
+async fn mysql(server: &str, name: &str, statements: &[&str]) -> MySqlPool {
+    let admin = MySqlPoolOptions::new()
+        .max_connections(1)
+        .connect(&format!("{server}/test"))
+        .await
+        .expect("the server answers");
+    sqlx::raw_sql(&format!("CREATE DATABASE {name}"))
+        .execute(&admin)
+        .await
+        .expect("the database is created");
+    admin.close().await;
+    let pool = MySqlPoolOptions::new()
+        .max_connections(8)
+        .connect(&format!("{server}/{name}"))
+        .await
+        .expect("the server answers");
+    for statement in statements {
+        sqlx::raw_sql(statement).execute(&pool).await.expect(statement);
+    }
+    pool
+}
+
+/// The table of notes, where `rank` is a reserved word of MySQL.
+fn notes(more: &str) -> String {
+    format!(
+        "CREATE TABLE note (id BIGINT AUTO_INCREMENT PRIMARY KEY, {more}text TEXT NOT NULL, `rank` BIGINT NOT NULL)"
+    )
+}
+
+/// The columns of notes as the suite filters them.
+fn filtered_notes(table: Table) -> Table {
+    table
+        .columns(["text", r#""rank""#])
+        .searched(["text"])
+        .sort("rank", r#""rank""#)
+        .filter("name", "text", Filtered::Text)
+        .filter("kind", "text", Filtered::Values)
+        .filter("rank", r#""rank""#, Filtered::Number)
+        .filter("ranks", r#""rank""#, Filtered::Values)
+        .filter("same", "id", Filtered::Reference)
+}
+
+async fn check_records_on_mysql(server: &str) {
+    let versioned = notes("version BIGINT NOT NULL, owner BIGINT NOT NULL, ");
+    let pool = mysql(server, "records", &[&versioned]).await;
+    let table = filtered_notes(Table::new("note"));
+    let scoped: SqlCrud<MySql, Note> = SqlCrud::new(pool.clone(), table.clone()).scope("owner", owner);
+    let everyone: SqlCrud<MySql, Note> = SqlCrud::new(pool.clone(), table);
+    suite::check(Arc::new(scoped) as Arc<dyn Ops>, Arc::new(everyone)).await;
+
+    for statement in [
+        "CREATE TABLE event (id BIGINT AUTO_INCREMENT PRIMARY KEY, version BIGINT NOT NULL, owner BIGINT NOT NULL, \
+         text TEXT NOT NULL, `rank` BIGINT NOT NULL, day DATETIME NOT NULL, done BOOLEAN NOT NULL)",
+        "INSERT INTO event (version, owner, text, `rank`, day, done) VALUES (1, 1, 'e', 1, '2024-02-28', TRUE), \
+         (1, 1, 'e', 2, '2024-02-29 23:59:59', FALSE), (1, 1, 'e', 3, '2024-03-01', TRUE), \
+         (1, 1, 'e', 4, '2025-01-01', FALSE)",
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.expect(statement);
+    }
+    let events = Table::new("event")
+        .filter("day", "day", Filtered::Date)
+        .filter("year", "day", Filtered::Period(Period::Year))
+        .filter("month", "day", Filtered::Period(Period::Month))
+        .filter("done", "done", Filtered::YesNo)
+        .filter("rank", r#""rank""#, Filtered::Number)
+        .filter("text", "text", Filtered::Text);
+    let events: SqlCrud<MySql, Note> = SqlCrud::new(pool, events).scope("owner", owner);
+    suite::check_kinds(Arc::new(events)).await;
+
+    let quoted = "CREATE TABLE `Note Book` (id BIGINT AUTO_INCREMENT PRIMARY KEY, `Order` BIGINT NOT NULL, \
+                  `user` BIGINT NOT NULL, text TEXT NOT NULL, `rank` BIGINT NOT NULL)";
+    let pool = mysql(server, "records_quoted", &[quoted]).await;
+    let table = filtered_notes(Table::new(r#""records_quoted"."Note Book""#).version(r#""Order""#));
+    let scoped: SqlCrud<MySql, Note> = SqlCrud::new(pool.clone(), table.clone()).scope(r#""user""#, owner);
+    let everyone: SqlCrud<MySql, Note> = SqlCrud::new(pool, table);
+    suite::check(Arc::new(scoped) as Arc<dyn Ops>, Arc::new(everyone)).await;
+
+    let pool = mysql(server, "records_unversioned", &[&notes("owner BIGINT NOT NULL, ")]).await;
+    let table = Table::new("note").without_version().columns(["text", r#""rank""#]);
+    let scoped: SqlCrud<MySql, Note> = SqlCrud::new(pool.clone(), table).scope("owner", owner);
+    suite::check_without_version(Arc::new(scoped)).await;
+
+    check_keys_on_mysql(server).await;
+    check_audit_on_mysql(server).await;
+
+    let pool = mysql(server, "records_list", &[list::LOG, list::LINES]).await;
+    let table = Table::new("import_log")
+        .searched(["line"])
+        .sort("level", "level")
+        .filter("level", "level", Filtered::Values);
+    let lines: SqlList<MySql, list::Line> = SqlList::new(pool, table).placed_by(["line", "level"]);
+    list::check(Arc::new(list::Listed(lines))).await;
+}
+
+async fn check_keys_on_mysql(server: &str) {
+    // A key of MySQL is not a `TEXT`.
+    let code = |sql: &str| sql.replace("TEXT PRIMARY KEY", "VARCHAR(40) PRIMARY KEY");
+    let pool = mysql(server, "records_written", &[&code(keys::CURRENCY)]).await;
+    let table = Table::new("currency").written_key(["code"]).columns(["name"]);
+    let currencies: SqlCrud<MySql, keys::Currency> = SqlCrud::new(pool, table);
+    keys::check_written(Arc::new(keys::Currencies(currencies))).await;
+
+    let pool = mysql(server, "records_composite", &[keys::FILM_ACTOR]).await;
+    let table = Table::new("film_actor")
+        .written_key(["actor_id", "film_id"])
+        .without_version()
+        .columns(["role"]);
+    let cast: SqlCrud<MySql, keys::Cast> = SqlCrud::new(pool, table);
+    keys::check_composite(Arc::new(keys::Casts(cast))).await;
+
+    let pool = mysql(server, "records_unsigned", &[&keys::code_table("BIGINT UNSIGNED")]).await;
+    let table = Table::new("code").written_key(["code"]).columns(["name"]);
+    let codes: SqlCrud<MySql, keys::Coded<u64>> = SqlCrud::new(pool, table);
+    let codes = Arc::new(keys::Codes(codes));
+    keys::check_single(codes, ["1", "9223372036854775808", "9223372036854775809"]).await;
+
+    let statements = [&code(keys::CURRENCY), &code(keys::PRICE), keys::CURRENCIES];
+    let pool = mysql(server, "records_labels", &statements).await;
+    let table = Table::new("price")
+        .written_key(["code"])
+        .columns(["currency", "amount"])
+        .join(Join::new("currency", "currency", "name").key("code"))
+        .sort("currency", "currency_name")
+        .filter("currency", "currency", Filtered::Reference);
+    let prices: SqlCrud<MySql, keys::Price> = SqlCrud::new(pool, table);
+    keys::check_labels(Arc::new(keys::Prices(prices))).await;
+}
+
+async fn check_audit_on_mysql(server: &str) {
+    for versioned in [true, false] {
+        let (name, version) = if versioned {
+            ("records_audit", "version BIGINT NOT NULL, ")
+        } else {
+            ("records_audit_unversioned", "")
+        };
+        let pool = mysql(server, name, &[&notes(version), &audit_log_table::<MySql>("audit")]).await;
+        let mut table = Table::new("note").columns(["text", r#""rank""#]);
+        if !versioned {
+            table = table.without_version();
+        }
+        let notes: SqlCrud<MySql, Note> = SqlCrud::new(pool.clone(), table.clone()).audited("audit", audit::who);
+        let lost: SqlCrud<MySql, Note> = SqlCrud::new(pool.clone(), table).audited("nowhere", audit::who);
+        let log: SqlCrud<MySql, AuditEntry> = SqlCrud::new(pool, AuditEntry::table("audit"));
+        audit::check(Arc::new(notes), Arc::new(log), Arc::new(lost)).await;
+    }
+}
+
+/// A change of the case alone, which the collation takes as none, makes a record stale all the same.
+#[tokio::test]
+async fn the_records_of_mysql_tell_texts_apart_by_their_bytes() {
+    use bails_sqlx::records::RecordsDialect;
+
+    let container = Mysql::default().with_tag("8.4").start().await.expect("MySQL starts");
+    let port = container.get_host_port_ipv4(3306).await.unwrap();
+    let pool = mysql(&format!("mysql://root@127.0.0.1:{port}"), "records_bytes", &[]).await;
+    let sql = format!("SELECT {}", MySql::same(&MySql::text("'pear'"), "?"));
+    for (value, same) in [(Some("pear"), true), (Some("Pear"), false), (None, false)] {
+        let read: bool = sqlx::query_scalar(&sql).bind(value).fetch_one(&pool).await.unwrap();
+        assert_eq!(read, same, "{value:?}");
+    }
 }

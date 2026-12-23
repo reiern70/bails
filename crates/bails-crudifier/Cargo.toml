@@ -1,19 +1,23 @@
 [package]
 name = "bails-crudifier"
-description = "Generates an admin application on Bails from a PostgreSQL database"
+description = "Generates an admin application on Bails from a PostgreSQL, MySQL or MariaDB database"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-keywords = ["bails", "admin", "crud", "postgres", "generator"]
+keywords = ["bails", "admin", "crud", "database", "generator"]
 categories = ["web-programming", "database", "development-tools"]
 
 [[bin]]
 name = "cargo-bails"
 
 [features]
-# The tests against PostgreSQL in Docker, through testcontainers; without it they need `BAILS_CRUDIFIER_PG_URL`.
+default = ["mysql"]
+# The databases of MySQL and MariaDB, besides PostgreSQL's.
+mysql = ["sqlx/mysql"]
+# The tests against the databases in Docker, through testcontainers; without it they need `BAILS_CRUDIFIER_PG_URL` and
+# `BAILS_CRUDIFIER_MYSQL_URL`.
 containers = ["dep:testcontainers-modules"]
 
 [dependencies]
@@ -22,12 +26,12 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, features = ["postgres"] }
-testcontainers-modules = { workspace = true, optional = true, features = ["postgres"] }
+testcontainers-modules = { workspace = true, optional = true, features = ["mariadb", "mysql", "postgres"] }
 tokio = { workspace = true, features = ["rt"] }
 url.workspace = true
 
 [dev-dependencies]
-sqlx = { workspace = true, features = ["migrate", "postgres"] }
+sqlx = { workspace = true, features = ["migrate", "mysql", "postgres"] }
 
 [lints]
 workspace = true

@@ -10,11 +10,12 @@ use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Column, Database, Relation};
+use crate::model::{Column, Database, Engine, Relation};
 use crate::plan::{FieldPlan, Note, Plan, RelationPlan, SchemaPlan};
 use crate::types::{Mapping, RustType};
 
 mod crates;
+mod engine;
 mod mcp;
 
 /// The languages of the application's own texts.
@@ -136,7 +137,7 @@ impl Project {
     }
 }
 
-/// PostgreSQL's reserved words, which the generated code quotes.
+/// The words PostgreSQL reserves, which the generated code quotes.
 const RESERVED: &[&str] = &[
     "all",
     "analyse",
@@ -241,25 +242,6 @@ const RESERVED: &[&str] = &[
     "with",
 ];
 
-/// Whether `name` can be written unquoted: lower case letters, digits and underscores, not a reserved word.
-fn plain(name: &str) -> bool {
-    name.len() < 64
-        && name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-        && !RESERVED.contains(&name)
-}
-
-/// `name` as an SQL identifier, quoted unless [`plain`].
-fn sql_ident(name: &str) -> String {
-    if plain(name) {
-        name.to_owned()
-    } else {
-        format!("\"{}\"", name.replace('"', "\"\""))
-    }
-}
-
 /// `text` as a Rust string literal.
 fn lit(text: &str) -> String {
     format!("{text:?}")
@@ -301,6 +283,7 @@ enum Edit {
 
 /// A field of a table's record.
 struct Field<'a> {
+    engine: Engine,
     ident: &'a str,
     column: &'a Column,
     mapping: &'a Mapping,
@@ -334,6 +317,29 @@ struct Refers {
 }
 
 impl Field<'_> {
+    /// The column in SQL.
+    fn sql(&self) -> String {
+        self.engine.ident(&self.column.name)
+    }
+
+    /// The expression that reads it from a row: a reference with the label of the row it refers to.
+    fn read(&self) -> String {
+        // The driver of MySQL takes a text or an enum of a binary collation for bytes.
+        let texts = self.engine == Engine::MySql;
+        let get = |unchecked: bool| if unchecked { "try_get_unchecked" } else { "try_get" };
+        let text = texts && matches!(self.mapping.rust, RustType::Text | RustType::Enum(..));
+        let own = get(text || self.mapping.cast.is_some());
+        let column = lit(&self.column.name);
+        match &self.refers {
+            Some(refers) => format!(
+                "crate::reference(row.{own}({column})?, row.{}({})?)",
+                get(texts),
+                lit(&refers.read_as)
+            ),
+            None => format!("row.{own}({column})?"),
+        }
+    }
+
     /// The type of the record's field.
     fn field_type(&self) -> String {
         if self.refers.is_some() {
@@ -347,18 +353,16 @@ impl Field<'_> {
 
     /// Whether its type is a key of `bails-sqlx` of its own, rather than in a `SingleKey`.
     fn keyed(&self) -> bool {
-        matches!(
-            self.mapping.rust,
-            RustType::I16
-                | RustType::I32
-                | RustType::I64
-                | RustType::Text
-                | RustType::Uuid
-                | RustType::Date
-                | RustType::Time
-                | RustType::Timestamp
-                | RustType::TimestampTz
-        )
+        self.mapping.rust.is_whole()
+            || matches!(
+                self.mapping.rust,
+                RustType::Text
+                    | RustType::Uuid
+                    | RustType::Date
+                    | RustType::Time
+                    | RustType::Timestamp
+                    | RustType::TimestampTz
+            )
     }
 
     /// Whether the value is copied rather than cloned.
@@ -388,13 +392,12 @@ impl Field<'_> {
         }
         Some(match self.mapping.rust {
             RustType::Text => ("Text", "text"),
-            RustType::I16 | RustType::I32 | RustType::I64 | RustType::F32 | RustType::F64 | RustType::Decimal => {
-                ("Number", "range")
-            }
+            RustType::F32 | RustType::F64 | RustType::Decimal => ("Number", "range"),
+            ref whole if whole.is_whole() => ("Number", "range"),
             RustType::Date | RustType::Timestamp | RustType::TimestampTz => ("Date", "dates"),
             RustType::Bool => ("YesNo", "yes_no"),
             RustType::Enum(..) => ("Values", "values"),
-            RustType::Time | RustType::Uuid | RustType::Json => return None,
+            _ => return None,
         })
     }
 
@@ -417,6 +420,7 @@ impl Field<'_> {
             && matches!(
                 self.mapping.rust,
                 RustType::I64
+                    | RustType::U64
                     | RustType::F32
                     | RustType::F64
                     | RustType::Decimal
@@ -445,6 +449,7 @@ impl Field<'_> {
 
 /// A table the writer writes a page of.
 struct Page<'a> {
+    engine: Engine,
     schema: &'a SchemaPlan,
     plan: &'a RelationPlan,
     relation: &'a Relation,
@@ -547,9 +552,19 @@ impl Page<'_> {
 
     /// The name of its table in SQL, quoted where it needs to be.
     fn sql_name(&self) -> String {
-        let name = sql_ident(&self.relation.name);
+        let name = self.engine.ident(&self.relation.name);
         if self.qualified {
-            format!("{}.{name}", sql_ident(&self.schema.schema))
+            format!("{}.{name}", self.engine.ident(&self.schema.schema))
+        } else {
+            name
+        }
+    }
+
+    /// The name of its table as the server itself reads it.
+    fn raw_name(&self) -> String {
+        let name = self.engine.raw_ident(&self.relation.name);
+        if self.qualified {
+            format!("{}.{name}", self.engine.raw_ident(&self.schema.schema))
         } else {
             name
         }
@@ -581,7 +596,7 @@ impl Page<'_> {
     fn scoped(&self) -> impl Iterator<Item = &Field<'_>> {
         self.fields
             .iter()
-            .filter(|f| f.refers.is_some() && plain(&f.column.name))
+            .filter(|f| f.refers.is_some() && f.engine.plain(&f.column.name))
     }
 
     fn template_name(&self) -> String {
@@ -611,7 +626,7 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         .filter(|n| !(n.column.is_none() && n.message.starts_with("listed read-only")))
         .cloned()
         .collect();
-    let crates = crates::Crates::of(plan, options);
+    let crates = crates::Crates::of(database.engine, plan, options);
     let shared = crates.as_ref().map_or("crate", |crates| crates.shared.as_str());
     let mut files = BTreeMap::new();
     let mut taken_names = HashSet::new();
@@ -630,8 +645,12 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
                     message,
                 });
             };
-            let qualified = !taken_names.insert(relation.name.clone());
-            match page(plan, schema, relation_plan, relation, &mut note) {
+            // PostgreSQL finds a table by the search path, and MySQL in the database of the connection.
+            let qualified = match database.engine {
+                Engine::Postgres => !taken_names.insert(relation.name.clone()),
+                Engine::MySql => plan.schemas.len() > 1,
+            };
+            match page(database.engine, plan, schema, relation_plan, relation, &mut note) {
                 Ok(page) => pages.push(Page {
                     qualified,
                     shared,
@@ -659,23 +678,38 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         .any(|f| f.mapping.rust == RustType::Json);
     files.insert(
         "src/main.rs".to_owned(),
-        main_rs(&options.name.replace('-', "_"), options.mcp),
+        main_rs(database.engine, &options.name.replace('-', "_"), options.mcp),
     );
     for (path, text) in FIXED {
         let shared = crates.is_some() && path.starts_with("src/");
         let folder = if shared { crates::SHARED } else { "" };
-        files.insert(format!("{folder}{path}"), (*text).to_owned());
+        let mut text = database.engine.code(text);
+        if database.engine == Engine::MySql && path.ends_with("shown.rs") {
+            text.push_str(SHOWN_U64);
+        }
+        files.insert(format!("{folder}{path}"), text);
     }
     match &crates {
         Some(crates) => crates.write(options, plan, &schemas, has_json, &mut files),
         None => {
-            files.insert("Cargo.toml".to_owned(), cargo_toml(options));
-            files.insert("src/lib.rs".to_owned(), lib_rs(options, plan, &schemas, has_json));
+            files.insert("Cargo.toml".to_owned(), cargo_toml(database.engine, options));
+            files.insert(
+                "src/lib.rs".to_owned(),
+                lib_rs(database.engine, options, plan, &schemas, has_json),
+            );
         }
     }
     if options.mcp {
         let (tables, left_out) = mcp::tables_rs(&schemas);
-        files.insert("src/mcp.rs".to_owned(), include_str!("fixed/mcp.rs").to_owned());
+        files.insert(
+            "src/mcp.rs".to_owned(),
+            database.engine.code(include_str!("fixed/mcp.rs")),
+        );
+        let sql = match database.engine {
+            Engine::Postgres => include_str!("fixed/mcp_postgres.rs"),
+            Engine::MySql => include_str!("fixed/mcp_mysql.rs"),
+        };
+        files.insert("src/mcp/sql.rs".to_owned(), sql.to_owned());
         files.insert("src/mcp/tables.rs".to_owned(), tables);
         notes.extend(left_out);
     }
@@ -693,7 +727,7 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         let shared = if crates.is_some() { crates::SHARED } else { "" };
         files.insert(
             format!("{shared}src/{}/mod.rs", schema.module),
-            schema_rs(schema, pages),
+            schema_rs(database.engine, schema, pages),
         );
         for page in pages {
             let base = format!("src/{}/{}.rs", schema.module, page.plan.module);
@@ -721,6 +755,7 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
 
 /// The page of `relation`, or why it has none.
 fn page<'a>(
+    engine: Engine,
     plan: &'a Plan,
     schema: &'a SchemaPlan,
     relation_plan: &'a RelationPlan,
@@ -750,7 +785,14 @@ fn page<'a>(
         };
         let edit = match mapping.rust {
             RustType::Text => Edit::Text,
-            RustType::I16 | RustType::I32 | RustType::I64 => Edit::Number("numeric"),
+            RustType::I8
+            | RustType::U8
+            | RustType::I16
+            | RustType::U16
+            | RustType::I32
+            | RustType::U32
+            | RustType::I64
+            | RustType::U64 => Edit::Number("numeric"),
             RustType::F32 | RustType::F64 => Edit::Number("decimal"),
             RustType::Decimal => Edit::Amount,
             RustType::Date => Edit::Date,
@@ -762,6 +804,7 @@ fn page<'a>(
             RustType::Json => Edit::Json,
         };
         fields.push(Field {
+            engine,
             ident,
             column,
             mapping,
@@ -776,6 +819,7 @@ fn page<'a>(
         }
         note(None, format!("listed, not written: {why}"));
         return Ok(Page {
+            engine,
             schema,
             plan: relation_plan,
             relation,
@@ -810,6 +854,7 @@ fn page<'a>(
     let generated_key = key.len() == 1 && fields[key[0]].column.generated_key;
     let label = label_of(relation, &fields, &key);
     Ok(Page {
+        engine,
         schema,
         plan: relation_plan,
         relation,
@@ -885,7 +930,7 @@ fn refer(schemas: &mut [(&SchemaPlan, Vec<Page<'_>>)]) {
                     table: page.sql_name(),
                     key: key.column.name.clone(),
                     rust: key.rust.clone(),
-                    label: sql_ident(&page.fields[label].column.name),
+                    label: page.fields[label].sql(),
                     id: page.id_type(),
                     keyed: key.keyed(),
                     large: page.relation.large,
@@ -922,14 +967,14 @@ fn refer(schemas: &mut [(&SchemaPlan, Vec<Page<'_>>)]) {
                 page.fields[n].refers = Some(Refers {
                     module: target.module.clone(),
                     table: target.table.clone(),
-                    key: sql_ident(&target.key),
+                    key: page.engine.ident(&target.key),
                     label: target.label.clone(),
                     read_as: format!("bails_label_{n}"),
                     id: target.id.clone(),
                     keyed: target.keyed,
                     large: target.large,
                 });
-                if !plain(column) {
+                if !page.engine.plain(column) {
                     continue;
                 }
                 let field = page.fields[n].ident.to_owned();
@@ -1032,7 +1077,7 @@ fn picker(n: usize, f: &Field<'_>, target: &Page<'_>, module: String) -> Picker 
     }
 }
 
-/// The path of the generated enum of the PostgreSQL enum `schema.name`.
+/// The path of the generated enum of the enum `schema.name`.
 fn enum_path(plan: &Plan, schema: &str, name: &str) -> Option<String> {
     let schema = plan.schemas.iter().find(|s| s.schema == schema)?;
     let e = schema.enums.iter().find(|e| e.name == name)?;
@@ -1050,7 +1095,20 @@ fn source(options: &WriteOptions, name: &str) -> String {
     }
 }
 
-fn cargo_toml(options: &WriteOptions) -> String {
+/// The features of `bails-crudifier` a generated project has.
+fn crudifier_features(engine: Engine) -> String {
+    match engine {
+        Engine::Postgres => ", default-features = false".to_owned(),
+        Engine::MySql => ", default-features = false, features = [\"mysql\"]".to_owned(),
+    }
+}
+
+/// `dependencies`, written for PostgreSQL, with the driver of `engine`.
+fn engine_features(engine: Engine, dependencies: &str) -> String {
+    dependencies.replace("\"postgres\"", &format!("\"{}\"", engine.module()))
+}
+
+fn cargo_toml(engine: Engine, options: &WriteOptions) -> String {
     let dependency = |name: &str, features: &str| format!("{name} = {{ {}{features} }}\n", source(options, name));
     let mut toml = format!(
         "[package]\nname = {}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\n",
@@ -1059,12 +1117,13 @@ fn cargo_toml(options: &WriteOptions) -> String {
     toml.push_str(&dependency("antilia-widgets", ""));
     toml.push_str(&dependency("bails", ""));
     toml.push_str(&dependency("bails-axum", ""));
-    toml.push_str(&dependency("bails-crudifier", ", default-features = false"));
+    toml.push_str(&dependency("bails-crudifier", &crudifier_features(engine)));
     toml.push_str(&dependency(
         "bails-sqlx",
-        ", features = [\"chrono\", \"postgres\", \"uuid\"]",
+        &format!(", features = [\"chrono\", \"{}\", \"uuid\"]", engine.module()),
     ));
-    toml.push_str(
+    toml.push_str(&engine_features(
+        engine,
         "axum = \"0.8\"
 chrono = { version = \"0.4\", default-features = false, features = [\"serde\", \"std\"] }
 chrono-tz = { version = \"0.10\", default-features = false, features = [\"std\"] }
@@ -1078,7 +1137,7 @@ uuid = { version = \"1\", features = [\"serde\"] }
 
 [dev-dependencies]
 ",
-    );
+    ));
     toml.push_str(&dependency("bails-test", ""));
     toml.push_str(
         "
@@ -1089,7 +1148,7 @@ uuid = { version = \"1\", features = [\"serde\"] }
     toml
 }
 
-fn main_rs(crate_name: &str, mcp: bool) -> String {
+fn main_rs(engine: Engine, crate_name: &str, mcp: bool) -> String {
     let router = if mcp {
         format!("{crate_name}::mcp::from_env(&pool, &rights, &drift).map_err(std::io::Error::other)?")
     } else {
@@ -1108,7 +1167,7 @@ use bails_axum::RouterExt;
 #[tokio::main]
 async fn main() -> std::io::Result<()> {{
     let url = std::env::var(\"DATABASE_URL\")
-        .map_err(|_| std::io::Error::other(\"set DATABASE_URL to the database, as postgres://user:password@host/name\"))?;
+        .map_err(|_| std::io::Error::other(\"set DATABASE_URL to the database, as {}\"))?;
     let pool = {crate_name}::connect(&url).map_err(std::io::Error::other)?;
     let rights = {crate_name}::access::Rights::from_env(include_str!(\"../admin.toml\")).map_err(std::io::Error::other)?;
     {crate_name}::audit::create(&pool).await.map_err(std::io::Error::other)?;
@@ -1130,27 +1189,36 @@ async fn main() -> std::io::Result<()> {{
     println!(\"Listening on http://{{}}\", listener.local_addr()?);
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await
 }}
-"
+",
+        engine.url()
     )
 }
 
-fn lib_rs(options: &WriteOptions, plan: &Plan, schemas: &[(&SchemaPlan, Vec<Page<'_>>)], has_json: bool) -> String {
-    let mut rs = String::from(
-        "//! The admin application of a PostgreSQL database, generated by bails-crudifier: a page per table, which lists,
+fn lib_rs(
+    engine: Engine,
+    options: &WriteOptions,
+    plan: &Plan,
+    schemas: &[(&SchemaPlan, Vec<Page<'_>>)],
+    has_json: bool,
+) -> String {
+    let mut rs = format!(
+        "//! The admin application of a {} database, generated by bails-crudifier: a page per table, which lists,
 //! searches, filters, creates, edits and deletes its rows, to the users whose roles allow it, writing every change
 //! into its audit log.
 
-use antilia_widgets::{WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{{WidgetTextsExt, WidgetsExt}};
 use bails::form::FormTextsExt;
 use std::str::FromStr;
 
-use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
+{}
 
 pub mod access;
 pub mod audit;
 pub mod home;
 pub mod layout;
 ",
+        engine.title(),
+        connect_uses(engine)
     );
     if options.mcp {
         rs.push_str("pub mod mcp;\n");
@@ -1159,9 +1227,9 @@ pub mod layout;
     for (schema, _) in schemas {
         let _ = writeln!(rs, "pub mod {};", schema.module);
     }
-    connect_rs(plan, &mut rs);
+    connect_rs(engine, plan, &mut rs);
     rs.push_str(KEYS);
-    rs.push_str(DRIFT);
+    rs.push_str(&engine.code(DRIFT));
     rs.push_str(
         "    bails::App::builder()
         .mount::<home::Page>(\"/\")
@@ -1183,9 +1251,21 @@ pub mod layout;
     rs
 }
 
+/// What the function of [`connect_rs`] uses.
+fn connect_uses(engine: Engine) -> &'static str {
+    match engine {
+        Engine::Postgres => "use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};",
+        Engine::MySql => "use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions};",
+    }
+}
+
 /// The function that connects to the database, whose tables are in the schemas of `plan`.
-fn connect_rs(plan: &Plan, rs: &mut String) {
-    let search_path: Vec<String> = plan.schemas.iter().map(|s| sql_ident(&s.schema)).collect();
+fn connect_rs(engine: Engine, plan: &Plan, rs: &mut String) {
+    if engine == Engine::MySql {
+        rs.push_str(CONNECT_MYSQL);
+        return;
+    }
+    let search_path: Vec<String> = plan.schemas.iter().map(|s| engine.ident(&s.schema)).collect();
     let _ = write!(
         rs,
         "
@@ -1226,6 +1306,32 @@ fn mounts<'p>(pages: impl Iterator<Item = &'p Page<'p>>, rs: &mut String) {
         }
     }
 }
+
+/// The function that connects to a database of MySQL or MariaDB.
+const CONNECT_MYSQL: &str = "
+/// The pool of the database at `url`, whose name it holds; it connects when first used.
+///
+/// # Errors
+///
+/// When `url` is not the URL of a MySQL or MariaDB database.
+pub fn connect(url: &str) -> Result<MySqlPool, sqlx::Error> {
+    let options = MySqlConnectOptions::from_str(url)?;
+    if options.get_database().is_none_or(str::is_empty) {
+        return Err(sqlx::Error::Configuration(\"the URL names no database\".into()));
+    }
+    Ok(MySqlPoolOptions::new().connect_lazy_with(options))
+}
+";
+
+/// How a cell shows the largest numbers of MySQL.
+const SHOWN_U64: &str = "
+/// As its digits, which a browser's numbers do not all hold.
+impl Shown for u64 {
+    fn shown(&self) -> String {
+        self.to_string()
+    }
+}
+";
 
 /// The items on keys and references of the crate of the records.
 const KEYS: &str = "
@@ -1537,7 +1643,7 @@ const TEXTS: [[&str; 18]; 4] = [
     ],
 ];
 
-fn schema_rs(schema: &SchemaPlan, pages: &[Page<'_>]) -> String {
+fn schema_rs(engine: Engine, schema: &SchemaPlan, pages: &[Page<'_>]) -> String {
     let mut rs = format!("//! The schema {}: its tables and its enums.\n\n", lit(&schema.schema));
     for page in pages {
         // A table named as its schema.
@@ -1548,17 +1654,19 @@ fn schema_rs(schema: &SchemaPlan, pages: &[Page<'_>]) -> String {
     }
     for e in &schema.enums {
         let name = &e.type_name;
+        let type_name = match engine {
+            // sqlx matches the type by the name PostgreSQL gives it, without its schema.
+            Engine::Postgres => format!("#[sqlx(type_name = {})]\n", lit(&e.name)),
+            Engine::MySql => String::new(),
+        };
         let _ = write!(
             rs,
             "
 /// The enum {}.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, sqlx::Type)]
-#[sqlx(type_name = {})]
-pub enum {name} {{
+{type_name}pub enum {name} {{
 ",
             lit(&e.name),
-            // sqlx matches the type by the name PostgreSQL gives it, without its schema.
-            lit(&e.name)
         );
         for (value, variant) in &e.variants {
             let _ = writeln!(
@@ -1641,6 +1749,9 @@ fn table_rs(page: &Page<'_>) -> String {
 
 /// The module of the record of `page` in the crate of the records, with what the pages of other tables need of it.
 fn record_rs(page: &Page<'_>) -> String {
+    let module = page.engine.module();
+    let pool = page.engine.pool();
+    let row = page.engine.row();
     let table = lit(&page.relation.name);
     let filtered = if page.fields.iter().any(|f| f.filtered().is_some()) {
         "Filtered, "
@@ -1655,7 +1766,7 @@ use antilia_widgets::crud::ReadOnly;
 use bails::Keyed;
 use bails::data::InRequest;
 use bails_sqlx::records::{{{filtered}SqlList, Table}};
-use sqlx::postgres::{{PgPool, PgRow}};
+use sqlx::{module}::{{{pool}, {row}}};
 use sqlx::{{FromRow, Row}};
 ",
             page.kind()
@@ -1666,7 +1777,7 @@ use sqlx::{{FromRow, Row}};
 
 use bails::data::{{Identifiable, InRequest}};
 use bails_sqlx::records::{{{filtered}SqlCrud, Table, TableRecord, Values}};
-use sqlx::postgres::{{PgPool, PgRow}};
+use sqlx::{module}::{{{pool}, {row}}};
 use sqlx::{{FromRow, Row}};
 "
         )
@@ -1679,6 +1790,8 @@ use sqlx::{{FromRow, Row}};
 
 /// The module of `page` in the crate of its schema's pages, whose record is in the crate of the records.
 fn page_rs(page: &Page<'_>) -> String {
+    let module = page.engine.module();
+    let pool = page.engine.pool();
     let filter = if page.shows_filters() { "ColumnFilter, " } else { "" };
     let mut rs = format!("//! The page of the {} {}", page.kind(), lit(&page.relation.name));
     rs.push_str(if page.read_only {
@@ -1717,7 +1830,7 @@ use bails::{{Component, {component_ext}{container}DataPage, InState, Loaded, Pag
 "
     );
     if detailed {
-        rs.push_str("use bails_sqlx::records::SqlCrud;\nuse sqlx::postgres::PgPool;\n");
+        let _ = writeln!(rs, "use bails_sqlx::records::SqlCrud;\nuse sqlx::{module}::{pool};");
     }
     let _ = writeln!(rs, "\npub use {}::{}::*;", page.shared, page.module());
     view_rs(page, &mut rs);
@@ -1728,6 +1841,9 @@ use bails::{{Component, {component_ext}{container}DataPage, InState, Loaded, Pag
 
 /// The start of the module of `page` in a project of one crate: what it is and what it uses.
 fn table_uses(page: &Page<'_>) -> String {
+    let module = page.engine.module();
+    let pool = page.engine.pool();
+    let row = page.engine.row();
     let table = &page.relation.name;
     if page.read_only {
         let filtered = page.fields.iter().any(|f| f.filtered().is_some());
@@ -1745,7 +1861,7 @@ use antilia_widgets::table::{{Column, TableData}};
 use bails::data::{{Filters, InRequest}};
 use bails::{{Component, DataPage, InState, Keyed, Loaded, PageContext, lens, template}};
 use bails_sqlx::records::{{{sql_filtered}SqlList, Table}};
-use sqlx::postgres::{{PgPool, PgRow}};
+use sqlx::{module}::{{{pool}, {row}}};
 use sqlx::{{FromRow, Row}};
 ",
             page.kind(),
@@ -1768,7 +1884,7 @@ use antilia_widgets::table::{{Column, TableData}};
 use bails::data::{{Filters, Identifiable, InRequest}};
 use bails::{{Component, {component_ext}Container, DataPage, InState, Loaded, PageContext, lens, template}};
 use bails_sqlx::records::{{Filtered, SqlCrud, Table, TableRecord, Values}};
-use sqlx::postgres::{{PgPool, PgRow}};
+use sqlx::{module}::{{{pool}, {row}}};
 use sqlx::{{FromRow, Row}};
 ",
             lit(table)
@@ -1778,6 +1894,9 @@ use sqlx::{{FromRow, Row}};
 
 /// The record of `page`, and its table: how it is read and, unless it is only listed, written.
 fn record_items(page: &Page<'_>, rs: &mut String) {
+    let driver = page.engine.driver();
+    let pool = page.engine.pool();
+    let row = page.engine.row();
     let record = &page.plan.type_name;
     let table = &page.relation.name;
     let _ = write!(
@@ -1857,29 +1976,14 @@ impl Identifiable for {record} {{
     }}
 }}
 
-impl FromRow<'_, PgRow> for {record} {{
-    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {{
+impl FromRow<'_, {row}> for {record} {{
+    fn from_row(row: &{row}) -> Result<Self, sqlx::Error> {{
         Ok(Self {{
 ",
         page.id_type()
     );
     for f in &page.fields {
-        let get = if f.mapping.cast.is_some() {
-            "try_get_unchecked"
-        } else {
-            "try_get"
-        };
-        if let Some(refers) = &f.refers {
-            let _ = writeln!(
-                rs,
-                "            {}: crate::reference(row.try_get({})?, row.try_get({})?),",
-                f.ident,
-                lit(&f.column.name),
-                lit(&refers.read_as)
-            );
-        } else {
-            let _ = writeln!(rs, "            {}: row.{get}({})?,", f.ident, lit(&f.column.name));
-        }
+        let _ = writeln!(rs, "            {}: {},", f.ident, f.read());
     }
     let _ = write!(
         rs,
@@ -1887,8 +1991,8 @@ impl FromRow<'_, PgRow> for {record} {{
     }}
 }}
 
-impl TableRecord<sqlx::Postgres> for {record} {{
-    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Postgres>) {{
+impl TableRecord<sqlx::{driver}> for {record} {{
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::{driver}>) {{
 "
     );
     let written: Vec<&Field<'_>> = page.written().collect();
@@ -1917,35 +2021,29 @@ impl TableRecord<sqlx::Postgres> for {record} {{
         rs,
         "
 /// The records of the table: read, searched, filtered, sorted and written by key, at the version they were read at.
-pub type Records = SqlCrud<bails_sqlx::Postgres, {record}>;
+pub type Records = SqlCrud<bails_sqlx::{driver}, {record}>;
 
 /// The [`Records`] of the table in the database of `pool`.
-pub fn records(pool: PgPool) -> Records {{
+pub fn records(pool: {pool}) -> Records {{
     let table = Table::new({})
 ",
         lit(&page.sql_name())
     );
-    let key_columns: Vec<String> = page.key_fields().map(|f| lit(&sql_ident(&f.column.name))).collect();
+    let key_columns: Vec<String> = page.key_fields().map(|f| lit(&f.sql())).collect();
     if page.generated_key {
         let _ = writeln!(rs, "        .key({})", key_columns[0]);
     } else {
         let _ = writeln!(rs, "        .written_key([{}])", key_columns.join(", "));
     }
     rs.push_str("        .without_version()\n");
-    let names = |fields: Vec<&Field<'_>>| {
-        fields
-            .iter()
-            .map(|f| lit(&sql_ident(&f.column.name)))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let names = |fields: Vec<&Field<'_>>| fields.iter().map(|f| lit(&f.sql())).collect::<Vec<_>>().join(", ");
     let _ = writeln!(rs, "        .columns([{}])", names(written.clone()));
     for f in &page.fields {
         if let Some(refers) = &f.refers {
             let _ = writeln!(
                 rs,
                 "        .join(bails_sqlx::records::Join::new({}, {}, {}).key({}).read_as({}))",
-                lit(&sql_ident(&f.column.name)),
+                lit(&f.sql()),
                 lit(&refers.table),
                 lit(&refers.label),
                 lit(&refers.key),
@@ -2294,6 +2392,8 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
 /// The module of the page of `page`'s rows whose field `f` refers to one row of another table: a detail panel of that
 /// row, whose records a scope keeps to it and whose new records refer to it.
 fn scoped_rs(page: &Page<'_>, f: &Field<'_>) -> String {
+    let driver = page.engine.driver();
+    let pool = page.engine.pool();
     let record = &page.plan.type_name;
     let refers = f.refers.as_ref().expect("a scoped field refers to a row");
     let (ident, column, shared) = (f.ident, &f.column.name, page.shared);
@@ -2322,10 +2422,10 @@ use super::*;
 pub struct Scoped;
 
 /// The records of the table that refer to the row the request's master is.
-pub type Records = SqlCrud<bails_sqlx::Postgres, {record}, Scoped>;
+pub type Records = SqlCrud<bails_sqlx::{driver}, {record}, Scoped>;
 
 /// The [`Records`] of the table in the database of `pool`, kept to the row of the request's master.
-pub fn records(pool: PgPool) -> Records {{
+pub fn records(pool: {pool}) -> Records {{
     super::records(pool).named::<Scoped>().scope({column_lit}, {scope_value})
 }}
 
@@ -2430,7 +2530,7 @@ fn searched_sorted_filtered(page: &Page<'_>, rs: &mut String) {
         .fields
         .iter()
         .filter(|f| f.mapping.rust == RustType::Text)
-        .map(|f| lit(&sql_ident(&f.column.name)))
+        .map(|f| lit(&f.sql()))
         .collect();
     let _ = writeln!(rs, "        .searched([{}])", searched.join(", "));
     for f in &page.fields {
@@ -2438,7 +2538,7 @@ fn searched_sorted_filtered(page: &Page<'_>, rs: &mut String) {
             let column = f
                 .refers
                 .as_ref()
-                .map_or_else(|| sql_ident(&f.column.name), |refers| refers.read_as.clone());
+                .map_or_else(|| f.sql(), |refers| refers.read_as.clone());
             let _ = writeln!(rs, "        .sort({}, {})", lit(f.ident), lit(&column));
         }
     }
@@ -2448,7 +2548,7 @@ fn searched_sorted_filtered(page: &Page<'_>, rs: &mut String) {
                 rs,
                 "        .filter({}, {}, Filtered::{kind})",
                 lit(f.ident),
-                lit(&sql_ident(&f.column.name))
+                lit(&f.sql())
             );
         }
     }
@@ -2561,6 +2661,9 @@ fn filters_and_columns(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut Str
 
 /// What follows the record of `page`, whose rows are only listed: how it reads and lists it.
 fn list_items(page: &Page<'_>, rs: &mut String) {
+    let driver = page.engine.driver();
+    let pool = page.engine.pool();
+    let row = page.engine.row();
     let record = &page.plan.type_name;
     let _ = write!(
         rs,
@@ -2573,29 +2676,14 @@ impl Keyed for {record} {{
     }}
 }}
 
-impl FromRow<'_, PgRow> for {record} {{
-    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {{
+impl FromRow<'_, {row}> for {record} {{
+    fn from_row(row: &{row}) -> Result<Self, sqlx::Error> {{
         Ok(Self {{
             {PLACE}: row.try_get(bails_sqlx::records::PLACE)?,
 "
     );
     for f in &page.fields {
-        let get = if f.mapping.cast.is_some() {
-            "try_get_unchecked"
-        } else {
-            "try_get"
-        };
-        if let Some(refers) = &f.refers {
-            let _ = writeln!(
-                rs,
-                "            {}: crate::reference(row.try_get({})?, row.try_get({})?),",
-                f.ident,
-                lit(&f.column.name),
-                lit(&refers.read_as)
-            );
-        } else {
-            let _ = writeln!(rs, "            {}: row.{get}({})?,", f.ident, lit(&f.column.name));
-        }
+        let _ = writeln!(rs, "            {}: {},", f.ident, f.read());
     }
     let _ = write!(
         rs,
@@ -2604,10 +2692,10 @@ impl FromRow<'_, PgRow> for {record} {{
 }}
 
 /// The rows of the {kind}, which are only listed: searched, filtered and sorted, each keyed by its place.
-pub type Records = SqlList<bails_sqlx::Postgres, {record}>;
+pub type Records = SqlList<bails_sqlx::{driver}, {record}>;
 
 /// The [`Records`] of the {kind} in the database of `pool`.
-pub fn records(pool: PgPool) -> Records {{
+pub fn records(pool: {pool}) -> Records {{
     let table = Table::new({})
 ",
         lit(&page.sql_name()),
@@ -2619,7 +2707,7 @@ pub fn records(pool: PgPool) -> Records {{
         .fields
         .iter()
         .filter(|f| f.mapping.rust != RustType::Json)
-        .map(|f| lit(&sql_ident(&f.column.name)))
+        .map(|f| lit(&f.sql()))
         .collect();
     let _ = write!(
         rs,
@@ -2870,6 +2958,7 @@ mod tests {
         let mut id = column("item_id", "int4", TypeKind::Base, true);
         id.generated_key = true;
         Database {
+            engine: Engine::Postgres,
             schemas: vec!["public".to_owned(), "Sales".to_owned()],
             relations: vec![
                 relation(
@@ -2965,6 +3054,7 @@ mod tests {
             on_update: Action::NoAction,
         };
         let database = Database {
+            engine: Engine::Postgres,
             schemas: vec!["public".to_owned()],
             relations: vec![
                 relation(
@@ -3086,14 +3176,18 @@ mod tests {
 
     #[test]
     fn it_takes_only_names_written_unquoted() {
-        assert!(plain("film_actor"));
-        assert!(plain("_x1"));
-        assert!(!plain("Film"));
-        assert!(!plain("order"));
-        assert!(!plain("1st"));
-        assert!(!plain("film actor"));
-        assert_eq!(sql_ident("sales"), "sales");
-        assert_eq!(sql_ident("My \"Schema\""), "\"My \"\"Schema\"\"\"");
+        assert!(Engine::Postgres.plain("film_actor"));
+        assert!(Engine::Postgres.plain("_x1"));
+        assert!(!Engine::Postgres.plain("Film"));
+        assert!(!Engine::Postgres.plain("order"));
+        assert!(!Engine::Postgres.plain("1st"));
+        assert!(Engine::Postgres.plain("rank"));
+        assert!(!Engine::MySql.plain("rank"));
+        assert_eq!(Engine::MySql.ident("rank"), "\"rank\"", "bails-sqlx writes backticks");
+        assert_eq!(Engine::MySql.raw_ident("a`b"), "`a``b`");
+        assert!(!Engine::Postgres.plain("film actor"));
+        assert_eq!(Engine::Postgres.ident("sales"), "sales");
+        assert_eq!(Engine::Postgres.ident("My \"Schema\""), "\"My \"\"Schema\"\"\"");
         assert_eq!(caption("film_id"), "Film id");
         assert_eq!(caption("title"), "Title");
     }
