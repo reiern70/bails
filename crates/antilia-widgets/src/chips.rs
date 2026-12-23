@@ -44,7 +44,7 @@
 use std::future::ready;
 use std::marker::PhantomData;
 
-use bails::form::{Convert, Field, FormPart, ValidationError, Validator};
+use bails::form::{Convert, Field, FormPart, TextBounds, ValidationError, Validator};
 use bails::{Binding, BoxFuture, Component, Head, Markup, Model, PageContext, Place, RenderContext, Result};
 use serde::{Deserialize, Serialize};
 
@@ -265,6 +265,7 @@ where
             },
             min_length: options.min_length.unwrap_or(0),
             max_length: MAX_TERM,
+            bounds: TextBounds::default(),
             submit: false,
             tells: false,
             max: SHOWN,
