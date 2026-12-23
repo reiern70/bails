@@ -7192,6 +7192,9 @@ async fn the_json_list_shows_adds_edits_repainting_the_card_alone_and_deletes_a_
     assert!(open(&tester, "delete_dialog"));
     tester.assert_text("delete_dialog:question", "Delete <b>Quill</b> Jsonlist?");
     tester.click("delete_dialog:confirm").await;
+    tester
+        .assert_not_updated("users")
+        .assert_not_updated(&format!("users:entries:{key}"));
     assert!(
         notifications(&tester).contains("Deleted &lt;b&gt;Quill&lt;/b&gt; Jsonlist."),
         "{}",

@@ -686,6 +686,18 @@ impl<R: Keyed> TableData<R> {
         self.rows.iter().find(|row| row.key().to_string() == key)
     }
 
+    /// How many of these rows the browser shows, as `event` says, when they are the first ones (#1523).
+    pub(crate) fn first_shown(&self, event: &Event) -> Option<usize> {
+        let form = event.form();
+        let shown = form.get(json::SHOWN_FIELD)?.parse::<usize>().ok()?;
+        let last = form.get(LAST_FIELD)?;
+        let are_first = match shown.checked_sub(1) {
+            Some(at) => self.rows.get(at)?.key().to_string() == last,
+            None => last.is_empty(),
+        };
+        are_first.then_some(shown)
+    }
+
     /// Whether the browser, as `event` says, shows these rows, so that the next ones can be added after them (#1010).
     pub(crate) fn are_shown(&self, event: &Event) -> bool {
         let form = event.form();

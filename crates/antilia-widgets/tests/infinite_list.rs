@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use antilia_widgets::WidgetTextsExt;
-use antilia_widgets::infinite_list::{InfiniteList, TOP_CALL, repaint_entry};
+use antilia_widgets::infinite_list::{InfiniteList, TOP_CALL, remove_entry, repaint_entry};
 use antilia_widgets::table::{BodyHeight, MORE_ACTION, Reading, RowsPush, TableData, TableState};
 use bails::ajax::Timer;
 use bails::data::{DataProvider, Query, SortOrder};
@@ -53,7 +53,18 @@ impl Keyed for Named {
 }
 
 /// Sixty users, the ninth of whose name needs escaping, whose names hold the filter's text, by id or by name.
-struct Users;
+#[derive(Default)]
+struct Users {
+    deleted: Vec<u32>,
+}
+
+impl Users {
+    fn kept(&self, filter: &str) -> Vec<User> {
+        let mut users = users(filter);
+        users.retain(|user| !self.deleted.contains(&user.id));
+        users
+    }
+}
 
 fn users(filter: &str) -> Vec<User> {
     (1..=60)
@@ -74,11 +85,11 @@ impl DataProvider for Users {
     type Filter = String;
 
     async fn count(&self, filter: &String, _cx: &PageContext<'_>) -> Result<u64> {
-        Ok(users(filter).len() as u64)
+        Ok(self.kept(filter).len() as u64)
     }
 
     async fn rows(&self, query: &Query<'_, String>, _cx: &PageContext<'_>) -> Result<Vec<User>> {
-        let mut rows = users(query.filter);
+        let mut rows = self.kept(query.filter);
         if let Some(sort) = query.sort.filter(|sort| sort.key == "name") {
             rows.sort_by(|a, b| a.name.cmp(&b.name));
             if sort.order == SortOrder::Descending {
@@ -89,7 +100,7 @@ impl DataProvider for Users {
     }
 
     async fn row(&self, id: &u32, _cx: &PageContext<'_>) -> Result<Option<User>> {
-        Ok(users("").into_iter().find(|user| user.id == *id))
+        Ok(self.kept("").into_iter().find(|user| user.id == *id))
     }
 }
 
@@ -101,6 +112,8 @@ struct Shown {
     chosen: String,
     /// The user whose name the page changed.
     renamed: Option<u32>,
+    /// The users the page deleted.
+    deleted: Vec<u32>,
 }
 
 struct Data {
@@ -123,10 +136,13 @@ impl DataPage for ListsPage {
     }
 
     async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        let deleted = Users {
+            deleted: shown.deleted.clone(),
+        };
         let mut users = Reading::new()
             .per_page(24)
             .infinite()
-            .load(&Users, &shown.users, cx)
+            .load(&deleted, &shown.users, cx)
             .await?;
         if let Some(id) = shown.renamed {
             let rows = users
@@ -155,7 +171,7 @@ impl DataPage for ListsPage {
                 .per_page(10)
                 .infinite()
                 .most(15)
-                .load(&Users, &shown.few, cx)
+                .load(&Users::default(), &shown.few, cx)
                 .await?,
             named: TableData::new(named, 2, 0, 10),
         })
@@ -203,6 +219,19 @@ impl DataPage for ListsPage {
                 repaint_entry(cx, &USERS, &5);
             }),
             gone: Container::empty().on("click", |_: &mut View, cx| repaint_entry(cx, "users", &40)),
+            delete: Container::empty().on("click", |page: &mut View, cx| {
+                page.deleted.push(3);
+                remove_entry(cx, &USERS, &3);
+            }),
+            delete_named: Container::empty().on("click", |_: &mut View, cx| {
+                remove_entry(cx, "named", &"Ada Lovelace");
+            }),
+            clear: Container::empty().on("click", |page: &mut View, cx| {
+                page.deleted = (1..=60).collect();
+                for key in 1..=24 {
+                    remove_entry(cx, "users", &key);
+                }
+            }),
             several: Container::empty().on("click", |page: &mut View, cx| {
                 page.renamed = Some(5);
                 for key in [7, 40, 5] {
@@ -284,7 +313,7 @@ async fn the_list_writes_its_first_page_of_entries_from_their_template() {
         r#"e=users:entries:24.action-65646974-3234~"#,
         r#">Edit 24</a>"#,
         r#"<button type="button" data-dt-action="details" title="Details">Details</button></article>"#,
-        r#"<div class="json-infinite-list-status" role="status" hidden=""></div><a class="json-infinite-list-more" href=""#,
+        r#"class="json-infinite-list-status" role="status" hidden="" id="bails-users:end" bails:path="users:end"></div><a class="json-infinite-list-more" href=""#,
         r#"data-dt-action="_antilia-more">Show more</a>"#,
     ] {
         assert!(html.contains(part), "{part} in {html}");
@@ -325,7 +354,9 @@ async fn the_next_entries_come_a_page_at_a_time_until_all_are_shown() {
     assert_eq!(keys(&tester, "users"), numbers(1, 60));
     let html = written(&tester, "users");
     assert!(
-        html.contains(r#"<div class="json-infinite-list-status" role="status">All 60 shown</div>"#),
+        html.contains(
+            r#"class="json-infinite-list-status" role="status" id="bails-users:end" bails:path="users:end">All 60 shown</div>"#
+        ),
         "{html}"
     );
     assert!(!html.contains("json-infinite-list-more"), "{html}");
@@ -343,7 +374,7 @@ async fn a_list_at_its_most_says_how_many_it_shows() {
     assert_eq!(keys(&tester, "few"), numbers(1, 15));
     let html = written(&tester, "few");
     assert!(
-        html.contains(r#"role="status">The first 15 of 60 shown</div>"#),
+        html.contains(r#"role="status" id="bails-few:end" bails:path="few:end">The first 15 of 60 shown</div>"#),
         "{html}"
     );
 }
@@ -396,7 +427,10 @@ async fn a_new_filter_starts_the_list_over_at_its_top() {
     tester.fire("filter", "click").await;
     tester.assert_updated("users");
     let html = written(&tester, "users");
-    assert!(html.contains(r#"role="status">Nothing to show</div>"#), "{html}");
+    assert!(
+        html.contains(r#"role="status" id="bails-users:end" bails:path="users:end">Nothing to show</div>"#),
+        "{html}"
+    );
     assert!(keys(&tester, "users").is_empty(), "{html}");
     let calls = tester.calls();
     assert_eq!(calls.len(), 1, "{calls:?}");
@@ -436,6 +470,93 @@ fn updated(tester: &Tester) -> Vec<String> {
         .ajax_answer()
         .map(|answer| answer.updates.iter().map(|update| update.id.clone()).collect())
         .unwrap_or_default()
+}
+
+/// The ids of the elements the last Ajax answer took out.
+fn removed(tester: &Tester) -> Vec<String> {
+    tester
+        .ajax_answer()
+        .map(|answer| answer.removals.clone())
+        .unwrap_or_default()
+}
+
+/// The names and arguments of the calls of the last Ajax answer.
+fn called(tester: &Tester) -> Vec<(String, Vec<serde_json::Value>)> {
+    tester
+        .calls()
+        .iter()
+        .map(|call| (call.name.clone(), call.args.clone()))
+        .collect()
+}
+
+#[tokio::test]
+async fn an_entry_whose_row_is_deleted_leaves_alone_and_the_next_more_fills_its_place() {
+    let mut tester = page().await;
+    tester.fire("delete", "click").await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(removed(&tester), ["bails-users:entries:3"]);
+    assert_eq!(updated(&tester), ["bails-users:end"]);
+    let end = tester.ajax_answer().expect("an answer").updates[0].html.clone();
+    for part in [
+        r#" hidden="""#,
+        r#" data-antilia-count="59""#,
+        r#" data-antilia-rows="24""#,
+        r#" data-antilia-first="1""#,
+        r#" data-antilia-more="""#,
+    ] {
+        assert!(end.contains(part), "{part} in {end}");
+    }
+    let fit = "antilia-infinite-list-fit".to_owned();
+    assert_eq!(
+        called(&tester),
+        [(fit.clone(), vec![json!({ "id": "bails-users", "fill": true })])]
+    );
+
+    // The browser shows 23 entries, the server's first 23 rows: the 24th comes alone.
+    let more = [("action", MORE_ACTION), ("shown", "23"), ("last", "24")];
+    tester.fire_with("users", "action", &more).await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(updated(&tester), ["bails-users:entries:25", "bails-users:end"]);
+    let answer = tester.ajax_answer().expect("an answer");
+    assert_eq!(answer.updates[0].place.as_ref().expect("a place").into, "bails-users");
+    assert!(
+        answer.updates[0]
+            .html
+            .contains(r#"aria-posinset="24" aria-setsize="59""#)
+    );
+    assert_eq!(called(&tester), [(fit, vec![json!({ "id": "bails-users" })])]);
+
+    let more = [("action", MORE_ACTION), ("shown", "24"), ("last", "25")];
+    tester.fire_with("users", "action", &more).await;
+    assert_eq!(updated(&tester), ["bails-users:entries"]);
+    let added = &tester.ajax_answer().expect("an answer").updates[0].html;
+    assert!(
+        added.contains(r#"data-key="26""#) && added.contains(r#"data-key="49""#) && !added.contains(r#"data-key="25""#),
+        "{added}"
+    );
+}
+
+#[tokio::test]
+async fn the_last_entries_removal_shows_the_empty_text() {
+    let mut tester = page().await;
+    tester.fire("clear", "click").await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(removed(&tester).len(), 24);
+    assert_eq!(updated(&tester), ["bails-users:end"]);
+    let end = &tester.ajax_answer().expect("an answer").updates[0].html;
+    assert!(
+        end.contains(">Nothing to show</div>") && !end.contains("hidden") && !end.contains("data-antilia-more"),
+        "{end}"
+    );
+}
+
+#[tokio::test]
+async fn an_entry_whose_key_is_no_segment_leaves_with_the_whole_list() {
+    let mut tester = page().await;
+    tester.fire("delete_named", "click").await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(updated(&tester), ["bails-named"]);
+    assert!(removed(&tester).is_empty());
 }
 
 #[tokio::test]
@@ -507,7 +628,11 @@ async fn an_entry_the_list_no_longer_shows_leaves_when_repainted() {
     let answer = tester.ajax_answer().expect("an Ajax answer");
     assert_eq!(answer.updates.len(), 1);
     assert_eq!(answer.updates[0].id, "bails-users:entries:40");
-    assert!(answer.updates[0].html.contains(" hidden"), "{}", answer.updates[0].html);
+    assert!(
+        answer.updates[0].html.contains("data-bails-placeholder"),
+        "{}",
+        answer.updates[0].html
+    );
     assert!(
         !answer.updates[0].html.contains("data-key"),
         "{}",
@@ -534,7 +659,10 @@ async fn entries_repainted_together_are_found_in_one_pass_each_with_its_row() {
         seven.contains(r#"data-key="7" tabindex="0" aria-posinset="7""#) && !seven.contains("Renamed"),
         "{seven}"
     );
-    assert!(gone.contains(" hidden") && !gone.contains("data-key"), "{gone}");
+    assert!(
+        gone.contains("data-bails-placeholder") && !gone.contains("data-key"),
+        "{gone}"
+    );
     assert!(
         renamed.contains(r#"data-key="5" tabindex="0" aria-posinset="5""#) && renamed.contains("<h3>Renamed</h3>"),
         "{renamed}"
@@ -574,12 +702,25 @@ async fn a_push_repaints_alone_the_entries_it_names_that_the_list_shows() {
     let changed = serde_json::to_string(&RowsPush::changed([3, 40, 7])).expect("JSON");
     pushed(&mut tester, "users", Some(&changed)).await;
     tester.assert_status(StatusCode::OK);
-    assert_eq!(updated(&tester), ["bails-users:entries:3", "bails-users:entries:7"]);
+    assert_eq!(
+        updated(&tester),
+        ["bails-users:entries:3", "bails-users:entries:7", "bails-users:end"]
+    );
+    assert_eq!(
+        removed(&tester),
+        ["bails-users:entries:40"],
+        "the browser skips one it never showed"
+    );
+
+    let shown = serde_json::to_string(&RowsPush::changed([3])).expect("JSON");
+    pushed(&mut tester, "users", Some(&shown)).await;
+    assert_eq!(updated(&tester), ["bails-users:entries:3"]);
+    assert!(removed(&tester).is_empty());
 
     let none = serde_json::to_string(&RowsPush::changed([40])).expect("JSON");
     pushed(&mut tester, "users", Some(&none)).await;
     tester.assert_status(StatusCode::OK);
-    assert!(updated(&tester).is_empty());
+    assert_eq!(updated(&tester), ["bails-users:end"]);
 
     let order = serde_json::to_string(&RowsPush::order([2, 1])).expect("JSON");
     pushed(&mut tester, "users", Some(&order)).await;
