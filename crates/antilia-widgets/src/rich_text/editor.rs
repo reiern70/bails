@@ -87,8 +87,6 @@ const ATTACHMENT_RESOURCE: &str = "attachment";
 const PROOFREAD_RESOURCE: &str = "proofread";
 /// The resource the module posts a query of a suggester to, `{"name": "people", "query": "ad"}`.
 const SUGGEST_RESOURCE: &str = "suggest";
-/// The most bytes of the body of a request of texts to check: every character of the most escaped in JSON.
-const PROOFREAD_BODY: u64 = (MOST_PROOFREAD_CHARACTERS as u64 + MOST_PROOFREAD_TEXTS as u64 * 4) * 12 + 1024;
 /// The most bytes of the body of a query of a suggester.
 const SUGGEST_BODY: u64 = 4096;
 
@@ -792,6 +790,8 @@ struct Sent<'a> {
     attachments: Option<SentAttachments>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     proofread: bool,
+    #[serde(rename = "proofreadLimits", skip_serializing_if = "Option::is_none")]
+    proofread_limits: Option<ProofreadLimits>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     suggesters: Vec<SentSuggester<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -822,6 +822,24 @@ struct SentPasteNotice {
     tables: String,
     links: String,
     formatting: String,
+}
+
+/// The most texts, and characters of them in all, checked in a request, as the module reads them.
+#[derive(Clone, Copy, Serialize)]
+struct ProofreadLimits {
+    texts: usize,
+    characters: usize,
+}
+
+impl ProofreadLimits {
+    /// The most bytes of the body of a request: every character of the most escaped in JSON.
+    fn body(self) -> u64 {
+        let characters = self.texts.saturating_mul(4).saturating_add(self.characters);
+        u64::try_from(characters)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(12)
+            .saturating_add(1024)
+    }
 }
 
 /// A suggester as the module reads it.
@@ -943,6 +961,7 @@ pub struct RichTextEditor<S, T, V, K = Place> {
     files: Option<RichTextFiles>,
     upload_limit: u64,
     proofreader: Option<Proofreader<S>>,
+    proofread_limits: ProofreadLimits,
     suggesters: Vec<RichTextSuggester>,
     _kind: PhantomData<fn() -> K>,
 }
@@ -983,6 +1002,10 @@ where
             files: None,
             upload_limit: RichTextUploadOptions::default().most(),
             proofreader: None,
+            proofread_limits: ProofreadLimits {
+                texts: MOST_PROOFREAD_TEXTS,
+                characters: MOST_PROOFREAD_CHARACTERS,
+            },
             suggesters: Vec::new(),
             _kind: PhantomData,
         }
@@ -1162,7 +1185,9 @@ impl<S, T, V, K> RichTextEditor<S, T, V, K> {
 
     /// The same editor, whose text `proofreader` checks as the user writes, the issues it finds underlined, offering
     /// their replacements: the browser posts the blocks that changed to the editor's resource, at most
-    /// [`MOST_PROOFREAD_TEXTS`] of [`MOST_PROOFREAD_CHARACTERS`] in all, with the text's language. Not while the
+    /// [`MOST_PROOFREAD_TEXTS`] of [`MOST_PROOFREAD_CHARACTERS`] in all, or as many as
+    /// [`most_proofread_texts`](Self::most_proofread_texts) and
+    /// [`most_proofread_characters`](Self::most_proofread_characters) say, with the text's language. Not while the
     /// editor is read only or disabled.
     pub fn proofreader(self, proofreader: impl RichTextProofreader) -> Self {
         let proofreader: Arc<dyn RichTextProofreader> = Arc::new(proofreader);
@@ -1175,6 +1200,29 @@ impl<S, T, V, K> RichTextEditor<S, T, V, K> {
         proofreader: impl Fn(&S) -> Option<Arc<dyn RichTextProofreader>> + Send + Sync + 'static,
     ) -> Self {
         self.proofreader = Some(Arc::new(proofreader));
+        self
+    }
+
+    /// The same editor, whose proofreader is asked about at most `texts` blocks in a request.
+    ///
+    /// # Panics
+    ///
+    /// For none.
+    pub fn most_proofread_texts(mut self, texts: usize) -> Self {
+        assert!(texts > 0, "a proofreader is asked about one text at least");
+        self.proofread_limits.texts = texts;
+        self
+    }
+
+    /// The same editor, whose proofreader is asked about at most `characters` in a request, those of its blocks in
+    /// all: a longer block is not checked.
+    ///
+    /// # Panics
+    ///
+    /// For none.
+    pub fn most_proofread_characters(mut self, characters: usize) -> Self {
+        assert!(characters > 0, "a proofreader is asked about one character at least");
+        self.proofread_limits.characters = characters;
         self
     }
 
@@ -1834,14 +1882,16 @@ where
             .proofreader_of(state, &options)
             .ok_or_else(|| Error::new(ErrorKind::NotFound, "the rich text editor checks no texts"))?;
         let asked: Proofread = serde_json::from_slice(cx.body()).map_err(|_| bad("the texts to check are JSON"))?;
-        if asked.texts.len() > MOST_PROOFREAD_TEXTS {
-            return Err(bad(format!("at most {MOST_PROOFREAD_TEXTS} texts are checked at once")));
+        let ProofreadLimits {
+            texts: most_texts,
+            characters: most_characters,
+        } = self.proofread_limits;
+        if asked.texts.len() > most_texts {
+            return Err(bad(format!("at most {most_texts} texts are checked at once")));
         }
         let characters: usize = asked.texts.iter().map(|text| text.chars().count()).sum();
-        if characters > MOST_PROOFREAD_CHARACTERS {
-            return Err(bad(format!(
-                "at most {MOST_PROOFREAD_CHARACTERS} characters are checked at once"
-            )));
+        if characters > most_characters {
+            return Err(bad(format!("at most {most_characters} characters are checked at once")));
         }
         let language = options
             .language
@@ -2731,6 +2781,7 @@ const WRITING_TEXTS: &[(&str, &[&str])] = &[
     ("issue-style", &[]),
     ("issue-replacements", &[]),
     ("issue-replace", &["text"]),
+    ("issue-delete", &[]),
     ("issue-none", &[]),
     ("issue-ignore", &[]),
     ("issue-close", &[]),
@@ -3031,6 +3082,7 @@ where
             images,
             attachments,
             proofread,
+            proofread_limits: proofread.then_some(self.proofread_limits),
             suggesters,
             sends: options.sends.sent(),
             classes: sent_classes(look),
@@ -3301,7 +3353,7 @@ where
             IMAGE_RESOURCE | ATTACHMENT_RESOURCE => {
                 ResourceBody::streamed().limit(self.most_upload().saturating_add(HEADROOM))
             }
-            PROOFREAD_RESOURCE => ResourceBody::whole().limit(PROOFREAD_BODY),
+            PROOFREAD_RESOURCE => ResourceBody::whole().limit(self.proofread_limits.body()),
             SUGGEST_RESOURCE => ResourceBody::whole().limit(SUGGEST_BODY),
             _ => ResourceBody::whole(),
         }

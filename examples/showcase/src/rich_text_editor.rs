@@ -124,7 +124,7 @@ const LANGUAGES: [&str; 6] = ["page", "en-GB", "en-US", "de", "es", "fr"];
 /// The proofreaders: none, the page's own, or LanguageTool when [`LANGUAGETOOL`] gives its address.
 const PROOFREADINGS: [&str; 3] = ["none", "demo", "languagetool"];
 
-/// The environment variable giving the address of the `/v2/check` of a server of LanguageTool's, of plain HTTP:
+/// The environment variable giving the address of the `/v2/check` of a server of LanguageTool's:
 /// `http://localhost:8081/v2/check`.
 const LANGUAGETOOL: &str = "BAILS_LANGUAGETOOL";
 
@@ -134,7 +134,7 @@ fn languagetool() -> Option<&'static Arc<dyn RichTextProofreader>> {
     TOOL.get_or_init(|| {
         std::env::var(LANGUAGETOOL)
             .ok()
-            .filter(|url| url.starts_with("http://"))
+            .filter(|url| url.starts_with("http://") || url.starts_with("https://"))
             .map(|url| {
                 Arc::new(LanguageToolProofreader::new(LanguageTool::new(url), LanguageToolHttp))
                     as Arc<dyn RichTextProofreader>
