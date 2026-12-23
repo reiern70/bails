@@ -17,10 +17,18 @@ default = ["font-awesome"]
 font-awesome = []
 # The rich text cleaned by ammonia, in place of the crate's own sanitizer.
 ammonia = ["dep:ammonia"]
-# LanguageTool asked by the proofreader over plain HTTP to a server of the application's (#570).
 # The saved views of CRUD panels in a table of the application's database, through bails-sqlx (#903).
 sqlx = ["dep:bails-sqlx"]
-languagetool = ["dep:bytes", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio"]
+# LanguageTool asked by the proofreader over HTTP or HTTPS (#570, #1232).
+languagetool = [
+    "dep:bytes",
+    "dep:http-body-util",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:rustls-native-certs",
+    "dep:tokio",
+    "dep:tokio-rustls",
+]
 
 [dependencies]
 ammonia = { workspace = true, optional = true }
@@ -43,11 +51,13 @@ http-body-util = { workspace = true, optional = true }
 httpdate.workspace = true
 hyper = { workspace = true, features = ["client", "http1"], optional = true }
 hyper-util = { workspace = true, features = ["tokio"], optional = true }
+rustls-native-certs = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tracing.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "time"], optional = true }
+tokio-rustls = { workspace = true, optional = true }
 web_atoms.workspace = true
 
 [dev-dependencies]
@@ -56,7 +66,9 @@ bails-test.workspace = true
 chrono-tz.workspace = true
 http-body-util.workspace = true
 postcard.workspace = true
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 tokio = { workspace = true, features = ["io-util", "net", "time"] }
+tokio-rustls.workspace = true
 tower-service.workspace = true
 zip.workspace = true
 

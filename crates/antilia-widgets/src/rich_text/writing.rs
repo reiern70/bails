@@ -14,9 +14,9 @@ use serde::Serialize;
 
 use super::{MENTION_CLASS, mention_id, mention_name};
 
-/// The most texts the editor asks a proofreader about in a request.
+/// The most texts the editor asks a proofreader about in a request, by default.
 pub const MOST_PROOFREAD_TEXTS: usize = 100;
-/// The most characters of the texts of a request, in all: the editor asks about 6000 at most, but for a block longer
+/// The most characters of the texts of a request, in all, by default: the editor asks about 6000 at most, but for a block longer
 /// alone.
 pub const MOST_PROOFREAD_CHARACTERS: usize = 20_000;
 /// The longest query of a suggester, in characters, as the editor asks.
@@ -50,7 +50,7 @@ pub struct RichTextIssue {
     pub kind: RichTextIssueKind,
     /// What is wrong, as the proofreader says it.
     pub message: Option<String>,
-    /// What may take its place, the best first.
+    /// What may take its place, the best first; an empty one offers to delete it.
     pub replacements: Vec<String>,
     /// The rule that found it: ignoring an issue ignores those of its rule and its text.
     pub rule: Option<String>,
@@ -110,7 +110,6 @@ impl RichTextIssue {
             replacements: self
                 .replacements
                 .iter()
-                .filter(|replacement| !replacement.is_empty())
                 .take(MOST_REPLACEMENTS)
                 .map(|replacement| said(replacement))
                 .collect(),

@@ -5027,7 +5027,7 @@ async fn the_writing_is_proofread_and_offers_mentions_and_completions_from_the_s
     .await;
     tab.press("Enter").await;
     tab.wait_for(&format!(
-        "{WRITING_TEXT}.querySelector('p:last-child').textContent.endsWith('@Grace Hopper and Tiptap')"
+        "{WRITING_TEXT}.querySelector('p:last-child').textContent.endsWith('@Grace Hopper and Tiptap ')"
     ))
     .await;
     tab.press_ctrl("s").await;

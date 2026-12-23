@@ -628,6 +628,7 @@ antilia-rich-text-editor-issue-grammar = Grammaire
 antilia-rich-text-editor-issue-style = Style
 antilia-rich-text-editor-issue-replacements = Remplacements
 antilia-rich-text-editor-issue-replace = Remplacer par { $text }
+antilia-rich-text-editor-issue-delete = Supprimer
 antilia-rich-text-editor-issue-none = Aucune suggestion
 antilia-rich-text-editor-issue-ignore = Ignorer
 antilia-rich-text-editor-issue-close = Fermer

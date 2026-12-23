@@ -125,6 +125,9 @@ testcontainers-modules = { version = "0.15", default-features = false }
 sync_wrapper = "1"
 syn = { version = "2", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
 tokio = { version = "1", features = ["macros", "rt"] }
+# HTTPS to LanguageTool (#1232), trusting the certificates the system does.
+rustls-native-certs = "0.8"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 # A WebSocket client for the tests of the pages' sockets (#14), the one Axum's WebSockets are built on.
 tokio-tungstenite = "0.29"
 tower = "0.5"

@@ -189,6 +189,7 @@ interface Options {
 	attachments: AttachmentLimits | null;
 	/** Whether the server's proofreader checks the text. */
 	proofread: boolean;
+	proofreadLimits: ProofreadLimits;
 	suggesters: Suggester[];
 	sends: Sends;
 	/** The classes the look adds to those of the widgets, by the name of their part. */
@@ -344,6 +345,7 @@ function optionsOf(host: HTMLElement): Options | null {
 		images: imageLimits(raw.images),
 		attachments: attachmentLimits(raw.attachments),
 		proofread: flag('proofread'),
+		proofreadLimits: proofreadLimitsOf(raw.proofreadLimits),
 		suggesters: suggestersOf(raw.suggesters),
 		sends: sendsOf(raw.sends, WAIT),
 		classes: new Map(Object.entries(record(raw.classes) ?? {}).map(([part, classes]) =>
@@ -3178,6 +3180,12 @@ interface Issue {
 	rule: string;
 }
 
+/** The most texts, and the most characters of them in all, the server checks in a request. */
+interface ProofreadLimits {
+	texts: number;
+	characters: number;
+}
+
 /** A suggester of the server: a character starting its queries, or none for completions on Ctrl+Space. */
 interface Suggester {
 	name: string;
@@ -3232,6 +3240,13 @@ interface Block {
 }
 
 const NAME = /^[A-Za-z0-9_-]{1,40}$/;
+
+function proofreadLimitsOf(value: unknown): ProofreadLimits {
+	const raw = record(value);
+	const most = (limit: unknown, otherwise: number): number =>
+		(Number.isInteger(limit) && (limit as number) > 0 ? limit as number : otherwise);
+	return { texts: most(raw?.texts, 100), characters: most(raw?.characters, 20000) };
+}
 
 function suggestersOf(value: unknown): Suggester[] {
 	if (!Array.isArray(value)) {
@@ -3360,7 +3375,7 @@ function issuesOf(found: unknown, length: number): Issue[] {
 			kind: kind as IssueKind,
 			message: said(raw.message),
 			replacements: Array.isArray(raw.replacements)
-				? raw.replacements.filter((each): each is string => typeof each === 'string' && each.length > 0)
+				? raw.replacements.filter((each): each is string => typeof each === 'string')
 					.slice(0, 6).map(said)
 				: [],
 			rule: said(raw.rule)
@@ -3423,15 +3438,19 @@ async function proofread(rich: RichEditor): Promise<void> {
 	}
 	const blocks = blocksOf(rich.editor.state.doc);
 	drawIssues(rich, blocks);
+	const limits = rich.options.proofreadLimits;
 	const pending = Array.from(new Set(blocks.map((block) => block.text)))
-		.filter((text) => text.trim() !== '' && !aids.checked.has(text));
+		.filter((text) => text.trim() !== '' && !aids.checked.has(text)
+			// a block longer than the server checks is not asked about
+			&& (text.length <= limits.characters || Array.from(text).length <= limits.characters));
 	if (!pending.length) {
 		return;
 	}
 	const batch: string[] = [];
 	let size = 0;
 	for (const text of pending) {
-		if (batch.length && size + text.length > BATCH) {
+		if (batch.length >= limits.texts
+			|| (batch.length && size + text.length > Math.min(BATCH, limits.characters))) {
 			break;
 		}
 		batch.push(text);
@@ -3489,8 +3508,11 @@ function drawIssues(rich: RichEditor, blocks: Block[]): void {
 				|| block.code.some(([from, to]) => issue.from < to && issue.to > from)) {
 				continue;
 			}
-			decorations.push(Decoration.inline(block.start + issue.from, block.start + issue.to,
-				{ class: `antilia-rich-text-issue antilia-rich-text-issue-${issue.kind}` }, { issue, text }));
+			const attributes: Record<string, string> = { class: `antilia-rich-text-issue antilia-rich-text-issue-${issue.kind}` };
+			if (issue.kind !== 'style') {
+				attributes['aria-invalid'] = issue.kind;
+			}
+			decorations.push(Decoration.inline(block.start + issue.from, block.start + issue.to, attributes, { issue, text }));
 		}
 	}
 	rich.editor.view.dispatch(state.tr.setMeta(AIDS, DecorationSet.create(state.doc, decorations))
@@ -3545,6 +3567,8 @@ function aidsKey(rich: RichEditor, event: KeyboardEvent): boolean {
 		const at = state.selection.from;
 		const found = all.find((each) => each.from <= at && at <= each.to) ?? all.find((each) => each.from > at) ?? all[0];
 		if (found) {
+			rich.editor.view.dispatch(state.tr
+				.setSelection(TextSelection.create(state.doc, found.from, found.to)).scrollIntoView());
 			openIssue(rich, found, true);
 		}
 		return true;
@@ -3594,7 +3618,9 @@ function openIssue(rich: RichEditor, decoration: Decoration, byKey: boolean): vo
 		const now = issuesAt(view.state, 0, view.state.doc.content.size).find((each) => each.spec.issue === issue);
 		shut(false);
 		if (now) {
-			view.dispatch(view.state.tr.insertText(replacement, now.from, now.to));
+			const tr = view.state.tr;
+			view.dispatch((replacement ? tr.insertText(replacement, now.from, now.to) : tr.delete(now.from, now.to))
+				.scrollIntoView());
 		}
 		view.focus();
 	};
@@ -3603,9 +3629,12 @@ function openIssue(rich: RichEditor, decoration: Decoration, byKey: boolean): vo
 		group.setAttribute('role', 'group');
 		group.setAttribute('aria-label', say(rich, 'issue-replacements'));
 		for (const replacement of issue.replacements) {
-			const button = element('button', dressed(rich, 'ant-button ant-button--secondary ant-button--small', 'button', 'button-secondary', 'button-small'), replacement.trim() === '' ? '␣' : replacement);
+			const button = element('button', dressed(rich, 'ant-button ant-button--secondary ant-button--small', 'button', 'button-secondary', 'button-small'),
+				replacement === '' ? say(rich, 'issue-delete') : replacement.trim() === '' ? '␣' : replacement);
 			button.type = 'button';
-			button.setAttribute('aria-label', say(rich, 'issue-replace', replacement));
+			if (replacement) {
+				button.setAttribute('aria-label', say(rich, 'issue-replace', replacement));
+			}
 			button.addEventListener('click', () => replace(replacement));
 			group.append(button);
 		}
@@ -3710,7 +3739,7 @@ function followSuggestions(rich: RichEditor): void {
 		return;
 	}
 	const cursor = rich.editor.state.selection.from;
-	let found: { suggester: Suggester; at: number } | null = null;
+	let found: { char: string; at: number } | null = null;
 	for (const suggester of rich.options.suggesters) {
 		const char = suggester.char;
 		if (!char) {
@@ -3724,7 +3753,7 @@ function followSuggestions(rich: RichEditor): void {
 		if (query.length > 50 || /[\s￼]/u.test(query) || (found && found.at > at)) {
 			continue;
 		}
-		found = { suggester, at };
+		found = { char, at };
 	}
 	if (found) {
 		const from = cursor - before.length + found.at;
@@ -3733,8 +3762,9 @@ function followSuggestions(rich: RichEditor): void {
 			return;
 		}
 		aids.dismissed = -1;
-		suggest(rich, [found.suggester], false, from, cursor,
-			before.slice(found.at + (found.suggester.char ?? '').length));
+		const char = found.char;
+		suggest(rich, rich.options.suggesters.filter((suggester) => suggester.char === char), false, from, cursor,
+			before.slice(found.at + char.length));
 		return;
 	}
 	aids.dismissed = -1;
@@ -3747,6 +3777,10 @@ function followSuggestions(rich: RichEditor): void {
 	}
 }
 
+function namesOf(suggesters: Suggester[]): string {
+	return suggesters.map((suggester) => suggester.name).join();
+}
+
 /** Shows the list of the items of `suggesters` for `query`, asking the server a while after the user stopped typing. */
 function suggest(rich: RichEditor, suggesters: Suggester[], completing: boolean, from: number, to: number, query: string): void {
 	const aids = rich.aids;
@@ -3754,7 +3788,7 @@ function suggest(rich: RichEditor, suggesters: Suggester[], completing: boolean,
 		return;
 	}
 	let suggesting = aids.suggesting;
-	if (suggesting && (suggesting.from !== from || suggesting.suggesters.join() !== suggesters.join())) {
+	if (suggesting && (suggesting.from !== from || namesOf(suggesting.suggesters) !== namesOf(suggesters))) {
 		closeSuggestions(rich);
 		suggesting = null;
 	}
@@ -3912,7 +3946,7 @@ function chooseSuggestion(rich: RichEditor, item: Item): void {
 	}
 	const text = suggester.char ? `${suggester.char}${item.text || item.label}` : item.text || item.label;
 	const view = rich.editor.view;
-	view.dispatch(view.state.tr.insertText(text, from, to));
+	view.dispatch(view.state.tr.insertText(`${text} `, from, to).scrollIntoView());
 	view.focus();
 }
 
