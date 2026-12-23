@@ -11,7 +11,7 @@ use std::{fs, io};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{Column, Database, Engine, Relation};
-use crate::plan::{FieldPlan, Note, Plan, RelationPlan, SchemaPlan};
+use crate::plan::{EnumPlan, FieldPlan, Note, Plan, RelationPlan, SchemaPlan};
 use crate::types::{Mapping, RustType};
 
 mod crates;
@@ -289,6 +289,8 @@ struct Field<'a> {
     mapping: &'a Mapping,
     /// The Rust type, an enum by its path.
     rust: String,
+    /// The variant of its enum that stands for the value the database stores for none of the enum's own.
+    unlisted: Option<String>,
     edit: Edit,
     /// The row of another table's page it holds the key of, if it is a foreign key to one.
     refers: Option<Refers>,
@@ -360,6 +362,7 @@ impl Field<'_> {
                     | RustType::Uuid
                     | RustType::Date
                     | RustType::Time
+                    | RustType::TimeSpan
                     | RustType::Timestamp
                     | RustType::TimestampTz
             )
@@ -783,6 +786,10 @@ fn page<'a>(
             RustType::Enum(schema, name) => enum_path(plan, schema, name).ok_or("an enum without its plan")?,
             other => other.path("").to_owned(),
         };
+        let unlisted = match &mapping.rust {
+            RustType::Enum(schema, name) => enum_plan(plan, schema, name).and_then(|(_, e)| unlisted(engine, e)),
+            _ => None,
+        };
         let edit = match mapping.rust {
             RustType::Text => Edit::Text,
             RustType::I8
@@ -796,7 +803,7 @@ fn page<'a>(
             RustType::F32 | RustType::F64 => Edit::Number("decimal"),
             RustType::Decimal => Edit::Amount,
             RustType::Date => Edit::Date,
-            RustType::Time | RustType::Timestamp | RustType::Uuid => Edit::Text,
+            RustType::Time | RustType::TimeSpan | RustType::Timestamp | RustType::Uuid => Edit::Text,
             RustType::Bool if column.not_null => Edit::Check,
             RustType::Bool => Edit::YesNo,
             RustType::Enum(..) => Edit::Choice,
@@ -809,6 +816,7 @@ fn page<'a>(
             column,
             mapping,
             rust,
+            unlisted,
             edit,
             refers: None,
         });
@@ -1077,11 +1085,39 @@ fn picker(n: usize, f: &Field<'_>, target: &Page<'_>, module: String) -> Picker 
     }
 }
 
-/// The path of the generated enum of the enum `schema.name`.
-fn enum_path(plan: &Plan, schema: &str, name: &str) -> Option<String> {
+/// The plan of the enum `schema.name`, and of its schema.
+fn enum_plan<'p>(plan: &'p Plan, schema: &str, name: &str) -> Option<(&'p SchemaPlan, &'p EnumPlan)> {
     let schema = plan.schemas.iter().find(|s| s.schema == schema)?;
     let e = schema.enums.iter().find(|e| e.name == name)?;
+    Some((schema, e))
+}
+
+/// The path of the generated enum of the enum `schema.name`.
+fn enum_path(plan: &Plan, schema: &str, name: &str) -> Option<String> {
+    let (schema, e) = enum_plan(plan, schema, name)?;
     Some(format!("crate::{}::{}", schema.module, e.type_name))
+}
+
+/// The variant of the empty value MySQL and MariaDB store, out of strict mode, for one that is not of the enum `e`
+/// (#1532); none if the enum has an empty value of its own.
+fn unlisted(engine: Engine, e: &EnumPlan) -> Option<String> {
+    if engine != Engine::MySql || e.variants.iter().any(|(value, _)| value.is_empty()) {
+        return None;
+    }
+    let mut name = "Unlisted".to_owned();
+    while e.variants.iter().any(|(_, variant)| *variant == name) {
+        name.push_str("Value");
+    }
+    Some(name)
+}
+
+/// The text that shows the empty value of the enum `e`, no other value's.
+fn shown_empty(e: &EnumPlan) -> String {
+    let mut text = "''".to_owned();
+    while e.variants.iter().any(|(value, _)| *value == text) {
+        text.push_str("''");
+    }
+    text
 }
 
 /// Where a project takes the crate `name` of Bails from, as its manifest says it.
@@ -1668,13 +1704,24 @@ fn schema_rs(engine: Engine, schema: &SchemaPlan, pages: &[Page<'_>]) -> String 
 ",
             lit(&e.name),
         );
+        let unlisted = unlisted(engine, e);
+        // A list shows a value as its JSON has it.
+        let shown_empty = shown_empty(e);
         for (value, variant) in &e.variants {
             let _ = writeln!(
                 rs,
                 "    /// {}.\n    #[sqlx(rename = {})]\n    #[serde(rename = {})]\n    {variant},",
                 lit(value),
                 lit(value),
-                lit(value)
+                lit(if value.is_empty() { &shown_empty } else { value })
+            );
+        }
+        if let Some(variant) = &unlisted {
+            let _ = writeln!(
+                rs,
+                "    /// The empty value the database stores, out of strict mode, for one that is none of these.\n    \
+                 #[sqlx(rename = \"\")]\n    #[serde(rename = {})]\n    {variant},",
+                lit(&shown_empty)
             );
         }
         let all: Vec<String> = e.variants.iter().map(|(_, v)| format!("Self::{v}")).collect();
@@ -1696,25 +1743,70 @@ impl {name} {{
         for (value, variant) in &e.variants {
             let _ = writeln!(rs, "            Self::{variant} => {},", lit(value));
         }
+        if let Some(variant) = &unlisted {
+            let _ = writeln!(rs, "            Self::{variant} => \"\",");
+        }
+        rs.push_str("        }\n    }\n");
+        // An empty value is told from none.
+        let empty = unlisted.is_some() || e.variants.iter().any(|(value, _)| value.is_empty());
+        let shown = if empty { "shown" } else { "name" };
+        if empty {
+            let _ = write!(
+                rs,
+                "
+    /// The value as the pages show it, the empty one as `{0}`.
+    pub fn shown(self) -> &'static str {{
+        match self.name() {{
+            \"\" => {1},
+            name => name,
+        }}
+    }}
+",
+                one_line(&shown_empty),
+                lit(&shown_empty)
+            );
+        }
+        match &unlisted {
+            Some(variant) => {
+                let _ = write!(
+                    rs,
+                    "
+    /// The choices of a drop-down of a record that holds `held`: none, the empty value if that is it, then each value.
+    pub fn choices(held: Option<Self>) -> Vec<Option<Self>> {{
+        let empty = held.filter(|held| *held == Self::{variant});
+        std::iter::once(None)
+            .chain(empty.map(Some))
+            .chain(Self::ALL.map(Some))
+            .collect()
+    }}
+"
+                );
+            }
+            None => rs.push_str(
+                "
+    /// The choices of a drop-down: none, then each value.
+    pub fn choices() -> Vec<Option<Self>> {
+        std::iter::once(None).chain(Self::ALL.map(Some)).collect()
+    }
+",
+            ),
+        }
+        let mut all = "Self::ALL\n            .into_iter()".to_owned();
+        if let Some(variant) = &unlisted {
+            let _ = write!(all, "\n            .chain([Self::{variant}])");
+        }
         let _ = write!(
             rs,
-            "        }}
-    }}
-
-    /// The choices of a drop-down: none, then each value.
-    pub fn choices() -> Vec<Option<Self>> {{
-        std::iter::once(None).chain(Self::ALL.map(Some)).collect()
-    }}
-
+            "
     /// The value of a choice of a drop-down; empty for none.
     pub fn choice_name(choice: &Option<Self>) -> String {{
-        choice.map(Self::name).unwrap_or_default().to_owned()
+        choice.map(Self::{shown}).unwrap_or_default().to_owned()
     }}
 }}
 
 impl std::fmt::Display for {name} {{
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{
-        f.write_str(self.name())
+        f.write_str(self.{shown}())
     }}
 }}
 
@@ -1722,9 +1814,8 @@ impl std::str::FromStr for {name} {{
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, String> {{
-        Self::ALL
-            .into_iter()
-            .find(|value| value.name() == text)
+        {all}
+            .find(|value| value.{shown}() == text)
             .ok_or_else(|| format!(\"{{text:?}} is not a value of {}\"))
     }}
 }}
@@ -2007,6 +2098,12 @@ impl TableRecord<sqlx::{driver}> for {record} {{
                     rs,
                     "\n            .add(self.{0}.as_ref().map(|{0}| {borrow}{0}.id))",
                     f.ident
+                );
+            } else if let Some(unlisted) = &f.unlisted {
+                let _ = write!(
+                    rs,
+                    "\n            .add_unless(self.{0} == Some({1}::{unlisted}), self.{0})",
+                    f.ident, f.rust
                 );
             } else {
                 let _ = write!(rs, "\n            .add({borrow}self.{})", f.ident);
@@ -2363,8 +2460,16 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
                     "antilia_widgets::Dropdown::new({lens}, |_: &{record}| vec![None, Some(true), Some(false)])\n                        .renderer((yes_no, yes_no_label))"
                 ),
                 Edit::Choice => format!(
-                    "antilia_widgets::Dropdown::new({lens}, |_: &{record}| {rust}::choices())\n                        .renderer(({rust}::choice_name, {rust}::choice_name))",
-                    rust = page.at(&f.rust)
+                    "antilia_widgets::Dropdown::new({lens}, |{held}| {rust}::choices({choices}))\n                        .renderer(({rust}::choice_name, {rust}::choice_name))",
+                    rust = page.at(&f.rust),
+                    held = match f.unlisted {
+                        Some(_) => format!("record: &{record}"),
+                        None => format!("_: &{record}"),
+                    },
+                    choices = match f.unlisted {
+                        Some(_) => format!("record.{}", f.ident),
+                        None => String::new(),
+                    },
                 ),
             }
         };
@@ -3172,6 +3277,39 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<td bails:id=\"counter_id\" class=\"number\">"), "{html}");
+    }
+
+    /// The code of the schema of an enum of the values `values` (#1532).
+    fn enum_rs(engine: Engine, values: &[(&str, &str)]) -> String {
+        let of = |(value, variant): &(&str, &str)| ((*value).to_owned(), (*variant).to_owned());
+        let mut plan = plan(&database());
+        let schema = &mut plan.schemas[0];
+        schema.enums = vec![EnumPlan {
+            name: "rating".to_owned(),
+            type_name: "Rating".to_owned(),
+            variants: values.iter().map(of).collect(),
+        }];
+        schema_rs(engine, schema, &[])
+    }
+
+    #[test]
+    fn an_enum_of_mysql_has_a_variant_of_the_empty_value_stored_for_none_of_its_own() {
+        let rs = enum_rs(Engine::MySql, &[("G", "G"), ("''", "Quotes"), ("unlisted", "Unlisted")]);
+        assert!(rs.contains("    #[sqlx(rename = \"\")]\n    #[serde(rename = \"''''\")]\n    UnlistedValue,\n"));
+        assert!(rs.contains("Self::UnlistedValue => \"\","), "{rs}");
+        assert!(rs.contains("\"\" => \"''''\","), "{rs}");
+        assert!(rs.contains("[Self; 3]"), "it is no choice: {rs}");
+
+        let own = enum_rs(Engine::MySql, &[("", "Empty"), ("G", "G")]);
+        assert!(!own.contains("Unlisted"), "{own}");
+        assert!(own.contains("\"\" => \"''\","), "{own}");
+        assert!(own.contains("pub fn choices() ->"), "{own}");
+
+        let postgres = enum_rs(Engine::Postgres, &[("G", "G")]);
+        assert!(
+            !postgres.contains("Unlisted") && !postgres.contains("fn shown"),
+            "{postgres}"
+        );
     }
 
     #[test]
