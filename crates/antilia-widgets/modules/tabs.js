@@ -158,4 +158,7 @@ function guardPage(modified){let sent=null;let sentAt=0;document.addEventListene
 return{guardPage,MODIFIED_ATTRIBUTE,modifiedIn};})();function unsaved(){return Array.from(document.querySelectorAll('[data-antilia-tabs] .antilia-tab')).some((tab)=>{if(tab.querySelector(':scope > .antilia-tab-close')===null){return false;}
 const said=tab.getAttribute(MODIFIED_ATTRIBUTE);if(said==='true'||said==='false'){return said==='true';}
 const panel=document.getElementById(tab.querySelector(':scope > .antilia-tab-button')?.getAttribute('aria-controls')??'');return panel!==null&&modifiedIn(panel);});}
-guardPage(unsaved);startTabs(bailsAdapter());
+function chosenIn(root){return root.querySelector(':scope > .antilia-tabs-list > .antilia-tab > .antilia-tab-button[aria-selected="true"]');}
+function leaving(element){const root=element.matches('[data-antilia-tabs] > .antilia-tabs-panels > .antilia-tabs-panel')?element.closest('[data-antilia-tabs]'):null;const link=root&&element.contains(document.activeElement)?chosenIn(root):null;if(!root||!link){return;}
+link.focus({preventScroll:true});queueMicrotask(()=>{if(document.activeElement===link){chosenIn(root)?.focus({preventScroll:true});}});}
+guardPage(unsaved);bailsAdapter().onNodeRemoving(leaving);startTabs(bailsAdapter());

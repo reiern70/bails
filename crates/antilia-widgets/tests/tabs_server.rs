@@ -281,17 +281,17 @@ fn place(tester: &Tester, id: &str) -> Option<Place> {
         .clone()
 }
 
-/// The HTML of the update of the element `id` in the last Ajax answer.
-fn update(tester: &Tester, id: &str) -> String {
-    tester
-        .ajax_answer()
-        .expect("an Ajax answer")
-        .updates
-        .iter()
-        .find(|update| update.id == id)
-        .unwrap_or_else(|| panic!("the answer updates `{id}`"))
-        .html
-        .clone()
+/// Checks that the last Ajax answer takes the panel at `path` out of the page, and leaves nothing in its place.
+#[track_caller]
+fn assert_removed(tester: &Tester, path: &str) {
+    let id = format!("bails-{path}");
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    assert_eq!(answer.removals, [id.as_str()]);
+    assert!(answer.updates.iter().all(|update| update.id != id));
+    assert!(
+        !tester.html().contains(&format!("id=\"{id}\"")),
+        "the page has `{path}`"
+    );
 }
 
 #[tokio::test]
@@ -551,11 +551,7 @@ async fn the_server_closes_a_tab_refuses_or_asks_and_closes_it_later() {
 
     tester.click("discard").await;
     tester.assert_updated("drafts:-list");
-    let gone = update(&tester, "bails-drafts:letter");
-    assert!(
-        gone.starts_with("<template id=\"bails-drafts:letter\" data-bails-placeholder"),
-        "{gone}"
-    );
+    assert_removed(&tester, "drafts:letter");
     assert_eq!(keys(&tester, "drafts:-list"), ["export", "notes"]);
 
     tester.fire_with("drafts", "select", &[("tab", "letter")]).await;
@@ -574,7 +570,7 @@ async fn a_tab_closed_by_the_server_leaves_the_page() {
         .assert_status(StatusCode::OK)
         .assert_text("said", "Closed letter");
     tester.assert_updated("drafts:-list");
-    assert!(update(&tester, "bails-drafts:letter").contains("data-bails-placeholder"));
+    assert_removed(&tester, "drafts:letter");
     assert_eq!(keys(&tester, "drafts:-list"), ["export", "notes"]);
 }
 

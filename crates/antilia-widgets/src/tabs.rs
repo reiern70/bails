@@ -295,14 +295,6 @@ static CONFIRM_MARKUP: Markup = Markup::new(
     "the confirm of antilia-widgets' tabs",
 );
 
-/// The element of a tab's panel the tabs no longer show, of which an update writes the placeholder.
-static GONE_MARKUP: Markup = Markup::new(
-    "",
-    Element::new("div", &[], ElementKind::Normal),
-    &[],
-    "a panel of antilia-widgets' tabs no longer shown",
-);
-
 /// The chevron of the button that opens the menu of all tabs, as Advanced Widgets draws it.
 const CHEVRON: &str = "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" aria-hidden=\"true\" focusable=\"false\">\
     <path d=\"M6 9l6 6 6-6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" \
@@ -711,7 +703,7 @@ impl TabsAt {
         if let Err(error) = child_id(key) {
             return cx.fail(error);
         }
-        cx.add_inside(self.tabs.clone(), key);
+        cx.remove_inside(self.tabs.clone(), key);
         self.update_list(cx);
     }
 
@@ -1091,7 +1083,7 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         true
     }
 
-    /// Its list of tabs, `-list`, the dialog it asks in, `-confirm`, a tab's panel, or the placeholder of a panel it no longer shows.
+    /// Its list of tabs, `-list`, the dialog it asks in, `-confirm`, or the panel of a tab it shows.
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         if id == LIST {
             return Some(Child::owned(Box::new(List { tabs: self, markup }), markup));
@@ -1105,14 +1097,10 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         let at = bails::configure::path_of(markup);
         let shown = self.shown(at.as_ref(), markup, state);
         let chosen = self.chosen(&shown, state).map(str::to_owned);
-        if let Some(tab) = shown.into_iter().find(|tab| tab.key == id) {
-            return Some(self.panel_of(tab, markup, chosen.as_deref(), state));
-        }
-        let gone = markup
-            .children()
-            .find(|child| child.id() == id && !self.listed.contains(&child.id()))
-            .unwrap_or(&GONE_MARKUP);
-        Some(Child::owned(Box::new(Gone), gone))
+        shown
+            .into_iter()
+            .find(|tab| tab.key == id)
+            .map(|tab| self.panel_of(tab, markup, chosen.as_deref(), state))
     }
 
     fn for_each_child(
@@ -1998,32 +1986,6 @@ impl<S> Component<S> for Panel<'_, S> {
         if self.rendered {
             self.inner.component().on_announcement(announcement);
         }
-    }
-}
-
-/// The panel of a tab the tabs no longer show: hidden, so an update writes its placeholder in its place.
-struct Gone;
-
-impl<S> Component<S> for Gone {
-    fn deaf() -> bool {
-        true
-    }
-
-    fn is_deaf(&self) -> bool {
-        true
-    }
-
-    fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
-        Ok(())
-    }
-
-    fn is_visible(&self, _state: &S) -> bool {
-        false
-    }
-
-    /// The page finds the panel it was by its `id` (#140).
-    fn has_markup_id(&self) -> bool {
-        true
     }
 }
 
