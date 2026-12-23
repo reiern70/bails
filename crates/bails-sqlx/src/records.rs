@@ -95,7 +95,8 @@
 //! ```
 //!
 //! Elsewhere the version is a hash of the values of the columns the records write, as text, and an update or a delete
-//! reads them again, checks their hash, and writes only where they are still those values:
+//! reads them again, checks their hash, and writes only where they are still those values (on SQLite, a blob by its
+//! digits):
 //!
 //! ```sql
 //! SELECT *, CAST(text AS TEXT) AS bails_value_0 FROM note WHERE id = ? AND owner = ?
@@ -139,7 +140,7 @@
 //!
 //! ```sql
 //! UPDATE note SET text = ?, version = version + 1 WHERE id = ? AND owner = ? AND version = ?
-//! INSERT INTO audit (changed_at, changed_by, changed_table, changed_key, action, "before", "after") VALUES (CAST(CURRENT_TIMESTAMP AS TEXT), ?, ?, ?, ?, ?, ?)
+//! INSERT INTO audit (changed_at, changed_by, changed_table, changed_key, action, "before", "after") VALUES (strftime('%Y-%m-%d %H:%M:%f', 'now') || '+00', ?, ?, ?, ?, ?, ?)
 //! ```
 //!
 //! The log is listed with the records of [`AuditEntry::table`], a data table's provider that never writes.
@@ -268,6 +269,16 @@ impl RecordsDialect for crate::Sqlite {
             Period::Month => format!("strftime('%Y-%m', {column})"),
             Period::Year => format!("strftime('%Y', {column})"),
         }
+    }
+
+    /// The digits of a blob, which any column may hold and may be no text.
+    fn text(expression: &str) -> String {
+        format!("CASE typeof({expression}) WHEN 'blob' THEN hex({expression}) ELSE CAST({expression} AS TEXT) END")
+    }
+
+    /// With its offset, as PostgreSQL writes it.
+    fn now() -> String {
+        "strftime('%Y-%m-%d %H:%M:%f', 'now') || '+00'".to_owned()
     }
 
     /// `SQLITE_TOOBIG`, `SQLITE_CONSTRAINT`, also of a trigger's `RAISE`, and `SQLITE_MISMATCH`, in the low byte.

@@ -1,6 +1,6 @@
 [package]
 name = "bails-crudifier"
-description = "Generates an admin application on Bails from a PostgreSQL, MySQL or MariaDB database"
+description = "Generates an admin application on Bails from a PostgreSQL, MySQL, MariaDB or SQLite database"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,9 +13,11 @@ categories = ["web-programming", "database", "development-tools"]
 name = "cargo-bails"
 
 [features]
-default = ["mysql"]
+default = ["mysql", "sqlite"]
 # The databases of MySQL and MariaDB, besides PostgreSQL's.
 mysql = ["sqlx/mysql"]
+# The databases of SQLite.
+sqlite = ["sqlx/sqlite"]
 # The tests against the databases in Docker, through testcontainers; without it they need `BAILS_CRUDIFIER_PG_URL` and
 # `BAILS_CRUDIFIER_MYSQL_URL`.
 containers = ["dep:testcontainers-modules"]
@@ -31,7 +33,7 @@ tokio = { workspace = true, features = ["rt"] }
 url.workspace = true
 
 [dev-dependencies]
-sqlx = { workspace = true, features = ["migrate", "mysql", "postgres"] }
+sqlx = { workspace = true, features = ["migrate", "mysql", "postgres", "sqlite"] }
 
 [lints]
 workspace = true

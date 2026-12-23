@@ -6,6 +6,8 @@ use std::time::Duration;
 #[cfg(feature = "mysql")]
 use sqlx::mysql::{MySqlPool, MySqlPoolOptions};
 use sqlx::postgres::{PgPool, PgPoolOptions};
+#[cfg(feature = "sqlite")]
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 
 use crate::drift::Drift;
 use crate::drift::{self, SNAPSHOT};
@@ -17,7 +19,7 @@ use crate::{Database, ReadOptions, Source, THEMES, WriteOptions, plan, write};
 
 /// How to call the command, shown by `--help` and after a wrong argument.
 pub const USAGE: &str = "\
-Writes an admin application on Bails for a PostgreSQL, MySQL or MariaDB database.
+Writes an admin application on Bails for a PostgreSQL, MySQL, MariaDB or SQLite database.
 
 Usage: cargo bails admin --from <URL> [OPTIONS]
        cargo bails admin --check --from <URL> --out <DIR>
@@ -25,11 +27,12 @@ Usage: cargo bails admin --from <URL> [OPTIONS]
 
 Options:
       --from <URL>         The database, as postgres://user:password@host:port/name, or mysql:// for one of MySQL or
-                           MariaDB [default: $DATABASE_URL]
+                           MariaDB, or sqlite://path/to/file.db [default: $DATABASE_URL]
       --out <DIR>          The folder to write the project into; it may exist, but none of its files [default: the name]
       --name <NAME>        The package's name [default: the folder's name, else admin]
       --schema <SCHEMA>    A schema to read, once per schema [default: all but PostgreSQL's and extensions';
-                           of MySQL and MariaDB, the database of the URL]
+                           of MySQL and MariaDB, the database of the URL;
+                           of SQLite, the file, by its name without the extension]
       --bails-path <PATH>  Take Bails from this checkout, absolute or relative to the project
       --bails-git <URL>    Take Bails from this git repository [default: https://github.com/reiern70/bails]
       --bails-rev <REV>    At this revision of the git repository
@@ -47,7 +50,7 @@ Options:
                            for its pages, which compile apart. The files you changed that move stay where they were
       --with-migrations    Write migrations/ too, with the whole database's schema as the baseline of sqlx migrate, and
                            the SQL that records it as applied; needs pg_dump, as new as the server or newer, or
-                           mysqldump, or MariaDB's mariadb-dump
+                           mysqldump, or MariaDB's mariadb-dump; nothing for SQLite
   -h, --help               Print this help
 ";
 
@@ -177,8 +180,8 @@ where
     let from = from
         .or(database_url)
         .ok_or("no database: give --from, or set DATABASE_URL")?;
-    if !is_mysql(&from) && !from.starts_with("postgres://") && !from.starts_with("postgresql://") {
-        return Err("--from is not a postgres:// or mysql:// URL".to_owned());
+    if !is_mysql(&from) && !is_sqlite(&from) && !from.starts_with("postgres://") && !from.starts_with("postgresql://") {
+        return Err("--from is not a postgres://, mysql:// or sqlite:// URL".to_owned());
     }
     let name = match (name, &out) {
         (Some(name), _) => name,
@@ -233,6 +236,11 @@ fn is_mysql(url: &str) -> bool {
     url.starts_with("mysql://") || url.starts_with("mariadb://")
 }
 
+/// Whether `url` is one of a SQLite database.
+fn is_sqlite(url: &str) -> bool {
+    url.starts_with("sqlite:")
+}
+
 /// The value of `flag`, from `--flag=value` or the next argument.
 fn value(flag: &str, inline: Option<String>, args: &mut impl Iterator<Item = String>) -> Result<String, String> {
     let value = inline
@@ -261,6 +269,8 @@ enum Pool {
     Postgres(PgPool),
     #[cfg(feature = "mysql")]
     MySql(MySqlPool),
+    #[cfg(feature = "sqlite")]
+    Sqlite(SqlitePool),
 }
 
 impl Pool {
@@ -278,6 +288,22 @@ impl Pool {
             #[cfg(not(feature = "mysql"))]
             return Err("this cargo-bails is built without the feature mysql".to_owned());
         }
+        if is_sqlite(url) {
+            #[cfg(feature = "sqlite")]
+            {
+                let options: Result<SqliteConnectOptions, _> = url.parse();
+                let options = options.map_err(|_| "--from is not a sqlite:// URL".to_owned())?;
+                return SqlitePoolOptions::new()
+                    .max_connections(1)
+                    .acquire_timeout(wait)
+                    .connect_with(options.create_if_missing(false))
+                    .await
+                    .map(Self::Sqlite)
+                    .map_err(|e| format!("cannot open the database: {e}"));
+            }
+            #[cfg(not(feature = "sqlite"))]
+            return Err("this cargo-bails is built without the feature sqlite".to_owned());
+        }
         PgPoolOptions::new()
             .max_connections(1)
             .acquire_timeout(wait)
@@ -292,6 +318,8 @@ impl Pool {
             Self::Postgres(pool) => pool.read(options).await,
             #[cfg(feature = "mysql")]
             Self::MySql(pool) => pool.read(options).await,
+            #[cfg(feature = "sqlite")]
+            Self::Sqlite(pool) => pool.read(options).await,
         }
     }
 
@@ -300,6 +328,8 @@ impl Pool {
             Self::Postgres(pool) => pool.read_again(schemas).await,
             #[cfg(feature = "mysql")]
             Self::MySql(pool) => pool.read_again(schemas).await,
+            #[cfg(feature = "sqlite")]
+            Self::Sqlite(pool) => pool.read_again(schemas).await,
         }
     }
 
@@ -308,6 +338,8 @@ impl Pool {
             Self::Postgres(pool) => drift::check(pool, snapshot).await,
             #[cfg(feature = "mysql")]
             Self::MySql(pool) => drift::check(pool, snapshot).await,
+            #[cfg(feature = "sqlite")]
+            Self::Sqlite(pool) => drift::check(pool, snapshot).await,
         }
     }
 
@@ -316,6 +348,8 @@ impl Pool {
             Self::Postgres(pool) => Baseline::read(pool, url).await,
             #[cfg(feature = "mysql")]
             Self::MySql(pool) => Baseline::read_mysql(pool, url).await,
+            #[cfg(feature = "sqlite")]
+            Self::Sqlite(pool) => Baseline::read_sqlite(pool).await,
         }
     }
 
@@ -324,6 +358,8 @@ impl Pool {
             Self::Postgres(pool) => pool.close().await,
             #[cfg(feature = "mysql")]
             Self::MySql(pool) => pool.close().await,
+            #[cfg(feature = "sqlite")]
+            Self::Sqlite(pool) => pool.close().await,
         }
     }
 }
@@ -514,7 +550,7 @@ mod tests {
     fn wrong_arguments_are_refused() {
         for line in [
             "admin",
-            "admin --from sqlite://h/db",
+            "admin --from oracle://h/db",
             "admin --from postgres://h/db --out",
             "admin --from postgres://h/db --frm x",
             "admin --from postgres://h/db --from postgres://h/other",
@@ -538,6 +574,11 @@ mod tests {
         for url in ["mysql://u@h/db", "mariadb://u@h/db"] {
             assert_eq!(admin(&format!("admin --from {url}")).from, url);
         }
+    }
+
+    #[test]
+    fn a_file_of_sqlite_is_taken_too() {
+        assert_eq!(admin("admin --from sqlite://shop.db").from, "sqlite://shop.db");
     }
 
     #[test]
