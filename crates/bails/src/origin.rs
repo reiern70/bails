@@ -11,7 +11,11 @@ const MAX_AUTHORITY: usize = 255;
 
 /// The origin of the request, in its extensions: `https://example.com` or `http://127.0.0.1:9080`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Origin(pub(crate) String);
+pub(crate) struct Origin {
+    pub(crate) url: String,
+    /// Whether the application is configured with it, so the request had no say.
+    pub(crate) public: bool,
+}
 
 /// The application's public origin, `public`, as an origin writes it.
 ///
@@ -36,7 +40,10 @@ pub(crate) fn public(public: &str) -> String {
 /// own, from its URI or its `Host`. `None` for a request without a host that can be read.
 pub(crate) fn of<B>(request: &Request<B>, public: Option<&str>, https: Option<&Https>, secure: bool) -> Option<Origin> {
     if let Some(public) = public {
-        return Some(Origin(public.to_owned()));
+        return Some(Origin {
+            url: public.to_owned(),
+            public: true,
+        });
     }
     let forwarded = https.and_then(|https| https.forwarded_host(request));
     let own = || {
@@ -47,16 +54,29 @@ pub(crate) fn of<B>(request: &Request<B>, public: Option<&str>, https: Option<&H
             .or_else(|| request.headers().get(HOST)?.to_str().ok().map(str::to_owned))
     };
     let host = authority(&forwarded.or_else(own)?)?;
-    Some(Origin(format!("{}://{host}", if secure { "https" } else { "http" })))
+    Some(Origin {
+        url: format!("{}://{host}", if secure { "https" } else { "http" }),
+        public: false,
+    })
 }
 
 /// The full URL of `url`, a path such as `url_of` writes, with the origin in `extensions`: `url` as it is when it is
 /// no path, as a full URL already, or when the request has no origin.
 pub(crate) fn full_url(extensions: &Extensions, url: &str) -> String {
     match extensions.get::<Origin>() {
-        Some(Origin(origin)) if url.starts_with('/') && !url.starts_with("//") => format!("{origin}{url}"),
+        Some(origin) if is_path(url) => format!("{}{url}", origin.url),
         _ => url.to_owned(),
     }
+}
+
+/// The full URL of the path `url` with the application's public origin: `None` without one, or when `url` is no path.
+pub(crate) fn public_url(extensions: &Extensions, url: &str) -> Option<String> {
+    let origin = extensions.get::<Origin>().filter(|origin| origin.public)?;
+    is_path(url).then(|| format!("{}{url}", origin.url))
+}
+
+fn is_path(url: &str) -> bool {
+    url.starts_with('/') && !url.starts_with("//")
 }
 
 /// `text` as a host and maybe a port, lowercase: `None` when it is longer than [`MAX_AUTHORITY`], holds a user, or is
@@ -92,7 +112,7 @@ mod tests {
     }
 
     fn origin_of(request: &Request<()>, public: Option<&str>, https: Option<&Https>, secure: bool) -> Option<String> {
-        of(request, public, https, secure).map(|origin| origin.0)
+        of(request, public, https, secure).map(|origin| origin.url)
     }
 
     #[test]
@@ -176,7 +196,11 @@ mod tests {
     fn a_path_becomes_a_full_url() {
         let mut extensions = Extensions::new();
         assert_eq!(full_url(&extensions, "/files/a.json"), "/files/a.json");
-        extensions.insert(Origin("https://example.com".to_owned()));
+        extensions.insert(Origin {
+            url: "https://example.com".to_owned(),
+            public: false,
+        });
+        assert_eq!(public_url(&extensions, "/files/a.json"), None);
         assert_eq!(
             full_url(&extensions, "/files/a.json?x=1"),
             "https://example.com/files/a.json?x=1"
@@ -186,5 +210,14 @@ mod tests {
             "https://other.example/"
         );
         assert_eq!(full_url(&extensions, "//other.example/"), "//other.example/");
+        extensions.insert(Origin {
+            url: "https://example.com".to_owned(),
+            public: true,
+        });
+        assert_eq!(
+            public_url(&extensions, "/files/a.json").as_deref(),
+            Some("https://example.com/files/a.json")
+        );
+        assert_eq!(public_url(&extensions, "//other.example/"), None);
     }
 }
