@@ -617,6 +617,14 @@ pub trait RichTextAttachmentStore: Send + Sync + 'static {
         Ok(())
     }
 
+    /// Whether `url`, the address of a link of a text in Markdown, which keeps a file attached as a plain link, is
+    /// one the store answered: the editor shows it as a file again. No by default, which does for the addresses
+    /// [the resource of the uploads](RichTextFiles::address_of) serves: the editor knows those.
+    fn is_stored(&self, url: &str) -> bool {
+        let _ = url;
+        false
+    }
+
     /// Opens, for the resource of the uploads, the file whose address it answered ends with `name`, when the user of
     /// the request may see it; none by default.
     fn open(&self, name: &str) -> io::Result<Option<RichTextServedFile>> {
@@ -763,6 +771,10 @@ impl RichTextFiles {
         url.strip_prefix(self.root())?
             .strip_prefix('/')
             .filter(|name| is_served_name(name))
+    }
+
+    pub(super) fn is_attachment(&self, url: &str) -> bool {
+        self.name_of(url).is_some() || self.attachments.as_ref().is_some_and(|store| store.is_stored(url))
     }
 
     fn root(&self) -> &str {

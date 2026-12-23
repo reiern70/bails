@@ -114,6 +114,10 @@ const STATE_ATTRIBUTE: &str = "data-antilia-rich-text-state";
 /// The attribute of the text last saved, while the text differs from it.
 const SAVED_ATTRIBUTE: &str = "data-antilia-rich-text-saved";
 
+/// The attribute of the addresses of the files attached to a text in Markdown, which keeps them as plain links, as a
+/// JSON list.
+const FILES_ATTRIBUTE: &str = "data-antilia-rich-text-files";
+
 /// The attribute of the editor's key, by which [`RichTextEditorAt`] names it.
 const KEY_ATTRIBUTE: &str = "data-antilia-rich-text-key";
 
@@ -1461,6 +1465,22 @@ where
     /// The addresses in the text, if there is one.
     fn addresses(&self, options: &RichTextEditorOptions, state: &S) -> Option<Addresses> {
         self.text.read(state, |text| Addresses::of(text, options.format))
+    }
+
+    /// The addresses of the files attached to `texts`, in Markdown, among those of their links.
+    fn attached(&self, options: &RichTextEditorOptions, editor: &RichTextState, texts: &[&str]) -> BTreeSet<String> {
+        let Some(files) = self.files.as_ref().filter(|files| {
+            options.format == RichTextFormat::Markdown
+                && options.holds(RichTextFeature::Attachment)
+                && files.attachment_store().is_some()
+        }) else {
+            return BTreeSet::new();
+        };
+        texts
+            .iter()
+            .flat_map(|text| Addresses::of(text, options.format).attachments)
+            .filter(|url| editor.uploads.attachments.uploaded.contains(url) || files.is_attachment(url))
+            .collect()
     }
 
     /// Takes in what a change of the text took out of it and put back: deletes at once what goes at once, when the user
@@ -3272,8 +3292,14 @@ where
         cx.set_attribute(STATE_ATTRIBUTE, &state_json);
         let key = cx.path().markup_id();
         cx.set_attribute(KEY_ATTRIBUTE, &key);
-        if let Some(saved) = &self.saved {
-            let saved = saved(state).unwrap_or_default();
+        let saved = self.saved.as_ref().map(|saved| saved(state).unwrap_or_default());
+        let attached = self.attached(&options, &editor, &[&text, saved.as_deref().unwrap_or_default()]);
+        if !attached.is_empty() {
+            let attached = serde_json::to_string(&attached)
+                .map_err(|error| Error::internal("cannot write the files of a rich text editor", error))?;
+            cx.set_attribute(FILES_ATTRIBUTE, &attached);
+        }
+        if let Some(saved) = saved {
             let modified = saved != text;
             cx.set_attribute(MODIFIED_ATTRIBUTE, if modified { "true" } else { "false" });
             if modified {

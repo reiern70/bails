@@ -53,6 +53,8 @@ import {
 	type Chain,
 	type EditorState,
 	type EditorView,
+	type MarkdownHelpers,
+	type MarkdownToken,
 	type PmNode,
 	type Transaction
 } from 'tiptap';
@@ -70,6 +72,12 @@ const HOST = '[data-antilia-rich-text-editor]';
 
 /** The attribute of the text last saved, which the server writes while the text differs from it. */
 const SAVED_ATTRIBUTE = 'data-antilia-rich-text-saved';
+
+/** The attribute of the addresses of the files attached to a text in Markdown, which keeps them as plain links. */
+const FILES_ATTRIBUTE = 'data-antilia-rich-text-files';
+
+/** How many addresses of files the editor takes, those of the text and of the one last saved. */
+const MOST_FILES = 1024;
 
 /** The attribute of whether the text has changes not saved, which the tabs and the desktop read. */
 const MODIFIED_ATTRIBUTE = 'data-modified';
@@ -187,6 +195,8 @@ interface Options {
 	label: string | null;
 	images: ImageLimits | null;
 	attachments: AttachmentLimits | null;
+	/** The addresses of the files attached, which a link in Markdown to one of is a file again. */
+	files: Set<string>;
 	/** Whether the server's proofreader checks the text. */
 	proofread: boolean;
 	proofreadLimits: ProofreadLimits;
@@ -344,6 +354,7 @@ function optionsOf(host: HTMLElement): Options | null {
 		label: text('label'),
 		images: imageLimits(raw.images),
 		attachments: attachmentLimits(raw.attachments),
+		files: filesAttached(host),
 		proofread: flag('proofread'),
 		proofreadLimits: proofreadLimitsOf(raw.proofreadLimits),
 		suggesters: suggestersOf(raw.suggesters),
@@ -422,6 +433,18 @@ function attachmentLimits(value: unknown): AttachmentLimits | null {
 		maxCount: positive(raw.maxCount),
 		dialog: raw.dialog === true
 	};
+}
+
+/** The addresses of the files attached to the text, as the server knows them. */
+function filesAttached(host: HTMLElement): Set<string> {
+	let raw: unknown;
+	try {
+		raw = JSON.parse(host.getAttribute(FILES_ATTRIBUTE) ?? '[]');
+	} catch {
+		raw = null;
+	}
+	return new Set((Array.isArray(raw) ? raw : []).filter((url): url is string => typeof url === 'string' && safeUrl(url))
+		.slice(0, MOST_FILES));
 }
 
 /** The state the server kept. */
@@ -628,9 +651,32 @@ const MENTION = TiptapNode.create({
 	}
 });
 
-/** Links to safe addresses, with the class and the size of a file attached when the editor takes them. */
-function link(attachments: boolean) {
+/** The class of a file attached, with that of its format when `kind` is one. */
+function attachmentClass(kind: string): string {
+	return 'antilia-attachment' + (/^[a-z0-9]{1,10}$/.test(kind) ? ' antilia-attachment-' + kind : '');
+}
+
+/** The format of a file attached, as its address ends, or else its name. */
+function kindOfLink(url: string, name: string): string {
+	const path = url.replace(/[?#].*$/s, '').replace(/^[a-z]+:\/\/[^/]*/i, '');
+	return (/\.([a-z0-9]{1,10})$/i.exec(path) ?? /\.([a-z0-9]{1,10})$/i.exec(name.trim()))?.[1].toLowerCase() ?? '';
+}
+
+/**
+ * Links to safe addresses, with the class and the size of a file attached when the editor takes them; in Markdown, a
+ * link to one of `files` is a file attached, its size unknown.
+ */
+function link(attachments: boolean, files: Set<string>) {
 	return Link.extend({
+		parseMarkdown: (token: MarkdownToken, helpers: MarkdownHelpers) => {
+			const href = token.href ?? '';
+			const file = attachments && files.has(href);
+			return helpers.applyMark('link', helpers.parseInline(token.tokens ?? []), {
+				href,
+				title: token.title || null,
+				...(file ? { target: '_blank', class: attachmentClass(kindOfLink(href, token.text ?? '')) } : {})
+			});
+		},
 		addAttributes(this: { parent?: () => Attributes }) {
 			return {
 				...this.parent?.(),
@@ -738,7 +784,7 @@ function extensionsOf(options: Options): unknown[] {
 		extensions.push(textBackground(options.backgrounds.filter((each) => each.startsWith('antilia-background-'))));
 	}
 	if (has('link') || has('attachment')) {
-		extensions.push(link(has('attachment')));
+		extensions.push(link(has('attachment'), options.files));
 	}
 	if (has('codeBlock')) {
 		extensions.push(
@@ -2553,10 +2599,10 @@ function flush(rich: RichEditor, batch: Batch): void {
 		} else if (upload.kind === 'image') {
 			chain.insertContentAt(found.from, { type: 'image', attrs: { src: answered.url, alt: null } }).run();
 		} else {
-			const kind = /^[a-z0-9]{1,10}$/.test(answered.kind) ? ' antilia-attachment-' + answered.kind : '';
+			rich.options.files.add(answered.url);
 			const size = ATTACHMENT_SIZE.test(answered.size) ? answered.size : null;
 			chain.insertContentAt(found.from, [{ type: 'text', text: upload.file.name || answered.url, marks: [{ type: 'link',
-				attrs: { href: answered.url, target: '_blank', class: 'antilia-attachment' + kind, 'data-size': size } }] },
+				attrs: { href: answered.url, target: '_blank', class: attachmentClass(answered.kind), 'data-size': size } }] },
 			{ type: 'text', text: ' ' }]).run();
 		}
 		inserted = true;
