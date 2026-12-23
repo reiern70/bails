@@ -317,6 +317,79 @@ async fn a_time_beyond_a_day_and_an_empty_enum_are_listed_and_kept() {
     assert!(texts(&pool, read).await.is_empty());
 }
 
+/// An edit of other fields leaves the zero dates, also one that may not be null (#1544).
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
+async fn zero_dates_are_kept_by_an_edit_and_replaced_by_a_date() {
+    let (mut tester, pool) = shop("crudifier_shop_zero").await;
+    // Out of strict mode, on a connection of its own.
+    let mut lax = pool.acquire().await.unwrap().detach();
+    sqlx::raw_sql(
+        "set session sql_mode = '';
+         delete from rental;
+         insert into rental (rental_id, film_id, rented_at, returned_at, due, day) values
+            (7, 1, 0, 0, 0, 0), (8, 1, '2026-12-01 10:00:00', null, null, null);",
+    )
+    .execute(&mut lax)
+    .await
+    .unwrap();
+    let read = "select concat_ws('|', rental_id, left(cast(rented_at as char), 10), \
+                ifnull(left(cast(returned_at as char), 10), '-'), ifnull(left(cast(due as char), 10), '-'), \
+                ifnull(day, '-')) from rental order by rental_id";
+    let zero = "0000-00-00";
+    let null = "8|2026-12-01|-|-|-";
+    assert_eq!(
+        texts(&pool, read).await,
+        [&format!("7|{zero}|{zero}|{zero}|{zero}"), null]
+    );
+    tester
+        .start::<shop::rental::Page>(shop::rental::Opened::default())
+        .await;
+    tester.assert_status(StatusCode::OK);
+
+    // One date is given, the others are left.
+    act(&mut tester, EDIT_ACTION, "7").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:day", "2026-12-24")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, read).await,
+        [&format!("7|{zero}|{zero}|{zero}|2026-12-24"), null]
+    );
+    // A date that was given is taken away as any other.
+    act(&mut tester, EDIT_ACTION, "7").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:day", "")
+        .fill("fields:rented_at", "2026-12-02T10:00")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, read).await,
+        [&format!("7|2026-12-02|{zero}|{zero}|-"), null]
+    );
+    // Now it is no zero date, so it is required again; a null stays one.
+    for key in ["7", "8"] {
+        act(&mut tester, EDIT_ACTION, key).await;
+        tester
+            .form("crud:edit:form")
+            .fill("fields:rented_at", "")
+            .fill("fields:day", "2026-12-25")
+            .submit_with("save")
+            .await;
+        tester.assert_contains("aria-invalid=\"true\"");
+        assert_eq!(
+            texts(&pool, read).await,
+            [&format!("7|2026-12-02|{zero}|{zero}|-"), null]
+        );
+        tester
+            .start::<shop::rental::Page>(shop::rental::Opened::default())
+            .await;
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
 async fn a_note_whose_names_need_quotes_is_added_and_edited() {

@@ -379,6 +379,16 @@ impl Field<'_> {
         self.column.not_null && !self.column.generated_key && self.edit != Edit::Check
     }
 
+    /// Whether its column may hold a zero date, which MySQL and MariaDB have and the record reads as none (#1544).
+    fn may_be_zero(&self) -> bool {
+        self.engine == Engine::MySql
+            && self.refers.is_none()
+            && matches!(
+                self.mapping.rust,
+                RustType::Date | RustType::Timestamp | RustType::TimestampTz
+            )
+    }
+
     /// Whether a field of Bails edits it, which antilia-widgets draws.
     fn drawn_as_field(&self) -> bool {
         self.refers.is_none()
@@ -532,6 +542,25 @@ impl Page<'_> {
             let written = !self.read_only && !f.column.computed;
             (written && (!self.key.contains(&n) || typed)).then_some(f)
         })
+    }
+
+    /// The columns the records write that may hold a zero date.
+    fn zero_dates(&self) -> impl Iterator<Item = &Field<'_>> {
+        self.written().filter(|f| f.may_be_zero())
+    }
+
+    /// The name of the record's field of its zero dates, no other field's.
+    fn zero_ident(&self) -> String {
+        let mut name = "zero_dates".to_owned();
+        while self.fields.iter().any(|f| f.ident == name) {
+            name.push_str("_held");
+        }
+        name
+    }
+
+    /// Whether its forms use `ComponentExt`: for a picker, or for a date that is required unless it is a zero one.
+    fn extends_components(&self) -> bool {
+        !self.pickers.is_empty() || self.zero_dates().any(Field::required)
     }
 
     /// Whether the user writes the key in the form: it is not the database's.
@@ -1912,7 +1941,11 @@ use antilia_widgets::table::{{Column, TableData}};
         [one] => (*one).to_owned(),
         several => format!("{{{}}}", several.join(", ")),
     };
-    let component_ext = if page.pickers.is_empty() { "" } else { "ComponentExt, " };
+    let component_ext = if page.extends_components() {
+        "ComponentExt, "
+    } else {
+        ""
+    };
     let container = if page.read_only { "" } else { "Container, " };
     let _ = write!(
         rs,
@@ -1960,7 +1993,11 @@ use sqlx::{{FromRow, Row}};
         )
     } else {
         let column_filter = if page.shows_filters() { "ColumnFilter, " } else { "" };
-        let component_ext = if page.pickers.is_empty() { "" } else { "ComponentExt, " };
+        let component_ext = if page.extends_components() {
+            "ComponentExt, "
+        } else {
+            ""
+        };
         let field_ext = if page.edited().any(Field::drawn_as_field) {
             "use antilia_widgets::FieldExt as _;\n"
         } else {
@@ -2024,6 +2061,15 @@ pub struct {record} {{
         }
         let _ = writeln!(rs, "    pub {}: {},", f.ident, f.field_type());
     }
+    let zero_dates: Vec<String> = page.zero_dates().map(|f| lit(&f.column.name)).collect();
+    let zero_ident = page.zero_ident();
+    if !zero_dates.is_empty() {
+        let _ = writeln!(
+            rs,
+            "    /// Its columns that held a zero date, which an edit that gives them no date leaves.\n    \
+             #[serde(default)]\n    pub {zero_ident}: bails_sqlx::ZeroDates,"
+        );
+    }
     rs.push_str("}\n");
     if page.read_only {
         list_items(page, rs);
@@ -2076,6 +2122,13 @@ impl FromRow<'_, {row}> for {record} {{
     for f in &page.fields {
         let _ = writeln!(rs, "            {}: {},", f.ident, f.read());
     }
+    if !zero_dates.is_empty() {
+        let _ = writeln!(
+            rs,
+            "            {zero_ident}: bails_sqlx::ZeroDates::of(row, &[{}])?,",
+            zero_dates.join(", ")
+        );
+    }
     let _ = write!(
         rs,
         "        }})
@@ -2104,6 +2157,13 @@ impl TableRecord<sqlx::{driver}> for {record} {{
                     rs,
                     "\n            .add_unless(self.{0} == Some({1}::{unlisted}), self.{0})",
                     f.ident, f.rust
+                );
+            } else if f.may_be_zero() {
+                let _ = write!(
+                    rs,
+                    "\n            .add_unless(self.{0}.is_none() && self.{zero_ident}.contains({1}), self.{0})",
+                    f.ident,
+                    lit(&f.column.name)
                 );
             } else {
                 let _ = write!(rs, "\n            .add({borrow}self.{})", f.ident);
@@ -2473,9 +2533,24 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
                 ),
             }
         };
-        let required = if f.required() { ".required()" } else { "" };
         let drawn = if f.drawn_as_field() { ".drawn_as_field()" } else { "" };
-        let _ = writeln!(form, "                    {}: {widget}{required}{drawn},", f.ident);
+        let (required, unless_zero) = if !f.required() {
+            ("", String::new())
+        } else if page.zero_dates().any(|zero| zero.ident == f.ident) {
+            let rule = format!(
+                "\n                        .required_when(|record: &{record}| !record.{}.contains({}))",
+                page.zero_ident(),
+                lit(&f.column.name)
+            );
+            ("", rule)
+        } else {
+            (".required()", String::new())
+        };
+        let _ = writeln!(
+            form,
+            "                    {}: {widget}{required}{drawn}{unless_zero},",
+            f.ident
+        );
     }
     if form.is_empty() {
         rs.push_str("                form: Container::empty(),\n");
@@ -3310,6 +3385,45 @@ mod tests {
             !postgres.contains("Unlisted") && !postgres.contains("fn shown"),
             "{postgres}"
         );
+    }
+
+    #[test]
+    fn a_date_of_mysql_is_required_unless_the_row_holds_a_zero_one() {
+        let of_mysql = |name: &str, type_name: &str, not_null| {
+            let mut column = column(name, type_name, TypeKind::Base, not_null);
+            column.data_type.schema = crate::types::MYSQL.to_owned();
+            column
+        };
+        let mut id = of_mysql("id", "int", true);
+        id.generated_key = true;
+        let columns = vec![
+            id,
+            of_mysql("due", "datetime", true),
+            of_mysql("day", "date", false),
+            of_mysql("zero_dates", "text", false),
+        ];
+        let database = Database {
+            engine: Engine::MySql,
+            schemas: vec!["public".to_owned()],
+            relations: vec![relation("task", RelationKind::Table, &["id"], columns)],
+            enums: Vec::new(),
+        };
+        let options = WriteOptions {
+            name: "task-admin".to_owned(),
+            bails: Source::Path("/src/bails".to_owned()),
+            crates: None,
+            ..WriteOptions::default()
+        };
+        let project = write(&database, &plan(&database), &options);
+        let rs = &project.files["src/public/task.rs"];
+        for code in [
+            "zero_dates_held: bails_sqlx::ZeroDates::of(row, &[\"due\", \"day\"])?,",
+            ".add_unless(self.day.is_none() && self.zero_dates_held.contains(\"day\"), self.day)",
+            ".required_when(|record: &Task| !record.zero_dates_held.contains(\"due\"))",
+            "day: antilia_widgets::DatePicker::new(lens!(Task => day)),",
+        ] {
+            assert!(rs.contains(code), "{code}: {rs}");
+        }
     }
 
     #[test]

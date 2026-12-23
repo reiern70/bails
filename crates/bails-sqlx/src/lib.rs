@@ -248,6 +248,8 @@ mod sql;
 #[cfg(feature = "mysql")]
 mod time_span;
 pub mod views;
+#[cfg(feature = "mysql")]
+mod zero_dates;
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -285,6 +287,8 @@ pub use sql::Sql;
 pub use sqlx;
 #[cfg(feature = "mysql")]
 pub use time_span::{NotATimeSpan, TimeSpan};
+#[cfg(feature = "mysql")]
+pub use zero_dates::ZeroDates;
 
 use dialect::COLUMNS;
 use sql::Value;
