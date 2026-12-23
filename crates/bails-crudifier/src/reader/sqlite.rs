@@ -8,7 +8,7 @@ use sqlx::sqlite::{SqliteConnection, SqlitePool};
 
 use super::{FEW_VALUES, LARGE, ReadError, ReadOptions, SchemaPool, sealed};
 use crate::model::{
-    Action, Check, Column, DataType, Database, Engine, ForeignKey, Key, Relation, RelationKind, TypeKind,
+    Action, Check, Column, Counted, DataType, Database, Engine, ForeignKey, Key, Relation, RelationKind, TypeKind,
 };
 use crate::types::{self, RustType, SQLITE};
 
@@ -90,6 +90,7 @@ async fn read(connection: &mut SqliteConnection, schema: String) -> Result<Datab
             read_uniques(connection, &mut relation).await?;
             relation.checks = checks(sql.as_deref().unwrap_or_default(), &relation.columns);
             count(connection, &mut relation).await?;
+            read_counted(connection, &mut relation).await?;
         }
         relations.push(relation);
     }
@@ -130,6 +131,7 @@ async fn read_columns(connection: &mut SqliteConnection, relation: &mut Relation
             computed: matches!(hidden, 2 | 3),
             comment: None,
             few_values: false,
+            counted: None,
         });
     }
     key.sort();
@@ -232,6 +234,54 @@ async fn count(connection: &mut SqliteConnection, relation: &mut Relation) -> Re
         column.few_values = (2.0..=FEW_VALUES).contains(&(values as f32)) && values * 10 <= rows;
     }
     Ok(())
+}
+
+/// What the numbers in the columns of dates and moments count, by the first rows.
+async fn read_counted(connection: &mut SqliteConnection, relation: &mut Relation) -> Result<(), sqlx::Error> {
+    let table = quoted(&relation.name);
+    for column in &mut relation.columns {
+        let dated = matches!(
+            types::sqlite(&column.data_type.name),
+            Some(RustType::Date | RustType::Timestamp | RustType::TimestampTz)
+        );
+        if !dated {
+            continue;
+        }
+        let name = quoted(&column.name);
+        // A zero often stands for none.
+        let (least, most, numbers, others): (Option<f64>, Option<f64>, i64, i64) = sqlx::query_as(&format!(
+            "select cast(min(n) as real), cast(max(n) as real), count(n), count(v) - count(n) from \
+             (select v, case when typeof(v) in ('integer', 'real') then v end as n from \
+             (select {name} as v from {table} limit {COUNTED}) where v is not 0)"
+        ))
+        .fetch_one(&mut *connection)
+        .await?;
+        if let (Some(least), Some(most)) = (least, most)
+            && numbers >= others
+        {
+            column.counted = counted(least, most);
+        }
+    }
+    Ok(())
+}
+
+/// What the numbers from `least` to `most` of a column of dates or moments count, if they tell: the days of 1600 to 3000,
+/// or the seconds or milliseconds of 1900 to 2200, one of them so far from 1970 that it is not the digits of a date, as
+/// 20261231, nor counts the other.
+fn counted(least: f64, most: f64) -> Option<Counted> {
+    const FIRST: f64 = -2_208_988_800.0;
+    const LAST: f64 = 7_258_118_400.0;
+    let within = |first: f64, last: f64| first <= least && most < last;
+    let farthest = least.abs().max(most.abs());
+    if within(2_305_447.5, 2_816_787.5) {
+        Some(Counted::JulianDays)
+    } else if within(FIRST, LAST) && farthest >= 1e8 {
+        Some(Counted::Seconds)
+    } else if within(FIRST * 1000.0, LAST * 1000.0) && farthest >= 3e11 {
+        Some(Counted::Milliseconds)
+    } else {
+        None
+    }
 }
 
 fn quoted(name: &str) -> String {
@@ -427,6 +477,23 @@ mod tests {
     }
 
     #[test]
+    fn the_numbers_of_a_column_of_dates_tell_what_they_count() {
+        for (least, most, what) in [
+            (1_767_177_000.0, 1_798_713_005.0, Some(Counted::Seconds)),
+            (-500_000_000.0, 3_600.0, Some(Counted::Seconds)),
+            (86_400_000.0, 1_798_713_005_750.0, Some(Counted::Milliseconds)),
+            (2_440_587.5, 2_461_405.9, Some(Counted::JulianDays)),
+            (20_251_231.0, 20_261_231.0, None),
+            (20_251_231_103_005.0, 20_261_231_103_005.0, None),
+            (202_512_311_030.0, 202_612_311_030.0, None),
+            (1_798_713_005_750_000.0, 1_798_713_005_750_000.0, None),
+            (1.0, 12.0, None),
+        ] {
+            assert_eq!(counted(least, most), what, "{least} to {most}");
+        }
+    }
+
+    #[test]
     fn checks_are_read_from_the_text_of_the_table() {
         let column = |name: &str| Column {
             name: name.to_owned(),
@@ -437,6 +504,7 @@ mod tests {
             computed: false,
             comment: None,
             few_values: false,
+            counted: None,
         };
         let sql = "CREATE TABLE t (\n  a int check (a > 0), -- check (b)\n  [the b] text default 'check (a)' /* ( */,\n  \
                    \"check\" int,\n  CONSTRAINT \"b \"\"set\" CHECK ([the b] IN (')', 'é''') AND A < 9),\n  check (";

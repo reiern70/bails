@@ -198,6 +198,7 @@ mod tests {
             computed: false,
             comment: None,
             few_values: false,
+            counted: None,
         }
     }
 

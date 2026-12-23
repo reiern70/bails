@@ -270,6 +270,9 @@ async fn an_edit_leaves_the_values_of_another_type_or_form_it_does_not_change() 
     assert_eq!(texts(&pool, film).await, ["Odd|soon|free|7|good|9 pm|FF00"]);
     tester.start::<shop::film::Page>(shop::film::Opened::default()).await;
     tester.assert_status(StatusCode::OK).assert_contains(">Odd<");
+    for shown in ["soon", "free", "7", "good", "9 pm", "x'FF00'"] {
+        tester.assert_contains(&format!(">{}<", shown.replace('\'', "&#39;")));
+    }
     act(&mut tester, EDIT_ACTION, "3").await;
     tester
         .form("crud:edit:form")
@@ -283,7 +286,10 @@ async fn an_edit_leaves_the_values_of_another_type_or_form_it_does_not_change() 
     tester
         .start::<shop::rental::Page>(shop::rental::Opened::default())
         .await;
-    tester.assert_status(StatusCode::OK).assert_contains("Dec 1, 2026");
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("Dec 1, 2026")
+        .assert_contains(">1767177000<");
     act(&mut tester, EDIT_ACTION, "1").await;
     tester
         .form("crud:edit:form")
@@ -314,6 +320,118 @@ async fn an_edit_leaves_the_values_of_another_type_or_form_it_does_not_change() 
         .await;
     let note = "select concat_ws('|', \"Text\", \"order\", data) from \"Note\"";
     assert_eq!(texts(&pool, note).await, ["y|first|[1,   2]"]);
+}
+
+/// The columns `ends`, `paid` and `day` hold seconds, milliseconds and Julian days, as the generator saw.
+#[tokio::test]
+async fn dates_held_as_numbers_are_shown_filtered_and_written_as_such() {
+    let (mut tester, pool) = shop("counted").await;
+    sqlx::raw_sql(
+        "insert into shift values ('2026-12-30 08:00:00', 'Early', 1798646400, 1798713005750, 2461404.5),
+            ('2026-12-31 08:00:00', 'Late', '2026-12-31 16:00:00', 'soon', 2461405.75);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let read = "select concat_ws('|', name, ends, paid, day, typeof(ends)) from shift order by starts";
+    tester.start::<shop::shift::Page>(shop::shift::Opened::default()).await;
+    tester.assert_status(StatusCode::OK).assert_contains(">soon<");
+    for shown in ["Dec 30, 2026, 4:00:00", "Dec 31, 2026, 10:30:05", ">Dec 30, 2026<", ">Dec 31, 2026<"] {
+        tester.assert_contains(shown);
+    }
+    act(&mut tester, EDIT_ACTION, "2026-12-30 08:00:00").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:name", "Earlier")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, read).await,
+        [
+            "Earlier|1798646400|1798713005750|2461404.5|integer",
+            "Late|2026-12-31 16:00:00|soon|2461405.75|text"
+        ]
+    );
+    act(&mut tester, EDIT_ACTION, "2026-12-30 08:00:00").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:ends", "2026-12-30 17:00:00")
+        .fill("fields:paid", "2027-01-01T00:00")
+        .fill("fields:day", "2027-01-01")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, read).await[0],
+        "Earlier|1798650000|1798761600000|2461406.5|integer"
+    );
+}
+
+/// A key of a date or a time is found as the database holds it.
+#[tokio::test]
+async fn rows_are_edited_and_deleted_by_dates_in_any_form() {
+    let (mut tester, pool) = shop("dates").await;
+    sqlx::raw_sql(
+        "insert into shift (starts, name) values ('2026-12-01T10:00:00.000Z', 'a'), (1798646400, 'b'), ('31/12/2026', 'c');
+         insert into shift_note (shift_starts, text) values ('2026-12-01T10:00:00.000Z', 'first'), (1798646400, 'second');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let read = "select concat_ws('|', starts, name, typeof(starts)) from shift order by name";
+    for (key, name) in [("2026-12-01T10:00:00.000Z", "a"), ("1798646400", "b"), ("31/12/2026", "c")] {
+        tester.start::<shop::shift::Page>(shop::shift::Opened::default()).await;
+        tester.assert_contains(&format!("data-key=\"{key}\""));
+        act(&mut tester, EDIT_ACTION, key).await;
+        tester
+            .form("crud:edit:form")
+            .fill("fields:name", &format!("{name}2"))
+            .submit_with("save")
+            .await;
+    }
+    assert_eq!(
+        texts(&pool, read).await,
+        [
+            "2026-12-01T10:00:00.000Z|a2|text",
+            "1798646400|b2|integer",
+            "31/12/2026|c2|text"
+        ]
+    );
+    tester
+        .start::<shop::shift_note::Page>(shop::shift_note::Opened::default())
+        .await;
+    tester.assert_contains(">a2<").assert_contains(">b2<");
+    act(&mut tester, EDIT_ACTION, "2").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:text", "still second")
+        .submit_with("save")
+        .await;
+    let notes = "select concat_ws('|', shift_starts, text, typeof(shift_starts)) from shift_note where id = 2";
+    assert_eq!(texts(&pool, notes).await, ["1798646400|still second|integer"]);
+    tester
+        .start::<shop::shift_note::by_shift_starts::Page>(shop::shift_note::by_shift_starts::Opened::of(&1_798_646_400))
+        .await;
+    tester
+        .assert_contains(">still second<")
+        .assert_not_contains(">first<");
+
+    tester.start::<shop::shift::Page>(shop::shift::Opened::default()).await;
+    delete(&mut tester, "31/12/2026").await;
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:starts", "2027-01-01 08:00:00")
+        .fill("fields:name", "d")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, read).await,
+        [
+            "2026-12-01T10:00:00.000Z|a2|text",
+            "1798646400|b2|integer",
+            "2027-01-01 08:00:00|d|text"
+        ]
+    );
 }
 
 #[tokio::test]

@@ -1,5 +1,6 @@
 //! The values of a row of SQLite that are not as the type of their column writes them (#1252).
 
+use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -11,7 +12,23 @@ use sqlx::{Decode, Row, TypeInfo, ValueRef};
 /// form than the driver's. A record keeps them, so that an edit leaves those the user did not change, with
 /// [`Values::add_unless`](crate::records::Values::add_unless).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OddValues(Vec<(String, Option<String>)>);
+pub struct OddValues(Vec<Odd>);
+
+/// An odd value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Odd {
+    column: String,
+    /// What it was read as.
+    read: Option<String>,
+    /// It as text.
+    held: String,
+}
+
+/// How many characters of an odd value a cell shows.
+const SHOWN: usize = 200;
+
+/// How many bytes of a blob are kept.
+const BYTES: usize = 32;
 
 impl OddValues {
     /// The value of `column` of `row`; none for a null, and for a value that is no `T`.
@@ -19,7 +36,7 @@ impl OddValues {
         let Some(value) = Held::of(row, column)? else {
             return Ok(None);
         };
-        Ok(self.found(column, T::stored(&value)))
+        Ok(self.found(column, &value, T::stored(&value)))
     }
 
     /// The value of `column` of `row` that its text reads as; none for a null, and for a text that is no `T`.
@@ -32,22 +49,84 @@ impl OddValues {
             let same = value.to_string() == text;
             Some((value, same))
         });
-        Ok(self.found(column, found))
+        Ok(self.found(column, &value, found))
     }
 
-    /// The value `found` in `column`, kept unless a write of it leaves the column as it is.
-    fn found<T: ToString>(&mut self, column: &str, found: Option<(T, bool)>) -> Option<T> {
+    /// The date or the moment of `column` of `row`, whose numbers count them as `counted`, or as its text has it; none for
+    /// a null, and for a value that is neither.
+    #[cfg(feature = "chrono")]
+    pub fn counted<T: crate::Dated>(
+        &mut self,
+        row: &SqliteRow,
+        column: &str,
+        counted: crate::Counted,
+    ) -> sqlx::Result<Option<T>> {
+        let Some(value) = Held::of(row, column)? else {
+            return Ok(None);
+        };
+        let read = counted
+            .read(&value)
+            .or_else(|| T::stored(&value).map(|(value, _)| value));
+        // A write may round a number, and makes one of a text.
+        Ok(self.found(column, &value, read.map(|value| (value, false))))
+    }
+
+    /// The value `found` in `column`, which holds `held`, kept unless a write of it leaves the column as it is.
+    fn found<T: ToString>(&mut self, column: &str, held: &Held, found: Option<(T, bool)>) -> Option<T> {
         let (value, same) = found.unzip();
         if same != Some(true) {
-            self.0.push((column.to_owned(), value.as_ref().map(T::to_string)));
+            self.0.push(Odd {
+                column: column.to_owned(),
+                read: value.as_ref().map(T::to_string),
+                held: held.to_string(),
+            });
         }
         value
     }
 
+    fn of(&self, column: &str) -> Option<&Odd> {
+        self.0.iter().find(|odd| odd.column == column)
+    }
+
+    /// The text `column` holds, if it is odd and `value` is still what it was read as.
+    fn held<T: ToString>(&self, column: &str, value: Option<&T>) -> Option<&str> {
+        let odd = self.of(column)?;
+        (odd.read == value.map(T::to_string)).then_some(odd.held.as_str())
+    }
+
     /// Whether `column` is to be left as it is: it held an odd value, and `value` is still what that was read as.
     pub fn keeps<T: ToString>(&self, column: &str, value: Option<&T>) -> bool {
-        let odd = self.0.iter().find(|(name, _)| name == column);
-        odd.is_some_and(|(_, read)| *read == value.map(T::to_string))
+        self.held(column, value).is_some()
+    }
+
+    /// The text a cell shows of `column`: the start of what it holds when that was read as none, else what `text` gives.
+    pub fn shown(&self, column: &str, text: impl FnOnce() -> String) -> String {
+        match self.of(column) {
+            Some(Odd { read: None, held, .. }) => match held.char_indices().nth(SHOWN) {
+                Some((end, _)) => format!("{}…", &held[..end]),
+                None => held.clone(),
+            },
+            _ => text(),
+        }
+    }
+
+    /// The key of a row whose key column `column` was read as `value`: the text the column holds, by which the row is
+    /// found, or the one a write of `value` gives it.
+    pub fn key<T: Stored>(&self, column: &str, value: Option<&T>) -> Option<String> {
+        let held = self.held(column, value).map(str::to_owned);
+        held.or_else(|| value.map(T::written))
+    }
+
+    /// [`key`](Self::key) of a column whose numbers count dates or moments as `counted`.
+    #[cfg(feature = "chrono")]
+    pub fn counted_key<T: crate::Dated>(
+        &self,
+        column: &str,
+        value: Option<&T>,
+        counted: crate::Counted,
+    ) -> Option<String> {
+        let held = self.held(column, value).map(str::to_owned);
+        held.or_else(|| value.map(|value| counted.count(value).to_string()))
     }
 }
 
@@ -60,8 +139,8 @@ pub enum Held {
     Fraction(f64),
     /// A `TEXT`.
     Text(String),
-    /// A `BLOB`, or a text that is not UTF-8.
-    Bytes,
+    /// A `BLOB`, or a text that is not UTF-8: its start, as SQL writes it.
+    Bytes(String),
 }
 
 impl Held {
@@ -72,12 +151,32 @@ impl Held {
             return Ok(None);
         }
         let name = value.type_info().name().to_owned();
-        Ok(Some(match name.as_str() {
-            "INTEGER" => decoded(value).map_or(Self::Bytes, Self::Whole),
-            "REAL" => decoded(value).map_or(Self::Bytes, Self::Fraction),
-            "TEXT" => decoded(value).map_or(Self::Bytes, Self::Text),
-            _ => Self::Bytes,
+        let held = match name.as_str() {
+            "INTEGER" => decoded(value).map(Self::Whole),
+            "REAL" => decoded(value).map(Self::Fraction),
+            "TEXT" => decoded(value).map(Self::Text),
+            _ => None,
+        };
+        Ok(Some(match held {
+            Some(held) => held,
+            None => Self::bytes(decoded(row.try_get_raw(column)?).unwrap_or_default()),
         }))
+    }
+
+    fn bytes(bytes: &[u8]) -> Self {
+        let start: String = bytes.iter().take(BYTES).map(|byte| format!("{byte:02X}")).collect();
+        let more = if bytes.len() > BYTES { "…" } else { "" };
+        Self::Bytes(format!("x'{start}{more}'"))
+    }
+}
+
+impl fmt::Display for Held {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Whole(number) => number.fmt(f),
+            Self::Fraction(number) => number.fmt(f),
+            Self::Text(text) | Self::Bytes(text) => f.write_str(text),
+        }
     }
 }
 
@@ -89,6 +188,11 @@ fn decoded<'r, T: Decode<'r, Sqlite>>(value: SqliteValueRef<'r>) -> Option<T> {
 pub trait Stored: Sized + ToString {
     /// `held` as this type, and whether a write of it leaves the column as it is; none when it is no such value.
     fn stored(held: &Held) -> Option<(Self, bool)>;
+
+    /// The text a write of it gives a column.
+    fn written(&self) -> String {
+        self.to_string()
+    }
 }
 
 impl Stored for i64 {
@@ -130,14 +234,14 @@ impl Stored for String {
             Held::Text(text) => Some((text.clone(), true)),
             Held::Whole(number) => Some((number.to_string(), true)),
             Held::Fraction(number) => Some((number.to_string(), true)),
-            Held::Bytes => None,
+            Held::Bytes(_) => None,
         }
     }
 }
 
 #[cfg(feature = "chrono")]
 mod dates {
-    use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, Utc};
+    use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, Timelike, Utc};
 
     use super::{Held, Stored};
 
@@ -198,7 +302,11 @@ mod dates {
         fn stored(held: &Held) -> Option<(Self, bool)> {
             let text = text(held)?;
             let (day, _) = day(text)?;
-            Some((day, day.format("%F").to_string() == text))
+            Some((day, day.written() == text))
+        }
+
+        fn written(&self) -> String {
+            self.format("%F").to_string()
         }
     }
 
@@ -206,27 +314,40 @@ mod dates {
         fn stored(held: &Held) -> Option<(Self, bool)> {
             let text = text(held)?;
             let (time, _) = time(text)?;
-            Some((time, time.format("%T%.f").to_string() == text))
+            Some((time, time.written() == text))
+        }
+
+        fn written(&self) -> String {
+            self.format("%T%.f").to_string()
         }
     }
 
-    /// As its text has it, whatever its offset. A number may count seconds, milliseconds or days: it is none.
+    /// As its text has it, whatever its offset. A number may count seconds, milliseconds or days: see
+    /// [`OddValues::counted`](crate::OddValues::counted).
     impl Stored for NaiveDateTime {
         fn stored(held: &Held) -> Option<(Self, bool)> {
             let text = text(held)?;
             let (moment, _) = moment(text)?;
-            Some((moment, moment.format("%F %T%.f").to_string() == text))
+            Some((moment, moment.written() == text))
+        }
+
+        fn written(&self) -> String {
+            self.format("%F %T%.f").to_string()
         }
     }
 
-    /// In UTC if its text has no offset.
+    /// In UTC if its text has no offset, and to the second, as the field that edits it has it.
     impl Stored for DateTime<Utc> {
         fn stored(held: &Held) -> Option<(Self, bool)> {
             let text = text(held)?;
             let (moment, offset) = moment(text)?;
             let offset = chrono::TimeDelta::seconds(offset.unwrap_or_default());
-            let moment = moment.checked_sub_signed(offset)?.and_utc();
-            Some((moment, moment.to_rfc3339_opts(SecondsFormat::AutoSi, false) == text))
+            let moment = moment.with_nanosecond(0)?.checked_sub_signed(offset)?.and_utc();
+            Some((moment, moment.written() == text))
+        }
+
+        fn written(&self) -> String {
+            self.to_rfc3339_opts(SecondsFormat::AutoSi, false)
         }
     }
 
@@ -263,6 +384,7 @@ mod dates {
                 ("2026-12-31 10:30:00", false),
                 ("2026-12-31T12:30:00+02:00", false),
                 ("2026-12-31T08:00:00-02:30", false),
+                ("2026-12-31T10:30:00.250+00:00", false),
             ] {
                 assert_eq!(
                     read::<DateTime<Utc>>(text),
@@ -318,5 +440,63 @@ mod tests {
         assert!(!odd.keeps("spaced", Some(&serde_json::json!([1]))));
         assert!(!odd.keeps::<serde_json::Value>("spaced", None));
         assert!(odd.read::<i64>(&row, "missing").is_err());
+    }
+    #[tokio::test]
+    async fn an_odd_value_is_shown_and_keys_its_row_as_it_is_held() {
+        let mut connection = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+        let row = sqlx::query(
+            "select 'five' as word, x'ff00' as bytes, zeroblob(40) as large, replace(hex(zeroblob(150)), '0', 'é') as long, \
+             5 as whole, cast(x'ff' as text) as broken",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .unwrap();
+        let mut odd = OddValues::default();
+        for column in ["word", "bytes", "large", "long", "whole", "broken"] {
+            odd.read::<i64>(&row, column).unwrap();
+        }
+        let shown = |column| odd.shown(column, || "its value".to_owned());
+        assert_eq!(shown("word"), "five");
+        assert_eq!(shown("bytes"), "x'FF00'");
+        assert_eq!(shown("large"), format!("x'{}…'", "00".repeat(32)));
+        assert_eq!(shown("long"), format!("{}…", "é".repeat(200)));
+        assert_eq!(shown("whole"), "its value");
+        assert_eq!(shown("broken"), "x'FF'");
+        assert_eq!(odd.key::<i64>("word", None).as_deref(), Some("five"));
+        assert_eq!(odd.key("word", Some(&6)).as_deref(), Some("6"));
+        assert_eq!(odd.key::<i64>("whole", None), None);
+    }
+
+    #[cfg(feature = "chrono")]
+    #[tokio::test]
+    async fn a_date_in_another_form_keys_its_row_as_it_is_held() {
+        use chrono::{NaiveDate, NaiveDateTime};
+
+        use crate::Counted::{JulianDays, Seconds};
+
+        let mut connection = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+        let row = sqlx::query(
+            "select '2026-12-31T10:30:00Z' as at, 1798713000 as seconds, 2461405.5 as day, '2026-12-31' as text",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .unwrap();
+        let mut odd = OddValues::default();
+        let at: Option<NaiveDateTime> = odd.read(&row, "at").unwrap();
+        assert_eq!(odd.key("at", at.as_ref()).as_deref(), Some("2026-12-31T10:30:00Z"));
+        let later = at.map(|at| at + chrono::TimeDelta::days(1));
+        assert_eq!(odd.key("at", later.as_ref()).as_deref(), Some("2027-01-01 10:30:00"));
+
+        let seconds: Option<NaiveDateTime> = odd.counted(&row, "seconds", Seconds).unwrap();
+        assert_eq!(seconds, at);
+        assert!(odd.keeps("seconds", seconds.as_ref()));
+        let key = |value| odd.counted_key("seconds", value, Seconds);
+        assert_eq!(key(seconds.as_ref()).as_deref(), Some("1798713000"));
+        assert_eq!(key(later.as_ref()).as_deref(), Some("1798799400"));
+        let day: Option<NaiveDate> = odd.counted(&row, "day", JulianDays).unwrap();
+        assert_eq!(day, NaiveDate::from_ymd_opt(2026, 12, 31));
+        let text: Option<NaiveDate> = odd.counted(&row, "text", JulianDays).unwrap();
+        assert_eq!(text, day);
+        assert!(odd.keeps("text", text.as_ref()));
     }
 }

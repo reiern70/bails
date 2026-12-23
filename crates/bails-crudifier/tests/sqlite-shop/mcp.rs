@@ -227,6 +227,39 @@ async fn records_are_created_edited_and_deleted_checked_and_in_the_audit_log() {
         .await
         .unwrap();
     call(address, ADMIN, "delete_shop_film_actor", pair).await.unwrap();
+    let shift = json!({
+        "starts": "2026-12-30T08:00:00", "name": "Early", "ends": "2026-12-30T16:00:00",
+        "paid": "2026-12-31T10:30:05Z", "day": "2026-12-30",
+    });
+    let created = call(address, ADMIN, "create_shop_shift", shift).await.unwrap();
+    for (name, value) in [
+        ("starts", "2026-12-30T08:00:00"),
+        ("ends", "2026-12-30T16:00:00"),
+        ("paid", "2026-12-31T10:30:05+00:00"),
+        ("day", "2026-12-30"),
+    ] {
+        assert_eq!(created["record"][name], value, "{name}");
+    }
+    let held: String = sqlx::query_scalar("select concat_ws('|', starts, ends, paid, day) from shift")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(held, "2026-12-30 08:00:00|1798646400|1798713005000|2461404.5");
+    sqlx::raw_sql("insert into shift (starts, name) values ('2026-12-30T08:00:00', 'Other'), ('31/12/2026', 'Odd')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (starts, name) in [("31/12/2026", "Odd"), ("2026-12-30T08:00:00", "Other"), ("2026-12-30T08:00:00", "Early")] {
+        let key = json!({ "starts": starts });
+        let deleted = call(address, ADMIN, "delete_shop_shift", key).await.unwrap();
+        assert_eq!(deleted, json!({ "deleted": true }), "{name}");
+        let there: i64 = sqlx::query_scalar("select count(*) from shift where name = ?")
+            .bind(name)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(there, 0, "{name}");
+    }
     let empty = call(address, ADMIN, "create_shop_import_log", json!({})).await;
     assert_eq!(empty.unwrap_err(), "there is no such tool");
     let deleted = call(address, ADMIN, "delete_shop_film", json!({ "FilmId": 3 }))
@@ -252,6 +285,10 @@ async fn records_are_created_edited_and_deleted_checked_and_in_the_audit_log() {
             ("rental", "1", "delete"),
             ("film_actor", "1,3", "insert"),
             ("film_actor", "1,3", "delete"),
+            ("shift", "2026-12-30 08:00:00", "insert"),
+            ("shift", "31/12/2026", "delete"),
+            ("shift", "2026-12-30T08:00:00", "delete"),
+            ("shift", "2026-12-30 08:00:00", "delete"),
             ("Film", "3", "delete"),
         ]
     );

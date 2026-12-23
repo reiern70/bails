@@ -160,6 +160,32 @@ pub struct Column {
     /// Whether its rows share a few values, as the database's statistics say.
     #[serde(default, skip_serializing_if = "is_false")]
     pub few_values: bool,
+    /// What its numbers count, if it is a column of dates or moments of SQLite that holds them as numbers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted: Option<Counted>,
+}
+
+/// What the numbers of a column of dates or moments count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Counted {
+    /// Seconds since 1970.
+    Seconds,
+    /// Milliseconds since 1970.
+    Milliseconds,
+    /// Julian days.
+    JulianDays,
+}
+
+impl Counted {
+    /// Its name in `bails_sqlx::Counted`, and the one that is parsed from.
+    pub(crate) fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Seconds => ("Seconds", "seconds"),
+            Self::Milliseconds => ("Milliseconds", "milliseconds"),
+            Self::JulianDays => ("JulianDays", "julian_days"),
+        }
+    }
 }
 
 /// A column's type.

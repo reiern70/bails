@@ -241,6 +241,8 @@
 //!   moment between the two.
 
 mod backing;
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
+mod counted;
 mod dialect;
 #[cfg(feature = "sqlite")]
 mod odd_values;
@@ -278,6 +280,10 @@ pub use backing::PostgresBacking;
 #[cfg(feature = "sqlite")]
 pub use backing::SqliteBacking;
 pub use backing::{DEFAULT_BACKING_TABLE, DatabaseBacking};
+#[cfg(all(feature = "sqlite", feature = "chrono"))]
+pub use counted::{Count, Dated};
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
+pub use counted::{Counted, NotCounted};
 #[cfg(feature = "mysql")]
 pub use dialect::MySql;
 #[cfg(feature = "postgres")]
