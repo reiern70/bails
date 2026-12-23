@@ -1089,7 +1089,7 @@ pub trait RecordsSql: Database {
 /// Implements [`RecordsSql`] for a database whose arguments shorten to the statement's borrow, as SQLite's and
 /// PostgreSQL's do, or borrow nothing, as MySQL's, so a statement written for one call runs with values borrowed for longer.
 macro_rules! records_sql {
-    ($database:ty) => {
+    ($database:ty, $get:ident) => {
         impl RecordsSql for $database {
             fn fetch_all<'a>(
                 pool: &'a Pool<Self>,
@@ -1153,7 +1153,7 @@ macro_rules! records_sql {
             }
 
             fn text(row: &Self::Row, column: &str) -> sqlx::Result<Option<String>> {
-                row.try_get(column)
+                row.$get(column)
             }
 
             fn fraction(row: &Self::Row, column: &str) -> sqlx::Result<Option<f64>> {
@@ -1164,20 +1164,21 @@ macro_rules! records_sql {
             where
                 K: for<'r> Decode<'r, Self> + Type<Self>,
             {
-                row.try_get(column)
+                row.$get(column)
             }
         }
     };
 }
 
 #[cfg(feature = "sqlite")]
-records_sql!(sqlx::Sqlite);
+records_sql!(sqlx::Sqlite, try_get);
 
 #[cfg(feature = "postgres")]
-records_sql!(sqlx::Postgres);
+records_sql!(sqlx::Postgres, try_get);
 
 #[cfg(feature = "mysql")]
-records_sql!(sqlx::MySql);
+// The driver takes a text of a binary collation for bytes, which a checked read refuses.
+records_sql!(sqlx::MySql, try_get_unchecked);
 
 /// Binds the scope's value for a request.
 type ScopeValue<DB> = dyn for<'q> Fn(&PageContext<'_>, &mut Values<'q, DB>) -> Result<()> + Send + Sync;

@@ -264,7 +264,7 @@ async fn read_columns(
         };
         let (name, data_type) = (name.unwrap_or_default(), data_type.unwrap_or_default());
         let extra = extra.unwrap_or_default().to_ascii_uppercase();
-        // A select of all columns lacks it, and the default of a system versioned table's row is the server's.
+        // A select of all columns, as the records', lacks it.
         if extra.contains("INVISIBLE") {
             continue;
         }
@@ -311,6 +311,8 @@ fn base(data_type: &str, sql: String) -> DataType {
     let mut sql = sql;
     if written.starts_with("tinyint(1)") || written == "bit(1)" {
         "bool".clone_into(&mut name);
+    } else if name == "year" {
+        sql.clone_from(&name);
     } else if name.ends_with("int") {
         // The width a number is shown in, which some servers write and others do not.
         if !written.contains("zerofill") {
@@ -601,6 +603,7 @@ mod tests {
         assert_eq!(named("bigint", "bigint(20)"), pair("bigint", "bigint"));
         assert_eq!(named("tinyint", "tinyint(1)"), pair("bool", "tinyint(1)"));
         assert_eq!(named("tinyint", "tinyint(4)"), pair("tinyint", "tinyint"));
+        assert_eq!(named("year", "year(4)"), pair("year", "year"));
         assert_eq!(named("bit", "bit(8)"), pair("bit", "bit(8)"));
         assert_eq!(named("decimal", "decimal(5,2)"), pair("decimal", "decimal(5,2)"));
     }
