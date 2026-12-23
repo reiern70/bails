@@ -831,7 +831,7 @@ function draw(host: HTMLElement): void {
 	const text = area.value;
 	const shown = shownOf(host, text.length);
 	const writable = options.selectable && !options.readOnly && !options.disabled;
-	const most = area.maxLength > 0 ? area.maxLength : Number.MAX_SAFE_INTEGER;
+	const most = area.maxLength >= 0 ? area.maxLength : Number.MAX_SAFE_INTEGER;
 	const language = new Compartment();
 	const invalid = new Compartment();
 	const name = nameOf(area, options);
@@ -855,8 +855,9 @@ function draw(host: HTMLElement): void {
 		EditorState.tabSize.of(options.tabSize),
 		indentUnit.of(' '.repeat(options.tabSize)),
 		EditorState.phrases.of(options.phrases),
-		EditorState.transactionFilter.of((transaction: { docChanged: boolean; newDoc: { length: number } }) =>
-			transaction.docChanged && transaction.newDoc.length > most ? [] : transaction
+		// A text already longer than the most can still be made shorter, as in a text area.
+		EditorState.transactionFilter.of((transaction: { docChanged: boolean; newDoc: { length: number }; startState: { doc: { length: number } } }) =>
+			transaction.docChanged && transaction.newDoc.length > Math.max(most, transaction.startState.doc.length) ? [] : transaction
 		),
 		EditorView.cspNonce.of(window.Bails?.nonce ?? ''),
 		EditorView.scrollMargins.of(coveredByBars),
