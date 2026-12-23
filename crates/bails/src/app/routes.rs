@@ -39,6 +39,10 @@ pub(crate) const EVENT_PARAM: &str = "e";
 /// `?s=7f3a.4&r=orders.rows` (#27).
 pub(crate) const RESOURCE_PARAM: &str = "r";
 
+/// The query parameter of a resource's URL that holds the hash of its content: `/logo.png?bails-v=9f86d081884c7d65`
+/// (#1576).
+pub(crate) const HASH_PARAM: &str = "bails-v";
+
 /// What a path segment of a URL percent-encodes.
 const SEGMENT: &AsciiSet = &CONTROLS
     .add(b' ')
@@ -424,9 +428,15 @@ impl Routes {
         self.mapped(route, route.url_of_written(params.clone())?)
     }
 
-    /// The URL of resource `R` with `params` (#26), as the URL listeners map it (#181).
+    /// The URL of resource `R` with `params` (#26), as the URL listeners map it (#181), with the hash of its content
+    /// when it gives one (#1576).
     pub(crate) fn url_of_resource<R: Resource>(&self, params: &R::Params) -> Result<String> {
-        self.url(self.mounted::<R>(true)?, params)
+        let route = self.mounted::<R>(true)?;
+        let mut url = self.listened(route, route.url(params)?)?;
+        if let Some(hash) = R::content_hash(params) {
+            url = with_query(&url, HASH_PARAM, &hash.to_string());
+        }
+        Ok(self.placed(&self.sealed(route, url)))
     }
 
     /// The URL of the page or resource at `route` with `params`, as the URL listeners map it (#181).
@@ -448,11 +458,15 @@ impl Routes {
     /// (#181), itself when there are none, with the language the current request's URLs begin with, when its path
     /// began with one (#184), and the base path in front (#199).
     pub(crate) fn mapped(&self, route: &Route, url: String) -> Result<String> {
-        let url = self.page_url(route, url)?;
-        Ok(match crate::current::answered() {
-            Some(scope) => scope.exchange.prefixed(&url),
-            None => base::join(self.base.as_ref(), &url),
-        })
+        Ok(self.placed(&self.page_url(route, url)?))
+    }
+
+    /// `url` with the language the current request's URLs begin with (#184), and the base path in front (#199).
+    fn placed(&self, url: &str) -> String {
+        match crate::current::answered() {
+            Some(scope) => scope.exchange.prefixed(url),
+            None => base::join(self.base.as_ref(), url),
+        }
     }
 
     /// The base path the application is served under (#199).
@@ -1091,9 +1105,17 @@ fn decoded_segments(path: &str) -> Option<Vec<String>> {
         .collect()
 }
 
-/// Whether `name` is one of Bails' own query parameters of a page's URL: `s`, `e`, `r` and `bails-links`.
+/// Whether `name` is one of Bails' own query parameters of a page's URL: `s`, `e`, `r` and `bails-links`,
+/// or of a resource's: `bails-v`.
 pub(crate) fn is_reserved(name: &str) -> bool {
-    name == STATE_PARAM || name == EVENT_PARAM || name == RESOURCE_PARAM || name == STATEFUL_LINKS_PARAM
+    [
+        STATE_PARAM,
+        EVENT_PARAM,
+        RESOURCE_PARAM,
+        STATEFUL_LINKS_PARAM,
+        HASH_PARAM,
+    ]
+    .contains(&name)
 }
 
 /// Whether `path` is under [`RESOURCES_PATH`], where Bails serves its own resources and no page is mounted.

@@ -161,6 +161,7 @@ pub mod component;
 pub mod components;
 pub mod compression;
 pub mod configure;
+mod content_hash;
 pub mod cookie;
 pub mod current;
 pub mod data;
@@ -237,6 +238,7 @@ pub use components::{
     ComponentExt, Container, Decorated, Label, Link, ListView, PageLink, RepeatingView, TrustedLabel,
 };
 pub use compression::{Compression, Level as CompressionLevel};
+pub use content_hash::ContentHash;
 pub use download::{Download, DownloadFailure, DownloadMode, ResourceName};
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Event, EventContext, PageReference, Params};
