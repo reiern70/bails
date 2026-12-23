@@ -149,7 +149,7 @@ impl<L, T, F, K> ZonedDatePicker<L, T, F, K> {
     }
 
     /// The same zoned date picker, whose value `validator` checks too, once it is converted and in the range. The
-    /// [bounds](Validator::bounds) it has narrow what the picker offers.
+    /// [bounds](Validator::bounds) it has narrow what the picker offers, and its message has them on the zone's clock.
     pub fn validator(mut self, validator: impl Validator<T> + 'static) -> Self {
         self.validators.push(Box::new(validator));
         self
@@ -352,7 +352,9 @@ impl<L, T, F, K> ZonedDatePicker<L, T, F, K> {
         }
         let value = T::from_instant(instant);
         for validator in &self.validators {
-            validator.validate_in(&value, cx)?;
+            validator
+                .validate_in(&value, cx)
+                .map_err(|error| error.with_moments(|moment| moment.with_timezone(&zone).naive_local()))?;
         }
         self.lens.write(state, value);
         Ok(())

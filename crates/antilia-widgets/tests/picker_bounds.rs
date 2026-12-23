@@ -1,7 +1,7 @@
 //! The bounds of the validators of the date and time pickers in what they offer (#1521).
 
 use antilia_widgets::{DatePicker, TimeField, WidgetTextsExt, WidgetsExt, ZonedDatePicker};
-use bails::form::{Bounds, Range, StepRange, ValidationError, Validator};
+use bails::form::{Range, StepRange};
 use bails::{App, Button, Component, FeedbackPanel, Form, Mode, Page, PageContext, Result, Texts, lens, template};
 use bails_test::Tester;
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, Utc};
@@ -29,26 +29,6 @@ fn time(text: &str) -> NaiveTime {
 
 fn utc(text: &str) -> DateTime<Utc> {
     text.parse().expect("a moment")
-}
-
-/// A validator of the application's own: a [`Range`] takes no moments (#1543).
-struct Between(DateTime<Utc>, DateTime<Utc>);
-
-impl Validator<Option<DateTime<Utc>>> for Between {
-    fn validate(&self, value: &Option<DateTime<Utc>>) -> std::result::Result<(), ValidationError> {
-        match value {
-            Some(at) if *at < self.0 || *at > self.1 => Err(ValidationError::new("out-of-range")),
-            _ => Ok(()),
-        }
-    }
-
-    fn bounds(&self) -> Bounds<Option<DateTime<Utc>>> {
-        Bounds {
-            min: Some(Some(self.0)),
-            max: Some(Some(self.1)),
-            step: None,
-        }
-    }
 }
 
 fn zone(_: &Bounded) -> FixedOffset {
@@ -87,10 +67,10 @@ impl Page for BoundsPage {
                 moment: DatePicker::new(lens!(Bounded => moment))
                     .validator(Range::min(day("2027-01-10").and_time(time("09:30:15.250")))),
                 zoned: ZonedDatePicker::new(lens!(Bounded => instant), zone)
-                    .validator(Between(utc("2027-01-10T08:00:00Z"), utc("2027-01-30T08:00:00Z")))
+                    .validator(Range::between(utc("2027-01-10T08:00:00Z"), utc("2027-01-30T08:00:00Z")))
                     .max(utc("2027-01-20T08:00:00Z")),
                 zoned_far: ZonedDatePicker::new(lens!(Bounded => instant), zone)
-                    .validator(Between(DateTime::<Utc>::MIN_UTC, DateTime::<Utc>::MAX_UTC)),
+                    .validator(Range::between(DateTime::<Utc>::MIN_UTC, DateTime::<Utc>::MAX_UTC)),
                 stepped: TimeField::new(lens!(Bounded => time))
                     .validator(Range::between(time("07:00"), time("20:00")).step(900)),
                 given: TimeField::new(lens!(Bounded => time))
@@ -107,7 +87,7 @@ impl Page for BoundsPage {
 
 async fn page() -> Tester {
     let texts = Texts::builder()
-        .add("en", "")
+        .add("en", "out-of-range = { $label } must be between { $min } and { $max }.")
         .widget_texts(&["en"])
         .default_language("en")
         .build()
@@ -214,4 +194,24 @@ async fn the_validator_still_refuses_with_its_own_message() {
     tester.form("form").fill("day", "2027-01-09").submit_with("save").await;
     let html = tester.html();
     assert!(html.contains("day must be between"), "{html}");
+}
+
+#[tokio::test]
+async fn a_range_of_moments_refuses_on_the_clock_of_the_picker_s_zone() {
+    let mut tester = page().await;
+    tester
+        .form("form")
+        .fill("zoned", "2027-01-10T08:59")
+        .submit_with("save")
+        .await;
+    let html = tester.html();
+    let message = "must be between 1/10/2027, 9:00\u{202f}AM and 1/30/2027, 9:00\u{202f}AM.";
+    assert!(html.contains(message), "no {message:?} in {html}");
+
+    tester
+        .form("form")
+        .fill("zoned", "2027-01-10T09:00")
+        .submit_with("save")
+        .await;
+    assert!(!tester.html().contains("must be between"), "{}", tester.html());
 }

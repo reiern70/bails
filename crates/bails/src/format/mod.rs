@@ -67,6 +67,8 @@
 //!   written in the locale with no function, as numbers with the year in full, `12/31/2026` and `31.12.2026`, and the
 //!   time short, `12/31/2026, 2:30 PM`. `DATETIME` chooses another style; with `timeStyle` alone a date and time shows
 //!   its time alone.
+//! - **A moment**, from a `chrono::DateTime<Utc>`, is text, `2026-12-31T14:30:00Z`, in every language: which date and
+//!   time it is depends on a time zone, which the texts do not know.
 //!
 //! # In code
 //!
