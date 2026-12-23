@@ -21,13 +21,12 @@ const HOURGLASS: Icon = Icon::svg(
      M6 21h12 M7 3c0 5 10 6 10 9s-10 4-10 9 M17 3c0 5-10 6-10 9s10 4 10 9\"></path></svg>",
 );
 
-/// The users' table as `options` set it, whose columns are kept in `kept`.
-pub fn grid<S, C>(table: AntiliaTable<S, User, String, C>, options: &GridOptions) -> AntiliaTable<S, User, String, C>
+/// `table` as `options` set it, whatever its rows: the settings that every grid of the demo shares (#544).
+pub fn shared_grid<S, R, F, C>(table: AntiliaTable<S, R, F, C>, options: &GridOptions) -> AntiliaTable<S, R, F, C>
 where
     S: 'static,
 {
     let table = table
-        .rows_per_page(ROWS_PER_PAGE)
         .navigation(options.navigation)
         .selection(options.selection)
         .clear_selection_on_navigation(options.clear)
@@ -36,7 +35,21 @@ where
         .column_chooser()
         .movable_columns()
         .resizable_columns(options.resize)
-        .full_width(options.full)
+        .full_width(options.full);
+    if options.count {
+        table.selection_count().selection_clear_icon(options.icons.clear(BIN))
+    } else {
+        table
+    }
+}
+
+/// The users' table as `options` set it.
+pub fn grid<S, C>(table: AntiliaTable<S, User, String, C>, options: &GridOptions) -> AntiliaTable<S, User, String, C>
+where
+    S: 'static,
+{
+    shared_grid(table, options)
+        .rows_per_page(ROWS_PER_PAGE)
         .export(Export::csv(UserRecords::shared()).file_name("users.csv").with_footer())
         .export(
             Export::xlsx(UserRecords::shared())
@@ -51,12 +64,7 @@ where
                     cx.notify(Level::Info, text("grid-slow-done"));
                 })
             },
-        );
-    if options.count {
-        table.selection_count().selection_clear_icon(options.icons.clear(BIN))
-    } else {
-        table
-    }
+        )
 }
 
 #[template("user_fields.html")]
