@@ -420,9 +420,31 @@ pub(crate) struct Entered {
 
 /// Where a component the page may lack goes (#409): into the element of one, before that of another.
 pub(crate) struct Placed {
+    pub(crate) component: Spot,
+    pub(crate) into: Spot,
+    pub(crate) before: Option<Spot>,
+}
+
+/// A component, or the one at the path `inner` below it (#1524).
+#[derive(Clone)]
+pub(crate) struct Spot {
     pub(crate) component: Address,
-    pub(crate) into: Address,
-    pub(crate) before: Option<Address>,
+    pub(crate) inner: Option<String>,
+}
+
+impl From<Address> for Spot {
+    fn from(component: Address) -> Self {
+        Self { component, inner: None }
+    }
+}
+
+/// The path `inner` below `path`, which is empty for the page's root.
+fn below(path: &str, inner: &str) -> String {
+    if path.is_empty() {
+        inner.to_owned()
+    } else {
+        format!("{path}{}{inner}", ComponentPath::SEPARATOR)
+    }
 }
 
 impl Placed {
@@ -431,7 +453,7 @@ impl Placed {
         [Some(&self.component), Some(&self.into), self.before.as_ref()]
             .into_iter()
             .flatten()
-            .any(|address| matches!(address, Address::Handle(_)))
+            .any(|spot| matches!(spot.component, Address::Handle(_)))
     }
 }
 
@@ -1136,24 +1158,23 @@ impl<'r> EventContext<'r> {
     /// it is: of several, those nearest to the component whose event runs. No component carrying it is an error of
     /// kind [`Internal`](crate::ErrorKind::Internal).
     pub fn add(&mut self, component: impl Named) {
-        self.keep = true;
-        match component.address() {
-            Address::Path(path) => self.updates.push(path),
-            Address::Handle(handle) => self.by_handle.updates.push((self.sought(handle), None)),
-        }
+        self.adds(component.address(), None);
     }
 
     /// [Adds](Self::add) the component at `inner` below `component`, as the row of a list of one's own:
     /// `cx.add_inside(&orders, "rows:12")` (#1377).
     pub fn add_inside(&mut self, component: impl Named, inner: impl AsRef<str>) {
+        self.adds(component.address(), Some(inner.as_ref().to_owned()));
+    }
+
+    fn adds(&mut self, component: Address, inner: Option<String>) {
         self.keep = true;
-        let inner = inner.as_ref();
-        match component.address() {
-            Address::Path(path) => self.updates.push(format!("{path}{}{inner}", ComponentPath::SEPARATOR)),
-            Address::Handle(handle) => {
-                let sought = self.sought(handle);
-                self.by_handle.updates.push((sought, Some(inner.to_owned())));
-            }
+        match component {
+            Address::Path(path) => self.updates.push(match inner {
+                Some(inner) => below(&path, &inner),
+                None => path,
+            }),
+            Address::Handle(handle) => self.by_handle.updates.push((self.sought(handle), inner)),
         }
     }
 
@@ -1183,17 +1204,47 @@ impl<'r> EventContext<'r> {
     /// handles, so a new row is named by its path. [`insert_before`](Self::insert_before) takes one in place of
     /// `before` too.
     pub fn insert(&mut self, path: impl Named, into: impl Named, before: Option<&str>) {
-        self.place(path.address(), into.address(), before.map(Named::address));
+        self.place(
+            path.address().into(),
+            into.address().into(),
+            before.map(|before| before.address().into()),
+        );
     }
 
     /// [`insert`](Self::insert), before the element of the component `before` names, by its path or its [`Handle`]
     /// (#1374).
     pub fn insert_before(&mut self, path: impl Named, into: impl Named, before: impl Named) {
-        self.place(path.address(), into.address(), Some(before.address()));
+        self.place(
+            path.address().into(),
+            into.address().into(),
+            Some(before.address().into()),
+        );
     }
 
-    fn place(&mut self, component: Address, into: Address, before: Option<Address>) {
-        self.add(component.clone());
+    /// [`insert`](Self::insert) of the component at `inner` below `component`, as the row of a list of one's own, into
+    /// the element of the one at `into` below it, or its own: `cx.insert_inside(&orders, "rows:12", None, None)`
+    /// (#1524). `before` is a path below `component` too.
+    pub fn insert_inside(
+        &mut self,
+        component: impl Named,
+        inner: impl AsRef<str>,
+        into: Option<&str>,
+        before: Option<&str>,
+    ) {
+        let component = component.address();
+        let spot = |inner: Option<&str>| Spot {
+            component: component.clone(),
+            inner: inner.map(str::to_owned),
+        };
+        self.place(
+            spot(Some(inner.as_ref())),
+            spot(into),
+            before.map(|before| spot(Some(before))),
+        );
+    }
+
+    fn place(&mut self, component: Spot, into: Spot, before: Option<Spot>) {
+        self.adds(component.component.clone(), component.inner.clone());
         let placed = Placed {
             component,
             into,
@@ -1359,7 +1410,7 @@ impl<'r> EventContext<'r> {
         match component {
             Address::Path(path) => {
                 let path = match inner {
-                    Some(inner) => format!("{path}{}{inner}", ComponentPath::SEPARATOR),
+                    Some(inner) => below(&path, &inner),
                     None => path,
                 };
                 self.call(name, args(&[ComponentPath::MARKUP_ID_PREFIX, &path].concat()));

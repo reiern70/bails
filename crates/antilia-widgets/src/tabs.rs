@@ -189,11 +189,12 @@ use std::sync::Arc;
 use bails::ajax::{AjaxAttributes, EVENT_ATTRIBUTE_PREFIX, WIDGET_ATTRIBUTE};
 use bails::components::LabelValue;
 use bails::form::FormPart;
+use bails::handle::Address;
 use bails::html::HtmlWriter;
 use bails::markup::{Element, ElementKind};
 use bails::{
     Announcement, Answer, Args, BoxFuture, Child, Children, Component, ComponentPath, Constant, Error, ErrorKind,
-    Event, EventContext, Given, Head, Lens, Markup, Model, Params, RenderContext, ResourceContext, Result,
+    Event, EventContext, Given, Head, Lens, Markup, Model, Named, Params, RenderContext, ResourceContext, Result,
     WithChildren,
 };
 use serde::{Deserialize, Serialize};
@@ -204,7 +205,7 @@ use crate::dialog::{self, ConfirmDiscard, DialogState};
 use crate::icon::Icon;
 use crate::look::{Look, Part, WidgetLook};
 use crate::modules;
-use crate::shared::Shared;
+use crate::shared::{Shared, child_id};
 
 /// The tabs' event that chooses a tab, with the fields [`TAB_FIELD`] and [`FROM_FIELD`].
 pub const SELECT_EVENT: &str = "select";
@@ -682,59 +683,41 @@ pub struct Closing<'a> {
     pub modified: bool,
 }
 
-/// The tabs at a path, which a handler tells the browser about when it adds, closes or renames their tabs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TabsAt<'a> {
-    path: &'a str,
+/// Tabs, which a handler tells the browser about when it adds, closes or renames them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabsAt {
+    tabs: Address,
 }
 
-impl<'a> TabsAt<'a> {
-    /// The tabs at `path`, `cases:documents`, whose element and panels carry no `id` of the template's.
-    pub const fn new(path: &'a str) -> Self {
-        Self { path }
+impl TabsAt {
+    /// The tabs `tabs` names, by their path, `cases:documents`, or their [`Handle`](bails::Handle) (#1524). Their
+    /// element and panels carry no `id` of the template's.
+    pub fn new(tabs: impl Named) -> Self {
+        Self { tabs: tabs.address() }
     }
 
     /// Tells the browser of the new tab `key`, before the tab `before`, or after the others: its panel goes there,
     /// and the list of tabs is written again. The panels the browser has stay as they are.
-    pub fn insert(self, cx: &mut EventContext<'_>, key: &str, before: Option<&str>) {
-        let before = before.map(|before| self.part(before)).transpose();
-        match (self.part(LIST), self.part(PANELS), self.part(key), before) {
-            (Ok(list), Ok(panels), Ok(panel), Ok(before)) => {
-                cx.insert(
-                    panel.as_str(),
-                    panels.as_str(),
-                    before.as_ref().map(ComponentPath::as_str),
-                );
-                cx.add(list.as_str());
-            }
-            (Err(error), ..) | (_, Err(error), ..) | (.., Err(error), _) | (.., Err(error)) => cx.fail(error),
+    pub fn insert(&self, cx: &mut EventContext<'_>, key: &str, before: Option<&str>) {
+        if let Err(error) = child_id(key).and_then(|()| before.map_or(Ok(()), child_id)) {
+            return cx.fail(error);
         }
+        cx.insert_inside(self.tabs.clone(), key, Some(PANELS), before);
+        self.update_list(cx);
     }
 
     /// Tells the browser that tab `key` is gone: its panel and its tab are taken out.
-    pub fn remove(self, cx: &mut EventContext<'_>, key: &str) {
-        match (self.part(LIST), self.part(key)) {
-            (Ok(list), Ok(panel)) => {
-                cx.add(panel.as_str());
-                cx.add(list.as_str());
-            }
-            (Err(error), _) | (_, Err(error)) => cx.fail(error),
+    pub fn remove(&self, cx: &mut EventContext<'_>, key: &str) {
+        if let Err(error) = child_id(key) {
+            return cx.fail(error);
         }
+        cx.add_inside(self.tabs.clone(), key);
+        self.update_list(cx);
     }
 
     /// Writes the list of tabs again, with the menu of all tabs, as the state says: their titles, the tab chosen.
-    pub fn update_list(self, cx: &mut EventContext<'_>) {
-        match self.part(LIST) {
-            Ok(list) => cx.add(list.as_str()),
-            Err(error) => cx.fail(error),
-        }
-    }
-
-    /// The path of the tabs' child `id`.
-    fn part(self, id: &str) -> Result<ComponentPath> {
-        ComponentPath::parse(self.path)
-            .and_then(|tabs| tabs.child(id))
-            .map_err(|error| Error::new(ErrorKind::Internal, error.to_string()))
+    pub fn update_list(&self, cx: &mut EventContext<'_>) {
+        cx.add_inside(self.tabs.clone(), LIST);
     }
 }
 
@@ -1600,11 +1583,10 @@ impl<S, C: Children<S>> Tabs<S, C> {
         }
         (at_once.closed)(state, cx, &key);
         bails::configure::forget();
-        let tabs = at.as_str().to_owned();
         if self.shows(&at, &key, state) {
-            TabsAt::new(&tabs).update_list(cx);
+            TabsAt::new(&at).update_list(cx);
         } else {
-            TabsAt::new(&tabs).remove(cx, &key);
+            TabsAt::new(&at).remove(cx, &key);
         }
         Ok(())
     }
@@ -1659,8 +1641,7 @@ impl<S, C: Children<S>> Tabs<S, C> {
         }
         bails::configure::forget();
         if !self.shows(&at, &key, state) {
-            let tabs = at.as_str().to_owned();
-            TabsAt::new(&tabs).remove(cx, &key);
+            TabsAt::new(&at).remove(cx, &key);
         }
         Ok(())
     }
@@ -1704,7 +1685,7 @@ impl<S, C: Children<S>> Tabs<S, C> {
         (asker.close)(state, cx, key);
         bails::configure::forget();
         if !self.shows(at, key, state) {
-            TabsAt::new(at.as_str()).remove(cx, key);
+            TabsAt::new(at).remove(cx, key);
         }
     }
 }

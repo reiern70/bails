@@ -37,15 +37,18 @@ use std::sync::Arc;
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
 use bails::form::FormPart;
+use bails::handle::Address;
 use bails::markup::{Element, ElementKind};
 use bails::{
     Announcement, Answer, Args, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event,
-    EventContext, Given, Head, Lens, Markup, Model, Params, RenderContext, ResourceContext, Result, WithChildren,
+    EventContext, Given, Head, Lens, Markup, Model, Named, Params, RenderContext, ResourceContext, Result,
+    WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::icon::Icon;
 use crate::look::{Look, Part, WidgetLook};
+use crate::shared::child_id;
 use crate::{assets, modules};
 
 /// The event the module sends with what the user changed: the fields `windows`, `panes`, `pane`, `front`,
@@ -2058,41 +2061,36 @@ struct Texts {
     expand: String,
 }
 
-/// The desktop at a path, which a handler tells the browser about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DesktopAt<'a> {
-    path: &'a str,
+/// A desktop, which a handler tells the browser about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DesktopAt {
+    desktop: Address,
 }
 
-impl<'a> DesktopAt<'a> {
-    /// The desktop at `path`.
-    pub fn new(path: &'a str) -> Self {
-        Self { path }
+impl DesktopAt {
+    /// The desktop `desktop` names, by its path or its [`Handle`](bails::Handle) (#1524).
+    pub fn new(desktop: impl Named) -> Self {
+        Self {
+            desktop: desktop.address(),
+        }
     }
 
     /// Renders window `key` and the taskbar again, as the state gives the window another [title](Desktop::title).
-    /// Nothing for a path or a key that is malformed.
-    pub fn retitle(self, cx: &mut EventContext<'_>, key: &str) {
-        if let Ok(path) = ComponentPath::parse(self.path)
-            && let (Ok(window), Ok(taskbar)) = (path.child(key), path.child(TASKBAR))
-        {
-            cx.add(window.as_str());
-            cx.add(taskbar.as_str());
+    /// A key that is malformed fails the event.
+    pub fn retitle(&self, cx: &mut EventContext<'_>, key: &str) {
+        if let Err(error) = child_id(key) {
+            return cx.fail(error);
         }
+        cx.add_inside(self.desktop.clone(), key);
+        cx.add_inside(self.desktop.clone(), TASKBAR);
     }
 
     /// Brings window `key` to the front in the browser, opened again when closed, restored when minimized, its pane
-    /// shown, as [`DesktopState::activate`] does in the state, which the handler calls too. Nothing for a path that
-    /// is malformed.
-    pub fn activate(self, cx: &mut EventContext<'_>, key: &str) {
-        if let Ok(path) = ComponentPath::parse(self.path) {
-            cx.call(
-                ACTIVATE_CALL,
-                vec![
-                    serde_json::Value::String(path.markup_id()),
-                    serde_json::Value::String(key.to_owned()),
-                ],
-            );
-        }
+    /// shown, as [`DesktopState::activate`] does in the state, which the handler calls too.
+    pub fn activate(&self, cx: &mut EventContext<'_>, key: &str) {
+        let key = key.to_owned();
+        cx.call_on(self.desktop.clone(), ACTIVATE_CALL, move |id| {
+            vec![id.into(), key.as_str().into()]
+        });
     }
 }
