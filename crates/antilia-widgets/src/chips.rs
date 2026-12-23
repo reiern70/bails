@@ -183,7 +183,8 @@ impl<L, T, M, K> Chips<L, T, M, K> {
         self
     }
 
-    /// The same chips, each of whose values `validator` checks too, once it is converted.
+    /// The same chips, each of whose values `validator` checks too, once it is converted. The box to type in takes no
+    /// more characters than its [bounds](Validator::text_bounds) say, unless the chips take only their suggestions.
     pub fn validator(mut self, validator: impl Validator<T> + 'static) -> Self {
         self.validators.push(Box::new(validator));
         self
@@ -197,6 +198,15 @@ impl<L, T, M, K> Chips<L, T, M, K> {
 }
 
 impl<L, T, M, K> Chips<L, T, M, K> {
+    /// The most characters the box to type in takes: the validators' where it takes a value, [`MAX_TERM`] where it only
+    /// searches the suggestions.
+    fn most(&self, free: bool) -> usize {
+        let validators = self.validators.iter().filter(|_| free);
+        validators
+            .filter_map(|validator| validator.text_bounds().max_length)
+            .fold(MAX_TERM, usize::min)
+    }
+
     /// The texts of the suggestions in `state`.
     fn suggested<S, U>(&self, state: &S) -> Vec<String>
     where
@@ -264,7 +274,7 @@ where
                 free: options.free,
             },
             min_length: options.min_length.unwrap_or(0),
-            max_length: MAX_TERM,
+            max_length: self.most(options.free),
             bounds: TextBounds::default(),
             submit: false,
             tells: false,
