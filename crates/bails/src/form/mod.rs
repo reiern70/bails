@@ -331,9 +331,10 @@ pub use convert::{Convert, Converter, TypeConverter};
 pub use disabled::DisabledValues;
 pub use disabled::{DisabledWhen, NeverDisabled};
 pub use editable::{EDITABLE_LABEL_CLASS, EDITABLE_LABEL_EMPTY_CLASS, EditableLabel};
-pub use feedback::{Feedback, FeedbackPanel, Level, Message, MessageFilter, MessageText};
+pub use feedback::{EventMessages, Feedback, FeedbackPanel, Level, Message, MessageFilter, MessageText};
 pub(crate) use feedback::{
-    NEXT_PAGE_MESSAGES, Naming, PagePanels, Panels, PlainFeedback, TextFeedback, no_panel_shows,
+    MessagesOf, NEXT_PAGE_MESSAGES, Naming, PagePanels, Panels, PlainFeedback, TextFeedback, has_messages,
+    no_panel_shows,
 };
 pub use fields::{
     CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, PasswordField, TEXT_AREA_MAX_LENGTH,

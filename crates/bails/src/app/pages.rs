@@ -43,8 +43,8 @@ use crate::component::shown;
 use crate::download::Ordered;
 use crate::event::{ByHandle, Removal, Sought};
 use crate::form::{
-    Feedback, FormPart, Message, Outside, PagePanels, Panels, PlainFeedback, SentTwice, TextFeedback, outside_button,
-    outside_path, warn_unshown,
+    Feedback, FormPart, Message, MessagesOf, NEXT_PAGE_MESSAGES, Outside, PagePanels, Panels, PlainFeedback, SentTwice,
+    TextFeedback, has_messages, outside_button, outside_path, warn_unshown,
 };
 use crate::given::Given;
 use crate::handle::{Address, Handle};
@@ -772,6 +772,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 .as_mut()
                 .map(|requested| std::mem::take(&mut requested.visits))
                 .unwrap_or_default();
+            let for_messages = requested
+                .as_mut()
+                .map(|requested| std::mem::take(&mut requested.for_messages))
+                .unwrap_or_default();
             let by_handle = requested
                 .as_mut()
                 .map(|requested| std::mem::take(&mut requested.by_handle))
@@ -925,6 +929,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             for path in removals::<P>(app, route, exchange, &stored, wanted.take_removing()).await? {
                 wanted.remove(path);
             }
+            for_event_messages::<P>(&mut wanted, for_messages, &page, &feedback, &cx)?;
             let updated: Vec<ComponentPath> = wanted.updates().cloned().collect();
             let root = built::<P>(
                 &page,
@@ -1968,6 +1973,35 @@ fn by_visits<P: DataPage>(
     }
     crate::configure::forget();
     Ok(wanted)
+}
+
+/// Adds to `wanted` the components that asked to render when the event left `feedback` they show (#1528), unless a
+/// panel `wanted` renders shows it.
+fn for_event_messages<P: DataPage>(
+    wanted: &mut Wanted,
+    asked: Vec<(ComponentPath, MessagesOf)>,
+    page: &Loaded<P::State, P::Data>,
+    feedback: &Feedback,
+    cx: &PageContext<'_>,
+) -> Result<()> {
+    if feedback.messages().is_empty() || asked.iter().all(|(path, _)| wanted.renders(path)) {
+        return Ok(());
+    }
+    crate::configure::forget();
+    let kept = Message::of_next_page(cx.peek_next_page(NEXT_PAGE_MESSAGES));
+    let root = P::build(page);
+    for (path, of) in asked {
+        if wanted.renders(&path) {
+            continue;
+        }
+        let rendered: Vec<ComponentPath> = wanted.updates().cloned().collect();
+        let panels = Panels::of_page(root.as_ref(), page, (cx.locale().clone(), cx.style())).rendered(&rendered);
+        if has_messages(&panels, &path, &of, feedback, &kept)? {
+            wanted.add_for_messages(path);
+        }
+    }
+    crate::configure::forget();
+    Ok(())
 }
 
 /// Runs the presence hooks of the components an event removed from the page, added to it or brought back to it (#766):

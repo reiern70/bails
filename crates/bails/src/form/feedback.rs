@@ -962,6 +962,52 @@ pub(crate) fn no_panel_shows(
     messages
 }
 
+/// The messages an event left, as a component that shows some of them sees them before its Ajax answer renders
+/// (#1528): see [`EventContext::add_self_for_messages`](crate::EventContext::add_self_for_messages).
+pub struct EventMessages<'a> {
+    messages: &'a [Message],
+    path: &'a ComponentPath,
+    page: &'a dyn PagePanels,
+}
+
+/// Gives those of the messages an event left that a component shows.
+pub(crate) type MessagesOf = Box<dyn Fn(&EventMessages<'_>) -> Result<Vec<Message>> + Send + Sync>;
+
+impl<'a> EventMessages<'a> {
+    /// The messages of the event, in order, the errors of the input a form refused too.
+    pub fn messages(&self) -> &'a [Message] {
+        self.messages
+    }
+
+    /// The path of the component that asked.
+    pub fn path(&self) -> &'a ComponentPath {
+        self.path
+    }
+
+    /// The path of the component that carries `handle`, nearest to the one that asked, as
+    /// [`RenderContext::path_of`](crate::RenderContext::path_of) finds it while that one renders.
+    pub fn path_of(&self, handle: &Handle) -> Result<ComponentPath> {
+        handle.one(&self.page.carriers(*handle)?, self.path)
+    }
+}
+
+/// Whether the component at `path` shows, as `of` tells, some message of `feedback` that no panel of `page` does, when
+/// those `kept` for the next page are shown before them (#1528).
+pub(crate) fn has_messages(
+    page: &dyn PagePanels,
+    path: &ComponentPath,
+    of: &MessagesOf,
+    feedback: &Feedback,
+    kept: &[Message],
+) -> Result<bool> {
+    let messages = of(&EventMessages {
+        messages: feedback.messages(),
+        path,
+        page,
+    })?;
+    Ok(!messages.is_empty() && !no_panel_shows(page.all()?, messages, feedback, kept).is_empty())
+}
+
 /// Finds the feedback panels a page shows, for a [fenced](FeedbackPanel::fenced) one (#949) and for what shows the
 /// messages no panel does (#1211), and the components a [handle](crate::Handle) names while the page renders (#1376).
 pub(crate) trait PagePanels: Sync {
