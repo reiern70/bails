@@ -179,6 +179,40 @@ impl Page for ContractPage {
     }
 }
 
+#[template("templates/dropdown_contract_none.html")]
+struct ContractNoneView;
+
+/// A page whose drop-down has a text for no choice, as the contract's fixture.
+struct ContractNonePage;
+
+impl Page for ContractNonePage {
+    type Params = ();
+    type State = Pizza;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Pizza> {
+        Ok(Pizza::default())
+    }
+
+    fn build(_pizza: &Pizza) -> Box<dyn Component<Pizza>> {
+        Box::new(ContractNoneView {
+            form: Form::new(contract_none_view::Form {
+                size: Dropdown::new(lens!(Pizza => size), pizza_sizes)
+                    .renderer((
+                        |size: &String| size.clone(),
+                        |size: &String| {
+                            if size.is_empty() {
+                                "Choose One".to_owned()
+                            } else {
+                                size.clone()
+                            }
+                        },
+                    ))
+                    .required(),
+            }),
+        })
+    }
+}
+
 fn app() -> App {
     let texts = Texts::builder()
         .add("en", "")
@@ -189,6 +223,7 @@ fn app() -> App {
     App::builder()
         .mount::<OrderPage>("/order")
         .mount::<ContractPage>("/contract")
+        .mount::<ContractNonePage>("/contract-none")
         .mount::<TripPage>("/trip")
         .texts(texts)
         .widgets()
@@ -523,10 +558,11 @@ async fn the_form_works_without_the_client() {
 
 /// The states the server writes, each with a fixture of the contract and the drop-down of the page that is it; the
 /// others, `open`, `filtered` and `no-match`, are the module's, which the browser test checks.
-const WRITTEN: [(&str, &str, &str); 7] = [
+const WRITTEN: [(&str, &str, &str); 8] = [
     ("closed", "closed.html", "#sauce"),
     ("closed", "closed-groups.html", "#drink"),
     ("placeholder", "placeholder.html", "#size"),
+    ("placeholder", NONE_TEXT, "#size"),
     ("several", "several.html", "#toppings"),
     ("several", "several-disabled-option.html", "#extras"),
     ("disabled", "disabled.html", "#locked"),
@@ -535,34 +571,35 @@ const WRITTEN: [(&str, &str, &str); 7] = [
 
 /// The states the module leaves the drop-downs in.
 const SHOWN: [&str; 3] = ["open", "filtered", "no-match"];
-/// The fixtures Bails does not write yet: a none option with a text of its own (#441).
-const NOT_YET: [&str; 1] = ["placeholder-none-text.html"];
+/// The fixture of [`ContractNonePage`]; the others are of [`ContractPage`].
+const NONE_TEXT: &str = "placeholder-none-text.html";
 
-async fn contract_page() -> String {
+async fn contract_page<P: Page<Params = ()>>() -> String {
     let mut tester = Tester::new(app());
-    tester.start::<ContractPage>(()).await;
+    tester.start::<P>(()).await;
     tester.html().to_owned()
 }
 
 #[tokio::test]
 async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanced_widgets() {
     let contract = markup_contract::contract("dropdown");
-    let html = contract_page().await;
+    let html = contract_page::<ContractPage>().await;
+
+    let none_text = contract_page::<ContractNonePage>().await;
 
     for (state, fixture, element) in WRITTEN {
+        let page = if fixture == NONE_TEXT { &none_text } else { &html };
         assert_eq!(
-            markup_contract::check(&contract, state, fixture, &html, element),
+            markup_contract::check(&contract, state, fixture, page, element),
             Vec::<String>::new(),
-            "{state}: {fixture} in {html}"
+            "{state}: {fixture} in {page}"
         );
     }
     let written: BTreeSet<(&str, &str)> = WRITTEN.iter().map(|(state, fixture, _)| (*state, *fixture)).collect();
     for (state, expected) in &contract.states {
         for fixture in &expected.fixtures {
             assert!(
-                SHOWN.contains(&state.as_str())
-                    || NOT_YET.contains(&fixture.as_str())
-                    || written.contains(&(state.as_str(), fixture.as_str())),
+                SHOWN.contains(&state.as_str()) || written.contains(&(state.as_str(), fixture.as_str())),
                 "the contract's {state}: {fixture} is checked"
             );
         }
@@ -572,7 +609,7 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
 #[tokio::test]
 async fn a_drop_down_that_breaks_the_contract_fails_its_check() {
     let contract = markup_contract::contract("dropdown");
-    let html = contract_page().await;
+    let html = contract_page::<ContractPage>().await;
     let check = |page: &str| markup_contract::check(&contract, "closed", "closed.html", page, "#sauce");
 
     assert_eq!(
