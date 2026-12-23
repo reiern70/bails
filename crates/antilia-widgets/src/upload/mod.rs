@@ -119,12 +119,15 @@ use std::collections::HashSet;
 use std::fmt;
 use std::io::{self, Read};
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use bails::handle::Address;
-use bails::{AppBuilder, EventContext, NamedRef, SessionKey};
+use bails::{AppBuilder, BodyStream, EventContext, NamedRef, SessionKey};
+use bytes::Bytes;
+use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 
 pub use field::{GRANT_SUFFIX, UploadField, pause_uploads, resume_uploads};
@@ -193,6 +196,7 @@ pub struct Uploads {
 
 struct Inner {
     store: Box<dyn UploadStore>,
+    wrap: Option<WrapChunk>,
     key: [u8; 32],
     expiry: Duration,
     owner_expiry: Duration,
@@ -230,6 +234,7 @@ impl Uploads {
     pub fn builder(store: impl UploadStore) -> UploadsBuilder {
         UploadsBuilder {
             store: Box::new(store),
+            wrap: None,
             key: None,
             expiry: Duration::from_secs(60 * 60),
             owner_expiry: None,
@@ -409,6 +414,15 @@ impl Uploads {
         Ok(Ok(room))
     }
 
+    /// `body`, a chunk of the upload of `record`, as the application [wraps](UploadsBuilder::wrap_chunks) it.
+    pub(crate) fn wrapped(&self, body: BodyStream, record: &UploadRecord) -> ChunkBody {
+        let body: ChunkBody = Box::pin(body);
+        match &self.inner.wrap {
+            Some(wrap) => wrap(body, record),
+            None => body,
+        }
+    }
+
     pub(crate) fn key(&self) -> &[u8; 32] {
         &self.inner.key
     }
@@ -502,9 +516,16 @@ impl Refusal {
     }
 }
 
+/// The body of a chunk as it comes, which [`UploadsBuilder::wrap_chunks`] wraps.
+pub type ChunkBody = Pin<Box<dyn Stream<Item = bails::Result<Bytes>> + Send>>;
+
+/// What wraps the body of each chunk.
+type WrapChunk = Box<dyn Fn(ChunkBody, &UploadRecord) -> ChunkBody + Send + Sync>;
+
 /// Builds [`Uploads`].
 pub struct UploadsBuilder {
     store: Box<dyn UploadStore>,
+    wrap: Option<WrapChunk>,
     key: Option<[u8; 32]>,
     expiry: Duration,
     owner_expiry: Option<Duration>,
@@ -583,6 +604,38 @@ impl UploadsBuilder {
         self
     }
 
+    /// Wraps the body of each chunk the uploader sends, as it comes, to count, check, slow down or break it off:
+    /// `wrap` gets the body and the record of its upload, and gives the body to read in its place. At its first error
+    /// nothing more is read, the bytes it gave before are kept, from which the uploader goes on, and the error is the
+    /// answer: one of kind [`Internal`](bails::ErrorKind::Internal) lets the uploader try again. Files a form sends
+    /// whole are not wrapped.
+    ///
+    /// ```
+    /// use antilia_widgets::upload::{DiskStore, Uploads};
+    /// use futures_util::StreamExt;
+    /// use std::sync::Arc;
+    /// use std::sync::atomic::{AtomicUsize, Ordering};
+    ///
+    /// # let folder = std::env::temp_dir().join("bails-wrap-chunks");
+    /// let received = Arc::new(AtomicUsize::new(0));
+    /// let count = received.clone();
+    /// let uploads = Uploads::builder(DiskStore::new(folder)?)
+    ///     .wrap_chunks(move |body, _record| {
+    ///         let count = count.clone();
+    ///         Box::pin(body.inspect(move |piece| {
+    ///             if let Ok(bytes) = piece {
+    ///                 count.fetch_add(bytes.len(), Ordering::Relaxed);
+    ///             }
+    ///         }))
+    ///     })
+    ///     .build();
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn wrap_chunks(mut self, wrap: impl Fn(ChunkBody, &UploadRecord) -> ChunkBody + Send + Sync + 'static) -> Self {
+        self.wrap = Some(Box::new(wrap));
+        self
+    }
+
     /// The uploads.
     pub fn build(self) -> Uploads {
         let key = self.key.unwrap_or_else(|| {
@@ -593,6 +646,7 @@ impl UploadsBuilder {
         Uploads {
             inner: Arc::new(Inner {
                 store: self.store,
+                wrap: self.wrap,
                 key,
                 expiry: self.expiry,
                 owner_expiry: self.owner_expiry.unwrap_or(self.expiry),

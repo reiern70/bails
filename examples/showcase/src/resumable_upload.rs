@@ -8,11 +8,12 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use antilia_widgets::ThrottlePanel;
-use antilia_widgets::upload::{DiskStore, Owner, Upload, UploadField, UploadId, UploadRecord, UploadStore, Uploads};
+use antilia_widgets::upload::{ChunkBody, DiskStore, Owner, Upload, UploadField, UploadId, UploadStore, Uploads};
 use bails::{
-    Args, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, Link, ListView, Page, PageContext,
-    Result, SessionKey, template,
+    Args, CheckBox, Component, ComponentExt, Container, Error, ErrorKind, EventContext, Form, Label, Link, ListView,
+    Page, PageContext, Result, SessionKey, template,
 };
+use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -328,72 +329,38 @@ fn breaks(session: &str) -> bool {
         .is_some_and(|sessions| sessions.contains(session))
 }
 
-/// The uploads of the showcase, in a folder of the system's temporary one.
+/// The uploads of the showcase, in a folder of the system's temporary one, which break off one chunk in three of the
+/// sessions that asked for it, after part of its bytes.
 pub fn uploads(folder: &Path) -> io::Result<Uploads> {
-    let store = DiskStore::new(folder)?;
-    Ok(Uploads::builder(Breaking {
-        store,
-        chunks: AtomicU64::new(0),
-    })
-    .chunk_size(CHUNK_SIZE)
-    .expiry(EXPIRY)
-    .max_unfinished(MAX_UNFINISHED)
-    .max_unfinished_bytes(MAX_UNFINISHED_BYTES)
-    .max_total_bytes(MAX_TOTAL_BYTES)
-    .build())
+    let chunks = AtomicU64::new(0);
+    Ok(Uploads::builder(DiskStore::new(folder)?)
+        .wrap_chunks(move |body, record| {
+            let coming = (record.length - record.offset).min(CHUNK_SIZE);
+            let broken =
+                coming > 128 * 1024 && breaks(&record.session) && chunks.fetch_add(1, Ordering::Relaxed) % 3 == 2;
+            if broken { broken_off(body, coming / 2) } else { body }
+        })
+        .chunk_size(CHUNK_SIZE)
+        .expiry(EXPIRY)
+        .max_unfinished(MAX_UNFINISHED)
+        .max_unfinished_bytes(MAX_UNFINISHED_BYTES)
+        .max_total_bytes(MAX_TOTAL_BYTES)
+        .build())
 }
 
-/// A store that breaks off one chunk in three of the sessions that asked for it, after part of its bytes.
-struct Breaking {
-    store: DiskStore,
-    chunks: AtomicU64,
-}
-
-impl UploadStore for Breaking {
-    fn create(&self, record: &UploadRecord) -> io::Result<()> {
-        self.store.create(record)
-    }
-
-    fn record(&self, id: &UploadId) -> io::Result<Option<UploadRecord>> {
-        self.store.record(id)
-    }
-
-    fn update(&self, record: &UploadRecord) -> io::Result<()> {
-        self.store.update(record)
-    }
-
-    fn write(&self, id: &UploadId, offset: u64, bytes: &[u8]) -> io::Result<()> {
-        let broken = bytes.len() > 128 * 1024
-            && self.store.record(id)?.is_some_and(|record| breaks(&record.session))
-            && self.chunks.fetch_add(1, Ordering::Relaxed) % 3 == 2;
-        if broken {
-            self.store.write(id, offset, &bytes[..bytes.len() / 2])?;
-            return Err(io::Error::other("The demo broke the connection off"));
+/// `body`, broken off after `left` bytes, as a connection does.
+fn broken_off(body: ChunkBody, left: u64) -> ChunkBody {
+    Box::pin(stream::unfold((body, left), |(mut body, left)| async move {
+        if left == 0 {
+            let error = Error::new(ErrorKind::Internal, "The demo broke the connection off");
+            return Some((Err(error), (body, 0)));
         }
-        self.store.write(id, offset, bytes)
-    }
-
-    fn read(&self, id: &UploadId, offset: u64, len: usize) -> io::Result<Vec<u8>> {
-        self.store.read(id, offset, len)
-    }
-
-    fn open(&self, id: &UploadId) -> io::Result<Box<dyn Read + Send>> {
-        self.store.open(id)
-    }
-
-    fn persist(&self, id: &UploadId, to: &Path) -> io::Result<()> {
-        self.store.persist(id, to)
-    }
-
-    fn delete(&self, id: &UploadId) -> io::Result<()> {
-        self.store.delete(id)
-    }
-
-    fn records(&self) -> io::Result<Vec<UploadRecord>> {
-        self.store.records()
-    }
-
-    fn free_space(&self) -> io::Result<Option<u64>> {
-        self.store.free_space()
-    }
+        let mut piece = body.next().await?;
+        let mut rest = left;
+        if let Ok(bytes) = &mut piece {
+            bytes.truncate(usize::try_from(left).unwrap_or(usize::MAX));
+            rest -= bytes.len() as u64;
+        }
+        Some((piece, (body, rest)))
+    }))
 }

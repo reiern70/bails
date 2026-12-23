@@ -2599,7 +2599,7 @@ async fn a_chunk_broken_off_is_sent_again_from_where_the_server_got() {
     tester.fire_with("breaking", "change", &[("breaking", "on")]).await;
     let mut uploader = Uploader::of(&tester, "form:uploads");
     let chunk = vec![7; 256 * 1024];
-    let length = 4 * chunk.len() as u64;
+    let length = 3 * chunk.len() as u64;
     let url = uploader.started(length, "large.bin").await;
     let mut offset = 0;
     for _ in 0..2 {
@@ -2613,15 +2613,12 @@ async fn a_chunk_broken_off_is_sent_again_from_where_the_server_got() {
         uploader.patch(&url, offset, &chunk).await.status,
         StatusCode::INTERNAL_SERVER_ERROR
     );
+    offset += chunk.len() as u64 / 2;
     let told = uploader.head(&url).await;
     assert_eq!(told.header("upload-offset"), Some(offset.to_string().as_str()));
-    for _ in 0..2 {
-        assert_eq!(
-            uploader.patch(&url, offset, &chunk).await.status,
-            StatusCode::NO_CONTENT
-        );
-        offset += chunk.len() as u64;
-    }
+    let rest = uploader.patch(&url, offset, &chunk[chunk.len() / 2..]).await;
+    assert_eq!(rest.status, StatusCode::NO_CONTENT);
+    assert_eq!(rest.header("upload-offset"), Some(length.to_string().as_str()));
 
     let checked = |tester: &Tester| {
         let breaking = tester.element("breaking").expect("the check box");

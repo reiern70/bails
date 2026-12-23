@@ -20,7 +20,7 @@ ammonia = ["dep:ammonia"]
 # LanguageTool asked by the proofreader over plain HTTP to a server of the application's (#570).
 # The saved views of CRUD panels in a table of the application's database, through bails-sqlx (#903).
 sqlx = ["dep:bails-sqlx"]
-languagetool = ["dep:bytes", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio"]
+languagetool = ["dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio"]
 
 [dependencies]
 ammonia = { workspace = true, optional = true }
@@ -28,7 +28,7 @@ ammonia = { workspace = true, optional = true }
 bails = { workspace = true, features = ["formats"] }
 bails-sqlx = { workspace = true, optional = true }
 base64.workspace = true
-bytes = { workspace = true, optional = true }
+bytes.workspace = true
 # The time field's times and the zoned date picker's moments and zones (#370, #371).
 chrono.workspace = true
 fs4.workspace = true
