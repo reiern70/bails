@@ -141,7 +141,7 @@ fn kind(rust: &RustType, schemas: &[(&SchemaPlan, Vec<Page<'_>>)]) -> String {
         RustType::Decimal => "Decimal",
         RustType::Text => "Text",
         RustType::Date => "Date",
-        RustType::Time => "Time",
+        RustType::Time | RustType::TimeSpan => "Time",
         RustType::Timestamp => "Timestamp",
         RustType::TimestampTz => "Moment",
         RustType::Uuid => "Uuid",

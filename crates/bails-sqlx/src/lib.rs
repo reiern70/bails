@@ -245,6 +245,8 @@ mod dialect;
 #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 pub mod records;
 mod sql;
+#[cfg(feature = "mysql")]
+mod time_span;
 pub mod views;
 
 use std::collections::VecDeque;
@@ -281,6 +283,8 @@ pub use dialect::Sqlite;
 pub use dialect::{Dialect, SessionSaving, SessionTaking, Spending, SpentStatements};
 pub use sql::Sql;
 pub use sqlx;
+#[cfg(feature = "mysql")]
+pub use time_span::{NotATimeSpan, TimeSpan};
 
 use dialect::COLUMNS;
 use sql::Value;
