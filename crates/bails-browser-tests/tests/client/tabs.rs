@@ -6,11 +6,12 @@
 //! moved through by the pointer and the keys; and Home and End choose the first and the last tab. The page the module
 //! leaves keeps the states of the contract of `@antilia/rendered` (#400).
 
-use antilia_widgets::tabs::{Design, Orientation};
+use antilia_widgets::tabs::{Closing, Design, Orientation, TabsAt};
 use antilia_widgets::{Tabs, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::{
-    App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, Texts, lens, template,
+    App, Component, ComponentExt, Container, Label, Link, ListView, Mode, Page, PageContext, Result, Texts, lens,
+    template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
@@ -594,4 +595,119 @@ async fn the_page_the_module_leaves_keeps_the_states_of_the_contract_of_advanced
     assert_eq!(broken(&html, "loading", "loading.html"), Vec::<String>::new(), "{html}");
     tab.wait_for("byPath('reports:stock').textContent === '40'").await;
     browser.close().await;
+}
+
+#[template("tabs_closed.html")]
+struct ClosedView;
+
+#[derive(Serialize, Deserialize)]
+struct Files {
+    file: String,
+    files: Vec<String>,
+}
+
+struct ClosedPage;
+
+impl Page for ClosedPage {
+    type Params = ();
+    type State = Files;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Files> {
+        Ok(Files {
+            file: String::new(),
+            files: ["a", "b", "c", "d", "e"].map(str::to_owned).to_vec(),
+        })
+    }
+
+    fn build(_files: &Files) -> Box<dyn Component<Files>> {
+        Box::new(ClosedView {
+            several: Link::new(|files: &mut Files, cx| {
+                files.files.retain(|file| file != "a" && file != "d");
+                TabsAt::new("tabs").remove(cx, "a");
+                TabsAt::new("tabs").remove(cx, "d");
+            }),
+            reopen: Link::new(|files: &mut Files, cx| {
+                files.files.insert(0, "b".to_owned());
+                TabsAt::new("tabs").insert(cx, "b", files.files.get(1).map(String::as_str));
+            }),
+            tabs: Tabs::new("file", lens!(Files => file))
+                .listed("file")
+                .closing(
+                    |_: &Files, _| true,
+                    |files: &mut Files, _, closing: Closing<'_>| files.files.retain(|file| file != closing.tab),
+                )
+                .with_children(closed_view::Tabs {
+                    file: ListView::new(
+                        |files: &Files| files.files.clone(),
+                        |key: String| closed_view::tabs::File {
+                            done: Link::new(move |files: &mut Files, cx| {
+                                files.files.retain(|file| *file != key);
+                                TabsAt::new("tabs").remove(cx, &key);
+                            }),
+                        },
+                    ),
+                }),
+        })
+    }
+}
+
+/// Waits until the tabs are `keys`, with a panel each and nothing else among the panels, and `chosen` is chosen.
+async fn left(tab: &Tab, keys: &str, chosen: &str) {
+    tab.wait_for(&format!(
+        "[...document.querySelectorAll('.antilia-tabs-list > .antilia-tab')].map((tab) => tab.dataset.tab).join() \
+             === '{keys}' && \
+         [...document.querySelector('.antilia-tabs-panels').children].map((panel) => panel.dataset.tab).join() \
+             === '{keys}' && \
+         [...document.querySelectorAll('.antilia-tabs-panel')]\
+             .every((panel) => panel.hidden === (panel.dataset.tab !== '{chosen}'))"
+    ))
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_panel_of_a_closed_tab_leaves_the_page_and_the_focus_goes_to_the_tab_beside() {
+    let texts = Texts::builder()
+        .add("en", "a = A\nb = B\nc = C\nd = D\ne = E\n")
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<ClosedPage>("/tabs")
+        .widgets()
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    let server = Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/tabs")).await;
+    tab.wait_for("window.Bails !== undefined && document.readyState === 'complete'")
+        .await;
+    left(&tab, "a,b,c,d,e", "a").await;
+    tab.click("[id=\"bails-tabs-tab-b\"]").await;
+    left(&tab, "a,b,c,d,e", "b").await;
+
+    // Closed by its button: the focus goes from it to the tab after, though the server chooses the first.
+    tab.click("[data-tab=\"b\"] > .antilia-tab-close").await;
+    left(&tab, "a,c,d,e", "c").await;
+    tab.wait_for("document.activeElement.id === 'bails-tabs-tab-c'").await;
+
+    // Closed from within its panel: the same, and the client does not make the panels take the focus.
+    tab.click(&by_path("tabs:c:done")).await;
+    left(&tab, "a,d,e", "d").await;
+    tab.wait_for("document.activeElement.id === 'bails-tabs-tab-d'").await;
+    assert!(!tab.has(".antilia-tabs-panels[tabindex]").await);
+
+    // Two in one answer, the one chosen among them; the focus outside stays.
+    tab.click(&by_path("several")).await;
+    left(&tab, "e", "e").await;
+    assert!(
+        tab.eval::<bool>("document.activeElement === byPath('several')").await,
+        "the focus stays where it was"
+    );
+
+    // A tab opened again goes to its place.
+    tab.click(&by_path("reopen")).await;
+    left(&tab, "b,e", "e").await;
+    assert!(browser.take_violations().is_empty());
 }
