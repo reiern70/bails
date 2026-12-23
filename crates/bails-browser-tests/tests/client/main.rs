@@ -48,6 +48,7 @@ mod data_view;
 mod date_picker;
 mod debug;
 mod default_button;
+mod desktop;
 mod dialog;
 mod download_button;
 mod downloads;

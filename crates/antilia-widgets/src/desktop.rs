@@ -17,7 +17,8 @@
 //!
 //! A child that is a list, named by [`Desktop::launched`], holds the windows the launcher of the taskbar opens, a row
 //! for each, keyed as the window: kinds of windows the page registers with [`Desktop::kind`]. Closing one of them
-//! takes it out of the state.
+//! takes it out of the state. A handler closes one, or one of the page's own, with [`DesktopState::close`] and
+//! [`DesktopAt::close`].
 //!
 //! The desktop keeps where its windows are, how large, whether minimized, maximized, folded or closed and in which
 //! pane, the panes, the one shown, the window in front, the side of the taskbar and whether the desktop fills the page
@@ -63,6 +64,9 @@ pub const DISPOSE_EVENT: &str = "dispose";
 
 /// The function of the module that brings a window to the front, which [`DesktopAt::activate`] calls.
 pub const ACTIVATE_CALL: &str = "antilia-desktop-activate";
+
+/// The function of the module that closes a window without asking, which [`DesktopAt::close`] calls.
+pub const CLOSE_CALL: &str = "antilia-desktop-close";
 
 /// The id of the pane every desktop has, which cannot be removed.
 pub const DEFAULT_PANE: &str = "0";
@@ -257,7 +261,7 @@ pub struct WindowState {
     pub folded: bool,
     /// Whether it is closed, to be opened again from the menu of the taskbar.
     pub closed: bool,
-    /// The id of its pane.
+    /// The id of its pane; empty for the one it starts in.
     pub pane: String,
 }
 
@@ -371,11 +375,35 @@ impl DesktopState {
         let mut window = self.windows.remove(index);
         window.closed = false;
         window.minimized = false;
-        if !window.pane.is_empty() {
-            self.pane = window.pane.clone();
+        if window.pane.is_empty() {
+            window.pane = self.shown_pane().to_owned();
         }
+        self.pane = window.pane.clone();
         self.windows.push(window);
         self.front = Some(key.to_owned());
+    }
+
+    /// Closes window `key`: one the launcher opened leaves the state, one of the page's own is marked closed, to be
+    /// opened again from the menu of the taskbar. The window behind it comes to the front.
+    pub fn close(&mut self, key: &str) {
+        if self.launched.iter().any(|launched| launched.key == key) {
+            self.launched.retain(|launched| launched.key != key);
+            self.windows.retain(|window| window.key != key);
+        } else if let Some(window) = self.windows.iter_mut().find(|window| window.key == key) {
+            window.closed = true;
+        } else {
+            self.windows.insert(
+                0,
+                WindowState {
+                    key: key.to_owned(),
+                    closed: true,
+                    ..WindowState::default()
+                },
+            );
+        }
+        if self.front.as_deref() == Some(key) {
+            self.front = None;
+        }
     }
 }
 
@@ -519,13 +547,16 @@ impl DesktopWindow {
         self.title.as_deref().unwrap_or(&self.key)
     }
 
-    /// Its state as it starts, in `pane` when it names none.
-    fn initial(&self, key: &str, panes: &[DesktopPane]) -> WindowState {
-        let pane = self
-            .pane
+    /// The pane it starts in, the default one when `panes` lacks its own.
+    fn first_pane(&self, panes: &[DesktopPane]) -> &str {
+        self.pane
             .as_deref()
             .filter(|pane| panes.iter().any(|known| known.id == *pane))
-            .unwrap_or(DEFAULT_PANE);
+            .unwrap_or(DEFAULT_PANE)
+    }
+
+    /// Its state as it starts.
+    fn initial(&self, key: &str, panes: &[DesktopPane]) -> WindowState {
         WindowState {
             key: key.to_owned(),
             x: self.x,
@@ -533,7 +564,7 @@ impl DesktopWindow {
             width: self.width,
             height: self.height,
             minimized: self.minimized && self.minimizable,
-            pane: pane.to_owned(),
+            pane: self.first_pane(panes).to_owned(),
             ..WindowState::default()
         }
     }
@@ -542,6 +573,8 @@ impl DesktopWindow {
     fn kept(&self, kept: &WindowState, panes: &[DesktopPane], launched: bool) -> WindowState {
         let pane = if panes.iter().any(|pane| pane.id == kept.pane) {
             kept.pane.clone()
+        } else if kept.pane.is_empty() {
+            self.first_pane(panes).to_owned()
         } else {
             DEFAULT_PANE.to_owned()
         };
@@ -554,7 +587,7 @@ impl DesktopWindow {
             minimized: kept.minimized && self.minimizable,
             maximized: kept.maximized && self.maximizable,
             folded: kept.folded && self.foldable,
-            closed: kept.closed && self.closable && !launched,
+            closed: kept.closed && !launched,
             pane,
         }
     }
@@ -844,6 +877,17 @@ where
                 .is_some_and(|component| component.is_visible(state))
     }
 
+    /// Whether `key` names a window the launcher opened that is closed since: the browser may still send it.
+    fn is_gone(&self, key: &str, state: &S, kept: &DesktopState) -> bool {
+        let opened = self.kinds.iter().any(|kind| {
+            key.strip_prefix(kind.key.as_ref())
+                .and_then(|rest| rest.strip_prefix('-'))
+                .and_then(|number| number.parse::<u32>().ok())
+                .is_some_and(|number| (1..=kept.next).contains(&number))
+        });
+        opened && !self.knows(key, state, kept)
+    }
+
     fn spec_for(&self, key: &str, kept: &DesktopState) -> (Cow<'_, DesktopWindow>, bool) {
         match kept.launched.iter().find(|launched| launched.key == key) {
             Some(launched) => (self.kind_of(launched), true),
@@ -884,6 +928,9 @@ where
             let mut windows = Vec::with_capacity(sent.len());
             let mut disposed = Vec::new();
             for window in sent {
+                if self.is_gone(&window.key, state, &desktop) {
+                    continue;
+                }
                 if !seen.insert(window.key.clone()) || !self.knows(&window.key, state, &desktop) {
                     return Err(bad(format!("the desktop has no window `{}`", window.key)));
                 }
@@ -895,7 +942,9 @@ where
                     disposed.push(window.key.clone());
                     continue;
                 }
-                let kept = window.kept(&spec)?;
+                let mut kept = window.kept(&spec)?;
+                // The user closes no window that is not closable, but a handler may have.
+                kept.closed &= spec.closable || desktop.window(&kept.key).is_some_and(|window| window.closed);
                 windows.push(spec.kept(&kept, &panes, launched));
             }
             for old in &desktop.windows {
@@ -912,7 +961,7 @@ where
             }
         }
         if let Some(front) = fields.get("front") {
-            desktop.front = if front.is_empty() {
+            desktop.front = if front.is_empty() || self.is_gone(front, state, &desktop) {
                 None
             } else if desktop.windows.iter().any(|window| window.key == front) {
                 Some(front.to_owned())
@@ -1014,14 +1063,14 @@ where
     fn dispose(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
         let key = event.form().get("window").unwrap_or_default().to_owned();
         let mut desktop = self.kept(state);
+        if self.is_gone(&key, state, &desktop) {
+            cx.keep_page();
+            return Ok(());
+        }
         if !desktop.launched.iter().any(|launched| launched.key == key) {
             return Err(bad(format!("the desktop launched no window `{key}`")));
         }
-        desktop.launched.retain(|launched| launched.key != key);
-        desktop.windows.retain(|window| window.key != key);
-        if desktop.front.as_deref() == Some(key.as_str()) {
-            desktop.front = None;
-        }
+        desktop.close(&key);
         *self.state_mut(state)? = desktop;
         self.add_taskbar(cx)?;
         self.changed(state, cx);
@@ -2090,6 +2139,17 @@ impl DesktopAt {
     pub fn activate(&self, cx: &mut EventContext<'_>, key: &str) {
         let key = key.to_owned();
         cx.call_on(self.desktop.clone(), ACTIVATE_CALL, move |id| {
+            vec![id.into(), key.as_str().into()]
+        });
+    }
+
+    /// Closes window `key` in the browser, without asking, as [`DesktopState::close`] does in the state, which the
+    /// handler calls too: one the launcher opened leaves the page, one of the page's own is hidden. The window behind
+    /// it comes to the front, and the taskbar is rendered again. [`Desktop::on_change`] does not run for it.
+    pub fn close(&self, cx: &mut EventContext<'_>, key: &str) {
+        cx.add_inside(self.desktop.clone(), TASKBAR);
+        let key = key.to_owned();
+        cx.call_on(self.desktop.clone(), CLOSE_CALL, move |id| {
             vec![id.into(), key.as_str().into()]
         });
     }
