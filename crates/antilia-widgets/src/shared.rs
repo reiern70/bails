@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use bails::handle::Address;
-use bails::{ComponentPath, EventContext, Handle, Lens, RenderContext, Result};
+use bails::{ComponentPath, Error, ErrorKind, EventContext, Handle, Lens, RenderContext, Result};
 use serde::{Deserialize, Serialize};
 
 /// A component a handler named by its handle, kept until the widget that asks for it renders (#1377).
@@ -35,6 +35,14 @@ impl Carrier {
             None => cx.path_of(&self.handle),
         }
     }
+}
+
+/// Refuses a `key` that is not the id of one child, as one that holds a path's separator.
+pub(crate) fn child_id(key: &str) -> Result<()> {
+    ComponentPath::root()
+        .child(key)
+        .map(drop)
+        .map_err(|error| Error::new(ErrorKind::Internal, error.to_string()))
 }
 
 /// A lens that the components of a widget share.

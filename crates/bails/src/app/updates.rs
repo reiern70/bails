@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use crate::ajax::{AjaxResponse, Call, Place, Update};
 use crate::app::routes::Routes;
 use crate::component::{Beside, OwnId, shows, unescape, warn_once};
-use crate::event::{Placed, Removal, Requested};
+use crate::event::{Placed, Removal, Requested, Spot};
 use crate::form::{Feedback, FormPart, PagePanels, Panels};
 use crate::given::{Gifts, Given};
 use crate::handle::{Address, Handle};
@@ -297,9 +297,12 @@ impl Wanted {
 
 /// The path of the component `placed` places, and where its element goes.
 fn place(placed: &Placed, find: &dyn Fn(Handle) -> Result<ComponentPath>) -> Result<(ComponentPath, Place)> {
-    let at = |address: &Address| match address {
-        Address::Path(path) => read(path),
-        Address::Handle(handle) => find(*handle),
+    let at = |spot: &Spot| {
+        let path = match &spot.component {
+            Address::Path(path) => read(path)?,
+            Address::Handle(handle) => find(*handle)?,
+        };
+        inside(path, spot.inner.as_deref())
     };
     let place = Place {
         into: at(&placed.into)?.markup_id(),
@@ -316,6 +319,18 @@ fn place(placed: &Placed, find: &dyn Fn(Handle) -> Result<ComponentPath>) -> Res
 /// Reads a path a handler gave.
 pub(crate) fn read(path: &str) -> Result<ComponentPath> {
     ComponentPath::parse(path).map_err(|error| Error::new(ErrorKind::Internal, format!("in the Ajax answer: {error}")))
+}
+
+/// The path of the component at `inner` below the one at `path`, or `path` without one.
+pub(crate) fn inside(mut path: ComponentPath, inner: Option<&str>) -> Result<ComponentPath> {
+    for id in inner
+        .into_iter()
+        .flat_map(|inner| inner.split(ComponentPath::SEPARATOR))
+    {
+        path.push(id)
+            .map_err(|error| Error::internal("a component inside another has no path", error))?;
+    }
+    Ok(path)
 }
 
 /// What the answer does for a component it updates.
