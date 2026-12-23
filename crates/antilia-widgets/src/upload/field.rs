@@ -1267,6 +1267,10 @@ impl<S, L, K> Field<S> for UploadField<S, L, K>
 where
     L: Binding<S, K, Value = Vec<Upload>>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.required
     }

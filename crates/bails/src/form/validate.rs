@@ -4,8 +4,8 @@
 use std::borrow::Cow;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
-use super::Bounds;
 use super::bounds::{TextBounds, on_step};
+use super::{Bounds, Rules};
 use crate::handle::{self, Address, Handle};
 use crate::model::Lens;
 use crate::text::Scope;
@@ -157,6 +157,8 @@ pub(crate) enum Spot {
     /// The one that carries the handle (#1375), of several the one nearest to the component at the path `near` from the
     /// form, the form itself when there is none.
     Handle { handle: Handle, near: Option<String> },
+    /// The field bound to the place of the state (#1587), else to the nearest place around it, else the form itself.
+    Place(String),
 }
 
 impl Spot {
@@ -174,6 +176,7 @@ impl Spot {
             Self::Path(path) => *path = format!("{prefix}{separator}{path}"),
             Self::Handle { near: Some(near), .. } => *near = format!("{prefix}{separator}{near}"),
             Self::Handle { near, .. } => *near = Some(prefix.to_owned()),
+            Self::Place(_) => {}
         }
     }
 }
@@ -331,6 +334,15 @@ impl ValidationError {
         self
     }
 
+    /// The same error, about the place `place` of the state the validator checks, as [`Lens::place`] calls it,
+    /// `address.street` or `lines[0].quantity` (#1587): of a form's validator that knows the data, not the form. It goes
+    /// to the first field of the form bound to that place; else to one bound to the nearest place around it, as a
+    /// [`FieldPanel`](super::FieldPanel) of the address; else to the form, with the name of the place as its `$label`.
+    pub fn at_place(mut self, place: impl Into<String>) -> Self {
+        self.at = Some(Box::new(Spot::Place(place.into())));
+        self
+    }
+
     /// The key of the message's text; `None` for a [text](Self::text) as it is.
     pub fn key(&self) -> Option<&str> {
         match &self.text {
@@ -349,7 +361,7 @@ impl ValidationError {
     pub fn path(&self) -> Option<&str> {
         match self.at.as_deref() {
             Some(Spot::Path(path)) => Some(path),
-            Some(Spot::Handle { .. }) | None => None,
+            Some(Spot::Handle { .. } | Spot::Place(_)) | None => None,
         }
     }
 
@@ -357,13 +369,31 @@ impl ValidationError {
     pub fn handle(&self) -> Option<Handle> {
         match self.at.as_deref() {
             Some(Spot::Handle { handle, .. }) => Some(*handle),
-            Some(Spot::Path(_)) | None => None,
+            Some(Spot::Path(_) | Spot::Place(_)) | None => None,
+        }
+    }
+
+    /// The place of the state the error is about, as [`at_place`](Self::at_place) set it (#1587).
+    pub fn place(&self) -> Option<&str> {
+        match self.at.as_deref() {
+            Some(Spot::Place(place)) => Some(place),
+            Some(Spot::Path(_) | Spot::Handle { .. }) | None => None,
         }
     }
 
     /// The component the error is about, when it names one.
     pub(crate) fn spot(&self) -> Option<&Spot> {
         self.at.as_deref()
+    }
+
+    /// The same error, whose `$label` is the last name of `place`, unless it has one or is about the whole state.
+    pub(crate) fn labelled_by_place(self, place: &str) -> Self {
+        let has =
+            self.args.iter().any(|(name, _)| name == "label") || self.named.iter().any(|(name, _)| name == "label");
+        match place.rsplit(['.', '[', ']']).find(|name| !name.is_empty()) {
+            Some(name) if !has => self.with("label", name),
+            _ => self,
+        }
     }
 
     /// The arguments found in the page's language.
@@ -437,6 +467,13 @@ pub trait Validator<T: ?Sized>: Send + Sync {
     /// browser keeps them too: those of a [`Length`] and, with the `regex` feature, a [`Pattern`]; none by default.
     fn text_bounds(&self) -> TextBounds {
         TextBounds::default()
+    }
+
+    /// For a form's validator, the constraints it checks, which the form's fields write into their elements (#1587):
+    /// those of a type that is [`Constrained`](super::Constrained); none by default.
+    fn rules(&self, state: &T) -> Option<Rules> {
+        let _ = state;
+        None
     }
 }
 
@@ -1930,8 +1967,8 @@ mod tests {
                 for key in keys("en") {
                     let args = Args::new().with("label", "X1").with("input", "y");
                     let args = match key {
-                        "too-short" | "too-small" | "too-few" => args.with("min", bound),
-                        "too-long" | "too-large" | "too-many" => args.with("max", bound),
+                        "too-short" | "too-small" | "too-few" | "not-more-than" => args.with("min", bound),
+                        "too-long" | "too-large" | "too-many" | "not-less-than" => args.with("max", bound),
                         "length-out-of-range" | "out-of-range" | "count-out-of-range" => {
                             args.with("min", bound).with("max", 9)
                         }

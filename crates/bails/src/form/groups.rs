@@ -171,6 +171,10 @@ where
     T: Clone + PartialEq + Send + Sync + 'static,
     W: Checks<T>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.required
     }
@@ -327,6 +331,10 @@ where
     T: Clone + PartialEq + Send + Sync + 'static,
     W: Checks<V>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.required
     }

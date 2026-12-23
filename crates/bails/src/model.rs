@@ -95,6 +95,16 @@ pub trait Lens<S: ?Sized>: Send + Sync {
         }
     }
 
+    /// What the place is called from the state, by the names of its fields: `customer.address.street`, or
+    /// `lines[0].quantity` with the position of a list's item, whatever its key (#1587). It is how a form finds the
+    /// field bound to a place ([`ValidationError::at_place`](crate::form::ValidationError::at_place)). The empty text
+    /// is the state itself; `None`, by default, for a lens that does not know, or a list's item that is not there. The
+    /// lenses of [`lens!`](crate::lens) know.
+    fn place(&self, state: &S) -> Option<String> {
+        let _ = state;
+        None
+    }
+
     /// This lens, then `next` into what it points at: `customer`, then `name`.
     fn then<L>(self, next: L) -> Then<Self, L>
     where
@@ -128,6 +138,68 @@ where
     fn get_mut<'s>(&self, state: &'s mut S) -> Option<&'s mut B::Target> {
         self.next.get_mut(self.first.get_mut(state)?)
     }
+
+    fn place(&self, state: &S) -> Option<String> {
+        let first = self.first.place(state)?;
+        let next = self.next.place(self.first.get(state)?)?;
+        Some(join_places(&first, &next))
+    }
+}
+
+/// The place `next` of the one called `first`, as [`Lens::place`] calls it.
+pub(crate) fn join_places(first: &str, next: &str) -> String {
+    let separator = if first.is_empty() || next.is_empty() || next.starts_with('[') {
+        ""
+    } else {
+        "."
+    };
+    [first, separator, next].concat()
+}
+
+/// The lens of the whole state, whose [place](Lens::place) is the empty text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Whole;
+
+impl<S: ?Sized> Lens<S> for Whole {
+    type Target = S;
+
+    fn get<'s>(&self, state: &'s S) -> Option<&'s S> {
+        Some(state)
+    }
+
+    fn get_mut<'s>(&self, state: &'s mut S) -> Option<&'s mut S> {
+        Some(state)
+    }
+
+    fn place(&self, _state: &S) -> Option<String> {
+        Some(String::new())
+    }
+}
+
+/// How a [`FnLens`] tells its [place](Lens::place): [`Unplaced`] or [`Placed`].
+pub trait Tell<S: ?Sized>: Send + Sync {
+    /// The place, as [`Lens::place`] gives it.
+    fn tell(&self, state: &S) -> Option<String>;
+}
+
+/// The [`Tell`] of a [`FnLens`] that does not know its place.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Unplaced;
+
+impl<S: ?Sized> Tell<S> for Unplaced {
+    fn tell(&self, _state: &S) -> Option<String> {
+        None
+    }
+}
+
+/// The [`Tell`] of a [`FnLens`] whose place a function tells: see [`FnLens::placed`].
+#[derive(Clone, Copy, Debug)]
+pub struct Placed<P>(P);
+
+impl<S: ?Sized, P: Fn(&S) -> Option<String> + Send + Sync> Tell<S> for Placed<P> {
+    fn tell(&self, state: &S) -> Option<String> {
+        (self.0)(state)
+    }
 }
 
 impl<S: ?Sized, A, B> Model<S> for Then<A, B>
@@ -148,9 +220,10 @@ where
 /// [`lens!`](crate::lens) macro writes.
 ///
 /// The functions take the state and give the place, or `None` when it is not there.
-pub struct FnLens<S: ?Sized, T: ?Sized, G, M> {
+pub struct FnLens<S: ?Sized, T: ?Sized, G, M, P = Unplaced> {
     get: G,
     get_mut: M,
+    place: P,
     _types: PhantomData<fn(&S) -> &T>,
 }
 
@@ -164,12 +237,26 @@ where
         Self {
             get,
             get_mut,
+            place: Unplaced,
+            _types: PhantomData,
+        }
+    }
+
+    /// The same lens, whose [place](Lens::place) `place` tells (#1587), as the [`lens!`](crate::lens) macro's does.
+    pub fn placed<P>(self, place: P) -> FnLens<S, T, G, M, Placed<P>>
+    where
+        P: Fn(&S) -> Option<String> + Send + Sync,
+    {
+        FnLens {
+            get: self.get,
+            get_mut: self.get_mut,
+            place: Placed(place),
             _types: PhantomData,
         }
     }
 }
 
-impl<S: ?Sized, T: ?Sized, G, M> Lens<S> for FnLens<S, T, G, M>
+impl<S: ?Sized, T: ?Sized, G, M, P: Tell<S>> Lens<S> for FnLens<S, T, G, M, P>
 where
     G: for<'s> Fn(&'s S) -> Option<&'s T> + Send + Sync,
     M: for<'s> Fn(&'s mut S) -> Option<&'s mut T> + Send + Sync,
@@ -183,9 +270,13 @@ where
     fn get_mut<'s>(&self, state: &'s mut S) -> Option<&'s mut T> {
         (self.get_mut)(state)
     }
+
+    fn place(&self, state: &S) -> Option<String> {
+        self.place.tell(state)
+    }
 }
 
-impl<S: ?Sized, T, G, M> Model<S> for FnLens<S, T, G, M>
+impl<S: ?Sized, T, G, M, P: Tell<S>> Model<S> for FnLens<S, T, G, M, P>
 where
     T: Clone + Default,
     G: for<'s> Fn(&'s S) -> Option<&'s T> + Send + Sync,
@@ -198,11 +289,12 @@ where
     }
 }
 
-impl<S: ?Sized, T: ?Sized, G: Clone, M: Clone> Clone for FnLens<S, T, G, M> {
+impl<S: ?Sized, T: ?Sized, G: Clone, M: Clone, P: Clone> Clone for FnLens<S, T, G, M, P> {
     fn clone(&self) -> Self {
         Self {
             get: self.get.clone(),
             get_mut: self.get_mut.clone(),
+            place: self.place.clone(),
             _types: PhantomData,
         }
     }
@@ -229,6 +321,13 @@ pub trait Binding<S: ?Sized, K = Place>: Send + Sync {
 
     /// Writes `value` into the state; `false` when there is nowhere to write it, and nothing changed.
     fn write(&self, state: &mut S, value: Self::Value) -> bool;
+
+    /// The [place](Lens::place) the value is of, when it is one that knows what it is called (#1587); `None` by default,
+    /// as for a computed value.
+    fn bound_to(&self, state: &S) -> Option<String> {
+        let _ = state;
+        None
+    }
 }
 
 impl<S: ?Sized, L> Binding<S, Place> for L
@@ -244,6 +343,10 @@ where
 
     fn write(&self, state: &mut S, value: L::Target) -> bool {
         self.set(state, value)
+    }
+
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.place(state)
     }
 }
 

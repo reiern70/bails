@@ -1,4 +1,5 @@
-//! The `lens!` macro: a path into the state, turned into the two functions of a `FnLens`.
+//! The `lens!` macro: a path into the state, turned into the functions of a `FnLens`: one reads the place, one
+//! writes it, and one tells it (#1587).
 //!
 //! `lens!(Order => customer.address?.street, lines[key].quantity)` is not one lens but shows the steps: a field
 //! (`customer`, `.0`), through an `Option` (`?`), and to the item of a list by its key (`[key]`, with
@@ -7,6 +8,7 @@
 
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
+use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::{Member, Token, Type, bracketed};
 
@@ -55,7 +57,8 @@ impl Parse for LensInput {
     }
 }
 
-/// The code of the lens: the keys evaluated once, then a `FnLens` of the reading and the writing function.
+/// The code of the lens: the keys evaluated once, then a `FnLens` of the reading and the writing function, and the one
+/// that tells the place.
 pub fn expand(input: &LensInput) -> TokenStream {
     let state = &input.state;
     let place = format_ident!("place", span = Span::mixed_site());
@@ -63,22 +66,38 @@ pub fn expand(input: &LensInput) -> TokenStream {
     let mut keys = Vec::new();
     let mut reads = Vec::new();
     let mut writes = Vec::new();
+    let mut tells = Vec::new();
+    let told = format_ident!("told", span = Span::mixed_site());
+    let index = format_ident!("index", span = Span::mixed_site());
+    // What the place is called, up to the next list.
+    let mut name = String::new();
     for step in &input.steps {
         match step {
             Step::Field(member) => {
                 reads.push(quote! { let #place = &#place.#member; });
                 writes.push(quote! { let #place = &mut #place.#member; });
+                tells.push(quote! { let #place = &#place.#member; });
+                if !name.is_empty() || !keys.is_empty() {
+                    name.push('.');
+                }
+                match member {
+                    Member::Named(ident) => name.push_str(&ident.unraw().to_string()),
+                    Member::Unnamed(unnamed) => name.push_str(&unnamed.index.to_string()),
+                }
             }
             Step::Some => {
                 reads.push(quote! { let #place = #place.as_ref()?; });
                 writes.push(quote! { let #place = #place.as_mut()?; });
+                tells.push(quote! { let #place = #place.as_ref()?; });
             }
             Step::Key(expression) => {
                 let read_key = format_ident!("key_{}", keys.len(), span = Span::mixed_site());
                 let write_key = format_ident!("key_{}_mut", keys.len(), span = Span::mixed_site());
+                let told_key = format_ident!("key_{}_told", keys.len(), span = Span::mixed_site());
                 keys.push(quote! {
                     let #read_key = (#expression);
                     let #write_key = ::core::clone::Clone::clone(&#read_key);
+                    let #told_key = ::core::clone::Clone::clone(&#read_key);
                 });
                 reads.push(quote! {
                     let #place = #place.iter().find(|#item| ::bails::Keyed::key(*#item) == #read_key)?;
@@ -86,9 +105,33 @@ pub fn expand(input: &LensInput) -> TokenStream {
                 writes.push(quote! {
                     let #place = #place.iter_mut().find(|#item| ::bails::Keyed::key(&**#item) == #write_key)?;
                 });
+                let before = std::mem::take(&mut name);
+                tells.push(quote! {
+                    let (#index, #place) = #place
+                        .iter()
+                        .enumerate()
+                        .find(|(_, #item)| ::bails::Keyed::key(*#item) == #told_key)?;
+                    #told.push_str(#before);
+                    #told.push('[');
+                    #told.push_str(&::std::string::ToString::to_string(&#index));
+                    #told.push(']');
+                });
             }
         }
     }
+    let tell = if keys.is_empty() {
+        quote! { move |_: &#state| ::core::option::Option::Some(::std::string::String::from(#name)) }
+    } else {
+        quote! {
+            move |#place: &#state| {
+                let mut #told = ::std::string::String::new();
+                #(#tells)*
+                let _ = #place;
+                #told.push_str(#name);
+                ::core::option::Option::Some(#told)
+            }
+        }
+    };
     quote! {
         {
             #(#keys)*
@@ -102,6 +145,7 @@ pub fn expand(input: &LensInput) -> TokenStream {
                     ::core::option::Option::Some(#place)
                 },
             )
+            .placed(#tell)
         }
     }
 }
@@ -147,5 +191,6 @@ mod tests {
         assert!(code.contains("FnLens :: new"), "{code}");
         assert!(code.contains("iter () . find"), "{code}");
         assert!(code.contains("iter_mut () . find"), "{code}");
+        assert!(code.contains("placed"), "{code}");
     }
 }

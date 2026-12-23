@@ -5,6 +5,7 @@ use std::cmp::Reverse;
 use std::future::ready;
 
 use super::panel::{AroundParts, KeptParts, Reading};
+use super::rules::place_within;
 use super::validate::{Later, Named, Spot, characters};
 use super::{
     Field, FormHandler, FormPart, Level, Message, MessageText, Naming, Outside, SentTwice, Submitter, ValidationError,
@@ -403,6 +404,17 @@ async fn process<S: Send + Sync>(
                 errors.extend(check.await.err());
             }
         }
+        let mut errors: Vec<ValidationError> = errors.into_iter().flat_map(ValidationError::split).collect();
+        let bound = if errors.iter().any(|error| error.place().is_some()) {
+            bound_fields(form, markup, &base, state, &parts)
+        } else {
+            Vec::new()
+        };
+        // The errors a type's constraints gave go in the order of the form's fields, those of the form itself last.
+        let field = |error: &ValidationError| error.place().and_then(|place| nearest_field(&bound, place));
+        for run in errors.chunk_by_mut(|a, b| a.place().is_some() && b.place().is_some()) {
+            run.sort_by_key(|error| field(error).unwrap_or(usize::MAX));
+        }
         let within = &forms.all[index];
         let at = |relative: &str| -> Result<ComponentPath> {
             let mut segments = within.segments.clone();
@@ -437,6 +449,10 @@ async fn process<S: Send + Sync>(
                     }
                     handle.one(&carriers, &near)?
                 }
+                Spot::Place(place) => match nearest_field(&bound, place) {
+                    Some(part) => path_of(&base, &parts[part].segments)?,
+                    None => forms.path(index)?,
+                },
             };
             let segments: Vec<&str> = path.segments().skip(base.depth()).collect();
             let scope = parts
@@ -445,7 +461,11 @@ async fn process<S: Send + Sync>(
                 .map_or_else(|| within.scope.clone(), |part| part.scope.clone());
             Ok((path, scope))
         };
-        for error in errors.into_iter().flat_map(ValidationError::split) {
+        for mut error in errors {
+            if let Some(place) = error.place().filter(|place| nearest_field(&bound, place).is_none()) {
+                let place = place.to_owned();
+                error = error.labelled_by_place(&place);
+            }
             let (path, scope) = match error.spot() {
                 None => (forms.path(index)?, within.scope.clone()),
                 Some(spot) => named(spot)?,
@@ -503,6 +523,42 @@ async fn process<S: Send + Sync>(
         forms.run(index, state, cx, Press::Taken).await?;
     }
     Ok(())
+}
+
+/// The fields of `parts`, by their index, with the places of the state they are bound to (#1587).
+fn bound_fields<S>(
+    form: &dyn Component<S>,
+    markup: &Markup,
+    base: &ComponentPath,
+    state: &mut S,
+    parts: &[Part],
+) -> Vec<(String, usize)> {
+    let mut bound = Vec::new();
+    for (index, part) in parts.iter().enumerate() {
+        let place = with_part(
+            form,
+            markup,
+            base.as_str(),
+            state,
+            &part.segments,
+            &mut |component, state| match component.form_part() {
+                Some(FormPart::Field(field)) => field.bound_to(state),
+                _ => None,
+            },
+        );
+        bound.extend(place.flatten().map(|place| (place, index)));
+    }
+    bound
+}
+
+/// The first of the fields `bound` to `place`, else to the nearest place around it (#1587).
+fn nearest_field(bound: &[(String, usize)], place: &str) -> Option<usize> {
+    let around = bound
+        .iter()
+        .filter(|(own, _)| !own.is_empty() && place_within(place, own).is_some());
+    around
+        .min_by_key(|(own, _)| Reverse(own.len()))
+        .map(|(_, index)| *index)
 }
 
 /// What reads the fields inside `root`, a form or a [panel](super::FieldPanel), one after the other.
@@ -1450,7 +1506,7 @@ fn message<S>(labels: &Labels<'_, S>, state: &mut S, cx: &EventContext<'_>, refu
             Named::Label(spot) => match (refusal.labels.iter().find(|(named, ..)| named == spot), spot) {
                 (Some((_, path, scope)), _) => label(&mut args, name.clone(), path, scope),
                 // A field's own error names no component but its own: the path is as it is.
-                (None, Spot::Path(path)) => args.set(name.clone(), path.as_str()),
+                (None, Spot::Path(path) | Spot::Place(path)) => args.set(name.clone(), path.as_str()),
                 (None, Spot::Handle { .. }) => {
                     return Err(Error::new(
                         ErrorKind::Internal,

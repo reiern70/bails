@@ -64,6 +64,10 @@ impl<S, L: Lens<S>> Lens<S> for Shared<L> {
     fn get_mut<'s>(&self, state: &'s mut S) -> Option<&'s mut L::Target> {
         self.0.get_mut(state)
     }
+
+    fn place(&self, state: &S) -> Option<String> {
+        self.0.place(state)
+    }
 }
 
 /// A handler that renders `component` again.

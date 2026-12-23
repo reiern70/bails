@@ -88,6 +88,9 @@ impl Probe {
     /// The key of the one row whose presence every probe hears.
     pub const ROW: &str = "probe-row";
 
+    /// The place of the state a field's probe is bound to.
+    pub const PLACE: &str = "place";
+
     /// The timers of every probe.
     pub const TIMERS: usize = 2;
 
@@ -112,6 +115,7 @@ impl Probe {
             (Probe::Field, Some(FormPart::Field(field))) => {
                 self.check("Field::takes_files", field.takes_files(), true);
                 self.check("Field::always_required", field.always_required(), true);
+                self.check("Field::bound_to", field.bound_to(state).as_deref(), Some(Self::PLACE));
                 self.check("Field::max_length", field.max_length(), Some(Self::MAX_LENGTH));
                 self.check("Field::keeps_input", field.keeps_input(), false);
             }
@@ -312,6 +316,10 @@ impl<S> FormHandler<S> for Probe {
 }
 
 impl<S> Field<S> for Probe {
+    fn bound_to(&self, _state: &S) -> Option<String> {
+        Some(Self::PLACE.to_owned())
+    }
+
     fn always_required(&self) -> bool {
         true
     }

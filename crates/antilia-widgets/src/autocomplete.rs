@@ -1524,6 +1524,10 @@ where
     A: OnAction<S, P::Choice>,
     C: OnChoose<S, P::Choice>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.choices.required
     }
@@ -1726,6 +1730,10 @@ where
     A: OnAction<S, P::Choice>,
     C: OnChoose<S, P::Choice>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.choices.required
     }
@@ -2135,6 +2143,10 @@ where
     A: OnAction<S, P::Choice>,
     C: OnChoose<S, P::Choice>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],

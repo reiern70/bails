@@ -6,7 +6,7 @@ use std::future::ready;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::{Field, FormPart, FormSubmitter, INVALID_CLASS, Submitter, ValidationError, Validator};
+use super::{Field, FormPart, FormRules, FormSubmitter, INVALID_CLASS, Submitter, ValidationError, Validator};
 use crate::ajax::AjaxAttributes;
 use crate::component::below;
 use crate::{
@@ -262,6 +262,8 @@ where
 
     fn provide(&self, state: &S, given: &mut Given<'_>) {
         given.give(AroundParts);
+        // The fields inside are of the parts: a rule of the state around is of none of them.
+        FormRules::hide(given);
         self.inner.provide(&self.parts(state), given);
     }
 }
@@ -272,6 +274,10 @@ where
     P: Clone + Default + Send + Sync + 'static,
     C: Component<P>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.required
     }
