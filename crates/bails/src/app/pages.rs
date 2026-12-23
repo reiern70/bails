@@ -30,7 +30,7 @@ use super::routes::{
 };
 use super::security::{AnswerLinkKeys, LINK_NONCE_LEN, MAX_PUSH_PARAMS, REQUEST_PAD_LEN};
 use super::stateless::StatelessUrls;
-use super::updates::{Rendering, Wanted, read};
+use super::updates::{Rendering, Wanted, inside, read};
 use super::url_params::Written;
 use super::{Exchange, Inner, compressed_json, html_response, security};
 use crate::access::{Access, AccessContext, Requested, Target};
@@ -1938,18 +1938,6 @@ async fn removals<P: DataPage>(
         }
     }
     Ok(paths)
-}
-
-/// The path of the component at `inner` below the one at `path`, or `path` without one.
-fn inside(mut path: ComponentPath, inner: Option<&str>) -> Result<ComponentPath> {
-    for id in inner
-        .into_iter()
-        .flat_map(|inner| inner.split(ComponentPath::SEPARATOR))
-    {
-        path.push(id)
-            .map_err(|error| Error::internal("a component inside another has no path", error))?;
-    }
-    Ok(path)
 }
 
 /// The paths of the components of `page` that carry `handle` (#1373).

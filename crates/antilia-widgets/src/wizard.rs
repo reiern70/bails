@@ -289,17 +289,20 @@ pub struct OwnButton<S> {
     key: &'static str,
     icon: Option<Icon>,
     validates: bool,
+    /// The paths, from the step, of the fields taken before the handler runs, when the button keeps the input.
+    kept: Option<Vec<String>>,
     handler: Handler<S>,
 }
 
 impl<S> OwnButton<S> {
     /// A button whose id and text are `key`, which runs `handler` without reading the step shown; the step shows anew
-    /// from the state then.
+    /// from the state then, without what the user typed; with [`keep_input`](Self::keep_input), it keeps it.
     pub fn new(key: &'static str, handler: impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static) -> Self {
         Self {
             key,
             icon: None,
             validates: false,
+            kept: None,
             handler: Box::new(handler),
         }
     }
@@ -313,6 +316,40 @@ impl<S> OwnButton<S> {
     /// The same button, which submits the step shown as Next does before its handler runs.
     pub fn validating(mut self) -> Self {
         self.validates = true;
+        self.kept = None;
+        self
+    }
+
+    /// The same button, which keeps the input of the step shown (#1527), as
+    /// [`Button::keep_input`](bails::Button::keep_input): «Add a line» in a step half filled. Nothing is checked or
+    /// written to the state, the handler runs, and the step shows again what the user typed, the focus where it was;
+    /// when the handler changes the step, the input of the one left is kept, as with Previous.
+    ///
+    /// [`EventContext::input`] and [`EventContext::clear_input`] look a field up from the step: `cx.input("email")`.
+    pub fn keep_input(mut self) -> Self {
+        self.validates = false;
+        self.kept.get_or_insert_default();
+        self
+    }
+
+    /// The same button, which [keeps the input](Self::keep_input), but takes the field at `path`, from the step, into the
+    /// state before its handler runs, as [`Button::take_input`](bails::Button::take_input): the code an address is
+    /// looked up by. For several fields, called for each. When one is refused, the step shows its error message, nothing
+    /// is taken and the handler does not run.
+    ///
+    /// ```
+    /// use antilia_widgets::wizard::OwnButton;
+    ///
+    /// # struct Address { zip: String, city: String }
+    /// let look_up = OwnButton::new("look-up", |address: &mut Address, cx| {
+    ///     address.city = format!("The city of {}", address.zip);
+    ///     cx.clear_input("city");
+    /// })
+    /// .take_input("zip");
+    /// ```
+    pub fn take_input(mut self, path: impl Into<String>) -> Self {
+        self.validates = false;
+        self.kept.get_or_insert_default().push(path.into());
         self
     }
 }
@@ -620,12 +657,12 @@ impl<S, C: Children<S>> Wizard<S, C> {
         steps[..current].iter().map(|step| step.key).collect()
     }
 
-    /// The step's own buttons.
-    fn own_of<'a>(&'a self, step: &'a str) -> impl Iterator<Item = &'a OwnButton<S>> {
+    /// The step's own buttons, each with the step's key.
+    fn own_of<'a>(&'a self, step: &'a str) -> impl Iterator<Item = (&'a str, &'a OwnButton<S>)> {
         self.own
             .iter()
             .filter(move |(at, _)| at == step)
-            .map(|(_, button)| button)
+            .map(|(at, button)| (at.as_ref(), button))
     }
 
     /// Whether the step shown shows `button`: as the step says, or else the wizard's buttons.
@@ -667,8 +704,8 @@ impl<S, C: Children<S>> Wizard<S, C> {
             .find(|button| self.shows(*button, markup, state) && self.enables(*button, markup, state))
     }
 
-    /// The own buttons of the step shown.
-    fn own_shown(&self, markup: &Markup, state: &S) -> Vec<&OwnButton<S>> {
+    /// The own buttons of the step shown, each with the step's key.
+    fn own_shown(&self, markup: &Markup, state: &S) -> Vec<(&str, &OwnButton<S>)> {
         match self.shown(markup, state) {
             Some((step, _)) => self.own_of(step.key).collect(),
             None => Vec::new(),
@@ -739,7 +776,7 @@ impl<S, C: Children<S>> Wizard<S, C> {
             .collect::<Result<_>>()?;
         let own = self
             .own_of(steps[current].key)
-            .map(|button| cx.text(button.key))
+            .map(|(_, button)| cx.text(button.key))
             .collect::<Result<_>>()?;
         Ok(Texts { titles, own })
     }
@@ -761,12 +798,17 @@ fn above(path: &ComponentPath, up: usize) -> Option<ComponentPath> {
     Some(path)
 }
 
-/// Updates the wizard whose form is at `form`, the focus on the title of its step: in a dialog, where the wizard has no
-/// element of its own, the component around it, the dialog.
-fn update(cx: &mut EventContext<'_>, form: &ComponentPath, dialog: bool) {
+/// Updates the wizard whose form is at `form`: in a dialog, where the wizard has no element of its own, the component
+/// around it, the dialog.
+fn add(cx: &mut EventContext<'_>, form: &ComponentPath, dialog: bool) {
     if let Some(path) = above(form, if dialog { 2 } else { 1 }) {
         cx.add(&path);
     }
+}
+
+/// [Updates](add) the wizard whose form is at `form`, the focus on the title of its step.
+fn update(cx: &mut EventContext<'_>, form: &ComponentPath, dialog: bool) {
+    add(cx, form, dialog);
     if let Ok(title) = form.child(TITLE) {
         cx.focus(&title);
     }
@@ -1519,10 +1561,11 @@ struct OwnButtons<'a, S, C> {
 }
 
 impl<'a, S, C: Children<S>> OwnButtons<'a, S, C> {
-    fn view(&self, button: &'a OwnButton<S>, index: usize) -> OwnButtonView<'a, S, C> {
+    fn view(&self, (step, button): (&'a str, &'a OwnButton<S>), index: usize) -> OwnButtonView<'a, S, C> {
         OwnButtonView {
             wizard: self.wizard,
             steps: self.steps,
+            step,
             button,
             text: self.texts.get(index).cloned().unwrap_or_default(),
         }
@@ -1532,14 +1575,14 @@ impl<'a, S, C: Children<S>> OwnButtons<'a, S, C> {
 impl<S, C: Children<S>> Component<S> for OwnButtons<'_, S, C> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         for (index, button) in self.wizard.own_shown(self.steps, state).into_iter().enumerate() {
-            cx.render_child(button.key, &self.view(button, index), markup, state)?;
+            cx.render_child(button.1.key, &self.view(button, index), markup, state)?;
         }
         Ok(())
     }
 
     fn child<'b>(&'b self, markup: &'b Markup, state: &S, id: &str) -> Option<Child<'b, S>> {
         let shown = self.wizard.own_shown(self.steps, state);
-        let index = shown.iter().position(|button| button.key == id)?;
+        let index = shown.iter().position(|(_, button)| button.key == id)?;
         Some(Child::owned(Box::new(self.view(shown[index], index)), markup))
     }
 
@@ -1550,7 +1593,7 @@ impl<S, C: Children<S>> Component<S> for OwnButtons<'_, S, C> {
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for (index, button) in self.wizard.own_shown(self.steps, state).into_iter().enumerate() {
-            visit(button.key, Child::borrowed(&self.view(button, index), markup))?;
+            visit(button.1.key, Child::borrowed(&self.view(button, index), markup))?;
         }
         Ok(())
     }
@@ -1560,6 +1603,8 @@ impl<S, C: Children<S>> Component<S> for OwnButtons<'_, S, C> {
 struct OwnButtonView<'a, S, C> {
     wizard: &'a Wizard<S, C>,
     steps: &'a Markup,
+    /// The key of the button's step, the one shown.
+    step: &'a str,
     button: &'a OwnButton<S>,
     text: String,
 }
@@ -1609,21 +1654,65 @@ impl<S, C: Children<S>> Submitter<S> for OwnButtonView<'_, S, C> {
         self.button.validates
     }
 
+    fn kept_input(&self) -> Option<Vec<String>> {
+        let sep = ComponentPath::SEPARATOR;
+        let takes = self.button.kept.as_ref()?;
+        Some(
+            takes
+                .iter()
+                .map(|path| format!("{BODY}{sep}{}{sep}{path}", self.step))
+                .collect(),
+        )
+    }
+
     fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
-        let from = self.wizard.shown(self.steps, state).map(|(step, _)| step.key);
-        if let Some(from) = from {
-            // The step shows anew from the state.
-            self.wizard.forget(state, from);
-        }
-        (self.button.handler)(state, cx);
-        if let Some(from) = from {
-            self.wizard.tell_step(self.steps, from, state, cx);
-        }
-        // The button's path is `<wizard>:form:own:<key>`.
-        if let Some(form) = above(cx.path(), 2) {
-            update(cx, &form, self.wizard.dialog);
+        if let Err(error) = self.press(state, cx) {
+            cx.error(error.to_string());
         }
         Box::pin(std::future::ready(()))
+    }
+
+    /// Shows why a field was not taken; the form itself does when it refuses a button that submits the step.
+    fn refuse<'a>(&'a self, _state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        if self.button.kept.is_some()
+            && let Some(form) = above(cx.path(), 2)
+        {
+            add(cx, &form, self.wizard.dialog);
+        }
+        Box::pin(std::future::ready(()))
+    }
+}
+
+impl<S, C: Children<S>> OwnButtonView<'_, S, C> {
+    fn press(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        let (wizard, from) = (self.wizard, self.step);
+        // The button's path is `<wizard>:form:own:<key>`.
+        let form = above(cx.path(), 2).unwrap_or_else(ComponentPath::root);
+        // What an earlier visit kept: the step shows anew from the state, or what it was sent now.
+        wizard.forget(state, from);
+        let keeps = self.button.kept.is_some();
+        if keeps && let Ok(step) = form.child(BODY).and_then(|body| body.child(from)) {
+            cx.look_up_input_from(step);
+        }
+        (self.button.handler)(state, cx);
+        let stays = wizard
+            .shown(self.steps, state)
+            .is_some_and(|(step, _)| step.key == from);
+        if keeps && stays {
+            add(cx, &form, wizard.dialog);
+            return Ok(());
+        }
+        if keeps {
+            let sep = ComponentPath::SEPARATOR.to_string();
+            let input = cx.kept_inputs().into_iter().map(|(path, values)| {
+                let name: Vec<&str> = path.segments().skip(form.depth()).collect();
+                (name.join(&sep), values)
+            });
+            wizard.wizard_state(state)?.kept.extend(input);
+        }
+        wizard.tell_step(self.steps, from, state, cx);
+        update(cx, &form, wizard.dialog);
+        Ok(())
     }
 }
 

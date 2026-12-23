@@ -281,6 +281,16 @@ pub(crate) fn text_with_placeholder(cx: &RenderContext<'_>, key: &str, name: &'s
     cx.text_with(key, &bails::Args::new().with(name, "{0}"))
 }
 
+/// The narrower of two ranges, each a first and a last value.
+pub(crate) fn narrower<B: Ord>(a: (Option<B>, Option<B>), b: (Option<B>, Option<B>)) -> (Option<B>, Option<B>) {
+    (a.0.max(b.0), [a.1, b.1].into_iter().flatten().min())
+}
+
+/// `text`, a time or a date and a time, without the fraction of its second, which no picker shows.
+pub(crate) fn whole_seconds(text: &str) -> &str {
+    text.split_once('.').map_or(text, |(whole, _)| whole)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

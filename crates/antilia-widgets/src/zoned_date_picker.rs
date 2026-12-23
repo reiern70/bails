@@ -25,7 +25,7 @@ use std::marker::PhantomData;
 
 use bails::form::{Field, FormPart, ValidationError, Validator};
 use bails::{Binding, BoxFuture, Component, Error, ErrorKind, Head, Markup, PageContext, Place, RenderContext, Result};
-use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Timelike, Utc};
 
 use crate::calendar::Moment;
 use crate::date_picker::{self, DatePickerOptions, MAX_INPUT, Picked};
@@ -148,7 +148,8 @@ impl<L, T, F, K> ZonedDatePicker<L, T, F, K> {
         self
     }
 
-    /// The same zoned date picker, whose value `validator` checks too, once it is converted and in the range.
+    /// The same zoned date picker, whose value `validator` checks too, once it is converted and in the range. The
+    /// [bounds](Validator::bounds) it has narrow what the picker offers.
     pub fn validator(mut self, validator: impl Validator<T> + 'static) -> Self {
         self.validators.push(Box::new(validator));
         self
@@ -181,6 +182,23 @@ impl<L, T, F, K> ZonedDatePicker<L, T, F, K> {
     pub fn configure(mut self, configure: impl Fn(&mut DatePickerOptions) + Send + Sync + 'static) -> Self {
         self.configure = Some(Box::new(configure));
         self
+    }
+
+    /// The first and last moments the validators take, on the clock of `zone`, of those the picker can show.
+    fn validated<Z: TimeZone>(&self, zone: &Z) -> (Option<Moment>, Option<Moment>)
+    where
+        T: Instant,
+    {
+        let shown = |bound: Option<T>| {
+            // Further away, the zone's offset may leave the dates there are.
+            let instant = bound?.instant().filter(|at| (0..=10_000).contains(&at.year()))?;
+            Moment::parse(&local_text(instant, zone), true)
+        };
+        self.validators
+            .iter()
+            .map(|validator| validator.bounds())
+            .map(|bounds| (shown(bounds.min), shown(bounds.max)))
+            .fold((None, None), input::narrower)
     }
 
     /// `options` changed by [`configure`](Self::configure), with the first and last moments on the clock of `zone`.
@@ -233,6 +251,7 @@ where
             time: true,
             set_type: kind.is_none().then_some("datetime-local"),
             zone: Some(zone.to_string()),
+            validated: self.validated(&zone),
         };
         date_picker::render_picker(markup, cx, &options, &picked, || {
             self.lens

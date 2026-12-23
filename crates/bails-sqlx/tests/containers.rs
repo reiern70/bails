@@ -35,7 +35,7 @@ use bails_sqlx::sqlx::{self, FromRow, Row};
 use bails_sqlx::views::{ViewTable, saved_view_table};
 use bails_sqlx::{
     DatabaseBacking, DatabaseStore, DatabaseStoreLimits, Dialect, MySql, MySqlBacking, MySqlStore, PostgresBacking,
-    PostgresStore,
+    PostgresStore, TimeSpan,
 };
 use bails_test::backings::{BackingSuite, backed_store_suite, restart};
 use bails_test::stores::{SessionIdSuite, SessionStoreSuite, SpentSetSuite, StoreSuite};
@@ -761,7 +761,9 @@ impl FromRow<'_, MySqlRow> for list::Line {
 async fn the_records_in_tables_of_mysql_pass_the_suites() {
     let container = Mysql::default().with_tag("8.4").start().await.expect("MySQL starts");
     let port = container.get_host_port_ipv4(3306).await.unwrap();
-    check_records_on_mysql(&format!("mysql://root@127.0.0.1:{port}")).await;
+    let server = format!("mysql://root@127.0.0.1:{port}");
+    check_records_on_mysql(&server).await;
+    check_times_on_mysql(&server).await;
 }
 
 #[tokio::test]
@@ -772,7 +774,50 @@ async fn the_records_in_tables_of_mariadb_pass_the_suites() {
         .await
         .expect("MariaDB starts");
     let port = container.get_host_port_ipv4(3306).await.unwrap();
-    check_records_on_mysql(&format!("mysql://root@127.0.0.1:{port}")).await;
+    let server = format!("mysql://root@127.0.0.1:{port}");
+    check_records_on_mysql(&server).await;
+    check_times_on_mysql(&server).await;
+}
+
+/// A time is read, bound and compared as the server has it (#1532).
+async fn check_times_on_mysql(server: &str) {
+    let lap = "CREATE TABLE lap (id INT PRIMARY KEY AUTO_INCREMENT, took TIME(6))";
+    let pool = mysql(server, "times", &[lap]).await;
+    let last = async || -> (TimeSpan, String) {
+        sqlx::query_as("SELECT took, CAST(took AS CHAR) FROM lap ORDER BY id DESC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    for text in [
+        "00:00:00",
+        "23:59:59.000007",
+        "-00:00:01",
+        "-100:30:15.500",
+        "838:59:59",
+    ] {
+        let span: TimeSpan = text.parse().unwrap();
+        sqlx::query("INSERT INTO lap (took) VALUES (?)")
+            .bind(span)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (read, there) = last().await;
+        assert_eq!((read, there.parse()), (span, Ok(span)), "{there}");
+        let same: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM lap WHERE took = ?")
+            .bind(span)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(same, 1, "{text}");
+    }
+    // The longest time of MariaDB has a fraction.
+    sqlx::raw_sql("INSERT IGNORE INTO lap (took) VALUES ('838:59:59.999999')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (read, there) = last().await;
+    assert_eq!(there.parse(), Ok(read), "{there}");
 }
 
 /// A new database `name` on the server at `server`, with what `statements` create.

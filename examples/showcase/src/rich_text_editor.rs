@@ -458,8 +458,8 @@ impl RichTextDemo {
         }
     }
 
-    /// The options of the notes' editor: Markdown, the menu over a selection, the code highlighted, images uploaded as
-    /// into the article.
+    /// The options of the notes' editor: Markdown, the menu over a selection, the code highlighted, images and files
+    /// uploaded as into the article.
     fn notes_options(&self) -> RichTextEditorOptions {
         RichTextEditorOptions {
             format: RichTextFormat::Markdown,
@@ -468,8 +468,10 @@ impl RichTextDemo {
             uploads: RichTextUploadOptions {
                 image_dialog: false,
                 image_deletion: RichTextDeletion::OnSave,
+                attachment_dialog: false,
                 ..self.options().uploads
             },
+            features: self.options().features,
             ..RichTextEditorOptions::default()
         }
     }
@@ -1032,11 +1034,12 @@ impl Page for RichTextEditorPage {
                                 bails::lens!(RichTextDemo => notes_state),
                             )
                             .options_with(RichTextDemo::notes_options)
-                            .upload_limit(IMAGE_MAX_SIZE)
+                            .upload_limit(IMAGE_MAX_SIZE.max(ATTACHMENT_MAX_SIZE))
                             .files(files_of())
                             .max_length(MOST_CHARACTERS)
                             .label("rich-text-notes-label")
                             .on_change(notes_changed)
+                            .on_blur(notes_changed)
                             .saved(bails::lens!(RichTextDemo => notes_saved))
                             .on_save(save_notes),
                             save: Button::new(save_notes)

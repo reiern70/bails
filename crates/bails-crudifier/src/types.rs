@@ -41,6 +41,8 @@ pub enum RustType {
     Date,
     /// `chrono::NaiveTime`, of `time`.
     Time,
+    /// `bails_sqlx::TimeSpan`, of MySQL's `time`, which may be of a day or more, or negative.
+    TimeSpan,
     /// `chrono::NaiveDateTime`, of `timestamp`, MySQL's `datetime`.
     Timestamp,
     /// `chrono::DateTime<chrono::Utc>`, of `timestamp with time zone`, MySQL's `timestamp`.
@@ -80,6 +82,7 @@ impl RustType {
             Self::Text => "String",
             Self::Date => "chrono::NaiveDate",
             Self::Time => "chrono::NaiveTime",
+            Self::TimeSpan => "bails_sqlx::TimeSpan",
             Self::Timestamp => "chrono::NaiveDateTime",
             Self::TimestampTz => "chrono::DateTime<chrono::Utc>",
             Self::Uuid => "uuid::Uuid",
@@ -158,7 +161,7 @@ fn mysql(name: &str) -> Option<RustType> {
         // MariaDB sends an uuid as its text.
         "char" | "varchar" | "tinytext" | "text" | "mediumtext" | "longtext" | "uuid" => RustType::Text,
         "date" => RustType::Date,
-        "time" => RustType::Time,
+        "time" => RustType::TimeSpan,
         "datetime" => RustType::Timestamp,
         "timestamp" => RustType::TimestampTz,
         "json" => RustType::Json,

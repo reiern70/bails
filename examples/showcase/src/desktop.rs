@@ -12,8 +12,8 @@ use antilia_widgets::{
     MultiDropdown, Placement, TaskbarSide, font_awesome,
 };
 use bails::{
-    Args, Button, Component, ComponentExt, Container, DataPage, EventContext, Form, InState, Label, Lens, ListView,
-    Loaded, PageContext, Result, lens, template,
+    Args, Button, Component, ComponentExt, Container, DataPage, EventContext, Form, Handle, InState, Label, Lens,
+    ListView, Loaded, PageContext, Result, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +24,8 @@ use crate::json_grid::{Copying, GridOptions, JCARD_ACTION, PER_PAGE, checked, se
 use crate::names::{self, LANGUAGES};
 use crate::users::{User, UserRecords, UsersFooter};
 use crate::users_grid;
+
+const DESKTOP: Handle = Handle::new();
 
 #[template("desktop.html")]
 struct DesktopView;
@@ -381,7 +383,7 @@ impl DataPage for DesktopPage {
                 ))
                 .required()
                 .on_update("change", |_: &mut View, cx: &mut EventContext<'_>| {
-                    cx.add("desktop");
+                    cx.add(&DESKTOP);
                     cx.add("states");
                 }),
                 open_keyboard: WidgetButton::new(|_: &View| {
@@ -391,7 +393,7 @@ impl DataPage for DesktopPage {
                 })
                 .on("click", |page: &mut View, cx: &mut EventContext<'_>| {
                     page.desktop.activate("keyboard");
-                    DesktopAt::new("desktop").activate(cx, "keyboard");
+                    DesktopAt::new(&DESKTOP).activate(cx, "keyboard");
                     cx.add("states");
                 }),
             })
@@ -505,7 +507,7 @@ impl DataPage for DesktopPage {
                                     "sent",
                                     &Args::new().with("choices", page.dropdowns.choices()),
                                 ));
-                                cx.add("desktop:dropdowns");
+                                cx.add_inside(&DESKTOP, "dropdowns");
                                 cx.add("notifications");
                             }),
                         }),
@@ -531,7 +533,8 @@ impl DataPage for DesktopPage {
                             }
                         },
                     ),
-                }),
+                })
+                .handle(DESKTOP),
             states: Label::new(|page: &View| page.states()).with_markup_id(),
         })
     }
@@ -543,5 +546,5 @@ fn sizes(_: &View) -> Vec<String> {
 
 /// Tells the choices of the drop-downs by Ajax.
 fn told(_: &mut View, cx: &mut EventContext<'_>) {
-    cx.add("desktop:dropdowns:choices");
+    cx.add_inside(&DESKTOP, "dropdowns:choices");
 }

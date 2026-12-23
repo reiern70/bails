@@ -10,8 +10,8 @@ use antilia_widgets::tabs::{Closing, Loading, TabsAt};
 use antilia_widgets::{Tabs, WidgetTextsExt, WidgetsExt};
 use bails::ajax::Place;
 use bails::{
-    App, Component, ComponentExt, Container, EventContext, Label, Link, ListView, Mode, Page, PageContext, Result,
-    Texts, lens, template,
+    App, Component, ComponentExt, Container, EventContext, Handle, Label, Link, ListView, Mode, Page, PageContext,
+    Result, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
@@ -29,6 +29,11 @@ summary = Summary
 report = Report
 live = Live
 ";
+
+const SETTINGS: Handle = Handle::new();
+
+/// What no component carries.
+const ABSENT: Handle = Handle::new();
 
 #[template("templates/tabs_desk.html")]
 struct DeskView;
@@ -145,7 +150,8 @@ impl Page for DeskPage {
                             text: Label::new(move |_: &Desk| format!("The {key}")),
                         },
                     ),
-                }),
+                })
+                .handle(SETTINGS),
             drafts: Tabs::new("draft", lens!(Desk => draft))
                 .closing(|_: &Desk, key| key != "notes", closing)
                 .with_children(desk_view::Drafts {
@@ -179,17 +185,19 @@ impl Page for DeskPage {
             }),
             add_security: Link::new(|desk: &mut Desk, cx| {
                 desk.sections.insert(1, "security".into());
-                TabsAt::new("settings").insert(cx, "security", Some("alerts"));
+                TabsAt::new(&SETTINGS).insert(cx, "security", Some("alerts"));
             }),
             alert: Link::new(|desk: &mut Desk, cx| {
                 desk.alerts += 1;
-                TabsAt::new("settings").update_list(cx);
+                TabsAt::new(&SETTINGS).update_list(cx);
             }),
             discard: Link::new(|desk: &mut Desk, cx| {
                 let asked = std::mem::take(&mut desk.asked);
                 desk.drafts.retain(|draft| *draft != asked);
                 TabsAt::new("drafts").remove(cx, &asked);
             }),
+            nowhere: Link::new(|_: &mut Desk, cx| TabsAt::new(&ABSENT).update_list(cx)),
+            malformed: Link::new(|_: &mut Desk, cx| TabsAt::new(&SETTINGS).remove(cx, "alerts:text")),
             said: Label::new(|desk: &Desk| desk.said.clone()).with_markup_id(),
         })
     }
@@ -398,6 +406,15 @@ async fn a_title_from_the_state_is_written_again_with_the_list_alone() {
         entries.contains("<span class=\"antilia-menu-label\">Alerts (2)</span>"),
         "{entries}"
     );
+}
+
+#[tokio::test]
+async fn tabs_nothing_carries_and_a_malformed_key_fail_the_event() {
+    for link in ["nowhere", "malformed"] {
+        let mut tester = desk(None).await;
+        tester.click(link).await;
+        tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    }
 }
 
 #[tokio::test]
