@@ -38,6 +38,10 @@ impl EventUrls for StatelessUrls<'_> {
         self.asked.resource_url(path, name)
     }
 
+    fn takes_events(&self) -> bool {
+        false
+    }
+
     fn page_url(&self) -> &str {
         self.base
     }

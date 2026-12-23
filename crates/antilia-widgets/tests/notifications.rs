@@ -220,7 +220,9 @@ fn html(tester: &Tester, path: &str) -> String {
 
 /// The HTML of the stack of the render's notifications of the component at `path`.
 fn incoming(tester: &Tester, path: &str) -> String {
-    html(tester, &format!("{path}:dismiss:incoming"))
+    let form = format!("{path}:dismiss");
+    let stack = if tester.element(&form).is_some() { &form } else { path };
+    html(tester, &format!("{stack}:incoming"))
 }
 
 /// The notifications written in `html`, outside templates: their levels and their texts, in order.
@@ -264,7 +266,7 @@ fn shown(tester: &Tester) -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn the_notifications_are_a_live_stack_a_stack_of_the_render_templates_and_a_form() {
+async fn the_notifications_are_a_live_stack_a_stack_of_the_render_and_templates() {
     let tester = notices(Setup::default()).await;
     tester
         .assert_attribute("notifications", "class", "antilia-notifications")
@@ -310,21 +312,17 @@ async fn the_notifications_are_a_live_stack_a_stack_of_the_render_templates_and_
         .collect();
     assert_eq!(versions.len(), 8, "a version of each stack's own");
 
-    // The form a browser without JavaScript posts, with the stack of the render, empty.
+    // The stack of the render, empty, without the form a browser without JavaScript posts (#1529).
+    assert!(tester.element("notifications:dismiss").is_none(), "{html}");
     tester
-        .assert_attribute("notifications:dismiss", "method", "post")
         .assert_attribute(
-            "notifications:dismiss:incoming",
+            "notifications:incoming",
             "class",
             "antilia-notifications-stack antilia-notifications-stack-top-right",
         )
-        .assert_attribute("notifications:dismiss:incoming", "aria-label", "Notifications")
-        .assert_attribute(
-            "notifications:dismiss:incoming",
-            "data-antilia-notifications-incoming",
-            "",
-        )
-        .assert_no_attribute("notifications:dismiss:incoming", "aria-live");
+        .assert_attribute("notifications:incoming", "aria-label", "Notifications")
+        .assert_attribute("notifications:incoming", "data-antilia-notifications-incoming", "")
+        .assert_no_attribute("notifications:incoming", "aria-live");
     assert!(written(&html).is_empty(), "{html}");
 
     // A template of each level, titled by its level, whose button submits nothing.
@@ -752,6 +750,7 @@ async fn without_javascript_the_page_shows_them_and_their_buttons_load_its_next_
     );
     assert!(!html.contains("formaction"), "{html}");
 
+    tester.assert_attribute("notifications:dismiss", "method", "post");
     tester.form("notifications:dismiss").submit().await;
     tester.assert_status(StatusCode::OK);
     assert!(

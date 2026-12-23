@@ -69,7 +69,10 @@ fn notified(tester: &Tester) -> Vec<Value> {
 /// The feedback messages the notifications of the render show, written by the server: their levels and their texts.
 #[track_caller]
 fn feedback(tester: &Tester) -> Value {
-    let element = tester.element("page:notifications:dismiss:incoming").unwrap();
+    let element = tester
+        .element("page:notifications:dismiss:incoming")
+        .or_else(|| tester.element("page:notifications:incoming"))
+        .unwrap();
     let between = |text: &'_ str, start: &str, end: &str| {
         text.split_once(start)
             .and_then(|(_, rest)| rest.split_once(end))

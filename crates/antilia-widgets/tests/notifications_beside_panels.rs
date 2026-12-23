@@ -79,6 +79,7 @@ async fn started(beside: Beside, javascript: bool) -> Tester {
 fn notified(tester: &Tester) -> Vec<String> {
     let html = tester
         .element("notifications:dismiss:incoming")
+        .or_else(|| tester.element("notifications:incoming"))
         .expect("the stack of the render")
         .html()
         .to_owned();
