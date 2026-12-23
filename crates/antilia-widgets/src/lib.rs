@@ -1,15 +1,13 @@
 //! Antilia Widgets for Rust: the components of [Advanced Widgets](https://github.com/reiern70/advanced-widgets) on
-//! Bails pages (#23, #225): their browser side, `@antilia/core`, draws them, and this crate brings it into the page
-//! and gives each its Rust side. It is a layer on top of Bails, which knows nothing of it.
+//! Bails pages (#23, #225). It is a layer on top of Bails, which knows nothing of it.
 //!
-//! The widgets become plain Bails components one by one (#229): the server renders them, in the markup Advanced
-//! Widgets' style sheets draw, and a small module of this crate's own, written in plain TypeScript and served with it,
-//! does in the browser what only the browser can, such as a countdown or the focus. The [`notifications`] are the
-//! first; the others are still drawn by `@antilia/core`.
+//! The widgets are plain Bails components (#229): the server renders them, in the markup Advanced Widgets' style
+//! sheets draw, and a small module of this crate's own, written in plain TypeScript and served with it, does in the
+//! browser what only the browser can, such as a countdown or the focus.
 //!
-//! # A widget
+//! # A widget drawn in the browser
 //!
-//! A [`Widget`] is a kind of component that `@antilia/core` draws in the browser, such as the data table (#62): its
+//! A [`Widget`] is a kind of component that a script of the application's own draws in the browser: its
 //! [name](Widget::NAME), its typed [options](Widget::Options), and the
 //! [script](Widget::script) and [style sheets](Widget::styles) that draw it. The server writes the widget's element
 //! with three attributes, and the browser side does the rest:
@@ -25,7 +23,7 @@
 //! however many widgets ask for it, and an Ajax answer that adds a widget to a page without them brings them.
 //!
 //! [`WidgetComponent`] is a component whose element a widget draws, with its options read from the page state. A
-//! component of its own, such as the data table, writes the attributes with [`mark`] before it opens its element, and
+//! component of its own writes the attributes with [`mark`] before it opens its element, and
 //! asks for the assets with [`head`] in its [`Component::head`].
 //!
 //! The browser side registers the functions an Ajax answer's `append` may name (#10) under `antilia.<widget>.<what>`
@@ -370,7 +368,7 @@ pub const NAME_ATTRIBUTE: &str = "data-antilia";
 /// The attribute that holds a widget's options as JSON: `data-antilia-options="<options>"`.
 pub const OPTIONS_ATTRIBUTE: &str = "data-antilia-options";
 
-/// A kind of component that `@antilia/core` draws in the browser; the [crate] says what the page holds of it.
+/// A kind of component that a script draws in the browser; the [crate] says what the page holds of it.
 pub trait Widget: Send + Sync + 'static {
     /// The widget's name, `data-antilia="<name>"`, which the browser side's module of the widget starts: `data-table`.
     /// Lower-case ASCII letters, digits and `-`.

@@ -113,7 +113,10 @@ cargo run --example booking
 cargo run --example account
 cargo run --example album
 cargo run --example claims
+cargo run --example tasks
 cargo run --example notes
+cargo run --example showcase
+cargo run --example themes
 cargo run --example workshop
 cargo run --example lifecycle
 ```
@@ -121,7 +124,8 @@ cargo run --example lifecycle
 Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`. Their tests:
 
 ```sh
-cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -p account -p album -p claims -p notes -p lifecycle
+cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -p account \
+  -p album -p claims -p tasks -p notes -p showcase -p themes -p workshop -p lifecycle
 ```
 
 The JavaScript client's tests in a browser (`crates/bails-browser-tests`) click through them too, in a real Chrome or

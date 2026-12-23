@@ -7,10 +7,8 @@ uploader, buttons that copy and a menu, a CRUD panel that lists, searches, creat
 them, and a theme editor, with their texts in English, German, Spanish and French. The inputs are form fields, which
 convert and validate as Bails' own; the browser side is served by the application, under `/_bails/`.
 
-The widgets become plain Bails components one by one, rendered on the server in the markup of Advanced Widgets, whose
-style sheets, themes and looks draw them, with a small module of this crate's own in the browser: the notifications,
-the tabs, the menu, the dialog, the drop-downs, the auto-completes, the chips, the date pickers, the buttons that
-copy and the upload fields so far. The others are still drawn in the browser by Advanced Widgets' `@antilia/core`.
+The widgets are plain Bails components, rendered on the server in the markup of Advanced Widgets, whose style sheets,
+themes and looks draw them; what only the browser can do, a small module of this crate's own does there.
 
 Bails is the core: the framework, which knows nothing of these widgets. This crate is a layer on top of it, as any
 application's own components are.
