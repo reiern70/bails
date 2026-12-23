@@ -1,0 +1,331 @@
+//! The admin application bails-crudifier wrote for a MySQL or MariaDB database (#1253), driven with the tester: every
+//! page lists, searches, sorts and filters its rows; rows are added, edited and deleted at keys that are numbered,
+//! given, of several columns, of an enum and of texts apart only by their case; what the database refuses is told; and
+//! every change is in the audit log.
+
+mod common;
+
+use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
+use antilia_widgets::table::ACTION_EVENT;
+use bails::Mode;
+use bails_test::{StatusCode, Tester};
+use shop_admin::{audit, builder, home, shop, sign_in};
+use sqlx::Row;
+use sqlx::mysql::MySqlPool;
+
+/// The shop in a new database `name`, and a tester of the application on it, Ana signed in.
+async fn shop(name: &str) -> (Tester, MySqlPool) {
+    let pool = common::shop(name).await;
+    let mut tester = Tester::new(builder(&pool, common::rights(), &[], Mode::Development).build());
+    tester.start::<sign_in::Page>(()).await;
+    tester
+        .form("sign_in")
+        .fill("name", "ana")
+        .fill("password", "secret")
+        .submit()
+        .await;
+    tester.assert_page::<home::Page>();
+    (tester, pool)
+}
+
+/// The rows `sql` reads, each its first column as text.
+async fn texts(pool: &MySqlPool, sql: &str) -> Vec<String> {
+    sqlx::query(sql)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect()
+}
+
+async fn act(tester: &mut Tester, action: &str, key: &str) {
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", action), ("key", key)])
+        .await;
+    tester.assert_status(StatusCode::OK);
+}
+
+async fn delete(tester: &mut Tester, key: &str) {
+    act(tester, DELETE_ACTION, key).await;
+    tester.form("crud:delete:confirm").submit_with("yes").await;
+    tester.assert_status(StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
+async fn every_page_lists_its_rows() {
+    let (mut tester, pool) = shop("crudifier_shop_pages").await;
+    sqlx::raw_sql(
+        "insert into film_actor values (1, 1);
+         insert into rental (film_id, due, day) values (1, '2026-12-31 14:30:00', '2026-12-31');
+         insert into payment values (1, '2026-05-01', 3.50);
+         insert into rating_fee values ('it''s', 1);
+         insert into `Note` (`Text`, `order`, `rank`, `a``b`, data) values ('Call', 3, 4, 'x', '[1]');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    tester.start::<home::Page>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("href=\"/shop/film\"");
+    tester.start::<shop::film::Page>(shop::film::Opened::default()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains(">Alien<")
+        .assert_contains(">2.99<")
+        .assert_contains(">18446744073709551615<")
+        .assert_contains(">1979<");
+    macro_rules! listed {
+        ($($table:ident $text:literal),*) => {$(
+            tester.start::<shop::$table::Page>(shop::$table::Opened::default()).await;
+            tester.assert_status(StatusCode::OK).assert_contains($text);
+        )*};
+    }
+    listed!(
+        actor ">ana@example.org<",
+        language ">English",
+        film_actor "data-key=\"1,1\"",
+        rental "data-key=\"1\"",
+        payment "data-key=\"2026-05-01,1\"",
+        rating_fee "data-key=\"it&#39;s\"",
+        shelf ">Sci-fi<",
+        note ">Call<",
+        coupon "data-key=\"0a1b2c3d-0000-4000-8000-000000000001\""
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
+async fn a_language_is_added_edited_and_deleted_and_the_log_says_so() {
+    let (mut tester, pool) = shop("crudifier_shop_language").await;
+    tester
+        .start::<shop::language::Page>(shop::language::Opened::default())
+        .await;
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:name", "Español")
+        .fill("fields:last_update", "2026-12-31T14:30")
+        .submit_with("save")
+        .await;
+    let read =
+        "select concat(name, ' ', date_format(last_update, '%Y-%m-%d %H:%i')) from language where language_id > 2";
+    assert_eq!(texts(&pool, read).await, ["Español 2026-12-31 14:30"]);
+
+    act(&mut tester, EDIT_ACTION, "3").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:name", "Français")
+        .submit_with("save")
+        .await;
+    assert_eq!(texts(&pool, read).await, ["Français 2026-12-31 14:30"]);
+    // Saved as it was, it is no conflict with itself.
+    act(&mut tester, EDIT_ACTION, "3").await;
+    tester.form("crud:edit:form").submit_with("save").await;
+    assert_eq!(texts(&pool, read).await, ["Français 2026-12-31 14:30"]);
+    delete(&mut tester, "3").await;
+    assert!(texts(&pool, read).await.is_empty());
+
+    let log = texts(
+        &pool,
+        "select concat_ws(' ', changed_by, changed_table, changed_key, action) from bails_audit order by id",
+    )
+    .await;
+    assert_eq!(log.first().unwrap(), "ana language 3 insert");
+    assert_eq!(log.last().unwrap(), "ana language 3 delete");
+    tester.start::<audit::Page>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("Français")
+        .assert_not_contains("+00<");
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
+async fn a_film_is_added_with_its_numbers_edited_and_refused() {
+    let (mut tester, pool) = shop("crudifier_shop_film").await;
+    tester.start::<shop::film::Page>(shop::film::Opened::default()).await;
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:title", "Coco")
+        .fill("fields:language_id", "1")
+        .fill("fields:rental_rate", "3.50")
+        .fill("fields:release_year", "2017")
+        .fill("fields:copies", "18446744073709551614")
+        .fill("fields:stars", "-3")
+        .fill("fields:score", "0.25")
+        .fill("fields:shown_at", "21:15:00")
+        .select("fields:rating", "PG-13")
+        .submit_with("save")
+        .await;
+    let read = "select concat_ws(' ', title, rental_rate, release_year, copies, stars, score, shown_at, rating, \
+                title_length) from film where film_id = 3";
+    assert_eq!(
+        texts(&pool, read).await,
+        ["Coco 3.50 2017 18446744073709551614 -3 0.25 21:15:00 PG-13 4"]
+    );
+    act(&mut tester, EDIT_ACTION, "3").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:title", "Coco 2")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, read).await,
+        ["Coco 2 3.50 2017 18446744073709551614 -3 0.25 21:15:00 PG-13 6"]
+    );
+    // What the database checks: a rate, a number too large, and what a trigger raises.
+    for (title, field, value) in [
+        ("Rate", "fields:rental_rate", "-1"),
+        ("Stars", "fields:stars", "1000"),
+        ("refused", "fields:stars", "1"),
+    ] {
+        tester.start::<shop::film::Page>(shop::film::Opened::default()).await;
+        tester.click("crud:toolbar:new").await;
+        tester
+            .form("crud:edit:form")
+            .fill("fields:title", title)
+            .fill("fields:language_id", "1")
+            .fill("fields:rental_rate", "1")
+            .fill(field, value)
+            .submit_with("save")
+            .await;
+        let there = format!("select title from film where title = '{title}'");
+        assert!(texts(&pool, &there).await.is_empty(), "{title}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
+async fn rows_are_edited_and_deleted_by_the_keys_the_user_gives() {
+    let (mut tester, pool) = shop("crudifier_shop_keys").await;
+    tester
+        .start::<shop::film_actor::Page>(shop::film_actor::Opened::default())
+        .await;
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:actor_id", "1")
+        .fill("fields:film_id", "2")
+        .submit_with("save")
+        .await;
+    tester.assert_contains("data-key=\"1,2\"");
+    delete(&mut tester, "1,2").await;
+    assert!(
+        texts(&pool, "select concat(film_id, '') from film_actor")
+            .await
+            .is_empty()
+    );
+
+    // Two keys of a binary collation, apart only by their case.
+    tester.start::<shop::shelf::Page>(shop::shelf::Opened::default()).await;
+    act(&mut tester, EDIT_ACTION, "a-1").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:name", "Tragedy")
+        .submit_with("save")
+        .await;
+    let read = "select cast(concat(code, ' ', name) as char) from shelf order by code";
+    assert_eq!(texts(&pool, read).await, ["A-1 Sci-fi", "a-1 Tragedy"]);
+    delete(&mut tester, "A-1").await;
+    assert_eq!(texts(&pool, read).await, ["a-1 Tragedy"]);
+
+    sqlx::raw_sql("insert into rating_fee values ('it''s', 1.50), ('PG', 2.00)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    tester
+        .start::<shop::rating_fee::Page>(shop::rating_fee::Opened::default())
+        .await;
+    act(&mut tester, EDIT_ACTION, "it's").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:fee", "1.75")
+        .submit_with("save")
+        .await;
+    delete(&mut tester, "PG").await;
+    assert_eq!(
+        texts(&pool, "select concat(rating, ' ', fee) from rating_fee").await,
+        ["it's 1.75"]
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
+async fn a_note_whose_names_need_quotes_is_added_and_edited() {
+    let (mut tester, pool) = shop("crudifier_shop_note").await;
+    tester.start::<shop::note::Page>(shop::note::Opened::default()).await;
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:text", "Call \"back\"?")
+        .fill("fields:order", "3")
+        .fill("fields:rank", "4")
+        .fill("fields:a_b", "x")
+        .fill("fields:data", r#"{"calls": [1, 2]}"#)
+        .fill("fields:shelf_code", "a-1")
+        .submit_with("save")
+        .await;
+    let read = "select cast(concat_ws(' ', `Text`, `order`, `rank`, `a``b`, json_extract(data, '$.calls[1]'), shelf_code) as char) \
+                from `Note`";
+    assert_eq!(texts(&pool, read).await, ["Call \"back\"? 3 4 x 2 a-1"]);
+    act(&mut tester, EDIT_ACTION, "1").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:text", "Called")
+        .submit_with("save")
+        .await;
+    assert_eq!(texts(&pool, read).await, ["Called 3 4 x 2 a-1"]);
+    tester.start::<shop::note::Page>(shop::note::Opened::default()).await;
+    tester.assert_contains(">Called<").assert_contains(">Drama<");
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
+async fn lists_are_searched_and_a_view_only_listed() {
+    let (mut tester, pool) = shop("crudifier_shop_lists").await;
+    sqlx::raw_sql("insert into import_log (line) values ('started'), ('stopped'), ('started')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    tester.start::<shop::film_list::Page>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains(">Alien<")
+        .assert_not_contains(NEW_ACTION)
+        .assert_not_contains(EDIT_ACTION);
+    tester.start::<shop::import_log::Page>(()).await;
+    tester
+        .form("crud:toolbar:search")
+        .fill("text", "sto")
+        .submit_with("find")
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains(">stopped<")
+        .assert_not_contains(">started<");
+    tester.start::<shop::film::Page>(shop::film::Opened::default()).await;
+    tester
+        .form("crud:toolbar:search")
+        .fill("text", "0% w")
+        .submit_with("find")
+        .await;
+    tester.assert_contains(">100% Wolf<").assert_not_contains(">Alien<");
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
+async fn a_table_that_changed_has_no_page() {
+    let pool = common::shop("crudifier_shop_drift").await;
+    assert_eq!(shop_admin::drift(&pool).await.unwrap(), []);
+    sqlx::raw_sql("alter table actor drop column email")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let drift = shop_admin::drift(&pool).await.unwrap();
+    let changes: Vec<String> = drift.iter().map(ToString::to_string).collect();
+    assert_eq!(changes, ["shop.actor: column email is gone"]);
+}

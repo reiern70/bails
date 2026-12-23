@@ -1,29 +1,35 @@
-//! The command line of `cargo bails admin`: reads a PostgreSQL database's schema and writes its admin project.
+//! The command line of `cargo bails admin`: reads a database's schema and writes its admin project.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use sqlx::postgres::PgPoolOptions;
+#[cfg(feature = "mysql")]
+use sqlx::mysql::{MySqlPool, MySqlPoolOptions};
+use sqlx::postgres::{PgPool, PgPoolOptions};
 
+use crate::drift::Drift;
 use crate::drift::{self, SNAPSHOT};
 use crate::migrations::{self, Baseline};
+use crate::reader::{ReadError, SchemaPool};
 use crate::update::{self, Updated};
 use crate::writer::Project;
-use crate::{Database, ReadOptions, Source, THEMES, WriteOptions, plan, read_schema, write};
+use crate::{Database, ReadOptions, Source, THEMES, WriteOptions, plan, write};
 
 /// How to call the command, shown by `--help` and after a wrong argument.
 pub const USAGE: &str = "\
-Writes an admin application on Bails for a PostgreSQL database.
+Writes an admin application on Bails for a PostgreSQL, MySQL or MariaDB database.
 
 Usage: cargo bails admin --from <URL> [OPTIONS]
        cargo bails admin --check --from <URL> --out <DIR>
        cargo bails admin --update --from <URL> --out <DIR>
 
 Options:
-      --from <URL>         The database, as postgres://user:password@host:port/name [default: $DATABASE_URL]
+      --from <URL>         The database, as postgres://user:password@host:port/name, or mysql:// for one of MySQL or
+                           MariaDB [default: $DATABASE_URL]
       --out <DIR>          The folder to write the project into; it may exist, but none of its files [default: the name]
       --name <NAME>        The package's name [default: the folder's name, else admin]
-      --schema <SCHEMA>    A schema to read, once per schema [default: all but PostgreSQL's and extensions']
+      --schema <SCHEMA>    A schema to read, once per schema [default: all but PostgreSQL's and extensions';
+                           of MySQL and MariaDB, the database of the URL]
       --bails-path <PATH>  Take Bails from this checkout, absolute or relative to the project
       --bails-git <URL>    Take Bails from this git repository [default: https://github.com/reiern70/bails]
       --bails-rev <REV>    At this revision of the git repository
@@ -40,7 +46,8 @@ Options:
       --crates             With --update, split a project written as one crate, as they were before: a crate per schema
                            for its pages, which compile apart. The files you changed that move stay where they were
       --with-migrations    Write migrations/ too, with the whole database's schema as the baseline of sqlx migrate, and
-                           the SQL that records it as applied; needs pg_dump, as new as the server or newer
+                           the SQL that records it as applied; needs pg_dump, as new as the server or newer, or
+                           mysqldump, or MariaDB's mariadb-dump
   -h, --help               Print this help
 ";
 
@@ -170,8 +177,8 @@ where
     let from = from
         .or(database_url)
         .ok_or("no database: give --from, or set DATABASE_URL")?;
-    if !from.starts_with("postgres://") && !from.starts_with("postgresql://") {
-        return Err("--from is not a postgres:// URL".to_owned());
+    if !is_mysql(&from) && !from.starts_with("postgres://") && !from.starts_with("postgresql://") {
+        return Err("--from is not a postgres:// or mysql:// URL".to_owned());
     }
     let name = match (name, &out) {
         (Some(name), _) => name,
@@ -221,6 +228,11 @@ where
     })))
 }
 
+/// Whether `url` is one of a MySQL or MariaDB database.
+fn is_mysql(url: &str) -> bool {
+    url.starts_with("mysql://") || url.starts_with("mariadb://")
+}
+
 /// The value of `flag`, from `--flag=value` or the next argument.
 fn value(flag: &str, inline: Option<String>, args: &mut impl Iterator<Item = String>) -> Result<String, String> {
     let value = inline
@@ -244,6 +256,78 @@ fn package_name(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// The connection to the database of `--from`.
+enum Pool {
+    Postgres(PgPool),
+    #[cfg(feature = "mysql")]
+    MySql(MySqlPool),
+}
+
+impl Pool {
+    async fn connect(url: &str) -> Result<Self, String> {
+        let wait = Duration::from_secs(10);
+        if is_mysql(url) {
+            #[cfg(feature = "mysql")]
+            return MySqlPoolOptions::new()
+                .max_connections(1)
+                .acquire_timeout(wait)
+                .connect(url)
+                .await
+                .map(Self::MySql)
+                .map_err(|e| format!("cannot reach the database: {e}"));
+            #[cfg(not(feature = "mysql"))]
+            return Err("this cargo-bails is built without the feature mysql".to_owned());
+        }
+        PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(wait)
+            .connect(url)
+            .await
+            .map(Self::Postgres)
+            .map_err(|e| format!("cannot reach the database: {e}"))
+    }
+
+    async fn read(&self, options: &ReadOptions) -> Result<Database, ReadError> {
+        match self {
+            Self::Postgres(pool) => pool.read(options).await,
+            #[cfg(feature = "mysql")]
+            Self::MySql(pool) => pool.read(options).await,
+        }
+    }
+
+    async fn read_again(&self, schemas: &[String]) -> Result<Database, ReadError> {
+        match self {
+            Self::Postgres(pool) => pool.read_again(schemas).await,
+            #[cfg(feature = "mysql")]
+            Self::MySql(pool) => pool.read_again(schemas).await,
+        }
+    }
+
+    async fn drift(&self, snapshot: &str) -> Result<Vec<Drift>, String> {
+        match self {
+            Self::Postgres(pool) => drift::check(pool, snapshot).await,
+            #[cfg(feature = "mysql")]
+            Self::MySql(pool) => drift::check(pool, snapshot).await,
+        }
+    }
+
+    async fn baseline(&self, url: &str) -> Result<Baseline, String> {
+        match self {
+            Self::Postgres(pool) => Baseline::read(pool, url).await,
+            #[cfg(feature = "mysql")]
+            Self::MySql(pool) => Baseline::read_mysql(pool, url).await,
+        }
+    }
+
+    async fn close(&self) {
+        match self {
+            Self::Postgres(pool) => pool.close().await,
+            #[cfg(feature = "mysql")]
+            Self::MySql(pool) => pool.close().await,
+        }
+    }
+}
+
 /// What `cargo bails admin` wrote.
 #[derive(Debug)]
 pub struct Written {
@@ -263,21 +347,13 @@ pub async fn run(admin: &Admin) -> Result<Written, String> {
     if admin.with_migrations && folder.exists() {
         return Err(format!("{} is already there", folder.display()));
     }
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .acquire_timeout(Duration::from_secs(10))
-        .connect(&admin.from)
-        .await
-        .map_err(|e| format!("cannot reach the database: {e}"))?;
-    let read = read_schema(
-        &pool,
-        &ReadOptions {
-            schemas: admin.schemas.clone(),
-        },
-    )
-    .await;
+    let pool = Pool::connect(&admin.from).await?;
+    let options = ReadOptions {
+        schemas: admin.schemas.clone(),
+    };
+    let read = pool.read(&options).await;
     let baseline = match &read {
-        Ok(_) if admin.with_migrations => Baseline::read(&pool, &admin.from).await.map(Some),
+        Ok(_) if admin.with_migrations => pool.baseline(&admin.from).await.map(Some),
         _ => Ok(None),
     };
     pool.close().await;
@@ -331,24 +407,22 @@ pub async fn update(admin: &Admin) -> Result<(Updated, Vec<String>), String> {
     if admin.crates {
         options.crates.get_or_insert_default();
     }
-    let schemas = if admin.schemas.is_empty() {
-        let path = admin.out.join(update::BASE).join(SNAPSHOT);
-        let snapshot = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let snapshot: Database =
-            serde_json::from_str(&snapshot).map_err(|e| format!("{} is not a schema: {e}", path.display()))?;
-        snapshot.schemas
+    let path = admin.out.join(update::BASE).join(SNAPSHOT);
+    let snapshot = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let snapshot: Database =
+        serde_json::from_str(&snapshot).map_err(|e| format!("{} is not a schema: {e}", path.display()))?;
+    let pool = Pool::connect(&admin.from).await?;
+    let read = if admin.schemas.is_empty() {
+        pool.read_again(&snapshot.schemas).await
     } else {
-        admin.schemas.clone()
+        let schemas = admin.schemas.clone();
+        pool.read(&ReadOptions { schemas }).await
     };
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .acquire_timeout(Duration::from_secs(10))
-        .connect(&admin.from)
-        .await
-        .map_err(|e| format!("cannot reach the database: {e}"))?;
-    let read = read_schema(&pool, &ReadOptions { schemas }).await;
     pool.close().await;
     let database = read.map_err(|e| e.to_string())?;
+    if database.engine != snapshot.engine {
+        return Err(drift::OTHER_SERVER.to_owned());
+    }
     let plan = plan(&database);
     options.place(&plan);
     let project = write(&database, &plan, &options);
@@ -365,13 +439,8 @@ pub async fn update(admin: &Admin) -> Result<(Updated, Vec<String>), String> {
 pub async fn check(admin: &Admin) -> Result<Vec<String>, String> {
     let path = admin.out.join(SNAPSHOT);
     let snapshot = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .acquire_timeout(Duration::from_secs(10))
-        .connect(&admin.from)
-        .await
-        .map_err(|e| format!("cannot reach the database: {e}"))?;
-    let drift = drift::check(&pool, &snapshot).await;
+    let pool = Pool::connect(&admin.from).await?;
+    let drift = pool.drift(&snapshot).await;
     pool.close().await;
     Ok(drift?.iter().map(ToString::to_string).collect())
 }
@@ -445,7 +514,7 @@ mod tests {
     fn wrong_arguments_are_refused() {
         for line in [
             "admin",
-            "admin --from mysql://h/db",
+            "admin --from sqlite://h/db",
             "admin --from postgres://h/db --out",
             "admin --from postgres://h/db --frm x",
             "admin --from postgres://h/db --from postgres://h/other",
@@ -462,6 +531,13 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_database_of_mysql_or_mariadb_is_taken_too() {
+        for url in ["mysql://u@h/db", "mariadb://u@h/db"] {
+            assert_eq!(admin(&format!("admin --from {url}")).from, url);
+        }
     }
 
     #[test]

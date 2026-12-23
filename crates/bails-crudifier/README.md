@@ -1,7 +1,7 @@
 # Crudifier
 
-Crudifier reads a PostgreSQL database and writes an admin application for it: a web application in which the people you
-let in list, search, filter, create, edit and delete the rows of every table.
+Crudifier reads a PostgreSQL, MySQL or MariaDB database and writes an admin application for it: a web application in
+which the people you let in list, search, filter, create, edit and delete the rows of every table.
 
 It is a generator, not a service. You run it once on your database and get a Cargo project in plain Rust and HTML, on
 [Bails](../../README.md) and its widgets. The project is yours to read, change and deploy; nothing of it runs anywhere
@@ -104,8 +104,8 @@ a primary key, are read-only.
 
 ## Use it on your own database
 
-You need Rust 1.88 or later and a PostgreSQL database. Crudifier is not on crates.io yet, so install it from this
-repository:
+You need Rust 1.88 or later and a PostgreSQL, MySQL or MariaDB database. Crudifier is not on crates.io yet, so install
+it from this repository:
 
 ```sh
 cargo install --locked --git https://github.com/reiern70/bails bails-crudifier
@@ -131,9 +131,8 @@ cargo run
 Then open <http://localhost:3000>. The application creates one table of its own in the database, `bails_audit`, the
 audit log.
 
-PostgreSQL is the only database it reads today; SQLite
-([#1252](https://github.com/reiern70/bails/issues/1252)) and MySQL
-([#1253](https://github.com/reiern70/bails/issues/1253)) are planned.
+It reads PostgreSQL, and MySQL and MariaDB by a `mysql://` URL; SQLite
+([#1252](https://github.com/reiern70/bails/issues/1252)) is planned.
 
 | Setting | What it is |
 |---|---|

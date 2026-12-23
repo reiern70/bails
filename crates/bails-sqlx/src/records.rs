@@ -1,10 +1,11 @@
 //! Records in one table of a SQL database (#155, #456): [`SqlCrud`], the [`CrudProvider`] of a screen that lists,
-//! searches, creates, edits and deletes them, such as the CRUD panel of a widgets crate, on SQLite or PostgreSQL.
+//! searches, creates, edits and deletes them, such as the CRUD panel of a widgets crate, on SQLite, PostgreSQL, or MySQL
+//! and MariaDB.
 //!
 //! The application describes its table once, in a [`Table`]: its name, its key and version columns, the columns an
 //! insert and an update write, those a search looks in, and the columns each sort key orders by. Every name is a
 //! `&'static str` of the application's code, checked to be letters, digits and underscores or a quoted name, as
-//! `"Order"`, a table's after its schema's if qualified: no name ever comes from a request. Every value is bound as a
+//! `"Order"` whatever the database, a table's after its schema's if qualified: no name ever comes from a request. Every value is bound as a
 //! parameter, the search's text, the key, the version, the page's limit and offset and the scope's value among them,
 //! so no statement is built from what a user typed.
 //!
@@ -65,7 +66,8 @@
 //! # Statements
 //!
 //! On a table `note` whose key is `id`, version `version`, written column `text`, searched column `text`, and scope
-//! `owner`, as on SQLite (PostgreSQL numbers its parameters, `$1`, and searches with `ILIKE`):
+//! `owner`, as on SQLite (PostgreSQL numbers its parameters, `$1`, and searches with `ILIKE`; MySQL and MariaDB cast to
+//! `CHAR`, and read the key of a new record with `LAST_INSERT_ID()`):
 //!
 //! ```sql
 //! SELECT COUNT(*) FROM note WHERE owner = ? AND (CAST(text AS TEXT) LIKE ? ESCAPE '\')
@@ -137,7 +139,7 @@
 //!
 //! ```sql
 //! UPDATE note SET text = ?, version = version + 1 WHERE id = ? AND owner = ? AND version = ?
-//! INSERT INTO audit (changed_at, changed_by, changed_table, changed_key, action, before, after) VALUES (CAST(CURRENT_TIMESTAMP AS TEXT), ?, ?, ?, ?, ?, ?)
+//! INSERT INTO audit (changed_at, changed_by, changed_table, changed_key, action, "before", "after") VALUES (CAST(CURRENT_TIMESTAMP AS TEXT), ?, ?, ?, ?, ?, ?)
 //! ```
 //!
 //! The log is listed with the records of [`AuditEntry::table`], a data table's provider that never writes.
@@ -188,6 +190,43 @@ pub trait RecordsDialect: Dialect {
 
     /// The period of the date or moment of `column`, as text: `YYYY-MM` or `YYYY`.
     fn period(column: &str, period: Period) -> String;
+
+    /// The value of `expression` as text.
+    fn text(expression: &str) -> String {
+        format!("CAST({expression} AS TEXT)")
+    }
+
+    /// The whole number of `expression` as a signed one of 64 bits.
+    fn whole(expression: &str) -> String {
+        format!("CAST({expression} AS BIGINT)")
+    }
+
+    /// The number of `expression` as a floating point one of 64 bits.
+    fn fraction(expression: &str) -> String {
+        format!("CAST({expression} AS DOUBLE PRECISION)")
+    }
+
+    /// The time now as an audit log keeps it, a text.
+    fn now() -> String {
+        Self::text("CURRENT_TIMESTAMP")
+    }
+
+    /// The type of the columns of an audit log, which hold texts of any length.
+    fn log_text() -> &'static str {
+        "TEXT"
+    }
+
+    /// The statement that reads the key, the column `key` of `table`, the database gave the row the connection just
+    /// inserted; `None` where `INSERT … RETURNING` gives it.
+    fn inserted_key(table: &str, key: &str) -> Option<String> {
+        let _ = (table, key);
+        None
+    }
+
+    /// `sql`, whose quoted names are in double quotes, with them as the database quotes names.
+    fn quoted(sql: String) -> String {
+        sql
+    }
 }
 
 #[cfg(feature = "sqlite")]
@@ -259,6 +298,110 @@ impl RecordsDialect for crate::Postgres {
             Period::Year => format!("to_char({column}, 'YYYY')"),
         }
     }
+}
+
+#[cfg(feature = "mysql")]
+impl RecordsDialect for crate::MySql {
+    /// `\` escapes in a pattern of MySQL and MariaDB unless told otherwise; the connection's collation, as `sqlx` sets
+    /// it, ignores the case.
+    fn holds(column: &str, parameter: &str) -> String {
+        format!("{} LIKE {parameter}", Self::text(column))
+    }
+
+    /// By their bytes: the collation takes texts that differ in their case or accents as the same.
+    fn same(left: &str, parameter: &str) -> String {
+        format!("CAST({left} AS BINARY) <=> CAST({parameter} AS BINARY)")
+    }
+
+    fn row_version() -> Option<&'static str> {
+        None
+    }
+
+    fn generated_key() -> &'static str {
+        "BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY"
+    }
+
+    fn day(parameter: &str) -> String {
+        format!("CAST({parameter} AS DATE)")
+    }
+
+    fn day_after(parameter: &str) -> String {
+        format!("DATE_ADD(CAST({parameter} AS DATE), INTERVAL 1 DAY)")
+    }
+
+    fn period(column: &str, period: Period) -> String {
+        match period {
+            Period::Month => format!("DATE_FORMAT({column}, '%Y-%m')"),
+            Period::Year => format!("DATE_FORMAT({column}, '%Y')"),
+        }
+    }
+
+    fn text(expression: &str) -> String {
+        format!("CAST({expression} AS CHAR)")
+    }
+
+    fn whole(expression: &str) -> String {
+        format!("CAST({expression} AS SIGNED)")
+    }
+
+    fn fraction(expression: &str) -> String {
+        format!("CAST({expression} AS DOUBLE)")
+    }
+
+    /// With its offset, as PostgreSQL writes it.
+    fn now() -> String {
+        "CONCAT(CAST(UTC_TIMESTAMP(6) AS CHAR), '+00')".to_owned()
+    }
+
+    /// A `TEXT` holds only 64 KiB, and the database's character set may lack a value's characters.
+    fn log_text() -> &'static str {
+        "LONGTEXT CHARACTER SET utf8mb4"
+    }
+
+    fn inserted_key(table: &str, key: &str) -> Option<String> {
+        Some(format!("SELECT {key} FROM {table} WHERE {key} = LAST_INSERT_ID()"))
+    }
+
+    fn quoted(sql: String) -> String {
+        backticked(&sql)
+    }
+}
+
+/// `sql` with its names in double quotes, which MySQL and MariaDB read as texts, in backticks; its texts as they are.
+#[cfg(feature = "mysql")]
+fn backticked(sql: &str) -> String {
+    let mut written = String::with_capacity(sql.len());
+    let mut chars = sql.chars().peekable();
+    let mut within = None;
+    while let Some(c) = chars.next() {
+        match (within, c) {
+            (None, '\'') => {
+                within = Some(c);
+                written.push(c);
+            }
+            (None, '"') => {
+                within = Some(c);
+                written.push('`');
+            }
+            (Some('\''), '\'') => {
+                within = None;
+                written.push(c);
+            }
+            (Some('"'), '"') if chars.next_if_eq(&'"').is_some() => written.push('"'),
+            (Some('"'), '"') => {
+                within = None;
+                written.push('`');
+            }
+            (Some('"'), '`') => written.push_str("``"),
+            _ => written.push(c),
+        }
+    }
+    written
+}
+
+/// `sql` as the database of `D` takes it: its parameters and its quoted names written its way.
+fn statement<D: RecordsDialect>(sql: &str) -> String {
+    D::quoted(numbered::<D>(sql))
 }
 
 /// What a column a [`Table`] filters by holds, which says the [`Criterion`] it takes.
@@ -352,7 +495,7 @@ impl Table {
     }
 
     /// The same table, with its key in the column `column`, whose value its database gives each new row, as an
-    /// `INTEGER PRIMARY KEY` of SQLite or an identity column of PostgreSQL.
+    /// `INTEGER PRIMARY KEY` of SQLite, an identity column of PostgreSQL or an `AUTO_INCREMENT` one of MySQL.
     pub fn key(mut self, column: &'static str) -> Self {
         self.key = vec![column_name(column)];
         self.written_key = false;
@@ -708,7 +851,7 @@ macro_rules! single_keys {
     )*};
 }
 
-single_keys!(i16, i32, i64, String);
+single_keys!(i8, i16, i32, i64, u8, u16, u32, u64, String);
 
 #[cfg(feature = "uuid")]
 single_keys!(uuid::Uuid);
@@ -885,7 +1028,7 @@ composite_keys! {
 }
 
 /// What [`SqlCrud`] ask of a `sqlx` database: run a statement with its values, and read its rows' numbers and keys.
-/// SQLite and PostgreSQL are such databases.
+/// SQLite, PostgreSQL and MySQL are such databases.
 pub trait RecordsSql: Database {
     #[doc(hidden)]
     fn fetch_all<'a>(
@@ -944,9 +1087,9 @@ pub trait RecordsSql: Database {
 }
 
 /// Implements [`RecordsSql`] for a database whose arguments shorten to the statement's borrow, as SQLite's and
-/// PostgreSQL's do, so a statement written for one call runs with values borrowed for longer.
+/// PostgreSQL's do, or borrow nothing, as MySQL's, so a statement written for one call runs with values borrowed for longer.
 macro_rules! records_sql {
-    ($database:ty) => {
+    ($database:ty, $get:ident) => {
         impl RecordsSql for $database {
             fn fetch_all<'a>(
                 pool: &'a Pool<Self>,
@@ -1010,7 +1153,7 @@ macro_rules! records_sql {
             }
 
             fn text(row: &Self::Row, column: &str) -> sqlx::Result<Option<String>> {
-                row.try_get(column)
+                row.$get(column)
             }
 
             fn fraction(row: &Self::Row, column: &str) -> sqlx::Result<Option<f64>> {
@@ -1021,17 +1164,21 @@ macro_rules! records_sql {
             where
                 K: for<'r> Decode<'r, Self> + Type<Self>,
             {
-                row.try_get(column)
+                row.$get(column)
             }
         }
     };
 }
 
 #[cfg(feature = "sqlite")]
-records_sql!(sqlx::Sqlite);
+records_sql!(sqlx::Sqlite, try_get);
 
 #[cfg(feature = "postgres")]
-records_sql!(sqlx::Postgres);
+records_sql!(sqlx::Postgres, try_get);
+
+#[cfg(feature = "mysql")]
+// The driver takes a text of a binary collation for bytes, which a checked read refuses.
+records_sql!(sqlx::MySql, try_get_unchecked);
 
 /// Binds the scope's value for a request.
 type ScopeValue<DB> = dyn for<'q> Fn(&PageContext<'_>, &mut Values<'q, DB>) -> Result<()> + Send + Sync;
@@ -1052,7 +1199,7 @@ struct Scope<DB: Database> {
     written: bool,
 }
 
-/// A [`CrudProvider`] in one table of a SQL database, on SQLite or PostgreSQL: see the [module](self).
+/// A [`CrudProvider`] in one table of a SQL database, on SQLite, PostgreSQL or MySQL: see the [module](self).
 ///
 /// It is cheap to clone: the clones share the pool. `N` names records of a type of their own ([`named`](Self::named)).
 pub struct SqlCrud<D: Dialect, R, N = ()> {
@@ -1241,7 +1388,7 @@ where
     async fn exists(&self, key: &R::Id, cx: &PageContext<'_>) -> Result<bool> {
         let mut values = Values::new();
         let conditions = self.conditions(Some(key), cx, &mut values)?;
-        let sql = numbered::<D>(&format!(
+        let sql = statement::<D>(&format!(
             "SELECT COUNT(*) FROM {}{}",
             self.table.name,
             where_clause(&conditions)
@@ -1270,7 +1417,7 @@ where
             .columns
             .iter()
             .enumerate()
-            .map(|(n, column)| format!("CAST({column} AS TEXT) AS {VALUE}{n}"))
+            .map(|(n, column)| format!("{} AS {VALUE}{n}", D::text(column)))
             .collect()
     }
 
@@ -1286,7 +1433,7 @@ where
         let conditions = self.conditions(Some(key), cx, &mut values)?;
         let mut selected: Vec<String> = self.table.key.iter().map(|column| (*column).to_owned()).collect();
         selected.extend(self.texts());
-        let sql = numbered::<D>(&format!(
+        let sql = statement::<D>(&format!(
             "SELECT {} FROM {}{}",
             selected.join(", "),
             self.table.name,
@@ -1316,7 +1463,7 @@ where
             .zip(read)
             .map(|(column, value)| {
                 values.add(value.clone());
-                D::same(&format!("CAST({column} AS TEXT)"), "?")
+                D::same(&D::text(column), "?")
             })
             .collect()
     }
@@ -1354,6 +1501,17 @@ pub const AUDIT_COLUMNS: [&str; 7] = [
     "after",
 ];
 
+/// The [`AUDIT_COLUMNS`] in SQL: `BEFORE` is a reserved word of MySQL.
+const AUDIT_NAMES: [&str; 7] = [
+    "changed_at",
+    "changed_by",
+    "changed_table",
+    "changed_key",
+    "action",
+    "\"before\"",
+    "\"after\"",
+];
+
 /// The statement that creates the audit log `log` on the database of `D`, unless it is there: its key `id`, then
 /// the [columns](AUDIT_COLUMNS) [`SqlCrud::audited`] writes, all text.
 ///
@@ -1361,12 +1519,14 @@ pub const AUDIT_COLUMNS: [&str; 7] = [
 ///
 /// When `log` is not letters, digits and underscores, starting with a letter or an underscore: a mistake of the code.
 pub fn audit_log_table<D: RecordsDialect>(log: &'static str) -> String {
-    format!(
-        "CREATE TABLE IF NOT EXISTS {} (id {}, changed_at TEXT NOT NULL, changed_by TEXT, changed_table TEXT NOT NULL, \
-         changed_key TEXT NOT NULL, action TEXT NOT NULL, before TEXT, after TEXT)",
+    let text = D::log_text();
+    D::quoted(format!(
+        "CREATE TABLE IF NOT EXISTS {} (id {}, changed_at {text} NOT NULL, changed_by {text}, \
+         changed_table {text} NOT NULL, changed_key {text} NOT NULL, action {text} NOT NULL, \"before\" {text}, \
+         \"after\" {text})",
         table_name(log),
         D::generated_key()
-    )
+    ))
 }
 
 /// A change in an audit log (see [`SqlCrud::audited`]), as a list of the log reads it: the records of
@@ -1395,14 +1555,14 @@ impl AuditEntry {
     /// The audit log `log` as a [`Table`] of records that only list: searched by who, the table, the key and the
     /// action, sorted by each column under its name.
     pub fn table(log: &'static str) -> Table {
-        let mut table = Table::new(log).without_version().columns(AUDIT_COLUMNS).searched([
+        let mut table = Table::new(log).without_version().columns(AUDIT_NAMES).searched([
             "changed_by",
             "changed_table",
             "changed_key",
             "action",
         ]);
-        for column in AUDIT_COLUMNS {
-            table = table.sort(column, column);
+        for (key, column) in AUDIT_COLUMNS.into_iter().zip(AUDIT_NAMES) {
+            table = table.sort(key, column);
         }
         table
     }
@@ -1461,7 +1621,7 @@ fn json(columns: &[&str], values: &[Option<String>]) -> String {
         if n > 0 {
             out.push(',');
         }
-        json_text(&mut out, column);
+        json_text(&mut out, &bare(column));
         out.push(':');
         match value {
             Some(text) => json_text(&mut out, text),
@@ -1615,7 +1775,7 @@ where
                 let parameters = vec!["?"; any.len()].join(", ");
                 let value = match kind {
                     Filtered::Period(period) => D::period(column, period),
-                    _ => format!("CAST({column} AS TEXT)"),
+                    _ => D::text(column),
                 };
                 both.push(format!("{value} IN ({parameters})"));
             }
@@ -1625,7 +1785,7 @@ where
             }
             Criterion::Refers(key) => {
                 values.add(key.clone());
-                both.push(format!("CAST({column} AS TEXT) = ?"));
+                both.push(format!("{} = ?", D::text(column)));
             }
         }
         conditions.extend(both);
@@ -1684,7 +1844,7 @@ where
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
         conditions.extend(self.filtered(filter, &mut values)?);
-        let sql = numbered::<D>(&format!(
+        let sql = statement::<D>(&format!(
             "SELECT COUNT(*) FROM {}{}",
             self.table.name,
             where_clause(&conditions)
@@ -1716,7 +1876,7 @@ where
         values.add(bigint(query.count)).add(bigint(query.first));
         let mut selected = vec!["*".to_owned()];
         selected.extend(self.table.labels());
-        let sql = numbered::<D>(&format!(
+        let sql = statement::<D>(&format!(
             "SELECT {} FROM {}{} ORDER BY {order} LIMIT ? OFFSET ?",
             selected.join(", "),
             self.table.name,
@@ -1780,10 +1940,8 @@ where
         let mut sums = String::new();
         for (n, key) in grouping.sums().iter().enumerate() {
             let summed = number(key)?;
-            let _ = write!(
-                sums,
-                ", CAST(SUM(CAST({summed} AS DOUBLE PRECISION)) AS DOUBLE PRECISION) AS {GROUP_SUM}{n}"
-            );
+            let sum = D::fraction(&format!("SUM({})", D::fraction(summed)));
+            let _ = write!(sums, ", {sum} AS {GROUP_SUM}{n}");
         }
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
@@ -1807,13 +1965,9 @@ where
             }
         };
         let total = match (grouping.measured(), measured) {
-            (Measure::Sum(_), Some(measured)) => {
-                format!("CAST(SUM(CAST({measured} AS DOUBLE PRECISION)) AS DOUBLE PRECISION)")
-            }
-            (Measure::Average(_), Some(measured)) => {
-                format!("CAST(AVG(CAST({measured} AS DOUBLE PRECISION)) AS DOUBLE PRECISION)")
-            }
-            _ => "CAST(NULL AS DOUBLE PRECISION)".to_owned(),
+            (Measure::Sum(_), Some(measured)) => D::fraction(&format!("SUM({})", D::fraction(measured))),
+            (Measure::Average(_), Some(measured)) => D::fraction(&format!("AVG({})", D::fraction(measured))),
+            _ => D::fraction("NULL"),
         };
         let order = match (period, grouping.measured()) {
             (Some(_), _) => format!("{grouped} DESC"),
@@ -1822,9 +1976,15 @@ where
         };
         let most = grouping.most_groups();
         values.add(i64::from(most) + 1);
-        let sql = numbered::<D>(&format!(
-            "SELECT CAST({grouped} AS TEXT) AS {GROUP}, {label} AS {GROUP_LABEL}, COUNT(*) AS {GROUP_COUNT}, \
+        let sql = statement::<D>(&format!(
+            "SELECT {} AS {GROUP}, {label} AS {GROUP_LABEL}, COUNT(*) AS {GROUP_COUNT}, \
              {total} AS {GROUP_TOTAL}{sums} FROM {name}{} GROUP BY {grouped} ORDER BY {order} LIMIT ?",
+            // A period is a text already, and MySQL takes it as grouped by only as it is.
+            if period.is_some() {
+                grouped.clone()
+            } else {
+                D::text(&grouped)
+            },
             where_clause(&conditions)
         ));
         let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
@@ -1865,9 +2025,10 @@ where
     }
 }
 
-/// Whether a yes-or-no value read as text is yes: `1` on SQLite, `true` on PostgreSQL.
+/// Whether a yes-or-no value read as text is yes: `1` on SQLite and MySQL, or the bit of a `BIT(1)`, `true` on
+/// PostgreSQL.
 fn yes(value: &str) -> bool {
-    matches!(value, "1" | "true" | "t")
+    matches!(value, "1" | "true" | "t" | "\u{1}")
 }
 
 impl<D, R, N> Faceted for SqlCrud<D, R, N>
@@ -1980,7 +2141,7 @@ where
     let value = match kind {
         Filtered::YesNo => format!("CASE WHEN {column} THEN '{YES}' ELSE '{NO}' END"),
         Filtered::Period(period) => D::period(column, period),
-        _ => format!("CAST({column} AS TEXT)"),
+        _ => D::text(column),
     };
     let (grouped, order) = match kind {
         Filtered::Period(_) => (value.as_str(), format!("{FACET_VALUE} DESC")),
@@ -1989,7 +2150,7 @@ where
     let mut selected = vec![
         format!("{value} AS {FACET_VALUE}"),
         format!("COUNT(*) AS {FACET_COUNT}"),
-        format!("CAST(SUM(COUNT(*)) OVER () AS BIGINT) AS {FACET_ROWS}"),
+        format!("{} AS {FACET_ROWS}", D::whole("SUM(COUNT(*)) OVER ()")),
     ];
     let join = (!matches!(kind, Filtered::Period(_)))
         .then(|| table.joins.iter().find(|join| join.column == column))
@@ -2015,7 +2176,7 @@ where
     }
     values.add(bigint(u64::try_from(rows.saturating_add(1)).unwrap_or(u64::MAX)));
     values.add(bigint(u64::try_from(max.min(MAX_FACET_VALUES)).unwrap_or(0)));
-    let sql = numbered::<D>(&format!(
+    let sql = statement::<D>(&format!(
         "SELECT {} FROM (SELECT {column} FROM {}{} LIMIT ?) AS {FACET_ROWS} GROUP BY {grouped} ORDER BY {order} \
          LIMIT ?",
         selected.join(", "),
@@ -2066,7 +2227,7 @@ where
             Versioning::Expression(expression) => selected.push(format!("{expression} AS {VERSION}")),
             Versioning::Values => selected.extend(self.texts()),
         }
-        let sql = numbered::<D>(&format!(
+        let sql = statement::<D>(&format!(
             "SELECT {} FROM {}{}",
             selected.join(", "),
             self.table.name,
@@ -2140,7 +2301,7 @@ where
             }
             Versioning::Values => conditions.extend(self.unchanged(read, &mut values)),
         }
-        let sql = numbered::<D>(&format!("DELETE FROM {}{}", self.table.name, where_clause(&conditions)));
+        let sql = statement::<D>(&format!("DELETE FROM {}{}", self.table.name, where_clause(&conditions)));
         let changed = D::Database::execute_on(&mut transaction, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;
@@ -2199,15 +2360,25 @@ where
         let mut transaction = self.begin().await?;
         let key = match key {
             Some(key) => {
-                match D::Database::execute_on(&mut transaction, numbered::<D>(&sql), values.into_arguments()?).await {
+                match D::Database::execute_on(&mut transaction, statement::<D>(&sql), values.into_arguments()?).await {
                     Err(sqlx::Error::Database(error)) if error.is_unique_violation() => return Ok(Saved::Taken),
                     written => written.map_err(failed)?,
                 };
                 key.clone()
             }
             None => {
-                let sql = numbered::<D>(&format!("{sql} RETURNING {}", table.key.join(", ")));
-                let row = D::Database::fetch_first_on(&mut transaction, sql, values.into_arguments()?)
+                let columns = table.key.join(", ");
+                let (sql, arguments) = match D::inserted_key(table.name, &columns) {
+                    None => (format!("{sql} RETURNING {columns}"), values.into_arguments()?),
+                    Some(read) => {
+                        let sql = statement::<D>(&sql);
+                        D::Database::execute_on(&mut transaction, sql, values.into_arguments()?)
+                            .await
+                            .map_err(failed)?;
+                        (read, Values::<D::Database>::new().into_arguments()?)
+                    }
+                };
+                let row = D::Database::fetch_first_on(&mut transaction, statement::<D>(&sql), arguments)
                     .await
                     .map_err(failed)?
                     .ok_or_else(|| Error::new(ErrorKind::Internal, "an insert of the records gave no key"))?;
@@ -2268,7 +2439,7 @@ where
             }
             Versioning::Values => conditions.extend(self.unchanged(read, &mut values)),
         }
-        let sql = numbered::<D>(&format!(
+        let sql = statement::<D>(&format!(
             "UPDATE {} SET {}{}",
             table.name,
             set.join(", "),
@@ -2297,7 +2468,7 @@ where
         }
         let mut values = Values::new();
         let conditions = self.conditions(Some(key), cx, &mut values)?;
-        let sql = numbered::<D>(&format!(
+        let sql = statement::<D>(&format!(
             "SELECT COUNT(*) FROM {}{}",
             self.table.name,
             where_clause(&conditions)
@@ -2347,10 +2518,11 @@ where
             .add(action.to_owned())
             .add(before.map(|read| json(columns, &read)))
             .add(after.map(|read| json(columns, &read)));
-        let sql = numbered::<D>(&format!(
-            "INSERT INTO {} ({}) VALUES (CAST(CURRENT_TIMESTAMP AS TEXT), ?, ?, ?, ?, ?, ?)",
+        let sql = statement::<D>(&format!(
+            "INSERT INTO {} ({}) VALUES ({}, ?, ?, ?, ?, ?, ?)",
             audit.log,
-            AUDIT_COLUMNS.join(", ")
+            AUDIT_NAMES.join(", "),
+            D::now()
         ));
         D::Database::execute_on(connection, sql, values.into_arguments()?)
             .await
@@ -2387,6 +2559,15 @@ mod tests {
         }
         assert!(std::panic::catch_unwind(|| column_name("sales.rental")).is_err());
         assert!(std::panic::catch_unwind(|| table_name("a.b.c")).is_err());
+    }
+
+    #[cfg(feature = "mysql")]
+    #[test]
+    fn a_name_in_double_quotes_is_in_backticks_on_mysql() {
+        assert_eq!(
+            backticked(r#"SELECT "a""b", "it's `c`", '"%Y"' FROM "d"."e""#),
+            r#"SELECT `a"b`, `it's ``c```, '"%Y"' FROM `d`.`e`"#
+        );
     }
 
     #[test]

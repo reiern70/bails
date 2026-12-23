@@ -23,7 +23,7 @@ Three products, each built on the one before:
 |---|---|---|
 | **Bails** | The framework: pages, components, forms, Ajax, sessions and server push, for web applications written in Rust | [`crates/bails`](crates/bails/), and the rest of this page |
 | **Antilia Widgets** | The set of widgets for Bails: data table, dialogs, tabs, wizard, menu, date pickers, drop-downs, auto-completes, chips, uploads, notifications, and a panel that lists and edits records | [`crates/antilia-widgets`](crates/antilia-widgets/README.md); [see them online](https://bails.antiliacode.com) |
-| **Crudifier** | The generator of admin applications: give it a PostgreSQL database and it writes the application that manages its tables, with sign-in, roles and an audit log, as code you own | [**What it does, and how to run it**](crates/bails-crudifier/README.md) |
+| **Crudifier** | The generator of admin applications: give it a PostgreSQL, MySQL or MariaDB database and it writes the application that manages its tables, with sign-in, roles and an audit log, as code you own | [**What it does, and how to run it**](crates/bails-crudifier/README.md) |
 
 You can use Bails alone, Bails with the widgets, or start from an application that Crudifier wrote.
 
