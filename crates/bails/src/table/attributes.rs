@@ -1,12 +1,13 @@
-//! The classes and attributes an application gives the rows and the cells of a data table (#1389).
+//! The classes and attributes an application gives the rows, the cells and the columns of a data table (#1389, #1597).
 
 use std::borrow::Cow;
 
 use crate::{Error, ErrorKind, HtmlWriter, RenderContext, Result};
 
-/// The classes and attributes of a row's `<tr>` ([`DataTable::row_attributes`](super::DataTable::row_attributes)), or
-/// of a cell's `<td>` ([`Column::cell_attributes`](super::Column::cell_attributes)), from the row's data, besides those
-/// the table writes. Values are escaped.
+/// The classes and attributes of a row's `<tr>` ([`DataTable::row_attributes`](super::DataTable::row_attributes)) or
+/// of a cell's `<td>` ([`Column::cell_attributes`](super::Column::cell_attributes)), from the row's data, or of a
+/// column's `<col>` ([`Column::col_attributes`](super::Column::col_attributes)), besides those the table writes. Values
+/// are escaped.
 ///
 /// ```
 /// use bails::table::TagAttributes;
@@ -58,6 +59,14 @@ impl TagAttributes {
         self
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.classes.is_empty() && self.attributes.is_empty()
+    }
+
+    pub(super) fn has(&self, name: &str) -> bool {
+        self.attributes.iter().any(|(given, _)| given == name)
+    }
+
     /// Gives them to the next element opened.
     pub(super) fn apply(&self, cx: &mut RenderContext<'_>) -> Result<()> {
         self.check()?;
@@ -92,7 +101,7 @@ impl TagAttributes {
             if let Some(why) = refusal(name) {
                 return Err(Error::new(
                     ErrorKind::Internal,
-                    format!("a row or a cell of a DataTable takes no attribute {name:?}: {why}"),
+                    format!("a row, a cell or a column of a DataTable takes no attribute {name:?}: {why}"),
                 ));
             }
         }
@@ -100,7 +109,7 @@ impl TagAttributes {
     }
 }
 
-/// Why a row or a cell takes no attribute `name`, if it does not.
+/// Why a row, a cell or a column takes no attribute `name`, if it does not.
 fn refusal(name: &str) -> Option<&'static str> {
     let plain = name.starts_with(|c: char| c.is_ascii_lowercase())
         && name
