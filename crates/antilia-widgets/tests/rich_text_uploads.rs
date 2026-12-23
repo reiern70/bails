@@ -8,7 +8,7 @@ use std::sync::{LazyLock, Mutex};
 
 use antilia_widgets::rich_text::{
     CHANGE_EVENT, RichTextAttachmentFormat, RichTextAttachmentStore, RichTextDeletion, RichTextEditor,
-    RichTextEditorOptions, RichTextFeature, RichTextFiles, RichTextFilesExt, RichTextImageDimensions,
+    RichTextEditorOptions, RichTextFeature, RichTextFiles, RichTextFilesExt, RichTextFormat, RichTextImageDimensions,
     RichTextImageStore, RichTextImageType, RichTextScan, RichTextScanner, RichTextServedFile, RichTextState,
     RichTextStoredImage, RichTextTool, RichTextUploadKind, RichTextUploadOptions, RichTextUploadScanner,
     UPLOADED_EVENT,
@@ -97,6 +97,10 @@ impl RichTextAttachmentStore for Attachments {
         keep(file, format.extension(), false)
     }
 
+    fn is_stored(&self, url: &str) -> bool {
+        url.starts_with("https://store.example.com/")
+    }
+
     fn delete(&self, url: &str) -> io::Result<()> {
         kept().deleted.insert(url.to_owned());
         Ok(())
@@ -127,6 +131,9 @@ struct Texts3 {
     instant_state: RichTextState,
     locked: String,
     locked_state: RichTextState,
+    notes: String,
+    notes_saved: String,
+    notes_state: RichTextState,
 }
 
 struct UploadsPage;
@@ -189,6 +196,10 @@ impl Page for UploadsPage {
             article: "<p>Shown <img src=\"/files/shown.png\"></p>".to_owned(),
             instant: "<p>Instant <img src=\"/files/instant-shown.png\"></p>".to_owned(),
             locked: "<p>Locked</p>".to_owned(),
+            notes: "[a.pdf](/files/a.pdf) [b](https://store.example.com/b) [c](https://example.com/c.pdf) \
+                    ![d](/files/d.png) [e](/elsewhere/e.pdf)"
+                .to_owned(),
+            notes_saved: "[f.csv](/files/f.csv)".to_owned(),
             ..Texts3::default()
         })
     }
@@ -212,6 +223,13 @@ impl Page for UploadsPage {
                         read_only: true,
                         ..options(RichTextDeletion::OnSave, false)
                     })
+                    .files(files()),
+                notes: RichTextEditor::new(lens!(Texts3 => notes), lens!(Texts3 => notes_state))
+                    .options(RichTextEditorOptions {
+                        format: RichTextFormat::Markdown,
+                        ..options(RichTextDeletion::OnSave, false)
+                    })
+                    .saved(lens!(Texts3 => notes_saved))
                     .files(files()),
                 save: Button::new(|texts: &mut Texts3, _cx| {
                     files().saved(&texts.article, &mut texts.article_state);
@@ -322,6 +340,23 @@ async fn an_editor_with_stores_writes_its_upload_tools_forms_dialogs_and_resourc
     // A read only editor uploads nothing.
     let locked = tester.element("form:locked").unwrap().html().to_owned();
     assert!(!locked.contains("data-antilia-rich-text-image") && !locked.contains("antilia-rich-text-texts"));
+}
+
+#[tokio::test]
+async fn an_editor_of_markdown_tells_which_links_of_its_texts_are_files_attached() {
+    let tester = page().await;
+    let files = |path: &str| {
+        tester
+            .element(path)
+            .unwrap()
+            .attribute("data-antilia-rich-text-files")
+            .map(|files| serde_json::from_str::<Vec<String>>(files).unwrap())
+    };
+    assert_eq!(
+        files("form:notes").unwrap(),
+        ["/files/a.pdf", "/files/f.csv", "https://store.example.com/b"]
+    );
+    assert_eq!(files("form:article"), None, "HTML keeps the class of a file");
 }
 
 #[tokio::test]

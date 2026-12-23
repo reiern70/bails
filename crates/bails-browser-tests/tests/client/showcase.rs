@@ -4829,6 +4829,54 @@ async fn the_article_replaces_the_picture_selected_by_an_upload_and_deletes_from
     assert!(violations.is_empty(), "{violations:?}");
 }
 
+/// A file attached to a text in Markdown, a plain link there, is a file again once the page is read again (#1229).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_file_attached_to_the_notes_in_markdown_is_a_file_again_after_a_reload() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    let editor = by_path("cases:notes_case:notes_form:editor");
+    let bar = format!("{editor} > .antilia-rich-text-toolbar");
+    let content = format!("{editor} .antilia-rich-text-content");
+    let visible = |selector: &str| format!("document.querySelector({selector:?})?.checkVisibility() === true");
+    let files = format!(
+        "[...document.querySelectorAll({:?})].map((link) => `${{link.textContent}} ${{link.className}}`).join('|')",
+        format!("{content} a.antilia-attachment")
+    );
+    let attached = "notes.txt antilia-attachment antilia-attachment-txt";
+    show_case(&tab, "notes_case").await;
+    tab.wait_for(&visible(&format!("{content} h1"))).await;
+    tab.click(&format!("{content} h1")).await;
+    tab.click(&format!("{bar} [data-tool=\"attachment\"]")).await;
+    let zone = format!("{bar} [data-dropzone=\"attachment\"]");
+    tab.wait_for(&visible(&zone)).await;
+    tab.run(&dropped(&zone, "notes.txt", 0, 0)).await;
+    tab.wait_for(&format!("{files} === {attached:?}")).await;
+    tab.wait_for("byPath('cases:notes_case:kept')?.textContent.includes('[notes.txt](/rich-text-files/')")
+        .await;
+
+    tab.run("window.before = true; location.reload()").await;
+    tab.wait_for("window.before === undefined && document.readyState === 'complete'")
+        .await;
+    started(&tab).await;
+    show_case(&tab, "notes_case").await;
+    tab.wait_for(&format!("{files} === {attached:?}")).await;
+    tab.click(&format!("{bar} [data-tool=\"attachments\"]")).await;
+    let name = format!("{bar} .antilia-rich-text-attachments-name");
+    tab.wait_for(&visible(&name)).await;
+    assert_eq!(
+        tab.eval::<String>(&format!("document.querySelector({name:?}).textContent"))
+            .await,
+        "notes.txt"
+    );
+    // The file taken from its list leaves the Markdown.
+    tab.click(&format!("{bar} .antilia-rich-text-attachments-delete")).await;
+    tab.wait_for("byPath('cases:notes_case:kept')?.textContent.includes('[notes.txt]') === false")
+        .await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_upload_dialogs_of_the_article_and_what_the_module_writes_into_them_take_the_look() {
