@@ -2149,6 +2149,14 @@ interface Upload {
 	permanent: boolean;
 	/** Its line in the dialog of the uploads. */
 	row: HTMLElement | null;
+	/** The picture it takes the place of, else null. */
+	replaces: Replaced | null;
+}
+
+/** A picture an upload takes the place of: its address, and the text the new one takes. */
+interface Replaced {
+	src: string;
+	alt: string | null;
 }
 
 /** A batch of uploads going into the text in their order, each where its mark stands. */
@@ -2509,6 +2517,13 @@ function marksOf(rich: RichEditor): DecorationSet {
 	return (UPLOADING.getState(rich.editor.state) as DecorationSet | undefined) ?? DecorationSet.empty;
 }
 
+/** The picture selected, else null. */
+function selectedPicture(rich: RichEditor) {
+	const { from, to } = rich.editor.state.selection;
+	const node = rich.editor.state.doc.nodeAt(from);
+	return node?.type.name === 'image' && to === from + node.nodeSize ? node : null;
+}
+
 /** Inserts the uploads of a batch done, in their order, each where its mark stands; takes the marks of the others away. */
 function flush(rich: RichEditor, batch: Batch): void {
 	let inserted = false;
@@ -2526,7 +2541,16 @@ function flush(rich: RichEditor, batch: Batch): void {
 		}
 		const answered = upload.answered;
 		const chain = rich.editor.chain();
-		if (upload.kind === 'image') {
+		const old = upload.replaces ? view.state.doc.nodeAt(found.from) : null;
+		if (upload.replaces && old?.type.name === 'image' && old.attrs.src === upload.replaces.src) {
+			const attrs = { ...old.attrs, src: answered.url, alt: upload.replaces.alt };
+			const selected = selectedPicture(rich) === old;
+			chain.command(({ tr }) => {
+				tr.setNodeMarkup(found.from, undefined, attrs);
+				return true;
+			});
+			(selected ? chain.setNodeSelection(found.from) : chain).run();
+		} else if (upload.kind === 'image') {
 			chain.insertContentAt(found.from, { type: 'image', attrs: { src: answered.url, alt: null } }).run();
 		} else {
 			const kind = /^[a-z0-9]{1,10}$/.test(answered.kind) ? ' antilia-attachment-' + answered.kind : '';
@@ -2542,16 +2566,17 @@ function flush(rich: RichEditor, batch: Batch): void {
 	}
 }
 
-/** Uploads files into the text at `position`, each marked there until it is in. */
-function uploadInto(rich: RichEditor, kind: Kind, files: File[], position: number, permanent: boolean): void {
+/** Uploads files into the text at `position`, each marked there until it is in, or in the place of the picture there. */
+function uploadInto(rich: RichEditor, kind: Kind, files: File[], position: number, permanent: boolean,
+	replaces: Replaced | null = null): void {
 	const batch: Batch = { uploads: [] };
 	files.forEach((file, index) => {
-		const upload: Upload = { id: ++uploadIds, kind, file, xhr: null, answered: null, refused: null, permanent, row: null };
+		const upload: Upload = { id: ++uploadIds, kind, file, xhr: null, answered: null, refused: null, permanent, row: null, replaces };
 		batch.uploads.push(upload);
 		const { mark, set } = markOf(rich, upload);
 		const view = rich.editor.view;
 		const at = Math.min(position, view.state.doc.content.size);
-		view.dispatch(view.state.tr.setMeta(UPLOADING, { add: { id: upload.id, position: at, element: mark, side: index } }));
+		view.dispatch(view.state.tr.setMeta(UPLOADING, { add: { id: upload.id, position: at, element: mark, side: replaces ? -1 : index } }));
 		rich.uploads.add(upload);
 		post(rich, upload, set).then((answered) => {
 			upload.answered = answered;
@@ -2650,6 +2675,8 @@ async function intoForm(rich: RichEditor, kind: Kind, form: HTMLElement, files: 
 	const status = form.querySelector<HTMLElement>('.antilia-rich-text-form-status');
 	const permanent = form.querySelector<HTMLInputElement>('input[data-field="permanent"]')?.checked === true;
 	const position = rich.editor.state.selection.from;
+	const picture = kind === 'image' && files.length === 1 ? selectedPicture(rich) : null;
+	const alt = form.querySelector<HTMLInputElement>('input[data-field="alt"]')?.value.trim() || null;
 	const { files: taken, problems } = await checked(rich, kind, files);
 	if (!taken.length) {
 		if (status) {
@@ -2663,7 +2690,7 @@ async function intoForm(rich: RichEditor, kind: Kind, form: HTMLElement, files: 
 	}
 	close(rich);
 	message(rich, problems);
-	uploadInto(rich, kind, taken, position, permanent);
+	uploadInto(rich, kind, taken, position, permanent, picture && { src: String(picture.attrs.src), alt });
 }
 
 /** Takes files dropped into the text or pasted: the images as images, the others as files attached. */
@@ -2769,7 +2796,7 @@ async function intoDialog(rich: RichEditor, files: File[]): Promise<void> {
 		list.append(row);
 	}
 	for (const file of taken) {
-		const upload: Upload = { id: ++uploadIds, kind: open.kind, file, xhr: null, answered: null, refused: null, permanent: false, row: null };
+		const upload: Upload = { id: ++uploadIds, kind: open.kind, file, xhr: null, answered: null, refused: null, permanent: false, row: null, replaces: null };
 		const { row, status, set } = rowOf(rich, upload, list);
 		upload.row = row;
 		list.append(row);
@@ -2816,7 +2843,9 @@ function endUploads(rich: RichEditor, insert: boolean): void {
 	const position = rich.editor.state.selection.from;
 	const batch: Batch = { uploads: [] };
 	const view = rich.editor.view;
+	const picture = open.kind === 'image' && done.length === 1 ? selectedPicture(rich) : null;
 	done.forEach((upload, index) => {
+		upload.replaces = picture && { src: String(picture.attrs.src), alt: typeof picture.attrs.alt === 'string' ? picture.attrs.alt : null };
 		view.dispatch(view.state.tr.setMeta(UPLOADING, { add: { id: upload.id, position, element: element('span'), side: index } }));
 		batch.uploads.push(upload);
 	});
@@ -2856,6 +2885,24 @@ function attachmentsOf(rich: RichEditor): { from: number; to: number; href: stri
 	return found;
 }
 
+/** The first of the items at each address. */
+function once<T>(items: T[], address: (item: T) => string): T[] {
+	const seen = new Set<string>();
+	return items.filter((item) => !seen.has(address(item)) && seen.add(address(item)));
+}
+
+/** Where the image, or the file, of an item of a list is in the text, every place. */
+function placesOf(rich: RichEditor, item: HTMLElement): { from: number; to: number }[] {
+	if (item.dataset.position !== undefined) {
+		const images = imagesOf(rich);
+		const src = images.find((image) => image.position === Number(item.dataset.position))?.src;
+		return images.filter((image) => image.src === src).map(({ position }) => ({ from: position, to: position + 1 }));
+	}
+	const files = attachmentsOf(rich);
+	const href = files.find((file) => file.from === Number(item.dataset.from))?.href;
+	return files.filter((file) => file.href === href);
+}
+
 /** The name of an image, its text or the last part of its address. */
 function imageName(rich: RichEditor, image: { src: string; alt: string }): string {
 	const tail = image.src.split(/[?#]/)[0].split('/').pop() ?? '';
@@ -2873,7 +2920,7 @@ function fillList(rich: RichEditor, menu: HTMLElement): void {
 	const images = menu.dataset.list === 'images';
 	const items: HTMLElement[] = [];
 	if (images) {
-		for (const image of imagesOf(rich)) {
+		for (const image of once(imagesOf(rich), (each) => each.src)) {
 			const name = imageName(rich, image);
 			const item = element('div', 'antilia-rich-text-images-item');
 			const select = element('button', dressed(rich, 'antilia-rich-text-menu-item antilia-rich-text-images-select', 'rich-text-menu-item'));
@@ -2899,7 +2946,7 @@ function fillList(rich: RichEditor, menu: HTMLElement): void {
 			items.push(item);
 		}
 	} else {
-		for (const file of attachmentsOf(rich)) {
+		for (const file of once(attachmentsOf(rich), (each) => each.href)) {
 			const item = element('div', 'antilia-rich-text-attachments-item');
 			const select = element('button', dressed(rich, 'antilia-rich-text-menu-item antilia-rich-text-attachments-select', 'rich-text-menu-item'));
 			select.type = 'button';
@@ -2931,17 +2978,22 @@ function fillList(rich: RichEditor, menu: HTMLElement): void {
 	menu.replaceChildren(...items);
 }
 
-/** Selects, or deletes, the image or the file of an item of a list. */
+/** Selects the image or the file of an item of a list, or deletes it, every place it is in. */
 function chooseListed(rich: RichEditor, item: HTMLElement): void {
 	const position = Number(item.dataset.position);
 	const range = { from: Number(item.dataset.from), to: Number(item.dataset.to) };
 	const chain = rich.editor.chain().focus();
 	const remove = item.dataset.delete !== undefined;
-	if (Number.isInteger(position) && item.dataset.position !== undefined) {
-		chain.setNodeSelection(position);
-		(remove ? chain.deleteSelection() : chain.scrollIntoView()).run();
+	if (remove) {
+		const places = placesOf(rich, item).reverse();
+		chain.command(({ tr }) => {
+			places.forEach(({ from, to }) => tr.delete(from, to));
+			return places.length > 0;
+		}).run();
+	} else if (Number.isInteger(position) && item.dataset.position !== undefined) {
+		chain.setNodeSelection(position).scrollIntoView().run();
 	} else if (Number.isInteger(range.from) && Number.isInteger(range.to)) {
-		(remove ? chain.deleteRange(range) : chain.setTextSelection(range).scrollIntoView()).run();
+		chain.setTextSelection(range).scrollIntoView().run();
 	}
 	if (remove && rich.open) {
 		const menu = popupOf(rich.open);

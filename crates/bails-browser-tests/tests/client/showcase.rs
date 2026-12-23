@@ -4724,6 +4724,111 @@ async fn the_article_uploads_pictures_and_files_by_its_forms_and_its_dialog_scal
     assert!(violations.is_empty(), "{violations:?}");
 }
 
+/// An upload takes the place of the picture selected, and the lists delete a picture or a file every place it is in
+/// (#1230).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_article_replaces_the_picture_selected_by_an_upload_and_deletes_from_its_lists_every_place() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    let editor = by_path("cases:article_case:editor_form:editor");
+    let bar = format!("{editor} > .antilia-rich-text-toolbar");
+    let content = format!("{editor} .antilia-rich-text-content");
+    let visible = |selector: &str| format!("document.querySelector({selector:?})?.checkVisibility() === true");
+    let count = |selector: &str| {
+        format!(
+            "document.querySelectorAll({:?}).length",
+            format!("{content} {selector}")
+        )
+    };
+    // Where the picture stands among the blocks of the text, and how many blocks there are.
+    let place = format!(
+        "(() => {{ const image = document.querySelector({:?}); const blocks = [...image.closest('.ProseMirror').children]; \
+         return `${{blocks.findIndex((block) => block.contains(image))}} of ${{blocks.length}}`; }})()",
+        format!("{content} img")
+    );
+    let image_tool = format!("{bar} [data-tool=\"image\"]");
+    let zone = format!("{bar} [data-dropzone=\"image\"]");
+    let alt = format!("{bar} input[data-field=\"alt\"]");
+
+    tab.click(&format!("{content} h2")).await;
+    tab.click(&image_tool).await;
+    tab.wait_for(&visible(&zone)).await;
+    tab.run(&dropped(&zone, "dot.png", 40, 30)).await;
+    tab.wait_for(&picture_shown(".png", 40)).await;
+    let before = tab.eval::<String>(&place).await;
+
+    // By the form: the new picture takes the place and the text written in the form.
+    tab.click(&format!("{content} img")).await;
+    tab.click(&image_tool).await;
+    tab.wait_for(&visible(&zone)).await;
+    tab.type_into(&alt, "The pier").await;
+    tab.run(&dropped(&zone, "pier.png", 50, 30)).await;
+    tab.wait_for(&picture_shown(".png", 50)).await;
+    assert_eq!(tab.eval::<u32>(&count("img[alt=\"The pier\"]")).await, 1);
+    assert_eq!(tab.eval::<u32>(&count("img")).await, 1);
+    assert_eq!(tab.eval::<String>(&place).await, before);
+
+    // By the dialog: the text of the picture stays.
+    tab.click(&by_path("cases:article_case:controls:upload_dialog")).await;
+    let button = format!("{bar} [data-action=\"dialog\"]");
+    tab.wait_for(&format!(
+        "document.querySelector({button:?}) !== null && {}",
+        picture_shown(".png", 50)
+    ))
+    .await;
+    tab.click(&format!("{content} img")).await;
+    tab.click(&image_tool).await;
+    tab.wait_for(&visible(&button)).await;
+    tab.click(&button).await;
+    let dialog = format!("{editor} > [data-dialog=\"image\"]");
+    let dialog_zone = format!("{dialog} [data-dropzone]");
+    tab.wait_for(&visible(&dialog_zone)).await;
+    tab.run(&dropped(&dialog_zone, "bay.png", 60, 30)).await;
+    let insert = format!("{dialog} [data-action=\"insert\"]");
+    tab.wait_for(&format!("document.querySelector({insert:?}).disabled === false"))
+        .await;
+    tab.click(&insert).await;
+    tab.wait_for(&picture_shown(".png", 60)).await;
+    assert_eq!(tab.eval::<u32>(&count("img[alt=\"The pier\"]")).await, 1);
+    assert_eq!(tab.eval::<u32>(&count("img")).await, 1);
+    assert_eq!(tab.eval::<String>(&place).await, before);
+
+    // The same picture and the same file twice are listed once, and deleted both at once.
+    tab.click(&format!("{content} h2")).await;
+    tab.wait_for(&format!("{} === 0", count("img.ProseMirror-selectednode")))
+        .await;
+    tab.run(&format!(
+        "(() => {{ const data = new DataTransfer(); const src = document.querySelector({:?}).getAttribute('src'); \
+         const file = '<p><a class=\"antilia-attachment\" href=\"/rich-text-files/notes.txt\">notes.txt</a> kept</p>'; \
+         data.setData('text/html', `<p>pasted</p><img src=\"${{src}}\">${{file}}${{file}}`); \
+         const text = document.querySelector({:?}); \
+         text.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: data, bubbles: true, cancelable: true }})); }})()",
+        format!("{content} img"),
+        format!("{content} .ProseMirror")
+    ))
+    .await;
+    for (tool, places) in [("images", "img"), ("attachments", "a.antilia-attachment")] {
+        tab.wait_for(&format!("{} === 2", count(places))).await;
+        tab.click(&format!("{bar} [data-tool=\"{tool}\"]")).await;
+        let delete = format!("{bar} .antilia-rich-text-{tool}-delete");
+        tab.wait_for(&visible(&delete)).await;
+        assert_eq!(
+            tab.eval::<u32>(&format!("document.querySelectorAll({delete:?}).length"))
+                .await,
+            1,
+            "{tool}"
+        );
+        tab.click(&delete).await;
+        tab.wait_for(&format!("{} === 0", count(places))).await;
+        tab.press("Escape").await;
+    }
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_upload_dialogs_of_the_article_and_what_the_module_writes_into_them_take_the_look() {
