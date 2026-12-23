@@ -1561,7 +1561,7 @@ mod tests {
             }
         }
         let heard = Arc::new(Heard::default());
-        let listener = Named::new::<Arc<Heard>>(Box::new(Arc::clone(&heard)));
+        let listener: Named<dyn ConnectionListener> = Named::new::<Arc<Heard>>(Box::new(Arc::clone(&heard)));
         let connections = connections::Connections::new(vec![listener], false, Duration::from_secs(60));
         let hub = Arc::new(Hub::new(1, 100, 0).heard_by(connections));
         let connect = |page: &str| {
