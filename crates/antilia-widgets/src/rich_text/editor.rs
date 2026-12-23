@@ -452,9 +452,9 @@ pub struct RichTextEditorOptions {
     pub format: RichTextFormat,
     /// What the text may hold; every feature but mentions and attachments by default.
     pub features: BTreeSet<RichTextFeature>,
-    /// The palette of the colors of the text; all of them by default.
+    /// The palette of the colors of the text, 64 at most; all the built-in ones by default.
     pub colors: Vec<RichTextColor>,
-    /// The palette of the colors behind the text; all of them by default.
+    /// The palette of the colors behind the text, 64 at most; all the built-in ones by default.
     pub backgrounds: Vec<RichTextBackground>,
     /// Whether images load from other sites; no by default.
     pub images_from_other_sites: bool,
@@ -522,7 +522,7 @@ pub enum RichTextDeletion {
 pub struct RichTextUploadOptions {
     /// The largest image, in bytes; 5 MB by default.
     pub image_max_size: u64,
-    /// The types of the images, as their bytes say, in the order the messages name them; all by default.
+    /// The types of the images, as their bytes say, in the order the messages name them; all the built-in ones by default.
     pub image_types: Vec<RichTextImageType>,
     /// The widest and the highest image, read from its header without decoding it, since a file of a few kilobytes
     /// may hold a picture of many millions of pixels; none by default.
@@ -544,7 +544,7 @@ pub struct RichTextUploadOptions {
     pub image_deletion: RichTextDeletion,
     /// The largest file attached, in bytes; 10 MB by default.
     pub attachment_max_size: u64,
-    /// The formats of the files attached, in the order the messages name them; all by default.
+    /// The formats of the files attached, in the order the messages name them; all the built-in ones by default.
     pub attachment_formats: Vec<RichTextAttachmentFormat>,
     /// How many files one drop or choice takes; no limit by default.
     pub attachment_max_count: Option<u32>,
@@ -896,6 +896,9 @@ struct SentImages {
     max_size: u64,
     max_size_text: String,
     types: Vec<&'static str>,
+    /// The extensions of the types of the application's own, whose bytes the server alone tells.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    own: Vec<&'static str>,
     names: String,
     max_width: Option<u32>,
     max_height: Option<u32>,
@@ -1890,7 +1893,7 @@ where
         let name = file.file_name().to_owned();
         let head =
             head_of(file, HEAD_BYTES).map_err(|error| Error::internal("cannot read an image uploaded", error))?;
-        let Some(kind) = RichTextImageType::detect(&head).filter(|kind| limits.image_types.contains(kind)) else {
+        let Some(kind) = limits.image_types.iter().copied().find(|kind| kind.matches(&head)) else {
             let types: Vec<&str> = limits.image_types.iter().map(|kind| kind.name()).collect();
             let said = cx.text_with(
                 "antilia-rich-text-editor-upload-type",
@@ -1943,8 +1946,8 @@ where
         };
         let file = body.file(UPLOAD_FILE).ok_or_else(|| bad("an upload holds a file"))?;
         let name = file.file_name().to_owned();
-        let Some(format) = RichTextAttachmentFormat::detect(file.file_type(), &name)
-            .filter(|format| limits.attachment_formats.contains(format))
+        let Some(format) = RichTextAttachmentFormat::among(&limits.attachment_formats, file)
+            .map_err(|error| Error::internal("cannot read a file uploaded", error))?
         else {
             let formats: Vec<&str> = limits.attachment_formats.iter().map(|format| format.name()).collect();
             let said = cx.text_with(
@@ -2273,7 +2276,10 @@ fn tool(
                 &options
                     .colors
                     .iter()
-                    .map(|c| (c.class(), color_text(c.class())))
+                    .map(|color| match color {
+                        RichTextColor::Own(own) => (own.class(), own.text().to_owned()),
+                        _ => (color.class(), color_text(color.class())),
+                    })
                     .collect::<Vec<_>>(),
             )?,
             RichTextTool::TextBackground => palette(
@@ -2283,7 +2289,10 @@ fn tool(
                 &options
                     .backgrounds
                     .iter()
-                    .map(|c| (c.class(), color_text(c.class())))
+                    .map(|color| match color {
+                        RichTextBackground::Own(own) => (own.class(), own.text().to_owned()),
+                        _ => (color.class(), color_text(color.class())),
+                    })
                     .collect::<Vec<_>>(),
             )?,
             RichTextTool::Table => table_menu(out, texts)?,
@@ -2300,7 +2309,7 @@ fn tool(
     Ok(())
 }
 
-/// The key of the name of a color by its class, `antilia-color-red` or `antilia-background-red`.
+/// The key of the name of a built-in color by its class, `antilia-color-red` or `antilia-background-red`.
 fn color_text(class: &str) -> String {
     let name = class
         .strip_prefix("antilia-color-")
@@ -3164,6 +3173,12 @@ where
                 max_size: limits.image_max_size,
                 max_size_text: size_text(limits.image_max_size),
                 types: limits.image_types.iter().map(|kind| kind.mime()).collect(),
+                own: limits
+                    .image_types
+                    .iter()
+                    .filter(|kind| matches!(kind, RichTextImageType::Own(_)))
+                    .map(|kind| kind.extension())
+                    .collect(),
                 names: limits
                     .image_types
                     .iter()
@@ -3203,7 +3218,13 @@ where
         let uploading = Uploading {
             images: images.as_ref().map(|images| UploadKind {
                 dialog: images.dialog,
-                accept: images.types.join(","),
+                accept: images
+                    .types
+                    .iter()
+                    .map(|&mime| mime.to_owned())
+                    .chain(images.own.iter().map(|extension| format!(".{extension}")))
+                    .collect::<Vec<_>>()
+                    .join(","),
             }),
             attachments: attachments.as_ref().map(|attachments| UploadKind {
                 dialog: attachments.dialog,

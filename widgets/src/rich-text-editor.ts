@@ -106,8 +106,8 @@ const MOST_SELECTED = 1000;
 /** The event telling the server what the editor's schema dropped of a paste. */
 const PASTE_CLEANED = 'rich-text-paste-cleaned';
 
-/** A class of a palette, as the server writes them. */
-const PALETTE_CLASS = /^antilia-(?:color|background)-[a-z]{1,16}$/;
+/** A class of a palette, as the server writes them: a built-in one or one of the application's own. */
+const PALETTE_CLASS = /^[A-Za-z][\w-]{0,63}$/;
 
 /** A tag of BCP 47. */
 const LANGUAGE = /^[A-Za-z][A-Za-z0-9]{0,7}(?:-[A-Za-z0-9]{1,8}){0,4}$/;
@@ -232,6 +232,8 @@ interface ImageLimits {
 	maxSize: number;
 	maxSizeText: string;
 	types: string[];
+	/** The extensions of the types of the application's own, whose bytes the server alone tells. */
+	own: string[];
 	names: string;
 	maxWidth: number | null;
 	maxHeight: number | null;
@@ -427,6 +429,7 @@ function imageLimits(value: unknown): ImageLimits | null {
 		maxSize,
 		maxSizeText: typeof raw.maxSizeText === 'string' ? raw.maxSizeText : '',
 		types: strings(raw.types, /^image\/[a-z0-9.+-]{1,40}$/),
+		own: strings(raw.own, /^[a-z0-9]{1,10}$/),
 		names: typeof raw.names === 'string' ? raw.names : '',
 		maxWidth: positive(raw.maxWidth),
 		maxHeight: positive(raw.maxHeight),
@@ -502,13 +505,18 @@ const RECENT_KEPT = 12;
 /** Where the browser keeps the recent colors of the editors of the site. */
 const RECENT_KEY = 'antilia-rich-text-recent-colors';
 
-/** The name of a color, as the browser keeps it. */
-const COLOR_NAME = /^[a-z]{1,16}$/;
+/** The name of a color, as the browser keeps it: that of a built-in one, or a dot and the class of one of the application's own. */
+const COLOR_NAME = /^(?:[a-z]{1,16}|\.[A-Za-z][\w-]{0,63})$/;
 
 type ColorTool = 'textColor' | 'textBackground';
 
-/** The start of the classes of each palette, before the name of the color. */
+/** The start of the built-in classes of each palette, before the name of the color. */
 const COLOR_PREFIX: Record<ColorTool, string> = { textColor: 'antilia-color-', textBackground: 'antilia-background-' };
+
+/** The name the browser keeps a color by, from its class. */
+function colorName(tool: ColorTool, color: string): string {
+	return color.startsWith(COLOR_PREFIX[tool]) ? color.slice(COLOR_PREFIX[tool].length) : `.${color}`;
+}
 
 /** The recent colors, while the browser keeps none. */
 let recentInMemory: Record<ColorTool, string[]> = { textColor: [], textBackground: [] };
@@ -532,7 +540,7 @@ function recentColors(): Record<ColorTool, string[]> {
 
 /** Puts a color chosen, a class of its palette, first among the recent ones. */
 function rememberColor(tool: ColorTool, color: string): void {
-	const name = color.slice(COLOR_PREFIX[tool].length);
+	const name = colorName(tool, color);
 	const recent = recentColors();
 	recentInMemory = { ...recent, [tool]: [name, ...recent[tool].filter((each) => each !== name)].slice(0, RECENT_KEPT) };
 	try {
@@ -552,7 +560,7 @@ function fillRecent(popup: HTMLElement, tool: ColorTool): void {
 	grid.replaceChildren();
 	const squares = Array.from(popup.querySelectorAll<HTMLElement>('.antilia-rich-text-palette-color'));
 	const shown = recentColors()[tool]
-		.map((name) => squares.find((square) => square.dataset.color === COLOR_PREFIX[tool] + name))
+		.map((name) => squares.find((square) => colorName(tool, square.dataset.color ?? '') === name))
 		.filter((square) => square !== undefined)
 		.slice(0, RECENT_SHOWN);
 	grid.append(...shown.map((square) => square.cloneNode(true)));
@@ -800,10 +808,10 @@ function extensionsOf(options: Options, own: Map<string, Own>): unknown[] {
 		extensions.push(Heading.configure({ levels: options.headingLevels }));
 	}
 	if (has('textColor') && options.colors.length > 0) {
-		extensions.push(textColor(options.colors.filter((each) => each.startsWith('antilia-color-'))));
+		extensions.push(textColor(options.colors));
 	}
 	if (has('textBackground')) {
-		extensions.push(textBackground(options.backgrounds.filter((each) => each.startsWith('antilia-background-'))));
+		extensions.push(textBackground(options.backgrounds));
 	}
 	if (has('link') || (has('attachment') && !own.has('link'))) {
 		extensions.push(link(has('attachment'), options.files));
@@ -2520,6 +2528,11 @@ interface Checked {
 	problems: string[];
 }
 
+/** The extension of a file's name, in lowercase. */
+function extensionOf(file: File): string {
+	return (/\.([^.]+)$/.exec(file.name)?.[1] ?? '').toLowerCase();
+}
+
 /** Checks files against the limits of their kind, as the server checks them again. */
 async function check(rich: RichEditor, kind: Kind, files: File[]): Promise<Checked> {
 	const checked: Checked = { files: [], big: [], problems: [] };
@@ -2533,7 +2546,7 @@ async function check(rich: RichEditor, kind: Kind, files: File[]): Promise<Check
 	for (const file of files) {
 		const name = file.name || say(rich, kind === 'image' ? 'the-image' : 'the-file');
 		if (kind === 'attachment' && attachments) {
-			const extension = (/\.([^.]+)$/.exec(file.name)?.[1] ?? '').toLowerCase();
+			const extension = extensionOf(file);
 			const known = attachments.formats.some((format) =>
 				format.extension === extension || (file.type !== '' && format.mime === file.type));
 			if (!known) {
@@ -2551,7 +2564,13 @@ async function check(rich: RichEditor, kind: Kind, files: File[]): Promise<Check
 		const head = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer());
 		const type = imageType(head);
 		if (!type || !images.types.includes(type)) {
-			checked.problems.push(say(rich, 'upload-type', name, images.names));
+			if (images.own.length === 0) {
+				checked.problems.push(say(rich, 'upload-type', name, images.names));
+			} else if (file.size > images.maxSize) {
+				checked.problems.push(say(rich, 'upload-too-large', name, images.maxSizeText));
+			} else {
+				checked.files.push(file); // perhaps of a type of the application's own: the server tells
+			}
 			continue;
 		}
 		const size = images.maxWidth && images.maxHeight ? imageSize(head, type) : null;
@@ -2912,8 +2931,10 @@ async function intoForm(rich: RichEditor, kind: Kind, form: HTMLElement, files: 
 
 /** Takes files dropped into the text or pasted: the images as images, the others as files attached. */
 async function intoText(rich: RichEditor, files: File[], position: number): Promise<void> {
-	const images = files.filter((file) => file.type.startsWith('image/'));
-	const others = files.filter((file) => !file.type.startsWith('image/'));
+	const isImage = (file: File) =>
+		file.type.startsWith('image/') || (rich.options.images?.own.includes(extensionOf(file)) ?? false);
+	const images = files.filter(isImage);
+	const others = files.filter((file) => !isImage(file));
 	const problems: string[] = [];
 	const take = async (kind: Kind, these: File[]) => {
 		if (!these.length) {
