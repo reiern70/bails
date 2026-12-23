@@ -4,6 +4,7 @@
 //! where one is required.
 
 use antilia_widgets::{Chips, WidgetTextsExt, WidgetsExt};
+use bails::form::Length;
 use bails::{
     App, Button, Component, ComponentExt, FeedbackPanel, Form, HeadKind, Label, Mode, Page, PageContext, Result, Texts,
     lens, template,
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 struct Post {
     tags: Vec<String>,
     topics: Vec<String>,
+    labels: Vec<String>,
     changes: u32,
 }
 
@@ -47,6 +49,7 @@ impl Page for PostPage {
                 topics: Chips::new(lens!(Post => topics))
                     .suggestions(|_: &Post| ["news", "sport", "music", "art"].map(str::to_owned).to_vec())
                     .only_suggestions()
+                    .validator(Length::max(10))
                     .required()
                     .max_values(3)
                     .on_update("change", |post: &mut Post, cx| {
@@ -54,6 +57,9 @@ impl Page for PostPage {
                         cx.add("topics-shown");
                         cx.add("changes");
                     }),
+                labels: Chips::new(lens!(Post => labels))
+                    .validator(Length::max(30))
+                    .validator(Length::max(20)),
                 save: Button::new(|_: &mut Post, cx| cx.success("Saved.")),
             }),
         })
@@ -145,6 +151,27 @@ async fn chips_of_only_their_suggestions_take_no_value_typed_in_and_say_their_mo
     assert_eq!(topics.attribute("data-max-values"), Some("3"));
     assert_eq!(topics.attribute("data-placeholder"), Some("Type to search…"));
     tester.assert_contains(r#"aria-controls="bails-form:topics-control-list" maxlength="200" aria-required="true""#);
+}
+
+#[tokio::test]
+async fn the_box_takes_no_more_characters_than_the_validators_unless_it_only_searches() {
+    let mut tester = post().await;
+
+    // The `<input>` has every value, so it has no limit of one.
+    let labels = written(&tester, "form:labels");
+    assert!(labels.contains(r#"-list" maxlength="20" placeholder="#), "{labels}");
+    assert_eq!(labels.matches("maxlength").count(), 1, "{labels}");
+    let topics = written(&tester, "form:topics");
+    assert!(topics.contains(r#"-list" maxlength="200" "#), "{topics}");
+
+    // A forged value is still refused.
+    tester
+        .form("form")
+        .fill("labels", &serde_json::to_string(&["x".repeat(21)]).unwrap())
+        .fill("topics", r#"["news"]"#)
+        .submit_with("save")
+        .await;
+    tester.assert_feedback("messages", &["labels must be at most 20 characters long."]);
 }
 
 #[tokio::test]
