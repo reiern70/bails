@@ -713,6 +713,7 @@ async fn press_keeping<S: Send>(
     };
     let mut sent = SentInput {
         form: reader.base.clone(),
+        first: None,
         fields: Vec::new(),
     };
     let mut input = Vec::new();
@@ -739,6 +740,8 @@ async fn press_keeping<S: Send>(
             path: path.clone(),
             name: part.name.clone(),
             readable: error.is_none(),
+            keeps_input,
+            taken: false,
         });
         input.push(Kept {
             path: path.clone(),
@@ -811,6 +814,9 @@ async fn press_keeping<S: Send>(
         return press(button, state, cx, Press::Refused).await;
     }
 
+    for field in &mut sent.fields {
+        field.taken = is_taken(&field.path);
+    }
     cx.set_sent(sent);
     press(button, state, cx, Press::Taken).await?;
     // The handler may have removed fields, as a line's.
