@@ -27,7 +27,7 @@ pub use editor::{
     RichTextDeletion, RichTextEditor, RichTextEditorAt, RichTextEditorOptions, RichTextState, RichTextTool,
     RichTextUploadOptions, SAVE_EVENT, SAVED_CALL, UPLOADED_EVENT,
 };
-pub use extension::RichTextExtension;
+pub use extension::{RichTextExtension, RichTextExtensionTool};
 pub use files::{
     RichTextAttachmentFormat, RichTextAttachmentStore, RichTextFileContent, RichTextFiles, RichTextFilesExt,
     RichTextFilesRemoved, RichTextImageDimensions, RichTextImageStore, RichTextImageType, RichTextKnownFiles,

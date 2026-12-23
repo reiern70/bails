@@ -9,8 +9,8 @@ use std::sync::Arc;
 use antilia_widgets::rich_text::{
     CleaningReport, LanguageTool, LanguageToolHttp, LanguageToolProofreader, RichTextBackground, RichTextCleaning,
     RichTextColor, RichTextDeletion, RichTextEditor, RichTextEditorAt, RichTextEditorOptions, RichTextExtension,
-    RichTextFeature, RichTextFormat, RichTextMention, RichTextPolicy, RichTextProofreader, RichTextState, RichTextTool,
-    RichTextUploadOptions, RichTextView,
+    RichTextExtensionTool, RichTextFeature, RichTextFormat, RichTextMention, RichTextPolicy, RichTextProofreader,
+    RichTextState, RichTextTool, RichTextUploadOptions, RichTextView,
 };
 use antilia_widgets::{
     ButtonExt, ButtonOptions, ButtonSize, ButtonVariant, Dropdown, DropdownOptions, MarkdownPreview, MultiDropdown,
@@ -395,6 +395,11 @@ impl RichTextDemo {
                     .iter()
                     .copied()
                     .filter(|tool| self.toolbar != CHOSEN || self.tools.iter().any(|name| name == tool.name()))
+                    .flat_map(|tool| {
+                        let keys = self.keys && tool == RichTextTool::Bold;
+                        [Some(tool), keys.then_some(RichTextTool::Own("kbd"))]
+                    })
+                    .flatten()
                     .collect::<Vec<_>>()
             })
             .filter(|group| !group.is_empty())
@@ -811,9 +816,11 @@ const KEY_ICON: &str =
 /// The keys of the keyboard, `<kbd>`, a feature of the page's own, which its script `rich_text_editor.js` registers
 /// with its tool and Ctrl+Shift+K.
 fn keys() -> RichTextExtension {
-    RichTextExtension::new("kbd")
-        .elements(&["kbd"])
-        .tool("rich-text-kbd", KEY_ICON)
+    RichTextExtension::new("kbd").elements(&["kbd"]).with_tool(
+        RichTextExtensionTool::toggle("kbd", "rich-text-kbd")
+            .icon(KEY_ICON)
+            .shortcut("Mod-Shift-K"),
+    )
 }
 
 /// The outline, a feature of the page's own writing no HTML, whose script tells the server the headings as they

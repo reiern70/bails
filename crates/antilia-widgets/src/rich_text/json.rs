@@ -107,7 +107,7 @@ impl RichTextPolicy {
     /// Whether a node of `kind` may be in the document.
     fn holds_node(&self, kind: &str) -> bool {
         use RichTextFeature as F;
-        match kind {
+        let built_in = match kind {
             "paragraph" | "text" | "hardBreak" => true,
             "heading" => self.has(F::Heading),
             "blockquote" => self.has(F::Blockquote),
@@ -121,13 +121,14 @@ impl RichTextPolicy {
             "image" => self.has(F::Image),
             "mention" => self.has(F::Mention),
             _ => false,
-        }
+        };
+        built_in || self.extensions.iter().any(|extension| extension.holds_node(kind))
     }
 
     /// Whether a mark of `kind` may be on text.
     fn holds_mark(&self, kind: &str) -> bool {
         use RichTextFeature as F;
-        match kind {
+        let built_in = match kind {
             "bold" => self.has(F::Bold),
             "italic" => self.has(F::Italic),
             "underline" => self.has(F::Underline),
@@ -139,7 +140,8 @@ impl RichTextPolicy {
             "textBackground" => self.has(F::TextBackground) && !self.backgrounds.is_empty(),
             "link" => self.has(F::Link) || self.has(F::Attachment),
             _ => false,
-        }
+        };
+        built_in || self.extensions.iter().any(|extension| extension.holds_mark(kind))
     }
 
     /// Whether an attribute `name` of a node or mark of `kind` may be `value`: `None` for one it may not have.
@@ -180,7 +182,12 @@ impl RichTextPolicy {
             ("link", "class") if self.has(F::Attachment) => text.is_some_and(attachment_class),
             ("link", "data-size") if self.has(F::Attachment) => text.is_some_and(size),
             ("link", "title") => false,
-            _ => return None,
+            _ => {
+                return self
+                    .extensions
+                    .iter()
+                    .find_map(|extension| extension.allows(kind, name, value, self.other_sites));
+            }
         };
         Some(allowed)
     }

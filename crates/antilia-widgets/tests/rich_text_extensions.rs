@@ -1,9 +1,9 @@
 //! The features of the page's own of the rich text editor (#559): the HTML they write kept by the policy, their names
-//! in the options, their tools at the end of the toolbar, and their events heard within their caps.
+//! in the options, their tools where the toolbar names them or at its end, and their events heard within their caps.
 
 use antilia_widgets::rich_text::{
-    EXTENSION_EVENT, MOST_EXTENSION_VALUE, RichTextEditor, RichTextEditorOptions, RichTextExtension, RichTextFormat,
-    RichTextState, RichTextTool, Values,
+    EXTENSION_EVENT, MOST_EXTENSION_VALUE, RichTextEditor, RichTextEditorOptions, RichTextExtension,
+    RichTextExtensionTool, RichTextFormat, RichTextState, RichTextTool, Values,
 };
 use antilia_widgets::{RichTextFeature, RichTextPolicy, WidgetTextsExt};
 use bails::text::Texts;
@@ -184,4 +184,144 @@ async fn an_event_of_the_page_s_own_is_heard_within_its_cap() {
         tester.fire_with("article", EXTENSION_EVENT, &params).await;
         tester.assert_status(StatusCode::BAD_REQUEST);
     }
+}
+
+fn variables() -> RichTextExtension {
+    RichTextExtension::new("variables")
+        .node(
+            "variable",
+            vec![("name", Values::OneOf(vec!["customer".to_owned(), "7".to_owned()]))],
+        )
+        .mark("marked", Vec::new())
+        .in_markdown()
+        .options(serde_json::json!({ "names": ["customer"] }))
+        .with_tool(RichTextExtensionTool::menu("variable", "variable-tool"))
+        .with_tool(RichTextExtensionTool::action("today", "today-tool").shortcut("Mod-Shift-D"))
+}
+
+#[test]
+fn the_json_keeps_the_nodes_and_the_marks_of_the_features_of_the_page_s_own() {
+    let json = r#"{"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"variable","attrs":{"name":"customer","onclick":"x()"}},
+        {"type":"variable","attrs":{"name":7}},
+        {"type":"variable","attrs":{"name":"other"}},
+        {"type":"variable","attrs":{"name":["customer"]}},
+        {"type":"marked"},
+        {"type":"text","text":"a","marks":[{"type":"marked"},{"type":"variable"}]}]}]}"#;
+    let policy = RichTextPolicy::of([RichTextFeature::Bold]);
+    assert_eq!(policy.clean_json(json).report.names(), ["<marked>", "<variable>"]);
+    let kept = policy.extensions([variables()]).clean_json(json);
+    let expected = r#"{"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"variable","attrs":{"name":"customer"}},
+        {"type":"variable","attrs":{"name":7}},
+        {"type":"variable"},
+        {"type":"variable"},
+        {"type":"text","text":"a","marks":[{"type":"marked"}]}]}]}"#;
+    let read = |json: &str| serde_json::from_str::<serde_json::Value>(json).expect("JSON");
+    assert_eq!(read(&kept.json), read(expected));
+    assert_eq!(
+        kept.report.names(),
+        ["<marked>", "<variable>", "variable.name", "variable.onclick"]
+    );
+}
+
+#[test]
+fn a_feature_of_the_page_s_own_does_not_loosen_the_addresses_of_the_json() {
+    let policy =
+        RichTextPolicy::all().extensions([RichTextExtension::new("link").mark("link", vec![("href", Values::Any)])]);
+    let cleaned = policy.clean_json(
+        r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"a","marks":[{"type":"link","attrs":{"href":"javascript:x()"}}]}]}]}"#,
+    );
+    assert!(!cleaned.json.contains("javascript"), "{}", cleaned.json);
+}
+
+#[template("templates/rich_text_extensions.html")]
+struct PlacedView;
+
+struct PlacedPage;
+
+impl Page for PlacedPage {
+    type Params = ();
+    type State = Articles;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Articles> {
+        Ok(Articles::default())
+    }
+
+    fn build(_articles: &Articles) -> Box<dyn Component<Articles>> {
+        let bold = RichTextExtension::new("bold").with_tool(RichTextExtensionTool::toggle("bold", "own-bold"));
+        Box::new(PlacedView {
+            article: RichTextEditor::new(lens!(Articles => article), lens!(Articles => article_state)).options(
+                RichTextEditorOptions {
+                    toolbar: vec![vec![
+                        RichTextTool::Bold,
+                        RichTextTool::Own("variable"),
+                        RichTextTool::Own("unknown"),
+                        RichTextTool::Italic,
+                        RichTextTool::Underline,
+                    ]],
+                    extensions: vec![variables(), bold, RichTextExtension::new("italic")],
+                    ..RichTextEditorOptions::default()
+                },
+            ),
+            notes: RichTextEditor::new(lens!(Articles => notes), lens!(Articles => notes_state)).options(
+                RichTextEditorOptions {
+                    format: RichTextFormat::Markdown,
+                    toolbar: vec![vec![RichTextTool::Own("kbd"), RichTextTool::Own("today")]],
+                    extensions: vec![keys(), variables()],
+                    ..RichTextEditorOptions::default()
+                },
+            ),
+            heard: Label::new(|_: &Articles| String::new()).with_markup_id(),
+        })
+    }
+}
+
+/// The names of the tools of `html`, in order.
+fn tools_of(html: &str) -> Vec<&str> {
+    html.split("data-tool=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_toolbar_places_the_tools_of_the_page_s_own_which_replace_the_built_in_ones() {
+    let texts = Texts::builder()
+        .add(
+            "en",
+            "key-tool = Keyboard key\nvariable-tool = Variable\ntoday-tool = Today\nown-bold = Strong",
+        )
+        .widget_texts(&["en"])
+        .default_language("en")
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<PlacedPage>("/")
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<PlacedPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+
+    let article = tester.element("article").expect("the editor").html().to_owned();
+    // Italic is replaced by a feature without a tool; today, which the toolbar does not name, ends it.
+    assert_eq!(tools_of(&article), ["bold", "variable", "underline", "today"]);
+    for part in [
+        r#"data-extension="" data-tool="bold" title="Strong" aria-label="Strong" tabindex="-1" aria-pressed="false"><span class="antilia-rich-text-tool-label">Strong</span></button>"#,
+        r#"data-tool="variable" title="Variable" aria-label="Variable" tabindex="-1" aria-haspopup="menu" aria-expanded="false">"#,
+        r#"role="menu" aria-label="Variable" data-own="" hidden"#,
+        r#"data-tool="today" title="Today" aria-label="Today" data-shortcut="Mod-Shift-D" tabindex="-1"><span"#,
+        "&quot;extensionOptions&quot;:{&quot;variables&quot;:{&quot;names&quot;:[&quot;customer&quot;]}}",
+    ] {
+        assert!(article.contains(part), "{part}\n{article}");
+    }
+
+    let notes = tester.element("notes").expect("the editor").html().to_owned();
+    assert_eq!(tools_of(&notes), ["today", "variable"]);
+    assert!(
+        notes.contains("&quot;extensions&quot;:[&quot;variables&quot;]"),
+        "{notes}"
+    );
 }
