@@ -149,6 +149,17 @@ impl Page for OfficePage {
             activate_nowhere: Container::empty().on("click", |_: &mut Office, cx| {
                 DesktopAt::new(&ABSENT).activate(cx, "help");
             }),
+            close_note: Container::empty().on("click", |office: &mut Office, cx| {
+                office.desktop.close("note-1");
+                DesktopAt::new(&DESKTOP).close(cx, "note-1");
+            }),
+            close_users: Container::empty().on("click", |office: &mut Office, cx| {
+                office.desktop.close("users");
+                DesktopAt::new("desktop").close(cx, "users");
+            }),
+            close_nowhere: Container::empty().on("click", |_: &mut Office, cx| {
+                DesktopAt::new(&ABSENT).close(cx, "help");
+            }),
             again: Container::empty().on("click", |office: &mut Office, cx| {
                 office.counted += 1;
                 cx.add("desktop:users");
@@ -203,7 +214,7 @@ const WINDOWS: &str = r#"[
 
 #[tokio::test]
 async fn a_desktop_nothing_carries_fails_the_event() {
-    for button in ["retitle_nowhere", "activate_nowhere"] {
+    for button in ["retitle_nowhere", "activate_nowhere", "close_nowhere"] {
         let mut tester = page().await;
         tester.fire(button, "click").await;
         tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
@@ -517,6 +528,85 @@ async fn a_handler_brings_a_window_to_the_front_and_updates_one() {
         .find(|update| update.id == "bails-desktop:users-window")
         .expect("the window is updated whole");
     has(&users.html, &["<header", r#"data-window="users""#, ">1</span>"]);
+}
+
+#[tokio::test]
+async fn a_handler_closes_a_window_the_launcher_opened() {
+    let mut tester = page().await;
+    for _ in 0..2 {
+        tester.fire_with("desktop", "launch", &[("kind", "note")]).await;
+    }
+    tester.fire("close_note", "click").await;
+    tester.assert_status(StatusCode::OK);
+    tester.assert_updated("desktop:-taskbar");
+    tester.assert_not_updated("told");
+    let calls = tester.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].name, "antilia-desktop-close");
+    assert_eq!(
+        calls[0].args,
+        vec![serde_json::json!("bails-desktop"), serde_json::json!("note-1")]
+    );
+    let taskbar = written(&tester, "desktop:-taskbar");
+    assert!(!taskbar.contains("note-1") && taskbar.contains("note-2"), "{taskbar}");
+
+    // What the browser sent before it heard of it is taken without the window.
+    tester.fire_with("desktop", "dispose", &[("window", "note-1")]).await;
+    tester.assert_status(StatusCode::OK);
+    let windows = r#"[{"key":"note-2","pane":"0"},{"key":"note-1","pane":"0"}]"#;
+    tester
+        .fire_with("desktop", "change", &[("windows", windows), ("front", "note-1")])
+        .await;
+    tester.assert_status(StatusCode::OK);
+    let heard = told(&tester);
+    assert!(heard.starts_with("heard 3;"), "closing it is no change: {heard}");
+    assert!(heard.contains("front -;") && !heard.contains("note-1"), "{heard}");
+    tester.reload().await;
+    assert!(tester.element("desktop:note-1").is_none());
+    has(&written(&tester, "desktop:note-2"), &["data-active"]);
+}
+
+#[tokio::test]
+async fn a_handler_closes_a_window_of_the_page_though_the_user_may_not() {
+    let mut tester = page().await;
+    tester.fire("close_users", "click").await;
+    tester.assert_status(StatusCode::OK);
+    tester.reload().await;
+    has(
+        &written(&tester, "desktop:users"),
+        &["data-closed", " hidden", r#"data-pane="1""#, r#"data-width="500""#],
+    );
+    for (closed, kept) in [(true, true), (false, false), (true, false)] {
+        let windows = format!(r#"[{{"key":"users","closed":{closed},"pane":"1"}}]"#);
+        tester
+            .fire_with("desktop", "change", &[("windows", windows.as_str())])
+            .await;
+        tester.assert_status(StatusCode::OK);
+        assert_eq!(told(&tester).contains(" closed"), kept, "{}", told(&tester));
+    }
+}
+
+#[test]
+fn the_state_closes_windows() {
+    let mut desktop = DesktopState::default();
+    desktop.launched.push(LaunchedWindow {
+        key: "note-1".into(),
+        kind: "note".into(),
+    });
+    desktop.activate("a");
+    desktop.activate("note-1");
+    desktop.close("note-1");
+    assert!(desktop.launched.is_empty() && desktop.window("note-1").is_none());
+    assert_eq!(desktop.front, None);
+    desktop.activate("a");
+    desktop.close("b");
+    assert_eq!(desktop.front.as_deref(), Some("a"));
+    desktop.close("a");
+    assert_eq!(desktop.front, None);
+    assert!(desktop.windows.iter().all(|window| window.closed));
+    desktop.activate("b");
+    let b = desktop.window("b").expect("b is there");
+    assert!(!b.closed && b.pane == desktop.shown_pane());
 }
 
 #[tokio::test]
