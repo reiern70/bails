@@ -21,6 +21,7 @@ bails-sqlx = { path = "../../crates/bails-sqlx", features = ["sqlite"] }
 chrono.workspace = true
 flate2.workspace = true
 frameworks.workspace = true
+futures-util.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
 http.workspace = true
