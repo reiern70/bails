@@ -37,8 +37,8 @@ use crate::html_attributes::{self, HtmlAttributes};
 use crate::lifecycle::{ComponentInfo, ComponentListener, ComponentTag, Named, tell_components};
 pub use crate::markup::Markup;
 use crate::markup::{
-    Control, Element, ElementKind, Enclosure, HeadPart, LabelFor, Message, MessageAttribute, Node, PageAttribute,
-    StaticElement,
+    Control, Element, ElementKind, Enclosure, HeadPart, HeadPlace, LabelFor, Message, MessageAttribute, Node,
+    PageAttribute, StaticElement,
 };
 use crate::push::Topic;
 use crate::recording::Recording;
@@ -1163,7 +1163,8 @@ impl<'a, S> Held<'a, S> {
                 | Node::LabelFor(_)
                 | Node::LabelText(_)
                 | Node::Nonce
-                | Node::Body => {}
+                | Node::Body
+                | Node::HeadItems(_) => {}
             }
         }
     }
@@ -1366,6 +1367,8 @@ pub struct RenderContext<'r> {
     veil: Option<crate::ajax::Veil>,
     /// Whether a component switched the session guard off for the page rendered whole (#793).
     unguarded: bool,
+    /// Whether the page writes its head items where its templates say (#1579).
+    head_places: bool,
     /// How long the files of a template are not looked at again in [`Mode::Development`] (#255).
     poll: std::time::Duration,
     /// The path of the lazy panel whose content the render loads (#771).
@@ -1558,6 +1561,7 @@ impl<'r> RenderContext<'r> {
             html: None,
             veil: None,
             unguarded: false,
+            head_places: false,
             poll: crate::reread::POLL_INTERVAL,
             lazy: None,
             for_messages: None,
@@ -1645,6 +1649,12 @@ impl<'r> RenderContext<'r> {
     /// Renders a whole page, whose `<html>` takes the attributes the components give it (#262).
     pub(crate) fn whole_page(mut self) -> Self {
         self.html = Some(HtmlAttributes::default());
+        self
+    }
+
+    /// Marks where the page's `<bails:head-items/>`s are, for the page to write its head items there (#1579).
+    pub(crate) fn with_head_places(mut self) -> Self {
+        self.head_places = true;
         self
     }
 
@@ -2981,7 +2991,11 @@ impl<'r> RenderContext<'r> {
                                 ));
                             }
                             // The template's reader refuses them in a <bails:head>.
-                            Node::PageAttribute(_) | Node::LabelFor(_) | Node::LabelText(_) | Node::Body => {}
+                            Node::PageAttribute(_)
+                            | Node::LabelFor(_)
+                            | Node::LabelText(_)
+                            | Node::Body
+                            | Node::HeadItems(_) => {}
                             Node::Enclosure(enclosure) => {
                                 return Err(Error::new(
                                     ErrorKind::Internal,
@@ -2996,6 +3010,40 @@ impl<'r> RenderContext<'r> {
                     self.head.add_markup(location, out.into_string());
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Marks where `place`, in the body of `markup`, is, for the page to write its head items there (#1579); nothing
+    /// but on a page rendered whole. An error in development when the page has the place already, or when it is in the
+    /// template of a component of the page, whose updates would take the items away.
+    fn mark_head_place(&mut self, place: &HeadPlace, markup: &Markup) -> Result<()> {
+        if !self.head_places {
+            return Ok(());
+        }
+        let shown = || crate::head::place_shown(place.name());
+        if self.mode == Mode::Development && markup.element().is_none() && !self.path.is_root() {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "{} at {} is in the template of the component `{}`: it goes in the page's template or its layout",
+                    shown(),
+                    place.location(),
+                    self.path.as_str()
+                ),
+            ));
+        }
+        if self.head.add_place(place.name()) {
+            crate::head::write_place(&mut self.out, place.name());
+        } else if self.mode == Mode::Development {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the page has another {} at {}: it holds at most one",
+                    shown(),
+                    place.location()
+                ),
+            ));
         }
         Ok(())
     }
@@ -3022,6 +3070,7 @@ impl<'r> RenderContext<'r> {
                     self.write_static(text, in_tag);
                 }
                 Node::Nonce => Self::write_nonce(&mut self.out, self.nonce),
+                Node::HeadItems(place) => self.mark_head_place(place, markup)?,
                 Node::Body => {
                     return Err(Error::new(
                         ErrorKind::Internal,

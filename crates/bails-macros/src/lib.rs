@@ -101,6 +101,12 @@ use proc_macro::TokenStream;
 /// WebAssembly when the module's constructors run (`__wasm_call_ctors`, as `wasm-bindgen` does); on another platform
 /// nothing is registered and the asset is not served, so use `asset!` and `AppBuilder::asset` there.
 ///
+/// `<bails:head-items/>`, in the `<head>` of a page's template or of its layout, is where the page writes its head
+/// items and the client's script, which go before `</head>` without it: what the template writes after it comes after
+/// them. `<bails:head-items place="scripts"/>`, anywhere in that markup, names a place, where the items sent there go
+/// (`HeadItem::at_place`). A page holds at most one of each, its layouts' counted, in no component's markup but that
+/// of `<html>`, `<head>` and `<body>` (#1579).
+///
 /// # Fragments
 ///
 /// A `<bails:fragment name="…">` marks markup that is not rendered where it is written, but by a component the code

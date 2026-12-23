@@ -1877,7 +1877,8 @@ fn body_messages(body: &'static [Node], ids: &mut Vec<&'static str>, found: &mut
             | Node::LabelFor(_)
             | Node::LabelText(_)
             | Node::Nonce
-            | Node::Body => {}
+            | Node::Body
+            | Node::HeadItems(_) => {}
         }
     }
 }

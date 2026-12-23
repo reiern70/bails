@@ -2621,6 +2621,7 @@ fn draw<P: DataPage>(
         .with_panels(&panels)
         .with_page(PageContext::new(exchange, &app.routes, P::template()))
         .with_nonce(exchange.nonce())
+        .with_head_places()
         .whole_page();
     cx.render_root(root.as_ref(), page)?;
     if let Some(broken) = urls.broken::<P>() {
@@ -2774,14 +2775,15 @@ type TabMetas<'a> = (&'a str, &'a str, bool);
 /// page for the sessions that end on their own (#577), the calls the page makes once loaded (#63), its public
 /// id and where a second tab that shows it goes (#180), whether its events bring the tab's id (#576), its veil (#462), whether its updates replace (#852), the
 /// JavaScript client's `<script>`, and the `head` items of the application (#182) and of its components (#60) with the
-/// markup of its templates' `<bails:head>`s (#36), written, into the page's `<head>`: before `</head>`; without one,
+/// markup of its templates' `<bails:head>`s (#36), written, into the page's `<head>`: where its `<bails:head-items/>`
+/// is (#1579), or before `</head>`; without one,
 /// after the doctype, where the browser puts them into the head it makes. The items moved to the end of the `<body>`
 /// go before its last `</body>`, or at the end of the page without one. The client's script is not deferred, so the
 /// page's scripts after it find `window.Bails`. The client's script and the head items carry `nonce`, the answer's,
 /// under a Content Security Policy (#183); the client reads its own, the page's, for the items Ajax answers bring.
 #[allow(clippy::too_many_arguments)]
 fn with_meta<'t>(
-    mut html: String,
+    html: String,
     state: impl Into<Option<&'t str>>,
     stateful: Option<&str>,
     request_token: impl Into<Option<&'t str>>,
@@ -2827,10 +2829,15 @@ fn with_meta<'t>(
     if let Some(debug) = debug {
         meta.push_raw(debug);
     }
+    let (mut html, place) = head.fill_places(html);
+    let mut end = place.unwrap_or_else(|| head_end(&html));
     if !head.import_map.is_empty() {
         // Before the first module, which may be the template's own; else first among the items (#1386).
-        match first_module(&html[..head_end(&html)]) {
-            Some(at) => html.insert_str(at, &head.import_map),
+        match first_module(&html[..end]) {
+            Some(at) => {
+                html.insert_str(at, &head.import_map);
+                end += head.import_map.len();
+            }
             None => meta.push_raw(&head.import_map),
         }
     }
@@ -2839,7 +2846,8 @@ fn with_meta<'t>(
         let end = rfind_ignoring_case(&html, "</body>").unwrap_or(html.len());
         html.insert_str(end, &head.body);
     }
-    with_head_markup(html, meta.as_str())
+    html.insert_str(end, meta.as_str());
+    html
 }
 
 /// The error page `html`, whose `<html>` subscribes with `token`, and which catches up from `mark` (#291); as it is

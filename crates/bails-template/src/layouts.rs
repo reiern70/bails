@@ -240,6 +240,21 @@ fn merge_bodies(chain: &mut [Read]) -> Result<(Vec<Piece>, bool), String> {
                 ));
             }
         }
+        let layout_places = template::head_places(&body);
+        for place in template::head_places(&own) {
+            if let Some(other) = layout_places.iter().find(|other| other.name == place.name) {
+                return Err(format!(
+                    "{}:{}:{}: {} is the layout's too, at {}:{}:{}: a page holds at most one",
+                    place.label,
+                    place.line,
+                    place.column,
+                    place.shown(),
+                    other.label,
+                    other.line,
+                    other.column
+                ));
+            }
+        }
         let at = body
             .iter()
             .position(|piece| matches!(piece, Piece::Child))
@@ -321,6 +336,33 @@ mod tests {
         assert_eq!(ids, ["user", "heading"]);
         assert_eq!(merged.head.len(), 1);
         assert_eq!(&*merged.root.label, "page.html");
+    }
+
+    #[test]
+    fn a_layout_and_its_page_hold_one_of_each_head_items() {
+        let merged = |page: &str| {
+            let layout = "<html><head><bails:head-items/></head><bails:head-items place=\"a\"/><bails:child/></html>";
+            let page = format!("<bails:extend layout=\"layout.html\">{page}</bails:extend>");
+            let chain = chain(
+                read("page.html", &page),
+                |_, layout| Ok(PathBuf::from(layout)),
+                |_, _| Ok(layout.to_owned()),
+            );
+            merge(chain.unwrap())
+        };
+
+        let places = merged("<bails:head-items place=\"b\"/>").unwrap();
+        assert_eq!(template::head_places(&places.root.body).len(), 3);
+        assert_eq!(
+            merged("<bails:head-items place=\"a\"/>").unwrap_err(),
+            "page.html:1:36: <bails:head-items place=\"a\"/> is the layout's too, at layout.html:1:39: a page holds at \
+             most one"
+        );
+        assert!(
+            merged("<head><bails:head-items/></head>")
+                .unwrap_err()
+                .starts_with("page.html:1:42: <bails:head-items/> is the layout's too")
+        );
     }
 
     #[test]

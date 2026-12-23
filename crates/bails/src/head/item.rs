@@ -79,6 +79,9 @@ pub struct HeadItem {
     /// Written at the end of the `<body>`, not in the `<head>`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(super) body: bool,
+    /// The place of the page it is written at (#1579); no part of an Ajax answer, whose client knows no places.
+    #[serde(skip)]
+    place: Option<Box<str>>,
     /// Its URL is a path within the application (#331), which the page has yet to write the base path in front of.
     #[serde(default, skip_serializing_if = "is_false")]
     in_app: bool,
@@ -109,6 +112,7 @@ impl HeadItem {
             integrity: None,
             crossorigin: None,
             body: false,
+            place: None,
             in_app: false,
         }
     }
@@ -253,6 +257,23 @@ impl HeadItem {
         self
     }
 
+    /// Written where the page's template, or its layout, has `<bails:head-items place="…"/>` with this name (#1579),
+    /// after the items sent there before it. A page without the place fails in development; production writes the item
+    /// where it would go without one, and warns. An Ajax answer brings its items as those without a place, and an import
+    /// map always goes before the page's first module.
+    ///
+    /// ```
+    /// use bails::HeadItem;
+    ///
+    /// let stats = HeadItem::script("/assets/stats.js").at_place("scripts");
+    ///
+    /// assert_eq!(stats.place(), Some("scripts"));
+    /// ```
+    pub fn at_place(mut self, place: impl Into<String>) -> Self {
+        self.set_place(Some(place.into()));
+        self
+    }
+
     /// Gives a script `defer`, or takes it away.
     pub fn set_defer(&mut self, defer: bool) {
         self.defer = defer;
@@ -266,6 +287,17 @@ impl HeadItem {
     /// Moves the item to the end of the page's `<body>`, or back to its `<head>`.
     pub fn set_body_end(&mut self, body: bool) {
         self.body = body;
+    }
+
+    /// Moves the item to the place of the page with this name (#1579), or, with `None`, back to where it would go
+    /// without one.
+    pub fn set_place(&mut self, place: Option<String>) {
+        self.place = place.map(String::into_boxed_str);
+    }
+
+    /// The name of the place of the page it is written at (#1579).
+    pub fn place(&self) -> Option<&str> {
+        self.place.as_deref()
     }
 
     /// A link's `rel`.
@@ -388,6 +420,7 @@ impl HeadItem {
             url: String::new(),
             integrity: None,
             body: false,
+            place: None,
             in_app: false,
             ..self.clone()
         }
@@ -406,6 +439,9 @@ impl HeadItem {
             && let Some(problem) = bails_template::template::app_path_problem(&self.url)
         {
             return Err(problem);
+        }
+        if let Some(place) = &self.place {
+            check_name("place", place)?;
         }
         match self.kind {
             HeadKind::Script | HeadKind::Style | HeadKind::Related => check_url(&self.url)?,
@@ -824,7 +860,7 @@ fn check_authority(url: &str, rest: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Checks the name of a `<meta>` or of a data block.
+/// Checks the name of a `<meta>`, of a data block or of a place.
 pub(super) fn check_name(what: &str, name: &str) -> Result<(), String> {
     let known = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'.' | b'_' | b'-');
     if name.is_empty() || !name.bytes().all(known) {
