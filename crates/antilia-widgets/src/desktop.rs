@@ -1215,6 +1215,7 @@ where
         }
         let kept = self.kept(state);
         let look = self.look.get(state, cx);
+        self.look.mark(state, cx);
         let side = kept.taskbar;
         cx.append_attribute(
             "class",

@@ -1,6 +1,7 @@
 //! The style sheets a widget's own `look` brings (#317): each widget the server renders with a `look` builder asks the
 //! page for the sheets that bridge the look its model gives, as a component in a look does (`LookExt::look`), and for
-//! none in Antilia's look or without one of its own.
+//! none in Antilia's look or without one of its own. The rules of those sheets are under the look's class, which each
+//! writes on its element with the look's name (#1502).
 
 use antilia_widgets::crud::{Columns, Crud, CrudState};
 use antilia_widgets::infinite_list::InfiniteList;
@@ -8,7 +9,7 @@ use antilia_widgets::table::{AntiliaTable, Column, TableData, TableState};
 use antilia_widgets::wizard::WizardState;
 use antilia_widgets::{
     Aspect, Desktop, DesktopState, DesktopWindow, Dialog, DialogState, Look, Menu, MenuItem, Notifications, Tabs,
-    WidgetTextsExt, WidgetsExt, Wizard, fields,
+    WidgetTextsExt, WidgetsExt, Wizard, fields, look::LOOK_ATTRIBUTE,
 };
 use bails::data::{Identifiable, InRequest, MemoryCrud};
 use bails::table::TableTextsExt;
@@ -294,6 +295,45 @@ async fn a_table_brings_the_styles_of_its_look() {
 #[tokio::test]
 async fn an_infinite_list_brings_the_styles_of_its_look() {
     brings_its_looks_styles("list").await;
+}
+
+/// Checks that the element of the widget `widget` is in `look`, and in no other: its classes and its name.
+#[track_caller]
+fn assert_marked(tester: &Tester, widget: &str, look: Look) {
+    let element = tester.element(widget).unwrap_or_else(|| panic!("no {widget}"));
+    assert_eq!(
+        element.attribute(LOOK_ATTRIBUTE),
+        Some(look.name().as_str()),
+        "{widget}"
+    );
+    let classes: Vec<&str> = element
+        .attribute("class")
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter(|class| class.starts_with("antilia-look-"))
+        .collect();
+    assert_eq!(classes.join(" "), look.element_classes(), "{widget}");
+}
+
+#[tokio::test]
+async fn each_widget_writes_its_own_look_on_its_element() {
+    for widget in WIDGETS {
+        for look in [Look::BOOTSTRAP, Look::DAISYUI.with(Aspect::Color, Look::BOOTSTRAP)] {
+            let tester = shown(widget, look).await;
+            for other in WIDGETS {
+                assert_marked(&tester, other, if other == widget { look } else { Look::ANTILIA });
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_ajax_update_that_changes_a_widgets_look_writes_the_new_one_on_its_element() {
+    for widget in WIDGETS {
+        let mut tester = shown(widget, Look::BOOTSTRAP).await;
+        tester.click("restyle").await;
+        assert_marked(&tester, widget, Look::DAISYUI);
+    }
 }
 
 #[tokio::test]

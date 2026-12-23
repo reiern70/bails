@@ -1075,6 +1075,7 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
             notifications: shown,
         };
 
+        self.look.mark(state, cx);
         cx.append_attribute("class", &look.classes(&[Part::NOTIFICATIONS]), " ");
         cx.set_attribute(HOST, self.position.name());
         cx.set_attribute("data-max", &self.max.to_string());
