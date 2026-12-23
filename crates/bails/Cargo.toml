@@ -6,7 +6,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
 readme = "README.md"
 keywords = ["web", "framework", "components", "html", "ajax"]
 categories = ["web-programming", "web-programming::http-server", "template-engine"]
@@ -91,7 +90,8 @@ strip-comments = ["bails-macros/strip-comments"]
 uuid = ["dep:uuid"]
 
 [dev-dependencies]
-bails-test.workspace = true
+# Without a version, so that publishing leaves it out: bails-test depends on bails.
+bails-test = { path = "../bails-test" }
 # A page's state keeps its decimals as text: postcard cannot read `Decimal`'s own serde.
 rust_decimal = { workspace = true, features = ["serde-with-str"] }
 tokio = { workspace = true, features = ["test-util", "time"] }
