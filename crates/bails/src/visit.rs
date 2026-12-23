@@ -465,14 +465,14 @@ fn reach<S, R>(place: &Place<'_, S>, rest: &[&str], f: &mut dyn FnMut(&Place<'_,
 
 /// Whether `own`, the name a component gives its type, is that of the type named `asked`, without the parameters of
 /// either. A component may give a name without a path, which is then the type's own.
-fn same_type(own: &str, asked: &str) -> bool {
+pub fn same_type(own: &str, asked: &str) -> bool {
     let (own, asked) = (without_parameters(own), without_parameters(asked));
     own == asked || (!own.contains("::") && asked.rsplit("::").next() == Some(own))
 }
 
 /// The name of a type without its parameters: `bails::components::Label` of `bails::components::Label<…>`. What is
 /// before them may have some too, as the name of a type written inside a trait's method.
-fn without_parameters(name: &str) -> &str {
+pub fn without_parameters(name: &str) -> &str {
     if !name.ends_with('>') {
         return name;
     }

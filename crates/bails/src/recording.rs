@@ -89,17 +89,28 @@ impl Recording {
         self.lock().components.push(component);
     }
 
+    /// Everything rendered so far, in order, with the types' whole names (#1599).
+    pub(crate) fn components(&self) -> Vec<DebugComponent> {
+        self.lock().components.clone()
+    }
+
     /// What was rendered, in order, at most [`MAX_COMPONENTS`].
     pub(crate) fn into_render(self) -> DebugRender {
         let recorded = self.0.into_inner().unwrap_or_else(PoisonError::into_inner);
-        slowest(recorded.components, MAX_COMPONENTS)
+        let mut render = slowest(recorded.components, MAX_COMPONENTS);
+        for component in &mut render.components {
+            if let Some((end, _)) = component.type_name.char_indices().nth(MAX_TEXT) {
+                component.type_name.truncate(end);
+            }
+        }
+        render
     }
 }
 
 fn component(path: &str, type_name: &str, location: &str) -> DebugComponent {
     DebugComponent {
         path: path.to_owned(),
-        type_name: type_name.chars().take(MAX_TEXT).collect(),
+        type_name: type_name.to_owned(),
         location: location.to_owned(),
         visible: false,
         enabled: false,
