@@ -137,9 +137,21 @@ async fn the_writing_aids_tell_the_mistakes_select_the_next_delete_and_ask_every
         "[...document.querySelectorAll({list:?})].map((item) => item.textContent).join() === '@Ann,@Anvil'"
     ))
     .await;
+
+    // Escape closes the list, which stays closed as the query goes on, until Ctrl+Space opens it again.
+    tab.press("Escape").await;
+    tab.wait_for(&format!("{} === null", one(&list))).await;
+    tab.type_text("n").await;
+    let last = one(&format!("{text} p:last-child"));
+    tab.wait_for(&format!("{last}.textContent === 'last @an' && {} === null", one(&list)))
+        .await;
+    tab.press_ctrl(" ").await;
+    tab.wait_for(&format!(
+        "[...document.querySelectorAll({list:?})].map((item) => item.textContent).join() === '@Ann,@Anvil'"
+    ))
+    .await;
     tab.press("ArrowDown").await;
     tab.press("Enter").await;
-    let last = one(&format!("{text} p:last-child"));
     tab.wait_for(&format!(
         "{last}.querySelector('.antilia-mention[data-mention=teams]')?.textContent === '@Anvil'"
     ))
