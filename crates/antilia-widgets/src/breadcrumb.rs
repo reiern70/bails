@@ -23,14 +23,17 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::future::ready;
+use std::sync::Once;
 
 use bails::component::Child;
+use bails::head::HeadItem;
 use bails::{
     Args, BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, Markup, Mode, Model,
     RenderContext, Result,
 };
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::icon::Icon;
 use crate::look::{Look, Part};
@@ -186,6 +189,7 @@ pub struct Breadcrumb<S, M> {
     crumbs: M,
     separator: Separator,
     max_items: usize,
+    structured_data: bool,
     on_crumb: Option<Handler<S>>,
 }
 
@@ -197,6 +201,7 @@ impl<S, M> Breadcrumb<S, M> {
             crumbs,
             separator: Separator::Chevron,
             max_items: 0,
+            structured_data: false,
             on_crumb: None,
         }
     }
@@ -210,6 +215,14 @@ impl<S, M> Breadcrumb<S, M> {
     /// The same breadcrumb, showing `max_items` crumbs at most, 2 at least; every crumb with 0.
     pub fn max_items(mut self, max_items: usize) -> Self {
         self.max_items = max_items;
+        self
+    }
+
+    /// The same breadcrumb, whose trail the page's head has as a schema.org `BreadcrumbList`, for search engines
+    /// (#1530): every crumb, those hidden included, but those before the last that lead to no page. The addresses take
+    /// the application's [public origin](bails::AppBuilder::public_origin): without one, nothing is added.
+    pub fn structured_data(mut self) -> Self {
+        self.structured_data = true;
         self
     }
 
@@ -230,6 +243,54 @@ where
         let crumbs = self.crumbs.get(state);
         (place + 1 < crumbs.len() && crumbs[place].is_event()).then_some(place)
     }
+}
+
+/// The address of `href` in the page at `page`, a path from the application's root.
+fn address<'a>(page: &str, href: &'a str) -> Cow<'a, str> {
+    let kept = match href.as_bytes().first() {
+        Some(b'?') => page.split(['?', '#']).next(),
+        Some(b'#') => page.split('#').next(),
+        _ => return Cow::Borrowed(href),
+    };
+    Cow::Owned(format!("{}{href}", kept.unwrap_or_default()))
+}
+
+/// Adds the trail to the page's head as a schema.org `BreadcrumbList`.
+fn add_structured_data(crumbs: &[Crumb], labels: &[String], cx: &mut RenderContext<'_>) -> Result<()> {
+    static NO_ORIGIN: Once = Once::new();
+
+    if cx.page_context().is_none() {
+        return Ok(());
+    }
+    if cx.public_url("/").is_none() {
+        NO_ORIGIN.call_once(|| {
+            tracing::warn!("a breadcrumb's structured data needs the application's `public_origin`: it is left out");
+        });
+        return Ok(());
+    }
+    let enabled = cx.is_enabled();
+    let mut items: Vec<Value> = Vec::with_capacity(crumbs.len());
+    for (place, (crumb, label)) in crumbs.iter().zip(labels).enumerate() {
+        let url = match &crumb.target {
+            Target::Page(href) if enabled && crumb.enabled => cx.public_url(&address(cx.page_url(), href)),
+            _ => None,
+        };
+        if url.is_none() && place + 1 < crumbs.len() {
+            continue;
+        }
+        let mut item = json!({ "@type": "ListItem", "position": items.len() + 1, "name": label });
+        if let Some(url) = url {
+            item["item"] = url.into();
+        }
+        items.push(item);
+    }
+    if items.is_empty() {
+        return Ok(());
+    }
+    let list = json!({ "@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": items });
+    let name = format!("breadcrumb:{}", cx.path());
+    cx.page_head(HeadItem::json("application/ld+json", name, &list)?);
+    Ok(())
 }
 
 fn written(text: &CrumbText, cx: &RenderContext<'_>) -> Result<String> {
@@ -279,6 +340,9 @@ where
             .iter()
             .map(|crumb| written(&crumb.label, cx))
             .collect::<Result<Vec<_>>>()?;
+        if self.structured_data {
+            add_structured_data(&crumbs, &labels, cx)?;
+        }
         let tooltips = crumbs
             .iter()
             .map(|crumb| crumb.tooltip.as_ref().map(|tooltip| written(tooltip, cx)).transpose())
@@ -454,6 +518,7 @@ impl<S, M> fmt::Debug for Breadcrumb<S, M> {
         f.debug_struct("Breadcrumb")
             .field("separator", &self.separator)
             .field("max_items", &self.max_items)
+            .field("structured_data", &self.structured_data)
             .finish_non_exhaustive()
     }
 }
@@ -527,6 +592,13 @@ mod tests {
         ] {
             assert!(!same_origin(href), "{href}");
         }
+    }
+
+    #[test]
+    fn the_address_of_a_query_or_a_fragment_is_in_the_page_shown() {
+        assert_eq!(address("/shop?path=a", "/files?path=docs"), "/files?path=docs");
+        assert_eq!(address("/shop?path=a", "?path=docs"), "/shop?path=docs");
+        assert_eq!(address("/shop?path=a", "#top"), "/shop?path=a#top");
     }
 
     #[test]

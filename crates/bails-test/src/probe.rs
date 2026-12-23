@@ -4,7 +4,9 @@
 use std::future::ready;
 use std::sync::LazyLock;
 
+use bails::configure::Configure;
 use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError};
+use bails::hooks::{EachRow, HookContext, KeptRow, Presence, RowPresence};
 use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, RenderContext, ResourceBody, Result};
 
 /// A form part whose every answer that needs no context differs from the trait's default: a component that wraps it
@@ -22,7 +24,9 @@ use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, Ren
 /// Its answers, as a component, whatever the state: `false` for [`is_visible`](Component::is_visible) and
 /// [`is_enabled`](Component::is_enabled), `true` for [`placeholder`](Component::placeholder), [`is_lazy`](Component::is_lazy) and so for
 /// [`has_markup_id`](Component::has_markup_id), `true` for [`carries`](Component::carries) of [`Probe::HANDLE`], a
-/// panel for [`feedback_panel`](Component::feedback_panel), and [`Probe::BODY`] for the
+/// `true` for [`hears_presence`](Component::hears_presence), the row [`Probe::ROW`] for
+/// [`row_presence`](Component::row_presence), visible and enabled once [configured](Component::configure),
+/// [`Probe::TIMERS`] for [`timers`](Component::timers), a panel for [`feedback_panel`](Component::feedback_panel), and [`Probe::BODY`] for the
 /// [`resource_body`](Component::resource_body) of every name; as a form part:
 ///
 /// - [`Probe::Form`]: `true` for [`independent`](FormHandler::independent) and
@@ -36,7 +40,8 @@ use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, Ren
 ///
 /// and each a [`type_name`](Component::type_name) of its own. A method added to one of these traits, with a default,
 /// gets an answer here that is not the default, so every wrapper's test checks it. The methods that need a context,
-/// as [`on_event`](Component::on_event), [`update`](Field::update) and [`validated`](FormHandler::validated), cannot be
+/// as [`on_event`](Component::on_event), [`loaders`](Component::loaders), [`presence`](Component::presence),
+/// [`rendering`](Component::rendering), [`update`](Field::update) and [`validated`](FormHandler::validated), cannot be
 /// called without a request: a test of the wrapper in a page checks them.
 ///
 /// It renders nothing, takes no input, and its handlers do nothing.
@@ -79,6 +84,12 @@ impl Probe {
 
     /// The most characters each value of [`Probe::Field`] may have.
     pub const MAX_LENGTH: usize = 7;
+
+    /// The key of the one row whose presence every probe hears.
+    pub const ROW: &str = "probe-row";
+
+    /// The timers of every probe.
+    pub const TIMERS: usize = 2;
 
     /// How a probe takes the body of each of its resources.
     pub const BODY: ResourceBody = ResourceBody::streamed().limit(7 * 1024);
@@ -132,6 +143,19 @@ impl Probe {
         self.check("Component::form_submitter", form.as_deref(), Some(Self::FORM));
         let form = submitter.as_ref().and_then(|submitter| submitter.form_handle());
         self.check("Component::form_submitter", form, Some(Self::HANDLE));
+        let configured = bails::configure::of(wrapper, "probe", state);
+        self.check(
+            "Component::configure",
+            (configured.is_visible(), configured.is_enabled()),
+            (true, true),
+        );
+        self.check("Component::hears_presence", wrapper.hears_presence(), true);
+        self.check(
+            "Component::row_presence",
+            rows_of(wrapper, state),
+            vec![Self::ROW.to_owned()],
+        );
+        self.check("Component::timers", wrapper.timers(), Self::TIMERS);
         self.check("Component::placeholder", wrapper.placeholder(), true);
         self.check("Component::is_lazy", wrapper.is_lazy(), true);
         self.check("Component::has_markup_id", wrapper.has_markup_id(), true);
@@ -164,6 +188,27 @@ impl Probe {
     }
 }
 
+/// The keys of the rows whose presence `component` hears.
+fn rows_of<S>(component: &dyn Component<S>, state: &S) -> Vec<String> {
+    let mut keys = Vec::new();
+    if let Some(rows) = component.row_presence() {
+        rows.each_row(state, &mut |key, _| {
+            keys.push(key.to_owned());
+            Ok(())
+        })
+        .expect("the probe's rows are read");
+    }
+    keys
+}
+
+impl<S> RowPresence<S> for Probe {
+    fn each_row(&self, _state: &S, row: &mut EachRow<'_>) -> Result<()> {
+        row(Self::ROW, Vec::new())
+    }
+
+    fn presence(&self, _state: &S, _row: &KeptRow, _presence: Presence, _cx: &mut HookContext<'_>) {}
+}
+
 impl<S> Component<S> for Probe {
     fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
         Ok(())
@@ -187,6 +232,23 @@ impl<S> Component<S> for Probe {
 
     fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, S>> {
         (event == Self::EVENT).then(|| FormSubmitter::new(*self))
+    }
+
+    fn configure(&self, _state: &S, configure: &mut Configure) {
+        configure.set_visible(true);
+        configure.set_enabled(true);
+    }
+
+    fn hears_presence(&self) -> bool {
+        true
+    }
+
+    fn row_presence(&self) -> Option<&dyn RowPresence<S>> {
+        Some(self)
+    }
+
+    fn timers(&self) -> usize {
+        Self::TIMERS
     }
 
     fn placeholder(&self) -> bool {
