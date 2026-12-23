@@ -275,6 +275,10 @@ async fn the_table_shows_a_page_of_rows_with_its_navigator_and_its_headers() {
         .assert_attribute(&at("top:headers"), "class", "headers")
         .assert_attribute(&at("top:filters"), "class", "filters")
         .assert_contains("bails:path=\"form:people:top:navigation\"><td colspan=\"4\">");
+    assert!(
+        !tester.html().contains("<colgroup"),
+        "no column gives attributes of its own"
+    );
     assert_eq!(shown(&tester), (1..=20).collect::<Vec<_>>());
 
     tester

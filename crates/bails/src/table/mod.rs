@@ -60,7 +60,7 @@
 //! `navigator`, `goto` and `first`, `prev`, `next`, `last` for the navigator; `headers`, `wicket_orderUp`,
 //! `wicket_orderDown` and `wicket_orderNone` for the headers, with `aria-sort`; `even` and `odd` for the rows;
 //! `filters` and `norecords`. Rows and cells get others with [`DataTable::row_attributes`] and
-//! [`Column::cell_attributes`].
+//! [`Column::cell_attributes`], and columns a `<colgroup>` with [`Column::col_attributes`].
 //!
 //! # Texts
 //!
@@ -160,7 +160,7 @@ use crate::hooks::{HookContext, KeptRow, Presence, RowHooks, RowPresence};
 use crate::path::{find_each, key_search};
 use crate::{
     Announcement, Args, Child, Children, Component, ComponentPath, Constant, Container, Error, ErrorKind, EventContext,
-    Given, Keyed, Label, Lens, Link, Markup, RenderContext, Result, Template, TextsBuilder, template,
+    Given, HtmlWriter, Keyed, Label, Lens, Link, Markup, RenderContext, Result, Template, TextsBuilder, template,
 };
 
 pub use attributes::TagAttributes;
@@ -492,6 +492,31 @@ impl<S, R, F> DataTable<S, R, F> {
             .map(|column| column.as_ref())
     }
 
+    /// Writes the `<colgroup>`, with a `<col>` for each column, when a column gives its own attributes.
+    fn write_columns(&self, out: &mut HtmlWriter) -> Result<()> {
+        let columns: Vec<TagAttributes> = self.columns.iter().map(|column| column.col_attributes()).collect();
+        if columns.iter().all(TagAttributes::is_empty) {
+            return Ok(());
+        }
+        out.markup("<colgroup>");
+        for (column, attributes) in self.columns.iter().zip(&columns) {
+            if attributes.has("span") {
+                return Err(Error::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "the `<col>` of the column `{}` of a DataTable takes no `span`: it is of one column",
+                        column.id()
+                    ),
+                ));
+            }
+            out.markup("<col");
+            attributes.write(None, out)?;
+            out.markup(">");
+        }
+        out.markup("</colgroup>");
+        Ok(())
+    }
+
     /// How many columns the table has, for the cells that span them all, as a `colspan`.
     fn span(&self) -> String {
         self.columns.len().max(1).to_string()
@@ -569,6 +594,7 @@ where
         if let Some(caption) = &self.caption {
             cx.render_child(CAPTION, caption.as_ref(), part(CAPTION), state)?;
         }
+        self.write_columns(cx.out())?;
         cx.render_body(table_markup(), &self.parts(), state)?;
         cx.close_tag(markup);
         Ok(())
