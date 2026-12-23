@@ -158,7 +158,7 @@ use bails::data::{
     CrudProvider, DataProvider, FacetCount, Faceted, Identifiable, Query, Saved, SortOrder, Versioned, Written,
 };
 use bails::{BoxFuture, Error, ErrorKind, PageContext, Result};
-use sqlx::error::BoxDynError;
+use sqlx::error::{BoxDynError, DatabaseError};
 use sqlx::{Arguments, Database, Decode, Encode, FromRow, Pool, Row, Type};
 
 use crate::{Dialect, numbered};
@@ -227,6 +227,12 @@ pub trait RecordsDialect: Dialect {
     fn quoted(sql: String) -> String {
         sql
     }
+
+    /// Whether `error` refuses a write for its values, as a broken constraint, a value out of range or an error a
+    /// trigger raises, and is no failure of the database.
+    fn refuses(error: &dyn DatabaseError) -> bool {
+        !matches!(error.kind(), sqlx::error::ErrorKind::Other)
+    }
 }
 
 #[cfg(feature = "sqlite")]
@@ -263,6 +269,12 @@ impl RecordsDialect for crate::Sqlite {
             Period::Year => format!("strftime('%Y', {column})"),
         }
     }
+
+    /// `SQLITE_TOOBIG`, `SQLITE_CONSTRAINT`, also of a trigger's `RAISE`, and `SQLITE_MISMATCH`, in the low byte.
+    fn refuses(error: &dyn DatabaseError) -> bool {
+        let code = error.code().and_then(|code| code.parse::<i32>().ok());
+        code.is_some_and(|code| matches!(code & 0xFF, 18..=20))
+    }
 }
 
 #[cfg(feature = "postgres")]
@@ -297,6 +309,13 @@ impl RecordsDialect for crate::Postgres {
             Period::Month => format!("to_char({column}, 'YYYY-MM')"),
             Period::Year => format!("to_char({column}, 'YYYY')"),
         }
+    }
+
+    /// Wrong values, broken constraints, a view's `CHECK OPTION`, and what a trigger raises.
+    fn refuses(error: &dyn DatabaseError) -> bool {
+        error
+            .code()
+            .is_some_and(|code| code.starts_with("22") || code.starts_with("23") || code == "44000" || code == "P0001")
     }
 }
 
@@ -364,6 +383,20 @@ impl RecordsDialect for crate::MySql {
 
     fn quoted(sql: String) -> String {
         backticked(&sql)
+    }
+
+    /// Wrong values, broken constraints, a view's `CHECK OPTION`, and what a trigger raises; some have only the number.
+    fn refuses(error: &dyn DatabaseError) -> bool {
+        let number = error
+            .try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
+            .map(sqlx::mysql::MySqlDatabaseError::number);
+        error
+            .code()
+            .is_some_and(|code| code.starts_with("22") || code.starts_with("23") || code == "45000")
+            || matches!(
+                number,
+                Some(1265 | 1364 | 1366 | 1369 | 1411 | 1525 | 1644 | 3819 | 4025)
+            )
     }
 }
 
@@ -1836,6 +1869,18 @@ fn failed(error: sqlx::Error) -> Error {
     Error::internal("the database refused a statement of the records", error)
 }
 
+/// Nothing when the database refused a write for its values, which the log tells and the user is told in general;
+/// else what [`failed`] gives.
+fn refused<D: RecordsDialect>(error: sqlx::Error) -> Result<()> {
+    match error.as_database_error() {
+        Some(told) if D::refuses(told) => {
+            tracing::warn!(%error, "the database refused a write of the records for its values");
+            Ok(())
+        }
+        _ => Err(failed(error)),
+    }
+}
+
 /// `conditions` as a `WHERE` clause, or nothing.
 fn where_clause(conditions: &[String]) -> String {
     if conditions.is_empty() {
@@ -2327,12 +2372,20 @@ where
             Versioning::Values => conditions.extend(self.unchanged(read, &mut values)),
         }
         let sql = statement::<D>(&format!("DELETE FROM {}{}", self.table.name, where_clause(&conditions)));
-        let changed = D::Database::execute_on(&mut transaction, sql, values.into_arguments()?)
-            .await
-            .map_err(failed)?;
+        let changed = match D::Database::execute_on(&mut transaction, sql, values.into_arguments()?).await {
+            Ok(changed) => changed,
+            Err(error) => {
+                refused::<D>(error)?;
+                return Ok(Written::Refused);
+            }
+        };
         if changed > 0 {
             self.log(&mut transaction, "delete", key, before, None, cx).await?;
-            transaction.commit().await.map_err(failed)?;
+            // A constraint checked at the end refuses the commit.
+            if let Err(error) = transaction.commit().await {
+                refused::<D>(error)?;
+                return Ok(Written::Refused);
+            }
             return Ok(Written::Done);
         }
         drop(transaction);
@@ -2355,7 +2408,7 @@ where
     Option<String>: for<'q> Encode<'q, D::Database> + Type<D::Database>,
 {
     /// Inserts `record` at version 1 with the key `key` the table writes, or the one the database chooses, and gives
-    /// that key; [`Saved::Taken`] when another record has `key`.
+    /// that key; [`Saved::Taken`] when another record has `key`, [`Saved::Refused`] when the database refuses its values.
     async fn insert(&self, record: &R, key: Option<&R::Id>, cx: &PageContext<'_>) -> Result<Saved<R::Id>> {
         let table = &*self.table;
         let mut values = Values::new();
@@ -2390,8 +2443,12 @@ where
             Some(key) => {
                 match D::Database::execute_on(&mut transaction, statement::<D>(&sql), values.into_arguments()?).await {
                     Err(sqlx::Error::Database(error)) if error.is_unique_violation() => return Ok(Saved::Taken),
-                    written => written.map_err(failed)?,
-                };
+                    Err(error) => {
+                        refused::<D>(error)?;
+                        return Ok(Saved::Refused);
+                    }
+                    Ok(_) => {}
+                }
                 key.clone()
             }
             None => {
@@ -2400,16 +2457,22 @@ where
                     None => (format!("{sql} RETURNING {columns}"), values.into_arguments()?),
                     Some(read) => {
                         let sql = statement::<D>(&sql);
-                        D::Database::execute_on(&mut transaction, sql, values.into_arguments()?)
-                            .await
-                            .map_err(failed)?;
+                        let written = D::Database::execute_on(&mut transaction, sql, values.into_arguments()?);
+                        if let Err(error) = written.await {
+                            refused::<D>(error)?;
+                            return Ok(Saved::Refused);
+                        }
                         (read, Values::<D::Database>::new().into_arguments()?)
                     }
                 };
-                let row = D::Database::fetch_first_on(&mut transaction, statement::<D>(&sql), arguments)
-                    .await
-                    .map_err(failed)?
-                    .ok_or_else(|| Error::new(ErrorKind::Internal, "an insert of the records gave no key"))?;
+                let row = match D::Database::fetch_first_on(&mut transaction, statement::<D>(&sql), arguments).await {
+                    Ok(row) => row,
+                    Err(error) => {
+                        refused::<D>(error)?;
+                        return Ok(Saved::Refused);
+                    }
+                };
+                let row = row.ok_or_else(|| Error::new(ErrorKind::Internal, "an insert of the records gave no key"))?;
                 let names: Vec<String> = table.key.iter().map(|column| bare(column)).collect();
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 R::Id::read(&row, &names).map_err(failed)?
@@ -2420,7 +2483,11 @@ where
             let after = self.values_of(&mut transaction, &key, cx).await?;
             self.log(&mut transaction, "insert", &key, None, after, cx).await?;
         }
-        transaction.commit().await.map_err(failed)?;
+        // A constraint checked at the end refuses the commit.
+        if let Err(error) = transaction.commit().await {
+            refused::<D>(error)?;
+            return Ok(Saved::Refused);
+        }
         Ok(Saved::Inserted(key))
     }
 
@@ -2478,9 +2545,13 @@ where
             set.join(", "),
             where_clause(&conditions)
         ));
-        let changed = D::Database::execute_on(&mut transaction, sql, values.into_arguments()?)
-            .await
-            .map_err(failed)?;
+        let changed = match D::Database::execute_on(&mut transaction, sql, values.into_arguments()?).await {
+            Ok(changed) => changed,
+            Err(error) => {
+                refused::<D>(error)?;
+                return Ok(Saved::Refused);
+            }
+        };
         if changed == 0 {
             return Ok(Saved::Stale);
         }
@@ -2489,7 +2560,11 @@ where
             let after = self.values_of(&mut transaction, key, cx).await?;
             self.log(&mut transaction, "update", key, before, after, cx).await?;
         }
-        transaction.commit().await.map_err(failed)?;
+        // A constraint checked at the end refuses the commit.
+        if let Err(error) = transaction.commit().await {
+            refused::<D>(error)?;
+            return Ok(Saved::Refused);
+        }
         Ok(Saved::Updated)
     }
 

@@ -469,6 +469,7 @@ impl CrudProvider for UserRecords {
             (Some(id), Some(version)) => Ok(match self.update(id, version, user) {
                 Written::Done => Saved::Updated,
                 Written::Changed | Written::Gone => Saved::Stale,
+                Written::Refused => Saved::Refused,
             }),
             (Some(_), None) => Ok(Saved::Stale),
         }

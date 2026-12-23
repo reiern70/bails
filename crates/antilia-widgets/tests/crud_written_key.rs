@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use antilia_widgets::crud::{Columns, Crud, CrudState, EDIT_ACTION};
+use antilia_widgets::crud::{Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION};
 use antilia_widgets::table::{ACTION_EVENT, Column, TableData};
 use antilia_widgets::{Notifications, WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{CrudProvider, DataProvider, Identifiable, InRequest, Query, Saved, Versioned, Written};
@@ -27,6 +27,9 @@ impl Identifiable for Code {
         (!self.code.is_empty()).then(|| self.code.clone())
     }
 }
+
+/// The name of a code the records refuse; they refuse every delete.
+const REFUSED: &str = "refused";
 
 /// Codes keyed by what the user wrote, each with its version: a save without a version inserts at the key written.
 #[derive(Clone, Default)]
@@ -67,6 +70,9 @@ impl CrudProvider for Codes {
     }
 
     async fn save(&self, record: &Code, version: Option<u64>, _: &PageContext<'_>) -> Result<Saved<String>> {
+        if record.name == REFUSED {
+            return Ok(Saved::Refused);
+        }
         let mut held = self.0.lock().unwrap();
         let found = held.iter_mut().find(|held| held.record.code == record.code);
         Ok(match (found, version) {
@@ -90,7 +96,7 @@ impl CrudProvider for Codes {
     }
 
     async fn delete(&self, _: &String, _: u64, _: &PageContext<'_>) -> Result<Written> {
-        Ok(Written::Gone)
+        Ok(Written::Refused)
     }
 }
 
@@ -236,4 +242,48 @@ async fn a_key_taken_keeps_the_dialog_open_with_a_message_on_the_key_field() {
         }],
         "the record with the key is kept"
     );
+}
+
+/// The records refuse the values, as a database does (#1531).
+#[tokio::test]
+async fn a_record_refused_keeps_the_dialog_open_with_a_message() {
+    let (mut tester, codes) = book().await;
+    tester.click("codes:toolbar:new").await;
+    tester
+        .form(FORM)
+        .fill("fields:code", "USD")
+        .fill("fields:name", REFUSED)
+        .submit_with("save")
+        .await;
+    tester.assert_status(StatusCode::OK);
+    tester.assert_contains("The database refused this record");
+    tester.assert_value(&format!("{FORM}:fields:code"), "USD");
+    assert_eq!(codes.all().len(), 1, "nothing is added");
+    tester
+        .form(FORM)
+        .fill("fields:name", "Dollar")
+        .submit_with("save")
+        .await;
+    assert_eq!(codes.all().len(), 2, "the dialog saves it once its values are taken");
+}
+
+#[tokio::test]
+async fn a_delete_refused_keeps_the_dialog_open_with_a_message() {
+    let (mut tester, _codes) = book().await;
+    tester
+        .fire_with(
+            "codes:table",
+            ACTION_EVENT,
+            &[("action", DELETE_ACTION), ("key", "EUR")],
+        )
+        .await;
+    tester.assert_not_contains("The database refused");
+    // The dialog, still open, asks again.
+    for _ in 0..2 {
+        tester.form("codes:delete:confirm").submit_with("yes").await;
+        tester.assert_status(StatusCode::OK);
+        tester.assert_contains("The database refused to delete this record");
+    }
+    tester.click("codes:delete:confirm:no").await;
+    tester.assert_not_contains("The database refused");
 }

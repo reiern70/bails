@@ -35,6 +35,21 @@ pub struct TextBounds {
     pub pattern: Option<String>,
 }
 
+impl TextBounds {
+    /// What both these bounds and `other` let a text be: the strictest lengths, and the first pattern, as an element has
+    /// one.
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            min_length: self.min_length.max(other.min_length),
+            max_length: match (self.max_length, other.max_length) {
+                (Some(own), Some(other)) => Some(own.min(other)),
+                (own, other) => own.or(other),
+            },
+            pattern: self.pattern.or(other.pattern),
+        }
+    }
+}
+
 /// The types of `<input>` with a `min`, a `max` and a `step` whose text Bails writes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -204,14 +219,12 @@ pub(super) fn write_text(
 ) {
     let written = |name: &str| markup.element().and_then(|element| element.attribute(name));
     let length = |name: &str| written(name).and_then(|own| own.trim().parse::<usize>().ok());
-    let mut min = None;
-    let mut max = most;
-    let mut pattern = None;
-    for bounds in bounds {
-        min = min.max(bounds.min_length);
-        max = bounds.max_length.map_or(max, |own| max.min(own));
-        pattern = pattern.or(bounds.pattern);
-    }
+    let TextBounds {
+        min_length: min,
+        max_length,
+        pattern,
+    } = bounds.fold(TextBounds::default(), TextBounds::and);
+    let max = max_length.map_or(most, |own| own.min(most));
     if length("maxlength").is_none_or(|own| own > max) {
         cx.set_attribute("maxlength", &max.to_string());
     }
