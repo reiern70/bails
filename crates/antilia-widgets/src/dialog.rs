@@ -609,6 +609,7 @@ where
         let dialog = self.state.get(state).cloned().unwrap_or_default();
         let options = &self.options;
         let asks = self.closing.is_some() || matches!(self.discard, Discard::Asks(_));
+        self.look.mark(state, cx);
         cx.append_attribute("class", THEME_CLASS, " ");
         cx.set_attribute(HOST, &dialog.opened.to_string());
         if cx.is_enabled() {

@@ -582,7 +582,14 @@ async fn the_menu_takes_the_classes_of_its_look() {
 
     // Its own, daisyUI's: its menu bar, and the current item in a submenu active, the item holding it marked; a line
     // between the items of a bar along the top stands up.
-    tester.assert_attribute("own", "class", "antilia-menu antilia-menu-horizontal antilia-menu-bar");
+    tester
+        .assert_attribute(
+            "own",
+            "class",
+            "antilia-look-daisyui antilia-menu antilia-menu-horizontal antilia-menu-bar",
+        )
+        .assert_attribute("own", "data-antilia-look", "daisyui")
+        .assert_no_attribute("around:pills", "data-antilia-look");
     assert_eq!(
         bar(&tester, "own"),
         "<ul class=\"antilia-menu-list menu bg-base-200 rounded-box\" role=\"menubar\" \

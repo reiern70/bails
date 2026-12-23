@@ -25,8 +25,8 @@
 //! The style sheets that bridge a look to the widgets ([`Look::styles`]) come with it: a widget with a look of its own
 //! asks for those of that look (#317), as [`LookExt::look`](crate::LookExt::look) does for those of the look it puts
 //! on its element. Those of the application's look are the application's to bring. The rules in them are under the
-//! class `antilia-look-<name>`, which [`LookExt::look`](crate::LookExt::look) writes and a widget's own `look` does
-//! not (#1502): they draw the parts inside an element that has it.
+//! class `antilia-look-<name>`, which both write on their element with [`LOOK_ATTRIBUTE`] (#1502): they draw the parts
+//! inside it. A [`Wizard`](crate::Wizard) in a dialog, which has no element of its own, writes them on its form.
 //!
 //! [`Look::around`] gives the last three, for a component of the application's own. They hold in an Ajax update of
 //! the widget alone as in its page, so a component in a look that changed renders again with everything inside it in
@@ -492,6 +492,17 @@ impl<S> WidgetLook<S> {
     pub(crate) fn provide(&self, state: &S, given: &mut Given<'_>) {
         if let Some(look) = &self.0 {
             given.give(look.get(state));
+        }
+    }
+
+    /// Writes on the widget's element its own look, when it has one, before the element is opened: the classes the
+    /// rules of the look's style sheets are under ([`Look::element_classes`]) and [`LOOK_ATTRIBUTE`], as
+    /// [`LookExt::look`](crate::LookExt::look) does (#1502). A look around the widget is on the element that gives it.
+    pub(crate) fn mark(&self, state: &S, cx: &mut RenderContext<'_>) {
+        if let Some(look) = &self.0 {
+            let look = look.get(state);
+            cx.append_attribute("class", &look.element_classes(), " ");
+            cx.set_attribute(LOOK_ATTRIBUTE, &look.name());
         }
     }
 

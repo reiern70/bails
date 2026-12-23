@@ -45,6 +45,7 @@ impl Page for AroundPage {
             })
             .look(|around: &Around| around.look)
             .with_markup_id(),
+            own: Notifications::new().look(|_: &Around| Look::DAISYUI),
         })
     }
 }
@@ -119,5 +120,29 @@ async fn notifications_inside_a_component_whose_look_changes_by_ajax_come_in_the
     .await;
     tab.wait_for(&format!("{} === undefined", notification("daisyUI.")))
         .await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_widgets_own_look_draws_its_parts_by_the_looks_style_sheet_whatever_is_around_it() {
+    let server = Server::start(around()).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/around")).await;
+    tab.wait_for("window.Bails !== undefined && document.readyState === 'complete'")
+        .await;
+
+    // daisyUI's sheet, under the class of its look, gives a notification its text size, .875rem.
+    let size = |path: &str| {
+        format!(
+            "(() => {{ const host = {}; \
+             const shown = host.querySelector('template').content.firstElementChild.cloneNode(true); \
+             host.querySelector('[data-antilia-notifications-live]').append(shown); \
+             const size = getComputedStyle(shown).fontSize; shown.remove(); return size; }})()",
+            format_args!("byPath('{path}')")
+        )
+    };
+    assert_ne!(tab.eval::<String>(&size("page:notifications")).await, "14px");
+    assert_eq!(tab.eval::<String>(&size("own")).await, "14px");
     browser.close().await;
 }
