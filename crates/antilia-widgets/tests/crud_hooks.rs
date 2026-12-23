@@ -1,9 +1,10 @@
 //! The hooks and behaviors of the fields in the CRUD panel's dialog (#1520): they run with the record the dialog
-//! edits, as in a plain form, and their removal is heard as the dialog closes.
+//! edits, as in a plain form, and their removal is heard as the dialog closes. So do those of the fields as a whole
+//! (#1534).
 
 use std::cell::RefCell;
 
-use antilia_widgets::crud::{Columns, Crud, CrudState, EDIT_ACTION};
+use antilia_widgets::crud::{Columns, Crud, CrudState, EDIT_ACTION, Fields};
 use antilia_widgets::table::{ACTION_EVENT, Column, TableData};
 use antilia_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use bails::behavior::Behavior;
@@ -13,7 +14,7 @@ use bails::hooks::{EachRow, HookContext, KeptRow, Presence, RowPresence};
 use bails::load::{Load, Loader};
 use bails::table::TableTextsExt;
 use bails::{
-    App, Component, ComponentExt, Container, DataPage, InState, Label, Loaded, Markup, Mode, PageContext,
+    Answer, App, Component, ComponentExt, Container, DataPage, InState, Label, Loaded, Markup, Mode, PageContext,
     RenderContext, Result, TextField, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
@@ -177,7 +178,59 @@ impl DataPage for ClubPage {
     }
 }
 
+/// The page whose hooks, behaviors, handler and loader are on the fields' panel itself (#1534).
+struct PanelPage;
+
+impl DataPage for PanelPage {
+    type Params = ();
+    type State = Club;
+    type Data = Shown;
+
+    async fn init(params: (), cx: &PageContext<'_>) -> Result<Club> {
+        ClubPage::init(params, cx).await
+    }
+
+    async fn load(club: &Club, cx: &PageContext<'_>) -> Result<Shown> {
+        ClubPage::load(club, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let panel = Container::new(hooks_view::members::Form {
+            name: TextField::new(lens!(Member => name)),
+            secret: TextField::new(lens!(Member => secret)),
+            greeting: Label::new(Load::new(Greeting, String::clone)),
+            tags: Tags,
+        })
+        .with_behavior(Told)
+        .on_initialize(|member: &Member, _| hear(format!("initialized {}", member.name)))
+        .visible_when(|member: &Member| member.name != "Bob")
+        .enabled_when(|member: &Member| member.name != "Cid")
+        .loads(Greeting)
+        .on("greet", |member: &mut Member, _| {
+            hear(format!("greeted {}", member.name));
+        })
+        .with_resource("secret", |_, member: &mut Member, _| {
+            Ok(Answer::text(format!("Secret of {}", member.name)))
+        });
+        Box::new(HooksView {
+            members: Crud::new(MEMBERS, InState(lens!(Club => members)), |page: &View| {
+                &page.data().members
+            })
+            .with_children(hooks_view::Members {
+                columns: Columns::new(hooks_view::members::Columns {
+                    name: Column::new(fields!(Member: name)),
+                }),
+                form: Fields::new(panel),
+            }),
+        })
+    }
+}
+
 async fn club() -> Tester {
+    opened::<ClubPage>().await
+}
+
+async fn opened<P: DataPage<Params = ()>>() -> Tester {
     let texts = Texts::builder()
         .add("en", "name = Name")
         .widget_texts(&["en"])
@@ -185,7 +238,7 @@ async fn club() -> Tester {
         .build()
         .expect("the texts read");
     let app = App::builder()
-        .mount::<ClubPage>("/club")
+        .mount::<P>("/club")
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
@@ -197,10 +250,10 @@ async fn club() -> Tester {
     };
     let store = MemoryCrud::builder(|member: &mut Member, id| member.id = id)
         .filter(|member: &Member, text: &String| member.name.contains(text.as_str()))
-        .records([member(1, "Ana"), member(2, "Bob")])
+        .records([member(1, "Ana"), member(2, "Bob"), member(3, "Cid")])
         .build();
     let mut tester = Tester::new(app).with_extension(store);
-    tester.start::<ClubPage>(()).await;
+    tester.start::<P>(()).await;
     tester.assert_status(StatusCode::OK);
     tester
 }
@@ -212,6 +265,7 @@ async fn edit(tester: &mut Tester, key: &str) {
     tester.assert_status(StatusCode::OK);
 }
 
+const PANEL: &str = "members:edit:form:fields";
 const NAME: &str = "members:edit:form:fields:name";
 
 /// How often each of `heard` was, whatever their order.
@@ -268,4 +322,42 @@ async fn a_field_s_configure_step_and_loader_see_the_record() {
     tester
         .assert_text("members:edit:form:fields:greeting", "Hello Bob")
         .assert_visible("members:edit:form:fields:secret");
+}
+
+#[tokio::test]
+async fn the_hooks_loader_and_handler_of_the_fields_as_a_whole_run_with_the_record() {
+    let mut tester = opened::<PanelPage>().await;
+    assert_eq!(heard(), [""; 0], "no record is edited");
+
+    edit(&mut tester, "1").await;
+    let opened = heard();
+    for what in ["initialized Ana", "before Ana", "after Ana"] {
+        assert_eq!(times(&opened, what), 1, "{what}: {opened:?}");
+    }
+    tester
+        .assert_text("members:edit:form:fields:greeting", "Hello Ana")
+        .assert_enabled(NAME);
+
+    tester.fire(PANEL, "greet").await;
+    tester.assert_status(StatusCode::OK);
+    let greeted = heard();
+    assert_eq!(times(&greeted, "greeted Ana"), 1, "{greeted:?}");
+
+    let secret = tester.post_component_resource(PANEL, "secret").send().await;
+    assert_eq!(secret.text(), "Secret of Ana");
+
+    tester.click("members:edit:form:cancel").await;
+    let closed = heard();
+    assert_eq!(times(&closed, &format!("removed Ana at {PANEL}")), 1, "{closed:?}");
+}
+
+#[tokio::test]
+async fn the_fields_as_a_whole_are_hidden_and_disabled_by_the_record() {
+    let mut tester = opened::<PanelPage>().await;
+    edit(&mut tester, "2").await;
+    tester.assert_visible("members:edit:form:save").assert_invisible(PANEL);
+    tester.click("members:edit:form:cancel").await;
+
+    edit(&mut tester, "3").await;
+    tester.assert_visible(PANEL).assert_disabled(NAME);
 }
