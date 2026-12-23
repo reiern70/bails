@@ -1559,6 +1559,59 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_column_dragged_by_its_title_moves_under_a_copy_of_its_header_and_does_not_sort() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    let first = "_selection,number,_actions,id,first_name,last_name,born,address,phones,progress";
+    tab.wait_for(&format!("{GRID_COLUMNS} === '{first}' && {IDLE}")).await;
+    let born = "th[data-dt-column-id='born']";
+    let title = format!("{born} .ant-data-table-sort-title");
+    // What a header cell and each element in it look like.
+    tab.run(
+        "window.lookOf = (cell) => [cell, ...cell.querySelectorAll('*')] \
+         .filter((each) => !each.matches('.antilia-col-resizer')).map((each) => { \
+         const { color, backgroundColor, font, textDecorationLine, padding } = getComputedStyle(each); \
+         const { width, height } = each.getBoundingClientRect(); \
+         return [each.localName, color, backgroundColor, font, textDecorationLine, padding, Math.round(width), \
+         Math.round(height)].join(' '); }).join('\\n')",
+    )
+    .await;
+    let look: String = tab.eval(&format!("lookOf(document.querySelector(\"{born}\"))")).await;
+    let distance: f64 = tab
+        .eval(&format!(
+            "(() => {{ const title = document.querySelector(\"{title}\").getBoundingClientRect(); \
+             const last = document.querySelector(\"th[data-dt-column-id='last_name']\").getBoundingClientRect(); \
+             return last.left + 10 - (title.left + title.width / 2); }})()"
+        ))
+        .await;
+    let held = tab.drag_and_hold(&title, distance, 0.0).await;
+    let ghost = "document.querySelector('.antilia-col-move-ghost')";
+    assert_eq!(
+        tab.eval::<String>(&format!("lookOf({ghost}.firstElementChild)")).await,
+        look
+    );
+    assert!(
+        tab.eval::<bool>(&format!(
+            "{ghost}.inert && {ghost}.textContent.includes(document.querySelector(\"{title}\").textContent) && \
+             !{ghost}.querySelector('[id], [name], [href], [data-dt-action], [data-dt-column-id], [tabindex]')"
+        ))
+        .await,
+        "the copy takes no part in the page"
+    );
+    tab.drop_at(held).await;
+    tab.wait_for(&format!(
+        "{GRID_COLUMNS} === '_selection,number,_actions,id,first_name,born,last_name,address,phones,progress' && \
+         !{ghost} && {IDLE}"
+    ))
+    .await;
+    let sorted = format!("document.querySelector(\"{born}\").getAttribute('aria-sort')");
+    assert_eq!(tab.eval::<String>(&sorted).await, "none", "the drop is not a click");
+    tab.click(&title).await;
+    tab.wait_for(&format!("{sorted} === 'ascending' && {IDLE}")).await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_json_grid_exports_its_users_as_csv_and_excel_without_leaving_the_page() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
     let folder = browser.allow_downloads().await;

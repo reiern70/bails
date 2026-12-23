@@ -769,11 +769,13 @@ function restore(host: HTMLElement): void {
 	}
 }
 
-/** The element of the editor whose key is `key`, drawn or not yet. */
+/** The element of the editor whose key, or whose `id`, is `key`, drawn or not yet. */
 function hostByKey(key: unknown): HTMLElement | null {
-	return typeof key === 'string' && key !== '' && key.length <= MOST_KEY
-		? document.querySelector<HTMLElement>(`${HOST}[${KEY_ATTRIBUTE}="${CSS.escape(key)}"]`)
-		: null;
+	if (typeof key !== 'string' || key === '' || key.length > MOST_KEY) {
+		return null;
+	}
+	const escaped = CSS.escape(key);
+	return document.querySelector<HTMLElement>(`${HOST}[${KEY_ATTRIBUTE}="${escaped}"], ${HOST}[id="${escaped}"]`);
 }
 
 /** The server saved the text of the editor `key`, which it gives. */
@@ -1647,7 +1649,7 @@ function previewsFollow(host: HTMLElement, changed: boolean): void {
 		return;
 	}
 	for (const [element, preview] of previews) {
-		if (preview.options.editor === key) {
+		if (preview.options.editor === key || preview.options.editor === host.id) {
 			schedulePreview(element, preview, changed, true);
 		}
 	}

@@ -85,4 +85,11 @@ function rowsVeiled(adapter: ReturnType<typeof bailsAdapter>): ReturnType<typeof
 bailsAdapter().onNodeAdded(focusQuestion);
 focusQuestion(document);
 bailsAdapter().register(ADDED_CALL, (sent) => added(sent as { id?: unknown }));
+// A header's link, which sorts, is not one to drag elsewhere (#1559).
+document.addEventListener('dragstart', (event) => {
+	const target = event.target instanceof Element ? event.target : (event.target as Node | null)?.parentElement;
+	if (target?.closest('a.ant-data-table-sort, a.ant-data-table-sort-arrows')) {
+		event.preventDefault();
+	}
+});
 startDataTable(rowsVeiled(bailsAdapter()));

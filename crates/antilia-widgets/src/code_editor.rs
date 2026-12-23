@@ -10,10 +10,11 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use bails::form::{Field, FormPart, Level, ValidationError, Validator};
+use bails::handle::Address;
 use bails::markup::ElementKind;
 use bails::{
-    Args, Binding, BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, Lens, Markup,
-    Mode, PageContext, Place, RenderContext, Result,
+    Args, Binding, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, Mode, Named,
+    PageContext, Place, RenderContext, Result,
 };
 use serde::{Deserialize, Serialize};
 
@@ -626,43 +627,35 @@ impl<S, T, V, K> CodeEditor<S, T, V, K> {
     }
 }
 
-/// The code editor at a path, as an event's handler tells the browser of it.
-#[derive(Clone, Copy, Debug)]
-pub struct CodeEditorAt<'a> {
-    path: &'a str,
+/// A code editor, as an event's handler tells the browser of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodeEditorAt {
+    editor: Address,
 }
 
-impl<'a> CodeEditorAt<'a> {
-    /// The editor at `path`, `form:editor`.
-    pub fn new(path: &'a str) -> Self {
-        Self { path }
-    }
-
-    /// Tells the browser that the server saved the text `text`, which its editor then tells changes against, once
-    /// the answer is applied. A path that is malformed tells nothing.
-    pub fn saved(self, cx: &mut EventContext<'_>, text: &str) {
-        if let Ok(path) = ComponentPath::parse(self.path) {
-            cx.call(
-                SAVED_CALL,
-                vec![
-                    serde_json::Value::String(path.markup_id()),
-                    serde_json::Value::String(text.to_owned()),
-                ],
-            );
+impl CodeEditorAt {
+    /// The editor `editor` names, by its path, `form:editor`, or its [`Handle`](bails::Handle) (#1533).
+    pub fn new(editor: impl Named) -> Self {
+        Self {
+            editor: editor.address(),
         }
     }
 
-    /// Shows `problems` in the browser's editor, in place of those it shows; none takes them away. A path that is
-    /// malformed shows nothing.
-    pub fn problems(self, cx: &mut EventContext<'_>, problems: &[CodeProblem]) -> Result<()> {
-        let Ok(path) = ComponentPath::parse(self.path) else {
-            return Ok(());
-        };
+    /// Tells the browser that the server saved the text `text`, which its editor then tells changes against, once
+    /// the answer is applied.
+    pub fn saved(&self, cx: &mut EventContext<'_>, text: &str) {
+        let text = text.to_owned();
+        cx.call_on(self.editor.clone(), SAVED_CALL, move |id| {
+            vec![id.into(), text.as_str().into()]
+        });
+    }
+
+    /// Shows `problems` in the browser's editor, in place of those it shows; none takes them away.
+    pub fn problems(&self, cx: &mut EventContext<'_>, problems: &[CodeProblem]) -> Result<()> {
         let sent = sent_problems(problems, |key, args| cx.text_with(key, args))?;
-        cx.call(
-            ERRORS_CALL,
-            vec![serde_json::Value::String(path.markup_id()), sent.into()],
-        );
+        cx.call_on(self.editor.clone(), ERRORS_CALL, move |id| {
+            vec![id.into(), sent.clone().into()]
+        });
         Ok(())
     }
 }
@@ -776,8 +769,7 @@ where
                 return Ok(());
             }
             let problems = self.problems_of(state, &text);
-            let path = cx.path().as_str().to_owned();
-            CodeEditorAt::new(&path).problems(cx, &problems)?;
+            CodeEditorAt::new(cx.path().clone()).problems(cx, &problems)?;
         }
         Ok(())
     }

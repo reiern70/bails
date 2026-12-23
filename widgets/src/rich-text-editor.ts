@@ -1916,7 +1916,8 @@ function savedCall(key: unknown, text: unknown): void {
 	if (typeof key !== 'string' || key === '' || key.length > MOST_KEY || typeof text !== 'string') {
 		return;
 	}
-	const host = document.querySelector<HTMLElement>(`${HOST}[${KEY_ATTRIBUTE}="${CSS.escape(key)}"]`);
+	const escaped = CSS.escape(key);
+	const host = document.querySelector<HTMLElement>(`${HOST}[${KEY_ATTRIBUTE}="${escaped}"], ${HOST}[id="${escaped}"]`);
 	const rich = host && editors.get(host);
 	if (rich) {
 		rich.saved = text;
