@@ -21,7 +21,7 @@ use antilia_widgets::{
     Autocomplete, AutocompleteAction, Chips, ChoiceProvider, FindAutocomplete, Look, LookExt, MultiAutocomplete,
     SearchAutocomplete, WidgetTextsExt, WidgetsExt,
 };
-use bails::form::Length;
+use bails::form::{Length, TextBounds, ValidationError, Validator};
 use bails::{
     App, BoxFuture, Button, Component, ComponentExt, EventContext, FeedbackPanel, Form, Label, Link, Mode, Page,
     PageContext, Result, TextField, Texts, TrustedHtml, lens, template,
@@ -233,7 +233,24 @@ struct Order {
     typed: Option<Customer>,
     picked: Vec<Customer>,
     query: String,
+    bounded: String,
     rows: Vec<Customer>,
+}
+
+/// Tells the browser a pattern, and refuses nothing itself.
+struct Lowercase;
+
+impl Validator<String> for Lowercase {
+    fn text_bounds(&self) -> TextBounds {
+        TextBounds {
+            pattern: Some("[a-z ]*".into()),
+            ..TextBounds::default()
+        }
+    }
+
+    fn validate(&self, _value: &String) -> std::result::Result<(), ValidationError> {
+        Ok(())
+    }
 }
 
 #[template("templates/autocomplete_options.html")]
@@ -292,6 +309,10 @@ impl Page for OptionsPage {
                         cx.add("picked");
                     })
                     .on_update_error(|_: &mut Order, cx| cx.add("messages")),
+                bounded: SearchAutocomplete::new(lens!(Order => bounded), Customers)
+                    .validator(Length::between(2, 40).in_browser())
+                    .validator(Length::max(6))
+                    .validator(Lowercase),
                 save: Button::new(|_: &mut Order, _| {}),
             }),
         })
@@ -1021,6 +1042,33 @@ async fn a_search_box_takes_the_text_typed_checked_as_a_text_fields() {
 
     tester.form("form").fill("query", "Pedro Ana Gil").submit().await;
     tester.assert_feedback("messages", &["query must be at most 10 characters long."]);
+}
+
+#[tokio::test]
+async fn a_search_box_has_the_bounds_of_its_validators() {
+    let mut tester = options().await;
+    let bounded = written(&tester, "form:bounded");
+    assert!(
+        bounded.contains(r#" maxlength="6" minlength="2" pattern="[a-z ]*" placeholder="#),
+        "the box: {bounded}"
+    );
+    let native = &bounded[bounded.find("<input").expect("the input")..];
+    let native = &native[..=native.find('>').expect("its tag ends")];
+    assert!(native.contains(r#" maxlength="6""#), "{native}");
+    assert!(native.contains(r#" minlength="2""#), "{native}");
+    assert!(!native.contains("pattern"), "{native}");
+    assert!(
+        !written(&tester, "form:query").contains("minlength"),
+        "only when asked for in the browser"
+    );
+
+    let fetched = choices(&mut tester, "form:bounded", "%20juana%20").await;
+    assert_eq!(fetched.status(), StatusCode::OK, "{}", fetched.text());
+    let fetched = choices(&mut tester, "form:bounded", "juana%20r").await;
+    assert_eq!(fetched.status(), StatusCode::BAD_REQUEST);
+
+    tester.form("form").fill("bounded", "juana r").submit().await;
+    tester.assert_feedback("messages", &["bounded must be at most 6 characters long."]);
 }
 
 #[tokio::test]

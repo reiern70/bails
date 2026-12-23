@@ -5,6 +5,7 @@ use antilia_widgets::code_editor::{BLUR_EVENT, CHANGE_EVENT, FOCUS_EVENT, SAVE_E
 use antilia_widgets::{
     CodeEditor, CodeEditorOptions, CodeLanguage, CodeRange, CodeView, ResizableSize, ResizeAxis, WidgetTextsExt,
 };
+use bails::form::Length;
 use bails::text::Texts;
 use bails::{App, Button, Component, ComponentExt, Form, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_test::{StatusCode, Tester};
@@ -80,6 +81,8 @@ impl Page for EditorsPage {
                         },
                         ..CodeEditorOptions::default()
                     })
+                    .validator(Length::max(12))
+                    .validator(Length::max(40))
                     .label("notes")
                     .placeholder("empty"),
                 save: Button::new(|sources: &mut Sources, cx| {
@@ -402,6 +405,24 @@ async fn the_form_posts_the_text_and_a_read_only_editor_keeps_its_own() {
     let now = known(&tester);
     assert!(now.starts_with("class C {}"), "{now}");
     assert!(now.contains("| new notes |"), "{now}");
+}
+
+#[tokio::test]
+async fn an_editor_takes_the_length_of_its_validators_a_line_break_counting_as_one() {
+    let mut tester = page().await;
+    assert!(written(&tester, "form:notes").contains(r#" maxlength="12" "#));
+
+    for (text, taken) in [("12345\r\n678901", true), ("12345\r\n6789012", false)] {
+        let mut tester = page().await;
+        tester.form("form").fill("notes", text).submit_with("save").await;
+        assert_eq!(known(&tester).contains(r#"["submit"]"#), taken, "{text:?}");
+    }
+
+    let lines = format!("{}\r\n{}", "x".repeat(50), "x".repeat(49));
+    tester
+        .fire_with("form:source", CHANGE_EVENT, &[("text", lines.as_str())])
+        .await;
+    tester.assert_status(StatusCode::OK);
 }
 
 #[tokio::test]

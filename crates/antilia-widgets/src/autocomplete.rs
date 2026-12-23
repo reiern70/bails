@@ -57,14 +57,14 @@
 //! What was typed, without its control characters and trimmed, is what the provider searches. Shorter than the
 //! auto-complete's minimum, one character unless [`AutocompleteOptions::min_length`] says another, it finds nothing,
 //! and the provider is not asked; a minimum of 0 asks it for the empty text, as the box, empty, opens its list. Longer
-//! than the most the box takes, [`MAX_TERM`] characters unless [`AutocompleteOptions::max_length`] says fewer, it is
-//! refused as a bad request. The answer is
+//! than the most the box takes, [`MAX_TERM`] characters unless [`AutocompleteOptions::max_length`] or a validator of a
+//! [`SearchAutocomplete`] says fewer, it is refused as a bad request. The answer is
 //! JSON (`application/json`, `nosniff`), which no cache keeps (`no-store`), of at most
 //! [`max_choices`](Autocomplete::max_choices) choices, whatever the provider found, each with the fields its templates
 //! name, `{"id":"7","label":"Ana","fields":{"city":"Panamá"}}`, at most [`MAX_FIELDS`] of [`MAX_FIELD`] characters.
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
-use bails::form::{Field, FormPart, ValidationError, Validator, update_field};
+use bails::form::{Field, FormPart, TextBounds, ValidationError, Validator, update_field};
 use bails::resource::Answer;
 use bails::{
     Binding, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Markup, PageContext,
@@ -601,6 +601,8 @@ struct Choices<P> {
     tells: bool,
     configure: Configure<AutocompleteOptions>,
     rows: Rows,
+    /// What the validators of a search box let its text be.
+    bounds: TextBounds,
 }
 
 impl<P> Choices<P> {
@@ -614,7 +616,14 @@ impl<P> Choices<P> {
             tells: false,
             configure: None,
             rows: Rows::default(),
+            bounds: TextBounds::default(),
         }
+    }
+
+    /// The most characters the box to type in takes, and the resource: the fewer of `options`' and the validators'.
+    fn most(&self, options: &AutocompleteOptions) -> usize {
+        let most = max_length(options);
+        self.bounds.max_length.map_or(most, |own| own.min(most))
     }
 
     /// Renders the auto-complete of `markup`'s `<input>`, with `chosen` chosen: the keys and labels of the state's
@@ -668,7 +677,8 @@ impl<P> Choices<P> {
             pick: kind == Kind::Pick,
             search: matches!(kind, Kind::Search(_)),
             min_length: min_length(&options),
-            max_length: max_length(&options),
+            max_length: self.most(&options),
+            bounds: self.bounds.clone(),
             source: Source::Resource(options.url),
             submit: self.submit,
             tells: self.tells,
@@ -739,7 +749,7 @@ impl<P> Choices<P> {
                 ));
             }
             let options = self.options();
-            let term = term(params.get(TERM).unwrap_or_default(), max_length(&options))?;
+            let term = term(params.get(TERM).unwrap_or_default(), self.most(&options))?;
             let items: Vec<Answered> = if term.chars().count() < min_length(&options) as usize {
                 Vec::new()
             } else {
@@ -929,6 +939,8 @@ pub(crate) struct Drawing<'a> {
     pub(crate) min_length: u32,
     /// The most characters the box to type in takes.
     pub(crate) max_length: usize,
+    /// What the field's validators let the text of a search box be.
+    pub(crate) bounds: TextBounds,
     /// Whether a choice sends the form.
     pub(crate) submit: bool,
     /// Whether a choice tells the server, by [`CHOOSE_EVENT`].
@@ -1038,6 +1050,17 @@ pub(crate) fn draw(markup: &Markup, drawing: &Drawing<'_>, cx: &mut RenderContex
         flags: &[],
     };
     text_attributes.give(cx);
+    // Without scripts the user types in the `<input>`. It has no pattern: with them, the browser would refuse the submit
+    // for an element out of sight.
+    let own = |name: &str| markup.element()?.attribute(name)?.trim().parse::<usize>().ok();
+    if drawing.bounds.max_length.is_some() && own("maxlength").is_none_or(|own| own > drawing.max_length) {
+        cx.set_attribute("maxlength", &drawing.max_length.to_string());
+    }
+    if let Some(min) = drawing.bounds.min_length
+        && own("minlength").is_none_or(|own| own < min)
+    {
+        cx.set_attribute("minlength", &min.to_string());
+    }
     input::open_control(cx, markup, &id, &control, Some(NATIVE_CLASS));
     cx.close_tag(markup);
 
@@ -1103,6 +1126,12 @@ impl Drawn<'_> {
         out.markup(" role=\"combobox\" aria-autocomplete=\"list\" aria-expanded=\"false\"");
         out.attribute("aria-controls", &format!("{}-list", self.id));
         out.attribute("maxlength", &self.drawing.max_length.to_string());
+        if let Some(min) = self.drawing.bounds.min_length {
+            out.attribute("minlength", &min.to_string());
+        }
+        if let Some(pattern) = &self.drawing.bounds.pattern {
+            out.attribute("pattern", pattern);
+        }
         if self.drawing.required {
             out.markup(" aria-required=\"true\"");
         }
@@ -1954,8 +1983,10 @@ impl<L, P, A, K, C> SearchAutocomplete<L, P, A, K, C> {
         self
     }
 
-    /// The same search box, which also checks the text with `validator`, after those it has, as a text field does.
+    /// The same search box, which also checks the text with `validator`, after those it has, as a text field does, and
+    /// whose box has its [bounds](Validator::text_bounds): `maxlength`, `minlength` and `pattern`.
     pub fn validator(mut self, validator: impl Validator<String> + 'static) -> Self {
+        self.choices.bounds = std::mem::take(&mut self.choices.bounds).and(validator.text_bounds());
         self.validators.push(Box::new(validator));
         self
     }

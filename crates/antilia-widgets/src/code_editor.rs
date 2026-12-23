@@ -603,7 +603,8 @@ impl<S, T, V, K> CodeEditor<S, T, V, K> {
     }
 
     /// The same editor, whose text `validator` checks too as the form is sent, after those it has, once the
-    /// [check](Self::check) finds no problem. The first that fails gives the error, which the editor lists.
+    /// [check](Self::check) finds no problem. The first that fails gives the error, which the editor lists. Its most
+    /// characters are the `maxlength`, when fewer than [the editor's](Self::max_length).
     pub fn validator(mut self, validator: impl Validator<String> + 'static) -> Self {
         self.validators.push(Box::new(validator));
         self
@@ -722,7 +723,7 @@ where
     fn take(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
         let options = (self.options)(state);
         if let Some(text) = cx.param::<String>("text")? {
-            if text.chars().count() > self.max_length {
+            if browser_text(&text).chars().count() > self.max_length {
                 return Err(bad(format!(
                     "a code editor takes at most {} characters",
                     self.max_length
@@ -978,7 +979,12 @@ where
         }
         out.attribute("id", &format!("{id}-text"));
         out.attribute("name", &name);
-        out.attribute("maxlength", &self.max_length.to_string());
+        let bounds = self
+            .validators
+            .iter()
+            .filter_map(|validator| validator.text_bounds().max_length);
+        let most = bounds.fold(self.max_length, usize::min);
+        out.attribute("maxlength", &most.to_string());
         out.attribute("spellcheck", "false");
         if let Some(label) = &sent.label {
             out.attribute("aria-label", label);
