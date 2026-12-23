@@ -30,13 +30,25 @@ You can use Bails alone, Bails with the widgets, or start from an application th
 Around them:
 
 - **Servers**: Bails runs on Axum (`bails-axum`), actix-web (`bails-actix`), Poem (`bails-poem`), Rocket
-  (`bails-rocket`) and Salvo (`bails-salvo`), and on Hyper and AWS Lambda without an adapter ([Servers](#servers)).
+  (`bails-rocket`) and Salvo (`bails-salvo`), and on Hyper, AWS Lambda and Cloudflare Workers without an adapter
+  ([Servers](#servers)).
 - **Storage**: pages and sessions in memory, in SQLite, PostgreSQL, MySQL or MariaDB
   ([`bails-sqlx`](crates/bails-sqlx/README.md)) or in Redis ([`bails-redis`](crates/bails-redis/README.md)).
 - **Tests**: [`bails-test`](crates/bails-test/README.md) drives an application as a browser does, without a browser.
 - **Examples**: [`examples/`](examples/), small applications to run and read, and the showcase of the widgets.
 
-None of it is on crates.io yet: the crates come from this repository.
+The crates are on [crates.io](https://crates.io/crates/bails) at version 0.1.0, with their documentation on
+[docs.rs](https://docs.rs/bails). A new application served by Axum, tested with the tester, starts with:
+
+```sh
+cargo add bails bails-axum axum
+cargo add serde --features derive
+cargo add tokio --features macros,net,rt-multi-thread
+cargo add --dev bails-test
+```
+
+`main` is ahead of 0.1.0; [the changelog](CHANGELOG.md) says what is not released yet. To use it, depend on the
+repository: `bails = { git = "https://github.com/reiern70/bails" }`, and the same for each other crate of Bails.
 
 The examples run online: <https://bails.antiliacode.com> is the showcase of the widgets, and links the other
 examples, each at a host of its own (<https://people.bails.antiliacode.com>, …).
@@ -84,8 +96,9 @@ Dropped:
 ## Design
 
 - The core is a `tower::Service` over the `http` crate's types. `bails-axum` mounts it in
-  [Axum](https://github.com/tokio-rs/axum) and `bails-actix` in [actix-web](https://actix.rs); Hyper and AWS Lambda
-  serve it without an adapter crate ([Servers](#servers)).
+  [Axum](https://github.com/tokio-rs/axum), and other adapters in [actix-web](https://actix.rs),
+  [Poem](https://github.com/poem-web/poem), [Rocket](https://rocket.rs) and [Salvo](https://salvo.rs); Hyper, AWS
+  Lambda and Cloudflare Workers serve it without an adapter crate ([Servers](#servers)).
 - Storing state is a trait, `StateStore`: in memory, signed (and optionally encrypted) in the page itself, in a SQL
   database (SQLite, PostgreSQL, MySQL and MariaDB), or in Redis, with an optional cache in the server's memory in front
   that writes through (`CachedStore`). Small state makes running several servers behind one load balancer easy, and
@@ -112,7 +125,8 @@ Dropped:
 - `bails-macros`: the compile-time template, asset and lens macros.
 - `bails-template`: the template reader the macros use at compile time, and `bails` again in development.
 - `bails-axum`: the Axum adapter.
-- `bails-actix`: the actix-web adapter (#679).
+- `bails-actix`, `bails-poem`, `bails-rocket` and `bails-salvo`: the adapters for actix-web (#679), Poem (#680), Rocket
+  (#682) and Salvo (#681).
 - `bails-test`: the headless tester, and the test suite every state store passes.
 - `bails-sqlx`: the state store in a SQL database, through `sqlx`: SQLite, PostgreSQL, and MySQL and MariaDB, a feature
   each; and an application's records in a table of SQLite or PostgreSQL, which a screen lists and edits (#155).
@@ -122,15 +136,17 @@ Dropped:
 
 On top of the core, and apart from it:
 
-- `antilia-widgets`, Antilia Widgets for Rust (#225): the components of Advanced Widgets on Bails pages, drawn in the
-  browser by their `@antilia/core` (#23), with their texts in English, German, Spanish and French. The core crates
-  never depend on it nor name it; CI checks that they do not (`scripts/check-layers.sh`).
+- `antilia-widgets`, Antilia Widgets for Rust (#225): the components of Advanced Widgets on Bails pages, rendered on
+  the server in their markup and look, with small modules of the crate's own in the browser (#229), and their texts in
+  English, German, Spanish and French. The core crates never depend on it nor name it; CI checks that they do not
+  (`scripts/check-layers.sh`).
+- `bails-crudifier`: Crudifier, the command `cargo bails admin`, which writes the admin application of a database.
 
 The JavaScript client's TypeScript sources and tests are in [`client/`](client/). Its build is committed as
 `crates/bails/assets/client.js`, so building Bails needs no Node. The same holds for the browser side of the widgets,
 in [`widgets/`](widgets/), whose build is committed in `crates/antilia-widgets/assets/`.
 
-The minimum supported Rust version is 1.88 (edition 2024); CI builds on it.
+The minimum supported Rust version is 1.88 (edition 2024); CI builds on it. `bails-rocket` alone needs 1.95.
 
 ```sh
 cargo fmt --all --check
@@ -177,15 +193,11 @@ cargo test -p bails-browser-tests -- --ignored
 
 ## Status
 
-Bails 0.1 is built: its milestone, [0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1), is done, and
-its release is being prepared ([#33](https://github.com/reiern70/bails/issues/33)). It is not on crates.io yet; until
-it is, an application depends on the repository (`bails = { git = "https://github.com/reiern70/bails" }`). Bails is
-young: 0.x versions may change interfaces in a minor version, and [the changelog](CHANGELOG.md) says what changed.
-Axum is the server Bails is built and tested with first; actix-web, Hyper alone and AWS Lambda serve it too
-([Servers](#servers)). Adapters for Rocket ([#682](https://github.com/reiern70/bails/issues/682)), Poem
-([#680](https://github.com/reiern70/bails/issues/680)) and Salvo ([#681](https://github.com/reiern70/bails/issues/681))
-are in progress and not merged.
-What works:
+Bails 0.1.0, the first version, was published on crates.io on 2026-12-23. Bails is young: 0.x versions may change
+interfaces in a minor version, and [the changelog](CHANGELOG.md) says what changed. Axum is the server Bails is built
+and tested with first; [the other servers](#servers) have adapters or examples of their own.
+
+What works on `main`:
 
 - **Templates** read at compile time (`#[template]`), which extend layouts and add to the page's head
   (`<bails:extend>`, `<bails:head>`, [docs/layouts.md](docs/layouts.md)), with texts in them
@@ -305,8 +317,8 @@ tabs, with a wizard that invites to its team, an album whose photos go to the se
 resume, a repair claim whose photo and attachments go whole with its form, with a bar of how much went, a list of
 tasks whose changes the server pushes to every browser open on it, over server-sent events or, with
 `BAILS_WEBSOCKETS=1`, WebSockets, a notebook with a menu bar, its drop-downs and submenus, a shop's products in
-SQLite in the CRUD panel, and a workshop whose seats are reserved by Ajax calls with
-attributes of their own, an indicator and the visitor's time zone, a clock a timer updates, what the visitor's browser
+SQLite in the CRUD panel of the widgets' showcase, a theme editor, and a workshop whose seats are reserved by Ajax
+calls with attributes of their own, an indicator and the visitor's time zone, a clock a timer updates, what the visitor's browser
 told of itself, and a sign-up form that checks itself as the visitor types, and a journal of what the application's
 listeners heard of its requests, pages, components and sessions (#181), show more, each with its tests. Every
 one speaks English, Spanish, French and German (#224):
@@ -323,17 +335,19 @@ cargo run --example album
 cargo run --example claims
 cargo run --example tasks
 cargo run --example notes
+cargo run --example showcase
+cargo run --example themes
 cargo run --example workshop
 cargo run --example lifecycle
 ```
 
 [`deploy/site`](deploy/site/) serves most of them in one process, each at a host of its own, with an index of them, as
-they are to be online (#175): `cargo run -p bails-site`, then open <http://localhost:3000/>. [`deploy/`](deploy/README.md)
-puts them on the instance of Advanced Widgets' demo site, behind its Caddy, at `https://bails.<domain>`.
+they are online (#175): `cargo run -p bails-site`, then open <http://localhost:3000/>. [`deploy/`](deploy/README.md)
+tells how they are put on the instance of Advanced Widgets' demo site, behind its Caddy.
 
 The first version was built in the milestone [0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1),
-in the order and the parallel lanes of [#19](https://github.com/reiern70/bails/issues/19); its release, and what
-makes Bails known, in [#33](https://github.com/reiern70/bails/issues/33). Each issue has its branch,
+in the order and the parallel lanes of [#19](https://github.com/reiern70/bails/issues/19); what
+makes Bails known is in [#33](https://github.com/reiern70/bails/issues/33). Each issue has its branch,
 `issue-<number>-<topic>`.
 The shared interfaces (the `Component` trait and its render context, `ComponentPath`, `Model` and `Lens`, `StateStore`,
 `Page` and `DataPage`, `DataProvider`, the application's service and the Ajax protocol) change only through a pull
@@ -392,6 +406,60 @@ a request the application then refuses unread. A server built with actix-http's 
 `bails_actix::continue_on_read` makes sends it only once the body is read, as Hyper does (#746); the crate's
 documentation shows it. There is no example yet; the crate's tests in `crates/bails-actix/tests/` show its use.
 
+### Poem
+
+`bails-poem` (#680) mounts the application in a route, at every path the route has nothing at:
+
+```rust
+use bails_poem::RouteExt;
+use poem::listener::{Listener, TcpListener};
+use poem::{Route, Server, get};
+
+let route = Route::new().at("/health", get(health)).bails(app);
+let acceptor = TcpListener::bind("127.0.0.1:3000").into_acceptor().await?;
+Server::new_with_acceptor(bails_poem::watch(acceptor)).run(route).await
+```
+
+An application under a base path is mounted with `.bails_at_base_path(app)`. Poem does not cancel a request whose
+connection dropped; `bails_poem::watch` makes it do so (#760).
+
+### Rocket
+
+`bails-rocket` (#682) mounts the application on routes that rank after Rocket's own, at its base path when it has one.
+It is built on Rocket 0.6.0-rc.1 and needs Rust 1.95:
+
+```rust
+use bails_rocket::Watched;
+use rocket::listener::DefaultListener;
+
+let rocket = rocket::build().mount("/", rocket::routes![health]);
+let rocket = bails_rocket::mount(rocket, app.clone());
+rocket.launch_with::<Watched<DefaultListener>>().await?;
+app.stop().await;
+```
+
+On a `Watched` listener a request stops with its connection, which Rocket alone does not do (#755).
+
+### Salvo
+
+`bails-salvo` (#681) makes the application a router, pushed after the application's own routes:
+
+```rust
+use salvo_core::prelude::*;
+
+let routes = Router::new()
+    .push(Router::with_path("health").get(health))
+    .push(bails_salvo::router(app.clone()));
+let acceptor = TcpListener::new("127.0.0.1:3000").bind().await;
+Server::new(acceptor).serve(routes).await;
+app.stop().await;
+```
+
+An application under a base path is mounted with `bails_salvo::at_base_path(app)`.
+
+In the snippets of these three, `health` is a handler of the server's own. All three upgrade the pages' WebSockets;
+each crate's documentation says where its server differs from Axum.
+
 ### Hyper, without an adapter
 
 [`examples/plain-hyper`](examples/plain-hyper/) (#678) serves an application with `hyper` and `hyper-util` alone, over
@@ -425,12 +493,18 @@ serverless_lambda::serve(app).await
 Build it with `cargo lambda build --release --example serverless-lambda`, and give the function a random
 `BAILS_SECRET` of 64 hexadecimal digits.
 
+### Cloudflare Workers
+
+[`examples/serverless-workers`](examples/serverless-workers/) (#752) serves an application on
+`wasm32-unknown-unknown`. As on Lambda, the page states and the sessions travel sealed with the browser, so any isolate
+answers any event. Build it with `worker-build --release`, and give the worker a random `BAILS_SECRET` of 64
+hexadecimal digits as a secret.
+
 ## Contributing
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the rules every change follows: a client in plain JavaScript, nothing ported
 from Wicket and no "Wicket" in a name, Rust's naming without an `I` before a trait, how Wicket's interfaces and
-classes become traits, structs and closures, the checks before a pull request, and how a change to Advanced Widgets
-reaches Bails.
+classes become traits, structs and closures, and the checks before a pull request.
 
 ## License
 

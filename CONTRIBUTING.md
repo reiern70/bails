@@ -1,9 +1,8 @@
 # Contributing to Bails
 
 Thank you for helping. This file holds the rules every change follows: the project's two own rules, how things are
-named, how Wicket's interfaces and classes become Rust, how a change goes from an issue to `main`, and how a change to
-Advanced Widgets reaches Bails. Everything written for the project is in English: code, comments, documents, issues,
-commit messages and pull requests.
+named, how Wicket's interfaces and classes become Rust, and how a change goes from an issue to `main`. Everything
+written for the project is in English: code, comments, documents, issues, commit messages and pull requests.
 
 ## The two rules
 

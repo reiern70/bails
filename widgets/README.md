@@ -19,11 +19,11 @@ only moves the server's elements, sets their attributes and classes, clones its 
 `textContent`, so it runs under the pages' strict Content Security Policy (#183), and a page without JavaScript still
 shows what the server rendered: the tabs' links, and their menu's, and the menu's links are followed then, a dialog open
 shows over the page, a drop-down is the `<select>` the form sends, an auto-complete the `<input>` of its keys, and a
-date picker the browser's own `<input type="date">`, which the crate's `styles/no-script.css`, `styles/autocomplete.css`
-and `styles/date-picker.css` show in place of their buttons, fields, lists and calendars under
-`@media (scripting: none)`; a button that copies, which has nothing to do without them, `styles/clipboard.css` hides
-there; and an upload field shows its file input, whose files the form sends whole, and the uploads it holds
-(`styles/uploader.css`). A dialog's width, the position of a dragged dialog and that of a list or a calendar are set
+date picker the browser's own `<input type="date">`, which `dropdown.css`, `autocomplete.css` and `date-picker.css` of
+`crates/antilia-widgets/assets/server/` show in place of their buttons, fields, lists and calendars under
+`@media (scripting: none)`; a button that copies, which has nothing to do without them, `clipboard.css` there hides;
+and an upload field shows its file input, whose files the form sends whole, and the uploads it holds
+(`uploader.css`). A dialog's width, the position of a dragged dialog and that of a list or a calendar are set
 through the CSSOM too, never in a `style` attribute. An auto-complete's module asks the component's resource for its
 choices with `fetch`, at the URL the server wrote, of the page's own origin, and reads the answer as data, never as
 markup. An upload field's module sends its files in pieces over tus to the URL the server wrote, takes the URL of an
@@ -44,17 +44,16 @@ node widgets/scripts/build.mjs                               # after a change to
 node widgets/scripts/build.mjs --check                       # the committed modules are the build of src/
 ```
 
-A widget moves here in its own pull request: its module in `src/` and its name in `MODULES` of `scripts/build.mjs`; its
-component in the crate, which renders it and asks for the module; its case out of `tests/contract.rs`; and its tests, on the server and
-in a browser.
+A new widget comes in its own pull request: its module in `src/` and its name in `MODULES` of `scripts/build.mjs`; its
+component in the crate, which renders it and asks for the module; and its tests, on the server and in a browser.
 
 ## The contract
 
 What a module knows of Bails is the client's interface (`Bails.fire`, `register`, `onNodeAdded`, `onNodeRemoving`,
 `onMessage`, and the meta elements `bails-state` and `bails-token`), whose source is
-[`docs/ajax-protocol.md`](../docs/ajax-protocol.md); and the JSON the Rust side writes. The crate's fixtures,
-`crates/antilia-widgets/tests/fixtures/`, and markup contracts, `tests/contracts/`, hold a few cases per widget, which
-its tests build and compare, exactly.
+[`docs/ajax-protocol.md`](../docs/ajax-protocol.md); and the markup the Rust side writes. The crate's markup contracts,
+`crates/antilia-widgets/tests/contracts/`, hold the states of a widget the server writes, which its tests build and
+compare.
 
 ## License
 

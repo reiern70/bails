@@ -1,13 +1,22 @@
 # Changelog
 
-What changes in each version of Bails' crates: `bails`, `bails-template`, `bails-macros`, `bails-axum`, `bails-test`,
-`bails-sqlx`, `bails-redis` and `antilia-widgets`, which are released together, with one version.
+What changes in each version of Bails' crates: `bails`, `bails-template`, `bails-macros`, `bails-axum`, `bails-actix`,
+`bails-poem`, `bails-rocket`, `bails-salvo`, `bails-test`, `bails-sqlx`, `bails-redis`, `antilia-widgets` and
+`bails-crudifier`, which are released together, with one version.
 
 Bails follows [Semantic Versioning](https://semver.org). Before 1.0, a minor version (0.1 to 0.2) may change
 interfaces, and its entry here says what changed and how to move to it; a patch version (0.1.0 to 0.1.1) fixes without
 breaking. The minimum supported Rust version is raised only in a minor version.
 
-## Unreleased (0.1.0)
+## Unreleased
+
+- **Crudifier** reads MySQL and MariaDB (#1253) and SQLite (#1252) besides PostgreSQL.
+- **Antilia Widgets**: `TabsAt`, `DesktopAt`, `CodeEditorAt`, `RichTextEditorAt` and `SplitPanelAt` take a `Handle`
+  (#1524, #1533); the CRUD dialog keeps open and says so when the database refuses a write (#1531); the notifications show the
+  feedback of every Ajax answer by themselves (#1528); the rich text editor takes features of the page's own, with
+  menus and tools (#1228).
+
+## 0.1.0 (2026-12-23)
 
 The first release of Bails, a server-side component framework for Rust built on the ideas of Apache Wicket: plain HTML
 templates checked at compile time, pages that keep a small state between requests without holding a socket, forms
@@ -25,12 +34,12 @@ JavaScript. Rust 1.88 or later (edition 2024). Licensed under the Apache License
 - `bails-sqlx`: page states and sessions in SQLite, PostgreSQL, MySQL or MariaDB, and an application's records in a
   table of SQLite or PostgreSQL (#155).
 - `bails-redis`: page states and sessions in Redis, and the bus that carries pushes between servers.
+- `bails-actix`, `bails-poem`, `bails-rocket` and `bails-salvo`: mount an application in actix-web (#679), Poem (#680),
+  Rocket (#682) and Salvo (#681). `bails-rocket` needs Rust 1.95.
+- `bails-crudifier`: writes the admin application of a PostgreSQL database, `cargo bails admin` (#864).
 - `antilia-widgets`, Antilia Widgets for Rust: the components of Advanced Widgets, on top of Bails (#225). It was
   `bails-widgets` until 0.1: depend on `antilia-widgets` and `use antilia_widgets::…` in its place. The core crates
   above never depend on it nor name it, which CI checks (`scripts/check-layers.sh`).
-
-They are published in the order of their dependencies: `bails-template`, `bails-macros`, `bails`, `bails-test`,
-`bails-axum`, `bails-sqlx`, `bails-redis`, and `antilia-widgets` last.
 
 ### What is in it
 
