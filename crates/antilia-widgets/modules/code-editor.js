@@ -132,9 +132,8 @@ editor.errors=shown;const invalid=editor.errors.length>0;host.classList.toggle(I
 function showModified(host,editor){if(editor.saved!==null){const modified=editor.view.state.doc.toString()!==editor.saved;const told=host.getAttribute(MODIFIED_ATTRIBUTE);host.setAttribute(MODIFIED_ATTRIBUTE,String(modified));if(told!==String(modified)){announce(host,'antilia-code-editor:modified',{modified});}}}
 function takeText(editor){const{area,view}=editor;const shown=view.state.doc.toString();if(area.value!==shown){view.dispatch({changes:{from:0,to:shown.length,insert:area.value}});area.value=view.state.doc.toString();}}
 function restore(host){const editor=editors.get(host);if(editor){const before=editor.view.state.doc.toString();editor.area.value=editor.saved??editor.area.defaultValue;takeText(editor);if(editor.view.state.doc.toString()!==before){announce(host,'antilia-code-editor:discard');}}}
-function hostByKey(key){return typeof key==='string'&&key!==''&&key.length<=MOST_KEY
-?document.querySelector(`${HOST}[${KEY_ATTRIBUTE}="${CSS.escape(key)}"]`)
-:null;}
+function hostByKey(key){if(typeof key!=='string'||key===''||key.length>MOST_KEY){return null;}
+const escaped=CSS.escape(key);return document.querySelector(`${HOST}[${KEY_ATTRIBUTE}="${escaped}"], ${HOST}[id="${escaped}"]`);}
 function savedCall(key,text){const host=hostByKey(key);const editor=host&&editors.get(host);if(host&&editor&&typeof text==='string'){editor.saved=text;showModified(host,editor);editor.area.dispatchEvent(new Event('input',{bubbles:true}));}}
 function errorsCall(key,errors){const host=hostByKey(key);const editor=host&&editors.get(host);if(host&&editor){editor.refused=false;showErrors(host,editor,problemsOf(errors,editor.view.state.doc.length));}}
 function kept(event){const host=event.target;const editor=editors.get(host);const next=(event).detail;if(!editor||!(next instanceof Element)){return;}
@@ -236,7 +235,7 @@ preview.frame=window.requestAnimationFrame(()=>{preview.frame=0;if(!previews.has
 if(preview.stale){preview.stale=false;renderPreview(element,preview);}
 if(preview.step){preview.step=false;stepPreview(element,preview);}});}
 function previewsFollow(host,changed){const key=host.getAttribute(KEY_ATTRIBUTE);if(!key){return;}
-for(const[element,preview]of previews){if(preview.options.editor===key){schedulePreview(element,preview,changed,true);}}}
+for(const[element,preview]of previews){if(preview.options.editor===key||preview.options.editor===host.id){schedulePreview(element,preview,changed,true);}}}
 function drawPreview(element){if(previews.has(element)){return;}
 const options=previewOptionsOf(element);if(!options){return;}
 const preview={options,blocks:[],frame:0,stale:false,step:false,sizes:null};previews.set(element,preview);renderPreview(element,preview);const scrolled=element.id?previewScrolls.get(element.id):undefined;if(scrolled!==undefined){previewScrolls.delete(element.id);element.scrollTop=scrolled;}

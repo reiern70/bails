@@ -17,8 +17,9 @@ use std::fmt;
 use std::future::ready;
 
 use bails::component::{child_of, for_each_child_of};
+use bails::handle::Address;
 use bails::{
-    BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, Lens, Markup,
+    BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, Named,
     RenderContext, Result, WithChildren,
 };
 use serde::{Deserialize, Serialize};
@@ -469,29 +470,26 @@ where
     }
 }
 
-/// The split panel at a path, which a handler tells the browser about when it collapses a pane itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SplitPanelAt<'a> {
-    path: &'a str,
+/// A split panel, which a handler tells the browser about when it collapses a pane itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitPanelAt {
+    panel: Address,
 }
 
-impl<'a> SplitPanelAt<'a> {
-    /// The panel at `path`, `cases:notes:split`, whose element carries no `id` of the template's.
-    pub const fn new(path: &'a str) -> Self {
-        Self { path }
+impl SplitPanelAt {
+    /// The panel `panel` names, by its path, `cases:notes:split`, or its [`Handle`](bails::Handle) (#1533). Named by
+    /// its path, its element carries no `id` of the template's.
+    pub fn new(panel: impl Named) -> Self {
+        Self { panel: panel.address() }
     }
 
     /// Has the browser collapse `pane`, or restore both with `None`, without writing the panel again, so that the panes
     /// keep what the user did in them. The handler puts the same into the panel's [`SplitState`], and
     /// [`SplitPanel::on_split`], which hears what the user did, does not run.
-    pub fn collapse(self, cx: &mut EventContext<'_>, pane: Option<SplitPane>) {
-        cx.call(
-            "antilia.split.collapse",
-            vec![serde_json::json!({
-                "id": format!("{}{}", ComponentPath::MARKUP_ID_PREFIX, self.path),
-                "pane": pane.map(SplitPane::name),
-            })],
-        );
+    pub fn collapse(&self, cx: &mut EventContext<'_>, pane: Option<SplitPane>) {
+        cx.call_on(self.panel.clone(), "antilia.split.collapse", move |id| {
+            vec![serde_json::json!({ "id": id, "pane": pane.map(SplitPane::name) })]
+        });
     }
 }
 

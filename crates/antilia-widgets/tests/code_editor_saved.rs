@@ -9,10 +9,17 @@ use antilia_widgets::{
     WidgetTextsExt,
 };
 use bails::text::Texts;
-use bails::{App, Args, Component, Form, Mode, Page, PageContext, Result, lens, template};
+use bails::{
+    App, Args, Component, ComponentExt, Container, Form, Handle, Mode, Page, PageContext, Result, lens, template,
+};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const SETTINGS: Handle = Handle::new();
+
+/// What no component carries.
+const ABSENT: Handle = Handle::new();
 
 #[template("templates/code_editor_saved.html")]
 struct SettingsView;
@@ -58,9 +65,10 @@ impl Page for SettingsPage {
                     .on_save(|settings: &mut Settings, cx| {
                         if json_problems(&settings.json).is_empty() {
                             settings.saved.clone_from(&settings.json);
-                            CodeEditorAt::new("form:settings").saved(cx, &settings.saved);
+                            CodeEditorAt::new(&SETTINGS).saved(cx, &settings.saved);
                         }
-                    }),
+                    })
+                    .handle(SETTINGS),
                 notes: CodeEditor::new(lens!(Settings => notes), lens!(Settings => notes_view))
                     .options(CodeEditorOptions::of(CodeLanguage::Markdown)),
                 preview: MarkdownPreview::following("form:notes").in_step(|settings: &Settings| settings.in_step),
@@ -69,6 +77,19 @@ impl Page for SettingsPage {
                 .label("shown")
                 .placeholder("empty")
                 .images_from_other_sites(true),
+            by_path: Container::empty().on("click", |_: &mut Settings, cx| {
+                let editor = CodeEditorAt::new("form:settings");
+                editor.saved(cx, "{}");
+                editor.problems(cx, &[]).expect("no problems are told");
+            }),
+            saved_nowhere: Container::empty().on("click", |_: &mut Settings, cx| {
+                CodeEditorAt::new(&ABSENT).saved(cx, "{}");
+            }),
+            problems_nowhere: Container::empty().on("click", |_: &mut Settings, cx| {
+                CodeEditorAt::new(&ABSENT)
+                    .problems(cx, &[])
+                    .expect("no problems are told");
+            }),
         })
     }
 }
@@ -170,6 +191,20 @@ async fn an_editor_without_a_handler_of_its_focus_leaves_the_page_as_it_is() {
     let answer = tester.ajax_answer().expect("an answer to the script");
     assert_eq!(answer.redirect, None, "the page does not render anew");
     assert!(answer.updates.is_empty(), "{answer:?}");
+}
+
+#[tokio::test]
+async fn an_editor_is_named_by_its_path_too_and_one_nothing_carries_fails_the_event() {
+    let mut tester = page().await;
+    tester.fire("by_path", "click").await;
+    let calls = tester.calls();
+    assert_eq!(calls[0].args, [json!("bails-form:settings"), json!("{}")]);
+    assert_eq!(calls[1].args, [json!("bails-form:settings"), json!([])]);
+    for button in ["saved_nowhere", "problems_nowhere"] {
+        let mut tester = page().await;
+        tester.fire(button, "click").await;
+        tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    }
 }
 
 #[tokio::test]
