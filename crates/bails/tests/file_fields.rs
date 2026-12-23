@@ -248,7 +248,7 @@ async fn a_field_writes_its_control_with_its_grant_and_the_kinds_it_takes() {
     let name = photo.attribute("name").unwrap();
     let (field, grant) = name.split_once('~').expect("the name carries the grant");
     assert_eq!(field, "photo");
-    assert!(grant.starts_with("64-1-0-3."), "{grant}");
+    assert!(grant.starts_with("v1-64-1-0-3."), "{grant}");
     assert_eq!(photo.attribute("type"), Some("file"));
     assert_eq!(photo.attribute("accept"), Some("image/png,.png,image/jpeg,.jpg,.jpeg"));
     assert_eq!(photo.attribute("aria-required"), Some("true"));
@@ -259,7 +259,7 @@ async fn a_field_writes_its_control_with_its_grant_and_the_kinds_it_takes() {
         attachments
             .attribute("name")
             .unwrap()
-            .starts_with("attachments~100-3-150-0.")
+            .starts_with("attachments~v1-100-3-150-0.")
     );
     assert_eq!(
         attachments.attribute("type"),
@@ -470,7 +470,8 @@ async fn a_grant_changed_or_of_another_session_is_its_fields_error_and_its_file_
     let other = claim(&scratch, false).await;
     let (state, token) = (meta(&tester, "bails-state"), meta(&tester, "bails-token"));
     let photo = control(&tester, "form:photo");
-    let larger = photo.replacen("~64-", "~6400-", 1);
+    let larger = photo.replacen("~v1-64-", "~v1-6400-", 1);
+    assert_ne!(photo, larger);
     let others = control(&other, "form:photo");
     assert_ne!(photo, others, "each session has its own grant");
     let big_png = [PNG, &[0; 100]].concat();

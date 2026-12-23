@@ -1,6 +1,6 @@
 //! The fixtures of the formats Bails stores (#233): the bytes of a session's record and of a version of a page's state
 //! in each format, kept in `tests/fixtures`, which every later version of Bails must read, and write again when the
-//! application pins the format.
+//! application pins the format; and the tokens the browser holds (#281), in each layout.
 
 use std::io::ErrorKind;
 use std::path::PathBuf;

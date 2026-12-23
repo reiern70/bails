@@ -1829,4 +1829,82 @@ mod tests {
         assert_eq!(path_of("/orders/7?tab=lines"), "/orders/7");
         assert_eq!(path_of("/orders/7"), "/orders/7");
     }
+
+    #[test]
+    fn a_token_of_every_layout_is_written_as_it_was() {
+        let (secret, instance) = ([1; 32], InstanceId(0x0123_4567_89ab_cdef));
+        let id = SessionId::new("0123456789abcdef0123456789abcdef");
+        let session = SessionKey::new(session_key(&secret, &id));
+        let push = |kept, params| {
+            let topic = Topic::parse("orders").unwrap();
+            push_token(&secret, &session, instance, kept, MountId(5), params, &topic)
+        };
+        let mut link = String::new();
+        LinkKeys::new(&secret, &session, instance)
+            .of_answer(&[3; LINK_NONCE_LEN])
+            .write_key("form", "save", &mut link);
+        for (name, written) in [
+            ("session-id-kept", session_id_cookie(&secret, &id, true)),
+            ("session-id-new", session_id_cookie(&secret, &id, false)),
+            (
+                "request-token",
+                masked_request_token(&secret, &id, &[9; REQUEST_PAD_LEN]),
+            ),
+            ("session-key", session.as_str().to_owned()),
+            ("user-key", user_key(&secret, "ana")),
+            ("tab-page-id", tab_page_id(&secret, &session, instance)),
+            ("push-token", push(false, "n")),
+            ("push-token-kept", push(true, &push_params(Some("tab=lines")).unwrap())),
+            ("push-mark", push_mark(&secret, &session, instance, "7.42")),
+            ("link-key", link),
+            ("render", RenderKeys::new(&secret, &session).event_token("7f3a.5", 6)),
+            (
+                "file-grant",
+                file_grant(&secret, &session, instance, "photo", "v1-1024-1-0-3"),
+            ),
+            (
+                "sealed-url",
+                UrlSeal::new(&[secret]).seal("/orders/{id}", "/7?tab=lines"),
+            ),
+        ] {
+            let kept = crate::fixtures::kept(&format!("token-{name}-1.txt"), written.as_bytes());
+            assert_eq!(
+                written.as_bytes(),
+                kept,
+                "{name}: a change to the layout needs a new purpose, and a fixture of its own"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sealed_token_of_every_layout_opens_as_it_was() {
+        let secret = [1; 32];
+        let id = SessionId::new("0123456789abcdef0123456789abcdef");
+        let session = SessionKey::new(session_key(&secret, &id));
+        let kept = |name: &str, written: String| {
+            String::from_utf8(crate::fixtures::kept(
+                &format!("token-{name}-1.txt"),
+                written.as_bytes(),
+            ))
+            .unwrap()
+        };
+
+        let ticket = kept("download-ticket", seal_ticket(&secret, &session, b"a ticket"));
+        assert_eq!(
+            open_ticket(&secret, &session, &ticket).as_deref(),
+            Some(&b"a ticket"[..])
+        );
+
+        let error = kept("ajax-error", seal_error(&secret, b"an error"));
+        assert_eq!(open_error(&secret, &error).as_deref(), Some(&b"an error"[..]));
+
+        let cookies = ["a=1; Path=/".to_owned(), "b=2".to_owned()];
+        let sealed = kept("cookies", seal_cookies_at(&secret, &[4; 32], &cookies, 1_000));
+        assert_eq!(
+            open_cookies_at(&secret, &[4; 32], &sealed, 1_000).as_deref(),
+            Some(&cookies[..])
+        );
+        let end = 1_000 + COOKIES_TTL.as_millis() as u64;
+        assert_eq!(open_cookies_at(&secret, &[4; 32], &sealed, end), None);
+    }
 }
