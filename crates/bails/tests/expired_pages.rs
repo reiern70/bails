@@ -2,18 +2,22 @@
 //! its URL's own parameters, with or without a notice, when the application asks; its events never run, by Ajax or
 //! without the client, and the page guards refuse the page started again as any fresh visit.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bails::access::{Access, AccessContext, AccessRule};
 use bails::form::FeedbackPanel;
 use bails::lifecycle::{PageListener, PageStart};
+use bails::state::{
+    InstanceId, MemoryStore, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState,
+};
 use bails::{
-    App, AppBuilder, Button, Component, Error, EventContext, ExpiredPages, Form, Label, Link, Mode, Page, PageContext,
-    Result, Texts, template,
+    App, AppBuilder, BoxFuture, Button, Component, Error, EventContext, ExpiredPages, Form, Label, Link, Mode, Page,
+    PageContext, Result, Texts, template,
 };
 use bails_test::Tester;
+use bytes::Bytes;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
@@ -143,25 +147,66 @@ fn recreating(runs: &Runs, notice: bool) -> App {
     builder(runs).expired_pages(ExpiredPages::Recreate { notice }).build()
 }
 
-/// An application whose versions expire soon, recreating its pages with the notice.
-fn forgetful(runs: &Runs) -> App {
+/// A memory store whose versions expire when the test says, not by the clock (#1566).
+#[derive(Clone, Default)]
+struct Expiring(Arc<Mutex<Arc<MemoryStore>>>);
+
+impl Expiring {
+    fn store(&self) -> Arc<MemoryStore> {
+        self.0.lock().unwrap().clone()
+    }
+
+    /// Forgets every version saved so far.
+    fn expire(&self) {
+        *self.0.lock().unwrap() = Arc::default();
+    }
+}
+
+impl StateStore for Expiring {
+    fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, Result<StateToken>> {
+        Box::pin(async move { self.store().save(key, state, ttl).await })
+    }
+
+    fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>> {
+        Box::pin(async move { self.store().load(session, token).await })
+    }
+
+    fn instance_of(&self, session: &SessionId, token: &StateToken) -> Option<InstanceId> {
+        self.store().instance_of(session, token)
+    }
+
+    fn spends_renders(&self) -> bool {
+        self.store().spends_renders()
+    }
+
+    fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, Result<Spend>> {
+        Box::pin(async move { self.store().spend(render, ttl).await })
+    }
+
+    fn keep<'a>(
+        &'a self,
+        render: &'a RenderKey,
+        token: &'a StateToken,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<Option<StateToken>>> {
+        Box::pin(async move { self.store().keep(render, token, ttl).await })
+    }
+}
+
+/// An application whose versions expire with `store`, recreating its pages with the notice.
+fn forgetful(runs: &Runs, store: &Expiring) -> App {
     builder(runs)
         .expired_pages(ExpiredPages::Recreate { notice: true })
-        .state_ttl(Duration::from_millis(500))
+        .store(store.clone())
         .build()
 }
 
 /// As [`forgetful`], running the expired events of the orders' page.
-fn late(runs: &Runs) -> App {
+fn late(runs: &Runs, store: &Expiring) -> App {
     builder(runs)
         .run_expired_events_of::<OrderPage>()
-        .state_ttl(Duration::from_millis(500))
+        .store(store.clone())
         .build()
-}
-
-/// Waits until the versions of a [`forgetful`] or [`late`] application have expired.
-async fn expire() {
-    tokio::time::sleep(Duration::from_millis(600)).await;
 }
 
 #[tokio::test]
@@ -230,11 +275,11 @@ async fn the_notice_is_in_the_language_of_the_application_s_texts() {
 
 #[tokio::test]
 async fn a_link_of_an_expired_page_without_the_client_never_runs_and_starts_the_page_again() {
-    let runs = Runs::default();
-    let mut tester = Tester::new(forgetful(&runs));
+    let (runs, versions) = (Runs::default(), Expiring::default());
+    let mut tester = Tester::new(forgetful(&runs, &versions));
     tester.set_javascript(false);
     tester.get("/orders/7?tab=lines").await;
-    expire().await;
+    versions.expire();
 
     tester.click("add").await;
 
@@ -254,11 +299,11 @@ async fn a_link_of_an_expired_page_without_the_client_never_runs_and_starts_the_
 
 #[tokio::test]
 async fn a_form_of_an_expired_page_without_the_client_never_runs_and_starts_the_page_again() {
-    let runs = Runs::default();
-    let mut tester = Tester::new(forgetful(&runs));
+    let (runs, versions) = (Runs::default(), Expiring::default());
+    let mut tester = Tester::new(forgetful(&runs, &versions));
     tester.set_javascript(false);
     tester.get("/orders/7").await;
-    expire().await;
+    versions.expire();
 
     tester.form("form").submit_with("save").await;
 
@@ -272,13 +317,13 @@ async fn a_form_of_an_expired_page_without_the_client_never_runs_and_starts_the_
 
 #[tokio::test]
 async fn an_ajax_event_of_an_expired_page_reloads_it_and_it_starts_again() {
-    let runs = Runs::default();
-    let mut tester = Tester::new(forgetful(&runs));
+    let (runs, versions) = (Runs::default(), Expiring::default());
+    let mut tester = Tester::new(forgetful(&runs, &versions));
     tester.get("/orders/7?tab=lines").await;
     tester.click("add").await;
     assert_eq!(runs.count(), 1);
     assert!(tester.url().contains("s="), "{}", tester.url());
-    expire().await;
+    versions.expire();
 
     tester.click("add").await;
 
@@ -329,11 +374,11 @@ async fn the_access_rules_send_a_page_started_again_to_sign_in_as_any_fresh_visi
 async fn an_expired_event_runs_on_the_state_of_its_url_s_parameters() {
     for javascript in [false, true] {
         for link in [false, true] {
-            let runs = Runs::default();
-            let mut tester = Tester::new(late(&runs));
+            let (runs, versions) = (Runs::default(), Expiring::default());
+            let mut tester = Tester::new(late(&runs, &versions));
             tester.set_javascript(javascript);
             tester.get("/orders/7?tab=lines").await;
-            expire().await;
+            versions.expire();
 
             let count = if link {
                 tester.click("add").await;
@@ -368,16 +413,16 @@ impl PageListener for Closed {
 
 #[tokio::test]
 async fn the_page_guards_refuse_the_page_an_expired_event_starts_again() {
-    let (runs, closed) = (Runs::default(), Closed::default());
+    let (runs, closed, versions) = (Runs::default(), Closed::default(), Expiring::default());
     let app = builder(&runs)
         .run_expired_events_of::<OrderPage>()
         .page_listener(closed.clone())
-        .state_ttl(Duration::from_millis(500))
+        .store(versions.clone())
         .build();
     let mut tester = Tester::new(app);
     tester.set_javascript(false);
     tester.get("/orders/7").await;
-    expire().await;
+    versions.expire();
     closed.0.store(true, Ordering::SeqCst);
 
     tester.click("add").await;

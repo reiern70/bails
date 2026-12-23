@@ -97,7 +97,7 @@ pub const TABLES: &[Table] = &[
                 let (schema, name) = (&column.data_type.schema, &column.data_type.name);
                 let cast = match page.engine {
                     Engine::Postgres => format!("{}.{}", page.engine.ident(schema), page.engine.ident(name)),
-                    Engine::MySql => name.clone(),
+                    Engine::MySql | Engine::Sqlite => name.clone(),
                 };
                 // MySQL tells the key it numbered, and none it gave by a default.
                 let default = column.default.is_some() && !(key && page.engine == Engine::MySql);

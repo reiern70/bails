@@ -242,6 +242,8 @@
 
 mod backing;
 mod dialect;
+#[cfg(feature = "sqlite")]
+mod odd_values;
 #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 pub mod records;
 mod sql;
@@ -283,6 +285,8 @@ pub use dialect::Postgres;
 #[cfg(feature = "sqlite")]
 pub use dialect::Sqlite;
 pub use dialect::{Dialect, SessionSaving, SessionTaking, Spending, SpentStatements};
+#[cfg(feature = "sqlite")]
+pub use odd_values::{Held, OddValues, Stored};
 pub use sql::Sql;
 pub use sqlx;
 #[cfg(feature = "mysql")]

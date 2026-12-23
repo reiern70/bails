@@ -181,6 +181,35 @@ jobs:
       - name: Sakila's application, every page opened
         run: deploy/admin/test_mysql.sh
 
+  # The admin generator on SQLite (#1252): its tests, the project it writes for the shop of its fixtures, and Chinook's,
+  # every page opened.
+  admin-sqlite:
+    name: The admin generator on SQLite
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p bails-crudifier --no-default-features --features sqlite --locked -- -D warnings
+      - name: The admin generator, tested on SQLite
+        run: cargo test -p bails-crudifier --locked --test sqlite
+        env:
+          BAILS_CRUDIFIER_SQLITE_PROJECT: ${{ runner.temp }}/shop
+      - name: The admin generator's project, built and tested on SQLite
+        run: |
+          cp crates/bails-crudifier/tests/snapshots/shop/Cargo.lock "$RUNNER_TEMP/shop/"
+          cd "$RUNNER_TEMP/shop"
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/crudifier-shop
+      - name: Chinook's application, every page opened
+        run: deploy/admin/test_sqlite.sh
+
   msrv:
     name: Build on the minimum supported Rust version
     runs-on: ubuntu-latest

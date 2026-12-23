@@ -1,4 +1,4 @@
-//! Generates an admin application on Bails from a PostgreSQL, MySQL or MariaDB database (#864): reads its schema
+//! Generates an admin application on Bails from a PostgreSQL, MySQL, MariaDB or SQLite database (#864): reads its schema
 //! into a [`model::Database`], from which the generator writes a Cargo project the user then owns.
 
 pub mod cli;

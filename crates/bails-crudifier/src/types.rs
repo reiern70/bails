@@ -7,6 +7,9 @@ use crate::model::{DataType, Database, TypeKind};
 /// The schema of MySQL's and MariaDB's own types.
 pub(crate) const MYSQL: &str = "mysql";
 
+/// The schema of the types a column of SQLite declares.
+pub(crate) const SQLITE: &str = "sqlite";
+
 /// The Rust type a column is read into and written from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type", content = "of")]
@@ -138,6 +141,11 @@ pub fn map(data_type: &DataType, database: &Database) -> Result<Mapping, String>
                 Some(rust) => plain(rust),
                 None => Err(format!("{} has no field yet", data_type.sql)),
             },
+            (SQLITE, name) => match sqlite(name) {
+                Some(rust) => plain(rust),
+                None if data_type.sql.is_empty() => Err("it declares no type".to_owned()),
+                None => Err(format!("{} has no field yet", data_type.sql)),
+            },
             _ => Err(format!("{} has no field yet", data_type.sql)),
         },
     }
@@ -167,4 +175,50 @@ fn mysql(name: &str) -> Option<RustType> {
         "json" => RustType::Json,
         _ => return None,
     })
+}
+
+/// The Rust type of a column of SQLite declared as `name`, without its size: SQLite takes any name, and the affinity it
+/// gives a column decides where the name does not.
+pub(crate) fn sqlite(name: &str) -> Option<RustType> {
+    let has = |parts: &[&str]| parts.iter().any(|part| name.contains(part));
+    Some(match name {
+        "bool" | "boolean" | "bit" => RustType::Bool,
+        "date" => RustType::Date,
+        "time" | "time without time zone" => RustType::Time,
+        "datetime" | "datetime2" | "smalldatetime" | "timestamp" | "timestamp without time zone" => RustType::Timestamp,
+        "timestamptz" | "timestamp with time zone" | "datetimeoffset" => RustType::TimestampTz,
+        "json" | "jsonb" => RustType::Json,
+        // The reader's name of a column without a type whose rows are only read.
+        "untyped" | "string" | "uuid" | "guid" | "uniqueidentifier" => RustType::Text,
+        "numeric" | "decimal" | "dec" | "number" | "num" | "money" | "smallmoney" | "currency" => RustType::F64,
+        _ if has(&["int"]) => RustType::I64,
+        _ if has(&["char", "clob", "text"]) => RustType::Text,
+        _ if has(&["blob"]) => return None,
+        _ if has(&["real", "floa", "doub"]) => RustType::F64,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_type_a_column_of_sqlite_declares_decides_its_field() {
+        for (name, rust) in [
+            ("integer", Some(RustType::I64)),
+            ("unsigned big int", Some(RustType::I64)),
+            ("nvarchar", Some(RustType::Text)),
+            ("double precision", Some(RustType::F64)),
+            ("numeric", Some(RustType::F64)),
+            ("boolean", Some(RustType::Bool)),
+            ("datetime", Some(RustType::Timestamp)),
+            ("blob", None),
+            ("geometry", None),
+            ("any", None),
+            ("", None),
+        ] {
+            assert_eq!(sqlite(name), rust, "{name}");
+        }
+    }
 }

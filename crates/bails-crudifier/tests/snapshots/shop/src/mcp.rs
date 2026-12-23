@@ -487,6 +487,9 @@ fn failed(error: sqlx::Error) -> String {
     if let Some(told) = error.as_database_error().and_then(sql::told) {
         return told;
     }
+    if let sqlx::Error::Encode(why) = &error {
+        return why.to_string();
+    }
     eprintln!("error: the MCP server: {error}");
     "the database failed".to_owned()
 }
