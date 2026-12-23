@@ -5,8 +5,8 @@ use antilia_widgets::desktop::DesktopAt;
 use antilia_widgets::{Desktop, DesktopState, DesktopWindow, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::{
-    App, Button, Component, ComponentExt, Container, Form, Label, Link, ListView, Mode, Page, PageContext, Result, TextField,
-    Texts, lens, template,
+    App, Button, Component, ComponentExt, Container, Form, Label, Link, ListView, Mode, Page, PageContext, Result,
+    TextField, Texts, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, by_path};
