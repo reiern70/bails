@@ -29,9 +29,10 @@ pub use editor::{
 };
 pub use extension::RichTextExtension;
 pub use files::{
-    RichTextAttachmentFormat, RichTextAttachmentStore, RichTextFiles, RichTextFilesExt, RichTextImageDimensions,
-    RichTextImageStore, RichTextImageType, RichTextKnownFiles, RichTextScan, RichTextScanner, RichTextServedFile,
-    RichTextStoredImage, RichTextUploadKind, RichTextUploadScanner, RichTextUploads,
+    RichTextAttachmentFormat, RichTextAttachmentStore, RichTextFileContent, RichTextFiles, RichTextFilesExt,
+    RichTextFilesRemoved, RichTextImageDimensions, RichTextImageStore, RichTextImageType, RichTextKnownFiles,
+    RichTextScan, RichTextScanner, RichTextServedFile, RichTextStoredImage, RichTextUploadKind, RichTextUploadScanner,
+    RichTextUploads,
 };
 pub use highlight::{HIGHLIGHTED_LANGUAGES, Piece as CodePiece, highlight as highlight_code, highlight_html};
 pub use json::{CleanedJson, JsonSanitizer};

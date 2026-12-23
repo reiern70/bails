@@ -24,9 +24,9 @@ use super::writing::{SentIssue, SentSuggestion};
 use super::{
     CleaningReport, HtmlSanitizer, JsonSanitizer, MOST_PROOFREAD_CHARACTERS, MOST_PROOFREAD_TEXTS, MOST_SUGGEST_QUERY,
     MOST_SUGGESTIONS, MarkdownPolicy, MarkdownSanitizer, RichTextAttachmentFormat, RichTextBackground, RichTextColor,
-    RichTextExtension, RichTextFeature, RichTextFiles, RichTextFormat, RichTextImageDimensions, RichTextImageType,
-    RichTextPolicy, RichTextProofreader, RichTextScan, RichTextScanner, RichTextSuggester, RichTextSuggestionInsert,
-    RichTextUploadKind, RichTextUploads,
+    RichTextExtension, RichTextFeature, RichTextFiles, RichTextFilesRemoved, RichTextFormat, RichTextImageDimensions,
+    RichTextImageType, RichTextPolicy, RichTextProofreader, RichTextScan, RichTextScanner, RichTextSuggester,
+    RichTextSuggestionInsert, RichTextUploadKind, RichTextUploads,
 };
 use crate::code_editor::MODIFIED_ATTRIBUTE;
 use crate::editor_sends::SentSends;
@@ -98,9 +98,6 @@ const UPLOAD_FILE: &str = "file";
 
 /// How many uploads one event tells of at most.
 const MOST_UPLOADS: usize = 64;
-
-/// How many images kept permanently one search finds at most.
-const MOST_FOUND: usize = 24;
 
 /// The longest search of the images kept permanently.
 const MOST_QUERY: usize = 100;
@@ -901,10 +898,31 @@ struct SentState {
 
 type Handler<S> = Arc<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 type CleanedHandler<S> = Arc<dyn Fn(&mut S, &mut EventContext<'_>, &CleaningReport) + Send + Sync>;
+type RemovedHandler<S> = Arc<dyn Fn(&mut S, &mut EventContext<'_>, &RichTextFilesRemoved) + Send + Sync>;
 type ExtensionHandler<S> = Arc<dyn Fn(&mut S, &mut EventContext<'_>, &serde_json::Value) + Send + Sync>;
 type Options<S> = Arc<dyn Fn(&S) -> RichTextEditorOptions + Send + Sync>;
 type Saved<S> = Arc<dyn Fn(&S) -> Option<String> + Send + Sync>;
 type Proofreader<S> = Arc<dyn Fn(&S) -> Option<Arc<dyn RichTextProofreader>> + Send + Sync>;
+
+/// The images and the files a change took out of a text, and whether each kind was deleted at once.
+#[derive(Debug, Default)]
+struct Gone {
+    images: Vec<String>,
+    attachments: Vec<String>,
+    images_deleted: bool,
+    attachments_deleted: bool,
+}
+
+fn may_upload(files: &RichTextFiles, cx: &PageContext<'_>) -> Result<()> {
+    if files.may_upload(cx) {
+        Ok(())
+    } else {
+        Err(Error::new(
+            ErrorKind::Forbidden,
+            "the user may not upload into the rich text editor",
+        ))
+    }
+}
 
 /// A rich text editor: a form field whose value is the HTML where `text` reaches, the selection, the scroll and the
 /// size the user gave it where `state` reaches, drawn by Tiptap 3 in the browser, which tells the server of them as
@@ -959,6 +977,7 @@ pub struct RichTextEditor<S, T, V, K = Place> {
     on_paste_cleaned: Option<CleanedHandler<S>>,
     on_extension_events: BTreeMap<&'static str, ExtensionHandler<S>>,
     files: Option<RichTextFiles>,
+    on_removed: Option<RemovedHandler<S>>,
     upload_limit: u64,
     proofreader: Option<Proofreader<S>>,
     proofread_limits: ProofreadLimits,
@@ -1000,6 +1019,7 @@ where
             on_paste_cleaned: None,
             on_extension_events: BTreeMap::new(),
             files: None,
+            on_removed: None,
             upload_limit: RichTextUploadOptions::default().most(),
             proofreader: None,
             proofread_limits: ProofreadLimits {
@@ -1127,6 +1147,16 @@ impl<S, T, V, K> RichTextEditor<S, T, V, K> {
     /// at once or once [saved](RichTextFiles::saved). Without, an image is an address the user gives.
     pub fn files(mut self, files: RichTextFiles) -> Self {
         self.files = Some(files);
+        self
+    }
+
+    /// Runs `handler` with the images, or the files attached, the user took out of the text or dropped before they went
+    /// into it, before the event's own handler; the page hears of them too, by the [`RichTextFilesRemoved`] announced.
+    pub fn on_removed(
+        mut self,
+        handler: impl Fn(&mut S, &mut EventContext<'_>, &RichTextFilesRemoved) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_removed = Some(Arc::new(handler));
         self
     }
 
@@ -1374,6 +1404,7 @@ where
     fn take(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
         let options = (self.options)(state);
         let mut taken = Taken::Kept;
+        let mut gone = Gone::default();
         if let Some(text) = cx.param::<String>("text")? {
             if text.chars().count() > self.max_length {
                 return Err(bad(format!(
@@ -1390,7 +1421,7 @@ where
                 if let Some(before) = before
                     && !matches!(taken, Taken::Refused(_))
                 {
-                    self.changed(&options, &before, state);
+                    gone = self.changed(&options, &before, state, &cx.page_context());
                 }
             }
         }
@@ -1414,6 +1445,7 @@ where
         editor.top = top;
         editor.left = left;
         cx.keep_page();
+        self.removed(state, cx, gone);
         match taken {
             Taken::Kept => {}
             Taken::Cleaned(report) => self.cleaned(state, cx, &report),
@@ -1431,29 +1463,64 @@ where
         self.text.read(state, |text| Addresses::of(text, options.format))
     }
 
-    /// Takes in what a change of the text took out of it and put back: deletes at once what goes at once.
-    fn changed(&self, options: &RichTextEditorOptions, before: &Addresses, state: &mut S) {
+    /// Takes in what a change of the text took out of it and put back: deletes at once what goes at once, when the user
+    /// may; answers what it took out.
+    fn changed(
+        &self,
+        options: &RichTextEditorOptions,
+        before: &Addresses,
+        state: &mut S,
+        cx: &PageContext<'_>,
+    ) -> Gone {
         let Some((files, after)) = self.files.as_ref().zip(self.addresses(options, state)) else {
-            return;
+            return Gone::default();
         };
         let Some(editor) = self.state.get_mut(state) else {
-            return;
+            return Gone::default();
         };
+        let at_once = |deletion| deletion == RichTextDeletion::AtOnce && files.may_upload(cx);
+        let images_deleted = at_once(options.uploads.image_deletion);
+        let attachments_deleted = at_once(options.uploads.attachments_deleted());
         let uploads = &mut editor.uploads;
         uploads.format = options.format;
         uploads.see(before);
-        let images = uploads.images.changed(
-            &before.images,
-            &after.images,
-            options.uploads.image_deletion == RichTextDeletion::AtOnce,
-        );
-        let attachments = uploads.attachments.changed(
-            &before.attachments,
-            &after.attachments,
-            options.uploads.attachments_deleted() == RichTextDeletion::AtOnce,
-        );
-        files.delete_images(&images);
-        files.delete_attachments(&attachments);
+        let gone = Gone {
+            images: uploads.images.changed(&before.images, &after.images, images_deleted),
+            attachments: uploads
+                .attachments
+                .changed(&before.attachments, &after.attachments, attachments_deleted),
+            images_deleted,
+            attachments_deleted,
+        };
+        if images_deleted {
+            files.delete_images(&gone.images);
+        }
+        if attachments_deleted {
+            files.delete_attachments(&gone.attachments);
+        }
+        gone
+    }
+
+    /// Tells the application of what the user took out.
+    fn removed(&self, state: &mut S, cx: &mut EventContext<'_>, gone: Gone) {
+        for (urls, attachments, deleted) in [
+            (gone.images, false, gone.images_deleted),
+            (gone.attachments, true, gone.attachments_deleted),
+        ] {
+            if urls.is_empty() {
+                continue;
+            }
+            let removed = RichTextFilesRemoved {
+                editor: cx.path().clone(),
+                urls,
+                attachments,
+                deleted,
+            };
+            if let Some(handler) = &self.on_removed {
+                handler(state, cx, &removed);
+            }
+            cx.announce(removed);
+        }
     }
 
     /// Takes in the uploads an event tells of, each by what its answer granted.
@@ -1471,6 +1538,7 @@ where
             .files
             .as_ref()
             .ok_or_else(|| bad("a rich text editor without a store took no uploads"))?;
+        may_upload(files, &cx.page_context())?;
         let options = (self.options)(state);
         let sent = cx.param::<String>("uploads")?.unwrap_or_default();
         if sent.len() > MOST_UPLOADS * 4096 {
@@ -1529,6 +1597,13 @@ where
         }
         files.delete_images(&images);
         files.delete_attachments(&attachments);
+        let gone = Gone {
+            images,
+            attachments,
+            images_deleted: true,
+            attachments_deleted: true,
+        };
+        self.removed(state, cx, gone);
         for name in failed {
             let said = cx.text_with(
                 "antilia-rich-text-editor-permanent-failed",
@@ -1705,6 +1780,14 @@ where
         options.uploads.permanent_images && self.image_store(options).is_some()
     }
 
+    /// Refuses the request of a user the check of the files does not let upload.
+    fn check_upload(&self, cx: &ResourceContext<'_>) -> Result<()> {
+        match &self.files {
+            Some(files) => may_upload(files, &cx.page_context()),
+            None => Ok(()),
+        }
+    }
+
     /// Takes an upload's body, its file within `most` bytes, and the session; else the answer refusing it. The file
     /// lasts as long as the body.
     async fn upload_of(
@@ -1744,6 +1827,7 @@ where
         let store = self
             .image_store(&options)
             .ok_or_else(|| Error::new(ErrorKind::NotFound, "the rich text editor takes no images"))?;
+        self.check_upload(cx)?;
         let limits = &options.uploads;
         let (body, session) = match self.upload_of(limits.image_max_size, cx).await? {
             Ok(upload) => upload,
@@ -1798,6 +1882,7 @@ where
         let store = self
             .attachment_store(&options)
             .ok_or_else(|| Error::new(ErrorKind::NotFound, "the rich text editor takes no files"))?;
+        self.check_upload(cx)?;
         let limits = &options.uploads;
         let (body, session) = match self.upload_of(limits.attachment_max_size, cx).await? {
             Ok(upload) => upload,
@@ -1837,12 +1922,14 @@ where
     }
 
     /// Answers the images kept permanently whose names hold the query `q`.
-    fn find_stored(&self, state: &S, params: &Params) -> Result<Answer> {
+    fn find_stored(&self, state: &S, params: &Params, cx: &ResourceContext<'_>) -> Result<Answer> {
         let options = (self.options)(state);
         let store = self
             .image_store(&options)
             .filter(|_| options.uploads.permanent_images)
             .ok_or_else(|| Error::new(ErrorKind::NotFound, "the rich text editor keeps no images permanently"))?;
+        self.check_upload(cx)?;
+        let most = self.files.as_ref().map_or(1, RichTextFiles::most_found);
         let query: String = params
             .get("q")
             .unwrap_or_default()
@@ -1851,14 +1938,14 @@ where
             .take(MOST_QUERY)
             .collect();
         let found = store
-            .find_permanent(&query, MOST_FOUND)
+            .find_permanent(&query, most)
             .map_err(|error| Error::internal("cannot search the images kept permanently", error))?;
         let images: Vec<_> = found
             .into_iter()
             .filter(|image| {
                 super::is_safe_url(&image.url) && (options.images_from_other_sites || super::is_site_url(&image.url))
             })
-            .take(MOST_FOUND)
+            .take(most)
             .collect();
         Answer::json(&serde_json::json!({ "images": images }))
     }
@@ -3337,7 +3424,7 @@ where
             match name {
                 IMAGE_RESOURCE => self.receive_image(state, cx).await,
                 ATTACHMENT_RESOURCE => self.receive_attachment(state, cx).await,
-                STORED_RESOURCE => self.find_stored(state, params),
+                STORED_RESOURCE => self.find_stored(state, params, cx),
                 PROOFREAD_RESOURCE => self.proofread(state, cx).await,
                 SUGGEST_RESOURCE => self.suggest(state, cx).await,
                 _ => Err(Error::new(
@@ -3400,7 +3487,7 @@ where
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
         let options = (self.options)(state);
         let result = if options.takes_text() {
@@ -3413,7 +3500,7 @@ where
                 Taken::Refused(report) => Err(ValidationError::new(REJECTED_TEXT).with("names", report.to_string())),
                 _ => {
                     if let Some(before) = before {
-                        self.changed(&options, &before, state);
+                        self.changed(&options, &before, state, cx);
                     }
                     Ok(())
                 }
