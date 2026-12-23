@@ -44,7 +44,7 @@ fn proofreader(texts: &[String], language: Option<&str>) -> Vec<Vec<RichTextIssu
                 })
                 .collect();
             if let Some(at) = text.find("very very") {
-                issues.push(RichTextIssue::new(at..at + 9, RichTextIssueKind::Grammar).replacements(["very"]));
+                issues.push(RichTextIssue::new(at..at + 9, RichTextIssueKind::Grammar).replacements(["very", ""]));
             }
             // off the text, and within a character: dropped
             issues.push(RichTextIssue::new(text.len()..text.len() + 3, RichTextIssueKind::Style));
@@ -166,6 +166,10 @@ async fn an_editor_with_aids_tells_its_proofreader_and_suggesters_and_writes_the
     let options = options_of(&tester, "form:writing");
     assert_eq!(options["proofread"], true);
     assert_eq!(
+        options["proofreadLimits"],
+        json!({ "texts": 100, "characters": 20_000 })
+    );
+    assert_eq!(
         options["suggesters"],
         json!([
             { "name": "people", "char": "@", "insert": "mention" },
@@ -178,11 +182,12 @@ async fn an_editor_with_aids_tells_its_proofreader_and_suggesters_and_writes_the
     assert!(writing.attribute("data-antilia-rich-text-suggest").is_some());
     let html = writing.html();
     assert!(html.contains("data-text=\"issue-spelling\""), "{html}");
+    assert!(html.contains("data-text=\"issue-delete\""), "{html}");
     assert!(html.contains("data-text=\"suggestions-none\""), "{html}");
     assert!(!html.contains("data-text=\"uploading\""), "{html}");
     // Markdown writes no mentions: its suggester inserts text
     let markdown = options_of(&tester, "form:markdown");
-    assert!(markdown.get("proofread").is_none());
+    assert!(markdown.get("proofread").is_none() && markdown.get("proofreadLimits").is_none());
     assert_eq!(
         markdown["suggesters"],
         json!([{ "name": "people", "char": "@", "insert": "text" }])
@@ -210,7 +215,7 @@ async fn the_proofreader_answers_the_issues_on_the_texts_in_the_code_units_the_b
         json["issues"],
         json!([
             [{ "from": 3, "to": 6, "kind": "spelling", "message": "en-GB", "replacements": ["the"], "rule": "TEH" }],
-            [{ "from": 0, "to": 9, "kind": "grammar", "replacements": ["very"] }],
+            [{ "from": 0, "to": 9, "kind": "grammar", "replacements": ["very", ""] }],
             [],
             [],
         ])
@@ -355,4 +360,58 @@ fn a_suggester_inserts_what_it_is_told() {
     let terms = RichTextSuggester::words("terms", ["Bails"]).insert(RichTextSuggestionInsert::Mention);
     assert_eq!(terms.inserts(), RichTextSuggestionInsert::Mention);
     assert_eq!(terms.trigger(), None);
+}
+
+#[template("templates/rich_text_limited.html")]
+struct LimitedView;
+
+struct LimitedPage;
+
+impl Page for LimitedPage {
+    type Params = ();
+    type State = Writing;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Writing> {
+        Ok(Writing::default())
+    }
+
+    fn build(_writing: &Writing) -> Box<dyn Component<Writing>> {
+        Box::new(LimitedView {
+            text: RichTextEditor::new(lens!(Writing => writing), lens!(Writing => writing_state))
+                .proofreader(proofreader)
+                .most_proofread_texts(300)
+                .most_proofread_characters(30_000),
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_editor_sets_how_many_texts_and_characters_its_proofreader_takes() {
+    let texts = Texts::builder()
+        .add("en", "empty = Nothing")
+        .widget_texts(&["en"])
+        .default_language("en")
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<LimitedPage>("/limited")
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<LimitedPage>(()).await;
+    assert_eq!(
+        options_of(&tester, "text")["proofreadLimits"],
+        json!({ "texts": 300, "characters": 30_000 })
+    );
+    for (texts, status) in [
+        (vec!["a".to_owned(); 300], StatusCode::OK),
+        (vec!["a".to_owned(); 301], StatusCode::BAD_REQUEST),
+        // the most escaped in JSON, within the limit of the body
+        (vec!["\u{1}".repeat(30_000)], StatusCode::OK),
+        (vec!["a".repeat(30_001)], StatusCode::BAD_REQUEST),
+    ] {
+        let (answered, json) = post(&mut tester, "text", "proofread", &json!({ "texts": texts })).await;
+        assert_eq!(answered, status, "{json}");
+    }
 }
