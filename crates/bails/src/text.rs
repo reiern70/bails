@@ -1401,6 +1401,23 @@ impl Args {
         self.args.iter().map(|(name, value)| (name.as_ref(), value))
     }
 
+    /// Puts what `write` gives in place of each moment, those of the texts among the arguments too.
+    #[cfg(feature = "chrono")]
+    pub(crate) fn write_moments(&mut self, write: &dyn Fn(chrono::DateTime<chrono::Utc>) -> Arg) {
+        for (_, arg) in &mut self.args {
+            match &mut arg.0 {
+                ArgValue::Instant(text) => {
+                    // One of a year of more than four digits does not read back, and stays as it is.
+                    if let Ok(moment) = chrono::DateTime::parse_from_rfc3339(text) {
+                        *arg = write(moment.with_timezone(&chrono::Utc));
+                    }
+                }
+                ArgValue::Nested(text) => text.args.write_moments(write),
+                _ => {}
+            }
+        }
+    }
+
     fn has_texts(&self) -> bool {
         self.args
             .iter()
@@ -1411,7 +1428,7 @@ impl Args {
         let mut args = FluentArgs::with_capacity(self.args.len());
         for (name, Arg(value)) in &self.args {
             match value {
-                ArgValue::Text(text) => args.set(name.as_ref(), text.as_str()),
+                ArgValue::Text(text) | ArgValue::Instant(text) => args.set(name.as_ref(), text.as_str()),
                 // `Texts::fill` put the texts in their places.
                 ArgValue::Nested(text) => args.set(name.as_ref(), text.key()),
                 ArgValue::Number(number) => args.set(name.as_ref(), *number),
@@ -1457,6 +1474,8 @@ pub(crate) enum ArgValue {
     Moment(String),
     /// A text looked up as the one it is an argument of (#364).
     Nested(#[serde(with = "nested")] Box<Text>),
+    /// A moment in UTC, `2026-12-31T14:30:00Z`, as RFC 3339 writes it (#1543).
+    Instant(String),
 }
 
 /// The most texts one in another, as arguments, below the outermost one.
@@ -1559,6 +1578,16 @@ impl From<chrono::NaiveTime> for Arg {
 impl From<chrono::NaiveDateTime> for Arg {
     fn from(moment: chrono::NaiveDateTime) -> Self {
         Self(ArgValue::Moment(crate::format::DateTime::from(moment).moment().iso()))
+    }
+}
+
+/// A moment in UTC, `2026-12-31T14:30:00Z`, as RFC 3339 writes it, in every locale: an argument knows no time zone. A
+/// field that has one writes the moments of its validators' errors on its own clock, with
+/// [`ValidationError::with_moments`](crate::form::ValidationError::with_moments).
+#[cfg(feature = "chrono")]
+impl From<chrono::DateTime<chrono::Utc>> for Arg {
+    fn from(moment: chrono::DateTime<chrono::Utc>) -> Self {
+        Self(ArgValue::Instant(crate::form::Convert::to_input(&moment)))
     }
 }
 
@@ -2882,6 +2911,36 @@ title = La dirección de { -brand }
             Arg::from(when),
             Arg(ArgValue::Moment("2026-12-31T14:30:05.25".to_owned()))
         );
+    }
+
+    #[cfg(feature = "chrono")]
+    #[test]
+    fn a_moment_is_an_argument_in_utc_until_a_field_writes_it() {
+        use chrono::{DateTime, Utc};
+        let args = |moment: DateTime<Utc>| {
+            Args::new()
+                .with("at", moment)
+                .with("inner", Text::new("inner").with("at", moment))
+        };
+        let moment: DateTime<Utc> = "2026-12-31T15:30:00+01:00".parse().unwrap();
+        let mut written = args(moment);
+        assert_eq!(
+            written.args[0].1,
+            Arg(ArgValue::Instant("2026-12-31T14:30:00Z".to_owned()))
+        );
+
+        written.write_moments(&|at| at.naive_utc().into());
+        let naive = moment.naive_utc();
+        assert_eq!(
+            written,
+            Args::new()
+                .with("at", naive)
+                .with("inner", Text::new("inner").with("at", naive))
+        );
+
+        let mut far = args(DateTime::<Utc>::MAX_UTC);
+        far.write_moments(&|_| unreachable!());
+        assert_eq!(far, args(DateTime::<Utc>::MAX_UTC));
     }
 
     #[test]
