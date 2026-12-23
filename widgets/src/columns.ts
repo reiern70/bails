@@ -1,13 +1,13 @@
 /*
  * The columns of the data tables of antilia-widgets that the user arranges (#410), Bails' own module: a column moved by
  * the handle of its header, button.antilia-col-mover, dragged by a pointer, a pen or a finger with a marker where it
- * drops, or by the arrow keys, among the columns that move; a column resized by the edge of its header,
+ * drops, or by the arrow keys, or by the header itself, dragged with the mouse (#1559), among the columns that move; a column resized by the edge of its header,
  * .antilia-col-resizer, dragged with a guide and the width shown, or by the arrow keys, keeping the table's width or
  * stretching it, as its data-dt-resize says, never narrower than its data-dt-min-width. A move is sent as the table's
  * action _antilia-move-column, `<from>,<to>`, and the server renders the table again; the widths of the columns as
  * _antilia-resize-columns, `<id>:<pixels>,…`, by the ids of their header cells, data-dt-column-id. It writes no markup:
- * it makes the elements of the drag, the ghost, the marker and the guide, sets their text, classes and the styles of
- * their places, and the widths of the columns. A table of the application's own (#1189), data-antilia-columns="own",
+ * it makes the elements of the drag, the ghost with a copy of the header cell, the marker and the guide, sets their
+ * text, classes and styles, and the widths of the columns. A table of the application's own (#1189), data-antilia-columns="own",
  * gets its handles and edges here too, and the widths its data-antilia-widths says, or, until the user resizes one, the
  * shares its data-antilia-shares does (#1365).
  */
@@ -28,8 +28,21 @@ const FIXED = 'data-antilia-fixed';
 const SVG = 'http://www.w3.org/2000/svg';
 const DOTS = 'M2 2h2v2H2zM6 2h2v2H6zM2 7h2v2H2zM6 7h2v2H6zM2 12h2v2H2zM6 12h2v2H6z';
 
-/** The longest text a column's ghost shows. */
-const GHOST_MOST = 100;
+/** The most elements the copy of a header cell has. */
+const COPY_MOST = 200;
+
+/** What a header cell's copy leaves out: what runs, loads or floats, and the edge that resizes. */
+const NOT_COPIED = 'script, style, link, template, iframe, object, embed, audio, video, dialog, [popover], .antilia-col-resizer';
+
+/** The attributes an HTML element keeps in a header cell's copy: those it is drawn by. */
+const COPIED = new Set(['class', 'type', 'value', 'checked', 'disabled', 'open', 'src', 'srcset', 'sizes', 'alt', 'width',
+	'height', 'dir', 'lang']);
+
+/** The attributes an SVG element loses in a header cell's copy. */
+const SVG_NOT_COPIED = /^(?:id|name|style|tabindex|on.*|data-.*)$/i;
+
+/** What in a header cell the mouse uses itself, so that it does not drag the column. */
+const INTERACTIVE = 'button, input, select, textarea, label, summary, dialog, [popover], [contenteditable], [draggable="true"]';
 
 /** A table's row of header cells. */
 const HEADERS = 'tr.ant-data-table-headers';
@@ -128,6 +141,8 @@ interface Move {
 	table: HTMLTableElement;
 	pointer: number;
 	mover: HTMLElement;
+	/** Whether the handle was pressed, not the header around it. */
+	handle: boolean;
 	from: number;
 	x: number;
 	y: number;
@@ -155,6 +170,8 @@ interface Resize {
 interface Page {
 	document: Document;
 	move: Move | null;
+	/** Whether the click that ends a drag is still to come, which is not one on the header. */
+	dragged: boolean;
 	resize: Resize | null;
 	/** The table and the column whose handle gets the focus back once the server rendered the table again. */
 	refocus: { table: string; column: string; from: number } | null;
@@ -282,18 +299,117 @@ function cellsAt(table: HTMLTableElement, index: number): HTMLTableCellElement[]
 		.filter((cell): cell is HTMLTableCellElement => cell !== undefined);
 }
 
-function startMove(page: Page, event: PointerEvent, mover: HTMLElement): void {
+/** The handle of the column whose header the mouse pressed at `target`, but for what the header has of its own to press. */
+function moverAround(target: Element): HTMLElement | null {
+	const cell = target.closest('th');
+	const table = cell && tableOf(cell);
+	const own = target.closest(INTERACTIVE);
+	if (!cell || !table || (own && cell.contains(own)) || !columnCells(table).includes(cell)) {
+		return null;
+	}
+	return cell.querySelector<HTMLElement>(MOVER);
+}
+
+/** Whether `target` is in the header of a column of a table. */
+function inHeader(target: Element): boolean {
+	const cell = target.closest('th');
+	const table = cell && tableOf(cell);
+	return !!table && columnCells(table).includes(cell);
+}
+
+/**
+ * A copy of `source` as it is drawn, by its computed styles, without what is not shown, ids, names, links and handlers;
+ * null for what it leaves out. `room` counts the elements it may still have.
+ */
+function drawn(source: Element, view: Window, room: { left: number }): HTMLElement | SVGElement | null {
+	const styles = view.getComputedStyle(source);
+	if (room.left <= 0 || styles.display === 'none' || source.matches(NOT_COPIED)) {
+		return null;
+	}
+	room.left--;
+	const svg = source.namespaceURI === SVG;
+	// A custom element's copy would run its code.
+	const custom = !svg && (source.localName.includes('-') || source.hasAttribute('is'));
+	const copy = (custom ? source.ownerDocument.createElement('span') : source.cloneNode(false)) as HTMLElement | SVGElement;
+	if (custom) {
+		copy.setAttribute('class', source.getAttribute('class') ?? '');
+	}
+	for (const { name } of Array.from(copy.attributes)) {
+		if (svg ? SVG_NOT_COPIED.test(name) : !COPIED.has(name)) {
+			copy.removeAttribute(name);
+		}
+	}
+	for (const name of Array.from(styles)) {
+		copy.style.setProperty(name, styles.getPropertyValue(name));
+	}
+	for (const [name, value] of [['pointer-events', 'none'], ['animation', 'none'], ['transition', 'none'],
+		['view-transition-name', 'none']]) {
+		copy.style.setProperty(name, value);
+	}
+	for (const child of Array.from(source.childNodes)) {
+		if (child.nodeType === Node.TEXT_NODE) {
+			copy.append(child.nodeValue ?? '');
+		} else if (child.nodeType === Node.ELEMENT_NODE) {
+			const inner = drawn(child as Element, view, room);
+			if (inner) {
+				copy.append(inner);
+			}
+		}
+	}
+	if (source instanceof HTMLSelectElement && copy instanceof HTMLSelectElement) {
+		copy.selectedIndex = source.selectedIndex;
+	}
+	return copy;
+}
+
+/** The colors drawn behind `cell`, the nearest first, down to one that hides those below. */
+function behind(cell: Element, view: Window): string[] {
+	const colors: string[] = [];
+	for (let around = cell.parentElement; around; around = around.parentElement) {
+		const color = view.getComputedStyle(around).backgroundColor;
+		if (color === 'transparent' || /^rgba\(.*, 0\)$|\/ 0\)$/.test(color)) {
+			continue;
+		}
+		colors.push(color);
+		if (!color.startsWith('rgba(') && !color.includes('/')) {
+			return colors;
+		}
+	}
+	return [...colors, 'Canvas'];
+}
+
+/** Fills `ghost` with a copy of the header cell `cell`, of its size and its colors, which takes no part in the page. */
+function showCopy(ghost: HTMLElement, cell: HTMLTableCellElement, view: Window): void {
+	ghost.inert = true;
+	ghost.setAttribute('aria-hidden', 'true');
+	const { width, height } = cell.getBoundingClientRect();
+	const colors = behind(cell, view);
+	ghost.style.width = px(width);
+	ghost.style.backgroundColor = colors.pop()!;
+	ghost.style.backgroundImage = colors.map((color) => `linear-gradient(${color}, ${color})`).join(', ');
+	const copy = drawn(cell, view, { left: COPY_MOST });
+	if (copy) {
+		// The cell may stick to its table's top, or be of another size by its borders.
+		Object.assign(copy.style, { display: 'table-cell', position: 'static', boxSizing: 'border-box', minWidth: '0',
+			maxWidth: 'none', width: px(width), height: px(height) });
+		ghost.append(copy);
+	}
+}
+
+function startMove(page: Page, event: PointerEvent, mover: HTMLElement, handle: boolean): void {
 	const table = tableOf(mover);
 	const cell = mover.closest('th');
 	const from = table && cell ? columnCells(table).indexOf(cell) : -1;
 	if (!table || from < 0) {
 		return;
 	}
-	event.preventDefault();
-	mover.focus();
-	mover.setPointerCapture?.(event.pointerId);
-	page.move = { table, pointer: event.pointerId, mover, from, x: event.clientX, y: event.clientY, dragging: false,
-		to: null, ghost: null, marker: null };
+	if (handle) {
+		event.preventDefault();
+		mover.focus();
+		mover.setPointerCapture?.(event.pointerId);
+	}
+	page.move = { table, pointer: event.pointerId, mover, handle, from, x: event.clientX, y: event.clientY,
+		dragging: false, to: null, ghost: null, marker: null };
 }
 
 function dragMove(page: Page, event: PointerEvent): void {
@@ -303,13 +419,20 @@ function dragMove(page: Page, event: PointerEvent): void {
 		if (Math.abs(event.clientX - move.x) < SLACK && Math.abs(event.clientY - move.y) < SLACK) {
 			return;
 		}
-		move.dragging = true;
-		table.classList.add('antilia-col-dragging');
 		const cell = columnCells(table)[move.from];
-		cellsAt(table, cell.cellIndex).forEach((each) => each.classList.add('antilia-col-moving'));
+		// The button may have been let go outside the window, or the table drawn again.
+		if (!cell || (!move.handle && (event.buttons === 0 || !move.mover.isConnected))) {
+			endMove(page, false);
+			return;
+		}
+		if (!move.handle) {
+			move.mover.setPointerCapture?.(move.pointer);
+		}
+		move.dragging = true;
 		move.ghost = made(page, table, 'antilia-col-move-ghost');
-		move.ghost.textContent = (cell.querySelector('.ant-data-table-sort-title')
-			?? (table.matches(OWN) ? cell : null))?.textContent?.trim().slice(0, GHOST_MOST) ?? '';
+		showCopy(move.ghost, cell, page.document.defaultView!);
+		table.classList.add('antilia-col-dragging');
+		cellsAt(table, cell.cellIndex).forEach((each) => each.classList.add('antilia-col-moving'));
 		move.marker = made(page, table, 'antilia-col-drop-marker');
 	}
 	const view = page.document.defaultView!;
@@ -343,6 +466,7 @@ function endMove(page: Page, drop: boolean): void {
 		return;
 	}
 	page.move = null;
+	page.dragged = move.dragging;
 	const { table } = move;
 	if (move.mover.hasPointerCapture?.(move.pointer)) {
 		move.mover.releasePointerCapture(move.pointer);
@@ -1169,9 +1293,10 @@ function start(document: Document): void {
 		return;
 	}
 	started.add(document);
-	const page: Page = { document, move: null, resize: null, refocus: null, waiting: new Map(),
+	const page: Page = { document, move: null, dragged: false, resize: null, refocus: null, waiting: new Map(),
 		sent: new Map(), firing: null, contents: new Map() };
 	document.addEventListener('pointerdown', (event) => {
+		page.dragged = false;
 		const target = event.target instanceof Element ? event.target : null;
 		if (event.button !== 0 || !target || page.move || page.resize) {
 			return;
@@ -1179,9 +1304,26 @@ function start(document: Document): void {
 		const mover = target.closest<HTMLElement>(MOVER);
 		const resizer = target.closest<HTMLElement>(RESIZER);
 		if (mover && tableOf(mover)) {
-			startMove(page, event, mover);
+			startMove(page, event, mover, true);
 		} else if (resizer && tableOf(resizer)) {
 			startResize(page, event, resizer);
+		} else if (event.pointerType === 'mouse' && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+			const around = moverAround(target);
+			if (around) {
+				startMove(page, event, around, false);
+			}
+		}
+	});
+	// The browser's own drag, of a header's link, would end the column's.
+	document.addEventListener('dragstart', (event) => {
+		const target = event.target instanceof Element ? event.target : (event.target as Node | null)?.parentElement;
+		if (target && !target.closest('[draggable="true"]') && inHeader(target)) {
+			event.preventDefault();
+		}
+	});
+	document.addEventListener('selectstart', (event) => {
+		if (page.move) {
+			event.preventDefault();
 		}
 	});
 	document.addEventListener('pointermove', (event) => {
@@ -1214,8 +1356,14 @@ function start(document: Document): void {
 			keyResize(page, event, target as HTMLElement);
 		}
 	});
-	// A handle's click is not the header cell's own, which may sort the table.
+	// A handle's click, or a drag's, is not the header cell's own, which may sort the table.
 	document.addEventListener('click', (event) => {
+		if (page.dragged && event.detail > 0) {
+			page.dragged = false;
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			return;
+		}
 		const handle = event.target instanceof Element ? event.target.closest(`${MOVER}, ${RESIZER}`) : null;
 		if (handle && tableOf(handle)?.matches(OWN)) {
 			event.stopPropagation();

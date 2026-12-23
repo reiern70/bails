@@ -608,35 +608,54 @@ impl Tab {
     ///
     /// When there is no such element with a box within [`PATIENCE`](crate::PATIENCE).
     pub async fn drag(&self, selector: &str, x: f64, y: f64) {
+        let at = self.drag_and_hold(selector, x, y).await;
+        self.drop_at(at).await;
+    }
+
+    /// Drags as [`drag`](Self::drag) does, and holds the button: gives the point where [`drop_at`](Self::drop_at)
+    /// releases it.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such element with a box within [`PATIENCE`](crate::PATIENCE).
+    pub async fn drag_and_hold(&self, selector: &str, x: f64, y: f64) -> Point {
         const MOVES: u32 = 5;
         let from = self.middle(selector).await;
         let at = |step: u32| Point {
             x: from.x + x * f64::from(step) / f64::from(MOVES),
             y: from.y + y * f64::from(step) / f64::from(MOVES),
         };
-        let mouse = |kind: DispatchMouseEventType, point: Point, buttons: i64| {
-            DispatchMouseEventParams::builder()
-                .r#type(kind)
-                .x(point.x)
-                .y(point.y)
-                .button(MouseButton::Left)
-                .buttons(buttons)
-                .click_count(1)
-                .build()
-                .expect("a mouse event has its type and its point")
-        };
-        let mut events = vec![
-            mouse(DispatchMouseEventType::MouseMoved, from, 0),
-            mouse(DispatchMouseEventType::MousePressed, from, 1),
-        ];
-        events.extend((1..=MOVES).map(|step| mouse(DispatchMouseEventType::MouseMoved, at(step), 1)));
-        events.push(mouse(DispatchMouseEventType::MouseReleased, at(MOVES), 0));
-        for event in events {
-            self.page
-                .execute(event)
-                .await
-                .unwrap_or_else(|error| panic!("cannot drag `{selector}`: {error}"));
+        self.left_button(DispatchMouseEventType::MouseMoved, from, 0).await;
+        self.left_button(DispatchMouseEventType::MousePressed, from, 1).await;
+        for step in 1..=MOVES {
+            self.left_button(DispatchMouseEventType::MouseMoved, at(step), 1).await;
         }
+        at(MOVES)
+    }
+
+    /// Releases the mouse's left button at `point`, where a drag holds it.
+    ///
+    /// # Panics
+    ///
+    /// When the browser refuses the event.
+    pub async fn drop_at(&self, point: Point) {
+        self.left_button(DispatchMouseEventType::MouseReleased, point, 0).await;
+    }
+
+    async fn left_button(&self, kind: DispatchMouseEventType, point: Point, buttons: i64) {
+        let event = DispatchMouseEventParams::builder()
+            .r#type(kind)
+            .x(point.x)
+            .y(point.y)
+            .button(MouseButton::Left)
+            .buttons(buttons)
+            .click_count(1)
+            .build()
+            .expect("a mouse event has its type and its point");
+        self.page
+            .execute(event)
+            .await
+            .unwrap_or_else(|error| panic!("cannot drag at {point:?}: {error}"));
     }
 
     /// Presses the mouse's left button on the middle of the element `selector` names, scrolled into view, and holds

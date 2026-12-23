@@ -57,14 +57,9 @@ table .antilia-col-moving {
 .antilia-col-move-ghost {
 	position: absolute;
 	z-index: 1001;
-	padding: 0.3em 0.6em;
-	border-radius: var(--antilia-look-radius-sm, 0.2em);
-	background: var(--antilia-theme-primary, #c2410c);
-	color: var(--antilia-theme-on-primary, #fff);
-	font-weight: 600;
-	white-space: nowrap;
+	display: table;
+	border-spacing: 0;
 	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-	opacity: 0.9;
 	pointer-events: none;
 }
 
