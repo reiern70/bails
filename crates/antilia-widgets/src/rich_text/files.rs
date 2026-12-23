@@ -25,10 +25,16 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 use super::markdown::Kind;
-use super::{RichTextFormat, RichTextState};
+use super::{
+    RichTextFileFormat, RichTextFormat, RichTextImageFormat, RichTextOwnAttachmentFormat, RichTextOwnImageType,
+    RichTextState,
+};
 
 /// How many of an image's first bytes its type and its size are read from.
 pub(super) const HEAD_BYTES: u64 = 1024 * 1024;
+
+/// How many of the first bytes of a file attached a format of the application's own is given.
+const FORMAT_HEAD_BYTES: u64 = 4096;
 
 /// How many addresses of each kind an editor knows at most.
 const MOST_KNOWN: usize = 512;
@@ -59,11 +65,24 @@ pub enum RichTextImageType {
     Webp,
     /// AVIF.
     Avif,
+    /// One of the application's own, made by [`own`](Self::own), which no serializer writes.
+    #[serde(skip)]
+    Own(RichTextOwnImageType),
 }
 
 impl RichTextImageType {
-    /// Every type, in the order the messages name them.
+    /// Every built-in type, in the order the messages name them.
     pub const ALL: [Self; 5] = [Self::Png, Self::Jpeg, Self::Gif, Self::Webp, Self::Avif];
+
+    /// The type `format`, of the application's own.
+    ///
+    /// # Panics
+    ///
+    /// When its media type is not `image/` and lowercase letters, digits, `.`, `+` and `-`, 40 at most, or its
+    /// extension is not lowercase letters and digits, 10 at most.
+    pub fn own(format: &'static dyn RichTextImageFormat) -> Self {
+        Self::Own(RichTextOwnImageType::new(format))
+    }
 
     /// Its media type, `image/png`.
     pub fn mime(self) -> &'static str {
@@ -73,6 +92,7 @@ impl RichTextImageType {
             Self::Gif => "image/gif",
             Self::Webp => "image/webp",
             Self::Avif => "image/avif",
+            Self::Own(own) => own.mime(),
         }
     }
 
@@ -84,6 +104,7 @@ impl RichTextImageType {
             Self::Gif => "gif",
             Self::Webp => "webp",
             Self::Avif => "avif",
+            Self::Own(own) => own.extension(),
         }
     }
 
@@ -95,10 +116,19 @@ impl RichTextImageType {
             Self::Gif => "GIF",
             Self::Webp => "WebP",
             Self::Avif => "AVIF",
+            Self::Own(own) => own.name(),
         }
     }
 
-    /// The type `head`, an image's first bytes, shows; `None` for none of these.
+    /// Whether the image whose first bytes are `head` is of the type.
+    pub(super) fn matches(self, head: &[u8]) -> bool {
+        match self {
+            Self::Own(own) => own.matches(head),
+            _ => Self::detect(head) == Some(self),
+        }
+    }
+
+    /// The built-in type `head`, an image's first bytes, shows; `None` for none of these.
     pub fn detect(head: &[u8]) -> Option<Self> {
         if head.starts_with(b"\x89PNG\r\n\x1a\n") {
             Some(Self::Png)
@@ -126,6 +156,7 @@ impl RichTextImageType {
             Self::Jpeg => jpeg(head)?,
             Self::Webp => webp(head)?,
             Self::Avif => avif(head)?,
+            Self::Own(own) => own.dimensions(head).map(|found| (found.width, found.height))?,
         };
         (width > 0 && height > 0).then_some(RichTextImageDimensions { width, height })
     }
@@ -254,10 +285,13 @@ pub enum RichTextAttachmentFormat {
     Csv,
     /// Markdown.
     Md,
+    /// One of the application's own, made by [`own`](Self::own), which no serializer writes.
+    #[serde(skip)]
+    Own(RichTextOwnAttachmentFormat),
 }
 
 impl RichTextAttachmentFormat {
-    /// Every format, in the order the messages name them.
+    /// Every built-in format, in the order the messages name them.
     pub const ALL: [Self; 10] = [
         Self::Pdf,
         Self::Docx,
@@ -270,6 +304,16 @@ impl RichTextAttachmentFormat {
         Self::Csv,
         Self::Md,
     ];
+
+    /// The format `format`, of the application's own.
+    ///
+    /// # Panics
+    ///
+    /// When its media type is not lowercase letters, `/` and lowercase letters, digits, `.`, `+` and `-`, 80 at most,
+    /// or its extension is not lowercase letters and digits, 10 at most.
+    pub fn own(format: &'static dyn RichTextFileFormat) -> Self {
+        Self::Own(RichTextOwnAttachmentFormat::new(format))
+    }
 
     /// The extension of its files, `pdf`, which the class of its link in the text names.
     pub fn extension(self) -> &'static str {
@@ -284,6 +328,7 @@ impl RichTextAttachmentFormat {
             Self::Txt => "txt",
             Self::Csv => "csv",
             Self::Md => "md",
+            Self::Own(own) => own.extension(),
         }
     }
 
@@ -300,6 +345,7 @@ impl RichTextAttachmentFormat {
             Self::Txt => "text/plain",
             Self::Csv => "text/csv",
             Self::Md => "text/markdown",
+            Self::Own(own) => own.mime(),
         }
     }
 
@@ -316,15 +362,65 @@ impl RichTextAttachmentFormat {
             Self::Txt => "TXT",
             Self::Csv => "CSV",
             Self::Md => "MD",
+            Self::Own(own) => own.name(),
         }
     }
 
-    /// Whether a browser shows a file of the format rather than saving it: PDF and plain text.
+    /// Whether a browser shows a file of the format rather than saving it: PDF, plain text, and those of the
+    /// application's own that say so.
     pub fn is_inline(self) -> bool {
-        matches!(self, Self::Pdf | Self::Txt)
+        match self {
+            Self::Own(own) => own.is_inline(),
+            _ => matches!(self, Self::Pdf | Self::Txt),
+        }
     }
 
-    /// The format of a file whose bytes are of `kind`, named `name`; `None` for none of these.
+    /// The format of `file` among `formats`: the first of the application's own whose signature it has; else the
+    /// built-in one its bytes show, but a text goes to the format of the application's own of its extension first; else
+    /// the first of the application's own without a signature that takes it.
+    pub(super) fn among(formats: &[Self], file: &UploadedFile) -> io::Result<Option<Self>> {
+        let own = |signed: bool| {
+            formats.iter().filter_map(move |format| match format {
+                Self::Own(own) if own.has_signature() == signed => Some(*own),
+                _ => None,
+            })
+        };
+        let head = if formats.iter().any(|format| matches!(format, Self::Own(_))) {
+            head_of(file, FORMAT_HEAD_BYTES)?
+        } else {
+            Vec::new()
+        };
+        for format in own(true) {
+            if format.matches(&head, file)? {
+                return Ok(Some(Self::Own(format)));
+            }
+        }
+        let built_in = Self::detect(file.file_type(), file.file_name()).filter(|format| formats.contains(format));
+        if built_in.is_some() && file.file_type() != Some(FileType::Text) {
+            return Ok(built_in);
+        }
+        let extension = file
+            .file_name()
+            .rsplit_once('.')
+            .map(|(_, extension)| extension.to_ascii_lowercase())
+            .unwrap_or_default();
+        for format in own(false).filter(|format| format.extension() == extension) {
+            if format.matches(&head, file)? {
+                return Ok(Some(Self::Own(format)));
+            }
+        }
+        if built_in.is_some() {
+            return Ok(built_in);
+        }
+        for format in own(false).filter(|format| format.extension() != extension) {
+            if format.matches(&head, file)? {
+                return Ok(Some(Self::Own(format)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The built-in format of a file whose bytes are of `kind`, named `name`; `None` for none of these.
     pub fn detect(kind: Option<FileType>, name: &str) -> Option<Self> {
         let extension = name
             .rsplit_once('.')

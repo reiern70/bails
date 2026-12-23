@@ -11,6 +11,7 @@ mod highlight;
 mod json;
 mod languagetool;
 mod markdown;
+mod own;
 mod view;
 mod writing;
 
@@ -42,6 +43,9 @@ pub use languagetool::{
     LANGUAGETOOL_PUBLIC_API, LanguageTool, LanguageToolClient, LanguageToolForm, LanguageToolProofreader,
 };
 pub use markdown::{CleanedMarkdown, MarkdownPolicy, MarkdownSanitizer};
+pub use own::{
+    RichTextFileFormat, RichTextImageFormat, RichTextOwnAttachmentFormat, RichTextOwnColor, RichTextOwnImageType,
+};
 pub use view::RichTextView;
 pub use writing::{
     MOST_PROOFREAD_CHARACTERS, MOST_PROOFREAD_TEXTS, MOST_SUGGEST_QUERY, MOST_SUGGESTIONS, RichTextIssue,
@@ -316,7 +320,7 @@ pub(crate) fn mention_id(value: &str) -> bool {
             .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '@' | ':' | '+' | '-'))
 }
 
-/// The colors of text, each a class of Advanced Widgets' style sheet.
+/// The colors of text, each a class of Advanced Widgets' style sheet, or of the application's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[allow(missing_docs)]
@@ -333,10 +337,13 @@ pub enum RichTextColor {
     Indigo,
     Purple,
     Pink,
+    /// One of the application's own, which no serializer writes.
+    #[serde(skip)]
+    Own(RichTextOwnColor),
 }
 
 impl RichTextColor {
-    /// The palette, in its order.
+    /// The palette of Advanced Widgets, in its order.
     pub const ALL: [Self; 12] = [
         Self::Gray,
         Self::Brown,
@@ -367,11 +374,12 @@ impl RichTextColor {
             Self::Indigo => "antilia-color-indigo",
             Self::Purple => "antilia-color-purple",
             Self::Pink => "antilia-color-pink",
+            Self::Own(color) => color.class(),
         }
     }
 }
 
-/// The colors behind text, each a class of Advanced Widgets' style sheet.
+/// The colors behind text, each a class of Advanced Widgets' style sheet, or of the application's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[allow(missing_docs)]
@@ -388,10 +396,13 @@ pub enum RichTextBackground {
     Blue,
     Purple,
     Pink,
+    /// One of the application's own, which no serializer writes.
+    #[serde(skip)]
+    Own(RichTextOwnColor),
 }
 
 impl RichTextBackground {
-    /// The palette, in its order.
+    /// The palette of Advanced Widgets, in its order.
     pub const ALL: [Self; 12] = [
         Self::Gray,
         Self::Brown,
@@ -422,6 +433,7 @@ impl RichTextBackground {
             Self::Blue => "antilia-background-blue",
             Self::Purple => "antilia-background-purple",
             Self::Pink => "antilia-background-pink",
+            Self::Own(color) => color.class(),
         }
     }
 }
