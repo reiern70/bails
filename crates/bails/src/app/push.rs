@@ -402,7 +402,9 @@ impl Hub {
         let session: Vec<u64> = state.connections.of(&session).map(|(id, _)| id).collect();
         let over = (session.len() + 1).saturating_sub(self.per_session);
         for id in session.into_iter().take(over) {
-            if let Some(held) = self.remove(&mut state, id, Some(ConnectionEnd::Limit)) {
+            // The page's own last one, which broke unseen, is not the page's end.
+            let own = state.connections.held.get(&id).map(|held| &held.subscriber.page) == Some(&subscriber.page);
+            if let Some(held) = self.remove(&mut state, id, (!own).then_some(ConnectionEnd::Limit)) {
                 held.mailbox.end();
             }
         }
@@ -1224,6 +1226,7 @@ mod tests {
     use std::task::Wake;
 
     use super::*;
+    use crate::lifecycle::{ConnectionListener, Named};
 
     #[test]
     fn a_push_reaches_the_hub_only_when_its_redirect_goes_to_a_path_or_an_allowed_origin() {
@@ -1543,6 +1546,41 @@ mod tests {
         drop(three);
         assert_eq!(hub.len(), 2, "a dropped connection leaves the hub");
         assert!(hub.connect(subscriber("cid", "1", &["t"]), None).is_ok());
+    }
+
+    #[test]
+    fn a_page_that_takes_the_place_of_its_own_broken_connection_is_not_told_gone() {
+        #[derive(Default)]
+        struct Heard(Mutex<Vec<Option<ConnectionEnd>>>);
+        impl ConnectionListener for Arc<Heard> {
+            fn opened(&self, _page: &PageConnection) {
+                self.0.lock().unwrap().push(None);
+            }
+            fn ended(&self, _page: &PageConnection, end: ConnectionEnd) {
+                self.0.lock().unwrap().push(Some(end));
+            }
+        }
+        let heard = Arc::new(Heard::default());
+        let listener = Named::new::<Arc<Heard>>(Box::new(Arc::clone(&heard)));
+        let connections = connections::Connections::new(vec![listener], false, Duration::from_secs(60));
+        let hub = Arc::new(Hub::new(1, 100, 0).heard_by(connections));
+        let connect = |page: &str| {
+            let mut subscriber = subscriber("ana", page, &["people"]);
+            subscriber.about = Some(PageConnection::new(
+                subscriber.session.clone(),
+                subscriber.page.clone(),
+                (std::any::TypeId::of::<()>(), "Page", "/".into()),
+                subscriber.topics.iter().cloned().collect(),
+                false,
+            ));
+            hub.connect(subscriber, None).ok().unwrap()
+        };
+        let broken = connect("1");
+        let _again = connect("1");
+        drop(broken);
+        assert_eq!(*heard.0.lock().unwrap(), [None]);
+        let _other = connect("2");
+        assert_eq!(*heard.0.lock().unwrap(), [None, Some(ConnectionEnd::Limit), None]);
     }
 
     #[test]
