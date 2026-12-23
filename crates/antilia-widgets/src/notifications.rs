@@ -72,8 +72,8 @@ use bails::form::{Level, Message, MessageFilter};
 use bails::handle::Address;
 use bails::html::{HtmlWriter, TrustedHtml};
 use bails::{
-    Announcement, Child, Component, ComponentPath, Error, ErrorKind, EventContext, Form, Head, Markup, Model, Named,
-    RenderContext, Result, Template,
+    AjaxAnswer, Announcement, Child, Component, ComponentPath, Error, ErrorKind, EventContext, Form, Handle, Head,
+    Markup, Model, Named, RenderContext, Result, Template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -252,7 +252,7 @@ pub trait NotifyExt {
     /// as [`EventContext::call`] does, unless the handler sends the browser elsewhere.
     fn notify_with(&mut self, notification: Notification);
 
-    /// Shows `notification` in the [`Notifications`] `component`, named by its path or its [`Handle`](bails::Handle)
+    /// Shows `notification` in the [`Notifications`] `component`, named by its path or its [`Handle`]
     /// (#1377) as [`EventContext::add`] takes it, in place of the page's: the server writes it in the Ajax answer,
     /// which renders that component again (#478).
     fn notify_in(&mut self, component: impl Named, notification: Notification);
@@ -640,6 +640,9 @@ impl<S> Notifications<S> {
     /// The same, showing every feedback message of the page (#9) as a notification, titled by its level, in place of
     /// a [`FeedbackPanel`](bails::FeedbackPanel). Those a visible panel of the page shows in the same answer, such as
     /// one of a form in a dialog, are left out (#1211).
+    ///
+    /// In an application that [announces its Ajax answers](bails::AppBuilder::announce_ajax_answers), an answer whose
+    /// event left messages the notifications show renders them, without the handler adding them (#1528).
     pub fn feedback(mut self) -> Self {
         self.feedback = Some(Feedback::All);
         self
@@ -647,7 +650,7 @@ impl<S> Notifications<S> {
 
     /// The same, showing as notifications the feedback messages of `component` and of every component in it, as
     /// [`FeedbackPanel::within`](bails::FeedbackPanel::within) does: `feedback_within("form")`. It is named by its path
-    /// from the parent of the notifications, or by its [`Handle`](bails::Handle), the nearest to them that carries it
+    /// from the parent of the notifications, or by its [`Handle`], the nearest to them that carries it
     /// (#1377).
     pub fn feedback_within(mut self, component: impl Named) -> Self {
         self.feedback = Some(Feedback::Within(component.address()));
@@ -723,12 +726,40 @@ impl<S> Notifications<S> {
 
     /// The feedback messages to show.
     fn messages(&self, cx: &RenderContext<'_>, markup: &Markup) -> Result<Vec<Message>> {
-        let messages = cx.feedback().messages();
-        let mut shown: Vec<Message> = match &self.feedback {
+        let taken = Taken {
+            feedback: self.feedback.as_ref(),
+            without: &self.without,
+            filter: &self.taken,
+        };
+        let find = |handle: &Handle| cx.path_of(handle);
+        let shown = taken.of(cx.feedback().messages(), cx.path(), markup.location(), &find)?;
+        cx.messages_no_panel_shows(shown)
+    }
+}
+
+/// Which of the feedback messages the notifications show, but for those a panel does.
+struct Taken<'a> {
+    feedback: Option<&'a Feedback>,
+    without: &'a [Address],
+    filter: &'a MessageFilter,
+}
+
+impl Taken<'_> {
+    /// Those of `messages`, for the notifications at `path`, which an error says are at `location`; `find` gives the
+    /// path of the component that carries a handle.
+    fn of(
+        &self,
+        messages: &[Message],
+        path: &ComponentPath,
+        location: &str,
+        find: &dyn Fn(&Handle) -> Result<ComponentPath>,
+    ) -> Result<Vec<Message>> {
+        let target = |component, what| Self::target(path, location, component, what, find);
+        let mut shown: Vec<Message> = match self.feedback {
             None => return Ok(Vec::new()),
             Some(Feedback::All) => messages.to_vec(),
             Some(Feedback::Within(component)) => {
-                let target = Self::target(cx, markup, component, "show the feedback within")?;
+                let target = target(component, "show the feedback within")?;
                 messages
                     .iter()
                     .filter(|message| message.path().is_within(&target))
@@ -736,20 +767,26 @@ impl<S> Notifications<S> {
                     .collect()
             }
         };
-        for component in &self.without {
-            let target = Self::target(cx, markup, component, "leave out the feedback of")?;
+        for component in self.without {
+            let target = target(component, "leave out the feedback of")?;
             shown.retain(|message| !message.path().is_within(&target));
         }
-        shown.retain(|message| self.taken.takes(message));
-        cx.messages_no_panel_shows(shown)
+        shown.retain(|message| self.filter.takes(message));
+        Ok(shown)
     }
 
-    fn target(cx: &RenderContext<'_>, markup: &Markup, component: &Address, what: &str) -> Result<ComponentPath> {
+    fn target(
+        path: &ComponentPath,
+        location: &str,
+        component: &Address,
+        what: &str,
+        find: &dyn Fn(&Handle) -> Result<ComponentPath>,
+    ) -> Result<ComponentPath> {
         let relative = match component {
             Address::Path(relative) => relative,
-            Address::Handle(handle) => return cx.path_of(handle),
+            Address::Handle(handle) => return find(handle),
         };
-        let mut target = cx.path().parent().unwrap_or_default();
+        let mut target = path.parent().unwrap_or_default();
         for segment in relative
             .split(ComponentPath::SEPARATOR)
             .filter(|_| !relative.is_empty())
@@ -757,10 +794,7 @@ impl<S> Notifications<S> {
             target.push(segment).map_err(|error| {
                 Error::new(
                     ErrorKind::Internal,
-                    format!(
-                        "the Notifications at {} {what} `{relative}`, which is no path: {error}",
-                        markup.location()
-                    ),
+                    format!("the Notifications at {location} {what} `{relative}`, which is no path: {error}"),
                 )
             })?;
         }
@@ -962,6 +996,8 @@ impl<S> Notifications<S> {
         let mut shown: Vec<Shown> = self
             .showing
             .as_ref()
+            // Those of the state are on the page already when it renders for the event's messages alone (#1528).
+            .filter(|_| !cx.is_added_for_messages())
             .map(|of| of(state))
             .unwrap_or_default()
             .into_iter()
@@ -1150,7 +1186,8 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
         visit(DISMISS, Child::borrowed(&form, dismiss_markup()))
     }
 
-    /// A handler that sends a notification has them render again in the Ajax answer that keeps the page (#405).
+    /// A handler that sends a notification has them render again in the Ajax answer that keeps the page (#405), and so
+    /// does an event that left feedback they show (#1528).
     fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
         announcement.hear(|_: &Kept, _: &mut S, cx: &mut EventContext<'_>| {
             if cx.keeps_page() {
@@ -1158,6 +1195,21 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
             }
             Ok(())
         });
+        if let Some(feedback) = &self.feedback {
+            announcement.hear(|_: &AjaxAnswer, _: &mut S, cx: &mut EventContext<'_>| {
+                let (feedback, without, filter) = (feedback.clone(), self.without.clone(), self.taken.clone());
+                cx.add_self_for_messages(move |left| {
+                    let taken = Taken {
+                        feedback: Some(&feedback),
+                        without: &without,
+                        filter: &filter,
+                    };
+                    let find = |handle: &Handle| left.path_of(handle);
+                    taken.of(left.messages(), left.path(), left.path().as_str(), &find)
+                });
+                Ok(())
+            });
+        }
     }
 
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {

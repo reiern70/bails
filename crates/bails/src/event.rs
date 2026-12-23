@@ -18,6 +18,7 @@ use crate::app::{Exchange, accept_language};
 use crate::client_info::ClientInfo;
 use crate::cookie::Cookie;
 use crate::download::{Download, Ordered};
+use crate::form::{EventMessages, MessagesOf};
 use crate::form::{Feedback, Level, Message, MessageText, UploadedFiles, ValidationError};
 use crate::given::{self, Gifts};
 use crate::handle::{Address, Handle, Named};
@@ -303,6 +304,8 @@ pub struct EventContext<'r> {
     by_handle: ByHandle,
     /// The visits asked for (#1378): the components they start below, and their visitors.
     visits: Vec<(Address, AnswerVisitor)>,
+    /// The components to render when the event left messages of theirs that no panel shows (#1528).
+    for_messages: Vec<(ComponentPath, MessagesOf)>,
     /// Where the components added the page lacks go (#409), all named by their paths.
     places: Vec<Placed>,
     /// The components whose elements leave the page (#1393).
@@ -505,6 +508,8 @@ pub(crate) struct Requested {
     pub(crate) by_handle: ByHandle,
     /// The visits of the new version's components (#1378).
     pub(crate) visits: Vec<(Address, AnswerVisitor)>,
+    /// The components to render when the event left messages of theirs that no panel shows (#1528).
+    pub(crate) for_messages: Vec<(ComponentPath, MessagesOf)>,
     /// Where the components the page lacks go (#409), all named by their paths.
     pub(crate) places: Vec<Placed>,
     /// The components whose elements leave the page (#1393).
@@ -568,6 +573,7 @@ impl<'r> EventContext<'r> {
             updates: Vec::new(),
             by_handle: ByHandle::default(),
             visits: Vec::new(),
+            for_messages: Vec::new(),
             places: Vec::new(),
             removals: Vec::new(),
             focus: None,
@@ -1229,6 +1235,34 @@ impl<'r> EventContext<'r> {
     /// `cx.add(cx.path().clone())`, wherever the component is.
     pub fn add_self(&mut self) {
         self.add(self.path.clone());
+    }
+
+    /// [Adds](Self::add_self) the component whose event runs, or that hears what was announced, only when the event left
+    /// messages it shows: when some of those `messages` gives of the event's are shown by no visible
+    /// [`FeedbackPanel`](crate::FeedbackPanel) the Ajax answer renders (#1528), as
+    /// [`RenderContext::messages_no_panel_shows`](crate::RenderContext::messages_no_panel_shows) tells while it renders.
+    ///
+    /// ```
+    /// use bails::form::EventMessages;
+    /// use bails::{AjaxAnswer, ComponentExt, Label};
+    ///
+    /// # struct Shop;
+    /// let status = Label::new(|_: &Shop| "")
+    ///     .with_markup_id()
+    ///     .on_announce(|_: &AjaxAnswer, _: &mut Shop, cx| {
+    ///         cx.add_self_for_messages(|left: &EventMessages<'_>| Ok(left.messages().to_vec()));
+    ///     });
+    /// ```
+    ///
+    /// It is decided once the handler, the listeners of announcements and the application's Ajax listeners are done,
+    /// so the panels they add count, whatever their order. It does not [keep the page](Self::keep_page) by itself. A
+    /// component the answer renders only for it knows by
+    /// [`RenderContext::is_added_for_messages`](crate::RenderContext::is_added_for_messages).
+    pub fn add_self_for_messages(
+        &mut self,
+        messages: impl Fn(&EventMessages<'_>) -> Result<Vec<Message>> + Send + Sync + 'static,
+    ) {
+        self.for_messages.push((self.path.clone(), Box::new(messages)));
     }
 
     /// [Adds](Self::add) the component at `path`, whose element the page may not have yet, as a component the
@@ -2070,6 +2104,7 @@ impl<'r> EventContext<'r> {
             updates: std::mem::take(&mut self.updates),
             by_handle: std::mem::take(&mut self.by_handle),
             visits: std::mem::take(&mut self.visits),
+            for_messages: std::mem::take(&mut self.for_messages),
             places: std::mem::take(&mut self.places),
             removals: std::mem::take(&mut self.removals),
             focus: self.focus.take(),
