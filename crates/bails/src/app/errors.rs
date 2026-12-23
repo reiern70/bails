@@ -537,4 +537,20 @@ mod tests {
                 .contains("Not allowed")
         );
     }
+
+    #[test]
+    fn a_sealed_error_reads_as_it_was() {
+        let error = SealedError {
+            status: 503,
+            kind: 2,
+            details: Some("the database is away"),
+            language: Some("es".into()),
+        };
+        let written = postcard::to_allocvec(&error).unwrap();
+        let kept = crate::fixtures::kept("ajax-error-1.bin", &written);
+        assert_eq!(
+            written, kept,
+            "a change to the error needs a new `ERROR_AAD`, and a fixture of its own"
+        );
+    }
 }

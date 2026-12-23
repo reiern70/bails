@@ -25,6 +25,8 @@ const SIGNED: u8 = 1;
 const ENCRYPTED: u8 = 2;
 const SESSION_SIGNED: u8 = 3;
 const SESSION_ENCRYPTED: u8 = 4;
+/// The newest format this version knows: a change to a layout takes the next, and a greater one has expired (#281).
+const NEWEST: u8 = SESSION_ENCRYPTED;
 const TAG_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 
@@ -122,8 +124,9 @@ fn derive(secret: &[u8; 32], purpose: &[u8]) -> [u8; 32] {
 /// encrypted with ChaCha20-Poly1305. The server keeps nothing, so any number of servers can answer any request.
 ///
 /// The token is bound to its session: another session's request finds nothing. Keys rotate: the first key seals, and
-/// every key opens the tokens made with it; a token whose key is gone has expired. A token that was changed is an
-/// error of kind [`Forbidden`](crate::ErrorKind::Forbidden).
+/// every key opens the tokens made with it; a token whose key is gone has expired, as has one of a format that only a
+/// newer version of Bails knows. A token that was changed is an error of kind
+/// [`Forbidden`](crate::ErrorKind::Forbidden).
 ///
 /// The token goes into the page's URL and forms, so the state should stay small; [`encode`](super::encode)'s limit
 /// guards it. A signed state can be read by whoever has the page; encrypt it when it holds anything the user should
@@ -249,6 +252,10 @@ impl SealedStore {
         let [format, key_id, rest @ ..] = bytes.as_slice() else {
             return Err(tampered());
         };
+        if *format > NEWEST && rest.len() >= TAG_LEN {
+            // A server of a newer version sealed it, as in a rolling deploy; anything shorter seals nothing.
+            return Ok(None);
+        }
         if *format != self.format() {
             return Err(tampered());
         }
@@ -459,6 +466,51 @@ mod tests {
             encrypted.load(&session, &token).await.unwrap_err().kind(),
             ErrorKind::Forbidden
         );
+    }
+
+    #[test]
+    fn a_token_of_every_format_opens_as_it_was() {
+        let keys = || vec![SealingKey::new(1, [7; 32])];
+        let session = SessionId::new("0123456789abcdef0123456789abcdef");
+        for store in [
+            SealedStore::signed(keys()),
+            SealedStore::encrypted(keys()),
+            SealedStore::for_sessions(keys(), false),
+            SealedStore::for_sessions(keys(), true),
+        ] {
+            let format = store.format();
+            let written = store.seal(&key(&session), b"cart: 2 pears", Duration::MAX);
+            let kept = crate::fixtures::kept(&format!("sealed-token-{format}.txt"), written.as_str().as_bytes());
+            let kept = StateToken::new(String::from_utf8(kept).unwrap());
+
+            let stored = store.open(&session, &kept).unwrap().expect("the token opens");
+            assert_eq!(stored.key, key(&session), "format {format}");
+            assert_eq!(stored.state, "cart: 2 pears", "format {format}");
+            if !store.encrypt {
+                assert_eq!(
+                    written, kept,
+                    "format {format}: a change to the layout needs a new format"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_token_of_a_newer_format_has_expired() {
+        for store in stores() {
+            let session = SessionId::generate();
+            let token = store
+                .save(&key(&session), Bytes::from_static(b"x"), HOUR)
+                .await
+                .unwrap();
+            for format in [NEWEST + 1, u8::MAX] {
+                let mut bytes = URL_SAFE_NO_PAD.decode(token.as_str()).unwrap();
+                bytes[0] = format;
+                let newer = StateToken::new(URL_SAFE_NO_PAD.encode(bytes));
+                assert_eq!(store.load(&session, &newer).await.unwrap(), None, "{format}");
+                assert_eq!(store.instance_of(&session, &newer), None, "{format}");
+            }
+        }
     }
 
     #[tokio::test]
