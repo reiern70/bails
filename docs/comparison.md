@@ -481,7 +481,7 @@ cover](benchmarks.md#what-this-part-does-not-cover-yet).
 
 ## Where Bails is worse
 
-- **It is young and small.** There is no release yet: 0.1 is not on crates.io, and the interfaces still change. One
+- **It is young and small.** Its first release, 0.1.0, is of December 2026, and the interfaces still change. One
   person writes it. Wicket has twenty years of use, many committers, books, a community and the Java ecosystem.
 - **Fewer components.** Wicket has its own large set and Wicketstuff's; Bails has the basic ones, forms, a data table
   and the widgets of `antilia-widgets`.

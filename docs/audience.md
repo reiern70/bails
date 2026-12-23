@@ -7,8 +7,8 @@ people be interested?" is yes, a niche, not a mass audience.
 
 This page is kept up to date as the framework grows: each point says what works today and what is still coming, with
 its issue. The first version, built in the milestone
-[0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1), is done, and its release is being prepared
-(#33); it is not on crates.io yet.
+[0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1), was published on crates.io as 0.1.0 on
+2026-12-23.
 
 ## Who
 
@@ -39,9 +39,8 @@ its issue. The first version, built in the milestone
   scripts and style sheets components need are files too, named by their URLs (#60). So pages work under a strict
   Content Security Policy (#18, #10), which Bails sends by default, with a nonce per page (#183). Works today.
 - **The look of Advanced Widgets** (#23): its data table, dialogs, notifications, tabs, wizard, inputs and uploader,
-  reusing their browser side, and its menu (#113), in `antilia-widgets`. Works today. Its browser code has one source,
-  built by Advanced Widgets for Bails and for Wicket (#119); its tree, split panel, infinite list and breadcrumb come
-  in #114 to #117.
+  menu (#113), tree (#114), split panel (#115), infinite list (#116) and breadcrumb (#117), in `antilia-widgets`,
+  rendered on the server with small modules of its own in the browser (#229, #400). Works today.
 
 ## What works against it
 
@@ -51,8 +50,8 @@ its issue. The first version, built in the milestone
 - It is a one-person project, so trust depends on documentation, examples and steady releases. Today there are the
   README, the API documentation, [Bails for Wicket developers](for-wicket-developers.md),
   [Bails and Apache Wicket](comparison.md), [Layouts](layouts.md), [the CRUD panel](crud.md),
-  [the Ajax protocol](ajax-protocol.md), [the benchmarks](benchmarks.md) and twelve [examples](../examples/), each
-  with its tests; no release yet, and a [changelog](../CHANGELOG.md) for it.
+  [the Ajax protocol](ajax-protocol.md), [the benchmarks](benchmarks.md) and the [examples](../examples/), each
+  with its tests; one release, 0.1.0, and its [changelog](../CHANGELOG.md).
 
 Each point gets its answer in #33: [Bails and Apache Wicket](comparison.md) for Wicket; the
 release notes, the CHANGELOG and a release rhythm for trust.
