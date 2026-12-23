@@ -98,8 +98,9 @@ pub const TABLES: &[Table] = &[
                 let cast = match page.engine {
                     Engine::Postgres => format!("{}.{}", page.engine.ident(schema), page.engine.ident(name)),
                     // The type says nothing of a date SQLite holds as a number.
-                    Engine::Sqlite if let Some(counted) = column.counted => counted.names().1.to_owned(),
-                    Engine::MySql | Engine::Sqlite => name.clone(),
+                    Engine::MySql | Engine::Sqlite => column
+                        .counted
+                        .map_or_else(|| name.clone(), |counted| counted.names().1.to_owned()),
                 };
                 // MySQL tells the key it numbered, and none it gave by a default.
                 let default = column.default.is_some() && !(key && page.engine == Engine::MySql);
