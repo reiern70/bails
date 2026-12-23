@@ -1,0 +1,16 @@
+[package]
+name = "shop-admin-public"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+shop-admin-shared.workspace = true
+antilia-widgets.workspace = true
+bails.workspace = true
+bails-sqlx.workspace = true
+chrono.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+sqlx.workspace = true
+uuid.workspace = true

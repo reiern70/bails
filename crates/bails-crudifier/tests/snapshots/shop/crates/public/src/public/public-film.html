@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head><title><bails:message key="page-title">Film</bails:message></title></bails:head>
+</head>
+<body>
+<bails:extend layout="../../../shared/src/layout.html">
+<h1><bails:message key="page-title">Film</bails:message></h1>
+<div bails:id="crud">
+  <table bails:id="columns">
+    <td bails:id="film_id" class="number">{{film_id}}</td>
+    <td bails:id="title" class="text">{{title}}</td>
+    <td bails:id="description" class="text">{{description}}</td>
+    <td bails:id="release_year" class="number">{{release_year}}</td>
+    <td bails:id="language_id"><a data-dt-action="language_id">{{language_id.label}}</a></td>
+    <td bails:id="rental_rate" class="number">{{rental_rate}}</td>
+    <td bails:id="length" class="number">{{length}}</td>
+    <td bails:id="rating">{{rating}}</td>
+    <td bails:id="title_length" class="number">{{title_length}}</td>
+  </table>
+  <div bails:id="form" class="admin-form">
+    <div class="field"><label><bails:message key="title">Title</bails:message>
+      <input type="text" bails:id="title"></label></div>
+    <div class="field"><label><bails:message key="description">Description</bails:message>
+      <input type="text" bails:id="description"></label></div>
+    <div class="field"><label><bails:message key="release_year">Release year</bails:message>
+      <input type="text" bails:id="release_year" inputmode="numeric"></label></div>
+    <div class="field"><label bails:for="language_id"><bails:message key="language_id">Language id</bails:message></label>
+      <input type="text" bails:id="language_id"></div>
+    <div class="field"><label><bails:message key="rental_rate">Rental rate</bails:message>
+      <input type="text" bails:id="rental_rate" inputmode="decimal"></label></div>
+    <div class="field"><label><bails:message key="length">Length</bails:message>
+      <input type="text" bails:id="length" inputmode="numeric"></label></div>
+    <div class="field"><label bails:for="rating"><bails:message key="rating">Rating</bails:message></label>
+      <select bails:id="rating"></select></div>
+  </div>
+</div>
+</bails:extend>
+</body>
+</html>

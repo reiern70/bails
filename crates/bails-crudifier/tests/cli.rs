@@ -84,7 +84,7 @@ async fn it_updates_the_shop_s_project_after_a_migration_keeping_the_user_s_edit
         panic!("the arguments are read")
     };
     run(&admin).await.expect("the project is written");
-    let actor = out.join("src/public/actor.rs");
+    let actor = out.join("crates/shared/src/public/actor.rs");
     let edited = fs::read_to_string(&actor).unwrap().replace(
         "/// A row of the table \"actor\".",
         "/// A row of the table \"actor\", as the user writes of it.",
@@ -103,16 +103,21 @@ async fn it_updates_the_shop_s_project_after_a_migration_keeping_the_user_s_edit
     updating.options = Default::default();
     let (updated, _notes) = update(&updating).await.expect("the project is updated");
 
-    assert!(updated.added.contains(&"src/public/award.rs".to_owned()), "{updated:?}");
     assert!(
-        updated.replaced.contains(&"src/public/language.rs".to_owned()),
+        updated.added.contains(&"crates/public/src/public/award.rs".to_owned()),
+        "{updated:?}"
+    );
+    assert!(
+        updated
+            .replaced
+            .contains(&"crates/public/src/public/language.rs".to_owned()),
         "{updated:?}"
     );
     assert!(updated.replaced.contains(&"schema.json".to_owned()), "{updated:?}");
     assert_eq!(updated.conflicts, Vec::<String>::new());
     assert_eq!(fs::read_to_string(&actor).unwrap(), edited, "the user's edit stays");
     assert!(
-        fs::read_to_string(out.join("src/public/language.rs"))
+        fs::read_to_string(out.join("crates/shared/src/public/language.rs"))
             .unwrap()
             .contains("pub code: Option<String>")
     );
@@ -126,6 +131,73 @@ async fn it_updates_the_shop_s_project_after_a_migration_keeping_the_user_s_edit
     let mut checked = admin.clone();
     checked.check = true;
     assert_eq!(check(&checked).await.unwrap(), Vec::<String>::new());
+    pool.close().await;
+    fs::remove_dir_all(&out).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL, or the feature containers"]
+async fn a_project_of_one_crate_stays_one_until_an_update_is_told_to_split_it() {
+    let (url, pool, _container) = common::shop_at("crudifier_split").await;
+    let out = std::env::temp_dir().join(format!("bails-crudifier-split-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&out);
+    let args = [
+        "admin",
+        "--from",
+        &url,
+        "--out",
+        &out.to_string_lossy(),
+        "--name",
+        "shop",
+    ];
+    let Ok(Command::Admin(mut admin)) = parse(args.map(str::to_owned), None) else {
+        panic!("the arguments are read")
+    };
+    admin.options.crates = None;
+    run(&admin).await.expect("the project is written");
+    // As a generator without the option kept them.
+    let options = out.join(".bails-admin/options.json");
+    let mut kept: serde_json::Value = serde_json::from_str(&fs::read_to_string(&options).unwrap()).unwrap();
+    kept.as_object_mut().unwrap().remove("crates");
+    fs::write(&options, kept.to_string()).unwrap();
+    let actor = out.join("src/public/actor.rs");
+    let edited = fs::read_to_string(&actor).unwrap() + "// The user's.\n";
+    fs::write(&actor, &edited).unwrap();
+
+    sqlx::raw_sql("create table award (award_id serial primary key, name text not null)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    admin.options = Default::default();
+    admin.update = true;
+    let (updated, _notes) = update(&admin).await.expect("the project is updated");
+    assert!(updated.added.contains(&"src/public/award.rs".to_owned()), "{updated:?}");
+    assert_eq!(updated.removed, Vec::<String>::new());
+    assert!(!out.join("crates").exists());
+
+    admin.crates = true;
+    let (updated, _notes) = update(&admin).await.expect("the project is split");
+    assert_eq!(updated.conflicts, Vec::<String>::new());
+    assert!(
+        updated.removed.contains(&"src/public/award.rs".to_owned()),
+        "{updated:?}"
+    );
+    assert_eq!(
+        updated.kept,
+        ["src/public/actor.rs: no longer written, changed by you, kept"]
+    );
+    assert_eq!(fs::read_to_string(&actor).unwrap(), edited);
+    for path in ["crates/shared/src/public/actor.rs", "crates/public/src/public/actor.rs"] {
+        assert!(out.join(path).exists(), "{path}");
+    }
+
+    admin.crates = false;
+    let (updated, _notes) = update(&admin).await.expect("the project is updated");
+    assert_eq!(
+        (updated.added, updated.removed),
+        (Vec::new(), Vec::new()),
+        "it stays split"
+    );
     pool.close().await;
     fs::remove_dir_all(&out).unwrap();
 }

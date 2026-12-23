@@ -12,7 +12,7 @@ async fn main() -> std::io::Result<()> {
     let url = std::env::var("DATABASE_URL")
         .map_err(|_| std::io::Error::other("set DATABASE_URL to the database, as postgres://user:password@host/name"))?;
     let pool = shop_admin::connect(&url).map_err(std::io::Error::other)?;
-    let rights = shop_admin::access::Rights::from_env().map_err(std::io::Error::other)?;
+    let rights = shop_admin::access::Rights::from_env(include_str!("../admin.toml")).map_err(std::io::Error::other)?;
     shop_admin::audit::create(&pool).await.map_err(std::io::Error::other)?;
     let drift = shop_admin::drift(&pool).await.map_err(std::io::Error::other)?;
     for change in &drift {

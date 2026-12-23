@@ -5,11 +5,34 @@ edition = "2024"
 publish = false
 
 [dependencies]
+antilia-widgets.workspace = true
+bails.workspace = true
+bails-axum.workspace = true
+bails-crudifier.workspace = true
+axum.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+shop-admin-shared.workspace = true
+shop-admin-public.workspace = true
+shop-admin-sales.workspace = true
+
+[dev-dependencies]
+bails-test.workspace = true
+
+# The crates of the application: this one, that of what the pages share, and those of the pages, by schema.
+[workspace]
+
+[workspace.dependencies]
+shop-admin-shared = { path = "crates/shared" }
+shop-admin-public = { path = "crates/public" }
+shop-admin-sales = { path = "crates/sales" }
 antilia-widgets = { path = "../../../../../crates/antilia-widgets" }
 bails = { path = "../../../../../crates/bails" }
 bails-axum = { path = "../../../../../crates/bails-axum" }
 bails-crudifier = { path = "../../../../../crates/bails-crudifier", default-features = false }
 bails-sqlx = { path = "../../../../../crates/bails-sqlx", features = ["chrono", "postgres", "uuid"] }
+bails-test = { path = "../../../../../crates/bails-test" }
 axum = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
@@ -20,9 +43,3 @@ sqlx = { version = "0.8", default-features = false, features = ["chrono", "deriv
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 toml = "0.8"
 uuid = { version = "1", features = ["serde"] }
-
-[dev-dependencies]
-bails-test = { path = "../../../../../crates/bails-test" }
-
-# A project of its own, not a member of the workspace of a folder it is in.
-[workspace]
