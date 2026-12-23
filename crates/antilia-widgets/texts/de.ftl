@@ -331,6 +331,8 @@ antilia-crud-deleted-record = „{ $record }“ wurde gelöscht.
 antilia-crud-changed = Jemand anderes hat diesen Datensatz geändert, seit Sie ihn geöffnet haben; er wurde nicht gespeichert. Schließen Sie ihn und öffnen Sie ihn erneut, um die Änderungen zu sehen.
 antilia-crud-delete-changed = Jemand anderes hat diesen Datensatz geändert, seit Sie ihn löschen wollten; er wurde nicht gelöscht.
 antilia-crud-taken = Ein anderer Datensatz hat diesen Schlüssel bereits; er wurde nicht hinzugefügt.
+antilia-crud-refused = Die Datenbank hat diesen Datensatz abgelehnt; er wurde nicht gespeichert. Prüfen Sie seine Werte und versuchen Sie es erneut.
+antilia-crud-delete-refused = Die Datenbank hat das Löschen dieses Datensatzes abgelehnt; er wurde nicht gelöscht. Möglicherweise verweisen noch andere Datensätze auf ihn.
 # A row that is no longer in the list: deleted since, or a key the list did not show.
 antilia-crud-gone = Dieser Datensatz ist nicht mehr in der Liste. Die Liste wurde neu geladen.
 

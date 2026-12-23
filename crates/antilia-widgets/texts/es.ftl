@@ -331,6 +331,8 @@ antilia-crud-deleted-record = Se eliminó «{ $record }».
 antilia-crud-changed = Otra persona cambió este registro después de que usted lo abrió, así que no se guardó. Ciérrelo y ábralo de nuevo para ver sus cambios.
 antilia-crud-delete-changed = Otra persona cambió este registro después de que usted pidió eliminarlo, así que no se eliminó.
 antilia-crud-taken = Otro registro ya tiene esta clave, así que no se agregó.
+antilia-crud-refused = La base de datos rechazó este registro, así que no se guardó. Revise sus valores e inténtelo de nuevo.
+antilia-crud-delete-refused = La base de datos rechazó eliminar este registro, así que no se eliminó. Puede que otros registros aún se refieran a él.
 # A row that is no longer in the list: deleted since, or a key the list did not show.
 antilia-crud-gone = Este registro ya no está en la lista. Se cargó la lista de nuevo.
 

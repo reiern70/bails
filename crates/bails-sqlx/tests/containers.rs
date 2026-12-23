@@ -445,6 +445,42 @@ async fn the_records_in_a_table_of_postgres_without_a_version_are_at_their_xmin(
     suite::check_without_version(Arc::new(scoped)).await;
 }
 
+/// The foreign key is checked at the commit.
+#[tokio::test]
+async fn postgres_refuses_values_and_the_records_say_so() {
+    let container = Postgres::default()
+        .with_tag("17-alpine")
+        .start()
+        .await
+        .expect("PostgreSQL starts");
+    let port = container.get_host_port_ipv4(5432).await.unwrap();
+    let pool = PgPoolOptions::new()
+        .max_connections(8)
+        .connect(&format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres"))
+        .await
+        .expect("PostgreSQL answers");
+    for statement in [
+        "CREATE TABLE note (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, version BIGINT NOT NULL, \
+         text TEXT NOT NULL UNIQUE, rank BIGINT NOT NULL CHECK (rank >= 0))",
+        "CREATE TABLE remark (note BIGINT NOT NULL REFERENCES note DEFERRABLE INITIALLY DEFERRED)",
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN IF new.text = 'refused' THEN RAISE 'refused'; END IF; RETURN new; END $$",
+        "CREATE TRIGGER refuse BEFORE INSERT ON note FOR EACH ROW EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.expect(statement);
+    }
+    let table = Table::new("note").columns(["text", "rank"]);
+    let notes: SqlCrud<bails_sqlx::Postgres, Note> = SqlCrud::new(pool.clone(), table);
+    suite::check_refused(Arc::new(notes), async |note| {
+        sqlx::query("INSERT INTO remark (note) VALUES ($1)")
+            .bind(note)
+            .execute(&pool)
+            .await
+            .expect("a remark is inserted");
+    })
+    .await;
+}
+
 impl FromRow<'_, PgRow> for keys::Currency {
     fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
         Ok(Self {
@@ -905,6 +941,7 @@ async fn check_records_on_mysql(server: &str) {
 
     check_keys_on_mysql(server).await;
     check_audit_on_mysql(server).await;
+    check_refused_on_mysql(server).await;
 
     let pool = mysql(server, "records_list", &[list::LOG, list::LINES]).await;
     let table = Table::new("import_log")
@@ -913,6 +950,33 @@ async fn check_records_on_mysql(server: &str) {
         .filter("level", "level", Filtered::Values);
     let lines: SqlList<MySql, list::Line> = SqlList::new(pool, table).placed_by(["line", "level"]);
     list::check(Arc::new(list::Listed(lines))).await;
+}
+
+async fn check_refused_on_mysql(server: &str) {
+    let statements = [
+        "CREATE TABLE note (id BIGINT AUTO_INCREMENT PRIMARY KEY, version BIGINT NOT NULL, \
+         text VARCHAR(40) NOT NULL UNIQUE, `rank` BIGINT NOT NULL, CHECK (`rank` >= 0))",
+        "CREATE TABLE remark (note BIGINT NOT NULL, FOREIGN KEY (note) REFERENCES note (id))",
+        "CREATE TRIGGER refuse BEFORE INSERT ON note FOR EACH ROW BEGIN IF new.text = 'refused' THEN \
+         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused'; END IF; END",
+    ];
+    let pool = mysql(server, "records_refused", &statements).await;
+    let table = Table::new("note").columns(["text", r#""rank""#]);
+    let notes: SqlCrud<MySql, Note> = SqlCrud::new(pool.clone(), table);
+    let mut ana = suite::tester(&(Arc::new(notes) as Arc<dyn Ops>), Some(1));
+    let long = suite::run(&mut ana, suite::insert(&"long ".repeat(9), 1)).await;
+    assert_eq!(long, serde_json::json!("Refused"));
+
+    let table = Table::new("note").columns(["text", r#""rank""#]);
+    let notes: SqlCrud<MySql, Note> = SqlCrud::new(pool.clone(), table);
+    suite::check_refused(Arc::new(notes), async |note| {
+        sqlx::query("INSERT INTO remark (note) VALUES (?)")
+            .bind(note)
+            .execute(&pool)
+            .await
+            .expect("a remark is inserted");
+    })
+    .await;
 }
 
 async fn check_keys_on_mysql(server: &str) {
