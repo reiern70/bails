@@ -234,6 +234,63 @@ async fn the_grid_fills_its_rows_from_json_and_the_date_picker_is_one_field() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn each_tabs_grid_has_what_the_json_grid_has_and_keeps_its_columns() {
+    let server = Server::start(shop(products(database().await))).await;
+    let browser = Browser::launch().await;
+    let json = browser.open(&server.url("/dynamic-data-table")).await;
+    let controls = |table: &str| {
+        format!(
+            "[['input[type=\"search\"]', '.antilia-dropdown-toggle', '.ant-data-table-column-chooser', \
+               '.ant-data-table-select-page', 'a.ant-data-table-export-csv', 'a.ant-data-table-export-xlsx', \
+               '.antilia-col-resizer', '.antilia-col-mover', 'a.ant-data-table-sort', \
+               'tbody tr[data-key] input[type=\"checkbox\"]', 'a.ant-data-table-icon-action'] \
+              .filter((control) => !document.getElementById('{table}')?.querySelector(control))].flat().join()"
+        )
+    };
+    let width = |table: &str| {
+        format!(
+            "document.getElementById('{table}').querySelector('input[type=\"search\"]').getBoundingClientRect().width"
+        )
+    };
+    let grid = "bails-users:table";
+    json.wait_for(&format!("{} === ''", controls(grid))).await;
+    let field: f64 = json.eval(&width(grid)).await;
+
+    for name in ["users", "orders", "products"] {
+        let tab = browser.open(&server.url(&format!("/crud?tab={name}"))).await;
+        let table = format!("bails-tabs:{name}:crud:table");
+        tab.wait_for(&format!("{} === ''", controls(&table))).await;
+        let own: f64 = tab.eval(&width(&table)).await;
+        assert!(
+            (own - field).abs() <= 1.0,
+            "the search of {name} is {own} px wide, not {field}"
+        );
+    }
+
+    let tab = started(&browser, &server).await;
+    let columns = format!(
+        "[...document.querySelectorAll('{TABLE} tr.ant-data-table-headers > th')] \
+         .map((header) => header.dataset.dtColumnId).join()"
+    );
+    let first: String = tab.eval(&columns).await;
+    let moved = first.replace("name,category", "category,name");
+    assert_ne!(first, moved, "{first}");
+    tab.run(&format!(
+        "document.querySelector('{TABLE} th[data-dt-column-id=\"name\"] .antilia-col-mover').focus()"
+    ))
+    .await;
+    tab.press("ArrowRight").await;
+    tab.wait_for(&format!("{columns} === '{moved}'")).await;
+    tab.wait_for("!document.documentElement.classList.contains('bails-busy')")
+        .await;
+    let again = started(&browser, &server).await;
+    again.wait_for(&format!("{columns} === '{moved}'")).await;
+    assert!(browser.take_violations().is_empty());
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn with_no_rows_the_table_shows_none() {
     // No products from the start.
     let server = Server::start(shop(products(database_with(&[]).await))).await;

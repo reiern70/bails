@@ -906,6 +906,90 @@ async fn the_rows_show_the_records_they_point_at_by_name() {
     tester.assert_contains("<td data-dt-field=\"warehouse.label\">North</td>");
 }
 
+/// The file the export of `format`, `csv` or `xlsx`, of the table of the tab `tab` downloads, with its name.
+async fn exported(tester: &mut Tester, tab: &str, format: &str) -> (Option<String>, Vec<u8>) {
+    tester
+        .fire_with(
+            &format!("tabs:{tab}:crud:table"),
+            ACTION_EVENT,
+            &[("action", &format!("_antilia-export-{format}"))],
+        )
+        .await;
+    let file = tester.downloaded().expect("the export downloads its file");
+    assert_eq!(file.status(), StatusCode::OK);
+    (file.file_name(), file.bytes().to_vec())
+}
+
+#[tokio::test]
+async fn each_tab_exports_the_rows_its_search_keeps() {
+    let (mut tester, _pool) = shop().await;
+    let headers = [
+        ("users", "\"Name\",\"E-mail\"", 8),
+        ("orders", "\"User\",\"Product\",\"Quantity\"", 6),
+        (
+            "products",
+            "\"Name\",\"Category\",\"Price\",\"Date added\",\"Warehouse\"",
+            40,
+        ),
+    ];
+    for (tab, header, rows) in headers {
+        let (name, bytes) = exported(&mut tester, tab, "csv").await;
+        assert_eq!(name, Some(format!("{tab}.csv")));
+        let text = String::from_utf8(bytes).expect("UTF-8");
+        assert_eq!(text.lines().next(), Some(header));
+        assert_eq!(text.lines().count(), rows + 1, "every row, not a page of them: {text}");
+        let (name, bytes) = exported(&mut tester, tab, "xlsx").await;
+        assert_eq!(name, Some(format!("{tab}.xlsx")));
+        assert!(bytes.starts_with(b"PK"));
+    }
+
+    tester
+        .form("tabs:orders:crud:table:crud_search:search")
+        .fill("text", "Bruno")
+        .submit()
+        .await;
+    let (_, bytes) = exported(&mut tester, "orders", "csv").await;
+    let text = String::from_utf8(bytes).expect("UTF-8");
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert!(
+        text.lines()
+            .nth(1)
+            .is_some_and(|line| line.starts_with("\"Bruno Keller\",\"") && line.ends_with(",\"2\"")),
+        "the names of the records it points at: {text}"
+    );
+
+    tester
+        .form("tabs:products:crud:table:crud_search:search")
+        .fill("text", "Field Guide")
+        .submit()
+        .await;
+    let (_, bytes) = exported(&mut tester, "products", "csv").await;
+    let text = String::from_utf8(bytes).expect("UTF-8");
+    assert_eq!(
+        text.lines().nth(1),
+        Some("\"A Field Guide to Birds\",\"Books\",\"24.5\",\"2026-01-08\",\"\"")
+    );
+}
+
+#[tokio::test]
+async fn each_grid_keeps_its_sort_for_the_session_and_no_other() {
+    let (mut tester, pool) = shop().await;
+    tester
+        .fire_with(
+            "tabs:products:crud:table",
+            ACTION_EVENT,
+            &[("action", "_bails-sort:price")],
+        )
+        .await;
+    let sorted = keys(&tester);
+    assert_ne!(sorted, (1..=10).collect::<Vec<_>>());
+
+    tester.get("/crud?tab=products").await;
+    assert_eq!(keys(&tester), sorted, "a new visit of the session");
+    let other = shop_of(&pool).await;
+    assert_eq!(keys(&other), (1..=10).collect::<Vec<_>>(), "another session");
+}
+
 #[tokio::test]
 async fn an_order_picks_its_user_and_product_by_name_or_key() {
     let (mut tester, pool) = shop().await;

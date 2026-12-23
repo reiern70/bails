@@ -23,21 +23,25 @@
 use antilia_widgets::crud::{
     Changed, Charting, ColumnFilter, Columns, Create, Crud, CrudPart, CrudState, Facet, Lookup, SearchLook,
 };
-use antilia_widgets::table::{self, Column, Fields, Place, Resizing, Selection, TableData};
+use antilia_widgets::table::{self, Column, Export, Fields, Reading, TableData};
 use antilia_widgets::{Autocomplete, DatePicker, Dropdown, Tabs, fields};
 use bails::data::{CrudProvider, Filters, Groups, Identifiable, InRequest, Searched};
 use bails::form::{Range, ValidationError};
 use bails::{
-    Args, Component, ComponentExt, Container, DataPage, EachChild, EventContext, InState, Lens, Link, Loaded, Markup,
-    PageContext, RenderContext, Result, TextField, lens, template,
+    Args, Component, ComponentExt, Container, DataPage, EachChild, EventContext, InState, Keyed, Lens, Link, Loaded,
+    Markup, PageContext, RenderContext, Result, TextField, lens, template,
 };
 use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo};
+use crate::json_grid::{GridOptions, KeptIn};
 use crate::product::{Category, Product, Products};
 use crate::store::{CITIES, CUSTOMERS, Customer, MOST_PICKS, ORDERS, Order, Pick, WAREHOUSES, Warehouse};
+use crate::users::exported_day;
+use crate::users_grid;
 
 #[template("crud.html")]
 struct CrudView;
@@ -288,32 +292,51 @@ fn toy_price(product: &Product) -> std::result::Result<(), ValidationError> {
     }
 }
 
-/// A grid of the JSON rows of a panel, set as the JSON grid's page sets its own: its filter and its plus in the
-/// navigation, its rows selected and numbered, its columns chosen, moved and resized.
-fn grid<T, P, K>(crud: Crud<T, P, K>) -> Crud<T, P, K>
+/// The keys the columns of the tabs' grids are kept under.
+const CUSTOMERS_KEY: &str = "crud-users";
+const ORDERS_KEY: &str = "crud-orders";
+const PRODUCTS_KEY: &str = "crud-products";
+
+/// Gives a panel's grid the columns, the rows a page and the sort the session keeps under `key`.
+fn restore<R: Identifiable>(panel: &mut CrudState<R, Filters>, key: &'static str, cx: &PageContext<'_>) {
+    let reading = Reading::new().per_page(PER_PAGE);
+    KeptIn::Session
+        .columns_under(key)
+        .restore(panel.table_mut(), &reading, &ROWS_PER_PAGE, cx);
+}
+
+/// A grid of the JSON rows of a panel over `records`, set as the JSON grid's page sets its own (#544): its filter and
+/// its plus in the navigation, its rows selected, numbered and exported to files named after `file`, its columns
+/// chosen, moved, resized and kept under `key`.
+fn grid<T, P, K>(crud: Crud<T, P, K>, records: P, key: &'static str, file: &'static str) -> Crud<T, P, K>
 where
     T: Send + Sync + 'static,
     P: CrudProvider<Filter: Searched> + Clone + 'static,
-    P::Row: Clone + Default + Serialize + 'static,
+    P::Row: Identifiable<Id = i64> + Keyed<Key = i64> + Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
+    // As high as its rows, ten a page.
+    let options = GridOptions {
+        height: 0,
+        ..GridOptions::default()
+    };
     crud.table(|table| {
-        table
+        users_grid::shared_grid(table, &options)
             .rows_per_page(ROWS_PER_PAGE)
-            .navigation(Place::Top)
-            .selection(Selection::Many)
-            .selection_count()
-            .selection_bar(Place::Top)
-            .column_chooser()
-            .movable_columns()
-            .resizable_columns(Some(Resizing::Stretch))
-            .full_width(true)
+            .keep_columns(KeptIn::Session.columns_under(key))
+            .export(Export::csv(records.clone()).file_name(format!("{file}.csv")))
+            .export(Export::xlsx(records).file_name(format!("{file}.xlsx")))
     })
     .json_rows(|rows| rows)
     .in_navigation()
     .search_look(SearchLook::new().label("grid-filter").without_button())
     .actions_after("number")
     .confirm_discard()
+}
+
+/// The label of a record another one names, as a cell of an export.
+fn exported_pick(pick: &Option<Pick>) -> Option<String> {
+    pick.as_ref().map(|pick| pick.label.clone())
 }
 
 /// The number of a row on its page.
@@ -330,11 +353,15 @@ impl DataPage for CrudPage {
     type Data = Shown;
 
     async fn init(chosen: Chosen, cx: &PageContext<'_>) -> Result<Shop> {
-        Ok(Shop {
+        let mut shop = Shop {
             frame: Frame::of(cx),
             tab: chosen.tab.unwrap_or_default(),
             ..Shop::default()
-        })
+        };
+        restore(&mut shop.customers, CUSTOMERS_KEY, cx);
+        restore(&mut shop.orders, ORDERS_KEY, cx);
+        restore(&mut shop.products, PRODUCTS_KEY, cx);
+        Ok(shop)
     }
 
     fn params(shop: &Shop) -> Option<Chosen> {
@@ -388,6 +415,9 @@ impl DataPage for CrudPage {
                             }),
                             form: customer_form!(tabs::users::crud::Form),
                         }),
+                        CUSTOMERS,
+                        CUSTOMERS_KEY,
+                        "users",
                     )
                     .describe(customer_name),
                 }),
@@ -401,10 +431,12 @@ impl DataPage for CrudPage {
                             columns: Columns::new(tabs::orders::crud::Columns {
                                 number: number(fields!(Order: quantity)),
                                 customer: Column::new(fields!(Order: customer))
+                                    .export(|order: &Order| exported_pick(&order.customer))
                                     .sortable("customer")
                                     .hideable()
                                     .movable(),
                                 product: Column::new(fields!(Order: product))
+                                    .export(|order: &Order| exported_pick(&order.product))
                                     .sortable("product")
                                     .hideable()
                                     .movable(),
@@ -435,6 +467,9 @@ impl DataPage for CrudPage {
                                     .validator(Range::between(1, MOST_ORDERED)),
                             }),
                         }),
+                        ORDERS,
+                        ORDERS_KEY,
+                        "orders",
                     )
                     .describe(|order: &Order| {
                         let name =
@@ -477,20 +512,27 @@ impl DataPage for CrudPage {
                                     .hideable()
                                     .movable(),
                                 price: Column::new(fields!(Product: price))
+                                    .export(|product: &Product| product.price.and_then(|price| price.to_f64()))
+                                    .export_format("0.00")
                                     .sortable("price")
                                     .hideable()
                                     .movable(),
                                 added: Column::new(fields!(Product: added))
+                                    .export(|product: &Product| product.added.map(exported_day))
                                     .sortable("added")
                                     .hideable()
                                     .movable(),
                                 warehouse: Column::new(fields!(Product: warehouse))
+                                    .export(|product: &Product| exported_pick(&product.warehouse))
                                     .sortable("warehouse")
                                     .hideable()
                                     .movable(),
                             }),
                             form: product_form!(tabs::products::crud::Form),
                         }),
+                        PRODUCTS,
+                        PRODUCTS_KEY,
+                        "products",
                     )
                     .describe(product_name)
                     .validator(toy_price),
