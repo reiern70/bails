@@ -3,7 +3,9 @@
 
 use std::future::ready;
 
+use bails::configure::Configure;
 use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError};
+use bails::hooks::RowPresence;
 use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, RenderContext, ResourceBody, Result};
 use bails_test::Probe;
 
@@ -45,6 +47,28 @@ impl Component<()> for Wrapper {
 
     fn field_label(&self, state: &()) -> Option<bails::form::MessageText> {
         self.inner.field_label(state).filter(|_| self.shows)
+    }
+
+    fn configure(&self, state: &(), configure: &mut Configure) {
+        if self.shows {
+            self.inner.configure(state, configure);
+        }
+    }
+
+    fn hears_presence(&self) -> bool {
+        self.shows && Component::<()>::hears_presence(&self.inner)
+    }
+
+    fn row_presence(&self) -> Option<&dyn RowPresence<()>> {
+        self.inner.row_presence().filter(|_| self.shows)
+    }
+
+    fn timers(&self) -> usize {
+        if self.shows {
+            Component::<()>::timers(&self.inner)
+        } else {
+            0
+        }
     }
 
     fn placeholder(&self) -> bool {
@@ -235,4 +259,51 @@ fn a_wrapper_that_is_no_form_part_fails() {
         }
     }
     Probe::Field.assert_forwarded_by(&Nothing, &());
+}
+
+/// The methods of `Component` the probe does not check: those that need a request's context, which a test of the
+/// wrapper in a page checks, those about its children, of which it has none, and `deaf` and `is_deaf`, which a
+/// component that hears its presence answers as the default does.
+const NOT_PROBED: [&str; 15] = [
+    "render",
+    "loaders",
+    "deaf",
+    "is_deaf",
+    "presence",
+    "rendering",
+    "child",
+    "find_children",
+    "for_each_child",
+    "on_event",
+    "on_announcement",
+    "on_resource",
+    "head",
+    "form_part",
+    "provide",
+];
+
+#[test]
+fn every_method_of_a_component_is_probed_or_said_not_to_be() {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let read = |file: &str| std::fs::read_to_string(crates.join(file)).unwrap();
+    let component = read("bails/src/component.rs");
+    let probe = read("bails-test/src/probe.rs");
+    let (_, declared) = component.split_once("pub trait Component<S>").unwrap();
+    let (declared, _) = declared.split_once("\n}\n").unwrap();
+    let methods: Vec<&str> = declared
+        .lines()
+        .filter_map(|line| line.strip_prefix("    fn "))
+        .filter_map(|line| line.split(['(', '<']).next())
+        .collect();
+    assert!(methods.contains(&"is_visible"), "the methods of the trait are found");
+    for method in &methods {
+        let probed = probe.contains(&format!("\"Component::{method}\""));
+        assert!(
+            probed != NOT_PROBED.contains(method),
+            "`Component::{method}` is either checked by `Probe::assert_forwarded_by` or in `NOT_PROBED`"
+        );
+    }
+    for method in NOT_PROBED {
+        assert!(methods.contains(&method), "`Component` has no `{method}`");
+    }
 }
