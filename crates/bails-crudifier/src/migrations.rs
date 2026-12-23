@@ -16,6 +16,8 @@ use crate::model::Engine;
 
 #[cfg(feature = "mysql")]
 mod mysql;
+#[cfg(feature = "sqlite")]
+mod sqlite;
 
 /// The folder of a project's migrations, as `sqlx migrate` names it.
 pub const FOLDER: &str = "migrations";
@@ -92,6 +94,16 @@ impl Baseline {
         mysql::read(pool, url).await
     }
 
+    /// Reads the schema of the SQLite database behind `pool`.
+    ///
+    /// # Errors
+    ///
+    /// When the database has migrations of sqlx, or cannot be read.
+    #[cfg(feature = "sqlite")]
+    pub async fn read_sqlite(pool: &sqlx::SqlitePool) -> Result<Self, String> {
+        sqlite::read(pool).await
+    }
+
     /// The baseline's files, by their names in [`FOLDER`].
     #[must_use]
     pub fn files(&self) -> BTreeMap<String, String> {
@@ -123,7 +135,12 @@ impl Baseline {
                 let _ = write!(hex, "{byte:02x}");
                 hex
             });
-        if self.engine == Engine::MySql {
+        let insert = match self.engine {
+            Engine::Postgres => None,
+            Engine::MySql => Some("INSERT IGNORE"),
+            Engine::Sqlite => Some("INSERT OR IGNORE"),
+        };
+        if let Some(insert) = insert {
             return format!(
                 "-- Records the baseline as applied on the database it was read from, where sqlx must not run it.
 CREATE TABLE IF NOT EXISTS _sqlx_migrations (
@@ -134,7 +151,7 @@ CREATE TABLE IF NOT EXISTS _sqlx_migrations (
     checksum BLOB NOT NULL,
     execution_time BIGINT NOT NULL
 );
-INSERT IGNORE INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+{insert} INTO _sqlx_migrations (version, description, success, checksum, execution_time)
 VALUES ({}, '{DESCRIPTION}', TRUE, x'{checksum}', 0);
 ",
                 self.version

@@ -326,6 +326,9 @@ impl Field<'_> {
 
     /// The expression that reads it from a row: a reference with the label of the row it refers to.
     fn read(&self) -> String {
+        if self.engine == Engine::Sqlite {
+            return self.read_stored();
+        }
         // The driver of MySQL takes a text or an enum of a binary collation for bytes.
         let texts = self.engine == Engine::MySql;
         let get = |unchecked: bool| if unchecked { "try_get_unchecked" } else { "try_get" };
@@ -339,6 +342,32 @@ impl Field<'_> {
                 lit(&refers.read_as)
             ),
             None => format!("row.{own}({column})?"),
+        }
+    }
+
+    /// The expression that reads it from a row of SQLite, whose columns hold values of any type.
+    fn read_stored(&self) -> String {
+        let read = if self.mapping.rust == RustType::Json {
+            "parsed"
+        } else {
+            "read"
+        };
+        let own = format!("odd.{read}(row, {})?", lit(&self.column.name));
+        match &self.refers {
+            Some(refers) => format!("crate::reference({own}, odd.read(row, {})?)", lit(&refers.read_as)),
+            None if self.edit == Edit::Check => format!("{own}.unwrap_or_default()"),
+            None => own,
+        }
+    }
+
+    /// Its value, to compare with the one a row of SQLite held.
+    fn compared(&self) -> String {
+        if self.refers.is_some() {
+            format!("self.{0}.as_ref().map(|{0}| &{0}.id)", self.ident)
+        } else if self.edit == Edit::Check {
+            format!("self.{}.then_some(&true)", self.ident)
+        } else {
+            format!("self.{}.as_ref()", self.ident)
         }
     }
 
@@ -549,13 +578,41 @@ impl Page<'_> {
         self.written().filter(|f| f.may_be_zero())
     }
 
-    /// The name of the record's field of its zero dates, no other field's.
+    /// The name of the record's field of its zero dates, or of the odd values of a row of SQLite, no other field's.
     fn zero_ident(&self) -> String {
-        let mut name = "zero_dates".to_owned();
+        let name = if self.engine == Engine::Sqlite {
+            "odd_values"
+        } else {
+            "zero_dates"
+        };
+        let mut name = name.to_owned();
         while self.fields.iter().any(|f| f.ident == name) {
             name.push_str("_held");
         }
         name
+    }
+
+    /// Whether its records keep the odd values of a row of SQLite, for a write leaves them.
+    fn keeps_odd(&self) -> bool {
+        self.engine == Engine::Sqlite && self.written().next().is_some()
+    }
+
+    /// What its record that is written uses of `sqlx`: a row of SQLite is read by its odd values.
+    fn row_uses(&self) -> &'static str {
+        if self.engine == Engine::Sqlite {
+            "FromRow"
+        } else {
+            "{FromRow, Row}"
+        }
+    }
+
+    /// The statement that starts the odd values of a row of SQLite.
+    fn odd(&self) -> &'static str {
+        if self.engine == Engine::Sqlite {
+            "        let mut odd = bails_sqlx::OddValues::default();\n"
+        } else {
+            ""
+        }
     }
 
     /// Whether its forms use `ComponentExt`: for a picker, or for a date that is required unless it is a zero one.
@@ -681,6 +738,7 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
             let qualified = match database.engine {
                 Engine::Postgres => !taken_names.insert(relation.name.clone()),
                 Engine::MySql => plan.schemas.len() > 1,
+                Engine::Sqlite => false,
             };
             match page(database.engine, plan, schema, relation_plan, relation, &mut note) {
                 Ok(page) => pages.push(Page {
@@ -740,6 +798,7 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         let sql = match database.engine {
             Engine::Postgres => include_str!("fixed/mcp_postgres.rs"),
             Engine::MySql => include_str!("fixed/mcp_mysql.rs"),
+            Engine::Sqlite => include_str!("fixed/mcp_sqlite.rs"),
         };
         files.insert("src/mcp/sql.rs".to_owned(), sql.to_owned());
         files.insert("src/mcp/tables.rs".to_owned(), tables);
@@ -1164,7 +1223,7 @@ fn source(options: &WriteOptions, name: &str) -> String {
 fn crudifier_features(engine: Engine) -> String {
     match engine {
         Engine::Postgres => ", default-features = false".to_owned(),
-        Engine::MySql => ", default-features = false, features = [\"mysql\"]".to_owned(),
+        Engine::MySql | Engine::Sqlite => format!(", default-features = false, features = [\"{}\"]", engine.module()),
     }
 }
 
@@ -1321,13 +1380,19 @@ fn connect_uses(engine: Engine) -> &'static str {
     match engine {
         Engine::Postgres => "use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};",
         Engine::MySql => "use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions};",
+        Engine::Sqlite => "use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};",
     }
 }
 
 /// The function that connects to the database, whose tables are in the schemas of `plan`.
 fn connect_rs(engine: Engine, plan: &Plan, rs: &mut String) {
-    if engine == Engine::MySql {
-        rs.push_str(CONNECT_MYSQL);
+    let connect = match engine {
+        Engine::Postgres => None,
+        Engine::MySql => Some(CONNECT_MYSQL),
+        Engine::Sqlite => Some(CONNECT_SQLITE),
+    };
+    if let Some(connect) = connect {
+        rs.push_str(connect);
         return;
     }
     let search_path: Vec<String> = plan.schemas.iter().map(|s| engine.ident(&s.schema)).collect();
@@ -1385,6 +1450,19 @@ pub fn connect(url: &str) -> Result<MySqlPool, sqlx::Error> {
         return Err(sqlx::Error::Configuration(\"the URL names no database\".into()));
     }
     Ok(MySqlPoolOptions::new().connect_lazy_with(options))
+}
+";
+
+/// The function that connects to a database of SQLite.
+const CONNECT_SQLITE: &str = "
+/// The pool of the database in the file of `url`, which is there already; it connects when first used.
+///
+/// # Errors
+///
+/// When `url` is not the URL of a SQLite database.
+pub fn connect(url: &str) -> Result<SqlitePool, sqlx::Error> {
+    let options = SqliteConnectOptions::from_str(url)?.create_if_missing(false);
+    Ok(SqlitePoolOptions::new().connect_lazy_with(options))
 }
 ";
 
@@ -1722,7 +1800,7 @@ fn schema_rs(engine: Engine, schema: &SchemaPlan, pages: &[Page<'_>]) -> String 
         let type_name = match engine {
             // sqlx matches the type by the name PostgreSQL gives it, without its schema.
             Engine::Postgres => format!("#[sqlx(type_name = {})]\n", lit(&e.name)),
-            Engine::MySql => String::new(),
+            Engine::MySql | Engine::Sqlite => String::new(),
         };
         let _ = write!(
             rs,
@@ -1898,8 +1976,9 @@ use sqlx::{{FromRow, Row}};
 use bails::data::{{Identifiable, InRequest}};
 use bails_sqlx::records::{{{filtered}SqlCrud, Table, TableRecord, Values}};
 use sqlx::{module}::{{{pool}, {row}}};
-use sqlx::{{FromRow, Row}};
-"
+use sqlx::{};
+",
+            page.row_uses()
         )
     };
     record_items(page, &mut rs);
@@ -2013,9 +2092,10 @@ use bails::data::{{Filters, Identifiable, InRequest}};
 use bails::{{Component, {component_ext}Container, DataPage, InState, Loaded, PageContext, lens, template}};
 use bails_sqlx::records::{{Filtered, SqlCrud, Table, TableRecord, Values}};
 use sqlx::{module}::{{{pool}, {row}}};
-use sqlx::{{FromRow, Row}};
+use sqlx::{};
 ",
-            lit(table)
+            lit(table),
+            page.row_uses()
         )
     }
 }
@@ -2070,6 +2150,13 @@ pub struct {record} {{
              #[serde(default)]\n    pub {zero_ident}: bails_sqlx::ZeroDates,"
         );
     }
+    if page.keeps_odd() {
+        let _ = writeln!(
+            rs,
+            "    /// Its columns that held a value of another type or form than theirs, which an edit leaves unless it\n    \
+             /// changes them.\n    #[serde(default)]\n    pub {zero_ident}: bails_sqlx::OddValues,"
+        );
+    }
     rs.push_str("}\n");
     if page.read_only {
         list_items(page, rs);
@@ -2115,12 +2202,16 @@ impl Identifiable for {record} {{
 
 impl FromRow<'_, {row}> for {record} {{
     fn from_row(row: &{row}) -> Result<Self, sqlx::Error> {{
-        Ok(Self {{
+{}        Ok(Self {{
 ",
-        page.id_type()
+        page.id_type(),
+        page.odd()
     );
     for f in &page.fields {
         let _ = writeln!(rs, "            {}: {},", f.ident, f.read());
+    }
+    if page.keeps_odd() {
+        let _ = writeln!(rs, "            {zero_ident}: odd,");
     }
     if !zero_dates.is_empty() {
         let _ = writeln!(
@@ -2146,7 +2237,19 @@ impl TableRecord<sqlx::{driver}> for {record} {{
         rs.push_str("        values");
         for f in &written {
             let borrow = if f.copied() { "" } else { "&" };
-            if f.refers.is_some() {
+            if page.keeps_odd() {
+                let value = if f.refers.is_some() {
+                    format!("self.{0}.as_ref().map(|{0}| {borrow}{0}.id)", f.ident)
+                } else {
+                    format!("{borrow}self.{}", f.ident)
+                };
+                let _ = write!(
+                    rs,
+                    "\n            .add_unless(self.{zero_ident}.keeps({}, {}), {value})",
+                    lit(&f.column.name),
+                    f.compared()
+                );
+            } else if f.refers.is_some() {
                 let _ = write!(
                     rs,
                     "\n            .add(self.{0}.as_ref().map(|{0}| {borrow}{0}.id))",
@@ -2858,9 +2961,10 @@ impl Keyed for {record} {{
 
 impl FromRow<'_, {row}> for {record} {{
     fn from_row(row: &{row}) -> Result<Self, sqlx::Error> {{
-        Ok(Self {{
+{}        Ok(Self {{
             {PLACE}: row.try_get(bails_sqlx::records::PLACE)?,
-"
+",
+        page.odd()
     );
     for f in &page.fields {
         let _ = writeln!(rs, "            {}: {},", f.ident, f.read());
