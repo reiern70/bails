@@ -9,12 +9,13 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use bails::form::{Field, FormPart, ValidationError};
+use bails::handle::Address;
 use bails::markup::ElementKind;
 use bails::multipart::{Files, Multipart, MultipartLimits};
 use bails::{
-    Answer, Arg, Args, Binding, BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head,
-    HtmlWriter, Lens, Markup, Mode, PageContext, Params, Place, RenderContext, ResourceBody, ResourceContext, Result,
-    TrustedHtml, UploadedFile,
+    Answer, Arg, Args, Binding, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens,
+    Markup, Mode, Named, PageContext, Params, Place, RenderContext, ResourceBody, ResourceContext, Result, TrustedHtml,
+    UploadedFile,
 };
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -2971,30 +2972,27 @@ fn bar(
     Ok(())
 }
 
-/// The rich text editor at a path, as an event's handler tells the browser of it.
-#[derive(Clone, Copy, Debug)]
-pub struct RichTextEditorAt<'a> {
-    path: &'a str,
+/// A rich text editor, as an event's handler tells the browser of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RichTextEditorAt {
+    editor: Address,
 }
 
-impl<'a> RichTextEditorAt<'a> {
-    /// The editor at `path`, `form:editor`.
-    pub fn new(path: &'a str) -> Self {
-        Self { path }
+impl RichTextEditorAt {
+    /// The editor `editor` names, by its path, `form:editor`, or its [`Handle`](bails::Handle) (#1533).
+    pub fn new(editor: impl Named) -> Self {
+        Self {
+            editor: editor.address(),
+        }
     }
 
     /// Tells the browser that the server saved the text `text`, which its editor then tells changes against, once
-    /// the answer is applied. A path that is malformed tells nothing.
-    pub fn saved(self, cx: &mut EventContext<'_>, text: &str) {
-        if let Ok(path) = ComponentPath::parse(self.path) {
-            cx.call(
-                SAVED_CALL,
-                vec![
-                    serde_json::Value::String(path.markup_id()),
-                    serde_json::Value::String(text.to_owned()),
-                ],
-            );
-        }
+    /// the answer is applied.
+    pub fn saved(&self, cx: &mut EventContext<'_>, text: &str) {
+        let text = text.to_owned();
+        cx.call_on(self.editor.clone(), SAVED_CALL, move |id| {
+            vec![id.into(), text.as_str().into()]
+        });
     }
 }
 

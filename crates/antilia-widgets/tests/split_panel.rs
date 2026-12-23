@@ -5,12 +5,17 @@ use antilia_widgets::{
     SplitOrientation, SplitPane, SplitPanel, SplitPanelAt, SplitSize, SplitState, WidgetTextsExt, WidgetsExt,
 };
 use bails::{
-    App, Component, ComponentExt, Container, EventContext, Label, Link, Mode, Page, PageContext, Result, Texts, lens,
-    template,
+    App, Component, ComponentExt, Container, EventContext, Handle, Label, Link, Mode, Page, PageContext, Result, Texts,
+    lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const EDITOR: Handle = Handle::new();
+
+/// What no component carries.
+const ABSENT: Handle = Handle::new();
 
 #[template("templates/split_panel.html")]
 struct SplitsView;
@@ -57,7 +62,8 @@ impl Page for SplitsPage {
                                 second: Container::empty(),
                             }),
                     }),
-                }),
+                })
+                .handle(EDITOR),
             fixed: SplitPanel::new(lens!(Layout => fixed))
                 .resizable(false)
                 .with_children(splits_view::Fixed {
@@ -68,7 +74,13 @@ impl Page for SplitsPage {
             toggle: Link::new(|layout: &mut Layout, cx: &mut EventContext<'_>| {
                 let shown = layout.editor.collapsed != Some(SplitPane::Second);
                 layout.editor.collapsed = shown.then_some(SplitPane::Second);
-                SplitPanelAt::new("editor").collapse(cx, layout.editor.collapsed);
+                SplitPanelAt::new(&EDITOR).collapse(cx, layout.editor.collapsed);
+            }),
+            by_path: Link::new(|_: &mut Layout, cx: &mut EventContext<'_>| {
+                SplitPanelAt::new("editor").collapse(cx, Some(SplitPane::First));
+            }),
+            nowhere: Link::new(|_: &mut Layout, cx: &mut EventContext<'_>| {
+                SplitPanelAt::new(&ABSENT).collapse(cx, None);
             }),
         })
     }
@@ -222,6 +234,19 @@ fn a_state_keeps_its_size_and_pane_in_json() {
     };
     let json = serde_json::to_string(&state).expect("it writes");
     assert_eq!(json, r#"{"position":{"percent":30.0},"collapsed":"second"}"#);
+}
+
+#[tokio::test]
+async fn a_panel_is_named_by_its_path_too_and_one_nothing_carries_fails_the_event() {
+    let mut tester = page().await;
+    tester.click("by_path").await;
+    let calls = tester.calls();
+    assert_eq!(
+        calls[0].args,
+        [serde_json::json!({ "id": "bails-editor", "pane": "first" })]
+    );
+    tester.click("nowhere").await;
+    tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[tokio::test]

@@ -553,7 +553,7 @@ return SchemaParser.fromSchema(editor.schema).parse(elementFromString(text));}
 function isModified(rich){return!rich.editor.state.doc.eq(rich.savedDoc)&&textOf(rich.editor,rich.options)!==rich.saved;}
 function showModified(rich){const modified=isModified(rich);const told=rich.host.getAttribute(MODIFIED_ATTRIBUTE)==='true';rich.host.setAttribute(MODIFIED_ATTRIBUTE,String(modified));if(told!==modified){rich.area.dispatchEvent(new Event('input',{bubbles:true}));announce(rich.host,'antilia-rich-text-editor:modified',{modified});}}
 function savedCall(key,text){if(typeof key!=='string'||key===''||key.length>MOST_KEY||typeof text!=='string'){return;}
-const host=document.querySelector(`${HOST}[${KEY_ATTRIBUTE}="${CSS.escape(key)}"]`);const rich=host&&editors.get(host);if(rich){rich.saved=text;rich.savedDoc=documentOf(rich.editor,rich.options,text);showModified(rich);}}
+const escaped=CSS.escape(key);const host=document.querySelector(`${HOST}[${KEY_ATTRIBUTE}="${escaped}"], ${HOST}[id="${escaped}"]`);const rich=host&&editors.get(host);if(rich){rich.saved=text;rich.savedDoc=documentOf(rich.editor,rich.options,text);showModified(rich);}}
 function restore(host){const rich=editors.get(host);if(!rich){return;}
 const{area}=rich;area.value=rich.saved;const text=area.value;if(text!==rich.written){takeText(rich);area.value=text;rich.written=text;announce(host,'antilia-rich-text-editor:discard');}}
 function draw(host){if(editors.has(host)){return;}

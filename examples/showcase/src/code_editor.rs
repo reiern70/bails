@@ -29,7 +29,7 @@ struct CodeEditorView;
 
 /// The form of the editor, which the options render again.
 const EDITOR_FORM: &str = "cases:editor_case:editor_form";
-const EDITOR: &str = "cases:editor_case:editor_form:editor";
+const EDITOR: Handle = Handle::new();
 
 /// What the server heard last.
 const HEARD: &str = "cases:editor_case:editor_form:heard";
@@ -44,10 +44,10 @@ const MOST_CHARACTERS: usize = 10_000;
 const RESIZES: [&str; 4] = ["vertical", "horizontal", "both", "none"];
 
 /// The editor of the notes, which the preview follows.
-const NOTES_EDITOR: &str = "cases:notes_case:notes_form:split:panel:first";
+const NOTES_EDITOR: Handle = Handle::new();
 
 /// The editor and the preview, side by side.
-const NOTES_SPLIT: &str = "cases:notes_case:notes_form:split:panel";
+const NOTES_SPLIT: Handle = Handle::new();
 
 /// The preview, written anew when it comes in step or out of it.
 const PREVIEW: &str = "cases:notes_case:notes_form:split:panel:second";
@@ -61,6 +61,9 @@ const NOTES_STATUS: &str = "cases:notes_case:notes_status";
 /// The tabs of the files.
 const FILES_TABS: Handle = Handle::new();
 
+/// The editor of each file: the one beside the button that saves it.
+const FILE_EDITOR: Handle = Handle::new();
+
 /// What happened to the files.
 const FILES_STATUS: &str = "cases:files_case:files_status";
 
@@ -71,7 +74,7 @@ const CLOSING_DIALOG: &str = "cases:files_case:closing_dialog";
 const JSON_FORM: &str = "cases:json_case:json_form";
 
 /// The editor of the settings.
-const JSON_EDITOR: &str = "cases:json_case:json_form:editor";
+const JSON_EDITOR: Handle = Handle::new();
 
 /// What happened to the settings.
 const JSON_STATUS: &str = "cases:json_case:json_form:json_status";
@@ -474,7 +477,7 @@ fn keep_notes(state: &CodeEditorDemo, cx: &mut EventContext<'_>) {
 fn save_notes(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
     state.notes.saved.clone_from(&state.notes.text);
     keep_notes(state, cx);
-    CodeEditorAt::new(NOTES_EDITOR).saved(cx, &state.notes.saved);
+    CodeEditorAt::new(&NOTES_EDITOR).saved(cx, &state.notes.saved);
     state.notes_said = Some(NotesSaid::Saved);
     cx.add(NOTES_STATUS);
 }
@@ -482,7 +485,7 @@ fn save_notes(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
 /// Hides the preview, giving the editor all the room, or shows it again, in the browser: both stay as they are.
 fn toggle_preview(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
     state.notes.split.collapsed = state.preview_shown().then_some(SplitPane::Second);
-    SplitPanelAt::new(NOTES_SPLIT).collapse(cx, state.notes.split.collapsed);
+    SplitPanelAt::new(&NOTES_SPLIT).collapse(cx, state.notes.split.collapsed);
     notes_split(state, state.notes.split, cx);
 }
 
@@ -509,7 +512,7 @@ fn save_file(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>, key: &str) {
     };
     file.saved.clone_from(&file.text);
     let saved = file.saved.clone();
-    CodeEditorAt::new(&format!("cases:files_case:files:{key}:form:editor")).saved(cx, &saved);
+    CodeEditorAt::new(&FILE_EDITOR).saved(cx, &saved);
     state.files_said = Some(FilesSaid::Saved(key.to_owned()));
     cx.add(FILES_STATUS);
 }
@@ -554,7 +557,7 @@ fn save_settings(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
     let problems = json_problems(&state.settings.text);
     if problems.is_empty() {
         state.settings.saved.clone_from(&state.settings.text);
-        CodeEditorAt::new(JSON_EDITOR).saved(cx, &state.settings.saved);
+        CodeEditorAt::new(&JSON_EDITOR).saved(cx, &state.settings.saved);
         state.json_said = Some(JsonSaid::Saved);
     } else {
         let problem = &problems[0];
@@ -568,7 +571,7 @@ fn save_settings(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
         );
         state.json_said = Some(JsonSaid::Invalid);
     }
-    let _ = CodeEditorAt::new(JSON_EDITOR).problems(cx, &problems);
+    let _ = CodeEditorAt::new(&JSON_EDITOR).problems(cx, &problems);
     keep_settings(state, cx);
     cx.add(JSON_STATUS);
 }
@@ -610,7 +613,7 @@ fn save(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
         entry.saved.clone_from(&entry.text);
         state.saved.clone_from(&entry.saved);
     }
-    CodeEditorAt::new(EDITOR).saved(cx, &state.saved);
+    CodeEditorAt::new(&EDITOR).saved(cx, &state.saved);
     hear(state, Heard::Save, cx);
 }
 
@@ -727,7 +730,8 @@ impl Page for CodeEditorPage {
                             .on_blur(|state: &mut CodeEditorDemo, cx: &mut EventContext<'_>| {
                                 hear(state, Heard::Blur, cx);
                             })
-                            .on_save(save),
+                            .on_save(save)
+                            .handle(EDITOR),
                             save: Button::new(save).drawn_as_button(|_: &CodeEditorDemo| small_primary()),
                             heard: Label::new(CodeEditorDemo::heard).with_markup_id(),
                         })
@@ -783,10 +787,12 @@ impl Page for CodeEditorPage {
                                             .on_change(|state: &mut CodeEditorDemo, cx: &mut EventContext<'_>| {
                                                 keep_notes(state, cx);
                                             })
-                                            .on_save(save_notes),
-                                            second: MarkdownPreview::following(NOTES_EDITOR)
+                                            .on_save(save_notes)
+                                            .handle(NOTES_EDITOR),
+                                            second: MarkdownPreview::following(&NOTES_EDITOR)
                                                 .in_step(|state: &CodeEditorDemo| state.notes.in_step),
-                                        }),
+                                        })
+                                        .handle(NOTES_SPLIT),
                                 }),
                                 ResizeAxis::Vertical,
                                 bails::lens!(CodeEditorDemo => notes.size),
@@ -822,7 +828,8 @@ impl Page for CodeEditorPage {
                                                     move |state: &mut CodeEditorDemo, cx: &mut EventContext<'_>| {
                                                         save_file(state, cx, &key);
                                                     }
-                                                }),
+                                                })
+                                                .handle(FILE_EDITOR),
                                             save: Button::new(
                                                 move |state: &mut CodeEditorDemo, cx: &mut EventContext<'_>| {
                                                     save_file(state, cx, &key);
@@ -871,7 +878,8 @@ impl Page for CodeEditorPage {
                             .on_change(|state: &mut CodeEditorDemo, cx: &mut EventContext<'_>| {
                                 keep_settings(state, cx);
                             })
-                            .on_save(save_settings),
+                            .on_save(save_settings)
+                            .handle(JSON_EDITOR),
                             save: Button::new(save_settings)
                                 .on_error(|_: &mut CodeEditorDemo, cx| {
                                     cx.add(JSON_FORM);
