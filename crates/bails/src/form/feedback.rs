@@ -829,7 +829,7 @@ impl FeedbackPanel {
     }
 
     /// Puts `messages` in the panel's order, and leaves out those past its most.
-    fn limit<M>(&self, messages: &mut Vec<M>, message: impl Fn(&M) -> &Message) {
+    fn limit<M>(&self, messages: &mut Vec<M>, message: fn(&M) -> &Message) {
         if let Some(Order(compare)) = &self.order {
             messages.sort_by(|one, other| compare(message(one), message(other)));
         }

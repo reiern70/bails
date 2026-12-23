@@ -39,9 +39,6 @@ const TICKET_TTL: Duration = Duration::from_secs(60);
 /// How long the cookie that tells the client how a download went lives, in seconds: the ticket's time.
 const COOKIE_MAX_AGE: u64 = TICKET_TTL.as_secs();
 
-/// The format of the [`Ticket`]s, the byte before each, within what is sealed (#281): a change to them needs a new one.
-const TICKET_FORMAT: u8 = 1;
-
 /// What a download's URL holds, sealed for the session (#179): read and changed by no one, opened by no other session.
 #[derive(Serialize, Deserialize)]
 struct Ticket {
@@ -108,8 +105,8 @@ impl Inner {
             mode: ordered.mode,
             url: ordered.url(base, state),
         };
-        let payload =
-            write_ticket(&ticket).map_err(|error| Error::internal("cannot write a download's ticket", error))?;
+        let payload = postcard::to_allocvec(&ticket)
+            .map_err(|error| Error::internal("cannot write a download's ticket", error))?;
         let mut url = with_param(
             &exchange.based(crate::ajax::DOWNLOAD_PATH),
             TICKET_PARAM,
@@ -249,8 +246,8 @@ impl Inner {
     }
 
     /// The ticket of the request's URL, spent by its session: `403` when the request brought no session, or brought
-    /// another session's ticket, a ticket changed, or another key than the ticket's; `410` when it expired, was spent
-    /// before, or is of a format this server does not know.
+    /// another session's ticket, a ticket changed, or another key than the ticket's; `410` when it expired, or was spent
+    /// before.
     fn spend_ticket(&self, exchange: &Exchange, key: Option<&str>) -> Result<Ticket, Failure> {
         let forbidden = |why: &str| Failure::from(Error::new(ErrorKind::Forbidden, why.to_owned()));
         let sealed = form_urlencoded::parse(exchange.parts.uri.query().unwrap_or_default().as_bytes())
@@ -264,9 +261,9 @@ impl Inner {
             .session
             .key()
             .ok_or_else(|| forbidden("the request brought no session"))?;
-        let payload = security::open_ticket(&self.secret, &session, &sealed)
+        let ticket: Ticket = security::open_ticket(&self.secret, &session, &sealed)
+            .and_then(|payload| postcard::from_bytes(&payload).ok())
             .ok_or_else(|| forbidden("the ticket is another session's, or was changed"))?;
-        let ticket = read_ticket(&payload)?;
         let now = now_millis();
         check_ticket(&ticket, key, now)?;
         if !exchange.session.lock().spend(ticket.id, ticket.expires, now) {
@@ -477,25 +474,6 @@ impl Inner {
     }
 }
 
-/// What is sealed of `ticket`: its format, then its fields.
-fn write_ticket(ticket: &Ticket) -> postcard::Result<Vec<u8>> {
-    postcard::to_extend(ticket, vec![TICKET_FORMAT])
-}
-
-/// The ticket [`write_ticket`] wrote: `410` for one of another format, as a server of another version writes in a
-/// rolling deploy (#281), and for one of no format, whose first byte, of its expiry, is none.
-fn read_ticket(payload: &[u8]) -> Result<Ticket, Failure> {
-    match payload.split_first() {
-        Some((&TICKET_FORMAT, fields)) => postcard::from_bytes(fields)
-            .map_err(|error| Error::internal("a download's ticket does not read", error).into()),
-        _ => Err(Error::new(
-            ErrorKind::Expired,
-            "the download's URL is of another version of the server",
-        )
-        .into()),
-    }
-}
-
 /// Whether `ticket` may be used at `now` by a URL with `key`: `403` when the key is not the ticket's, as when the URL
 /// of a blob has one or a frame's has none; `410` once it expired.
 fn check_ticket(ticket: &Ticket, key: Option<&str>, now: u64) -> Result<(), Failure> {
@@ -617,41 +595,6 @@ mod tests {
 
         assert_eq!(status(&blob, None, 61_000), Some(StatusCode::GONE), "expired");
         assert_eq!(status(&frame, Some("3f1a9c0d5e7b2468"), 90_000), Some(StatusCode::GONE));
-    }
-
-    #[test]
-    fn a_ticket_reads_as_it_was_and_one_of_another_format_has_expired() {
-        let ticket = Ticket {
-            expires: 1_764_892_800_000,
-            id: [7; 16],
-            key: [9; 8],
-            instance: 77,
-            mode: DownloadMode::NewWindow,
-            url: "/orders?s=7f3a.5&r=table.csv".into(),
-        };
-        let written = write_ticket(&ticket).unwrap();
-        let kept = crate::fixtures::kept(&format!("download-ticket-{TICKET_FORMAT}.bin"), &written);
-        assert_eq!(
-            written, kept,
-            "a change to the ticket needs a new format, and a fixture of its own"
-        );
-        let read = read_ticket(&kept).unwrap_or_else(|_| panic!("the ticket reads"));
-        assert_eq!(
-            (read.expires, read.id, read.key, read.instance, read.mode, read.url),
-            (
-                ticket.expires,
-                ticket.id,
-                ticket.key,
-                ticket.instance,
-                ticket.mode,
-                ticket.url
-            )
-        );
-
-        let status = |payload: &[u8]| read_ticket(payload).err().map(|failure| failure.status);
-        let newer = [&[TICKET_FORMAT + 1], &kept[1..]].concat();
-        assert_eq!(status(&newer), Some(StatusCode::GONE), "a newer format");
-        assert_eq!(status(&kept[1..]), Some(StatusCode::GONE), "before the formats");
     }
 
     #[test]

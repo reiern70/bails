@@ -285,14 +285,11 @@ pub(crate) struct FileLimits {
     pub(crate) types: u8,
 }
 
-/// The format of the limits in a grant, which its MAC covers (#281): a change to them needs a new one.
-const LIMITS_FORMAT: &str = "v1-";
-
 impl FileLimits {
-    /// The limits as the grant holds them: `v1-<size>-<files>-<total>-<types>`, in decimal, 0 for none.
+    /// The limits as the grant holds them: `<size>-<files>-<total>-<types>`, in decimal, 0 for none.
     pub(crate) fn encode(&self) -> String {
         format!(
-            "{LIMITS_FORMAT}{}-{}-{}-{}",
+            "{}-{}-{}-{}",
             self.max_size.unwrap_or(0),
             self.max_files.unwrap_or(0),
             self.max_total.unwrap_or(0),
@@ -300,10 +297,9 @@ impl FileLimits {
         )
     }
 
-    /// The limits `text` holds, as [`encode`](Self::encode) writes them, or without a format, as the versions before
-    /// #281 did; `None` for another format.
+    /// The limits `text` holds, as [`encode`](Self::encode) writes them.
     pub(crate) fn decode(text: &str) -> Option<Self> {
-        let mut parts = text.strip_prefix(LIMITS_FORMAT).unwrap_or(text).split('-');
+        let mut parts = text.split('-');
         let mut next = || parts.next().and_then(|part| part.parse::<u64>().ok());
         let some = |value: u64| (value > 0).then_some(value);
         let limits = Self {
@@ -1032,11 +1028,8 @@ mod tests {
             max_total: None,
             types: FileType::Png.bit() | FileType::Jpeg.bit(),
         };
-        assert_eq!(limits.encode(), "v1-2097152-3-0-3");
+        assert_eq!(limits.encode(), "2097152-3-0-3");
         assert_eq!(FileLimits::decode(&limits.encode()), Some(limits));
-        assert_eq!(FileLimits::decode("2097152-3-0-3"), Some(limits), "before the formats");
-        assert_eq!(FileLimits::decode("v2-2097152-3-0-3"), None, "a newer format");
-        assert_eq!(FileLimits::decode("v1-v1-2097152-3-0-3"), None);
         assert_eq!(FileLimits::decode("1-2-3"), None);
         assert_eq!(FileLimits::decode("1-2-3-4-5"), None);
         assert_eq!(FileLimits::decode("1-2-3-256"), None);

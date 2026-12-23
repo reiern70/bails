@@ -209,7 +209,7 @@ pub trait Component<S>: Send + Sync {
     /// `child` on to another one hands this on too, so that an answer that updates many rows does not walk the list
     /// once per row (#1012).
     fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
-        ids.iter().map(|id| self.child(markup, state, id)).collect()
+        each_found(ids, &mut |id| self.child(markup, state, id))
     }
 
     /// Calls `visit` with each child and its id, in the order of the markup, and stops at the first error.
@@ -371,6 +371,12 @@ pub trait Children<S>: Send + Sync {
     {
         false
     }
+}
+
+/// What `find` gives for each of `ids`: compiled once for a state, not for each component that has
+/// [`find_children`](Component::find_children) by default (#1256).
+fn each_found<'a, S>(ids: &[&str], find: &mut dyn FnMut(&str) -> Option<Child<'a, S>>) -> Vec<Option<Child<'a, S>>> {
+    ids.iter().map(|id| find(id)).collect()
 }
 
 /// No children, for elements without nested ids.

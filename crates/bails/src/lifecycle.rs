@@ -1762,6 +1762,16 @@ pub(crate) fn tell_components(
     component: &ComponentInfo<'_>,
     tell: impl Fn(&dyn ComponentListener, &ComponentInfo<'_>),
 ) {
+    each_component_told(listeners, forward, component, &tell);
+}
+
+/// [`tell_components`], compiled once for every `tell` (#1256).
+fn each_component_told(
+    listeners: &[Named<dyn ComponentListener>],
+    forward: bool,
+    component: &ComponentInfo<'_>,
+    tell: &dyn Fn(&dyn ComponentListener, &ComponentInfo<'_>),
+) {
     for named in listeners {
         if let Err(panic) = panics::catch_now(|| tell(&*named.listener, component), forward) {
             tracing::error!(listener = named.name, "a component listener {panic}");
@@ -1772,6 +1782,11 @@ pub(crate) fn tell_components(
 /// Tells each of `listeners`, in order, with `tell`, which hears what was done: a panic is caught and logged, and the
 /// listeners after it still hear. `forward` when the application forwards panics to the hook before Bails' (#156).
 pub(crate) fn tell_pages(listeners: &[Named<dyn PageListener>], forward: bool, tell: impl Fn(&dyn PageListener)) {
+    each_page_told(listeners, forward, &tell);
+}
+
+/// [`tell_pages`], compiled once for every `tell` (#1256).
+fn each_page_told(listeners: &[Named<dyn PageListener>], forward: bool, tell: &dyn Fn(&dyn PageListener)) {
     for named in listeners {
         if let Err(panic) = panics::catch_now(|| tell(&*named.listener), forward) {
             tracing::error!(listener = named.name, "a page listener {panic}");

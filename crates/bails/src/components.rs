@@ -1919,6 +1919,12 @@ impl<S, C: Component<S>> ComponentExt<S> for C {}
 /// rows is not walked for the presence hooks.
 pub struct Decorated<S, C, const PRESENCE: bool = false> {
     inner: C,
+    own: Decorations<S>,
+}
+
+/// What a [`Decorated`] adds to its component, whose type it does not depend on, so that a program compiles it once for
+/// the state rather than for each component decorated (#1256).
+struct Decorations<S> {
     visible: Option<Box<dyn Model<S, Value = bool>>>,
     enabled: Option<Box<dyn Model<S, Value = bool>>>,
     /// The name of its element in place of the template's (#1141).
@@ -2087,10 +2093,9 @@ enum BehaviorKind {
     Remove,
 }
 
-impl<S, C> Decorated<S, C> {
-    fn new(inner: C) -> Self {
+impl<S> Decorations<S> {
+    fn new() -> Self {
         Self {
-            inner,
             visible: None,
             enabled: None,
             element_name: None,
@@ -2123,89 +2128,40 @@ impl<S, C> Decorated<S, C> {
     }
 }
 
+impl<S, C> Decorated<S, C> {
+    fn new(inner: C) -> Self {
+        Self {
+            inner,
+            own: Decorations::new(),
+        }
+    }
+}
+
 impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     /// The same, with presence hooks (#842).
     fn heard(self) -> Decorated<S, C, true> {
-        let Self {
-            inner,
-            visible,
-            enabled,
-            element_name,
-            body_only,
-            required,
-            label,
-            configures,
-            loaders,
-            presences,
-            stages,
-            needs,
-            popup,
-            placeholder,
-            markup_id,
-            handles,
-            language,
-            behaviors,
-            heads,
-            attached,
-            handlers,
-            update_error,
-            submit_error,
-            resources,
-            topics,
-            download_failed,
-            hears,
-            ajax,
-            timers,
-        } = self;
         Decorated {
-            inner,
-            visible,
-            enabled,
-            element_name,
-            body_only,
-            required,
-            label,
-            configures,
-            loaders,
-            presences,
-            stages,
-            needs,
-            popup,
-            placeholder,
-            markup_id,
-            handles,
-            language,
-            behaviors,
-            heads,
-            attached,
-            handlers,
-            update_error,
-            submit_error,
-            resources,
-            topics,
-            download_failed,
-            hears,
-            ajax,
-            timers,
+            inner: self.inner,
+            own: self.own,
         }
     }
 
     /// Shown only while `visible` gives `true`, besides what showed it already.
     pub fn visible_when(mut self, visible: impl Model<S, Value = bool> + 'static) -> Self {
-        self.visible = Some(Box::new(visible));
+        self.own.visible = Some(Box::new(visible));
         self
     }
 
     /// Takes events only while `enabled` gives `true`.
     pub fn enabled_when(mut self, enabled: impl Model<S, Value = bool> + 'static) -> Self {
-        self.enabled = Some(Box::new(enabled));
+        self.own.enabled = Some(Box::new(enabled));
         self
     }
 
     /// Required only while `required` gives `true`, besides what required it already: see
     /// [`ComponentExt::required_when`].
     pub fn required_when(mut self, required: impl Model<S, Value = bool> + 'static) -> Self {
-        self.required = Some(Box::new(required));
+        self.own.required = Some(Box::new(required));
         self
     }
 
@@ -2215,19 +2171,19 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         M: Model<S> + 'static,
         M::Value: Into<MessageText>,
     {
-        self.label = Some(Box::new(move |state: &S| label.get(state).into()));
+        self.own.label = Some(Box::new(move |state: &S| label.get(state).into()));
         self
     }
 
     /// Runs `configure` in its configure step, after those given before: see [`ComponentExt::on_configure`].
     pub fn on_configure(mut self, configure: impl Fn(&S, &mut Configure) + Send + Sync + 'static) -> Self {
-        self.configures.push(Box::new(configure));
+        self.own.configures.push(Box::new(configure));
         self
     }
 
     /// Loads what `loader` loads for each request it renders in, besides the loaders given before (#769).
     pub fn loads(mut self, loader: impl Loader<S>) -> Self {
-        self.loaders.push(Box::new(move |state: &S, loads: &mut Loads<'_>| {
+        self.own.loaders.push(Box::new(move |state: &S, loads: &mut Loads<'_>| {
             loads.load(&loader, state)
         }));
         self
@@ -2239,27 +2195,27 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static,
     ) -> Decorated<S, C, true> {
         let mut heard = self.heard();
-        heard.presences.push((Presence::Initialized, Box::new(hook)));
+        heard.own.presences.push((Presence::Initialized, Box::new(hook)));
         heard
     }
 
     /// Runs `hook` when it is removed, after those given before: see [`ComponentExt::on_remove`].
     pub fn on_remove(self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Decorated<S, C, true> {
         let mut heard = self.heard();
-        heard.presences.push((Presence::Removed, Box::new(hook)));
+        heard.own.presences.push((Presence::Removed, Box::new(hook)));
         heard
     }
 
     /// Runs `hook` when it is readded, after those given before: see [`ComponentExt::on_readded`].
     pub fn on_readded(self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Decorated<S, C, true> {
         let mut heard = self.heard();
-        heard.presences.push((Presence::Readded, Box::new(hook)));
+        heard.own.presences.push((Presence::Readded, Box::new(hook)));
         heard
     }
 
     /// Asks for the head items `head` adds, after those given before: see [`ComponentExt::with_head`].
     pub fn with_head(mut self, head: impl Fn(&S, &mut Head<'_>) + Send + Sync + 'static) -> Self {
-        self.heads.push(Box::new(head));
+        self.own.heads.push(Box::new(head));
         self
     }
 
@@ -2282,11 +2238,12 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             crate::hooks::hash(std::any::type_name::<B>())
         );
         let same = heard
+            .own
             .attached
             .iter()
             .filter(|attached| attached.resources.starts_with(&kind))
             .count();
-        heard.attached.push(Attached {
+        heard.own.attached.push(Attached {
             topics: behavior.topics(),
             timer: behavior.timer(),
             resources: format!("{kind}{same}-"),
@@ -2296,82 +2253,46 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         heard
     }
 
-    /// The behaviors with a timer, in the order of their numbers.
-    fn attached_timers(&self) -> impl Iterator<Item = (&Attached<S>, &Timer<S>)> {
-        self.attached
-            .iter()
-            .filter_map(|attached| Some((attached, attached.timer.as_ref()?)))
-    }
-
-    /// The timers that run in `state`, each with its number (#1442): its own, then those of the behaviors that act in it.
-    fn running_timers(&self, state: &S) -> impl Iterator<Item = (usize, &Timer<S>)>
-    where
-        C: Component<S>,
-    {
-        let own = self.timers.iter().map(|(timer, _)| (true, timer));
-        let behaviors = self
-            .attached_timers()
-            .map(|(attached, timer)| (attached.behavior.is_enabled(state), timer));
-        (Component::timers(&self.inner) + 1..)
-            .zip(own.chain(behaviors))
-            .filter(|(_, (acts, timer))| *acts && timer.runs(state))
-            .map(|(number, (_, timer))| (number, timer))
-    }
-
-    /// The behavior whose resource `name` is, with the resource's own name.
-    fn resource_of<'n>(&self, name: &'n str) -> Option<(&Attached<S>, &'n str)> {
-        self.attached
-            .iter()
-            .find_map(|attached| Some((attached, name.strip_prefix(attached.resources.as_str())?)))
-    }
-
-    /// The behaviors attached that act in `state`.
-    fn acting<'a, 's>(&'a self, state: &'s S) -> impl Iterator<Item = &'a Attached<S>> + use<'a, 's, S, C, PRESENCE> {
-        self.attached
-            .iter()
-            .filter(move |attached| attached.behavior.is_enabled(state))
-    }
-
     /// Runs `hook` before it renders, after those given before: see [`ComponentExt::on_before_render`].
     pub fn on_before_render(mut self, hook: impl Fn(&S, &mut RenderContext<'_>) + Send + Sync + 'static) -> Self {
-        self.stages.push((Stage::Before, Box::new(hook)));
+        self.own.stages.push((Stage::Before, Box::new(hook)));
         self
     }
 
     /// Runs `hook` after it renders, after those given before: see [`ComponentExt::on_after_render`].
     pub fn on_after_render(mut self, hook: impl Fn(&S, &mut RenderContext<'_>) + Send + Sync + 'static) -> Self {
-        self.stages.push((Stage::After, Box::new(hook)));
+        self.own.stages.push((Stage::After, Box::new(hook)));
         self
     }
 
     /// Shown, disabled or hidden as the application's access rule answers for `need` (#160), besides the needs given
     /// before: see [`ComponentExt::needs`].
     pub fn needs<N: PartialEq + Clone + Send + Sync + 'static>(mut self, need: N) -> Self {
-        self.needs.push(Box::new(Need(need)));
+        self.own.needs.push(Box::new(Need(need)));
         self
     }
 
     /// Renders a placeholder with its id while invisible.
     pub fn with_placeholder(mut self) -> Self {
-        self.placeholder = true;
+        self.own.placeholder = true;
         self
     }
 
     /// Renders in the language `language` gives (#247): see [`ComponentExt::language`].
     pub fn language(mut self, language: impl Model<S, Value = Option<crate::Language>> + 'static) -> Self {
-        self.language = Some(Box::new(language));
+        self.own.language = Some(Box::new(language));
         self
     }
 
     /// Carries `handle`, besides those it carried: see [`ComponentExt::handle`].
     pub fn handle(mut self, handle: crate::Handle) -> Self {
-        self.handles.push(handle);
+        self.own.handles.push(handle);
         self.with_markup_id()
     }
 
     /// Writes its markup id on its element: see [`ComponentExt::with_markup_id`].
     pub fn with_markup_id(mut self) -> Self {
-        self.markup_id = true;
+        self.own.markup_id = true;
         self
     }
 
@@ -2407,7 +2328,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
 
     /// Opens the page of the `<a>` in the window `popup`: see [`ComponentExt::opens_popup`].
     pub fn opens_popup(mut self, popup: Popup) -> Self {
-        self.popup = Some(popup);
+        self.own.popup = Some(popup);
         self
     }
 
@@ -2417,13 +2338,13 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         M: Model<S> + 'static,
         M::Value: Into<Option<&'static str>>,
     {
-        self.element_name = Some(Box::new(move |state| name.get(state).into()));
+        self.own.element_name = Some(Box::new(move |state| name.get(state).into()));
         self
     }
 
     /// Writes the body without the element while `body_only` is true: see [`ComponentExt::body_only_when`].
     pub fn body_only_when(mut self, body_only: impl Model<S, Value = bool> + 'static) -> Self {
-        self.body_only = Some(Box::new(body_only));
+        self.own.body_only = Some(Box::new(body_only));
         self
     }
 
@@ -2432,7 +2353,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     where
         S: 'static,
     {
-        self.behaviors.push(AttributeBehavior {
+        self.own.behaviors.push(AttributeBehavior {
             name: Cow::Borrowed("class"),
             kind: BehaviorKind::Class(name.into()),
             value: Some(Box::new(move |state, _| Ok(on.get(state).then(String::new)))),
@@ -2444,7 +2365,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
 
     /// Removes the attribute `name`.
     pub fn remove_attribute(mut self, name: impl Into<Cow<'static, str>>) -> Self {
-        self.behaviors.push(AttributeBehavior {
+        self.own.behaviors.push(AttributeBehavior {
             name: name.into(),
             kind: BehaviorKind::Remove,
             value: None,
@@ -2566,7 +2487,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         S: 'static,
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
-        self.submit_error = Some(Box::new(handler));
+        self.own.submit_error = Some(Box::new(handler));
         self
     }
 
@@ -2576,7 +2497,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         S: 'static,
         F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
     {
-        self.submit_error = Some(Box::new(Awaited(handler)));
+        self.own.submit_error = Some(Box::new(Awaited(handler)));
         self
     }
 
@@ -2588,7 +2509,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         let mut decorated = self.handler(Cow::Borrowed("input"), Box::new(handler), true);
-        if let Some(handler) = decorated.handlers.last_mut() {
+        if let Some(handler) = decorated.own.handlers.last_mut() {
             handler.debounced = true;
         }
         decorated
@@ -2601,7 +2522,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
     {
         let mut decorated = self.handler(Cow::Borrowed("input"), Box::new(Awaited(handler)), true);
-        if let Some(handler) = decorated.handlers.last_mut() {
+        if let Some(handler) = decorated.own.handlers.last_mut() {
             handler.debounced = true;
         }
         decorated
@@ -2652,7 +2573,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         S: 'static,
         F: Fn(&mut S, &mut EventContext<'_>, &DownloadFailure) + Send + Sync + 'static,
     {
-        self.download_failed = Some(Box::new(handler));
+        self.own.download_failed = Some(Box::new(handler));
         self
     }
 
@@ -2663,7 +2584,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         S: 'static,
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
-        self.update_error = Some(Box::new(handler));
+        self.own.update_error = Some(Box::new(handler));
         self
     }
 
@@ -2673,32 +2594,20 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         S: 'static,
         F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
     {
-        self.update_error = Some(Box::new(Awaited(handler)));
+        self.own.update_error = Some(Box::new(Awaited(handler)));
         self
     }
 
     fn submitting(self, event: Cow<'static, str>, form: Option<Address>, run: Box<HandlerFn<S>>) -> Self {
         let mut decorated = self.handler(event, run, false);
-        if let Some(handler) = decorated.handlers.last_mut() {
+        if let Some(handler) = decorated.own.handlers.last_mut() {
             handler.submits = Some(form);
         }
         decorated
     }
 
     fn handler(mut self, event: Cow<'static, str>, run: Box<HandlerFn<S>>, updates: bool) -> Self {
-        let events = event_names(event);
-        // An event answered before goes to the new handler; a handler left with none goes.
-        for handler in &mut self.handlers {
-            handler.events.retain(|own| !events.contains(own));
-        }
-        self.handlers.retain(|handler| !handler.events.is_empty());
-        self.handlers.push(Handler {
-            events,
-            run,
-            updates,
-            debounced: false,
-            submits: None,
-        });
+        self.own.handler(event, run, updates);
         self
     }
 
@@ -2757,7 +2666,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     /// When `events` names no event, or one with characters other than ASCII letters, digits and `-`.
     pub fn ajax_attributes(mut self, events: &str, attributes: AjaxAttributes) -> Self {
         for event in event_names(Cow::Owned(events.to_owned())) {
-            self.ajax.push((event, attributes.clone()));
+            self.own.ajax.push((event, attributes.clone()));
         }
         self
     }
@@ -2767,7 +2676,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     where
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
-        self.timers.push((timer, Box::new(handler)));
+        self.own.timers.push((timer, Box::new(handler)));
         self
     }
 
@@ -2776,7 +2685,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     where
         F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
     {
-        self.timers.push((timer, Box::new(Awaited(handler))));
+        self.own.timers.push((timer, Box::new(Awaited(handler))));
         self
     }
 
@@ -2834,10 +2743,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
 
     /// Subscribes to `topic`, with `handler` in place of what the component had for it.
     fn topic(mut self, topic: Topic, handler: Option<Box<PushHandler<S>>>) -> Self {
-        match self.topics.iter_mut().find(|(own, _)| *own == topic) {
-            Some((_, own)) => *own = handler.or(own.take()),
-            None => self.topics.push((topic, handler)),
-        }
+        self.own.topic(topic, handler);
         self
     }
 
@@ -2850,8 +2756,8 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         F: Fn(&T, &mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         let kind = TypeId::of::<T>();
-        self.hears.retain(|(other, _)| *other != kind);
-        self.hears.push((
+        self.own.hears.retain(|(other, _)| *other != kind);
+        self.own.hears.push((
             kind,
             Box::new(move |announcement: &mut Announcement<'_, S>| {
                 announcement.hear(|payload: &T, state: &mut S, cx: &mut EventContext<'_>| {
@@ -2877,8 +2783,8 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             !name.starts_with(BEHAVIOR_RESOURCES),
             "`{name}` is no component's resource: `{BEHAVIOR_RESOURCES}` starts the names of the behaviors' own"
         );
-        self.resources.retain(|(other, _)| *other != name);
-        self.resources.push((name, Box::new(handler)));
+        self.own.resources.retain(|(other, _)| *other != name);
+        self.own.resources.push((name, Box::new(handler)));
         self
     }
 
@@ -2905,7 +2811,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         let value = value.map(|model| -> Box<AttributeFn<S>> {
             Box::new(move |state: &S, cx: &RenderContext<'_>| model.get(state).into_attribute(cx))
         });
-        self.behaviors.push(AttributeBehavior {
+        self.own.behaviors.push(AttributeBehavior {
             name,
             kind,
             value,
@@ -3028,7 +2934,64 @@ fn is_typed(markup: &Markup) -> bool {
     })
 }
 
-impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
+impl<S> Decorations<S> {
+    /// The behaviors with a timer, in the order of their numbers.
+    fn attached_timers(&self) -> impl Iterator<Item = (&Attached<S>, &Timer<S>)> {
+        self.attached
+            .iter()
+            .filter_map(|attached| Some((attached, attached.timer.as_ref()?)))
+    }
+
+    /// The timers that run in `state`, each with its number (#1442), after the `inner` ones of the component decorated:
+    /// its own, then those of the behaviors that act in it.
+    fn running_timers(&self, inner: usize, state: &S) -> impl Iterator<Item = (usize, &Timer<S>)> {
+        let own = self.timers.iter().map(|(timer, _)| (true, timer));
+        let behaviors = self
+            .attached_timers()
+            .map(|(attached, timer)| (attached.behavior.is_enabled(state), timer));
+        (inner + 1..)
+            .zip(own.chain(behaviors))
+            .filter(|(_, (acts, timer))| *acts && timer.runs(state))
+            .map(|(number, (_, timer))| (number, timer))
+    }
+
+    /// The behavior whose resource `name` is, with the resource's own name.
+    fn resource_of<'n>(&self, name: &'n str) -> Option<(&Attached<S>, &'n str)> {
+        self.attached
+            .iter()
+            .find_map(|attached| Some((attached, name.strip_prefix(attached.resources.as_str())?)))
+    }
+
+    /// The behaviors attached that act in `state`.
+    fn acting<'a, 's>(&'a self, state: &'s S) -> impl Iterator<Item = &'a Attached<S>> + use<'a, 's, S> {
+        self.attached
+            .iter()
+            .filter(move |attached| attached.behavior.is_enabled(state))
+    }
+
+    fn handler(&mut self, event: Cow<'static, str>, run: Box<HandlerFn<S>>, updates: bool) {
+        let events = event_names(event);
+        // An event answered before goes to the new handler; a handler left with none goes.
+        for handler in &mut self.handlers {
+            handler.events.retain(|own| !events.contains(own));
+        }
+        self.handlers.retain(|handler| !handler.events.is_empty());
+        self.handlers.push(Handler {
+            events,
+            run,
+            updates,
+            debounced: false,
+            submits: None,
+        });
+    }
+
+    fn topic(&mut self, topic: Topic, handler: Option<Box<PushHandler<S>>>) {
+        match self.topics.iter_mut().find(|(own, _)| *own == topic) {
+            Some((_, own)) => *own = handler.or(own.take()),
+            None => self.topics.push((topic, handler)),
+        }
+    }
+
     /// Runs the handler of the topic a push fired (#13), with its data; a topic the component subscribes to without one
     /// asks for nothing. The page is kept either way.
     fn pushed(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
@@ -3059,9 +3022,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         }
         Ok(())
     }
-}
 
-impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     /// The language of its own it is in with `state` (#247).
     fn spoken(&self, state: &S) -> Option<crate::Language> {
         self.language.as_ref().and_then(|language| language.get(state))
@@ -3072,8 +3033,8 @@ impl<S, C: WithChildren, const PRESENCE: bool> WithChildren for Decorated<S, C, 
     type Children = C::Children;
 }
 
-impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<S, C, PRESENCE> {
-    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+impl<S: Send> Decorations<S> {
+    fn render(&self, inner: &dyn Component<S>, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let language = self.spoken(state);
         let _chosen = language.as_ref().map(crate::markup::speaking);
         if let Some(language) = &language {
@@ -3111,7 +3072,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         if cx.is_enabled() {
             for handler in &self.handlers {
                 if let Some(form) = &handler.submits {
-                    let own = matches!(self.inner.form_part(), Some(FormPart::Form(_)));
+                    let own = matches!(inner.form_part(), Some(FormPart::Form(_)));
                     crate::form::write_submits(form.as_ref(), own, &handler.events, markup, cx)?;
                 }
             }
@@ -3122,7 +3083,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{event}");
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
             }
-            for (number, timer) in self.running_timers(state) {
+            for (number, timer) in self.running_timers(inner.timers(), state) {
                 let event = timer_event(number);
                 let url = escape_owned(cx.event_url(&event));
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{event}");
@@ -3186,33 +3147,24 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         if self.body_only.as_ref().is_some_and(|body_only| body_only.get(state)) {
             cx.leave_out_element();
         }
-        self.inner.render(markup, state, cx)
+        inner.render(markup, state, cx)
     }
 
     fn is_visible(&self, state: &S) -> bool {
         self.visible.as_ref().is_none_or(|visible| visible.get(state))
             && self.needs.iter().all(|need| need.shown() != Shown::Hidden)
-            && self.inner.is_visible(state)
     }
 
     fn is_enabled(&self, state: &S) -> bool {
         self.enabled.as_ref().is_none_or(|enabled| enabled.get(state))
             && self.needs.iter().all(|need| need.shown() == Shown::Visible)
-            && self.inner.is_enabled(state)
     }
 
-    fn is_required(&self, state: &S) -> bool {
-        self.required.as_ref().is_some_and(|required| required.get(state)) || self.inner.is_required(state)
-    }
-
-    fn field_label(&self, state: &S) -> Option<crate::form::MessageText> {
-        match &self.label {
-            Some(label) => Some(label(state)),
-            None => self.inner.field_label(state),
-        }
-    }
-
-    fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
+    fn form_submitter<'a>(
+        &'a self,
+        inner: &'a dyn Component<S>,
+        event: &str,
+    ) -> Option<crate::form::FormSubmitter<'a, S>> {
         let own = self
             .handlers
             .iter()
@@ -3225,12 +3177,11 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                     refused: self.submit_error.as_deref(),
                 })
             }),
-            None => self.inner.form_submitter(event),
+            None => inner.form_submitter(event),
         }
     }
 
     fn configure(&self, state: &S, configure: &mut Configure) {
-        self.inner.configure(state, configure);
         for own in &self.configures {
             own(state, configure);
         }
@@ -3240,34 +3191,16 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
     }
 
     fn loaders(&self, state: &S, loads: &mut Loads<'_>) {
-        self.inner.loaders(state, loads);
         for own in &self.loaders {
             own(state, loads);
         }
     }
 
     fn hears_presence(&self) -> bool {
-        !self.presences.is_empty()
-            || self.attached.iter().any(|attached| attached.behavior.hears_removal())
-            || self.inner.hears_presence()
-    }
-
-    fn row_presence(&self) -> Option<&dyn crate::hooks::RowPresence<S>> {
-        self.inner.row_presence()
-    }
-
-    fn deaf() -> bool {
-        !PRESENCE && C::deaf()
-    }
-
-    fn is_deaf(&self) -> bool {
-        self.presences.is_empty()
-            && !self.attached.iter().any(|attached| attached.behavior.hears_removal())
-            && self.inner.is_deaf()
+        !self.presences.is_empty() || self.attached.iter().any(|attached| attached.behavior.hears_removal())
     }
 
     fn presence(&self, state: &S, presence: Presence, cx: &mut HookContext<'_>) {
-        self.inner.presence(state, presence, cx);
         for (when, own) in &self.presences {
             if *when == presence {
                 own(state, cx);
@@ -3281,7 +3214,6 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
     }
 
     fn rendering(&self, state: &S, stage: Stage, cx: &mut RenderContext<'_>) {
-        self.inner.rendering(state, stage, cx);
         for (when, own) in &self.stages {
             if *when == stage {
                 own(state, cx);
@@ -3295,17 +3227,6 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         }
     }
 
-    fn placeholder(&self) -> bool {
-        self.placeholder || Component::placeholder(&self.inner)
-    }
-
-    fn is_lazy(&self) -> bool {
-        Component::is_lazy(&self.inner)
-    }
-
-    /// Declared with [`with_markup_id`](Self::with_markup_id), or by [`self_updating`](Self::self_updating), or with
-    /// a placeholder, or with a handler of an event that finds its element by its id: a download's outcome (#179) or
-    /// the client's information (#186); or as the wrapped one says.
     fn has_markup_id(&self) -> bool {
         self.markup_id
             || self.placeholder
@@ -3317,55 +3238,39 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                     .iter()
                     .any(|event| event == DOWNLOADED_EVENT || event == CLIENT_INFO_EVENT)
             })
-            || Component::has_markup_id(&self.inner)
     }
 
-    fn carries(&self, handle: crate::Handle) -> bool {
-        self.handles.contains(&handle) || Component::carries(&self.inner, handle)
-    }
-
-    fn timers(&self) -> usize {
-        Component::timers(&self.inner) + self.timers.len() + self.attached_timers().count()
-    }
-
-    fn control_id(&self, id: String) -> String {
-        Component::control_id(&self.inner, id)
-    }
-
-    fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
+    fn find_children<'a>(
+        &self,
+        inner: &'a dyn Component<S>,
+        markup: &'a Markup,
+        state: &S,
+        ids: &[&str],
+    ) -> Vec<Option<Child<'a, S>>> {
         let Some(language) = self.spoken(state) else {
-            return self.inner.child(markup, state, id);
+            return inner.find_children(markup, state, ids);
         };
         let _chosen = crate::markup::speaking(&language);
-        let child = self.inner.child(markup, state, id)?;
-        Some(crate::page::Held::speaking(child, language))
-    }
-
-    fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
-        let Some(language) = self.spoken(state) else {
-            return self.inner.find_children(markup, state, ids);
-        };
-        let _chosen = crate::markup::speaking(&language);
-        self.inner
+        inner
             .find_children(markup, state, ids)
             .into_iter()
             .map(|child| Some(crate::page::Held::speaking(child?, language.clone())))
             .collect()
     }
 
-    fn for_each_child(
-        &self,
-        markup: &Markup,
-        state: &S,
-        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
-    ) -> Result<()> {
-        let language = self.spoken(state);
-        let _chosen = language.as_ref().map(crate::markup::speaking);
-        self.inner.for_each_child(markup, state, visit)
+    fn child<'a>(&self, inner: &'a dyn Component<S>, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
+        let Some(language) = self.spoken(state) else {
+            return inner.child(markup, state, id);
+        };
+        let _chosen = crate::markup::speaking(&language);
+        let child = inner.child(markup, state, id)?;
+        Some(crate::page::Held::speaking(child, language))
     }
 
     fn on_event<'a>(
         &'a self,
+        inner: &'a dyn Component<S>,
+        whole: &'a dyn Component<S>,
         event: &'a Event,
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
@@ -3376,8 +3281,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
             return Box::pin(ready(self.pushed(event, state, cx)));
         }
         // Those of the wrapped component go on to it.
-        let timer =
-            timer_number(event.name()).and_then(|number| number.checked_sub(Component::timers(&self.inner) + 1));
+        let timer = timer_number(event.name()).and_then(|number| number.checked_sub(inner.timers() + 1));
         // A tick that comes once the timer stopped, sent before the answer that stopped it, changes nothing.
         if let Some((timer, handler)) = timer.and_then(|at| self.timers.get(at)) {
             cx.keep_page();
@@ -3408,7 +3312,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
             .find(|handler| handler.events.iter().any(|own| own == event.name()))
         {
             Some(handler) if handler.updates => Box::pin(async move {
-                let Some(FormPart::Field(field)) = self.inner.form_part() else {
+                let Some(FormPart::Field(field)) = inner.form_part() else {
                     return Err(Error::new(
                         ErrorKind::Internal,
                         format!(
@@ -3418,7 +3322,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                         ),
                     ));
                 };
-                if crate::form::update_field(self, field, event, state, cx).await? {
+                if crate::form::update_field(whole, field, event, state, cx).await? {
                     cx.keep_page();
                     handler.run.handle(state, cx).await;
                 } else if let Some(refused) = &self.update_error {
@@ -3441,11 +3345,11 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                     .find(|attached| attached.events.iter().any(|own| own == event.name()));
                 let Some(attached) = answers else {
                     let Some(refused) = &self.update_error else {
-                        return self.inner.on_event(event, state, cx);
+                        return inner.on_event(event, state, cx);
                     };
                     // An event of the field's own that it refused, as one of a widget that updates it (#1171).
                     return Box::pin(async move {
-                        self.inner.on_event(event, state, cx).await?;
+                        inner.on_event(event, state, cx).await?;
                         if cx.is_rejected() && !cx.keeps_page() {
                             cx.keep_page();
                             refused.handle(state, cx).await;
@@ -3461,7 +3365,6 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
     }
 
     fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
-        self.inner.on_announcement(announcement);
         for (_, hear) in &self.hears {
             hear(announcement);
         }
@@ -3473,6 +3376,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
 
     fn on_resource<'a>(
         &'a self,
+        inner: &'a dyn Component<S>,
         name: &'a str,
         params: &'a Params,
         state: &'a mut S,
@@ -3490,13 +3394,162 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         }
         match self.resources.iter().find(|(own, _)| own == name) {
             Some((_, handler)) => Box::pin(ready(handler(params, state, cx))),
-            None => self.inner.on_resource(name, params, state, cx),
+            None => inner.on_resource(name, params, state, cx),
         }
     }
 
+    /// Whether it answers the resource `name`, whose body its own handlers take whole.
+    fn has_resource(&self, name: &str) -> bool {
+        self.resources.iter().any(|(own, _)| own == name) || self.resource_of(name).is_some()
+    }
+
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        for own in &self.heads {
+            own(state, head);
+        }
+        for attached in self.acting(state) {
+            attached.behavior.head(state, head)?;
+        }
+        Ok(())
+    }
+}
+
+impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<S, C, PRESENCE> {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        self.own.render(&self.inner, markup, state, cx)
+    }
+
+    fn is_visible(&self, state: &S) -> bool {
+        self.own.is_visible(state) && self.inner.is_visible(state)
+    }
+
+    fn is_enabled(&self, state: &S) -> bool {
+        self.own.is_enabled(state) && self.inner.is_enabled(state)
+    }
+
+    fn is_required(&self, state: &S) -> bool {
+        self.own.required.as_ref().is_some_and(|required| required.get(state)) || self.inner.is_required(state)
+    }
+
+    fn field_label(&self, state: &S) -> Option<crate::form::MessageText> {
+        match &self.own.label {
+            Some(label) => Some(label(state)),
+            None => self.inner.field_label(state),
+        }
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
+        self.own.form_submitter(&self.inner, event)
+    }
+
+    fn configure(&self, state: &S, configure: &mut Configure) {
+        self.inner.configure(state, configure);
+        self.own.configure(state, configure);
+    }
+
+    fn loaders(&self, state: &S, loads: &mut Loads<'_>) {
+        self.inner.loaders(state, loads);
+        self.own.loaders(state, loads);
+    }
+
+    fn hears_presence(&self) -> bool {
+        self.own.hears_presence() || self.inner.hears_presence()
+    }
+
+    fn row_presence(&self) -> Option<&dyn crate::hooks::RowPresence<S>> {
+        self.inner.row_presence()
+    }
+
+    fn deaf() -> bool {
+        !PRESENCE && C::deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        !self.own.hears_presence() && self.inner.is_deaf()
+    }
+
+    fn presence(&self, state: &S, presence: Presence, cx: &mut HookContext<'_>) {
+        self.inner.presence(state, presence, cx);
+        self.own.presence(state, presence, cx);
+    }
+
+    fn rendering(&self, state: &S, stage: Stage, cx: &mut RenderContext<'_>) {
+        self.inner.rendering(state, stage, cx);
+        self.own.rendering(state, stage, cx);
+    }
+
+    fn placeholder(&self) -> bool {
+        self.own.placeholder || Component::placeholder(&self.inner)
+    }
+
+    fn is_lazy(&self) -> bool {
+        Component::is_lazy(&self.inner)
+    }
+
+    /// Declared with [`with_markup_id`](Self::with_markup_id), or by [`self_updating`](Self::self_updating), or with
+    /// a placeholder, or with a handler of an event that finds its element by its id: a download's outcome (#179) or
+    /// the client's information (#186); or as the wrapped one says.
+    fn has_markup_id(&self) -> bool {
+        self.own.has_markup_id() || Component::has_markup_id(&self.inner)
+    }
+
+    fn carries(&self, handle: crate::Handle) -> bool {
+        self.own.handles.contains(&handle) || Component::carries(&self.inner, handle)
+    }
+
+    fn timers(&self) -> usize {
+        Component::timers(&self.inner) + self.own.timers.len() + self.own.attached_timers().count()
+    }
+
+    fn control_id(&self, id: String) -> String {
+        Component::control_id(&self.inner, id)
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
+        self.own.child(&self.inner, markup, state, id)
+    }
+
+    fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        self.own.find_children(&self.inner, markup, state, ids)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        let language = self.own.spoken(state);
+        let _chosen = language.as_ref().map(crate::markup::speaking);
+        self.inner.for_each_child(markup, state, visit)
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.own.on_event(&self.inner, self, event, state, cx)
+    }
+
+    fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
+        self.inner.on_announcement(announcement);
+        self.own.on_announcement(announcement);
+    }
+
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a mut S,
+        cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        self.own.on_resource(&self.inner, name, params, state, cx)
+    }
+
     fn resource_body(&self, name: &str) -> crate::ResourceBody {
-        // Its own handlers take the body whole.
-        if self.resources.iter().any(|(own, _)| own == name) || self.resource_of(name).is_some() {
+        if self.own.has_resource(name) {
             crate::ResourceBody::whole()
         } else {
             self.inner.resource_body(name)
@@ -3505,13 +3558,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
 
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
         self.inner.head(state, head)?;
-        for own in &self.heads {
-            own(state, head);
-        }
-        for attached in self.acting(state) {
-            attached.behavior.head(state, head)?;
-        }
-        Ok(())
+        self.own.head(state, head)
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
@@ -3527,7 +3574,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
     }
 
     fn provide(&self, state: &S, given: &mut crate::Given<'_>) {
-        if let Some(language) = self.spoken(state) {
+        if let Some(language) = self.own.spoken(state) {
             given.give(crate::text::ComponentLanguage(language));
         }
         self.inner.provide(state, given);
