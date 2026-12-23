@@ -87,7 +87,7 @@ impl Page for BoundsPage {
 
 async fn page() -> Tester {
     let texts = Texts::builder()
-        .add("en", "")
+        .add("en", "out-of-range = { $label } must be between { $min } and { $max }.")
         .widget_texts(&["en"])
         .default_language("en")
         .build()
@@ -205,14 +205,8 @@ async fn a_range_of_moments_refuses_on_the_clock_of_the_picker_s_zone() {
         .submit_with("save")
         .await;
     let html = tester.html();
-    let nine = |day: u8| {
-        let written = bails::format::DateTime::new(2027, 1, day, 9, 0, 0).expect("a date and time");
-        written
-            .format(&"en".parse().expect("a language"))
-            .expect("it is written")
-    };
-    let message = format!("zoned must be between {} and {}.", nine(10), nine(30));
-    assert!(html.contains(&message), "no {message:?} in {html}");
+    let message = "must be between 1/10/2027, 9:00\u{202f}AM and 1/30/2027, 9:00\u{202f}AM.";
+    assert!(html.contains(message), "no {message:?} in {html}");
 
     tester
         .form("form")
