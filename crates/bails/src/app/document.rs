@@ -140,6 +140,10 @@ impl Outside<'_> {
 pub(super) struct NoEvents(pub(super) OnceLock<String>);
 
 impl EventUrls for NoEvents {
+    fn takes_events(&self) -> bool {
+        false
+    }
+
     fn event_url(&self, path: &ComponentPath, event: &str) -> String {
         self.0
             .get_or_init(|| format!("the component `{path}` writes the URL of its event `{event}`"));

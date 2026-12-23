@@ -1231,6 +1231,12 @@ pub trait EventUrls: Send + Sync {
         self.state_token()
     }
 
+    /// Whether what is rendered may write the URLs of events (#1529): `true` by default; `false` in a stateless page and
+    /// outside a page.
+    fn takes_events(&self) -> bool {
+        true
+    }
+
     /// The URL of the page being rendered without Bails' own parameters (#65): the URL of the parameters its state
     /// gives ([`Page::params`](crate::Page::params)), or else the one it was opened with. Empty by default, outside a
     /// page, as in tests of components: a link to it with a query of its own, `?tab=billing`, reads as one to the page
@@ -2379,6 +2385,12 @@ impl<'r> RenderContext<'r> {
     /// in tests of components.
     pub fn state_token(&self) -> Option<&str> {
         self.urls.state_token()
+    }
+
+    /// Whether a component may write the URL of an event (#1529): not in a [stateless](crate::Page::stateless) page, nor
+    /// in what is rendered outside a page, as a mail.
+    pub fn takes_events(&self) -> bool {
+        self.urls.takes_events()
     }
 
     /// The state token the events of the render being made bring (#176), which the forms write for a post without

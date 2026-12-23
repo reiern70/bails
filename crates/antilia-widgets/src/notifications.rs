@@ -32,16 +32,17 @@
 //!
 //! The component's element holds a stack the client's updates leave alone (`data-bails-widget`), where the
 //! notifications the user sees stay while the page is updated; the stack of the notifications of the render; a
-//! `<template>` of a notification of each level; and a form for a browser without JavaScript. The module of Advanced
-//! Widgets' `@antilia/rendered`, `modules/notifications.js` with Bails' adapter, moves the new notifications into the
-//! first stack, closes each after its time, when its button or Escape closes it, or when the stack has too many, waits
-//! while the pointer is over a notification or the focus is in it, moves the focus on from one that goes, and shows
-//! those a call of the page sends from the templates, with their texts set as text. The stacks show in the browser's
-//! top layer, over an open dialog. It writes no markup of its own and runs under
-//! the page's Content Security Policy (#183).
+//! `<template>` of a notification of each level; and, around the notifications of the render, a form for a browser
+//! without JavaScript. The module of Advanced Widgets' `@antilia/rendered`, `modules/notifications.js` with Bails'
+//! adapter, moves the new notifications into the first stack, closes each after its time, when its button or Escape
+//! closes it, or when the stack has too many, waits while the pointer is over a notification or the focus is in it,
+//! moves the focus on from one that goes, and shows those a call of the page sends from the templates, with their texts
+//! set as text. The stacks show in the browser's top layer, over an open dialog. It writes no markup of its own and
+//! runs under the page's Content Security Policy (#183).
 //!
 //! Without JavaScript, the page shows the notifications of the render, and their buttons post the form: the page's
-//! next version, which the browser loads, shows none of them, as the messages of an event are shown once.
+//! next version, which the browser loads, shows none of them, as the messages of an event are shown once. A
+//! [stateless](bails::Page::stateless) page has no form, as it takes no events: only the module closes them (#1529).
 //!
 //! Their texts, the button that closes one, the name of the stacks for screen readers and the titles of the levels,
 //! are the widget texts `antilia-notifications-close`, `antilia-notifications-label` and
@@ -414,6 +415,9 @@ const TEMPLATE: &str = "data-antilia-notification";
 /// The id of the form a close button posts without JavaScript, the component's child.
 const DISMISS: &str = "dismiss";
 
+/// The id of the stack of the notifications of a render, the form's child, or the component's own without a form.
+const STACK: &str = "incoming";
+
 /// The levels, in the order of their templates.
 const LEVELS: [Level; 4] = [Level::Success, Level::Info, Level::Warning, Level::Error];
 
@@ -515,6 +519,11 @@ fn dismiss_markup() -> &'static Markup {
     NotificationsView::<()>::markup()
         .find(DISMISS)
         .expect("notifications.html has the form")
+}
+
+/// The markup of the stack of the notifications of a render.
+fn stack_markup() -> &'static Markup {
+    dismiss_markup().find(STACK).expect("the form has the stack")
 }
 
 /// The notifications of a page: a component whose element, an empty `<div>`, holds their stacks; see
@@ -882,7 +891,7 @@ enum Closing {
     Submit,
     /// They submit the `<form>` around the component's, which is inside another (#142), to the component's.
     SubmitTo(String),
-    /// They are no submit buttons: in a template, whose copies only the module shows.
+    /// They are no submit buttons: in a template, whose copies only the module shows, or in a stateless page.
     Button,
 }
 
@@ -1137,7 +1146,12 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
             );
             out.markup("></section>");
         }
-        cx.render_child(DISMISS, &self.dismiss(incoming), dismiss_markup(), state)?;
+        // The form has the URL of an event, which a stateless page may not write (#1529).
+        if incoming.notifications.is_empty() || !cx.takes_events() {
+            cx.render_child(STACK, &incoming, stack_markup(), state)?;
+        } else {
+            cx.render_child(DISMISS, &self.dismiss(incoming), dismiss_markup(), state)?;
+        }
         let titles: Vec<String> = self.kinds.iter().map(|kind| Self::kind_title(kind, cx)).collect();
         let out = cx.out();
         let templates = LEVELS.iter().map(|&level| (level, None, texts.title(level))).chain(
@@ -1234,7 +1248,7 @@ struct Shown {
     position: Option<Position>,
 }
 
-/// The stack of the notifications of a render, the child of the component's form: the module moves them into the
+/// The stack of the notifications of a render, the child of the component's form if it has one: the module moves them into the
 /// stack updates leave alone; without JavaScript they stay in it.
 #[derive(Default)]
 struct Incoming {
@@ -1254,9 +1268,10 @@ impl<S> Component<S> for Incoming {
 
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let texts = Texts::read(cx);
-        let closing = match cx.inner_form_action() {
-            Some(action) => Closing::SubmitTo(action),
-            None => Closing::Submit,
+        let closing = if cx.takes_events() {
+            cx.inner_form_action().map_or(Closing::Submit, Closing::SubmitTo)
+        } else {
+            Closing::Button
         };
         cx.set_attribute("class", &stack_classes(&self.look, self.position));
         cx.set_attribute("aria-label", &texts.label);
