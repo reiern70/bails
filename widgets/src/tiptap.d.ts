@@ -133,6 +133,20 @@ declare module 'tiptap' {
 		setContent(content: string | object, options: { contentType: 'html' | 'markdown' | 'json' }): Chain;
 	}
 
+	/** A link as the reader of Markdown gives it. */
+	interface MarkdownToken {
+		readonly href?: string;
+		readonly title?: string | null;
+		readonly text?: string;
+		readonly tokens?: readonly unknown[];
+	}
+
+	/** What reads the Markdown inside a mark. */
+	interface MarkdownHelpers {
+		parseInline(tokens: readonly unknown[]): unknown;
+		applyMark(name: string, content: unknown, attributes: Attributes): unknown;
+	}
+
 	interface Extensionish {
 		readonly name: string;
 	}
