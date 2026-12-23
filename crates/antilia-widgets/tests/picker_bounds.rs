@@ -1,10 +1,10 @@
 //! The bounds of the validators of the date and time pickers in what they offer (#1521).
 
 use antilia_widgets::{DatePicker, TimeField, WidgetTextsExt, WidgetsExt, ZonedDatePicker};
-use bails::form::{Range, StepRange};
+use bails::form::{Awaiting, Range, StepRange, ValidationError};
 use bails::{App, Button, Component, FeedbackPanel, Form, Mode, Page, PageContext, Result, Texts, lens, template};
 use bails_test::Tester;
-use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
 #[template("templates/picker_bounds.html")]
@@ -68,6 +68,16 @@ impl Page for BoundsPage {
                     .validator(Range::min(day("2027-01-10").and_time(time("09:30:15.250")))),
                 zoned: ZonedDatePicker::new(lens!(Bounded => instant), zone)
                     .validator(Range::between(utc("2027-01-10T08:00:00Z"), utc("2027-01-30T08:00:00Z")))
+                    .validator(Awaiting::new(|instant: &Option<DateTime<Utc>>, _: &PageContext<'_>| {
+                        let booked = instant.filter(|instant| *instant == utc("2027-01-15T08:00:00Z"));
+                        async move {
+                            tokio::task::yield_now().await;
+                            booked.map_or(Ok(()), |at| {
+                                let next = ValidationError::new("next-free").with("at", at + TimeDelta::hours(5));
+                                Err(ValidationError::new("booked").with("at", at).and(next))
+                            })
+                        }
+                    }))
                     .max(utc("2027-01-20T08:00:00Z")),
                 zoned_far: ZonedDatePicker::new(lens!(Bounded => instant), zone)
                     .validator(Range::between(DateTime::<Utc>::MIN_UTC, DateTime::<Utc>::MAX_UTC)),
@@ -87,7 +97,12 @@ impl Page for BoundsPage {
 
 async fn page() -> Tester {
     let texts = Texts::builder()
-        .add("en", "out-of-range = { $label } must be between { $min } and { $max }.")
+        .add(
+            "en",
+            "out-of-range = { $label } must be between { $min } and { $max }.\n\
+             booked = { $at } is booked.\n\
+             next-free = { $at } is free.",
+        )
         .widget_texts(&["en"])
         .default_language("en")
         .build()
@@ -214,4 +229,28 @@ async fn a_range_of_moments_refuses_on_the_clock_of_the_picker_s_zone() {
         .submit_with("save")
         .await;
     assert!(!tester.html().contains("must be between"), "{}", tester.html());
+}
+
+#[tokio::test]
+async fn a_validator_that_awaits_refuses_on_the_clock_of_the_picker_s_zone() {
+    let mut tester = page().await;
+    tester
+        .form("form")
+        .fill("zoned", "2027-01-15T09:00")
+        .submit_with("save")
+        .await;
+    let html = tester.html();
+    for message in [
+        "1/15/2027, 9:00\u{202f}AM is booked.",
+        "1/15/2027, 2:00\u{202f}PM is free.",
+    ] {
+        assert!(html.contains(message), "no {message:?} in {html}");
+    }
+
+    tester
+        .form("form")
+        .fill("zoned", "2027-01-15T10:00")
+        .submit_with("save")
+        .await;
+    assert!(!tester.html().contains("is booked"), "{}", tester.html());
 }

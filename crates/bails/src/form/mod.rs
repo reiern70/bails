@@ -359,7 +359,8 @@ pub(crate) use validate::Later;
 pub use validate::Pattern;
 pub use validate::{
     Awaiting, CardNetwork, Checked, Checks, Count, CreditCard, Email, Equal, EqualValue, FormTextsExt, Length, Range,
-    StepRange, Steps, Unchecked, Url, ValidationError, Validator, form_text_languages, validate_within,
+    StepRange, Steps, Unchecked, Url, ValidationError, Validator, form_text_languages, validate_changing,
+    validate_within,
 };
 
 pub(crate) use file_fields::GRANT_SEPARATOR;

@@ -23,7 +23,7 @@ use std::fmt::Display;
 use std::future::ready;
 use std::marker::PhantomData;
 
-use bails::form::{Field, FormPart, ValidationError, Validator};
+use bails::form::{Field, FormPart, ValidationError, Validator, validate_changing};
 use bails::{Binding, BoxFuture, Component, Error, ErrorKind, Head, Markup, PageContext, Place, RenderContext, Result};
 use chrono::{DateTime, Datelike, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Timelike, Utc};
 
@@ -218,7 +218,7 @@ where
     L: Binding<S, K, Value = T>,
     T: Instant + Send + Sync,
     F: Fn(&S) -> Z + Send + Sync,
-    Z: TimeZone + Display,
+    Z: TimeZone + Display + Send + 'static,
 {
     fn deaf() -> bool {
         true
@@ -278,7 +278,7 @@ where
     L: Binding<S, K, Value = T>,
     T: Instant + Send + Sync,
     F: Fn(&S) -> Z + Send + Sync,
-    Z: TimeZone + Display,
+    Z: TimeZone + Display + Send + 'static,
 {
     fn always_required(&self) -> bool {
         self.required
@@ -307,7 +307,7 @@ impl<L, T, F, K> ZonedDatePicker<L, T, F, K> {
         L: Binding<S, K, Value = T>,
         T: Instant,
         F: Fn(&S) -> Z,
-        Z: TimeZone + Display,
+        Z: TimeZone + Display + Send + 'static,
     {
         let text = input.first().map_or("", |sent| sent.trim());
         if text.is_empty() {
@@ -352,9 +352,10 @@ impl<L, T, F, K> ZonedDatePicker<L, T, F, K> {
         }
         let value = T::from_instant(instant);
         for validator in &self.validators {
-            validator
-                .validate_in(&value, cx)
-                .map_err(|error| error.with_moments(|moment| moment.with_timezone(&zone).naive_local()))?;
+            let zone = zone.clone();
+            validate_changing(validator.as_ref(), &value, cx, move |error| {
+                error.with_moments(|moment| moment.with_timezone(&zone).naive_local())
+            })?;
         }
         self.lens.write(state, value);
         Ok(())
