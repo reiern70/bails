@@ -162,7 +162,7 @@ use bails::{BoxFuture, Error, ErrorKind, PageContext, Result};
 use sqlx::error::{BoxDynError, DatabaseError};
 use sqlx::{Arguments, Database, Decode, Encode, FromRow, Pool, Row, Type};
 
-use crate::{Dialect, numbered};
+use crate::{Counted, Dialect, numbered};
 
 mod list;
 
@@ -191,6 +191,13 @@ pub trait RecordsDialect: Dialect {
 
     /// The period of the date or moment of `column`, as text: `YYYY-MM` or `YYYY`.
     fn period(column: &str, period: Period) -> String;
+
+    /// The date or moment of `column`, whose numbers count them as `counted`, as [`day`](Self::day) compares it. Only
+    /// SQLite holds a number in a column of dates.
+    fn counted(column: &str, counted: Counted) -> String {
+        let _ = counted;
+        column.to_owned()
+    }
 
     /// The value of `expression` as text.
     fn text(expression: &str) -> String {
@@ -269,6 +276,18 @@ impl RecordsDialect for crate::Sqlite {
             Period::Month => format!("strftime('%Y-%m', {column})"),
             Period::Year => format!("strftime('%Y', {column})"),
         }
+    }
+
+    fn counted(column: &str, counted: Counted) -> String {
+        let moment = match counted {
+            Counted::Seconds => format!("{column}, 'unixepoch'"),
+            Counted::Milliseconds => format!("{column} / 1000.0, 'unixepoch'"),
+            Counted::JulianDays => column.to_owned(),
+        };
+        format!(
+            "CASE WHEN typeof({column}) IN ('integer', 'real') THEN strftime('%Y-%m-%d %H:%M:%f', {moment}) \
+             ELSE {column} END"
+        )
     }
 
     /// The digits of a blob, which any column may hold and may be no text.
@@ -514,6 +533,7 @@ pub struct Table {
     sorts: Vec<(&'static str, &'static str)>,
     filters: Vec<(&'static str, &'static str, Filtered)>,
     joins: Vec<Join>,
+    counted: Vec<(&'static str, Counted)>,
 }
 
 impl Table {
@@ -535,6 +555,7 @@ impl Table {
             sorts: Vec::new(),
             filters: Vec::new(),
             joins: Vec::new(),
+            counted: Vec::new(),
         }
     }
 
@@ -603,6 +624,23 @@ impl Table {
         self.filters.retain(|(other, ..)| *other != key);
         self.filters.push((key, column, kind));
         self
+    }
+
+    /// The same table, whose column `column` of dates or moments holds them as numbers that count them as `counted`, as a
+    /// column of SQLite may: the filters by it take each for the date it counts.
+    pub fn counted(mut self, column: &'static str, counted: Counted) -> Self {
+        let column = column_name(column);
+        self.counted.retain(|(other, _)| *other != column);
+        self.counted.push((column, counted));
+        self
+    }
+
+    /// The date or moment of `column` in SQL.
+    fn dated<D: RecordsDialect>(&self, column: &str) -> String {
+        match self.counted.iter().find(|(other, _)| *other == column) {
+            Some(&(_, counted)) => D::counted(column, counted),
+            None => column.to_owned(),
+        }
     }
 
     /// The same table, whose records read the label of a reference with `join`. A sort may order by the name it is
@@ -1827,6 +1865,7 @@ where
                 }
             }
             Criterion::Dates(from, to) => {
+                let column = table.dated::<D>(column);
                 if let Some(from) = from {
                     values.add(from.as_str().to_owned());
                     both.push(format!("{column} >= {}", D::day("?")));
@@ -1843,7 +1882,7 @@ where
                 }
                 let parameters = vec!["?"; any.len()].join(", ");
                 let value = match kind {
-                    Filtered::Period(period) => D::period(column, period),
+                    Filtered::Period(period) => D::period(&table.dated::<D>(column), period),
                     _ => D::text(column),
                 };
                 both.push(format!("{value} IN ({parameters})"));
@@ -2031,7 +2070,7 @@ where
         let (grouped, label) = match period {
             Some(period) => {
                 conditions.push(format!("{column} IS NOT NULL"));
-                let grouped = D::period(column, period);
+                let grouped = D::period(&table.dated::<D>(column), period);
                 (grouped, "NULL".to_owned())
             }
             None => {
@@ -2221,7 +2260,7 @@ where
     conditions.push(format!("{column} IS NOT NULL"));
     let value = match kind {
         Filtered::YesNo => format!("CASE WHEN {column} THEN '{YES}' ELSE '{NO}' END"),
-        Filtered::Period(period) => D::period(column, period),
+        Filtered::Period(period) => D::period(&table.dated::<D>(column), period),
         _ => D::text(column),
     };
     let (grouped, order) = match kind {

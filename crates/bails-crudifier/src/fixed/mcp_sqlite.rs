@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use bails_sqlx::{Counted, Dated, Held};
 use serde_json::{Map, Value, json};
 use sqlx::error::DatabaseError;
 use sqlx::sqlite::{Sqlite, SqliteConnection, SqlitePool, SqlitePoolOptions, SqliteRow};
@@ -40,7 +41,7 @@ pub(super) async fn find(
     _kept: bool,
 ) -> Result<Option<Record>, sqlx::Error> {
     let mut sql = QueryBuilder::new(format!("select {} from {} t", selected(table, None), table.sql));
-    of_key(&mut sql, key)?;
+    of_key(&mut sql, table, key)?;
     let row = sql.build().fetch_optional(connection).await?;
     row.map(|row| record(table, &row, MAX_READ)).transpose()
 }
@@ -91,7 +92,7 @@ pub(super) async fn update(
         sql.push(format!("{} = ", column.sql));
         bind(&mut sql, column, text)?;
     }
-    of_key(&mut sql, key)?;
+    of_key(&mut sql, table, key)?;
     sql.build().execute(&mut *connection).await?;
     find(connection, table, key, false).await
 }
@@ -103,7 +104,7 @@ pub(super) async fn delete(
     key: &Values,
 ) -> Result<bool, sqlx::Error> {
     let mut sql = QueryBuilder::new(format!("delete from {} as t", table.sql));
-    of_key(&mut sql, key)?;
+    of_key(&mut sql, table, key)?;
     Ok(sql.build().execute(connection).await?.rows_affected() == 1)
 }
 
@@ -190,12 +191,24 @@ fn selected(table: &Table, most: Option<usize>) -> String {
     columns.collect::<Vec<_>>().join(", ")
 }
 
-/// Adds to `sql` the condition that keeps the record with `key`.
-fn of_key(sql: &mut QueryBuilder<'static, Sqlite>, key: &Values) -> Result<(), sqlx::Error> {
+/// Adds to `sql` the condition that keeps the record of `table` with `key`: a date or a time is the one the column holds
+/// as the text given, whatever its form, else the one written as the pages write it.
+fn of_key(sql: &mut QueryBuilder<'static, Sqlite>, table: &Table, key: &Values) -> Result<(), sqlx::Error> {
     for (n, (column, text)) in key.iter().enumerate() {
         sql.push(if n == 0 { " where " } else { " and " });
         sql.push(format!("t.{} = ", column.sql));
-        bind(sql, column, text)?;
+        if matches!(column.kind, Kind::Date | Kind::Time | Kind::Timestamp | Kind::Moment) {
+            sql.push(format!("coalesce((select k.{0} from {1} k where k.{0} = ", column.sql, table.sql));
+            sql.push_bind(text.clone());
+            sql.push(" limit 1), ");
+            // What is no date may still be what the column holds.
+            if bind(sql, column, text).is_err() {
+                sql.push("null");
+            }
+            sql.push(")");
+        } else {
+            bind(sql, column, text)?;
+        }
     }
     Ok(())
 }
@@ -216,7 +229,10 @@ fn bind(
         Kind::Bool => sql.push_bind(text == "true" || text == "1"),
         Kind::Integer => sql.push_bind(text.parse::<i64>().map_err(|_| wrong("a whole number of 64 bits"))?),
         Kind::Float => sql.push_bind(text.parse::<f64>().map_err(|_| wrong("a number"))?),
-        Kind::Date => sql.push_bind(NaiveDate::parse_from_str(text, "%Y-%m-%d").map_err(|_| wrong("a date"))?),
+        Kind::Date => {
+            let date = NaiveDate::parse_from_str(text, "%Y-%m-%d").map_err(|_| wrong("a date"))?;
+            dated(sql, column, date)
+        }
         Kind::Time => {
             let time = NaiveTime::parse_from_str(text, "%H:%M:%S%.f");
             let time = time.or_else(|_| NaiveTime::parse_from_str(text, "%H:%M"));
@@ -224,15 +240,53 @@ fn bind(
         }
         Kind::Timestamp => {
             let moment = NaiveDateTime::parse_from_str(&text.replacen(' ', "T", 1), "%Y-%m-%dT%H:%M:%S%.f");
-            sql.push_bind(moment.map_err(|_| wrong("a date and a time"))?)
+            dated(sql, column, moment.map_err(|_| wrong("a date and a time"))?)
         }
         Kind::Moment => {
             let moment = DateTime::parse_from_rfc3339(text).map_err(|_| wrong("a moment"))?;
-            sql.push_bind(moment.with_timezone(&Utc))
+            dated(sql, column, moment.with_timezone(&Utc))
         }
         _ => sql.push_bind(text.clone()),
     };
     Ok(())
+}
+
+/// What the numbers of `column` count, if it holds dates or moments as numbers.
+fn counted(column: &Column) -> Option<Counted> {
+    column.cast.parse().ok()
+}
+
+/// Adds `value` of `column` to `sql`, as the number that counts it if the column holds such.
+fn dated<'s, T>(
+    sql: &'s mut QueryBuilder<'static, Sqlite>,
+    column: &Column,
+    value: T,
+) -> &'s mut QueryBuilder<'static, Sqlite>
+where
+    T: Dated + sqlx::Encode<'static, Sqlite> + sqlx::Type<Sqlite> + 'static,
+{
+    match counted(column) {
+        Some(counted) => sql.push_bind(counted.count(&value)),
+        None => sql.push_bind(value),
+    }
+}
+
+/// The date or the moment the number `text` of `column` counts, as `form` writes it; none for the key of a record it is
+/// not found by.
+fn read<T: Dated>(column: &Column, text: &str, form: impl Fn(&T) -> String) -> Option<Value> {
+    let counted = counted(column)?;
+    let held = match text.parse() {
+        Ok(number) => Held::Whole(number),
+        Err(_) => Held::Fraction(text.parse().ok()?),
+    };
+    let value: T = counted.read(&held)?;
+    (!column.key || counted.count(&value).to_string() == text).then(|| json!(form(&value)))
+}
+
+/// Whether `text` is a date and a time as the pages write them.
+fn written(text: &str) -> bool {
+    let moment = NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f");
+    moment.is_ok_and(|moment| moment.format("%F %T%.f").to_string() == text)
 }
 
 /// The value of the column `n` of `row` as text; none for a null, and for bytes.
@@ -278,7 +332,13 @@ fn value(column: &Column, text: &str, most: usize) -> Value {
         (Kind::Json, _) if text.chars().nth(most).is_none() => {
             serde_json::from_str(text).unwrap_or_else(|_| json!(text))
         }
-        (Kind::Timestamp, _) => json!(text.replacen(' ', "T", 1)),
+        (Kind::Timestamp, _) if written(text) => json!(text.replacen(' ', "T", 1)),
+        (Kind::Date, _) => read(column, text, NaiveDate::to_string).unwrap_or_else(|| json!(text)),
+        (Kind::Timestamp, _) => {
+            let form = |moment: &NaiveDateTime| moment.format("%FT%T").to_string();
+            read(column, text, form).unwrap_or_else(|| json!(text))
+        }
+        (Kind::Moment, _) => read(column, text, DateTime::<Utc>::to_rfc3339).unwrap_or_else(|| json!(text)),
         _ => json!(text),
     }
 }

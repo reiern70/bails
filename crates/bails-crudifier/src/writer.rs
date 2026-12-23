@@ -352,12 +352,66 @@ impl Field<'_> {
         } else {
             "read"
         };
-        let own = format!("odd.{read}(row, {})?", lit(&self.column.name));
+        let own = match self.counted() {
+            Some(counted) => format!("odd.counted(row, {}, {counted})?", lit(&self.column.name)),
+            None => format!("odd.{read}(row, {})?", lit(&self.column.name)),
+        };
         match &self.refers {
             Some(refers) => format!("crate::reference({own}, odd.read(row, {})?)", lit(&refers.read_as)),
             None if self.edit == Edit::Check => format!("{own}.unwrap_or_default()"),
             None => own,
         }
+    }
+
+    /// What the numbers of its column count, as the generated code names it, if it is read as a date or a moment.
+    fn counted(&self) -> Option<String> {
+        let counted = self.column.counted.filter(|_| self.refers.is_none())?;
+        Some(format!("bails_sqlx::Counted::{}", counted.names().0))
+    }
+
+    /// Whether, as a key, it is the text a column of SQLite holds: a date or a time has more forms than one there.
+    fn keyed_as_held(&self) -> bool {
+        self.engine == Engine::Sqlite
+            && matches!(
+                self.mapping.rust,
+                RustType::Date | RustType::Time | RustType::Timestamp | RustType::TimestampTz
+            )
+    }
+
+    /// The type of its values in a key.
+    fn key_type(&self) -> &str {
+        if self.keyed_as_held() { "String" } else { &self.rust }
+    }
+
+    /// Its value in a key, an `Option`; `odd` is the record's field of its odd values.
+    fn key_value(&self, odd: &str) -> String {
+        let (ident, column) = (self.ident, lit(&self.column.name));
+        if !self.keyed_as_held() {
+            let clone = if self.copied() { "" } else { ".clone()" };
+            return format!("self.{ident}{clone}");
+        }
+        match self.counted() {
+            Some(counted) => format!("self.{odd}.counted_key({column}, self.{ident}.as_ref(), {counted})"),
+            None => format!("self.{odd}.key({column}, self.{ident}.as_ref())"),
+        }
+    }
+
+    /// The text its cells show, of the reference `record`, where they do not show it as it is; `odd` is the record's
+    /// field of the odd values of a row of SQLite.
+    fn cell(&self, odd: Option<&str>, shared: &str) -> Option<String> {
+        let shown = self
+            .localized()
+            .then(|| format!("{shared}::shown::Shown::shown(&record.{})", self.ident));
+        let Some(odd) = odd.filter(|_| !self.column.generated_key) else {
+            return shown;
+        };
+        let text = shown.unwrap_or_else(|| {
+            format!(
+                "record.{}.as_ref().map(ToString::to_string).unwrap_or_default()",
+                self.ident
+            )
+        });
+        Some(format!("record.{odd}.shown({}, || {text})", lit(&self.column.name)))
     }
 
     /// Its value, to compare with the one a row of SQLite held.
@@ -399,7 +453,7 @@ impl Field<'_> {
 
     /// Whether the value is copied rather than cloned.
     fn copied(&self) -> bool {
-        !matches!(self.mapping.rust, RustType::Text | RustType::Json)
+        !matches!(self.mapping.rust, RustType::Text | RustType::Json) && self.rust != "String"
     }
 
     /// Whether the form must have a value: the column is never null, and is not the key the database gives. A default
@@ -592,9 +646,9 @@ impl Page<'_> {
         name
     }
 
-    /// Whether its records keep the odd values of a row of SQLite, for a write leaves them.
+    /// Whether its records keep the odd values of a row of SQLite: a write leaves them, and the cells show them.
     fn keeps_odd(&self) -> bool {
-        self.engine == Engine::Sqlite && self.written().next().is_some()
+        self.engine == Engine::Sqlite
     }
 
     /// What its record that is written uses of `sqlx`: a row of SQLite is read by its odd values.
@@ -629,12 +683,12 @@ impl Page<'_> {
         if self.key.len() == 1 {
             let f = &self.fields[self.key[0]];
             if f.keyed() {
-                f.rust.clone()
+                f.key_type().to_owned()
             } else {
                 format!("bails_sqlx::records::SingleKey<{}>", f.rust)
             }
         } else {
-            let parts: Vec<String> = self.key_fields().map(|f| f.rust.clone()).collect();
+            let parts: Vec<String> = self.key_fields().map(|f| f.key_type().to_owned()).collect();
             format!("bails_sqlx::records::CompositeKey<({})>", parts.join(", "))
         }
     }
@@ -1001,6 +1055,8 @@ struct Target {
     table: String,
     key: String,
     rust: String,
+    /// Whether its ids are the texts its key column holds.
+    held: bool,
     label: String,
     id: String,
     keyed: bool,
@@ -1026,6 +1082,7 @@ fn refer(schemas: &mut [(&SchemaPlan, Vec<Page<'_>>)]) {
                     table: page.sql_name(),
                     key: key.column.name.clone(),
                     rust: key.rust.clone(),
+                    held: key.keyed_as_held(),
                     label: page.fields[label].sql(),
                     id: page.id_type(),
                     keyed: key.keyed(),
@@ -1070,6 +1127,10 @@ fn refer(schemas: &mut [(&SchemaPlan, Vec<Page<'_>>)]) {
                     keyed: target.keyed,
                     large: target.large,
                 });
+                if target.held {
+                    // Its value is the text the key it refers to holds.
+                    "String".clone_into(&mut page.fields[n].rust);
+                }
                 if !page.engine.plain(column) {
                     continue;
                 }
@@ -2153,8 +2214,8 @@ pub struct {record} {{
     if page.keeps_odd() {
         let _ = writeln!(
             rs,
-            "    /// Its columns that held a value of another type or form than theirs, which an edit leaves unless it\n    \
-             /// changes them.\n    #[serde(default)]\n    pub {zero_ident}: bails_sqlx::OddValues,"
+            "    /// Its columns that held a value of another type or form than theirs, which the cells show, and an\n    \
+             /// edit leaves unless it changes them.\n    #[serde(default)]\n    pub {zero_ident}: bails_sqlx::OddValues,"
         );
     }
     rs.push_str("}\n");
@@ -2166,11 +2227,7 @@ pub struct {record} {{
     // Its id.
     let id = if page.key.len() == 1 {
         let f = &page.fields[page.key[0]];
-        let value = if f.copied() {
-            format!("self.{}", f.ident)
-        } else {
-            format!("self.{}.clone()", f.ident)
-        };
+        let value = f.key_value(&zero_ident);
         match (f.keyed(), f.edit == Edit::Check) {
             (true, _) => value,
             (false, true) => format!("Some(bails_sqlx::records::SingleKey({value}))"),
@@ -2179,13 +2236,7 @@ pub struct {record} {{
     } else {
         let parts: Vec<String> = page
             .key_fields()
-            .map(|f| {
-                if f.copied() {
-                    format!("self.{}?", f.ident)
-                } else {
-                    format!("self.{}.clone()?", f.ident)
-                }
-            })
+            .map(|f| format!("{}?", f.key_value(&zero_ident)))
             .collect();
         format!("Some(bails_sqlx::records::CompositeKey(({})))", parts.join(", "))
     };
@@ -2240,6 +2291,8 @@ impl TableRecord<sqlx::{driver}> for {record} {{
             if page.keeps_odd() {
                 let value = if f.refers.is_some() {
                     format!("self.{0}.as_ref().map(|{0}| {borrow}{0}.id)", f.ident)
+                } else if let Some(counted) = f.counted() {
+                    format!("self.{0}.map(|{0}| {counted}.count(&{0}))", f.ident)
                 } else {
                     format!("{borrow}self.{}", f.ident)
                 };
@@ -2834,6 +2887,9 @@ fn searched_sorted_filtered(page: &Page<'_>, rs: &mut String) {
                 lit(&f.sql())
             );
         }
+        if let Some(counted) = f.counted() {
+            let _ = writeln!(rs, "        .counted({}, {counted})", lit(&f.sql()));
+        }
     }
 }
 
@@ -2904,18 +2960,15 @@ fn narrowing(page: &Page<'_>, scoped: Option<&Field<'_>>, key: &dyn Fn(&str) -> 
 /// The columns of a panel of `page`'s rows, of the type `record`, each headed by the text whose key `key` makes of its
 /// field's.
 fn columns(page: &Page<'_>, record: &str, key: &dyn Fn(&str) -> String, rs: &mut String) {
+    let odd = page.keeps_odd().then(|| page.zero_ident());
     for f in &page.fields {
         let mut column = format!("Column::new(fields!({record}: {}))", f.ident);
         let header = key(f.ident);
         if header != f.ident {
             let _ = write!(column, "\n                        .header({})", lit(&header));
         }
-        if f.localized() {
-            let _ = write!(
-                column,
-                "\n                        .shown(|record: &{record}| {}::shown::Shown::shown(&record.{}))",
-                page.shared, f.ident
-            );
+        if let Some(text) = f.cell(odd.as_deref(), page.shared) {
+            let _ = write!(column, "\n                        .shown(|record: &{record}| {text})");
         }
         if f.mapping.rust != RustType::Json {
             let _ = write!(column, "\n                        .sortable({})", lit(f.ident));
@@ -2968,6 +3021,9 @@ impl FromRow<'_, {row}> for {record} {{
     );
     for f in &page.fields {
         let _ = writeln!(rs, "            {}: {},", f.ident, f.read());
+    }
+    if page.keeps_odd() {
+        let _ = writeln!(rs, "            {}: odd,", page.zero_ident());
     }
     let _ = write!(
         rs,
@@ -3217,6 +3273,7 @@ mod tests {
             computed: false,
             comment: None,
             few_values: false,
+            counted: None,
         }
     }
 

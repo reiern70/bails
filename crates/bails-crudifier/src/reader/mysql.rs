@@ -298,6 +298,7 @@ async fn read_columns(
             computed,
             comment: comment.filter(|c| !c.is_empty()),
             few_values: false,
+            counted: None,
         });
     }
     Ok(())

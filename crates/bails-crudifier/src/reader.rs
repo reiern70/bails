@@ -231,6 +231,7 @@ async fn read_postgres(pool: &PgPool, options: &ReadOptions) -> Result<Database,
             computed: !generated.is_empty(),
             comment,
             few_values: false,
+            counted: None,
         });
     }
     let few: Vec<(String, String, String)> = sqlx::query_as(

@@ -74,6 +74,20 @@ create table coupon (
     access_token varchar(80)
 );
 
+create table shift (
+    starts datetime not null primary key,
+    name varchar(20) not null,
+    ends datetime,
+    paid timestamptz,
+    day date
+);
+
+create table shift_note (
+    id integer primary key,
+    shift_starts datetime references shift,
+    text varchar(80)
+);
+
 create table import_log (
     line text,
     loose

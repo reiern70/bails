@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use bails_crudifier::cli::{Admin, Command, check, parse, run, update};
-use bails_crudifier::model::{Action, Column, Database, Engine, Relation, RelationKind};
+use bails_crudifier::model::{Action, Column, Counted, Database, Engine, Relation, RelationKind};
 use bails_crudifier::{ReadOptions, plan, read_schema};
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
@@ -36,6 +36,10 @@ async fn shop(file: &Path) -> (String, SqlitePool) {
         .expect("the shop is created");
     (url, pool)
 }
+
+/// A shift whose dates are held as numbers.
+const COUNTED: &str = "insert into shift values
+    ('2026-12-30 08:00:00', 'Early', 1798646400, 1798713005750, 2461404.5), ('2026-12-29 08:00:00', 'None', 0, null, null);";
 
 fn admin(args: &[&str]) -> Admin {
     let args = ["admin"].iter().chain(args).map(|arg| (*arg).to_owned());
@@ -76,7 +80,9 @@ async fn the_schema_is_read() {
             "import_log",
             "language",
             "rental",
-            "shelf"
+            "shelf",
+            "shift",
+            "shift_note"
         ],
         "no table of SQLite's own, nor a view of what is gone"
     );
@@ -165,6 +171,14 @@ async fn the_schema_is_read() {
     assert!(table(&database, "many").large && !table(&database, "Film").large);
     assert!(column(&database, "many", "kind").few_values);
     assert!(!column(&database, "many", "name").few_values);
+
+    let forms =
+        |database: &Database| ["starts", "ends", "paid", "day"].map(|name| column(database, "shift", name).counted);
+    assert_eq!(forms(&database), [None; 4]);
+    sqlx::raw_sql(COUNTED).execute(&pool).await.unwrap();
+    let database = read_schema(&pool, &ReadOptions::default()).await.unwrap();
+    let form = [Counted::Seconds, Counted::Milliseconds, Counted::JulianDays].map(Some);
+    assert_eq!(forms(&database), [None, form[0], form[1], form[2]]);
 
     let other = ReadOptions {
         schemas: vec!["elsewhere".to_owned()],
@@ -313,7 +327,8 @@ async fn the_project_ci_tests_is_written() {
         return;
     };
     let folder = folder("sqlite-project");
-    let (url, _pool) = shop(&folder.join("shop.db")).await;
+    let (url, pool) = shop(&folder.join("shop.db")).await;
+    sqlx::raw_sql(COUNTED).execute(&pool).await.unwrap();
     let crates = Path::new(env!("CARGO_MANIFEST_DIR"));
     let bails = crates.join("../..").canonicalize().unwrap();
     let out = Path::new(&out);

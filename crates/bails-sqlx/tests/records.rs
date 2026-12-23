@@ -19,7 +19,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bails::data::group::Period;
-use bails_sqlx::Sqlite;
 use bails_sqlx::records::{
     AuditEntry, CompositeKey, Filtered, Join, NotAKey, PLACE, SqlCrud, SqlList, Table, TableRecord, Values,
     audit_log_table,
@@ -28,6 +27,7 @@ use bails_sqlx::sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteRow,
 };
 use bails_sqlx::sqlx::{self, Connection, FromRow, Row};
+use bails_sqlx::{Counted, Sqlite};
 use http::StatusCode;
 use serde_json::json;
 use suite::{Note, Ops, insert_note, owner};
@@ -84,7 +84,7 @@ async fn the_records_in_a_table_of_sqlite_pass_the_suite() {
     suite::check(Arc::new(scoped) as Arc<dyn Ops>, Arc::new(everyone)).await;
 
     sqlx::query(
-        "CREATE TABLE event (id INTEGER PRIMARY KEY, version BIGINT NOT NULL, owner BIGINT NOT NULL, text TEXT NOT NULL, rank BIGINT NOT NULL, day TEXT NOT NULL, done BOOLEAN NOT NULL)",
+        "CREATE TABLE event (id INTEGER PRIMARY KEY, version BIGINT NOT NULL, owner BIGINT NOT NULL, text TEXT NOT NULL, rank BIGINT NOT NULL, day DATETIME NOT NULL, done BOOLEAN NOT NULL)",
     )
     .execute(&pool_events)
     .await
@@ -110,8 +110,29 @@ async fn the_records_in_a_table_of_sqlite_pass_the_suite() {
         .filter("done", "done", Filtered::YesNo)
         .filter("rank", "rank", Filtered::Number)
         .filter("text", "text", Filtered::Text);
-    let events: SqlCrud<Sqlite, Note> = SqlCrud::new(pool_events, events).scope("owner", owner);
-    suite::check_kinds(Arc::new(events)).await;
+    let records: SqlCrud<Sqlite, Note> = SqlCrud::new(pool_events.clone(), events.clone()).scope("owner", owner);
+    suite::check_kinds(Arc::new(records)).await;
+
+    // The same days as numbers, and one still a text (#1568).
+    for (counted, number) in [
+        (Counted::Seconds, "unixepoch(day)"),
+        (Counted::Milliseconds, "unixepoch(day) * 1000"),
+        (Counted::JulianDays, "julianday(day)"),
+    ] {
+        sqlx::raw_sql(&format!(
+            "CREATE TABLE days AS SELECT id, day FROM event; UPDATE event SET day = {number} WHERE rank <> 4"
+        ))
+        .execute(&pool_events)
+        .await
+        .expect("the days are numbers");
+        let records: SqlCrud<Sqlite, Note> =
+            SqlCrud::new(pool_events.clone(), events.clone().counted("day", counted)).scope("owner", owner);
+        suite::check_kinds(Arc::new(records)).await;
+        sqlx::raw_sql("UPDATE event SET day = (SELECT day FROM days WHERE days.id = event.id); DROP TABLE days")
+            .execute(&pool_events)
+            .await
+            .expect("the days are texts");
+    }
 }
 
 #[tokio::test]

@@ -193,6 +193,9 @@ impl Crates {
         ]
         .map(str::to_owned)
         .to_vec();
+        if options.mcp && self.engine == Engine::Sqlite {
+            needs.push("bails-sqlx".to_owned());
+        }
         needs.extend(packages().map(|(package, _)| package));
         for need in needs {
             let _ = writeln!(toml, "{need}.workspace = true");
