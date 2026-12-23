@@ -2,6 +2,9 @@
  * The click a veil catches (#733): the mouse goes down on a control while a call is on its way, the veil comes up
  * before it goes up, and the browser clicks nothing, as the press and the release are not on the same element. Once
  * no veil covers the control, it gets the click, if it is still in the page, shown and enabled.
+ *
+ * And a press on a veil leaves the focus where it is (#1259): the browser would take it from the field the user types
+ * in, and the keys that follow would go nowhere.
  */
 
 /** The classes of the veils, the page's and a region's. */
@@ -10,6 +13,13 @@ const VEILS = '.bails-veil, .bails-local-veil';
 /** Whether `target` is a veil, or in one. */
 function veiled(target: EventTarget | null): boolean {
 	return target instanceof Element && target.closest(VEILS) !== null;
+}
+
+/** Keeps the browser from moving the focus for a press on a veil. */
+function keepFocus(event: MouseEvent): void {
+	if (veiled(event.target)) {
+		event.preventDefault();
+	}
 }
 
 /** The press under way and the click a veil caught, to give back. */
@@ -28,9 +38,11 @@ export class CaughtClicks {
 		const up = (event: PointerEvent): void => this.#up(event);
 		this.#document.addEventListener('pointerdown', down, true);
 		this.#document.addEventListener('pointerup', up, true);
+		this.#document.addEventListener('mousedown', keepFocus, true);
 		return () => {
 			this.#document.removeEventListener('pointerdown', down, true);
 			this.#document.removeEventListener('pointerup', up, true);
+			this.#document.removeEventListener('mousedown', keepFocus, true);
 			this.#pressed = null;
 			this.#caught = null;
 		};

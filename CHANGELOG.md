@@ -173,7 +173,8 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   of the page's functions made before an answer's updates (`cx.prepend_call`), as Wicket's `prependJavaScript`; set per
   component (`.ajax_attributes("input", …)`) and for the whole application
   (`AjaxRequestListener::update_ajax_attributes`); behaviors of several events (`.on("click keyup", …)`), and the
-  mouse's, the context menu's, the clipboard's, `reset`, `focus` and `blur` heard.
+  mouse's, the context menu's, the clipboard's, `reset`, `focus` and `blur` heard. A press on a veil leaves the focus in
+  the field the user types in (#1259).
 - **A notice when JavaScript is off** (#835): every page starts its `<body>` with a `<noscript>` that says JavaScript
   is off and parts of the page may not work, as a link loses what a form holds and was not posted, and a field that
   sends itself on `change` cannot be sent. Its text, `bails-noscript`, is Bails' own in English, German, Spanish and

@@ -144,3 +144,24 @@ async fn a_local_veil_covers_its_component_alone() {
     server.open();
     tab.wait_for(&format!("{LOCAL_VEILS} === 0")).await;
 }
+
+/// A veil that comes up between the user's look at a field and the press on it takes the press: the keys typed next
+/// went nowhere, as the field had lost the focus (#1259).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_press_on_a_veil_leaves_the_focus_in_the_field_the_user_types_in() {
+    let (server, _browser, tab) = open().await;
+    tab.click("#filter").await;
+    server.hold();
+    tab.run("Bails.fire(byPath('slow'), 'click', {})").await;
+    tab.wait_for(VEILED).await;
+
+    tab.click_through("#filter").await;
+    tab.type_text("al").await;
+    assert_eq!(tab.value("#filter").await, "al", "the field takes the typing");
+
+    server.open();
+    tab.wait_for("document.getElementById('bails-rows').textContent === 'Alan'")
+        .await;
+    tab.wait_for(&format!("!({VEILED})")).await;
+}

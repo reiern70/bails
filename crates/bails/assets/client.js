@@ -81,8 +81,9 @@ from.replaceWith(to);if(to.nodeType===ELEMENT_NODE){remember(to);cx.added(to);}}
 function remove(node,cx){if(node.nodeType===ELEMENT_NODE){cx.removing(node);}
 node.remove();}
 const VEILS='.bails-veil, .bails-local-veil';function veiled(target){return target instanceof Element&&target.closest(VEILS)!==null;}
+function keepFocus(event){if(veiled(event.target)){event.preventDefault();}}
 class CaughtClicks{#document;#pressed=null;#caught=null;constructor(document){this.#document=document;}
-start(){const down=(event)=>this.#down(event);const up=(event)=>this.#up(event);this.#document.addEventListener('pointerdown',down,true);this.#document.addEventListener('pointerup',up,true);return()=>{this.#document.removeEventListener('pointerdown',down,true);this.#document.removeEventListener('pointerup',up,true);this.#pressed=null;this.#caught=null;};}
+start(){const down=(event)=>this.#down(event);const up=(event)=>this.#up(event);this.#document.addEventListener('pointerdown',down,true);this.#document.addEventListener('pointerup',up,true);this.#document.addEventListener('mousedown',keepFocus,true);return()=>{this.#document.removeEventListener('pointerdown',down,true);this.#document.removeEventListener('pointerup',up,true);this.#document.removeEventListener('mousedown',keepFocus,true);this.#pressed=null;this.#caught=null;};}
 lowered(){if(this.#caught){queueMicrotask(()=>this.#giveBack());}}
 #down(event){if(event.button!==0){return;}
 if(veiled(event.target)){this.#pressed=null;return;}

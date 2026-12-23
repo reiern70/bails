@@ -110,3 +110,28 @@ describe('the click a veil caught', () => {
 		expect(clicks).toEqual([]);
 	});
 });
+
+describe('a press on a veil', () => {
+	/** Presses the mouse on `target`, and says whether the browser may move the focus there. */
+	function movesFocus(target: Element): boolean {
+		return target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+	}
+
+	test('leaves the focus where it is, on the spinner too (#1259)', () => {
+		const over = veil();
+		const spinner = over.appendChild(document.createElement('div'));
+
+		expect(movesFocus(over)).toBe(false);
+		expect(movesFocus(spinner)).toBe(false);
+		over.className = 'bails-local-veil';
+		expect(movesFocus(over)).toBe(false);
+	});
+
+	test('elsewhere, or once the page stops following the presses, moves it as ever', () => {
+		const over = veil();
+		expect(movesFocus(document.getElementById('go')!)).toBe(true);
+
+		stop();
+		expect(movesFocus(over)).toBe(true);
+	});
+});
