@@ -1054,6 +1054,7 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
             ));
         }
         let look = self.look.get(state, cx);
+        self.look.mark(state, cx);
         let shown = self.shown(Some(cx.path()), markup, state);
         self.check(markup, &shown)?;
         let chosen = self.chosen(&shown, state).map(str::to_owned);

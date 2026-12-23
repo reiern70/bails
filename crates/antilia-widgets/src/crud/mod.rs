@@ -2287,6 +2287,7 @@ where
             ));
         }
         let parts = self.elements(markup)?;
+        self.look.mark(state, cx);
         if self.creates_only {
             cx.append_attribute("class", CLASS, " ");
             cx.open_tag(markup);

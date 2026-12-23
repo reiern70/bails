@@ -923,6 +923,7 @@ impl<S> Component<S> for Menu<S> {
             ));
         }
         let look = self.look.get(state, cx);
+        self.look.mark(state, cx);
         let id = menu_id(markup, cx.path());
         let entries = Self::plan(&self.items, &[], cx.is_enabled(), state, cx)?;
         let label = match &self.label {

@@ -1703,6 +1703,7 @@ where
         let cells = self.arrange(self.cells(markup, extras, cx)?, columns.as_ref(), after);
         let layout = self.layout(&cells, columns, cx)?;
         let look = self.look.get(state, cx);
+        self.look.mark(state, cx);
         cx.append_attribute("class", &look.classes(&[Part::TABLE]), " ");
         if let Some(extras) = extras {
             cx.append_attribute("class", extras.class, " ");
