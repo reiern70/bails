@@ -1669,6 +1669,10 @@ impl<'r> PageContext<'r> {
         crate::origin::full_url(&self.parts.extensions, url)
     }
 
+    pub(crate) fn extensions(&self) -> &'r http::Extensions {
+        &self.parts.extensions
+    }
+
     /// A value the application put into the request's extensions, such as a database pool added with a `tower`
     /// layer; `None` when there is none of type `T`.
     pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&'r T> {
