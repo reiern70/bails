@@ -117,6 +117,8 @@ pub const PER_PAGE: u64 = 20;
 pub struct State {
     /// The panel's state.
     pub crud: CrudState<Film, Filters>,
+    /// The row whose rows a page of a row's details lists, by its key as text, once its records gave it.
+    pub master: Option<bails::data::Reference<String>>,
 }
 
 /// What the page loads for each request.
@@ -281,21 +283,6 @@ pub mod by_language_id {
     #[template("public-film-language_id.html")]
     struct View;
 
-    /// What the page keeps between requests: the panel's state, and the row whose rows it lists.
-    #[derive(Default, serde::Serialize, serde::Deserialize)]
-    pub struct State {
-        /// The panel's state.
-        pub crud: CrudState<Film, Filters>,
-        /// The row of "language" whose rows the page lists, once its records gave it.
-        pub master: Option<Reference<i32>>,
-    }
-
-    /// What the page loads for each request.
-    pub struct Shown {
-        /// The records of the page of the list shown.
-        pub rows: TableData<Film>,
-    }
-
     /// What the address of the page asks: the row whose rows it lists, by its key as text.
     #[derive(Default, serde::Serialize, serde::Deserialize)]
     pub struct Opened {
@@ -312,9 +299,14 @@ pub mod by_language_id {
         }
     }
 
-    /// The id of the row whose rows the page of `page` lists.
-    fn master(page: &Loaded<State, Shown>) -> Option<i32> {
-        page.master.as_ref().map(|master| master.id)
+    /// The id of the row whose rows the page of `state` lists.
+    fn master(state: &State) -> Option<i32> {
+        state.master.as_ref().and_then(|master| master.id.parse().ok())
+    }
+
+    /// What names that row.
+    fn master_label(state: &State) -> String {
+        state.master.as_ref().map(|master| master.label.clone()).unwrap_or_default()
     }
 
     /// The page of the rows of a row of "language".
@@ -327,17 +319,17 @@ pub mod by_language_id {
 
         async fn init(opened: Opened, cx: &PageContext<'_>) -> bails::Result<State> {
             let mut state = State::default();
-            let key = opened.of.filter(|key| key.len() <= crate::MAX_KEY);
-            if let Some(key) = key.and_then(|key| key.parse::<i32>().ok())
+            if let Some(of) = opened.of.filter(|key| key.len() <= crate::MAX_KEY)
+                && let Ok(key) = of.parse::<i32>()
                 && let Some(row) = crate::public::language::RECORDS.row(&key, cx).await?
             {
-                state.master = Some(Reference::new(key, crate::public::language::label(&row)));
+                state.master = Some(Reference::new(of, crate::public::language::label(&row)));
             }
             Ok(state)
         }
 
         async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {
-            let key = state.master.as_ref().map(|master| master.id);
+            let key = master(state);
             Ok(Shown {
                 rows: state
                     .crud
@@ -349,17 +341,15 @@ pub mod by_language_id {
         fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {
             Box::new(View {
                 layout: crate::layout::layout(),
-                master: Label::new(|page: &Loaded<State, Shown>| {
-                    page.master.as_ref().map(|master| master.label.clone()).unwrap_or_default()
-                }),
+                master: Label::new(|page: &Loaded<State, Shown>| master_label(page)),
                 crud: Crud::new(RECORDS, InState(lens!(State => crud)), |page: &Loaded<State, Shown>| {
                     &page.data().rows
                 })
                 .rows_per_page(PER_PAGE)
                 .permits(|write| crate::access::permits("public.film", write))
-                .detail_of(crate::public::language::RECORDS, master)
+                .detail_of(crate::public::language::RECORDS, |page: &Loaded<State, Shown>| master(page))
                 .on_new(|page: &Loaded<State, Shown>, record: &mut Film| {
-                    record.language_id.clone_from(&page.master);
+                    record.language_id = master(page).map(|key| Reference::new(key, master_label(page)));
                 })
                 .row_action("sales-rental-film_id", antilia_widgets::font_awesome::LIST, |_, record: &Film, cx| {
                     if let Some(key) = record.id() {

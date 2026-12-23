@@ -1765,6 +1765,12 @@ pub fn records(pool: PgPool) -> Records {{
 
     // Its page.
     let [mut states, mut rows, mut loads, mut panels] = [const { String::new() }; 4];
+    if page.scoped().next().is_some() {
+        states.push_str(
+            "    /// The row whose rows a page of a row's details lists, by its key as text, once its records gave it.
+    pub master: Option<bails::data::Reference<String>>,\n",
+        );
+    }
     for picker in &page.pickers {
         let Picker {
             field,
@@ -1931,12 +1937,13 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
         let refers = f.refers.as_ref().expect("a scoped field refers to a row");
         let _ = write!(
             rs,
-            "            .detail_of({}::RECORDS, master)
+            "            .detail_of({}::RECORDS, |page: &Loaded<State, Shown>| master(page))
             .on_new(|page: &Loaded<State, Shown>, record: &mut {record}| {{
-                record.{ident}.clone_from(&page.master);
+                record.{ident} = master(page).map(|key| Reference::new({}, master_label(page)));
             }})
 ",
-            refers.module
+            refers.module,
+            if refers.keyed { "key" } else { "key.0" }
         );
     }
     if page.typed_key() {
@@ -2023,25 +2030,19 @@ fn scoped_rs(page: &Page<'_>, f: &Field<'_>) -> String {
     let record = &page.plan.type_name;
     let refers = f.refers.as_ref().expect("a scoped field refers to a row");
     let (ident, column, rust, master) = (f.ident, &f.column.name, &f.rust, &refers.module);
-    let (key, scope_value, id) = if refers.keyed {
-        (
-            "key".to_owned(),
-            format!("Master::key::<{rust}>"),
-            if f.copied() { "master.id" } else { "master.id.clone()" }.to_owned(),
-        )
+    let scope_value = if refers.keyed {
+        format!("Master::key::<{rust}>")
     } else {
-        (
-            "key.0".to_owned(),
-            format!(
-                "|cx: &PageContext<'_>| Master::key::<{}>(cx).map(|key| key.0)",
-                refers.id
-            ),
-            format!(
-                "bails_sqlx::records::SingleKey({})",
-                if f.copied() { "master.id" } else { "master.id.clone()" }
-            ),
+        format!(
+            "|cx: &PageContext<'_>| Master::key::<{}>(cx).map(|key| key.0)",
+            refers.id
         )
     };
+    let rows: String = page
+        .pickers
+        .iter()
+        .map(|picker| format!("            {}: TableData::default(),\n", picker.id))
+        .collect();
     let module = format!(
         "
 /// The page of the rows of the {kind} {table} whose column {column_lit} refers to one row of {referred}: a detail of it,
@@ -2069,21 +2070,6 @@ pub const RECORDS: InRequest<Records> = InRequest::new();
 #[template({template})]
 struct View;
 
-/// What the page keeps between requests: the panel's state, and the row whose rows it lists.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-pub struct State {{
-    /// The panel's state.
-    pub crud: CrudState<{record}, Filters>,
-    /// The row of {referred} whose rows the page lists, once its records gave it.
-    pub master: Option<Reference<{rust}>>,
-}}
-
-/// What the page loads for each request.
-pub struct Shown {{
-    /// The records of the page of the list shown.
-    pub rows: TableData<{record}>,
-}}
-
 /// What the address of the page asks: the row whose rows it lists, by its key as text.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Opened {{
@@ -2100,9 +2086,14 @@ impl Opened {{
     }}
 }}
 
-/// The id of the row whose rows the page of `page` lists.
-fn master(page: &Loaded<State, Shown>) -> Option<{id_type}> {{
-    page.master.as_ref().map(|master| {id})
+/// The id of the row whose rows the page of `state` lists.
+fn master(state: &State) -> Option<{id_type}> {{
+    state.master.as_ref().and_then(|master| master.id.parse().ok())
+}}
+
+/// What names that row.
+fn master_label(state: &State) -> String {{
+    state.master.as_ref().map(|master| master.label.clone()).unwrap_or_default()
 }}
 
 /// The page of the rows of a row of {referred}.
@@ -2115,31 +2106,29 @@ impl DataPage for Page {{
 
     async fn init(opened: Opened, cx: &PageContext<'_>) -> bails::Result<State> {{
         let mut state = State::default();
-        let key = opened.of.filter(|key| key.len() <= crate::MAX_KEY);
-        if let Some(key) = key.and_then(|key| key.parse::<{id_type}>().ok())
+        if let Some(of) = opened.of.filter(|key| key.len() <= crate::MAX_KEY)
+            && let Ok(key) = of.parse::<{id_type}>()
             && let Some(row) = {master}::RECORDS.row(&key, cx).await?
         {{
-            state.master = Some(Reference::new({key}, {master}::label(&row)));
+            state.master = Some(Reference::new(of, {master}::label(&row)));
         }}
         Ok(state)
     }}
 
     async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {{
-        let key = state.master.as_ref().map(|master| {id});
+        let key = master(state);
         Ok(Shown {{
             rows: state
                 .crud
                 .detail_rows(&RECORDS, PER_PAGE, &{master}::RECORDS, key.as_ref(), cx)
                 .await?,
-        }})
+{rows}        }})
     }}
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
         Box::new(View {{
             layout: crate::layout::layout(),
-            master: Label::new(|page: &Loaded<State, Shown>| {{
-                page.master.as_ref().map(|master| master.label.clone()).unwrap_or_default()
-            }}),
+            master: Label::new(|page: &Loaded<State, Shown>| master_label(page)),
 {panel}        }})
     }}
 }}
@@ -2770,8 +2759,8 @@ mod tests {
         for expected in [
             "pub mod by_item_id {",
             "        super::records(pool).named::<Scoped>().scope(\"item_id\", Master::key::<i32>)",
-            "            .detail_of(crate::public::item::RECORDS, master)",
-            "                    record.item_id.clone_from(&page.master);",
+            "            .detail_of(crate::public::item::RECORDS, |page: &Loaded<State, Shown>| master(page))",
+            "                    record.item_id = master(page).map(|key| Reference::new(key, master_label(page)));",
             "            && let Some(row) = crate::public::item::RECORDS.row(&key, cx).await?",
         ] {
             assert!(line.contains(expected), "{expected}\n{line}");

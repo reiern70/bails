@@ -942,12 +942,23 @@ where
 
 /// The CRUD panel: see the [module](self).
 pub struct Crud<T, P: Records, K = ()> {
+    panel: Panel<T, P>,
+    /// The type of its parts, which the `#[template]` macro checks.
+    parts: PhantomData<fn() -> K>,
+}
+
+/// The parts of a panel's element, whatever struct holds them.
+type AnyParts<R> = dyn EachChild<dyn CrudPart<R>> + Send + Sync;
+
+/// What a [`Crud`] is, without the type of its parts, so that a program compiles it once for its records and the state
+/// rather than for each struct of columns and fields (#1256).
+struct Panel<T, P: Records> {
     records: P,
     state: Arc<dyn Lens<T, Target = CrudState<P::Row, P::Filter>>>,
     rows: Arc<RowsOf<T, P::Row>>,
     draft: Within<T, P::Row, P::Filter, P::Row>,
-    table: AntiliaTable<T, P::Row, P::Filter, PartColumns<K>>,
-    parts: Arc<K>,
+    table: AntiliaTable<T, P::Row, P::Filter, PartColumns<P::Row>>,
+    parts: Arc<AnyParts<P::Row>>,
     per_page: u64,
     in_navigation: bool,
     search_look: SearchLook,
@@ -1006,7 +1017,7 @@ where
     {
         let state: Arc<dyn Lens<T, Target = CrudState<P::Row, P::Filter>>> = Arc::new(state);
         let rows: Arc<RowsOf<T, P::Row>> = Arc::new(rows);
-        let parts = Arc::new(());
+        let parts: Arc<AnyParts<P::Row>> = Arc::new(());
         let table = AntiliaTable::new(table_state(&state), rows_of(&rows)).columns(PartColumns(Arc::clone(&parts)));
         let draft = Within::new(
             &state,
@@ -1014,38 +1025,41 @@ where
             |crud| crud.editing.as_mut().map(|editing| &mut editing.draft),
         );
         Self {
-            records,
-            state,
-            rows,
-            draft,
-            table,
-            parts,
-            per_page: ROWS_PER_PAGE,
-            in_navigation: false,
-            search_look: SearchLook::new(),
-            filtering: None,
-            viewing: None,
-            faceting: None,
-            chart: None,
-            creates_only: false,
-            picks: None,
-            key_fields: Vec::new(),
-            actions_after: None,
-            own_last: false,
-            row_actions: Vec::new(),
-            icons: vec![(EDIT_ACTION, PENCIL), (DELETE_ACTION, BIN)],
-            on_edit: None,
-            on_search: None,
-            on_new: Arc::new(OnceLock::new()),
-            size: None,
-            confirm_discard: false,
-            floating: None,
-            describe: None,
-            validators: Vec::new(),
-            validating: None,
-            look: Arc::new(WidgetLook::default()),
-            master: None,
-            permits: Arc::new(|_| true),
+            panel: Panel {
+                records,
+                state,
+                rows,
+                draft,
+                table,
+                parts,
+                per_page: ROWS_PER_PAGE,
+                in_navigation: false,
+                search_look: SearchLook::new(),
+                filtering: None,
+                viewing: None,
+                faceting: None,
+                chart: None,
+                creates_only: false,
+                picks: None,
+                key_fields: Vec::new(),
+                actions_after: None,
+                own_last: false,
+                row_actions: Vec::new(),
+                icons: vec![(EDIT_ACTION, PENCIL), (DELETE_ACTION, BIN)],
+                on_edit: None,
+                on_search: None,
+                on_new: Arc::new(OnceLock::new()),
+                size: None,
+                confirm_discard: false,
+                floating: None,
+                describe: None,
+                validators: Vec::new(),
+                validating: None,
+                look: Arc::new(WidgetLook::default()),
+                master: None,
+                permits: Arc::new(|_| true),
+            },
+            parts: PhantomData,
         }
     }
 }
@@ -1059,7 +1073,8 @@ where
     /// into the table's [`Filters`], under the filter's key, and the table shows the records they keep from its first
     /// page. A panel with [facets](Self::facet) shows them among its facets instead, a group each (#896).
     pub fn filter(mut self, filter: ColumnFilter) -> Self {
-        self.filtering
+        self.panel
+            .filtering
             .get_or_insert_with(|| filters::Filtering::new(|filters| filters))
             .push(filter);
         self
@@ -1069,7 +1084,8 @@ where
     /// folded until the user opens them, as the panel's state keeps. A panel with [facets](Self::facet) shows its
     /// filters among them, whatever this says.
     pub fn collapsible_filters(mut self) -> Self {
-        self.filtering
+        self.panel
+            .filtering
             .get_or_insert_with(|| filters::Filtering::new(|filters| filters))
             .fold();
         self
@@ -1086,9 +1102,9 @@ where
         P::Row: Send + Sync + 'static,
     {
         let viewing = views::Viewing::new(views);
-        let records = self.records.clone();
-        let state = Arc::clone(&self.state);
-        self.viewing = Some(Arc::new(move || Box::new(viewing.part(&records, &state))));
+        let records = self.panel.records.clone();
+        let state = Arc::clone(&self.panel.state);
+        self.panel.viewing = Some(Arc::new(move || Box::new(viewing.part(&records, &state))));
         self
     }
 }
@@ -1106,9 +1122,10 @@ where
     /// button without JavaScript; the values chosen show as chips above the table. A key is either a facet's or a
     /// [`filter`](Self::filter)'s, not both.
     pub fn facet(mut self, facet: Facet) -> Self {
-        let state = Arc::clone(&self.state);
-        let records = self.records.clone();
-        self.faceting
+        let state = Arc::clone(&self.panel.state);
+        let records = self.panel.records.clone();
+        self.panel
+            .faceting
             .get_or_insert_with(|| FacetingOf {
                 faceting: facets::Faceting::new(records),
                 parts: Box::new({
@@ -1150,7 +1167,7 @@ where
     {
         let groups: Arc<charts::GroupsOf<T>> = Arc::new(groups);
         let loaded = Arc::clone(&groups);
-        let state = Arc::clone(&self.state);
+        let state = Arc::clone(&self.panel.state);
         let narrow = move |tree: &mut T, key: &str, cx: &mut EventContext<'_>| -> Result<()> {
             let found = state.get(tree).and_then(|crud| {
                 let grouping = crud.charted.grouping.as_ref()?;
@@ -1169,8 +1186,8 @@ where
             charts::shown_again(cx, &ancestor(cx.path(), 2));
             Ok(())
         };
-        let rows = self.chart.as_ref().is_some_and(|chart| chart.rows);
-        self.chart = Some(charts::ChartParts {
+        let rows = self.panel.chart.as_ref().is_some_and(|chart| chart.rows);
+        self.panel.chart = Some(charts::ChartParts {
             charting: Arc::new(charting),
             groups,
             narrow: Arc::new(narrow),
@@ -1190,9 +1207,9 @@ where
     where
         G: for<'s> Fn(&'s T) -> &'s bails::data::Groups + Send + Sync + 'static,
     {
-        let charts = self.chart.as_ref().is_some_and(|chart| chart.charts);
+        let charts = self.panel.chart.as_ref().is_some_and(|chart| chart.charts);
         self = self.chart(charting, groups);
-        if let Some(chart) = &mut self.chart {
+        if let Some(chart) = &mut self.panel.chart {
             chart.charts = charts;
             chart.rows = true;
         }
@@ -1235,47 +1252,24 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// The same panel, with the parts of its element: the struct that the `#[template]` macro writes for it, with
     /// the [`Columns`] of the table at its element `columns` and the form's fields at its element `form`, in a
     /// [`Container`] or [`Fields`].
-    pub fn with_children<E>(self, parts: E) -> Crud<T, P, E> {
-        let parts = Arc::new(parts);
+    pub fn with_children<E>(self, parts: E) -> Crud<T, P, E>
+    where
+        E: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
+        P::Row: 'static,
+    {
+        let parts: Arc<AnyParts<P::Row>> = Arc::new(parts);
+        let mut panel = self.panel;
+        panel.table = panel.table.columns(PartColumns(Arc::clone(&parts)));
+        panel.parts = parts;
         Crud {
-            records: self.records,
-            state: self.state,
-            rows: self.rows,
-            draft: self.draft,
-            table: self.table.columns(PartColumns(Arc::clone(&parts))),
-            parts,
-            per_page: self.per_page,
-            in_navigation: self.in_navigation,
-            search_look: self.search_look,
-            filtering: self.filtering,
-            viewing: self.viewing,
-            faceting: self.faceting,
-            chart: self.chart,
-            creates_only: self.creates_only,
-            picks: self.picks,
-            key_fields: self.key_fields,
-            actions_after: self.actions_after,
-            own_last: self.own_last,
-            row_actions: self.row_actions,
-            icons: self.icons,
-            on_edit: self.on_edit,
-            on_search: self.on_search,
-            on_new: self.on_new,
-            size: self.size,
-            confirm_discard: self.confirm_discard,
-            floating: self.floating,
-            describe: self.describe,
-            validators: self.validators,
-            validating: self.validating,
-            look: self.look,
-            master: self.master,
-            permits: self.permits,
+            panel,
+            parts: PhantomData,
         }
     }
 
     /// Shows `rows` rows a page, at least one: as many as the page's `load` reads with [`CrudState::rows`].
     pub fn rows_per_page(mut self, rows: u64) -> Self {
-        self.per_page = rows.max(1);
+        self.panel.per_page = rows.max(1);
         self
     }
 
@@ -1304,7 +1298,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
                 }),
             })
         });
-        self.master = Some(check);
+        self.panel.master = Some(check);
         self
     }
 
@@ -1318,7 +1312,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
         F: Fn(&P::Row) -> Option<&Reference<I>> + Send + Sync + 'static,
         U: Fn(&I) -> G::Params + Send + Sync + 'static,
     {
-        self.table = self.table.action(action, move |_, row, cx| {
+        self.panel.table = self.panel.table.action(action, move |_, row, cx| {
             if let Some(reference) = reference(row)
                 && let Err(error) = cx.redirect::<G>(to(&reference.id))
             {
@@ -1331,7 +1325,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// Names a record in the panel's messages and in the question before deleting it with what `describe` gives,
     /// such as its name.
     pub fn describe(mut self, describe: impl Fn(&P::Row) -> String + Send + Sync + 'static) -> Self {
-        self.describe = Some(Arc::new(describe));
+        self.panel.describe = Some(Arc::new(describe));
         self
     }
 
@@ -1339,14 +1333,14 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// error is about the form, or about the field its [`at`](ValidationError::at) names from the form's element:
     /// `.at("price")`.
     pub fn validator(mut self, validator: impl Validator<P::Row> + 'static) -> Self {
-        self.validators.push(Box::new(validator));
+        self.panel.validators.push(Box::new(validator));
         self
     }
 
     /// Checks the record's fields and the panel's [validators](Self::validator) at each pause in the user's typing,
     /// without writing the record, then runs `handler`, whose path is the form's, as [`Form::validating`].
     pub fn validating(mut self, handler: impl Fn(&mut T, &mut EventContext<'_>) + Send + Sync + 'static) -> Self {
-        self.validating = Some(Box::new(handler));
+        self.panel.validating = Some(Box::new(handler));
         self
     }
 
@@ -1359,7 +1353,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
     where
         T: 'static,
     {
-        self.look = Arc::new(WidgetLook::of(look));
+        self.panel.look = Arc::new(WidgetLook::of(look));
         self
     }
 
@@ -1373,10 +1367,10 @@ impl<T, P: Records, K> Crud<T, P, K> {
         C: FnOnce(JsonRows<P>) -> JsonRows<P>,
     {
         let rows = configure(JsonRows::new(
-            Reading::new().per_page(self.per_page),
-            self.records.clone(),
+            Reading::new().per_page(self.panel.per_page),
+            self.panel.records.clone(),
         ));
-        self.table = self.table.json_rows(rows);
+        self.panel.table = self.panel.table.json_rows(rows);
         self
     }
 
@@ -1385,10 +1379,10 @@ impl<T, P: Records, K> Crud<T, P, K> {
     pub fn table<C>(mut self, configure: C) -> Self
     where
         C: FnOnce(
-            AntiliaTable<T, P::Row, P::Filter, PartColumns<K>>,
-        ) -> AntiliaTable<T, P::Row, P::Filter, PartColumns<K>>,
+            AntiliaTable<T, P::Row, P::Filter, PartColumns<P::Row>>,
+        ) -> AntiliaTable<T, P::Row, P::Filter, PartColumns<P::Row>>,
     {
-        self.table = configure(self.table);
+        self.panel.table = configure(self.panel.table);
         self
     }
 
@@ -1402,18 +1396,18 @@ impl<T, P: Records, K> Crud<T, P, K> {
     where
         H: Fn(&mut T, &P::Row, &mut EventContext<'_>) + Send + Sync + 'static,
     {
-        self.table = self.table.action(action, handler);
-        self.row_actions.retain(|other| *other != action);
-        self.row_actions.push(action);
-        self.icons.retain(|(other, _)| *other != action);
-        self.icons.push((action, icon));
+        self.panel.table = self.panel.table.action(action, handler);
+        self.panel.row_actions.retain(|other| *other != action);
+        self.panel.row_actions.push(action);
+        self.panel.icons.retain(|(other, _)| *other != action);
+        self.panel.icons.push((action, icon));
         self
     }
 
     /// Shows the column of the rows' actions right after the column `column` of the table's HTML, as Advanced
     /// Widgets' demo shows it after the rows' numbers; first when that column is hidden. Last by default.
     pub fn actions_after(mut self, column: &'static str) -> Self {
-        self.actions_after = Some(column);
+        self.panel.actions_after = Some(column);
         self
     }
 
@@ -1422,7 +1416,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
     where
         H: Fn(&mut T, &P::Row, &mut EventContext<'_>) + Send + Sync + 'static,
     {
-        self.on_edit = Some(Box::new(handler));
+        self.panel.on_edit = Some(Box::new(handler));
         self
     }
 
@@ -1432,7 +1426,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
     where
         H: Fn(&mut T, &mut EventContext<'_>) + Send + Sync + 'static,
     {
-        self.on_search = Some(Arc::new(handler));
+        self.panel.on_search = Some(Arc::new(handler));
         self
     }
 
@@ -1444,7 +1438,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// When the panel already has one: a mistake of the code.
     pub fn on_new(self, fill: impl Fn(&T, &mut P::Row) + Send + Sync + 'static) -> Self {
         assert!(
-            self.on_new.set(Box::new(fill)).is_ok(),
+            self.panel.on_new.set(Box::new(fill)).is_ok(),
             "the panel fills its new records once"
         );
         self
@@ -1453,7 +1447,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// The same panel, showing only its dialog, which opens on a new record when a [`Create`] of its records' type is
     /// announced: see [Creating from elsewhere](self#creating-from-elsewhere). Its rows are not shown.
     pub fn creates_only(mut self) -> Self {
-        self.creates_only = true;
+        self.panel.creates_only = true;
         self
     }
 
@@ -1461,36 +1455,38 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// answered (a role's rights, say, which it reads through [`bails::current`]): without the right it shows no «New»
     /// and no row's «Edit» or «Delete», and refuses the events that would write. All are permitted by default.
     pub fn permits(mut self, permits: impl Fn(Write) -> bool + Send + Sync + 'static) -> Self {
-        self.permits = Arc::new(permits);
+        self.panel.permits = Arc::new(permits);
         self
     }
 
     /// The form's fields `ids` write the key of the record, for records whose key the user writes: they take input on a
     /// new record and are disabled on one edited.
     pub fn key_fields(mut self, ids: impl IntoIterator<Item = &'static str>) -> Self {
-        self.key_fields = ids.into_iter().collect();
+        self.panel.key_fields = ids.into_iter().collect();
         self
     }
 
     /// The size of the dialog that edits a record, which fits its form by default.
     pub fn dialog_size(mut self, size: DialogSize) -> Self {
-        self.size = Some(size);
+        self.panel.size = Some(size);
         self
     }
 
     /// The dialog that edits a record asks before it closes over changes, as [`Dialog::confirm_discard`] does (#1026);
     /// a [floating](Self::floating) panel does not, but Escape leaves it open over changes.
     pub fn confirm_discard(mut self) -> Self {
-        self.confirm_discard = true;
+        self.panel.confirm_discard = true;
         self
     }
 
     /// The form and the question in [`FloatingPanel`]s where `placement` reads from the page state, instead of dialogs.
     pub fn floating(mut self, placement: impl Fn(&T) -> Placement + Send + Sync + 'static) -> Self {
-        self.floating = Some(Arc::new(placement));
+        self.panel.floating = Some(Arc::new(placement));
         self
     }
+}
 
+impl<T, P: Records> Panel<T, P> {
     /// The panel's state in `state`; an internal error when the lens points at nothing.
     fn crud<'s>(&self, state: &'s T) -> Result<&'s CrudState<P::Row, P::Filter>> {
         self.state.get(state).ok_or_else(missing_state)
@@ -1601,9 +1597,9 @@ where
 }
 
 /// The columns of a panel's table, its parts', which [`Crud::table`] gives its [`AntiliaTable`] with.
-pub struct PartColumns<K>(Arc<K>);
+pub struct PartColumns<R>(Arc<AnyParts<R>>);
 
-impl<R: 'static, K: EachChild<dyn CrudPart<R>>> EachChild<Column<R>> for PartColumns<K> {
+impl<R: 'static> EachChild<Column<R>> for PartColumns<R> {
     fn each_child<'a>(&'a self, visit: &mut dyn FnMut(&'static str, &'a Column<R>)) {
         self.0.each_child(&mut |_, part| {
             if let Some(columns) = part.columns() {
@@ -1666,7 +1662,78 @@ where
     T: Send + Sync + 'static,
     P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
+{
+    /// Shows the search and «New» in the table's navigation, as Advanced Widgets' grids do, and not in a toolbar above
+    /// it: the search before the paging, «New» an icon among the table's actions.
+    pub fn in_navigation(mut self) -> Self {
+        self.panel.in_navigation = true;
+        if self.panel.writes() {
+            self.new_in_navigation()
+        } else {
+            self
+        }
+    }
+
+    /// Shows the panel's own actions after the application's: «Edit» and «Delete» after the [rows'
+    /// actions](Self::row_action), and «New» in the table's [navigation](Self::in_navigation) after its column chooser
+    /// and its exports, as Advanced Widgets' demo shows them; before them by default.
+    pub fn own_actions_last(mut self) -> Self {
+        self.panel.own_last = true;
+        if self.panel.in_navigation && self.panel.writes() {
+            self.new_in_navigation()
+        } else {
+            self
+        }
+    }
+
+    /// Gives the search in the table's [navigation](Self::in_navigation) the label, placeholder and button `look` has
+    /// (#797).
+    pub fn search_look(mut self, look: SearchLook) -> Self {
+        self.panel.search_look = look;
+        self
+    }
+
+    /// Draws the action `action` as `icon`, with its text as its title and its accessible name: «Edit»
+    /// ([`EDIT_ACTION`]), else [`PENCIL`], «Delete» ([`DELETE_ACTION`]), else [`BIN`], a
+    /// [row's action](Self::row_action) of the application's, or «New» ([`NEW_ACTION`]) in the
+    /// [navigation](Self::in_navigation), else [`PLUS`].
+    pub fn action_icon(mut self, action: &'static str, icon: Icon) -> Self {
+        self.panel.icons.retain(|(other, _)| *other != action);
+        self.panel.icons.push((action, icon));
+        if action == NEW_ACTION && self.panel.in_navigation && self.panel.writes() {
+            return self.new_in_navigation();
+        }
+        self
+    }
+
+    /// «New» among the table's actions, drawn as its icon.
+    fn new_in_navigation(mut self) -> Self {
+        let state = Arc::clone(&self.panel.state);
+        let fill = Arc::clone(&self.panel.on_new);
+        let icon = self.panel.icon_of(NEW_ACTION).unwrap_or(PLUS);
+        let permits = Arc::clone(&self.panel.permits);
+        let mut new = ToolbarAction::new(NEW_ACTION, "antilia-crud-new-title", icon);
+        if self.panel.own_last {
+            new = new.last();
+        }
+        self.panel.table = self
+            .panel
+            .table
+            .toolbar_action(new, move |state_: &mut T, cx: &mut EventContext<'_>| {
+                if permits(Write::Create) {
+                    let crud = ancestor(cx.path(), 1);
+                    open_new(&*state, &fill, state_, cx, &crud);
+                }
+            });
+        self
+    }
+}
+
+impl<T, P> Panel<T, P>
+where
+    T: Send + Sync + 'static,
+    P: Records<Filter: Searched> + Clone + 'static,
+    P::Row: Clone + Default + Serialize + 'static,
 {
     /// The parts of the panel in its element `markup`: the elements of the columns and of the form, and the form's
     /// fields.
@@ -1867,45 +1934,6 @@ where
         Ok(())
     }
 
-    /// Shows the search and «New» in the table's navigation, as Advanced Widgets' grids do, and not in a toolbar above
-    /// it: the search before the paging, «New» an icon among the table's actions.
-    pub fn in_navigation(mut self) -> Self {
-        self.in_navigation = true;
-        if self.writes() { self.new_in_navigation() } else { self }
-    }
-
-    /// Shows the panel's own actions after the application's: «Edit» and «Delete» after the [rows'
-    /// actions](Self::row_action), and «New» in the table's [navigation](Self::in_navigation) after its column chooser
-    /// and its exports, as Advanced Widgets' demo shows them; before them by default.
-    pub fn own_actions_last(mut self) -> Self {
-        self.own_last = true;
-        if self.in_navigation && self.writes() {
-            self.new_in_navigation()
-        } else {
-            self
-        }
-    }
-
-    /// Gives the search in the table's [navigation](Self::in_navigation) the label, placeholder and button `look` has
-    /// (#797).
-    pub fn search_look(mut self, look: SearchLook) -> Self {
-        self.search_look = look;
-        self
-    }
-
-    /// Draws the action `action` as `icon`, with its text as its title and its accessible name: «Edit»
-    /// ([`EDIT_ACTION`]), else [`PENCIL`], «Delete» ([`DELETE_ACTION`]), else [`BIN`], a
-    /// [row's action](Self::row_action) of the application's, or «New» ([`NEW_ACTION`]) in the
-    /// [navigation](Self::in_navigation), else [`PLUS`].
-    pub fn action_icon(mut self, action: &'static str, icon: Icon) -> Self {
-        self.icons.retain(|(other, _)| *other != action);
-        self.icons.push((action, icon));
-        if action == NEW_ACTION && self.in_navigation && self.writes() {
-            return self.new_in_navigation();
-        }
-        self
-    }
-
     /// The icon `action` is drawn as, if it has one.
     fn icon_of(&self, action: &str) -> Option<Icon> {
         self.icons
@@ -1914,29 +1942,8 @@ where
             .map(|(_, icon)| *icon)
     }
 
-    /// «New» among the table's actions, drawn as its icon.
-    fn new_in_navigation(mut self) -> Self {
-        let state = Arc::clone(&self.state);
-        let fill = Arc::clone(&self.on_new);
-        let icon = self.icon_of(NEW_ACTION).unwrap_or(PLUS);
-        let permits = Arc::clone(&self.permits);
-        let mut new = ToolbarAction::new(NEW_ACTION, "antilia-crud-new-title", icon);
-        if self.own_last {
-            new = new.last();
-        }
-        self.table = self
-            .table
-            .toolbar_action(new, move |state_: &mut T, cx: &mut EventContext<'_>| {
-                if permits(Write::Create) {
-                    let crud = ancestor(cx.path(), 1);
-                    open_new(&*state, &fill, state_, cx, &crud);
-                }
-            });
-        self
-    }
-
     /// What the search does, for the panel at a path: the table keeps the records it finds, from the first page.
-    fn searched(&self) -> impl Fn(&mut T, &mut EventContext<'_>, &ComponentPath) + Send + Sync + use<T, P, K> {
+    fn searched(&self) -> impl Fn(&mut T, &mut EventContext<'_>, &ComponentPath) + Send + Sync + use<T, P> {
         let search = Arc::clone(&self.state);
         let heard = self.on_search.clone();
         move |state, cx, crud| {
@@ -2272,12 +2279,11 @@ where
     }
 }
 
-impl<T, P, K> Component<T> for Crud<T, P, K>
+impl<T, P> Component<T> for Panel<T, P>
 where
     T: Send + Sync + 'static,
     P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         if cx.markup_id(markup).is_none() {
@@ -2384,6 +2390,46 @@ where
             head.style(crate::chart::CHART_CSS.url());
         }
         Ok(())
+    }
+}
+
+impl<T, P, K> Component<T> for Crud<T, P, K>
+where
+    T: Send + Sync + 'static,
+    P: Records<Filter: Searched> + Clone + 'static,
+    P::Row: Clone + Default + Serialize + 'static,
+{
+    fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
+        self.panel.render(markup, state, cx)
+    }
+
+    fn has_markup_id(&self) -> bool {
+        self.panel.has_markup_id()
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, state: &T, id: &str) -> Option<Child<'a, T>> {
+        self.panel.child(markup, state, id)
+    }
+
+    fn on_announcement(&self, announcement: &mut Announcement<'_, T>) {
+        self.panel.on_announcement(announcement);
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        state: &T,
+        visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
+    ) -> Result<()> {
+        self.panel.for_each_child(markup, state, visit)
+    }
+
+    fn provide(&self, state: &T, given: &mut bails::Given<'_>) {
+        self.panel.provide(state, given);
+    }
+
+    fn head(&self, state: &T, head: &mut Head<'_>) -> Result<()> {
+        self.panel.head(state, head)
     }
 }
 
@@ -2532,19 +2578,18 @@ fn close_edit<R, F>(panel: &mut CrudState<R, F>, cx: &mut EventContext<'_>, crud
 }
 
 /// The rows added to the panel's table when it is infinite (#1010), with the column of the rows' actions.
-struct ListedRows<'a, T, P: Records, K> {
-    listed: Listed<'a, T, P, K>,
+struct ListedRows<'a, T, P: Records> {
+    listed: Listed<'a, T, P>,
     table: &'a Markup,
     /// The table's own, which holds the components of its cells.
     rows: Box<dyn Component<T> + 'a>,
 }
 
-impl<T, P, K> Component<T> for ListedRows<'_, T, P, K>
+impl<T, P> Component<T> for ListedRows<'_, T, P>
 where
     T: Send + Sync + 'static,
     P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         self.listed.with_extras(cx, |extras, cx| {
@@ -2569,14 +2614,13 @@ where
 }
 
 /// The data table of Advanced Widgets in the panel, with the column of the rows' actions; the panel answers those.
-struct Listed<'a, T, P: Records, K>(&'a Crud<T, P, K>);
+struct Listed<'a, T, P: Records>(&'a Panel<T, P>);
 
-impl<T, P, K> Listed<'_, T, P, K>
+impl<T, P> Listed<'_, T, P>
 where
     T: Send + Sync + 'static,
     P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     /// Gives `render` what the panel adds to its table.
     fn with_extras(
@@ -2585,16 +2629,18 @@ where
         render: impl FnOnce(&Extras<'_, T>, &mut RenderContext<'_>) -> Result<()>,
     ) -> Result<()> {
         let mut buttons = HtmlWriter::new();
-        let own = self.0.row_actions.iter().copied();
-        let panel_actions = [(EDIT_ACTION, Write::Edit), (DELETE_ACTION, Write::Delete)]
-            .into_iter()
-            .filter(|&(_, write)| self.0.permitted(write))
-            .map(|(action, _)| action);
-        let actions: Vec<&'static str> = if self.0.own_last {
-            own.chain(panel_actions).collect()
-        } else {
-            panel_actions.chain(own).collect()
-        };
+        let mut actions = Vec::with_capacity(self.0.row_actions.len() + 2);
+        if self.0.own_last {
+            actions.extend_from_slice(&self.0.row_actions);
+        }
+        for (action, write) in [(EDIT_ACTION, Write::Edit), (DELETE_ACTION, Write::Delete)] {
+            if self.0.permitted(write) {
+                actions.push(action);
+            }
+        }
+        if !self.0.own_last {
+            actions.extend_from_slice(&self.0.row_actions);
+        }
         for &action in &actions {
             // Links, which work without JavaScript too (#131), drawn as buttons.
             buttons.markup("<a role=\"button\"");
@@ -2627,12 +2673,11 @@ where
     }
 }
 
-impl<T, P, K> Component<T> for Listed<'_, T, P, K>
+impl<T, P> Component<T> for Listed<'_, T, P>
 where
     T: Send + Sync + 'static,
     P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         self.with_extras(cx, |extras, cx| {
@@ -2736,13 +2781,12 @@ where
 }
 
 /// The title of the dialog that edits: a new record, or one edited.
-struct Title<'a, T, P: Records, K>(&'a Crud<T, P, K>);
+struct Title<'a, T, P: Records>(&'a Panel<T, P>);
 
-impl<T, P, K> Component<T> for Title<'_, T, P, K>
+impl<T, P> Component<T> for Title<'_, T, P>
 where
     T: Send + Sync,
     P: Records,
-    K: Send + Sync,
 {
     fn deaf() -> bool {
         true
@@ -2764,19 +2808,18 @@ where
 
 /// The form of the dialog that edits, made anew for each render and each event: its messages, the application's
 /// fields, «Save» and «Cancel».
-struct EditForm<'a, T, P: Records, K> {
-    crud: &'a Crud<T, P, K>,
+struct EditForm<'a, T, P: Records> {
+    crud: &'a Panel<T, P>,
     form: Box<dyn Component<T> + 'a>,
 }
 
-impl<'a, T, P, K> EditForm<'a, T, P, K>
+impl<'a, T, P> EditForm<'a, T, P>
 where
     T: Send + Sync + 'static,
     P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
-    fn new(crud: &'a Crud<T, P, K>, markup: &'a Markup, fields: &'a dyn Component<P::Row>) -> Self {
+    fn new(crud: &'a Panel<T, P>, markup: &'a Markup, fields: &'a dyn Component<P::Row>) -> Self {
         let state = Arc::clone(&crud.state);
         let form = Form::new(crud_view::edit::Form {
             messages: FeedbackPanel::within_parent(),
@@ -2816,16 +2859,15 @@ where
 }
 
 /// The form's elements are those of the panel's template; the struct names them for the template's check.
-impl<T, P: Records, K> WithChildren for EditForm<'_, T, P, K> {
+impl<T, P: Records> WithChildren for EditForm<'_, T, P> {
     type Children = crud_view::edit::Form<(), (), (), ()>;
 }
 
-impl<T, P, K> Component<T> for EditForm<'_, T, P, K>
+impl<T, P> Component<T> for EditForm<'_, T, P>
 where
     T: Send + Sync + 'static,
     P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         // The fields of a form refused are written with what was typed, so the browser sees no change in them (#1187).
@@ -2877,12 +2919,11 @@ where
     }
 }
 
-impl<T, P, K> FormHandler<T> for EditForm<'_, T, P, K>
+impl<T, P> FormHandler<T> for EditForm<'_, T, P>
 where
     T: Send + Sync + 'static,
     P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     /// The panel's validators, their paths from the form's element.
     fn validate(&self, state: &T, cx: &PageContext<'_>) -> Vec<ValidationError> {
@@ -3370,19 +3411,18 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for OnDr
 }
 
 /// The form of the dialog that asks whether to delete a record: the question, «Delete» and «Cancel».
-struct ConfirmForm<'a, T, P: Records, K> {
-    crud: &'a Crud<T, P, K>,
+struct ConfirmForm<'a, T, P: Records> {
+    crud: &'a Panel<T, P>,
     form: Box<dyn Component<T> + 'a>,
 }
 
-impl<'a, T, P, K> ConfirmForm<'a, T, P, K>
+impl<'a, T, P> ConfirmForm<'a, T, P>
 where
     T: Send + Sync + 'static,
     P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
-    fn new(crud: &'a Crud<T, P, K>) -> Self {
+    fn new(crud: &'a Panel<T, P>) -> Self {
         let state = Arc::clone(&crud.state);
         let form = Form::new(crud_view::delete::Confirm {
             question: Question(crud),
@@ -3410,16 +3450,15 @@ where
 }
 
 /// The form's elements are those of the panel's template; the struct names them for the template's check.
-impl<T, P: Records, K> WithChildren for ConfirmForm<'_, T, P, K> {
+impl<T, P: Records> WithChildren for ConfirmForm<'_, T, P> {
     type Children = crud_view::delete::Confirm<(), (), ()>;
 }
 
-impl<T, P, K> Component<T> for ConfirmForm<'_, T, P, K>
+impl<T, P> Component<T> for ConfirmForm<'_, T, P>
 where
     T: Send + Sync + 'static,
     P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         self.form.render(markup, state, cx)
@@ -3467,12 +3506,11 @@ where
     }
 }
 
-impl<T, P, K> FormHandler<T> for ConfirmForm<'_, T, P, K>
+impl<T, P> FormHandler<T> for ConfirmForm<'_, T, P>
 where
     T: Send + Sync + 'static,
     P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn validate(&self, _state: &T, _cx: &PageContext<'_>) -> Vec<ValidationError> {
         Vec::new()
@@ -3489,13 +3527,12 @@ where
 }
 
 /// The question before deleting a record, which names it if the panel names records.
-struct Question<'a, T, P: Records, K>(&'a Crud<T, P, K>);
+struct Question<'a, T, P: Records>(&'a Panel<T, P>);
 
-impl<T, P, K> Component<T> for Question<'_, T, P, K>
+impl<T, P> Component<T> for Question<'_, T, P>
 where
     T: Send + Sync,
     P: Records,
-    K: Send + Sync,
 {
     fn deaf() -> bool {
         true

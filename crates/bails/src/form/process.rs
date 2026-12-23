@@ -666,10 +666,15 @@ impl<S: Send> Reader<'_, S> {
             for part in parts {
                 places.push(path_of(self.base, &part.segments)?);
             }
-            refusals.sort_by_key(|refusal| places.iter().position(|path| *path == refusal.path));
+            sort_refusals(refusals, &places);
         }
         Ok(missing)
     }
+}
+
+/// Puts `refusals` in the order of `places`, the paths of the form's fields; compiled once for every form (#1256).
+fn sort_refusals(refusals: &mut [Refusal], places: &[ComponentPath]) {
+    refusals.sort_by_key(|refusal| places.iter().position(|path| *path == refusal.path));
 }
 
 /// The paths of the fields the form takes before the handler of `button` runs; `None` when the button does not keep the
@@ -1187,10 +1192,7 @@ fn keep<S>(
         }
         if size > room {
             let refused = |field: &Kept| refusals.iter().any(|refusal| refusal.path == field.path);
-            let sent = |field: &Kept| field.values.iter().map(String::len).sum::<usize>();
-            let mut order: Vec<usize> = (0..kept.len()).filter(|&at| !kept[at].values.is_empty()).collect();
-            order.sort_by_key(|&at| (!refused(&kept[at]), Reverse(sent(&kept[at])), Reverse(at)));
-            for at in order {
+            for at in drop_order(&kept, refusals) {
                 if size <= room {
                     break;
                 }
@@ -1214,6 +1216,15 @@ fn keep<S>(
         }
     }
     Ok(kept.into_iter().map(|field| (field.path, field.values)).collect())
+}
+
+/// The fields of `kept` with input, in the order they drop it when it takes too much room: see [`keep`].
+fn drop_order(kept: &[Kept], refusals: &[Refusal]) -> Vec<usize> {
+    let refused = |field: &Kept| refusals.iter().any(|refusal| refusal.path == field.path);
+    let sent = |field: &Kept| field.values.iter().map(String::len).sum::<usize>();
+    let mut order: Vec<usize> = (0..kept.len()).filter(|&at| !kept[at].values.is_empty()).collect();
+    order.sort_by_key(|&at| (!refused(&kept[at]), Reverse(sent(&kept[at])), Reverse(at)));
+    order
 }
 
 /// Finds the component at `segments` from `component`, whose element is `markup` and whose path is `at`, and calls

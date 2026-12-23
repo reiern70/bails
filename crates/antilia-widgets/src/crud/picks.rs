@@ -7,12 +7,12 @@ use std::sync::Arc;
 
 use bails::data::{Searched, filter};
 use bails::{
-    Announcement, Child, Component, ComponentPath, EachChild, EventContext, Keyed, Label, Lens, Link, Markup, Model,
-    Reach, RenderContext, Result, Template, Text,
+    Announcement, Child, Component, ComponentPath, EventContext, Keyed, Label, Lens, Link, Markup, Model, Reach,
+    RenderContext, Result, Template, Text,
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Crud, CrudPart, CrudState, Records, RowsOf, Within, ancestor, below};
+use super::{Crud, CrudState, Panel, Records, RowsOf, Within, ancestor, below};
 use crate::dialog::{Dialog, DialogSize};
 use crate::look::{self, Part};
 use crate::table::{Selection, TableData};
@@ -119,30 +119,30 @@ where
         P::Row: 'static,
     {
         let label: Arc<LabelOf<P::Row>> = Arc::new(label);
-        let state = Arc::clone(&self.state);
-        let rows = Arc::clone(&self.rows);
+        let state = Arc::clone(&self.panel.state);
+        let rows = Arc::clone(&self.panel.rows);
         let labels = Arc::clone(&label);
-        self.table =
-            self.table
+        self.panel.table =
+            self.panel
+                .table
                 .selection(Selection::Many)
                 .on_selection(move |tree: &mut T, _: &mut EventContext<'_>| {
                     keep_labels(&*state, &*rows, &*labels, tree);
                 });
-        self.picks = Some(Picker {
+        self.panel.picks = Some(Picker {
             name: name.into(),
             label,
         });
-        self.size = Some(DialogSize::Large);
+        self.panel.size = Some(DialogSize::Large);
         self
     }
 }
 
-impl<T, P, K> Crud<T, P, K>
+impl<T, P> Panel<T, P>
 where
     T: Send + Sync + 'static,
     P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     /// The dialog of a panel that picks, its records' list inside it at `list`, of the panel's element `markup`.
     pub(super) fn pick_dialog<'a>(&'a self, markup: &'a Markup) -> (Box<dyn Component<T> + 'a>, &'static Markup) {
@@ -272,18 +272,17 @@ impl<T: 'static, R: 'static, F: 'static> Model<T> for Caption<T, R, F> {
 
 /// The list of a panel that picks, inside its dialog: its search, filters, facets and table, as a panel shows them,
 /// at the paths below the list's.
-struct PickList<'a, T, P: Records, K> {
-    crud: &'a Crud<T, P, K>,
+struct PickList<'a, T, P: Records> {
+    crud: &'a Panel<T, P>,
     /// The panel's element.
     markup: &'a Markup,
 }
 
-impl<T, P, K> Component<T> for PickList<'_, T, P, K>
+impl<T, P> Component<T> for PickList<'_, T, P>
 where
     T: Send + Sync + 'static,
     P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         cx.open_tag(markup);

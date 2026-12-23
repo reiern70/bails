@@ -209,7 +209,7 @@ pub(crate) fn present<S>(root: &dyn Component<S>, state: &S, rows: bool) -> Resu
         }
         Ok(())
     })?;
-    found.sort_by(|one, other| one.0.cmp(&other.0));
+    sort_widgets(&mut found);
     present.rows = Rows(found);
     Ok(present)
 }
@@ -223,6 +223,16 @@ pub(crate) struct Present {
     pub(crate) hears_rows: bool,
     /// The rows of the components that hear their rows' presence, when asked for.
     pub(crate) rows: Rows,
+}
+
+/// Sorts the widgets with their rows by path; as [`sort_rows`], compiled once for every page (#1256).
+fn sort_widgets(widgets: &mut [(String, Vec<KeptRow>)]) {
+    widgets.sort_by(|one, other| one.0.cmp(&other.0));
+}
+
+/// Sorts a widget's rows by key.
+fn sort_rows(rows: &mut [KeptRow]) {
+    rows.sort_by(|one, other| one.key.cmp(&other.key));
 }
 
 /// The rows the widget at `path` shows with `state`, sorted by key (#782).
@@ -239,7 +249,7 @@ fn widget_rows<S>(path: &ComponentPath, hooks: &dyn RowPresence<S>, state: &S) -
         });
         Ok(())
     })?;
-    kept.sort_by(|one, other| one.key.cmp(&other.key));
+    sort_rows(&mut kept);
     if let Some(twice) = kept.windows(2).find(|pair| pair[0].key == pair[1].key) {
         return Err(crate::Error::new(
             crate::ErrorKind::Internal,
@@ -411,7 +421,7 @@ pub(crate) fn made<S>(root: &dyn Component<S>, state: &S, calls: &mut Vec<Call>)
         }
         Ok(())
     })?;
-    found.sort_by(|one, other| one.0.cmp(&other.0));
+    sort_widgets(&mut found);
     let mut kept = Kept {
         paths: Seen::default(),
         rows: Rows(found),
