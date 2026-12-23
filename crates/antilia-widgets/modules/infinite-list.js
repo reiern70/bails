@@ -1,5 +1,5 @@
 /* Bails' own browser side of the widgets of antilia-widgets, built from widgets/src/infinite-list.ts by widgets/scripts/build.mjs. Apache-2.0. */
-const LIST='[data-antilia-infinite-list]';const ENTRY='article[data-key]';const MORE='a.json-infinite-list-more';const STATUS='[role="status"]';const ACTION='[data-dt-action]';const OWN_CLICK='a[href], button, input, select, textarea, label, summary, [contenteditable]';const SCROLLING='json-infinite-list--scrolling';const HEIGHT_PATTERN=/^\d{1,4}(px|%|vh)$/;const LOADING='json-infinite-list-loading';const MORE_ACTION='_antilia-more';const TOP_CALL='antilia-infinite-list-top';const ADDED_CALL='antilia-infinite-list-added';const TIMER_EVENT='timer';const MOST_SENT=1024;const loading=new Set();const failed=new WeakSet();let scanning=false;const observers=new Map();function listOf(element){return element.closest(LIST);}
+const LIST='[data-antilia-infinite-list]';const ENTRY='article[data-key]';const MORE='a.json-infinite-list-more';const STATUS='[role="status"]';const ACTION='[data-dt-action]';const OWN_CLICK='a[href], button, input, select, textarea, label, summary, [contenteditable]';const SCROLLING='json-infinite-list--scrolling';const HEIGHT_PATTERN=/^\d{1,4}(px|%|vh)$/;const LOADING='json-infinite-list-loading';const MORE_ACTION='_antilia-more';const TOP_CALL='antilia-infinite-list-top';const ADDED_CALL='antilia-infinite-list-added';const FIT_CALL='antilia-infinite-list-fit';const COUNT='data-antilia-count';const ROWS='data-antilia-rows';const FIRST='data-antilia-first';const HAS_MORE='data-antilia-more';const TIMER_EVENT='timer';const MOST_SENT=1024;const loading=new Set();const failed=new WeakSet();const short=new Set();let scanning=false;const observers=new Map();function listOf(element){return element.closest(LIST);}
 function entriesOf(list){return Array.from(list.querySelectorAll(ENTRY)).filter((entry)=>listOf(entry)===list);}
 function send(list,action,key){if(action.length>MOST_SENT||(key!==null&&key.length>MOST_SENT)){return false;}
 const fields={action};if(key!==null){fields.key=key;}
@@ -35,8 +35,15 @@ for(const entry of shown){if(count&&entry.getAttribute('aria-setsize')!==count){
 const end=box.querySelector(`:scope > ${STATUS}`);if(status&&end){status.className=end.className;status.textContent=end.textContent;status.hidden=end.hidden;}
 if(!box.querySelector(`:scope > ${MORE}`)){list.querySelector(`:scope > ${MORE}`)?.remove();}
 box.remove();}
+function fit(target){const list=typeof target?.id==='string'?document.getElementById(target.id):null;const status=list?.querySelector(`:scope > ${STATUS}`);if(!list?.matches(LIST)||!status?.hasAttribute(COUNT)){return;}
+for(const entry of entriesOf(list)){if(status.compareDocumentPosition(entry)&Node.DOCUMENT_POSITION_FOLLOWING){list.insertBefore(entry,status);}}
+const entries=entriesOf(list);const first=Number(status.getAttribute(FIRST));const count=status.getAttribute(COUNT)??'';for(const[index,entry]of entries.entries()){const place=String(first+index);if(entry.getAttribute('aria-posinset')!==place){entry.setAttribute('aria-posinset',place);}
+if(entry.getAttribute('aria-setsize')!==count){entry.setAttribute('aria-setsize',count);}}
+const link=list.querySelector(`:scope > ${MORE}`);const has=status.hasAttribute(HAS_MORE);if(!has){link?.remove();}
+if(target.fill===true&&(has?!link:entries.length<Number(status.getAttribute(ROWS)))){short.add(list);}}
 function isTick(call){return(call)?.e===TIMER_EVENT;}
-function start(){document.addEventListener('click',click);document.addEventListener('keydown',keydown);const bails=window.Bails;bails?.register(TOP_CALL,top);bails?.register(ADDED_CALL,added);bails?.onNodeAdded(rescan);bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_FAILURE??'/ajax/call/failure',(_,call)=>{if(isTick(call)){return;}
+function start(){document.addEventListener('click',click);document.addEventListener('keydown',keydown);const bails=window.Bails;bails?.register(TOP_CALL,top);bails?.register(ADDED_CALL,added);bails?.register(FIT_CALL,fit);bails?.onNodeAdded(rescan);bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_FAILURE??'/ajax/call/failure',(_,call)=>{if(isTick(call)){return;}
 for(const list of loading){failed.add(list);}});bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',(_,call)=>{if(!isTick(call)){for(const list of Array.from(loading)){done(list);}}
+for(const list of Array.from(short)){short.delete(list);if(list.isConnected){more(list,true);}}
 rescan();});scan();}
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',start,{once:true});}else{start();}

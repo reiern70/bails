@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use antilia_widgets::infinite_list::{self, InfiniteList, repaint_entry};
+use antilia_widgets::infinite_list::{self, InfiniteList, remove_entry, repaint_entry};
 use antilia_widgets::table::{self, BodyHeight, Reading, TableData, TableState};
 use antilia_widgets::{Dialog, DialogState, Dropdown};
 use bails::ajax::AjaxAttributes;
@@ -177,7 +177,7 @@ impl JsonList {
                 Written::Changed => cx.error(text("grid-changed")),
                 Written::Gone => {
                     gone(cx);
-                    cx.add("users");
+                    remove_entry(cx, "users", &draft.id);
                 }
             }
         }
@@ -196,11 +196,17 @@ impl JsonList {
                     self.selected = None;
                     cx.add("details");
                 }
+                remove_entry(cx, "users", &id);
             }
-            Written::Changed => cx.error(text("grid-changed")),
-            Written::Gone => gone(cx),
+            Written::Changed => {
+                cx.error(text("grid-changed"));
+                cx.add("users");
+            }
+            Written::Gone => {
+                gone(cx);
+                remove_entry(cx, "users", &id);
+            }
         }
-        cx.add("users");
         cx.add("notifications");
     }
 }

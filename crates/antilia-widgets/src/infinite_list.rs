@@ -31,6 +31,9 @@ pub const TOP_CALL: &str = "antilia-infinite-list-top";
 /// The call that moves the entries an answer adds to a list (#1010) to their place.
 const ADDED_CALL: &str = "antilia-infinite-list-added";
 
+/// The call that puts a list right after an answer took entries out of it or added some at its end (#1523).
+const FIT_CALL: &str = "antilia-infinite-list-fit";
+
 /// The most bytes of an entry's key an event names.
 pub const MOST_KEY: usize = 1024;
 
@@ -52,14 +55,38 @@ const MORE_CLASS: &str = "json-infinite-list-more";
 /// The segment of the paths of the entries, `<list>:entries:<key>`, which [`repaint_entry`] renders alone.
 pub const ENTRIES_SEGMENT: &str = "entries";
 
+/// The segment of the path of a list's status, `<list>:end`, which renders alone after an entry left (#1523).
+const END_SEGMENT: &str = "end";
+
+/// The attribute of how many rows the filter keeps, of a status rendered alone.
+const COUNT_ATTRIBUTE: &str = "data-antilia-count";
+
+/// The attribute of how many entries the server has the list show, of a status rendered alone.
+const ROWS_ATTRIBUTE: &str = "data-antilia-rows";
+
+/// The attribute of the first entry's number, of a status rendered alone.
+const FIRST_ATTRIBUTE: &str = "data-antilia-first";
+
+/// The attribute of a status rendered alone when the list has more to show.
+const HAS_MORE_ATTRIBUTE: &str = "data-antilia-more";
+
 #[bails::template("infinite_list.html")]
 struct EntryView;
 
 /// The element an entry renders in.
 fn entry_markup() -> &'static Markup {
+    markup_of("entry")
+}
+
+/// The element a list's status renders in.
+fn end_markup() -> &'static Markup {
+    markup_of("end")
+}
+
+fn markup_of(id: &str) -> &'static Markup {
     <EntryView<()> as bails::Template>::markup()
-        .find("entry")
-        .unwrap_or_else(|| panic!("infinite_list.html has no `entry`"))
+        .find(id)
+        .unwrap_or_else(|| panic!("infinite_list.html has no `{id}`"))
 }
 
 /// Whether `key` can be a segment of a path, ASCII letters, digits, `_` and `-`: an entry of its own.
@@ -177,8 +204,8 @@ impl<S, R, L> InfiniteList<S, R, L> {
         self
     }
 
-    /// Repaints the entries a [`RowsPush`] to `topic` names (#413), each alone, from the rows the page loads anew; a
-    /// refresh renders the whole list again, and an order is left to tables.
+    /// Repaints the entries a [`RowsPush`] to `topic` names (#413), each alone, from the rows the page loads anew, and
+    /// takes out those whose rows the page no longer loads (#1523); a refresh renders the whole list again, and an order is left to tables.
     ///
     /// # Panics
     ///
@@ -222,6 +249,37 @@ pub fn repaint_entry(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized),
     } else {
         cx.add(list.to_address());
     }
+}
+
+/// Takes the entry of `key` out of `list`, named by its path or its [`Handle`](bails::Handle), after the state lost its
+/// row (#1523): the others stay as they are, with their places and count put right. The whole list renders again when
+/// the key is no segment of a path.
+pub fn remove_entry(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized), key: &impl Display) {
+    if take_out(cx, list, &key.to_string()) {
+        fit(cx, list);
+    }
+}
+
+/// Takes the entry of `key` out of `list`, and says so; adds the whole list when the key is no segment of a path.
+fn take_out(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized), key: &str) -> bool {
+    let alone = is_segment(key);
+    if alone {
+        cx.remove_inside(
+            list.to_address(),
+            format!("{ENTRIES_SEGMENT}{}{key}", ComponentPath::SEPARATOR),
+        );
+    } else {
+        cx.add(list.to_address());
+    }
+    alone
+}
+
+/// Renders the status of `list` alone, and has the module put the entries left right by it.
+fn fit(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized)) {
+    cx.add_inside(list.to_address(), END_SEGMENT);
+    cx.call_on(list.to_address(), FIT_CALL, |id| {
+        vec![json!({ "id": id, "fill": true })]
+    });
 }
 
 /// The list's content in the page's HTML, its messages written in the page's language.
@@ -356,6 +414,11 @@ where
         true
     }
 
+    /// Hidden once its row is known to be gone, so that an answer can take it out of the page (#1393).
+    fn is_visible(&self, _state: &S) -> bool {
+        !matches!(self.sought, Sought::Gone)
+    }
+
     /// An action sent by an entry's link without JavaScript goes to the list.
     fn on_event<'a>(
         &'a self,
@@ -392,7 +455,20 @@ where
         cx.open_tag(markup);
         self.list
             .write_entries(self.markup, data, data.last_added(), &path, state, cx)?;
-        self.list.write_end(data, &look, &path, cx)?;
+        let status = self.list.status(data, cx)?;
+        let out = cx.out();
+        out.markup("<div");
+        out.attribute("class", &look.classes(&[Part::LIST_STATUS]));
+        out.markup(" role=\"status\"");
+        match &status {
+            Some(text) => {
+                out.markup(">");
+                out.text(text);
+            }
+            None => out.markup(" hidden>"),
+        }
+        out.markup("</div>");
+        self.list.write_more(data, &path, cx)?;
         cx.close_tag(markup);
         Ok(())
     }
@@ -431,6 +507,57 @@ where
             sought,
         };
         Child::owned(Box::new(entry), entry_markup())
+    }
+}
+
+/// The status of a list, at `<list>:end`: rendered with the list, or alone after an entry left (#1523).
+struct End<'a, S, R, L> {
+    list: &'a InfiniteList<S, R, L>,
+    alone: bool,
+}
+
+impl<S, R, L> Component<S> for End<'_, S, R, L>
+where
+    S: Send + Sync,
+    R: Keyed + Serialize + Clone + Send + Sync,
+    L: Lens<S>,
+    L::Target: AsTableState,
+{
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let data = (self.list.rows)(state);
+        let status = self.list.status(data, cx)?;
+        let classes = self.list.look.get(state, cx).classes(&[Part::LIST_STATUS]);
+        cx.set_attribute("class", &classes);
+        cx.set_attribute("role", "status");
+        if status.is_none() {
+            cx.set_attribute("hidden", "");
+        }
+        if self.alone {
+            cx.set_attribute(COUNT_ATTRIBUTE, &data.count().to_string());
+            cx.set_attribute(ROWS_ATTRIBUTE, &data.rows().len().to_string());
+            cx.set_attribute(FIRST_ATTRIBUTE, &number(data, 0).to_string());
+            if data.has_more() {
+                cx.set_attribute(HAS_MORE_ATTRIBUTE, "");
+            }
+        }
+        cx.open_tag(markup);
+        if let Some(text) = &status {
+            cx.out().text(text);
+        }
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn has_markup_id(&self) -> bool {
+        true
     }
 }
 
@@ -562,15 +689,10 @@ where
         Ok(())
     }
 
-    fn write_end(
-        &self,
-        data: &TableData<R>,
-        look: &Look,
-        path: &ComponentPath,
-        cx: &mut RenderContext<'_>,
-    ) -> Result<()> {
+    /// What the list says below its entries; `None` while it has more to show.
+    fn status(&self, data: &TableData<R>, cx: &RenderContext<'_>) -> Result<Option<String>> {
         let shown = u64::try_from(data.rows().len()).unwrap_or(u64::MAX);
-        let status = if data.count() == 0 {
+        Ok(if data.count() == 0 {
             Some(cx.text("antilia-infinite-list-empty")?)
         } else if data.has_more() {
             None
@@ -579,35 +701,28 @@ where
             Some(cx.text_with("antilia-infinite-list-most", &args)?)
         } else {
             Some(cx.text_with("antilia-infinite-list-end", &Args::new().with("count", data.count()))?)
-        };
-        let more = data
-            .has_more()
-            .then(|| cx.text("antilia-infinite-list-more"))
-            .transpose()?;
-        let link = (more.is_some() && cx.is_enabled()).then(|| cx.link_url_at(path, &link_event(MORE_ACTION, None)));
+        })
+    }
+
+    /// Writes the link to the next entries of the list at `path`, if it has more.
+    fn write_more(&self, data: &TableData<R>, path: &ComponentPath, cx: &mut RenderContext<'_>) -> Result<()> {
+        if !data.has_more() {
+            return Ok(());
+        }
+        let more = cx.text("antilia-infinite-list-more")?;
+        let link = cx
+            .is_enabled()
+            .then(|| cx.link_url_at(path, &link_event(MORE_ACTION, None)));
         let out = cx.out();
-        out.markup("<div");
-        out.attribute("class", &look.classes(&[Part::LIST_STATUS]));
-        out.markup(" role=\"status\"");
-        match &status {
-            Some(text) => {
-                out.markup(">");
-                out.text(text);
-            }
-            None => out.markup(" hidden>"),
+        out.markup("<a");
+        out.attribute("class", MORE_CLASS);
+        if let Some(link) = &link {
+            out.attribute("href", link);
         }
-        out.markup("</div>");
-        if let Some(more) = more {
-            out.markup("<a");
-            out.attribute("class", MORE_CLASS);
-            if let Some(link) = &link {
-                out.attribute("href", link);
-            }
-            out.attribute("data-dt-action", MORE_ACTION);
-            out.markup(">");
-            out.text(&more);
-            out.markup("</a>");
-        }
+        out.attribute("data-dt-action", MORE_ACTION);
+        out.markup(">");
+        out.text(&more);
+        out.markup("</a>");
         Ok(())
     }
 
@@ -621,6 +736,19 @@ where
         cx.keep_page();
         if action == MORE_ACTION {
             let data = (self.rows)(state);
+            if let Some(missing) = self.missing(data, event) {
+                for key in missing {
+                    let separator = ComponentPath::SEPARATOR;
+                    cx.insert(
+                        format!("{path}{separator}{ENTRIES_SEGMENT}{separator}{key}"),
+                        path,
+                        None,
+                    );
+                }
+                cx.add_inside(path, END_SEGMENT);
+                cx.call_on(path, FIT_CALL, |id| vec![json!({ "id": id })]);
+                return Ok(());
+            }
             let more = data.has_more();
             let adds = more && data.are_shown(event);
             if more {
@@ -669,7 +797,19 @@ where
         Ok(())
     }
 
-    /// Repaints the entries a push names that the list shows, each alone.
+    /// The keys of the entries the browser lacks after those it shows, as `event` says, which took the places of
+    /// entries that left (#1523): at most a page of them, each of which renders alone.
+    fn missing(&self, data: &TableData<R>, event: &Event) -> Option<Vec<String>> {
+        let rows = data.rows().get(data.first_shown(event)?..)?;
+        if rows.is_empty() || u64::try_from(rows.len()).unwrap_or(u64::MAX) > data.per_page() {
+            return None;
+        }
+        let keys: Vec<String> = rows.iter().map(|row| row.key().to_string()).collect();
+        keys.iter().all(|key| is_segment(key)).then_some(keys)
+    }
+
+    /// Repaints the entries a push names that the list shows, each alone, and takes out those whose rows are gone; the
+    /// browser skips the ones it never showed.
     fn on_push(&self, event: &Event, topic: &Topic, state: &S, cx: &mut EventContext<'_>) -> Result<()> {
         cx.keep_page();
         let Some(push) = RowsPush::of(event, topic)? else {
@@ -682,8 +822,16 @@ where
         match push {
             RowsPush::Changed(keys) => {
                 let data = (self.rows)(state);
-                for key in keys.iter().filter(|key| data.find(key).is_some()) {
-                    repaint_entry(cx, &path, key);
+                let mut left = false;
+                for key in &keys {
+                    if data.find(key).is_some() {
+                        repaint_entry(cx, &path, key);
+                    } else {
+                        left |= take_out(cx, &path, key);
+                    }
+                }
+                if left {
+                    fit(cx, &path);
                 }
             }
             RowsPush::Refresh => cx.add(path),
@@ -748,7 +896,12 @@ where
         cx.open_tag(markup);
         let path = cx.path().clone();
         self.write_entries(markup, data, 0, &path, state, cx)?;
-        self.write_end(data, &look, &path, cx)?;
+        let end = End {
+            list: self,
+            alone: false,
+        };
+        cx.render_child(END_SEGMENT, &end, end_markup(), state)?;
+        self.write_more(data, &path, cx)?;
         cx.close_tag(markup);
         Ok(())
     }
@@ -761,9 +914,19 @@ where
         usize::from(self.poll.is_some())
     }
 
-    /// The entries, at `entries:<key>`.
+    /// The entries, at `entries:<key>`, and the status, at `end`.
     fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
-        (id == ENTRIES_SEGMENT).then(|| Child::owned(Box::new(Entries { list: self, markup }), entry_markup()))
+        match id {
+            ENTRIES_SEGMENT => Some(Child::owned(Box::new(Entries { list: self, markup }), entry_markup())),
+            END_SEGMENT => Some(Child::owned(
+                Box::new(End {
+                    list: self,
+                    alone: true,
+                }),
+                end_markup(),
+            )),
+            _ => None,
+        }
     }
 
     fn on_event<'a>(
