@@ -125,6 +125,10 @@ async fn a_language_is_added_edited_and_deleted_and_the_log_says_so() {
     act(&mut tester, EDIT_ACTION, "3").await;
     tester.form("crud:edit:form").submit_with("save").await;
     assert_eq!(texts(&pool, read).await, ["Français 2026-12-31 14:30"]);
+    // A film refers to it (#1531).
+    delete(&mut tester, "1").await;
+    tester.assert_contains("The database refused to delete this record");
+    assert_eq!(texts(&pool, "select 'there' from language where language_id = 1").await, ["there"]);
     delete(&mut tester, "3").await;
     assert!(texts(&pool, read).await.is_empty());
 
@@ -177,11 +181,11 @@ async fn a_film_is_added_with_its_numbers_edited_and_refused() {
         texts(&pool, read).await,
         ["Coco 2 3.50 2017 18446744073709551614 -3 0.25 21:15:00 PG-13 6"]
     );
-    // What the database checks: a rate, a number too large, and what a trigger raises.
-    for (title, field, value) in [
-        ("Rate", "fields:rental_rate", "-1"),
-        ("Stars", "fields:stars", "1000"),
-        ("refused", "fields:stars", "1"),
+    // What the database checks, a rate and what a trigger raises, and a number too large, which the form refuses.
+    for (title, field, value, told) in [
+        ("Rate", "fields:rental_rate", "-1", "The database refused this record"),
+        ("Stars", "fields:stars", "1000", "aria-invalid"),
+        ("refused", "fields:stars", "1", "The database refused this record"),
     ] {
         tester.start::<shop::film::Page>(shop::film::Opened::default()).await;
         tester.click("crud:toolbar:new").await;
@@ -193,6 +197,10 @@ async fn a_film_is_added_with_its_numbers_edited_and_refused() {
             .fill(field, value)
             .submit_with("save")
             .await;
+        tester
+            .assert_status(StatusCode::OK)
+            .assert_contains(told)
+            .assert_not_contains("the shop refuses this title");
         let there = format!("select title from film where title = '{title}'");
         assert!(texts(&pool, &there).await.is_empty(), "{title}");
     }

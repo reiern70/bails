@@ -450,28 +450,40 @@ async function close(desktop: HTMLElement, window: HTMLElement): Promise<void> {
 		if ((await ask(desktop, 'confirm', null, title)) === null) {
 			return;
 		}
+		// The server may have closed it meanwhile.
+		if (!window.isConnected || window.hasAttribute('data-closed')) {
+			return;
+		}
 		discard(window);
 	}
+	shut(desktop, window);
+	if (window.hasAttribute('data-launched')) {
+		flush();
+		fire(desktop, 'dispose', { window: keyOf(window) });
+	} else {
+		send(desktop);
+	}
+}
+
+/** Takes a window the launcher opened out of the page, hides any other, and brings the one behind it to the front. */
+function shut(desktop: HTMLElement, window: HTMLElement): void {
 	const focused = hasFocus(window);
+	if (openMenu && window.contains(openMenu.anchor)) {
+		closeMenu(false);
+	}
 	window.removeAttribute('data-active');
 	if (window.hasAttribute('data-launched')) {
-		const key = keyOf(window);
-		taskOf(desktop, key)?.remove();
+		const events = globalThis.window.Bails?.Event;
+		taskOf(desktop, keyOf(window))?.remove();
+		events?.publish(events.Topic.DOM_NODE_REMOVING, window);
 		window.remove();
-		refresh(desktop);
-		if (focused) {
-			focusFront(desktop, null);
-		}
-		flush();
-		fire(desktop, 'dispose', { window: key });
-		return;
+	} else {
+		window.setAttribute('data-closed', '');
 	}
-	window.setAttribute('data-closed', '');
 	refresh(desktop);
 	if (focused) {
-		focusFront(desktop, null);
+		focusFront(desktop, taskbarOf(desktop)?.querySelector<HTMLElement>('[data-action="menu"]'));
 	}
-	send(desktop);
 }
 
 /** Puts the window's fields back as they were, and tells the window. */
@@ -1436,16 +1448,26 @@ function scan(root: ParentNode | Element): void {
 	root.querySelectorAll<HTMLElement>(DESKTOP).forEach(setUp);
 }
 
-/** Brings window `key` of the desktop `id` to the front, for the server. */
-function activateCall(id: string, key: string): void {
+/** Calls `act` with window `key` of the desktop `id`, if the page has them. */
+function onWindow(id: string, key: string, act: (desktop: HTMLElement, window: HTMLElement) => void): void {
 	const desktop = document.getElementById(String(id));
 	if (!desktop?.matches(DESKTOP)) {
 		return;
 	}
 	const window = windowsOf(desktop).find((each) => keyOf(each) === String(key));
 	if (window) {
-		activate(desktop, window, true);
+		act(desktop, window);
 	}
+}
+
+/** Brings window `key` of the desktop `id` to the front, for the server. */
+function activateCall(id: string, key: string): void {
+	onWindow(id, key, (desktop, window) => activate(desktop, window, true));
+}
+
+/** Closes window `key` of the desktop `id`, for the server, which knows: it asks and sends nothing. */
+function closeCall(id: string, key: string): void {
+	onWindow(id, key, shut);
 }
 
 function start(): void {
@@ -1460,6 +1482,7 @@ function start(): void {
 	guardPage(unsaved);
 	const bails = window.Bails;
 	bails?.register('antilia-desktop-activate', activateCall as (...args: never[]) => unknown);
+	bails?.register('antilia-desktop-close', closeCall as (...args: never[]) => unknown);
 	bails?.onNodeAdded((added) => scan(added));
 	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE ?? '/ajax/call/done', () => scan(document));
 	scan(document);

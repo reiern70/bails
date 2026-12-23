@@ -67,11 +67,12 @@ function fold(desktop,window){if(!can(window,'foldable')||window.hasAttribute('d
 toggle(window,'data-folded',!window.hasAttribute('data-folded'));refresh(desktop);send(desktop);}
 async function close(desktop,window){if(!can(window,'closable')){return;}
 if(window.hasAttribute('data-asks')&&modifiedIn(window)){const title=window.querySelector(':scope > header .antilia-window-title')?.textContent??'';if((await ask(desktop,'confirm',null,title))===null){return;}
+if(!window.isConnected||window.hasAttribute('data-closed')){return;}
 discard(window);}
-const focused=hasFocus(window);window.removeAttribute('data-active');if(window.hasAttribute('data-launched')){const key=keyOf(window);taskOf(desktop,key)?.remove();window.remove();refresh(desktop);if(focused){focusFront(desktop,null);}
-flush();fire(desktop,'dispose',{window:key});return;}
-window.setAttribute('data-closed','');refresh(desktop);if(focused){focusFront(desktop,null);}
-send(desktop);}
+shut(desktop,window);if(window.hasAttribute('data-launched')){flush();fire(desktop,'dispose',{window:keyOf(window)});}else{send(desktop);}}
+function shut(desktop,window){const focused=hasFocus(window);if(openMenu&&window.contains(openMenu.anchor)){closeMenu(false);}
+window.removeAttribute('data-active');if(window.hasAttribute('data-launched')){const events=globalThis.window.Bails?.Event;taskOf(desktop,keyOf(window))?.remove();events?.publish(events.Topic.DOM_NODE_REMOVING,window);window.remove();}else{window.setAttribute('data-closed','');}
+refresh(desktop);if(focused){focusFront(desktop,taskbarOf(desktop)?.querySelector('[data-action="menu"]'));}}
 function discard(window){window.querySelectorAll(FIELDS).forEach((field)=>{if(field instanceof HTMLInputElement){if(field.type==='checkbox'||field.type==='radio'){field.checked=field.defaultChecked;}else if(field.type!=='file'){field.value=field.defaultValue;}}else if(field instanceof HTMLTextAreaElement){field.value=field.defaultValue;}else if(field instanceof HTMLSelectElement){Array.from(field.options).forEach((option)=>{option.selected=option.defaultSelected;});}});window.dispatchEvent(new CustomEvent(DISCARD_EVENT,{bubbles:true}));}
 function task(desktop,key){const window=windowsOf(desktop).find((each)=>keyOf(each)===key);if(!window){return;}
 if(window===frontOf(desktop)&&isShown(window,shownPane(desktop))&&can(window,'minimizable')){minimize(desktop,window);}else{activate(desktop,window,true);}}
@@ -220,7 +221,9 @@ function focusLaunched(added){const focused=document.activeElement;if(windowOf(a
 &&(focused===null||focused===document.body)){added.focus({preventScroll:true});}}
 function scan(root){if(root instanceof HTMLElement){const desktop=root.matches(DESKTOP)?root:desktopOf(root);if(desktop){setUp(desktop);focusLaunched(root);}}
 root.querySelectorAll(DESKTOP).forEach(setUp);}
-function activateCall(id,key){const desktop=document.getElementById(String(id));if(!desktop?.matches(DESKTOP)){return;}
-const window=windowsOf(desktop).find((each)=>keyOf(each)===String(key));if(window){activate(desktop,window,true);}}
-function start(){document.addEventListener('click',click);document.addEventListener('dblclick',dblclick);document.addEventListener('pointerdown',pointerdown);document.addEventListener('pointermove',pointermove);document.addEventListener('pointerup',pointerup);document.addEventListener('pointercancel',pointerup);document.addEventListener('keydown',keydown);document.addEventListener('focusin',focusin);guardPage(unsaved);const bails=window.Bails;bails?.register('antilia-desktop-activate',activateCall);bails?.onNodeAdded((added)=>scan(added));bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',()=>scan(document));scan(document);}
+function onWindow(id,key,act){const desktop=document.getElementById(String(id));if(!desktop?.matches(DESKTOP)){return;}
+const window=windowsOf(desktop).find((each)=>keyOf(each)===String(key));if(window){act(desktop,window);}}
+function activateCall(id,key){onWindow(id,key,(desktop,window)=>activate(desktop,window,true));}
+function closeCall(id,key){onWindow(id,key,shut);}
+function start(){document.addEventListener('click',click);document.addEventListener('dblclick',dblclick);document.addEventListener('pointerdown',pointerdown);document.addEventListener('pointermove',pointermove);document.addEventListener('pointerup',pointerup);document.addEventListener('pointercancel',pointerup);document.addEventListener('keydown',keydown);document.addEventListener('focusin',focusin);guardPage(unsaved);const bails=window.Bails;bails?.register('antilia-desktop-activate',activateCall);bails?.register('antilia-desktop-close',closeCall);bails?.onNodeAdded((added)=>scan(added));bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',()=>scan(document));scan(document);}
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',start,{once:true});}else{start();}

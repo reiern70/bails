@@ -174,6 +174,16 @@ async fn a_language_is_added_edited_and_deleted() {
         .await;
     tester.form("crud:delete:confirm").submit_with("yes").await;
     assert_eq!(texts(&pool, "select trim(name) from language").await, ["English"]);
+
+    // A film refers to it (#1531).
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", DELETE_ACTION), ("key", "1")])
+        .await;
+    tester.form("crud:delete:confirm").submit_with("yes").await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("The database refused to delete this record");
+    assert_eq!(texts(&pool, "select trim(name) from language").await, ["English"]);
 }
 
 #[tokio::test]

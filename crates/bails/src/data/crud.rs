@@ -89,6 +89,8 @@ pub enum Saved<I> {
     Stale,
     /// Nothing was written: the record is new, its key written by the user, and another record has that key.
     Taken,
+    /// Nothing was written: the storage refused the record for its values, as a database whose constraint they break.
+    Refused,
 }
 
 /// What came of a [`CrudProvider::delete`].
@@ -102,6 +104,8 @@ pub enum Written {
     /// Nothing was deleted: there is no record with the id, as one deleted since, or the user may not see it. The
     /// two are one answer, so that it tells nothing of the records the user may not see.
     Gone,
+    /// Nothing was deleted: the storage refused it, as a database where another record still refers to this one.
+    Refused,
 }
 
 /// The storage of one kind of [`Identifiable`] records that a screen lists, searches, creates, edits and deletes, such
@@ -194,8 +198,8 @@ pub trait CrudProvider: DataProvider<Row: Identifiable> {
     /// [`Saved::Inserted`]; `version` is not read. One with an id is written over the stored record with that id, when
     /// it still has `version`, and its version changes: [`Saved::Updated`]; [`Saved::Stale`] when it has another, when
     /// `version` is `None`, or when there is no such record the user may see. A new record whose key the user writes,
-    /// when another record has that key: [`Saved::Taken`]. An error when the record cannot be
-    /// written, as a new one out of the user's scope.
+    /// when another record has that key: [`Saved::Taken`]. One whose values the storage
+    /// refuses: [`Saved::Refused`]. An error when the record cannot be written, as a new one out of the user's scope.
     fn save(
         &self,
         record: &Self::Row,
@@ -204,8 +208,8 @@ pub trait CrudProvider: DataProvider<Row: Identifiable> {
     ) -> impl Future<Output = Result<Saved<IdOf<Self>>>> + Send;
 
     /// Deletes the record whose id is `id`, when it still has `version`: [`Written::Done`]. [`Written::Changed`]
-    /// when it has another version, and [`Written::Gone`] when there is none, or the user may not see it; both
-    /// delete nothing.
+    /// when it has another version, and [`Written::Gone`] when there is none, or the user may not see it;
+    /// [`Written::Refused`] when the storage refuses to delete it. The three delete nothing.
     fn delete(
         &self,
         id: &IdOf<Self>,
