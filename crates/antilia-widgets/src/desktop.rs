@@ -1362,7 +1362,8 @@ where
         Box::pin(ready(result))
     }
 
-    fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        self.look.head(state, head);
         head.script(modules::DESKTOP_JS.url());
         for style in [
             &assets::THEMES_CSS,

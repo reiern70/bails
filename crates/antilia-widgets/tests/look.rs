@@ -305,7 +305,19 @@ async fn in_the_applications_look_the_page_is_written_as_in_the_widgets_own() {
     let app = steps::<APP>().await;
     assert_eq!(own.len(), app.len());
     for (step, (own, app)) in own.iter().zip(&app).enumerate() {
-        assert_eq!(own, app, "step {step} is written as in the widgets' own Bootstrap look");
+        // The widgets' own look brings its style sheets (#317); the application brings those of its own look.
+        let mut own = own.clone();
+        for style in Look::BOOTSTRAP.styles() {
+            let url = style.url();
+            let link = format!("<link rel=\"stylesheet\" href=\"{url}\" data-bails-head=\"{url}\" nonce=\"\">");
+            assert_eq!(own.matches(&link).count(), 1, "step {step} brings {url} once");
+            assert!(!app.contains(url), "step {step} leaves {url} to the application");
+            own = own.replace(&link, "");
+        }
+        assert_eq!(
+            &own, app,
+            "step {step} is written as in the widgets' own Bootstrap look"
+        );
     }
 }
 

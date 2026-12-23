@@ -841,7 +841,8 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for Wizard<S, C> {
         self.look.provide(state, given);
     }
 
-    fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        self.look.head(state, head);
         head.style(assets::THEMES_CSS.url());
         head.style(assets::LOOK_CSS.url());
         head.style(assets::WIZARD_CSS.url());

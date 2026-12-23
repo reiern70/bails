@@ -1166,6 +1166,7 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
     }
 
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        self.look.head(state, head);
         head.script(modules::TABS_JS.url());
         for style in [&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::TABS_CSS] {
             head.style(style.url());

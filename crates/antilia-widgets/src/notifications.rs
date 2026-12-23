@@ -1159,7 +1159,8 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
         });
     }
 
-    fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        self.look.head(state, head);
         head.script(modules::NOTIFICATIONS_JS.url());
         for style in [&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::NOTIFICATIONS_CSS] {
             head.style(style.url());
