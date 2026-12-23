@@ -148,6 +148,7 @@
 
 pub(crate) mod base;
 pub(crate) mod client;
+mod connections;
 mod csp_reports;
 mod debug;
 mod detach;
@@ -232,8 +233,8 @@ use crate::head::{GlobalHeadItem, HeadDecorator, PageHead};
 use crate::headers::{Csp, CspNonce, REPORT_PATH, SecurityHeaders};
 use crate::https::{self, Https, OverHttps};
 use crate::lifecycle::{
-    ApplicationListener, Begun, ComponentListener, Mapped, Named, OverSocket, PageListener, RequestListener, Resolved,
-    SessionListener, Tracked, Unmatched, UrlListener,
+    ApplicationListener, Begun, ComponentListener, ConnectionListener, Mapped, Named, OverSocket, PageListener,
+    RequestListener, Resolved, SessionListener, Tracked, Unmatched, UrlListener,
 };
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
@@ -567,6 +568,7 @@ pub struct AppBuilder {
     application_listeners: Vec<Named<dyn ApplicationListener>>,
     page_listeners: Vec<Named<dyn PageListener>>,
     component_listeners: Vec<Named<dyn ComponentListener>>,
+    connection_listeners: Vec<Named<dyn ConnectionListener>>,
     session_sweep: Duration,
     /// How long the pages of a session that ended on its own are set aside for its user's next login (#578).
     resumable_pages: Option<Duration>,
@@ -606,6 +608,8 @@ pub(crate) struct PushOptions {
     pub(crate) replay: usize,
     /// Whether the pages connect by WebSocket (#14).
     pub(crate) sockets: bool,
+    /// How long a page whose connection broke may take to come back before it is told gone (#1596).
+    pub(crate) grace: Duration,
 }
 
 impl Default for PushOptions {
@@ -617,6 +621,7 @@ impl Default for PushOptions {
             per_server: 10_000,
             replay: 256,
             sockets: false,
+            grace: Duration::from_secs(15),
         }
     }
 }
@@ -702,6 +707,7 @@ impl Default for AppBuilder {
             request_stats: None,
             application_listeners: Vec::new(),
             page_listeners: Vec::new(),
+            connection_listeners: Vec::new(),
             component_listeners: Vec::new(),
             session_sweep: Duration::from_secs(60),
             resumable_pages: None,
@@ -1817,6 +1823,15 @@ impl AppBuilder {
         self
     }
 
+    /// How long a page whose connection broke, or was closed, may take to connect again before the
+    /// [connection listeners](Self::connection_listener) hear that it left (#1596), 15 seconds by default: a page that
+    /// reloads or changes its topics, or whose network fails for a moment, is not told gone. The client tries again
+    /// after about a second, and waits longer after each failure. With zero, every break is told at once.
+    pub fn push_grace(mut self, grace: Duration) -> Self {
+        self.push.grace = grace;
+        self
+    }
+
     /// Lets the pages connect by WebSocket (#14), for two-way, quick pages such as a chat: a page that subscribes to
     /// topics gets its pushes over a socket rather than over server-sent events, and sends its events over it rather
     /// than by Ajax, with the same answers ([`bails::socket`](crate::socket)). The socket needs a server's adapter that
@@ -1879,6 +1894,14 @@ impl AppBuilder {
     /// event handled, its version saved, its render, and its state gone ([Pages](crate::lifecycle#pages)).
     pub fn page_listener<L: PageListener>(mut self, listener: L) -> Self {
         self.page_listeners.push(Named::new::<L>(Box::new(listener)));
+        self
+    }
+
+    /// Adds `listener` to the listeners of the pages' connections for pushes (#1596), after those added before: it
+    /// hears a page connect to this server, change its topics, and go
+    /// ([Connections](crate::lifecycle#connections)).
+    pub fn connection_listener<L: ConnectionListener>(mut self, listener: L) -> Self {
+        self.connection_listeners.push(Named::new::<L>(Box::new(listener)));
         self
     }
 
@@ -2245,7 +2268,9 @@ impl AppBuilder {
         self.routes
             .seal_urls(self.seal_urls, self.seal_resource_urls, &sealed, &secrets);
         let bus = self.push.bus.clone().unwrap_or_else(|| Arc::new(MemoryPushBus::new()));
-        let hub = Arc::new(Hub::new(self.push.per_session, self.push.per_server, self.push.replay));
+        let heard = connections::Connections::new(self.connection_listeners, self.forward_panics, self.push.grace);
+        let hub = Hub::new(self.push.per_session, self.push.per_server, self.push.replay).heard_by(heard);
+        let hub = Arc::new(hub);
         let store = self.store.unwrap_or_else(|| Box::new(MemoryStore::new()));
         assert!(
             self.resumable_pages.is_none() || store.sets_aside(),
@@ -2313,7 +2338,7 @@ impl AppBuilder {
             let page = SessionEndPage::new(&guard, base.as_ref(), self.session_idle);
             self.session_listeners
                 .push(Named::new::<SessionEndPush>(Box::new(SessionEndPush {
-                    pusher: Pusher::new(bus.clone()),
+                    pusher: Pusher::new(bus.clone(), Arc::downgrade(&hub)),
                     url: Arc::clone(&page.url),
                 })));
             page
@@ -2323,7 +2348,7 @@ impl AppBuilder {
         let app = App {
             inner: Arc::new(Inner {
                 session_end,
-                pusher: Pusher::new(bus),
+                pusher: Pusher::new(bus, Arc::downgrade(&hub)),
                 hub,
                 push: self.push,
                 routes: self.routes,

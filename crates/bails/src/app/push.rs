@@ -26,8 +26,9 @@ use http_body::Frame;
 
 use super::routes::{MountId, Target};
 use super::sites::Sites;
-use super::{Exchange, Inner, panics, security};
+use super::{Exchange, Inner, connections, panics, security};
 use crate::access::{self, Access, AccessContext, Requested};
+use crate::lifecycle::{ConnectionEnd, PageConnection};
 use crate::push::{Audience, LAST_PARAM, MARK_PARAM, PageKey, Push, Pushed, TOKEN_PARAM, Timer, Topic};
 use crate::session::SessionCell;
 use crate::{Body, BoxFuture, InstanceId, SessionKey};
@@ -120,6 +121,8 @@ pub(crate) struct Subscriber {
     pub(crate) topics: HashSet<Topic>,
     /// Whether it is a WebSocket, not server-sent events.
     pub(crate) socket: bool,
+    /// What the application hears of it (#1596); `None` for one it does not hear of, as development's own.
+    pub(crate) about: Option<PageConnection>,
 }
 
 impl Subscriber {
@@ -189,6 +192,8 @@ pub(crate) struct Hub {
     per_session: usize,
     per_server: usize,
     replay: usize,
+    /// The pages connected, for the application's connection listeners (#1596); locked after `state`, never before.
+    pub(crate) heard: connections::Connections,
 }
 
 #[derive(Default)]
@@ -278,11 +283,46 @@ impl Hub {
             per_session,
             per_server,
             replay,
+            heard: connections::Connections::default(),
         }
+    }
+
+    /// The same hub, whose connections `heard` tells of (#1596).
+    pub(crate) fn heard_by(mut self, heard: connections::Connections) -> Self {
+        self.heard = heard;
+        self
     }
 
     fn lock(&self) -> MutexGuard<'_, HubState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes the connection `id` out of `state`: for good, as `end` says, or, with `None`, its page may come back.
+    /// The caller [tells](connections::Connections::tell) the listeners once it let go of the lock.
+    fn remove(&self, state: &mut HubState, id: u64, end: Option<ConnectionEnd>) -> Option<Held> {
+        let held = state.connections.remove(id)?;
+        self.heard.closed(id, &held.subscriber.page, end);
+        Some(held)
+    }
+
+    /// The connection `id` leaves, if it did not yet.
+    fn leave(&self, id: u64, end: Option<ConnectionEnd>) {
+        self.remove(&mut self.lock(), id, end);
+        self.heard.tell();
+    }
+
+    /// What the application hears of the connections `to` is for, oldest first (#1596).
+    pub(crate) fn connected(&self, to: &Audience) -> Vec<PageConnection> {
+        let state = self.lock();
+        let of = state.connections.of(to);
+        of.filter_map(|(_, held)| held.subscriber.about.clone()).collect()
+    }
+
+    /// How many connections the application hears of `to` is for (#1596).
+    pub(crate) fn count(&self, to: &Audience) -> usize {
+        let state = self.lock();
+        let of = state.connections.of(to);
+        of.filter(|(_, held)| held.subscriber.about.is_some()).count()
     }
 
     /// Where the hub stands now (#139).
@@ -302,10 +342,12 @@ impl Hub {
             let mut state = self.lock();
             let closed: Vec<u64> = state.connections.of(&pushed.to).map(|(id, _)| id).collect();
             for id in closed {
-                if let Some(held) = state.connections.remove(id) {
+                if let Some(held) = self.remove(&mut state, id, None) {
                     held.mailbox.close();
                 }
             }
+            drop(state);
+            self.heard.tell();
             return;
         }
         let entry = Arc::new(Entry::new(pushed));
@@ -331,21 +373,36 @@ impl Hub {
                 gone.push(id);
             }
         }
+        // The page whose push ended its connection does not connect again; one that read too slowly does. A logout or a
+        // login, on any server, sends the session it ended a push that says only that.
+        let end = match &entry.pushed.to {
+            _ if !entry.pushed.push.end => None,
+            Audience::Session(_) if entry.pushed.push == Push::end() => Some(ConnectionEnd::SessionEnded),
+            _ => Some(ConnectionEnd::Pushed),
+        };
         for id in gone {
-            state.connections.remove(id);
+            self.remove(&mut state, id, end);
         }
+        drop(state);
+        self.heard.tell();
     }
 
     /// A connection of `subscriber`, which gets first what was pushed to it `since` a page's mark and its last push,
     /// or, when the hub no longer keeps all of that, a push that reloads the page (#139). Past the session's limit, its
     /// oldest connection ends; past the server's, none is made.
     pub(crate) fn connect(self: &Arc<Self>, subscriber: Subscriber, since: Option<&Since>) -> Result<Connection, Full> {
+        let connected = self.take(subscriber, since);
+        self.heard.tell();
+        connected
+    }
+
+    fn take(self: &Arc<Self>, subscriber: Subscriber, since: Option<&Since>) -> Result<Connection, Full> {
         let mut state = self.lock();
         let session = Audience::Session(subscriber.session.clone());
         let session: Vec<u64> = state.connections.of(&session).map(|(id, _)| id).collect();
         let over = (session.len() + 1).saturating_sub(self.per_session);
         for id in session.into_iter().take(over) {
-            if let Some(held) = state.connections.remove(id) {
+            if let Some(held) = self.remove(&mut state, id, Some(ConnectionEnd::Limit)) {
                 held.mailbox.end();
             }
         }
@@ -365,10 +422,14 @@ impl Hub {
                 }
             }
         }
+        let about = subscriber.about.clone();
         let id = state.connections.insert(Held {
             subscriber,
             mailbox: Arc::clone(&mailbox),
         });
+        if let Some(about) = &about {
+            self.heard.opened(id, about);
+        }
         Ok(Connection {
             hub: Arc::downgrade(self),
             id,
@@ -557,31 +618,38 @@ impl Connection {
         self.mailbox.close();
     }
 
-    /// Leaves the hub: the connection gets nothing more, as it is about to end.
-    fn leave(&self) {
+    /// Leaves the hub: the connection gets nothing more, as it is about to end, for good when `end` says why.
+    fn leave(&self, end: Option<ConnectionEnd>) {
         if let Some(hub) = self.hub.upgrade() {
-            hub.lock().connections.remove(self.id);
+            hub.leave(self.id, end);
         }
     }
 
     /// What the connection's [`Pulse`] found, done: a heartbeat is the transport's to send; the others end or close
     /// the connection at once, and it leaves the hub.
     pub(crate) fn pulsed(&self, pulsed: &Pulsed) {
-        match pulsed {
+        let end = match pulsed {
             Pulsed::Beat => return,
-            Pulsed::Gone => self.end(),
-            Pulsed::Refused => self.refuse(),
-            Pulsed::Unknown => self.close(),
-        }
-        self.leave();
+            Pulsed::Gone => {
+                self.end();
+                Some(ConnectionEnd::SessionEnded)
+            }
+            Pulsed::Refused => {
+                self.refuse();
+                Some(ConnectionEnd::Refused)
+            }
+            Pulsed::Unknown => {
+                self.close();
+                None
+            }
+        };
+        self.leave(end);
     }
 }
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        if let Some(hub) = self.hub.upgrade() {
-            hub.lock().connections.remove(self.id);
-        }
+        self.leave(None);
     }
 }
 
@@ -960,6 +1028,7 @@ impl Inner {
                 session: session.clone(),
                 topics,
                 socket: false,
+                about: None,
             },
             since,
             watched: Watched {
@@ -981,7 +1050,7 @@ impl Inner {
         subscribed: Subscribed,
     ) -> Result<(Connection, Pulse), Response<Body>> {
         let Subscribed {
-            subscriber,
+            mut subscriber,
             since,
             watched,
         } = subscribed;
@@ -991,9 +1060,19 @@ impl Inner {
         asked_parts.extensions = parts.extensions.clone();
         let asked = self.ask(&watched, asked_parts).await;
         let since = match asked {
-            Asked::Allowed => since,
-            Asked::Gone => None,
-            Asked::Refused => return Err(forbidden()),
+            Asked::Allowed => {
+                subscriber.about = self.page_connection(&subscriber, watched.mount);
+                since
+            }
+            Asked::Gone => {
+                self.hub.heard.refused(&subscriber.page, ConnectionEnd::SessionEnded);
+                None
+            }
+            Asked::Refused => {
+                self.hub.heard.refused(&subscriber.page, ConnectionEnd::Refused);
+                self.hub.heard.tell();
+                return Err(forbidden());
+            }
             Asked::Unknown => return Err(plain(StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable")),
         };
         let Ok(connection) = self.hub.connect(subscriber, since.as_ref()) else {
@@ -1015,6 +1094,30 @@ impl Inner {
             watcher,
         );
         Ok((connection, pulse))
+    }
+
+    /// What the application hears of the connection of `subscriber`, whose page is mounted at `mount` (#1596); `None`
+    /// for one that only development opens, for its reloads.
+    fn page_connection(&self, subscriber: &Subscriber, mount: MountId) -> Option<PageConnection> {
+        let route = self.routes.page_by_mount(mount)?;
+        let own = self.live_reload.as_ref().map(|reload| &reload.topic);
+        let mut topics: Vec<Topic> = subscriber
+            .topics
+            .iter()
+            .filter(|topic| Some(*topic) != own)
+            .cloned()
+            .collect();
+        if topics.is_empty() {
+            return None;
+        }
+        topics.sort_unstable();
+        Some(PageConnection::new(
+            subscriber.session.clone(),
+            subscriber.page.clone(),
+            (route.type_id(), route.name(), Arc::clone(route.shared_pattern())),
+            topics.into(),
+            subscriber.socket,
+        ))
     }
 
     /// Checks the page's connection `watched`, with the request of `parts` (#297): whether the session its cookies
@@ -1166,6 +1269,7 @@ mod tests {
             page: PageKey::new(page.into()),
             topics: topics.iter().map(|topic| Topic::new(topic.to_string())).collect(),
             socket: false,
+            about: None,
         }
     }
 

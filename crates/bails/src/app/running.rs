@@ -5,12 +5,14 @@ use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Poll, Waker, ready};
 use std::time::Duration;
 
 use http::Extensions;
 
+use super::push::Hub;
 use super::{App, Inner, panics, security};
+use crate::clock::Instant;
 use crate::lifecycle::{SessionEnd, SessionEvent, tell_sessions};
 use crate::push::Timer;
 use crate::session::Told;
@@ -101,14 +103,18 @@ impl App {
 
     /// The sweep of the application's sessions (#181): [`sweep_sessions`](Self::sweep_sessions) every
     /// [`session_sweep`](crate::AppBuilder::session_sweep), until the application [stops](Self::stop) or is dropped.
-    /// The server's adapter runs it on a task of its own, as `bails-axum` does at the first request.
+    /// The server's adapter runs it on a task of its own, as `bails-axum` does at the first request. It also tells the
+    /// [connection listeners](crate::AppBuilder::connection_listener) of each page that did not connect again within
+    /// its time (#1596), as [`sweep_connections`](Self::sweep_connections) does.
     ///
     /// Given once: `None` after, before a [timer](Self::set_timer) was given, and when the application has no session
-    /// listeners and no [resumable pages](crate::AppBuilder::resumable_pages), whom alone the sweep is for. A failure
-    /// of a sweep is logged, and the next one runs.
+    /// listeners, no [resumable pages](crate::AppBuilder::resumable_pages) and no connection listeners, whom alone it
+    /// is for. A failure of a sweep is logged, and the next one runs.
     pub fn sweeping(&self) -> Option<BoxFuture<'static, ()>> {
         let running = &self.inner.running;
-        if self.inner.session_listeners.is_empty() && self.inner.sessions.resume.is_none() {
+        let sessions = !self.inner.session_listeners.is_empty() || self.inner.sessions.resume.is_some();
+        let connections = self.inner.hub.heard.heard();
+        if !sessions && !connections {
             return None;
         }
         if running.sweeping.load(Ordering::Acquire) {
@@ -118,10 +124,29 @@ impl App {
         if running.sweeping.swap(true, Ordering::AcqRel) {
             return None;
         }
+        let mut sweeps = Vec::new();
+        if sessions {
+            sweeps.push(self.sweeping_sessions(timer.clone()));
+        }
+        if connections {
+            sweeps.push(self.sweeping_connections(timer));
+        }
+        Some(Box::pin(poll_fn(move |cx| {
+            sweeps.retain_mut(|sweep| sweep.as_mut().poll(cx).is_pending());
+            if sweeps.is_empty() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })))
+    }
+
+    fn sweeping_sessions(&self, timer: Timer) -> BoxFuture<'static, ()> {
+        let running = &self.inner.running;
         let every = running.sweep_every;
         let signal = Arc::clone(&running.signal);
         let inner: Weak<Inner> = Arc::downgrade(&self.inner);
-        Some(Box::pin(async move {
+        Box::pin(async move {
             loop {
                 let mut sleep = timer.sleep(every);
                 let stopped = poll_fn(|cx| {
@@ -142,7 +167,47 @@ impl App {
                     Err(panic) => tracing::error!("the sweep of the sessions {panic}"),
                 }
             }
+        })
+    }
+
+    /// Tells of the pages that did not connect again, each as its time is up (#1596).
+    fn sweeping_connections(&self, timer: Timer) -> BoxFuture<'static, ()> {
+        let signal = Arc::clone(&self.inner.running.signal);
+        let hub: Weak<Hub> = Arc::downgrade(&self.inner.hub);
+        let mut sleep: Option<(Instant, BoxFuture<'static, ()>)> = None;
+        Box::pin(poll_fn(move |cx| {
+            loop {
+                if signal.poll_stopped(cx).is_ready() {
+                    return Poll::Ready(());
+                }
+                let Some(hub) = hub.upgrade() else {
+                    return Poll::Ready(());
+                };
+                let Some(until) = hub.heard.next_due(cx.waker()) else {
+                    sleep = None;
+                    return Poll::Pending;
+                };
+                let (due, waited) = match &mut sleep {
+                    Some(sleep) if sleep.0 == until => sleep,
+                    _ => sleep.insert((until, timer.sleep(until.saturating_duration_since(Instant::now())))),
+                };
+                ready!(waited.as_mut().poll(cx));
+                // The timer's word that the time is up is taken, as its clock may not be this one.
+                hub.heard.end_due((*due).max(Instant::now()));
+                hub.heard.tell();
+                sleep = None;
+            }
         }))
+    }
+
+    /// Tells the [connection listeners](crate::AppBuilder::connection_listener) of the pages whose connection broke and
+    /// that did not connect again within the application's [`push_grace`](crate::AppBuilder::push_grace) (#1596), and
+    /// gives how many. [`sweeping`](Self::sweeping), which the server's adapter runs, tells of each as its time is up;
+    /// an application served otherwise calls this itself, now and then.
+    pub fn sweep_connections(&self) -> usize {
+        let ended = self.inner.hub.heard.end_due(Instant::now());
+        self.inner.hub.heard.tell();
+        ended
     }
 
     /// Takes from the session store the sessions it forgot on its own (#181), whose time ran out or which it let go to
@@ -177,7 +242,8 @@ impl App {
         }
     }
 
-    /// Stops the application (#181): its sweep of the sessions ends, and its application listeners'
+    /// Stops the application (#181): its sweep of the sessions ends, its connection listeners hear every page still
+    /// connected end, as [`Stopped`](crate::lifecycle::ConnectionEnd::Stopped) (#1596), and its application listeners'
     /// [`stopping`](crate::lifecycle::ApplicationListener::stopping) run, in order, each within the application's
     /// [`stop_timeout`](crate::AppBuilder::stop_timeout) when it has a [timer](Self::set_timer). The server calls it
     /// once it answers no more requests, as after Axum's graceful shutdown (`bails-axum`). The first call runs them; a
@@ -187,6 +253,8 @@ impl App {
         if !running.signal.stop() {
             return;
         }
+        self.inner.hub.heard.stop();
+        self.inner.hub.heard.tell();
         let timeout = running.stop_timeout;
         let timer = running.timer.get();
         for named in &self.inner.application_listeners {
