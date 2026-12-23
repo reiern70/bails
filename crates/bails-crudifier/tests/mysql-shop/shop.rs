@@ -253,6 +253,70 @@ async fn rows_are_edited_and_deleted_by_the_keys_the_user_gives() {
     );
 }
 
+/// Values out of a day and out of an enum are listed, and an edit of other fields leaves them (#1532).
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
+async fn a_time_beyond_a_day_and_an_empty_enum_are_listed_and_kept() {
+    let (mut tester, pool) = shop("crudifier_shop_odd").await;
+    // Out of strict mode, on a connection of its own.
+    let mut lax = pool.acquire().await.unwrap().detach();
+    sqlx::raw_sql(
+        "set session sql_mode = '';
+         insert into film (title, language_id, rental_rate, rating, shown_at) values
+            ('Long', 1, 1, 'X', '100:00:00'), ('Before', 1, 1, 'G', '-838:59:59');
+         insert into rating_fee values ('X', 1.50);",
+    )
+    .execute(&mut lax)
+    .await
+    .unwrap();
+    let read = "select concat_ws('|', title, rating, shown_at) from film where film_id > 2 order by film_id";
+    assert_eq!(texts(&pool, read).await, ["Long||100:00:00", "Before|G|-838:59:59"]);
+    tester.start::<shop::film::Page>(shop::film::Opened::default()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains(">100:00:00<")
+        .assert_contains(">-838:59:59<")
+        .assert_contains(">&#39;&#39;<");
+    for (key, title) in [("3", "Longer"), ("4", "Earlier")] {
+        act(&mut tester, EDIT_ACTION, key).await;
+        tester
+            .form("crud:edit:form")
+            .fill("fields:title", title)
+            .submit_with("save")
+            .await;
+    }
+    assert_eq!(texts(&pool, read).await, ["Longer||100:00:00", "Earlier|G|-838:59:59"]);
+    act(&mut tester, EDIT_ACTION, "3").await;
+    tester
+        .form("crud:edit:form")
+        .select("fields:rating", "PG")
+        .fill("fields:shown_at", "-30:15")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, read).await,
+        ["Longer|PG|-30:15:00", "Earlier|G|-838:59:59"]
+    );
+
+    // The empty value as a key.
+    tester
+        .start::<shop::rating_fee::Page>(shop::rating_fee::Opened::default())
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("data-key=\"&#39;&#39;\"");
+    act(&mut tester, EDIT_ACTION, "''").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:fee", "1.75")
+        .submit_with("save")
+        .await;
+    let read = "select concat(rating, '|', fee) from rating_fee";
+    assert_eq!(texts(&pool, read).await, ["|1.75"]);
+    delete(&mut tester, "''").await;
+    assert!(texts(&pool, read).await.is_empty());
+}
+
 #[tokio::test]
 #[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
 async fn a_note_whose_names_need_quotes_is_added_and_edited() {

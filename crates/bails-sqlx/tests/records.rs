@@ -42,9 +42,12 @@ impl FromRow<'_, SqliteRow> for Note {
     }
 }
 
+/// The rank a note keeps, never written.
+const KEPT: i64 = i64::MIN;
+
 impl TableRecord<sqlx::Sqlite> for Note {
     fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Sqlite>) {
-        values.add(self.text.as_str()).add(self.rank);
+        values.add(self.text.as_str()).add_unless(self.rank == KEPT, self.rank);
     }
 }
 
@@ -129,6 +132,40 @@ async fn the_records_in_a_table_of_sqlite_without_a_version_compare_their_values
     let table = Table::new("note").without_version().columns(["text", "rank"]);
     let scoped: SqlCrud<Sqlite, Note> = SqlCrud::new(pool, table).scope("owner", owner);
     suite::check_without_version(Arc::new(scoped)).await;
+}
+
+/// A value a record keeps is left by an update, and is the default of an insert (#1532).
+#[tokio::test]
+async fn a_value_kept_is_not_written() {
+    let pool = memory(
+        "CREATE TABLE note (id INTEGER PRIMARY KEY, version BIGINT NOT NULL, text TEXT NOT NULL, \
+         rank BIGINT NOT NULL DEFAULT 5)",
+    )
+    .await;
+    let table = Table::new("note").columns(["text", "rank"]);
+    let versioned: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table.clone());
+    let compared: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table.without_version());
+    for records in [versioned, compared.scope("version", |_| Ok(1_i64))] {
+        let records: Arc<dyn Ops> = Arc::new(records);
+        let mut ana = suite::tester(&records, Some(1));
+        let key = suite::run(&mut ana, suite::insert("pear", KEPT)).await;
+        let key = key.as_i64().expect("an insert gives the key");
+        for (rank, text, written) in [(7, "plum", 7), (KEPT, "apple", 7)] {
+            let found = suite::run(&mut ana, suite::keyed("find", key, 0)).await;
+            let update = suite::Op {
+                text: text.to_owned(),
+                rank,
+                ..suite::keyed("update", key, found["version"].as_u64().expect("a version"))
+            };
+            assert_eq!(suite::run(&mut ana, update).await, json!("Updated"));
+            let note: (i64, String) = sqlx::query_as("SELECT rank, text FROM note WHERE id = ?")
+                .bind(key)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(note, (written, text.to_owned()));
+        }
+    }
 }
 
 /// The notes of a table kept to their owner and their team (#893), and to the rank they write (#931): a scope of a

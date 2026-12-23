@@ -767,6 +767,10 @@ fn label_name(table: &str, label: &str) -> String {
 pub struct Values<'q, DB: Database> {
     arguments: DB::Arguments<'q>,
     error: Option<BoxDynError>,
+    /// How many values were added, those kept included.
+    added: usize,
+    /// The places of the values kept.
+    kept: Vec<usize>,
 }
 
 impl<'q, DB: Database> Values<'q, DB> {
@@ -774,6 +778,8 @@ impl<'q, DB: Database> Values<'q, DB> {
         Self {
             arguments: DB::Arguments::default(),
             error: None,
+            added: 0,
+            kept: Vec::new(),
         }
     }
 
@@ -782,11 +788,27 @@ impl<'q, DB: Database> Values<'q, DB> {
     where
         T: Encode<'q, DB> + Type<DB> + 'q,
     {
+        self.added += 1;
         if self.error.is_none()
             && let Err(error) = self.arguments.add(value)
         {
             self.error = Some(error);
         }
+        self
+    }
+
+    /// Binds `value` to the next parameter unless it is `kept`: then an update leaves its column as the database holds
+    /// it, and an insert gives it its default. For a value a record reads and the database takes from no one, as the
+    /// empty value of an enum of MySQL (#1532).
+    pub fn add_unless<T>(&mut self, kept: bool, value: T) -> &mut Self
+    where
+        T: Encode<'q, DB> + Type<DB> + 'q,
+    {
+        if !kept {
+            return self.add(value);
+        }
+        self.kept.push(self.added);
+        self.added += 1;
         self
     }
 
@@ -855,6 +877,9 @@ single_keys!(i8, i16, i32, i64, u8, u16, u32, u64, String);
 
 #[cfg(feature = "uuid")]
 single_keys!(uuid::Uuid);
+
+#[cfg(feature = "mysql")]
+single_keys!(crate::TimeSpan);
 
 #[cfg(feature = "chrono")]
 single_keys!(
@@ -2335,7 +2360,10 @@ where
         let table = &*self.table;
         let mut values = Values::new();
         record.bind(&mut values);
-        let mut columns = table.columns.clone();
+        let mut columns: Vec<&str> = (table.columns.iter().enumerate())
+            .filter(|(n, _)| !values.kept.contains(n))
+            .map(|(_, column)| *column)
+            .collect();
         if let Some(key) = key {
             self.check_key()?;
             key.bind(&mut values);
@@ -2419,7 +2447,12 @@ where
         let table = &*self.table;
         let mut values = Values::new();
         record.bind(&mut values);
-        let mut set: Vec<String> = table.columns.iter().map(|column| format!("{column} = ?")).collect();
+        let mut set: Vec<String> = (table.columns.iter().enumerate())
+            .map(|(n, column)| {
+                let value = if values.kept.contains(&n) { column } else { "?" };
+                format!("{column} = {value}")
+            })
+            .collect();
         let mut conditions = self.conditions(Some(key), cx, &mut values)?;
         match versioning {
             Versioning::Column(column) => {
