@@ -16,10 +16,10 @@
 
 mod capture;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bails::form::{FeedbackPanel, SentTwice};
 use bails::push::Timer;
@@ -205,12 +205,36 @@ struct Lights {
     holding: Arc<AtomicBool>,
     released: Arc<AtomicBool>,
     saves: Arc<AtomicUsize>,
+    versions: Arc<Mutex<Versions>>,
+}
+
+/// The tokens a [`Gate`] answered with, and those of them that expired when the test said, not by the clock (#1570).
+#[derive(Default)]
+struct Versions {
+    live: HashSet<StateToken>,
+    expired: HashSet<StateToken>,
 }
 
 impl Lights {
     /// How many versions the store saved.
     fn saves(&self) -> usize {
         self.saves.load(Ordering::SeqCst)
+    }
+
+    /// Expires every version saved or kept so far.
+    fn expire(&self) {
+        let mut versions = self.versions.lock().unwrap();
+        let live = std::mem::take(&mut versions.live);
+        versions.expired.extend(live);
+    }
+
+    fn has_expired(&self, token: &StateToken) -> bool {
+        self.versions.lock().unwrap().expired.contains(token)
+    }
+
+    /// Notes `token` as one of a live version.
+    fn made(&self, token: &StateToken) {
+        self.versions.lock().unwrap().live.insert(token.clone());
     }
 
     /// Holds a save or a keep while armed, until released.
@@ -249,7 +273,9 @@ impl StateStore for Gate {
         Box::pin(async move {
             self.lights.hold().await;
             self.lights.saves.fetch_add(1, Ordering::SeqCst);
-            self.store.save(key, state, ttl).await
+            let token = self.store.save(key, state, ttl).await?;
+            self.lights.made(&token);
+            Ok(token)
         })
     }
 
@@ -261,12 +287,24 @@ impl StateStore for Gate {
     ) -> BoxFuture<'a, Result<Option<StateToken>>> {
         Box::pin(async move {
             self.lights.hold().await;
-            self.store.keep(render, token, ttl).await
+            if self.lights.has_expired(token) {
+                return Ok(None);
+            }
+            let kept = self.store.keep(render, token, ttl).await?;
+            if let Some(token) = &kept {
+                self.lights.made(token);
+            }
+            Ok(kept)
         })
     }
 
     fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>> {
-        self.store.load(session, token)
+        Box::pin(async move {
+            if self.lights.has_expired(token) {
+                return Ok(None);
+            }
+            self.store.load(session, token).await
+        })
     }
 
     fn spends_renders(&self) -> bool {
@@ -923,7 +961,8 @@ impl StateStore for Lasting {
 async fn a_render_made_longer_than_the_states_time_to_live_ago_has_expired_while_its_version_lives_on() {
     for kind in KINDS {
         let runs = Runs::default();
-        let builder = builder(&runs, WAIT, Mode::Development).state_ttl(Duration::from_millis(300));
+        let ttl = Duration::from_millis(300);
+        let builder = builder(&runs, WAIT, Mode::Development).state_ttl(ttl);
         let lasting = |store: Box<dyn StateStore>| Lasting(store);
         let app = match kind {
             Kind::Spending => builder.store(lasting(Box::new(MemoryStore::new()))),
@@ -941,7 +980,7 @@ async fn a_render_made_longer_than_the_states_time_to_live_ago_has_expired_while
         let browser = Browser::new(app);
         let page = browser.get("/renders").await;
         let state = page.meta("bails-state");
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        tokio::time::sleep(ttl + Duration::from_millis(100)).await;
 
         let answer = browser.fire_with(&page, &state, "add.click", false).await;
         assert_eq!(answer.status, StatusCode::GONE, "{kind:?}: {}", answer.body);
@@ -951,9 +990,16 @@ async fn a_render_made_longer_than_the_states_time_to_live_ago_has_expired_while
 
         // The same version, rendered anew, takes events: it was not its version that expired.
         let version = without_renders(&state);
-        let again = browser.get(&format!("/renders?s={version}")).await;
-        assert_eq!(again.status, StatusCode::OK, "{kind:?}");
-        let added = browser.fire(&again, "add.click").await;
+        let added = loop {
+            let asked = Instant::now();
+            let again = browser.get(&format!("/renders?s={version}")).await;
+            assert_eq!(again.status, StatusCode::OK, "{kind:?}");
+            let added = browser.fire(&again, "add.click").await;
+            // A stalled machine let this render expire too: rendered once more (#1570).
+            if added.status != StatusCode::GONE || asked.elapsed() < ttl {
+                break added;
+            }
+        };
         assert_eq!(browser.count(added.location()).await, 1, "{kind:?}");
         assert_eq!(runs.count(), 1, "{kind:?}");
     }
@@ -1433,45 +1479,59 @@ async fn a_render_forgotten_with_its_page_behind_sixteen_pages_more_of_its_sessi
 #[tokio::test]
 async fn a_version_kept_by_events_that_changed_nothing_lives_on_past_its_time_to_live() {
     for kind in KINDS {
-        let (runs, lights) = (Runs::default(), Lights::default());
-        let gate = |store: Box<dyn StateStore>, spends| Gate {
-            store,
-            spends,
-            lights: lights.clone(),
-        };
-        let builder = builder(&runs, WAIT, Mode::Development).state_ttl(Duration::from_millis(400));
-        let app = match kind {
-            Kind::Spending => builder.store(gate(Box::new(MemoryStore::new()), true)),
-            Kind::Sealed => builder.store(gate(Box::new(sealed(&SealingKey::generate(1))), false)),
-            Kind::Forgetful => builder.store(gate(Box::new(MemoryStore::new()), false)),
-            Kind::Shared => builder
-                .store(gate(Box::new(sealed(&SealingKey::generate(1))), false))
-                .spent_set(Set::default()),
-        }
-        .build();
-        let browser = Browser::new(app);
-        let (added, mut page) = added(&browser, 1).await;
-        let saves = lights.saves();
-
-        for _ in 0..5 {
-            tokio::time::sleep(Duration::from_millis(150)).await;
-            let same = browser.fire(&page, "same.click").await;
-            assert_eq!(same.status, StatusCode::SEE_OTHER, "{kind:?}: {}", same.body);
-            page = browser.get(same.location()).await;
-            assert_eq!(page.status, StatusCode::OK, "{kind:?}: {}", page.body);
-            assert_eq!(page.count(), 1, "{kind:?}");
-            if matches!(kind, Kind::Spending | Kind::Forgetful) {
-                assert_eq!(same.location(), added.location(), "{kind:?}");
-            }
-        }
-        if matches!(kind, Kind::Spending | Kind::Forgetful) {
-            assert_eq!(
-                lights.saves(),
-                saves,
-                "{kind:?}: one version, kept for 750 ms of a 400 ms time to live"
-            );
+        let mut ttl = Duration::from_millis(400);
+        while !lives_on(kind, ttl).await {
+            ttl *= 2;
         }
     }
+}
+
+/// Checks that a version lives on for twice its `ttl` while events that change nothing keep it; `false`, with nothing
+/// told, when the machine stalled for so long that the version may have expired between two events (#1570).
+async fn lives_on(kind: Kind, ttl: Duration) -> bool {
+    // A sealed token is kept while more than half of its time to live is left.
+    let stalled = |since: Instant| since.elapsed() >= ttl / 2;
+    let (browser, _, lights) = app_with(kind, WAIT, |builder| builder.state_ttl(ttl));
+    let mut last = Instant::now();
+    let first = browser.get("/renders").await;
+    let added = browser.fire(&first, "add.click").await;
+    if stalled(last) {
+        return false;
+    }
+    let mut page = browser.get(added.location()).await;
+    if stalled(last) {
+        return false;
+    }
+    assert_eq!(page.count(), 1, "{kind:?}");
+    let saves = lights.saves();
+
+    for _ in 0..8 {
+        tokio::time::sleep(ttl / 4).await;
+        let sent = Instant::now();
+        let same = browser.fire(&page, "same.click").await;
+        if stalled(last) {
+            return false;
+        }
+        last = sent;
+        assert_eq!(same.status, StatusCode::SEE_OTHER, "{kind:?}: {}", same.body);
+        page = browser.get(same.location()).await;
+        if stalled(last) {
+            return false;
+        }
+        assert_eq!(page.status, StatusCode::OK, "{kind:?}: {}", page.body);
+        assert_eq!(page.count(), 1, "{kind:?}");
+        if matches!(kind, Kind::Spending | Kind::Forgetful) {
+            assert_eq!(same.location(), added.location(), "{kind:?}");
+        }
+    }
+    if matches!(kind, Kind::Spending | Kind::Forgetful) {
+        assert_eq!(
+            lights.saves(),
+            saves,
+            "{kind:?}: one version, kept for twice its time to live"
+        );
+    }
+    true
 }
 
 // Two servers, without sticky sessions (#198).
@@ -1893,23 +1953,18 @@ async fn an_event_whose_render_finds_every_slot_of_its_id_held_runs_nothing_and_
 
 // An event whose version expired, on a page whose expired events run (#1126).
 
-/// The time to live of the states of [`late`]'s applications.
-const SHORT: Duration = Duration::from_secs(1);
-
 /// An application of each kind whose expired events run, with a page whose count was 1 and whose version expired.
 async fn late() -> Vec<(Kind, Browser, Runs, Answer)> {
     let mut late = Vec::new();
     for kind in KINDS {
-        let (browser, runs, _) = app_with(kind, WAIT, |builder| {
-            builder.state_ttl(SHORT).run_expired_events_of::<RendersPage>()
-        });
+        let (browser, runs, lights) = app_with(kind, WAIT, |builder| builder.run_expired_events_of::<RendersPage>());
         let page = browser.get("/renders").await;
         let added = browser.fire(&page, "add.click").await;
         let page = browser.get(added.location()).await;
         assert_eq!(page.count(), 1);
+        lights.expire();
         late.push((kind, browser, runs, page));
     }
-    tokio::time::sleep(SHORT + Duration::from_millis(100)).await;
     late
 }
 
