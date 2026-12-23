@@ -88,6 +88,20 @@ pub enum Values {
     Source,
 }
 
+impl Values {
+    /// Whether they allow `value`, an address of a [source](Self::Source) on another site if `other_sites`.
+    pub(super) fn allow(&self, value: &str, other_sites: bool) -> bool {
+        match self {
+            Self::Any => true,
+            Self::OneOf(allowed) => allowed.iter().any(|allowed| allowed == value),
+            Self::Matching(test) => test(value),
+            Self::Link => is_safe_url(value),
+            Self::Source if other_sites => is_safe_url(value),
+            Self::Source => is_site_url(value),
+        }
+    }
+}
+
 /// What a cleaning keeps: elements, each with the attributes and values it keeps.
 #[derive(Clone, Debug, Default)]
 pub struct HtmlPolicy {
@@ -164,17 +178,7 @@ impl HtmlPolicy {
         self.attributes
             .get(element)?
             .iter()
-            .find(|(name, values)| {
-                *name == attribute
-                    && match values {
-                        Values::Any => true,
-                        Values::OneOf(allowed) => allowed.iter().any(|allowed| allowed == value),
-                        Values::Matching(test) => test(value),
-                        Values::Link => is_safe_url(value),
-                        Values::Source if self.other_sites => is_safe_url(value),
-                        Values::Source => is_site_url(value),
-                    }
-            })
+            .find(|(name, values)| *name == attribute && values.allow(value, self.other_sites))
             .map(|(name, _)| *name)
     }
 }

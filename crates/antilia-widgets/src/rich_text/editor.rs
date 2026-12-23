@@ -20,14 +20,15 @@ use bails::{
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 
+use super::extension::ToolKind;
 use super::files::{Addresses, Grant, HEAD_BYTES, head_of};
 use super::writing::{SentIssue, SentSuggestion};
 use super::{
     CleaningReport, HtmlSanitizer, JsonSanitizer, MOST_PROOFREAD_CHARACTERS, MOST_PROOFREAD_TEXTS, MOST_SUGGEST_QUERY,
     MOST_SUGGESTIONS, MarkdownPolicy, MarkdownSanitizer, RichTextAttachmentFormat, RichTextBackground, RichTextColor,
-    RichTextExtension, RichTextFeature, RichTextFiles, RichTextFilesRemoved, RichTextFormat, RichTextImageDimensions,
-    RichTextImageType, RichTextPolicy, RichTextProofreader, RichTextScan, RichTextScanner, RichTextSuggester,
-    RichTextSuggestionInsert, RichTextUploadKind, RichTextUploads,
+    RichTextExtension, RichTextExtensionTool, RichTextFeature, RichTextFiles, RichTextFilesRemoved, RichTextFormat,
+    RichTextImageDimensions, RichTextImageType, RichTextPolicy, RichTextProofreader, RichTextScan, RichTextScanner,
+    RichTextSuggester, RichTextSuggestionInsert, RichTextUploadKind, RichTextUploads,
 };
 use crate::code_editor::MODIFIED_ATTRIBUTE;
 use crate::editor_sends::SentSends;
@@ -198,6 +199,8 @@ pub enum RichTextTool {
     Undo,
     /// Does again what was undone.
     Redo,
+    /// The tool of this name of a [feature of the page's own](super::RichTextExtension).
+    Own(&'static str),
 }
 
 impl RichTextTool {
@@ -275,6 +278,7 @@ impl RichTextTool {
             Self::ClearFormatting => "clearFormatting",
             Self::Undo => "undo",
             Self::Redo => "redo",
+            Self::Own(name) => name,
         }
     }
 
@@ -302,7 +306,7 @@ impl RichTextTool {
             Self::Image | Self::Images | Self::StoredImage => RichTextFeature::Image,
             Self::Attachment | Self::Attachments => RichTextFeature::Attachment,
             Self::AlignLeft | Self::AlignCenter | Self::AlignRight | Self::AlignJustify => RichTextFeature::TextAlign,
-            Self::ClearFormatting | Self::Undo | Self::Redo => return None,
+            Self::ClearFormatting | Self::Undo | Self::Redo | Self::Own(_) => return None,
         })
     }
 
@@ -339,6 +343,7 @@ impl RichTextTool {
             Self::ClearFormatting => "antilia-rich-text-editor-tool-clear-formatting",
             Self::Undo => "antilia-rich-text-editor-tool-undo",
             Self::Redo => "antilia-rich-text-editor-tool-redo",
+            Self::Own(name) => name,
         }
     }
 
@@ -397,6 +402,7 @@ impl RichTextTool {
             Self::ClearFormatting => r#"<path d="M5 6V5h12v1M11 5 8 19M6 19h5M15 14l5 5M20 14l-5 5"/>"#,
             Self::Undo => r#"<path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>"#,
             Self::Redo => r#"<path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>"#,
+            Self::Own(_) => "",
         }
     }
 
@@ -461,13 +467,19 @@ pub struct RichTextEditorOptions {
     /// Whether the blocks of code show in the colors of their language, those of the code editor, for the languages
     /// of [`HIGHLIGHTED_LANGUAGES`](super::HIGHLIGHTED_LANGUAGES); no by default. The HTML stays plain: the colors
     /// are the editor's, and a [`RichTextView`](super::RichTextView) [highlighted](super::RichTextView::highlighted).
+    ///
+    /// A script of the page may highlight languages itself, as `window.antiliaRichTextHighlighter`, a function
+    /// `(text, language)` answering a list of `{ from, to, classes }`, or null for those left to the editor; it
+    /// dispatches `antilia-rich-text-extensions` on the document once it is set, or knows another language. A text the
+    /// server shows with [`RichTextView`](super::RichTextView) keeps the editor's colors.
     pub highlight_code: bool,
     /// The languages of the blocks of code the menu of the tool code block offers, by the names their class holds,
     /// `language-java`: empty for no menu, the tool then making a block without a language; `None` for those
     /// highlighted while [`highlight_code`](Self::highlight_code), else none, as by default.
     pub code_languages: Option<Vec<String>>,
-    /// The features of the page's own, in an editor of HTML: the HTML they write, which the policy keeps, and their
-    /// tools, at the end of the toolbar; none by default.
+    /// The features of the page's own: what they write, which the policy keeps, and their tools, at the end of the
+    /// toolbar unless it [names them](RichTextTool::Own); none by default. An editor of Markdown has those told
+    /// [so](RichTextExtension::in_markdown).
     pub extensions: Vec<RichTextExtension>,
     /// The most characters of the text, as the user reads it; none by default.
     pub limit: Option<u32>,
@@ -625,16 +637,27 @@ impl RichTextEditorOptions {
             .colors(self.colors.iter().map(|color| color.class()))
             .backgrounds(self.backgrounds.iter().map(|color| color.class()))
             .images_from_other_sites(self.images_from_other_sites)
-            .extensions(self.html_extensions().iter().cloned())
+            .extensions(self.own().cloned())
     }
 
-    /// The features of the page's own the editor has: none in Markdown.
-    fn html_extensions(&self) -> &[RichTextExtension] {
-        if self.format == RichTextFormat::Html {
-            &self.extensions
-        } else {
-            &[]
-        }
+    /// The features of the page's own the editor has.
+    fn own(&self) -> impl Iterator<Item = &RichTextExtension> {
+        self.extensions
+            .iter()
+            .filter(|extension| self.format != RichTextFormat::Markdown || extension.is_in_markdown())
+    }
+
+    /// The tool `name` of the features of the page's own, the first of that name.
+    fn own_tool(&self, name: &str) -> Option<&RichTextExtensionTool> {
+        self.own()
+            .flat_map(RichTextExtension::tools)
+            .find(|tool| tool.name == name)
+    }
+
+    /// Whether a feature of the page's own replaces the built-in `feature`, having its name.
+    fn replaces(&self, feature: RichTextFeature) -> bool {
+        self.own()
+            .any(|extension| serde_json::to_value(feature).is_ok_and(|name| name == extension.name()))
     }
 
     /// The policy that cleans the Markdown of an editor of these options.
@@ -647,8 +670,15 @@ impl RichTextEditorOptions {
         self.features.contains(&feature) && (self.format != RichTextFormat::Markdown || feature.in_markdown())
     }
 
-    /// Whether the editor has the tool: its feature, and the palette of a tool of colors.
+    /// Whether the editor has the tool: one of the page's own, or its feature, not replaced, and the palette of a tool
+    /// of colors.
     fn has(&self, tool: RichTextTool) -> bool {
+        if self.own_tool(tool.name()).is_some() {
+            return true;
+        }
+        if matches!(tool, RichTextTool::Own(_)) || tool.feature().is_some_and(|feature| self.replaces(feature)) {
+            return false;
+        }
         let palette = match tool {
             RichTextTool::TextColor => !self.colors.is_empty(),
             RichTextTool::TextBackground => !self.backgrounds.is_empty(),
@@ -774,6 +804,8 @@ struct Sent<'a> {
     code_names: Option<BTreeMap<&'a str, &'a str>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     extensions: Vec<&'static str>,
+    #[serde(rename = "extensionOptions", skip_serializing_if = "BTreeMap::is_empty")]
+    extension_options: BTreeMap<&'static str, &'a serde_json::Value>,
     limit: Option<u32>,
     count: Option<SentCount>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2170,6 +2202,9 @@ fn tool(
     popups: Popups,
     uploading: &Uploading,
 ) -> Result<()> {
+    if let Some(own) = options.own_tool(tool.name()) {
+        return own_tool(out, texts, own, popups);
+    }
     let name = texts.text(tool.text())?;
     let carried = popups == Popups::All || (popups == Popups::Link && tool == RichTextTool::Link);
     let popup = carried && (tool.has_popup() || (tool == RichTextTool::CodeBlock && !options.languages().is_empty()));
@@ -2945,30 +2980,74 @@ fn bar(
         }
         out.markup("</div>");
     }
+    let placed: BTreeSet<&str> = groups.iter().flatten().map(|tool| tool.name()).collect();
+    let mut seen = BTreeSet::new();
     let own: Vec<_> = options
-        .html_extensions()
-        .iter()
-        .filter_map(|extension| extension.tool_of().map(|(text, icon)| (extension.name(), text, icon)))
+        .own()
+        .flat_map(RichTextExtension::tools)
+        .filter(|tool| !placed.contains(tool.name) && seen.insert(tool.name))
         .collect();
     if popups == Popups::All && !own.is_empty() {
         out.markup("<div");
         class_of(out, texts, &[Part::RICH_TEXT_GROUP], "");
         out.markup(" role=\"group\">");
-        for (name, text, paths) in own {
-            let label = texts.text(text)?;
-            out.markup("<button type=\"button\"");
-            class_of(out, texts, &[Part::RICH_TEXT_TOOL], "");
-            out.markup(" data-extension=\"\"");
-            out.attribute("data-tool", name);
-            out.attribute("title", &label);
-            out.attribute("aria-label", &label);
-            out.markup(" tabindex=\"-1\" aria-pressed=\"false\">");
-            icon(out, paths);
-            out.markup("</button>");
+        for tool in own {
+            own_tool(out, texts, tool, popups)?;
         }
         out.markup("</div>");
     }
     out.markup("</div>");
+    Ok(())
+}
+
+/// Writes a tool of the page's own, with its menu, which the module fills as it opens; no menu in a bubble.
+fn own_tool(
+    out: &mut HtmlWriter,
+    texts: &RenderContext<'_>,
+    tool: &RichTextExtensionTool,
+    popups: Popups,
+) -> Result<()> {
+    let menu = tool.kind == ToolKind::Menu;
+    if menu && popups != Popups::All {
+        return Ok(());
+    }
+    let label = texts.text(tool.text)?;
+    if menu {
+        out.markup("<span class=\"antilia-rich-text-tool-box\">");
+    }
+    out.markup("<button type=\"button\"");
+    class_of(out, texts, &[Part::RICH_TEXT_TOOL], "");
+    out.markup(" data-extension=\"\"");
+    out.attribute("data-tool", tool.name);
+    out.attribute("title", &label);
+    out.attribute("aria-label", &label);
+    if let Some(shortcut) = tool.shortcut {
+        out.attribute("data-shortcut", shortcut);
+    }
+    out.markup(" tabindex=\"-1\"");
+    match tool.kind {
+        ToolKind::Toggle => out.markup(" aria-pressed=\"false\">"),
+        ToolKind::Action => out.markup(">"),
+        ToolKind::Menu => out.markup(" aria-haspopup=\"menu\" aria-expanded=\"false\">"),
+    }
+    if let Some(paths) = tool.icon {
+        icon(out, paths);
+    } else {
+        out.markup("<span class=\"antilia-rich-text-tool-label\">");
+        out.text(&label);
+        out.markup("</span>");
+    }
+    if menu {
+        icon(out, ARROW);
+    }
+    out.markup("</button>");
+    if menu {
+        out.markup("<div");
+        class_of(out, texts, &[Part::RICH_TEXT_MENU], "");
+        out.markup(" role=\"menu\"");
+        out.attribute("aria-label", &label);
+        out.markup(" data-own=\"\" hidden></div></span>");
+    }
     Ok(())
 }
 
@@ -3172,7 +3251,11 @@ where
             heading_levels: options.levels(),
             highlight: options.highlight_code,
             code_names: options.code_names(),
-            extensions: options.html_extensions().iter().map(RichTextExtension::name).collect(),
+            extensions: options.own().map(RichTextExtension::name).collect(),
+            extension_options: options
+                .own()
+                .filter_map(|extension| Some((extension.name(), extension.options_of()?)))
+                .collect(),
             limit: options.limit,
             count,
             paste_notice,
@@ -3227,7 +3310,10 @@ where
         };
         // The toolbars, the edge it resizes by and the look, which the options sent leave out, write the editor anew too.
         let uploads = uploading.images.is_some() || uploading.attachments.is_some();
-        let drawn = format!("{json}{groups:?}{bubble:?}{:?}{look:?}", options.resize);
+        let mut drawn = format!("{json}{groups:?}{bubble:?}{:?}{look:?}", options.resize);
+        for tool in options.own().flat_map(RichTextExtension::tools) {
+            drawn.push_str(&format!("{tool:?}"));
+        }
         let mut toolbars = HtmlWriter::new();
         {
             let texts: &RenderContext<'_> = cx;

@@ -57,6 +57,7 @@ mod duplicate_tabs;
 mod editable_label;
 mod editor_handles;
 mod editor_languages;
+mod editor_own;
 mod editor_refused;
 mod editor_restored;
 mod editor_scroll;

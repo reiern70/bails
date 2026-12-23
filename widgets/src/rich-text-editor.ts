@@ -142,19 +142,38 @@ const EXTENSION_EVENT_NAME = /^[A-Za-z][A-Za-z0-9:-]{0,39}$/;
 declare global {
 	interface Window {
 		/**
-		 * The features of the page's own, by name (#559): each a function of Tiptap's kit and of `send(name, value)`,
-		 * answering `{ extension, run(editor), active(editor) }`, its extension of Tiptap's and its tool.
+		 * The features of the page's own, by name (#559): each a function of Tiptap's kit, of the editor's options and
+		 * of `send(name, value)`, answering `{ extension, tools: { name: { run, active, enabled, items } } }`, its
+		 * extensions of Tiptap's and its tools; or its extensions of Tiptap's as they are.
 		 */
 		antiliaRichTextExtensions?: Map<string, unknown>;
+		/** What colors the blocks of code before the editor does: `(text, language)` to `{ from, to, classes }[]`, or null. */
+		antiliaRichTextHighlighter?: unknown;
 	}
+}
+
+/** A function of the page's own of an editor. */
+type OwnCall = ((editor: Editor) => unknown) | null;
+
+/** A tool of the page's own, `items` those of its menu. */
+interface OwnTool {
+	run: OwnCall;
+	active: OwnCall;
+	enabled: OwnCall;
+	items: OwnCall;
 }
 
 /** A feature of the page's own, as its function answered for an editor. */
 interface Own {
-	extension: unknown;
-	run: ((editor: Editor) => unknown) | null;
-	active: ((editor: Editor) => unknown) | null;
+	extensions: unknown[];
+	tools: Map<string, OwnTool>;
 }
+
+/** The most items of a menu of the page's own. */
+const MOST_OWN_ITEMS = 200;
+
+/** The classes a highlighter of the page's own gives a piece of code. */
+const CODE_CLASSES = /^[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+){0,7}$/;
 
 /** What browsers ignore in an address, which hides no scheme then. */
 const IGNORED = /[\u0000-\u0020\u007f-\u00a0\u1680\u180e\u2000-\u2029\u205f\u3000\ufeff]/g;
@@ -182,6 +201,8 @@ interface Options {
 	codeNames: Map<string, string> | null;
 	/** The names of the features of the page's own. */
 	extensions: string[];
+	/** The options of the features of the page's own, by their names. */
+	extensionOptions: Record<string, unknown>;
 	limit: number | null;
 	count: CountTexts | null;
 	/** What the line of a paste's loss says, `null` for no line. */
@@ -342,6 +363,7 @@ function optionsOf(host: HTMLElement): Options | null {
 		highlight: flag('highlight'),
 		codeNames: codeNamesOf(raw.codeNames),
 		extensions: strings(raw.extensions, EXTENSION_NAME),
+		extensionOptions: record(raw.extensionOptions) ?? {},
 		limit: typeof limit === 'number' && Number.isInteger(limit) && limit > 0 ? limit : null,
 		count: countTextsOf(raw.count),
 		pasteNotice: pasteNoticeOf(raw.pasteNotice),
@@ -727,9 +749,9 @@ function alignedTypes(has: (feature: string) => boolean): string[] {
 	];
 }
 
-/** The extensions of an editor of `options`. */
-function extensionsOf(options: Options): unknown[] {
-	const has = (feature: string): boolean => options.features.has(feature);
+/** The extensions of an editor of `options`, those of its features none of `own` replaces. */
+function extensionsOf(options: Options, own: Map<string, Own>): unknown[] {
+	const has = (feature: string): boolean => options.features.has(feature) && !own.has(feature);
 	const extensions: unknown[] = [
 		DocumentNode,
 		Paragraph,
@@ -783,7 +805,7 @@ function extensionsOf(options: Options): unknown[] {
 	if (has('textBackground')) {
 		extensions.push(textBackground(options.backgrounds.filter((each) => each.startsWith('antilia-background-'))));
 	}
-	if (has('link') || has('attachment')) {
+	if (has('link') || (has('attachment') && !own.has('link'))) {
 		extensions.push(link(has('attachment'), options.files));
 	}
 	if (has('codeBlock')) {
@@ -824,7 +846,7 @@ function extensionsOf(options: Options): unknown[] {
 		extensions.push(ImageNode.configure({ inline: false, allowBase64: false }));
 	}
 	if (has('textAlign')) {
-		extensions.push(textAlign(alignedTypes(has)));
+		extensions.push(textAlign(alignedTypes((feature) => options.features.has(feature))));
 	}
 	if (options.placeholder) {
 		extensions.push(Placeholder.configure({ placeholder: options.placeholder, emptyEditorClass: 'is-editor-empty' }));
@@ -1001,36 +1023,138 @@ function sendOwn(host: HTMLElement, name: unknown, value: unknown): void {
 	}
 }
 
-/** The features of the page's own of an editor, each from the function the page registered; null while one is not. */
+/** Whether `value` is an extension of Tiptap's, not what a feature's function answers. */
+function isExtension(value: unknown): boolean {
+	const type = record(value)?.type;
+	return (type === 'extension' || type === 'mark' || type === 'node') && 'config' in (value as object);
+}
+
+/** The extensions of Tiptap's of `value`, one or a list. */
+function extensionList(value: unknown): unknown[] {
+	return (Array.isArray(value) ? value : [value]).filter(isExtension);
+}
+
+/** The tool of the page's own `value` tells. */
+function ownToolOf(value: Record<string, unknown>): OwnTool {
+	const call = (name: string): OwnCall =>
+		typeof value[name] === 'function' ? (editor) => (value[name] as (editor: Editor) => unknown)(editor) : null;
+	return { run: call('run'), active: call('active'), enabled: call('enabled'), items: call('items') };
+}
+
+/** The feature of the page's own `name` that its function answered, or the extensions registered as they are. */
+function ownFrom(name: string, made: unknown): Own {
+	const told = isExtension(made) ? null : record(made);
+	if (!told) {
+		return { extensions: extensionList(made), tools: new Map() };
+	}
+	const tools = new Map<string, OwnTool>();
+	if (typeof told.run === 'function') {
+		tools.set(name, ownToolOf(told));
+	}
+	for (const [each, tool] of Object.entries(record(told.tools) ?? {})) {
+		const given = record(tool);
+		if (given && EXTENSION_NAME.test(each)) {
+			tools.set(each, ownToolOf(given));
+		}
+	}
+	return { extensions: [...extensionList(told.extension), ...extensionList(told.extensions)], tools };
+}
+
+/** The features of the page's own of an editor, each as the page registered it; null while one is not. */
 function ownOf(host: HTMLElement, options: Options): Map<string, Own> | null {
 	const own = new Map<string, Own>();
-	const kit = Object.freeze({
-		Mark,
-		Node: TiptapNode,
-		Extension,
-		mergeAttributes,
-		Plugin,
-		PluginKey,
-		send: (name: unknown, value: unknown) => sendOwn(host, name, value)
-	});
 	for (const name of options.extensions) {
-		const make = window.antiliaRichTextExtensions?.get(name);
-		if (typeof make !== 'function') {
+		const registered = window.antiliaRichTextExtensions?.get(name);
+		if (typeof registered !== 'function' && extensionList(registered).length === 0) {
 			return null;
 		}
-		let made: Record<string, unknown> | null = null;
-		try {
-			made = record(make(kit));
-		} catch (error) {
-			console.error(`The feature ${name} of the page's own failed`, error);
-		}
-		own.set(name, {
-			extension: made?.extension ?? null,
-			run: typeof made?.run === 'function' ? (made.run as Own['run']) : null,
-			active: typeof made?.active === 'function' ? (made.active as Own['active']) : null
+		const kit = Object.freeze({
+			Mark,
+			Node: TiptapNode,
+			Extension,
+			mergeAttributes,
+			Plugin,
+			PluginKey,
+			Decoration,
+			DecorationSet,
+			format: options.format,
+			features: Object.freeze([...options.features]),
+			headingLevels: Object.freeze([...options.headingLevels]),
+			options: record(options.extensionOptions[name]) ?? options.extensionOptions[name] ?? {},
+			send: (event: unknown, value: unknown) => sendOwn(host, event, value)
 		});
+		let made: unknown = registered;
+		if (typeof registered === 'function') {
+			try {
+				made = registered(kit);
+			} catch (error) {
+				console.error(`The feature ${name} of the page's own failed`, error);
+				made = null;
+			}
+		}
+		own.set(name, ownFrom(name, made));
 	}
 	return own;
+}
+
+/** The tool `name` of the page's own, of the first feature that has it. */
+function ownTool(rich: RichEditor, name: string): OwnTool | undefined {
+	for (const own of rich.own.values()) {
+		const tool = own.tools.get(name);
+		if (tool) {
+			return tool;
+		}
+	}
+	return undefined;
+}
+
+/** What the page's own `call` answers of the editor, `undefined` when it has none or it fails. */
+function ask(rich: RichEditor, call: OwnCall | undefined): unknown {
+	try {
+		return call?.(rich.editor);
+	} catch (error) {
+		console.error("A tool of the page's own failed", error);
+		return undefined;
+	}
+}
+
+/** Fills the menu of a tool of the page's own with its items; whether it has any. */
+function fillOwn(rich: RichEditor, tool: string, menu: HTMLElement): boolean {
+	const given = ask(rich, ownTool(rich, tool)?.items);
+	const items: HTMLElement[] = [];
+	for (const each of Array.isArray(given) ? given.slice(0, MOST_OWN_ITEMS) : []) {
+		const told = record(each);
+		if (!told || typeof told.label !== 'string') {
+			continue;
+		}
+		const { run, enabled } = ownToolOf(told);
+		const checked = typeof told.checked === 'function' ? (told.checked as OwnCall) : null;
+		const item = element('button', dressed(rich, 'antilia-rich-text-menu-item', 'rich-text-menu-item'), told.label);
+		item.type = 'button';
+		item.tabIndex = -1;
+		item.setAttribute('role', checked ? 'menuitemradio' : 'menuitem');
+		if (checked) {
+			checkItem(rich, item, ask(rich, checked) === true);
+		}
+		enable(item, run !== null && (enabled === null || ask(rich, enabled) === true));
+		ownRuns.set(item, run);
+		items.push(item);
+	}
+	menu.replaceChildren(...items);
+	return items.length > 0;
+}
+
+/** What the items of the menus of the page's own run. */
+const ownRuns = new WeakMap<HTMLElement, OwnCall>();
+
+/** Runs an item of a menu of the page's own, the focus back in the text. */
+function chooseOwn(rich: RichEditor, item: HTMLElement): void {
+	if (item.getAttribute('aria-disabled') === 'true') {
+		return;
+	}
+	close(rich);
+	rich.editor.chain().focus().run();
+	ask(rich, ownRuns.get(item));
 }
 
 /** Says `said` in the line of a paste's loss, if the editor has one; nothing for an empty text. */
@@ -1146,8 +1270,8 @@ function shownKeys(shortcut: string): string {
 /** Adds to the titles of the tools their keys. */
 function nameKeys(rich: RichEditor): void {
 	for (const button of [...tools(rich.toolbar), ...tools(rich.bubble)]) {
-		const shortcut = SHORTCUTS[button.dataset.tool ?? ''];
-		if (shortcut && !button.hasAttribute('data-extension')) {
+		const shortcut = button.hasAttribute('data-extension') ? button.dataset.shortcut : SHORTCUTS[button.dataset.tool ?? ''];
+		if (shortcut) {
 			button.title = `${button.getAttribute('aria-label') ?? ''} (${shownKeys(shortcut)})`;
 		}
 	}
@@ -1174,7 +1298,8 @@ function toolKey(rich: RichEditor, event: KeyboardEvent): boolean {
 		return true;
 	}
 	const found = KEYS[event.code] ?? KEYS[event.key.toLowerCase()];
-	if (!found || !rich.options.features.has(found.feature)) {
+	// a feature of the page's own that replaces the built-in one has keys of its own
+	if (!found || !rich.options.features.has(found.feature) || rich.own.has(found.feature)) {
 		return false;
 	}
 	event.preventDefault();
@@ -1285,9 +1410,13 @@ function refresh(rich: RichEditor): void {
 	for (const button of [...tools(rich.toolbar), ...tools(rich.bubble)]) {
 		const tool = button.dataset.tool ?? '';
 		if (button.hasAttribute('data-extension')) {
-			const active = rich.own.get(tool)?.active?.(editor) === true;
-			button.setAttribute('aria-pressed', String(active));
+			const own = ownTool(rich, tool);
+			const active = ask(rich, own?.active) === true;
+			if (button.hasAttribute('aria-pressed')) {
+				button.setAttribute('aria-pressed', String(active));
+			}
 			showState(rich, button, 'rich-text-tool-active', active);
+			enable(button, own !== undefined && (own.enabled === null || ask(rich, own.enabled) === true));
 			continue;
 		}
 		if (button.hasAttribute('aria-pressed')) {
@@ -1464,7 +1593,11 @@ function openPopup(rich: RichEditor, button: HTMLButtonElement, last = false): v
 	}
 	close(rich);
 	const tool = button.dataset.tool ?? '';
-	if (tool === 'link' || tool === 'image') {
+	if ('own' in popup.dataset) {
+		if (!fillOwn(rich, tool, popup)) {
+			return;
+		}
+	} else if (tool === 'link' || tool === 'image') {
 		fill(rich, tool, popup);
 	} else if (popup.dataset.list) {
 		fillList(rich, popup);
@@ -1617,10 +1750,6 @@ function useTool(rich: RichEditor, button: HTMLButtonElement): void {
 		return;
 	}
 	const tool = button.dataset.tool ?? '';
-	if (button.hasAttribute('data-extension')) {
-		rich.own.get(tool)?.run?.(rich.editor);
-		return;
-	}
 	if (button.hasAttribute('aria-haspopup')) {
 		if (rich.open === button) {
 			close(rich);
@@ -1628,6 +1757,11 @@ function useTool(rich: RichEditor, button: HTMLButtonElement): void {
 		} else {
 			openPopup(rich, button);
 		}
+		return;
+	}
+	if (button.hasAttribute('data-extension')) {
+		close(rich);
+		ask(rich, ownTool(rich, tool)?.run);
 		return;
 	}
 	if (tool === 'link') {
@@ -1813,6 +1947,10 @@ function wire(rich: RichEditor): void {
 				chooseListed(rich, item);
 				return;
 			}
+			if (item?.closest('[data-own]')) {
+				chooseOwn(rich, item);
+				return;
+			}
 			if (item) {
 				choose(rich, item);
 				return;
@@ -1955,7 +2093,7 @@ function draw(host: HTMLElement): void {
 	if (!area || !content || !options || !own) {
 		return;
 	}
-	const extensions = [...extensionsOf(options), ...Array.from(own.values(), (each) => each.extension).filter(Boolean)];
+	const extensions = [...extensionsOf(options, own), ...Array.from(own.values(), (each) => each.extensions).flat()];
 	const text = area.value;
 	const shown = shownOf(host);
 	const writable = !options.readOnly && !options.disabled;
@@ -2644,6 +2782,34 @@ function uploadInto(rich: RichEditor, kind: Kind, files: File[], position: numbe
 
 const CODE_COLORS = new PluginKey('antiliaCodeColors');
 
+/** The pieces of `text` the page's own highlighter colors, null for a language it leaves to the editor. */
+function ownColors(language: string, text: string): { from: number; to: number; classes: string }[] | null {
+	const highlighter = window.antiliaRichTextHighlighter;
+	if (typeof highlighter !== 'function') {
+		return null;
+	}
+	let given: unknown;
+	try {
+		given = highlighter(text, language);
+	} catch (error) {
+		console.error("The highlighter of the page's own failed", error);
+	}
+	return Array.isArray(given)
+		? given.filter((each) => Number.isInteger(each?.from) && Number.isInteger(each.to) && each.from >= 0
+			&& each.from < each.to && each.to <= text.length && typeof each.classes === 'string' && CODE_CLASSES.test(each.classes))
+		: null;
+}
+
+/** Colors the blocks of code of the editors again, as the page's own highlighter now does. */
+function recolor(): void {
+	for (const rich of editors.values()) {
+		if (rich.options.highlight && rich.options.features.has('codeBlock') && !rich.own.has('codeBlock')) {
+			const { view } = rich.editor;
+			view.dispatch(view.state.tr.setMeta(CODE_COLORS, true).setMeta('addToHistory', false));
+		}
+	}
+}
+
 /** The decorations of the blocks of code: the name of the language in a corner, when there are `names`, and the colors of its pieces when `colored`. */
 function codeDecorations(doc: EditorState['doc'], colored: boolean, names: Map<string, string> | null): DecorationSet {
 	const decorations: Decoration[] = [];
@@ -2658,7 +2824,11 @@ function codeDecorations(doc: EditorState['doc'], colored: boolean, names: Map<s
 		}
 		if (colored && language) {
 			let at = position + 1;
-			for (const [kind, text] of highlight(language, node.textContent)) {
+			const own = ownColors(language, node.textContent);
+			for (const { from, to, classes } of own ?? []) {
+				decorations.push(Decoration.inline(at + from, at + to, { class: classes }));
+			}
+			for (const [kind, text] of own ? [] : highlight(language, node.textContent)) {
 				if (kind) {
 					decorations.push(Decoration.inline(at, at + text.length, { class: kind }));
 				}
@@ -2677,7 +2847,7 @@ function codeColors(colored: boolean, names: Map<string, string> | null): Plugin
 		state: {
 			init: (_config: unknown, state: EditorState) => codeDecorations(state.doc, colored, names),
 			apply: (tr: Transaction, set: DecorationSet, _old: EditorState, state: EditorState) =>
-				tr.docChanged ? codeDecorations(state.doc, colored, names) : set
+				tr.docChanged || tr.getMeta(CODE_COLORS) ? codeDecorations(state.doc, colored, names) : set
 		},
 		props: {
 			decorations: (state: EditorState) => CODE_COLORS.getState(state)
@@ -4177,7 +4347,10 @@ function start(): void {
 	document.addEventListener('click', click);
 	onDiscard(() => editors.keys(), restore);
 	window.addEventListener('pagehide', () => editors.forEach((_, host) => announce(host, 'antilia-rich-text-editor:leave')));
-	document.addEventListener(EXTENSIONS_ADDED, () => scan(document));
+	document.addEventListener(EXTENSIONS_ADDED, () => {
+		scan(document);
+		recolor();
+	});
 	const bails = window.Bails;
 	bails?.onNodeAdded((element) => scan(element));
 	bails?.register(SAVED_CALL, savedCall as (...args: never[]) => unknown);
