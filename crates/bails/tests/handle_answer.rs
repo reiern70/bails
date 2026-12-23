@@ -78,6 +78,19 @@ impl Page for AnswerPage {
                 board.books.push("omega".into());
                 cx.insert("shelf:books:omega", &ABSENT, None);
             }),
+            shelve_inside: Link::new(move |board: &mut Board, cx| {
+                board.books.insert(1, "beta".into());
+                cx.insert_inside(&shelf, "books:beta", Some("books"), Some("books:gamma"));
+            }),
+            append_inside: Link::new(|board: &mut Board, cx| {
+                board.books.push("omega".into());
+                cx.insert_inside("shelf", "books:omega", None, None);
+                cx.add_inside("", "total");
+            }),
+            shelve_inside_nowhere: Link::new(|board: &mut Board, cx| {
+                board.books.push("omega".into());
+                cx.insert_inside(&ABSENT, "books:omega", None, None);
+            }),
             tell: Link::new(move |_: &mut Board, cx| cx.announce_to(Reach::Handle(around), Told)),
             tell_within: Link::new(move |_: &mut Board, cx| cx.announce_to(Reach::WithinHandle(around), Told)),
             tell_nobody: Link::new(|_: &mut Board, cx| cx.announce_to(Reach::Handle(ABSENT), Told)),
@@ -173,6 +186,25 @@ async fn a_new_component_goes_into_and_before_those_the_handles_name() {
     );
 
     assert_eq!(clicked("shelve_nowhere").await.status(), 500);
+}
+
+#[tokio::test]
+async fn a_new_component_goes_into_and_before_those_below_the_one_named() {
+    let tester = clicked("shelve_inside").await;
+    assert_eq!(
+        placed(&tester),
+        (
+            "bails-shelf:books:beta",
+            "bails-shelf:books",
+            Some("bails-shelf:books:gamma")
+        )
+    );
+
+    let tester = clicked("append_inside").await;
+    assert_eq!(placed(&tester), ("bails-shelf:books:omega", "bails-shelf", None));
+    assert!(updated(&tester).contains(&"bails-total"));
+
+    assert_eq!(clicked("shelve_inside_nowhere").await.status(), 500);
 }
 
 #[tokio::test]

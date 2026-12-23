@@ -5,10 +5,15 @@ use antilia_widgets::desktop::{DesktopAt, DesktopPane, LaunchedWindow};
 use antilia_widgets::{Desktop, DesktopState, DesktopWindow, TaskbarSide, WidgetTextsExt};
 use bails::text::Texts;
 use bails::{
-    App, Component, ComponentExt, Container, Label, ListView, Mode, Page, PageContext, Result, lens, template,
+    App, Component, ComponentExt, Container, Handle, Label, ListView, Mode, Page, PageContext, Result, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const DESKTOP: Handle = Handle::new();
+
+/// What no component carries.
+const ABSENT: Handle = Handle::new();
 
 #[template("templates/desktop.html")]
 struct OfficeView;
@@ -89,7 +94,8 @@ impl Page for OfficePage {
                             what: Label::new(move |_: &Office| format!("note {key}")),
                         },
                     ),
-                }),
+                })
+                .handle(DESKTOP),
             told: Label::new(|office: &Office| {
                 let desktop = &office.desktop;
                 let windows: Vec<String> = desktop
@@ -131,11 +137,17 @@ impl Page for OfficePage {
             name: Container::empty().on("click", |office: &mut Office, cx| {
                 office.named = true;
                 DesktopAt::new("desktop").retitle(cx, "users");
-                DesktopAt::new("desktop").retitle(cx, "note-1");
+                DesktopAt::new(&DESKTOP).retitle(cx, "note-1");
             }),
             open: Container::empty().on("click", |office: &mut Office, cx| {
                 office.desktop.activate("help");
-                DesktopAt::new("desktop").activate(cx, "help");
+                DesktopAt::new(&DESKTOP).activate(cx, "help");
+            }),
+            retitle_nowhere: Container::empty().on("click", |_: &mut Office, cx| {
+                DesktopAt::new(&ABSENT).retitle(cx, "users");
+            }),
+            activate_nowhere: Container::empty().on("click", |_: &mut Office, cx| {
+                DesktopAt::new(&ABSENT).activate(cx, "help");
             }),
             again: Container::empty().on("click", |office: &mut Office, cx| {
                 office.counted += 1;
@@ -188,6 +200,15 @@ const WINDOWS: &str = r#"[
     {"key":"help","x":null,"y":null,"width":null,"height":null,"minimized":true,"closed":true,"pane":"0"},
     {"key":"notes","x":120,"y":80,"width":300,"height":200,"folded":true,"pane":"0"}
 ]"#;
+
+#[tokio::test]
+async fn a_desktop_nothing_carries_fails_the_event() {
+    for button in ["retitle_nowhere", "activate_nowhere"] {
+        let mut tester = page().await;
+        tester.fire(button, "click").await;
+        tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    }
+}
 
 #[tokio::test]
 async fn the_desktop_writes_its_windows_taskbar_and_dialogs_for_the_module() {

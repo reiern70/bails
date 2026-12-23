@@ -6,8 +6,8 @@ use antilia_widgets::{
     PopoverVariant, Tabs, font_awesome,
 };
 use bails::{
-    Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, Lens, Link, ListView, Page,
-    PageContext, Result, TextArea, template,
+    Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, Form, Handle, Label, Lens, Link,
+    ListView, Page, PageContext, Result, TextArea, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -35,7 +35,7 @@ const SIDE_DESIGNS: [&str; 3] = ["sidebar", "steps", "cards"];
 
 const STATUS: &str = "cases:documents_case:status";
 
-const DOCUMENTS: &str = "cases:documents_case:documents";
+const DOCUMENTS: Handle = Handle::new();
 
 const NEW_DOCUMENT: &str = "cases:documents_case:new_document";
 
@@ -52,7 +52,7 @@ const EXPORT_STATE: &str = "cases:documents_case:drafts:export:state";
 
 const EXPORT_TOGGLE: &str = "cases:documents_case:drafts:export:toggle";
 
-const SETTINGS: &str = "cases:designs_case:settings";
+const SETTINGS: Handle = Handle::new();
 
 const SELECTED: &str = "cases:designs_case:selected";
 
@@ -335,7 +335,8 @@ impl Page for TabsPage {
                                         }),
                                     },
                                 ),
-                            }),
+                            })
+                            .handle(DOCUMENTS),
                         status: Label::new(|state: &TabsDemo| match &state.told {
                             Some(Told::Opened(key)) => {
                                 text_with("documents-opened", &Args::new().with("name", document_name(key)))
@@ -402,12 +403,12 @@ impl Page for TabsPage {
                     designs_case: Container::new(tabs_view::cases::DesignsCase {
                         new_alert: Link::new(|state: &mut TabsDemo, cx| {
                             state.alerts = (state.alerts + 1).min(MAX_ALERTS);
-                            TabsAt::new(SETTINGS).update_list(cx);
+                            TabsAt::new(&SETTINGS).update_list(cx);
                         }),
                         add_section: Link::new(|state: &mut TabsDemo, cx| {
                             state.security = true;
                             "security".clone_into(&mut state.setting);
-                            TabsAt::new(SETTINGS).insert(cx, "security", Some("alerts"));
+                            TabsAt::new(&SETTINGS).insert(cx, "security", Some("alerts"));
                             cx.add(ADD_SECTION);
                             cx.add(SELECTED);
                         })
@@ -431,7 +432,7 @@ impl Page for TabsPage {
                                 cx.add(SELECTED);
                                 if key == "alerts" && state.alerts > 0 {
                                     state.alerts = 0;
-                                    TabsAt::new(SETTINGS).update_list(cx);
+                                    TabsAt::new(&SETTINGS).update_list(cx);
                                 }
                             })
                             .title(|state: &TabsDemo, key| {
@@ -444,7 +445,7 @@ impl Page for TabsPage {
                                 alerts: Container::empty(),
                                 privacy: Container::empty(),
                             })
-                            .with_markup_id(),
+                            .handle(SETTINGS),
                         selected: Label::new(|state: &TabsDemo| {
                             let section = match state.setting.as_str() {
                                 "security" if state.security => "security",
@@ -575,7 +576,7 @@ fn about(state: &TabsDemo) -> PopoverOptions {
 
 /// Shows what the server knows of the document `key` at its button, which clicked again closes it.
 fn tell_about(state: &mut TabsDemo, cx: &mut EventContext<'_>, key: &str) {
-    let trigger = format!("bails-{DOCUMENTS}:-list.{key}.{ABOUT}");
+    let trigger = format!("{}.{key}.{ABOUT}", cx.path().markup_id());
     if state.info.trigger() == Some(trigger.as_str()) {
         state.info.close(cx, INFO);
     } else {
@@ -591,7 +592,7 @@ fn marked(state: &mut TabsDemo, cx: &mut EventContext<'_>, key: &str) {
         let modified = document.text != document.saved;
         if modified != document.modified {
             document.modified = modified;
-            TabsAt::new(DOCUMENTS).update_list(cx);
+            TabsAt::new(&DOCUMENTS).update_list(cx);
         }
     }
 }
@@ -602,7 +603,7 @@ fn saved(state: &mut TabsDemo, cx: &mut EventContext<'_>, key: &str) {
         document.saved.clone_from(&document.text);
         document.modified = false;
         state.told = Some(Told::Saved(key.to_owned()));
-        TabsAt::new(DOCUMENTS).update_list(cx);
+        TabsAt::new(&DOCUMENTS).update_list(cx);
         cx.add(STATUS);
     }
 }
@@ -657,7 +658,7 @@ fn open_document(state: &mut TabsDemo, cx: &mut EventContext<'_>) {
     state.documents.push(Document::new(&key, ""));
     state.document.clone_from(&key);
     state.told = Some(Told::Opened(key.clone()));
-    TabsAt::new(DOCUMENTS).insert(cx, &key, None);
+    TabsAt::new(&DOCUMENTS).insert(cx, &key, None);
     cx.add(STATUS);
     cx.add(NEW_DOCUMENT);
 }
@@ -699,7 +700,7 @@ fn forget_draft(state: &mut TabsDemo, cx: &mut EventContext<'_>, key: &str) {
 }
 
 fn redrawn(_state: &mut TabsDemo, cx: &mut EventContext<'_>) {
-    cx.add("cases:designs_case:settings");
+    cx.add(&SETTINGS);
 }
 
 fn name(design: Design) -> &'static str {

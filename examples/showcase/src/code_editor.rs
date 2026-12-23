@@ -14,8 +14,8 @@ use antilia_widgets::{
 };
 use bails::form::Level;
 use bails::{
-    Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, Lens, ListView, Page,
-    PageContext, Result, template,
+    Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, Form, Handle, Label, Lens, ListView,
+    Page, PageContext, Result, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -59,7 +59,7 @@ const TOGGLE_PREVIEW: &str = "cases:notes_case:notes_form:toggle_preview";
 const NOTES_STATUS: &str = "cases:notes_case:notes_status";
 
 /// The tabs of the files.
-const FILES_TABS: &str = "cases:files_case:files";
+const FILES_TABS: Handle = Handle::new();
 
 /// What happened to the files.
 const FILES_STATUS: &str = "cases:files_case:files_status";
@@ -509,7 +509,7 @@ fn save_file(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>, key: &str) {
     };
     file.saved.clone_from(&file.text);
     let saved = file.saved.clone();
-    CodeEditorAt::new(&format!("{FILES_TABS}:{key}:form:editor")).saved(cx, &saved);
+    CodeEditorAt::new(&format!("cases:files_case:files:{key}:form:editor")).saved(cx, &saved);
     state.files_said = Some(FilesSaid::Saved(key.to_owned()));
     cx.add(FILES_STATUS);
 }
@@ -536,7 +536,7 @@ fn discard_file(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
         return;
     }
     state.files.retain(|file| file.key != asked);
-    TabsAt::new(FILES_TABS).remove(cx, &asked);
+    TabsAt::new(&FILES_TABS).remove(cx, &asked);
     state.files_said = Some(FilesSaid::Closed(asked));
     cx.add(FILES_STATUS);
 }
@@ -832,7 +832,8 @@ impl Page for CodeEditorPage {
                                         }),
                                     },
                                 ),
-                            }),
+                            })
+                            .handle(FILES_TABS),
                         files_status: Label::new(CodeEditorDemo::files_status).with_markup_id(),
                         closing_dialog: ConfirmDiscard::new(bails::lens!(CodeEditorDemo => closing_dialog))
                             .title(|state: &CodeEditorDemo| {
