@@ -861,6 +861,41 @@ async fn markup_that_breaks_the_contract_fails_its_check() {
     );
 }
 
+/// The page `html` with the menu's root, a `<nav>`, as a `<tag>`.
+fn with_root(html: &str, tag: &str) -> String {
+    let start = html[..html.find("data-antilia-menu=").expect("a menu")]
+        .rfind("<nav")
+        .expect("its root");
+    let end = start + html[start..].find("</nav>").expect("its end");
+    format!(
+        "{}<{tag}{}</{tag}>{}",
+        &html[..start],
+        &html[start + "<nav".len()..end],
+        &html[end + "</nav>".len()..]
+    )
+}
+
+#[tokio::test]
+async fn an_element_may_have_another_of_the_tags_its_part_lists() {
+    let contract = markup_contract::contract("menu");
+    let html = contract_markup("menu", false).await;
+    let check = |page: &str| markup_contract::check(&contract, "closed", "bar.html", page, HOST);
+
+    assert_eq!(check(&with_root(&html, "div")), Vec::<String>::new());
+    assert_eq!(
+        check(&with_root(&html, "section")),
+        [
+            "root is a <section>, not one of nav, div",
+            "<nav> of the fixture is a <section>"
+        ]
+    );
+    // An element of a part that lists no tags has the fixture's.
+    assert_eq!(
+        check(&html.replace("<li", "<div").replace("</li>", "</div>"))[0],
+        "<nav> 1:<ul> 1:<li> of the fixture is a <div>"
+    );
+}
+
 /// The text of `text` between `start` and the next `end`.
 fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
     let from = text.find(start).unwrap_or_else(|| panic!("{start} in {text}")) + start.len();
