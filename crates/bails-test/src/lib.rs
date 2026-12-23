@@ -194,6 +194,7 @@ use bails::ajax::{
 use bails::form::{DEFAULT_BUTTON_CLASS, Level};
 use bails::handle::Address;
 use bails::head::{CrossOrigin, LinkRel, Preload};
+use bails::inspect::Inspector;
 use bails::push::MARK_META;
 use bails::socket::SOCKET_HEADER;
 use bails::state::SessionId;
@@ -220,6 +221,7 @@ mod push;
 mod references;
 mod socket;
 pub mod stores;
+mod tree;
 
 /// The host the tester's requests are sent to: their `Host` header.
 pub const HOST_NAME: &str = "bails.test";
@@ -379,6 +381,8 @@ pub struct Tester {
     /// The ids of the last Ajax answer's updates that the page had no element with (#140): a browser shows none of
     /// them.
     unmatched: Vec<String>,
+    /// What the application renders for the tester's requests, in the extensions of each (#1599).
+    inspector: Inspector,
 }
 
 /// Puts a value into a request's extensions.
@@ -394,6 +398,8 @@ struct Answer {
     policies: csp::Policies,
     /// The nonce its policy names, which the tester hides in its HTML as a browser does.
     nonce: Option<String>,
+    /// The page's state and components, when a page of the application rendered it (#1599).
+    tree: Option<tree::Tree>,
 }
 
 impl Answer {
@@ -411,6 +417,7 @@ impl Answer {
             body,
             policies: csp::Policies::default(),
             nonce: None,
+            tree: None,
         };
         if answer.is_html() {
             answer.policies = csp::Policies::of(&answer.headers);
@@ -482,6 +489,7 @@ impl Tester {
             redirects: Vec::new(),
             follow_redirects: true,
             unmatched: Vec::new(),
+            inspector: Inspector::default(),
         }
     }
 
@@ -709,7 +717,7 @@ impl Tester {
         let element = match self.find_preferring(path, |element| element.name() == "a") {
             Found::Element(element) => element,
             Found::Placeholder => return Err("it is hidden".into()),
-            Found::Missing => return Err("the page shows no such component".into()),
+            Found::Missing => return Err(format!("the page shows no such component{}", self.components_told())),
         };
         match element.attribute("href") {
             Some(href) if element.name() == "a" => Ok(href.to_owned()),
@@ -1436,8 +1444,9 @@ impl Tester {
         let address = component.to_address();
         self.try_named(&address).unwrap_or_else(|| {
             self.fail(format_args!(
-                "the page shows no component that carries {}",
-                shown_as(&address)
+                "the page shows no component that carries {}{}",
+                shown_as(&address),
+                self.components_told()
             ))
         })
     }
@@ -1578,7 +1587,10 @@ impl Tester {
             Found::Placeholder => self.fail(format_args!(
                 "expected `{path}` to be shown, but it is hidden: the page has only its placeholder"
             )),
-            Found::Missing => self.fail(format_args!("the page shows no component at `{path}`")),
+            Found::Missing => self.fail(format_args!(
+                "the page shows no component at `{path}`{}",
+                self.components_told()
+            )),
         }
     }
 
@@ -1628,7 +1640,7 @@ impl Tester {
         let element = match self.find_preferring(path, |element| element.attribute(&attribute).is_some()) {
             Found::Element(element) => element,
             Found::Placeholder => return Err("it is hidden".into()),
-            Found::Missing => return Err("the page shows no such component".into()),
+            Found::Missing => return Err(format!("the page shows no such component{}", self.components_told())),
         };
         match element.attribute(&attribute) {
             Some("") if element.name() == "a" => element
@@ -1699,6 +1711,7 @@ impl Tester {
             self.navigate(Method::POST, url, Some(body)).await;
             return None;
         }
+        self.inspector.take();
         let ajax: AjaxResponse = match self.send_by_socket(&url, &body).await {
             Some(socket::Reply::Answer(answer, _)) => serde_json::from_value(answer).unwrap_or_else(|error| {
                 panic!("the socket's answer to `{url}` is no answer of the Ajax protocol: {error}")
@@ -1853,7 +1866,9 @@ impl Tester {
         } else if ajax.reload {
             self.navigate(Method::GET, page, None).await;
         } else {
+            let changes = self.changes(&ajax);
             self.apply(&ajax);
+            self.update_tree(&ajax, changes);
         }
         self.ajax = Some(ajax);
     }
@@ -1949,6 +1964,7 @@ impl Tester {
         self.push_last = None;
         self.left = None;
         for _ in 0..=MAX_REDIRECTS {
+            self.inspector.take();
             let (status, headers, body) = self.send(&method, &url, form.clone(), false).await;
             if self.current.is_some() && status.is_success() && is_attachment(&headers) {
                 // A download (#179): the browser saves the file, and stays on the page.
@@ -1960,12 +1976,13 @@ impl Tester {
                 });
                 return;
             }
-            let answer = Answer::new(
+            let mut answer = Answer::new(
                 url.clone(),
                 status,
                 headers,
                 String::from_utf8_lossy(&body).into_owned(),
             );
+            answer.tree = self.inspector.take().map(tree::Tree::from);
             let location = answer.headers.get(LOCATION).filter(|_| answer.status.is_redirection());
             let refresh = (!self.javascript && answer.is_html())
                 .then(|| noscript_refresh(&answer.body))
@@ -2083,6 +2100,7 @@ impl Tester {
         for extend in &self.extensions {
             extend(request.extensions_mut());
         }
+        request.extensions_mut().insert(self.inspector.clone());
         if self.app.base_path_stripped() {
             match stripped(request.uri(), self.app.base_path().unwrap_or_default()) {
                 Some(uri) => *request.uri_mut() = uri,
@@ -3020,8 +3038,9 @@ impl<'t> FormTester<'t> {
             .position(|control| control.path.as_deref() == Some(path.as_str()))
         else {
             self.fail(format_args!(
-                "cannot {what} `{field}`: the form `{}` has no form control at `{path}`",
-                self.path
+                "cannot {what} `{field}`: the form `{}` has no form control at `{path}`{}",
+                self.path,
+                self.tester.components_told()
             ))
         };
         if self.controls[at].disabled {
