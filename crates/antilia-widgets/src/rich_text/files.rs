@@ -5,13 +5,21 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::io::{self, Read};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
 
 use bails::form::FileType;
-use bails::{Answer, AppBuilder, Error, ErrorKind, Resource, ResourceContext, Result, UploadedFile};
+use bails::{
+    Answer, AppBuilder, ComponentPath, Error, ErrorKind, PageContext, Resource, ResourceContext, Result, UploadedFile,
+};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use bytes::Bytes;
+use futures_util::stream::{BoxStream, Stream, StreamExt};
 use hmac::{Hmac, KeyInit, Mac};
+use http::HeaderValue;
+use http::header::{CONTENT_SECURITY_POLICY, X_CONTENT_TYPE_OPTIONS};
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -30,6 +38,9 @@ const MOST_ADDRESS: usize = 2048;
 
 /// The longest name of a file a store serves.
 const MOST_NAME: usize = 200;
+
+/// How many images kept permanently one search finds, unless the files say another number.
+const MOST_FOUND: usize = 24;
 
 /// How long a grant of an upload holds, in seconds.
 const GRANT_EXPIRY: u64 = 60 * 60;
@@ -357,32 +368,111 @@ pub struct RichTextStoredImage {
     pub name: String,
 }
 
+/// The content of a [file served](RichTextServedFile): its bytes, the path of a file on disk, sent in parts and never
+/// whole in memory, or a [stream](Self::stream).
+pub struct RichTextFileContent(Content);
+
+enum Content {
+    Bytes(Vec<u8>),
+    File(PathBuf),
+    Stream(BoxStream<'static, io::Result<Bytes>>),
+}
+
+impl RichTextFileContent {
+    /// The parts `stream` gives, sent as they come, as from a store of files elsewhere.
+    pub fn stream(stream: impl Stream<Item = io::Result<Bytes>> + Send + 'static) -> Self {
+        Self(Content::Stream(stream.boxed()))
+    }
+}
+
+impl From<Vec<u8>> for RichTextFileContent {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(Content::Bytes(bytes))
+    }
+}
+
+impl From<PathBuf> for RichTextFileContent {
+    fn from(path: PathBuf) -> Self {
+        Self(Content::File(path))
+    }
+}
+
+impl fmt::Debug for RichTextFileContent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Content::Bytes(bytes) => write!(f, "{} bytes", bytes.len()),
+            Content::File(path) => path.fmt(f),
+            Content::Stream(_) => f.write_str("a stream"),
+        }
+    }
+}
+
 /// An image or a file a store opened for [the resource of the uploads](RichTextFilesExt::rich_text_files) to serve.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct RichTextServedFile {
-    bytes: Vec<u8>,
+    content: RichTextFileContent,
     content_type: String,
     download: Option<String>,
+    modified: Option<SystemTime>,
 }
 
 impl RichTextServedFile {
     /// An image, served as the type it was found to be as it was uploaded.
-    pub fn image(bytes: Vec<u8>, kind: RichTextImageType) -> Self {
+    pub fn image(content: impl Into<RichTextFileContent>, kind: RichTextImageType) -> Self {
         Self {
-            bytes,
+            content: content.into(),
             content_type: kind.mime().to_owned(),
             download: None,
+            modified: None,
         }
     }
 
     /// A file attached, served as the format it was found to be as it was uploaded: shown by the browser when it is
     /// [one it shows](RichTextAttachmentFormat::is_inline), saved as `name` otherwise.
-    pub fn attachment(bytes: Vec<u8>, format: RichTextAttachmentFormat, name: impl Into<String>) -> Self {
+    pub fn attachment(
+        content: impl Into<RichTextFileContent>,
+        format: RichTextAttachmentFormat,
+        name: impl Into<String>,
+    ) -> Self {
         Self {
-            bytes,
+            content: content.into(),
             content_type: format.served_type(),
             download: (!format.is_inline()).then(|| name.into()),
+            modified: None,
         }
+    }
+
+    /// The same file, last changed at `time`, which spares the browser a copy it has; that of the file on disk by
+    /// default.
+    pub fn modified(mut self, time: SystemTime) -> Self {
+        self.modified = Some(time);
+        self
+    }
+
+    /// The answer serving it; `None` when its file is not on disk.
+    fn answer(self) -> io::Result<Option<Answer>> {
+        let mut modified = self.modified;
+        let answer = match self.content.0 {
+            Content::Bytes(bytes) => Answer::bytes(&self.content_type, bytes),
+            Content::File(path) => {
+                let found = match std::fs::metadata(&path) {
+                    Ok(found) => found,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                modified = modified.or_else(|| found.modified().ok());
+                Answer::file(&self.content_type, path)
+            }
+            Content::Stream(stream) => Answer::stream(&self.content_type, stream),
+        };
+        let answer = match modified {
+            Some(time) => answer.last_modified(time),
+            None => answer,
+        };
+        Ok(Some(match &self.download {
+            Some(name) => answer.download(name),
+            None => answer,
+        }))
     }
 }
 
@@ -535,6 +625,9 @@ pub trait RichTextAttachmentStore: Send + Sync + 'static {
     }
 }
 
+type ReadCheck = Arc<dyn Fn(&str, &PageContext<'_>) -> bool + Send + Sync>;
+type UploadCheck = Arc<dyn Fn(&PageContext<'_>) -> bool + Send + Sync>;
+
 /// The stores of the images and of the files of an application's rich text editors, which the editors upload into
 /// ([`RichTextEditor::files`](super::RichTextEditor::files)), and the path they are served at below, `<path>/<name>`,
 /// once [mounted](RichTextFilesExt::rich_text_files).
@@ -543,6 +636,10 @@ pub struct RichTextFiles {
     path: Arc<str>,
     images: Option<Arc<dyn RichTextImageStore>>,
     attachments: Option<Arc<dyn RichTextAttachmentStore>>,
+    base_url: Option<Arc<str>>,
+    read_check: Option<ReadCheck>,
+    upload_check: Option<UploadCheck>,
+    max_found: usize,
 }
 
 impl RichTextFiles {
@@ -566,7 +663,65 @@ impl RichTextFiles {
             path: path.into(),
             images: None,
             attachments: None,
+            base_url: None,
+            read_check: None,
+            upload_check: None,
+            max_found: MOST_FOUND,
         }
+    }
+
+    /// The same, the addresses of the files starting with `url` in place of the [path](Self::path):
+    /// `https://files.example.com/rich-text-files`, a domain of their own that serves the same resource. An editor
+    /// takes images of it only with [images from other sites](super::RichTextEditorOptions::images_from_other_sites).
+    ///
+    /// # Panics
+    ///
+    /// When `url` is no plain `http` or `https` address: one without a host, or with a user, a query or a fragment.
+    pub fn base_url(mut self, url: &str) -> Self {
+        let url = url.trim_end_matches('/');
+        let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"));
+        assert!(
+            rest.is_some_and(|rest| {
+                !rest.is_empty()
+                    && !rest.starts_with([':', '/'])
+                    && rest
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"-._~:/[]%".contains(&byte))
+            }),
+            "the files of rich text editors are served at a plain address, not `{url}`"
+        );
+        self.base_url = Some(url.into());
+        self
+    }
+
+    /// The same, serving a file only when `check` says the user of the request may see the file of that name, besides
+    /// what the store opens; anyone with its address may otherwise. A file refused is not found, and the browser asks
+    /// again each time it shows one it has.
+    pub fn read_check(mut self, check: impl Fn(&str, &PageContext<'_>) -> bool + Send + Sync + 'static) -> Self {
+        self.read_check = Some(Arc::new(check));
+        self
+    }
+
+    /// The same, whose user uploads, deletes what they take out of a text, keeps images permanently and finds them only
+    /// when `check` says the user of the request may; every user of an editor may otherwise.
+    /// [`saved`](Self::saved), which the application calls, asks no check.
+    pub fn upload_check(mut self, check: impl Fn(&PageContext<'_>) -> bool + Send + Sync + 'static) -> Self {
+        self.upload_check = Some(Arc::new(check));
+        self
+    }
+
+    /// The same, a search of the images kept permanently finding at most `max`, at least one; 24 by default.
+    pub fn max_found(mut self, max: usize) -> Self {
+        self.max_found = max.max(1);
+        self
+    }
+
+    pub(super) fn most_found(&self) -> usize {
+        self.max_found
+    }
+
+    pub(super) fn may_upload(&self, cx: &PageContext<'_>) -> bool {
+        self.upload_check.as_ref().is_none_or(|check| check(cx))
     }
 
     /// The same, keeping the images in `store`.
@@ -596,11 +751,22 @@ impl RichTextFiles {
         self.attachments.as_deref()
     }
 
-    /// The address the resource of the uploads serves the file named `name` at, `<path>/<name>`; `None` for a name
-    /// it does not take: empty, longer than 200 bytes, or of other than letters, digits, `-`, `_` and `.`, or one
+    /// The address the resource of the uploads serves the file named `name` at, `<path>/<name>`, or below the
+    /// [base address](Self::base_url); `None` for a name it does not take: empty, longer than 200 bytes, or of other than letters, digits, `-`, `_` and `.`, or one
     /// starting with a dot.
     pub fn address_of(&self, name: &str) -> Option<String> {
-        is_served_name(name).then(|| format!("{}/{name}", self.path))
+        is_served_name(name).then(|| format!("{}/{name}", self.root()))
+    }
+
+    /// The name of the file served at `url`, an [address](Self::address_of) of these files; `None` for any other.
+    pub fn name_of<'a>(&self, url: &'a str) -> Option<&'a str> {
+        url.strip_prefix(self.root())?
+            .strip_prefix('/')
+            .filter(|name| is_served_name(name))
+    }
+
+    fn root(&self) -> &str {
+        self.base_url.as_deref().unwrap_or(&self.path)
     }
 
     /// Deletes, once `text` is saved, what the editor of `state` holds no longer: the images and the files the user
@@ -656,6 +822,10 @@ impl fmt::Debug for RichTextFiles {
             .field("path", &self.path)
             .field("images", &self.images.is_some())
             .field("attachments", &self.attachments.is_some())
+            .field("base_url", &self.base_url)
+            .field("read_check", &self.read_check.is_some())
+            .field("upload_check", &self.upload_check.is_some())
+            .field("max_found", &self.max_found)
             .finish()
     }
 }
@@ -709,18 +879,25 @@ impl Resource for Served {
             .extension::<RichTextFiles>()
             .ok_or_else(|| Error::new(ErrorKind::Internal, "the files of rich text editors are not there"))?;
         let missing = || Error::new(ErrorKind::NotFound, "no such file of a rich text");
-        if !is_served_name(&params.name) {
+        let refused = |check: &ReadCheck| !check(&params.name, &cx.page_context());
+        if !is_served_name(&params.name) || files.read_check.as_ref().is_some_and(refused) {
             return Err(missing());
         }
-        let file = files
+        let answer = files
             .open(&params.name)
+            .and_then(|file| file.map_or(Ok(None), RichTextServedFile::answer))
             .map_err(|error| Error::internal("cannot open a file of a rich text", error))?
             .ok_or_else(missing)?;
-        let answer = Answer::bytes(&file.content_type, file.bytes).cache_control("private, max-age=3600");
-        Ok(match &file.download {
-            Some(name) => answer.download(name),
-            None => answer,
-        })
+        // A copy the browser has must not outlast what the check says.
+        let cache = if files.read_check.is_some() {
+            "private, no-cache"
+        } else {
+            "private, max-age=3600"
+        };
+        Ok(answer
+            .cache_control(cache)
+            .header(CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"))
+            .header(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
     }
 }
 
@@ -840,6 +1017,23 @@ impl Addresses {
     }
 }
 
+/// What a [`RichTextEditor`](super::RichTextEditor) with a [store](super::RichTextEditor::files) announces to the page
+/// once the user took images, or files attached, out of its text, or dropped them before they went into it: those the
+/// editor knows, of the text it was shown with and uploaded since. What a form's post alone took out is not announced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RichTextFilesRemoved {
+    /// The path of the editor.
+    pub editor: ComponentPath,
+    /// The addresses taken out.
+    pub urls: Vec<String>,
+    /// Whether they are files attached rather than images.
+    pub attachments: bool,
+    /// Whether the store was asked to delete them already, but the images kept permanently; else they go once the text
+    /// is [saved](RichTextFiles::saved) without them.
+    pub deleted: bool,
+}
+
 /// The images or the files of an editor's text the server may delete, as its deletion says.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -863,8 +1057,8 @@ impl RichTextKnownFiles {
         self.known.insert(url.to_owned())
     }
 
-    /// Takes in a change of the text from `before` to `after`: answers those it took out the editor knows, which go
-    /// at once, or else keeps them to go once it is saved; those back in it stay.
+    /// Takes in a change of the text from `before` to `after`: answers those it took out the editor knows, which the
+    /// caller deletes `at_once`, or else keeps them to go once it is saved; those back in it stay.
     pub(super) fn changed(
         &mut self,
         before: &BTreeSet<String>,
@@ -882,15 +1076,14 @@ impl RichTextKnownFiles {
                 self.uploaded.remove(url);
                 self.known.remove(url);
             }
-            gone
         } else {
-            for url in gone {
+            for url in &gone {
                 if self.removed.len() < MOST_KNOWN {
-                    self.removed.insert(url);
+                    self.removed.insert(url.clone());
                 }
             }
-            Vec::new()
         }
+        gone
     }
 
     /// Takes in an upload of the page; answers whether it is known.
@@ -1107,7 +1300,7 @@ mod tests {
         files.uploaded("/new.png");
         let before: BTreeSet<String> = ["/shown.png", "/new.png", "/made-up.png"].map(String::from).into();
         let after = BTreeSet::new();
-        assert_eq!(files.changed(&before, &after, false), Vec::<String>::new());
+        assert_eq!(files.changed(&before, &after, false), ["/new.png", "/shown.png"]);
         assert_eq!(files.removed.len(), 2);
         let back: BTreeSet<String> = ["/shown.png".to_owned()].into();
         files.changed(&after, &back, false);
@@ -1115,6 +1308,39 @@ mod tests {
         assert!(files.removed.is_empty() && files.uploaded.is_empty());
         let gone = files.changed(&back, &BTreeSet::new(), true);
         assert_eq!(gone, vec!["/shown.png".to_owned()]);
+    }
+
+    #[test]
+    fn a_base_address_takes_the_place_of_the_path() {
+        let files = RichTextFiles::new("/files");
+        assert_eq!(files.address_of("a.png").as_deref(), Some("/files/a.png"));
+        assert_eq!(files.name_of("/files/a.png"), Some("a.png"));
+        let files = files.base_url("https://files.example.com/texts/");
+        let address = files.address_of("a.png").unwrap();
+        assert_eq!(address, "https://files.example.com/texts/a.png");
+        assert_eq!(files.name_of(&address), Some("a.png"));
+        for other in [
+            "/files/a.png",
+            "https://files.example.com/textsa.png",
+            "https://files.example.com/texts/",
+            "https://files.example.com/texts/a/b",
+        ] {
+            assert_eq!(files.name_of(other), None, "{other}");
+        }
+        for wrong in [
+            "",
+            "/files",
+            "javascript:x",
+            "https://",
+            "https://a@b",
+            "https://a?b",
+            "https://a b",
+        ] {
+            assert!(
+                std::panic::catch_unwind(|| RichTextFiles::new("/files").base_url(wrong)).is_err(),
+                "{wrong}"
+            );
+        }
     }
 
     #[test]

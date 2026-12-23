@@ -21,7 +21,6 @@ ammonia = ["dep:ammonia"]
 sqlx = ["dep:bails-sqlx"]
 # LanguageTool asked by the proofreader over HTTP or HTTPS (#570, #1232).
 languagetool = [
-    "dep:bytes",
     "dep:http-body-util",
     "dep:hyper",
     "dep:hyper-util",
@@ -36,7 +35,7 @@ ammonia = { workspace = true, optional = true }
 bails = { workspace = true, features = ["formats"] }
 bails-sqlx = { workspace = true, optional = true }
 base64.workspace = true
-bytes = { workspace = true, optional = true }
+bytes.workspace = true
 # The time field's times and the zoned date picker's moments and zones (#370, #371).
 chrono.workspace = true
 fs4.workspace = true
