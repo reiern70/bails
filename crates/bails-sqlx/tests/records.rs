@@ -168,6 +168,33 @@ async fn a_value_kept_is_not_written() {
     }
 }
 
+/// The foreign key is checked at the commit.
+#[tokio::test]
+async fn sqlite_refuses_values_and_the_records_say_so() {
+    let pool = memory(
+        "CREATE TABLE note (id INTEGER PRIMARY KEY, version BIGINT NOT NULL, text TEXT NOT NULL UNIQUE, \
+         rank BIGINT NOT NULL CHECK (rank >= 0))",
+    )
+    .await;
+    for statement in [
+        "CREATE TABLE remark (note BIGINT NOT NULL REFERENCES note (id) DEFERRABLE INITIALLY DEFERRED)",
+        "CREATE TRIGGER refuse BEFORE INSERT ON note WHEN new.text = 'refused' \
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.expect(statement);
+    }
+    let table = Table::new("note").columns(["text", "rank"]);
+    let notes: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table);
+    suite::check_refused(Arc::new(notes), async |note| {
+        sqlx::query("INSERT INTO remark (note) VALUES (?)")
+            .bind(note)
+            .execute(&pool)
+            .await
+            .expect("a remark is inserted");
+    })
+    .await;
+}
+
 /// The notes of a table kept to their owner and their team (#893), and to the rank they write (#931): a scope of a
 /// column the records write keeps the records and refuses the writes of another value.
 #[tokio::test]

@@ -157,8 +157,10 @@
 //! since it was read is not overwritten: the dialog stays open and says so. A record gone since closes the dialog
 //! with the warning above. An edited draft whose id is not the one it was read with is refused; a new one may carry the
 //! key the user wrote, in the form's [key fields](Crud::key_fields), which take input only while the record is new; a key
-//! another record has keeps the dialog open, with a message on those fields ([`Saved::Taken`]). «Delete» asks first, in a dialog of its own; the record is deleted at the version it was
-//! read at ([`Written`]): one gone since gets the warning above.
+//! another record has keeps the dialog open, with a message on those fields ([`Saved::Taken`]). One the storage
+//! refuses for its values keeps the dialog open too, and says so ([`Saved::Refused`]). «Delete» asks first, in a dialog
+//! of its own; the record is deleted at the version it was read at ([`Written`]): one gone since gets the warning
+//! above, and one the storage refuses to delete keeps the dialog open, which says so.
 //!
 //! Every [`CrudProvider`] keeps to the records the user may see ([scope](CrudProvider#scope)): the panel shows,
 //! reads, saves and deletes only those, as its records give them.
@@ -344,6 +346,8 @@ const DELETED: &str = "antilia-crud-deleted";
 const CHANGED: &str = "antilia-crud-changed";
 const DELETE_CHANGED: &str = "antilia-crud-delete-changed";
 const TAKEN: &str = "antilia-crud-taken";
+const REFUSED: &str = "antilia-crud-refused";
+const DELETE_REFUSED: &str = "antilia-crud-delete-refused";
 const GONE: &str = "antilia-crud-gone";
 const QUESTION: &str = "antilia-crud-delete-question";
 const EDIT_TITLE: &str = "antilia-crud-edit-title";
@@ -1871,9 +1875,9 @@ where
                 close_edit(self.crud_mut(state)?, cx, crud);
                 return gone(cx, crud);
             }
-            Saved::Stale => {
+            Saved::Stale | Saved::Refused => {
                 let form = path_below(crud, &[EDIT, EDIT_FORM]);
-                let text = cx.text(CHANGED)?;
+                let text = cx.text(if saved == Saved::Refused { REFUSED } else { CHANGED })?;
                 cx.message_for(form.clone(), Level::Error, text);
                 cx.add(form.as_str());
                 return Ok(());
@@ -1921,6 +1925,14 @@ where
             }
             None => Written::Gone,
         };
+        if written == Written::Refused {
+            self.crud_mut(state)?.deleting = Some(deleting);
+            let form = path_below(crud, &[DELETE, "confirm"]);
+            let text = cx.text(DELETE_REFUSED)?;
+            cx.message_for(form.clone(), Level::Error, text);
+            cx.add(form.as_str());
+            return Ok(());
+        }
         self.crud_mut(state)?.delete.close(cx, below(crud, &[DELETE]));
         let (level, text) = match written {
             Written::Done => {
@@ -1929,7 +1941,7 @@ where
                 (Level::Success, text)
             }
             Written::Changed => (Level::Warning, cx.text(DELETE_CHANGED)?),
-            Written::Gone => (Level::Warning, cx.text(GONE)?),
+            Written::Gone | Written::Refused => (Level::Warning, cx.text(GONE)?),
         };
         say(cx, crud, level, text);
         refresh(cx, crud, self.shows_groups_in(state));
@@ -3482,6 +3494,7 @@ where
     fn new(crud: &'a Panel<T, P>) -> Self {
         let state = Arc::clone(&crud.state);
         let form = Form::new(crud_view::delete::Confirm {
+            messages: FeedbackPanel::within_parent(),
             question: Question(crud),
             yes: look::dressed(
                 Button::new(|_: &mut T, _: &mut EventContext<'_>| {}),
@@ -3508,7 +3521,7 @@ where
 
 /// The form's elements are those of the panel's template; the struct names them for the template's check.
 impl<T, P: Records> WithChildren for ConfirmForm<'_, T, P> {
-    type Children = crud_view::delete::Confirm<(), (), ()>;
+    type Children = crud_view::delete::Confirm<(), (), (), ()>;
 }
 
 impl<T, P> Component<T> for ConfirmForm<'_, T, P>

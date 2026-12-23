@@ -730,3 +730,27 @@ pub async fn check_without_version(scoped: Arc<dyn Ops>) {
     assert_eq!(run(&mut ana, keyed("update", 1, written)).await, json!("Stale"));
     assert_eq!(run(&mut ana, keyed("delete", 1, written)).await, json!("Gone"));
 }
+
+/// Checks the writes the database refuses for their values (#1531), on `notes` without any, whose table refuses a rank
+/// below 0 by a `CHECK`, a text written twice by a `UNIQUE`, and the text `refused` by a trigger, and whose note of the
+/// text `kept` the row `reference` inserts refers to.
+pub async fn check_refused(notes: Arc<dyn Ops>, reference: impl AsyncFnOnce(i64)) {
+    let mut ana = tester(&notes, Some(1));
+    let kept = run(&mut ana, insert("kept", 1)).await.as_i64().expect("a key");
+    let other = run(&mut ana, insert("other", 1)).await.as_i64().expect("a key");
+    reference(kept).await;
+    for (text, rank) in [("low", -1), ("kept", 1), ("refused", 1)] {
+        assert_eq!(run(&mut ana, insert(text, rank)).await, json!("Refused"), "{text}");
+    }
+    for (text, rank) in [("other", -1), ("kept", 1)] {
+        let update = Op {
+            text: text.to_owned(),
+            rank,
+            ..keyed("update", other, 1)
+        };
+        assert_eq!(run(&mut ana, update).await, json!("Refused"), "{text}");
+    }
+    assert_eq!(run(&mut ana, keyed("delete", kept, 1)).await, json!("Refused"));
+    assert_eq!(run(&mut ana, op("count")).await, json!(2), "nothing was written");
+    assert_eq!(run(&mut ana, keyed("delete", other, 1)).await, json!("Done"));
+}
