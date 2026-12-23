@@ -1,13 +1,18 @@
-//! Reads a PostgreSQL database's schema from `pg_catalog` into a [`Database`].
+//! Reads a database's schema into a [`Database`]: PostgreSQL's from `pg_catalog`, MySQL's and MariaDB's from
+//! `information_schema`.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::future::Future;
 
 use sqlx::{PgConnection, PgPool};
 
 use crate::model::{
-    Action, Check, Column, DataType, Database, EnumType, ForeignKey, Key, Relation, RelationKind, TypeKind,
+    Action, Check, Column, DataType, Database, Engine, EnumType, ForeignKey, Key, Relation, RelationKind, TypeKind,
 };
+
+#[cfg(feature = "mysql")]
+mod mysql;
 
 /// The most rows of a table that is not [large](Relation::large): as many values as a facet counts.
 const LARGE: f32 = 200.0;
@@ -18,7 +23,8 @@ const FEW_VALUES: f32 = 50.0;
 /// What [`read_schema`] reads.
 #[derive(Debug, Clone, Default)]
 pub struct ReadOptions {
-    /// The schemas to read; none reads every schema but PostgreSQL's own and those of extensions.
+    /// The schemas to read; none reads every schema of PostgreSQL but its own and those of extensions, and of MySQL
+    /// and MariaDB, whose schemas are the databases of a server, the one the connection names.
     pub schemas: Vec<String>,
 }
 
@@ -29,6 +35,8 @@ pub enum ReadError {
     Database(sqlx::Error),
     /// A schema asked for is not in the database.
     NoSuchSchema(String),
+    /// The server, or what the connection names, is none the generator reads.
+    Unusable(String),
 }
 
 impl fmt::Display for ReadError {
@@ -36,6 +44,7 @@ impl fmt::Display for ReadError {
         match self {
             Self::Database(e) => write!(f, "reading the schema failed: {e}"),
             Self::NoSuchSchema(name) => write!(f, "the database has no schema {name:?}"),
+            Self::Unusable(why) => f.write_str(why),
         }
     }
 }
@@ -44,7 +53,7 @@ impl std::error::Error for ReadError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Database(e) => Some(e),
-            Self::NoSuchSchema(_) => None,
+            Self::NoSuchSchema(_) | Self::Unusable(_) => None,
         }
     }
 }
@@ -71,8 +80,43 @@ fn column_names(numbers: &str, relation: &str, limit: Option<&str>) -> String {
     )
 }
 
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// A pool of connections to a database whose schema the generator reads.
+pub trait SchemaPool: sealed::Sealed {
+    /// Reads the schemas `options` names.
+    fn read(&self, options: &ReadOptions) -> impl Future<Output = Result<Database, ReadError>> + Send;
+
+    /// Reads the `schemas` a project was written from again: the only one of MySQL or MariaDB is the database the
+    /// connection names, which may have another name than where the project was written.
+    fn read_again(&self, schemas: &[String]) -> impl Future<Output = Result<Database, ReadError>> + Send;
+}
+
 /// Reads the schemas `options` names from the database behind `pool`.
-pub async fn read_schema(pool: &PgPool, options: &ReadOptions) -> Result<Database, ReadError> {
+///
+/// # Errors
+///
+/// When the database cannot be read, or has none of a schema.
+pub async fn read_schema<P: SchemaPool>(pool: &P, options: &ReadOptions) -> Result<Database, ReadError> {
+    pool.read(options).await
+}
+
+impl sealed::Sealed for PgPool {}
+
+impl SchemaPool for PgPool {
+    async fn read(&self, options: &ReadOptions) -> Result<Database, ReadError> {
+        read_postgres(self, options).await
+    }
+
+    async fn read_again(&self, schemas: &[String]) -> Result<Database, ReadError> {
+        let schemas = schemas.to_vec();
+        read_postgres(self, &ReadOptions { schemas }).await
+    }
+}
+
+async fn read_postgres(pool: &PgPool, options: &ReadOptions) -> Result<Database, ReadError> {
     let schemas: Vec<String> = sqlx::query_scalar(&format!(
         "select n.nspname::text from pg_namespace n \
          where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\\_%' \
@@ -270,6 +314,7 @@ pub async fn read_schema(pool: &PgPool, options: &ReadOptions) -> Result<Databas
     }
 
     Ok(Database {
+        engine: Engine::Postgres,
         schemas,
         relations: relations.into_iter().map(|(_, r)| r).collect(),
         enums,

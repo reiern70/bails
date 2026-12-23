@@ -1,4 +1,4 @@
-//! A database's schema as the generator sees it, read once from `pg_catalog` and kept as the project's `schema.json`.
+//! A database's schema as the generator sees it, read once from its catalog and kept as the project's `schema.json`.
 
 use serde::{Deserialize, Serialize};
 
@@ -6,15 +6,36 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
+/// The database server a schema is of.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    /// PostgreSQL.
+    #[default]
+    Postgres,
+    /// MySQL or MariaDB, whose schemas are the databases of a server.
+    MySql,
+}
+
+impl Engine {
+    fn is_postgres(&self) -> bool {
+        *self == Self::Postgres
+    }
+}
+
 /// The tables, views and enums of a database's schemas, each list in the order of their names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Database {
+    /// The server it is on.
+    #[serde(default, skip_serializing_if = "Engine::is_postgres")]
+    pub engine: Engine,
     /// The schemas read, by name.
     pub schemas: Vec<String>,
     /// The tables and views of those schemas, by schema then name; partitions are left out, their parent stands for
     /// them.
     pub relations: Vec<Relation>,
-    /// The enum types of those schemas, by schema then name.
+    /// The enum types of those schemas, by schema then name; in MySQL and MariaDB one of each column of an enum, named
+    /// `table.column`.
     pub enums: Vec<EnumType>,
 }
 
@@ -27,6 +48,31 @@ impl Database {
     /// The enum type `name` of `schema`.
     pub fn enum_type(&self, schema: &str, name: &str) -> Option<&EnumType> {
         self.enums.iter().find(|e| e.schema == schema && e.name == name)
+    }
+
+    /// Names its only schema `name`.
+    #[cfg(feature = "mysql")]
+    pub(crate) fn rename_schema(&mut self, name: &str) {
+        let [was] = self.schemas.as_slice() else { return };
+        let was = was.clone();
+        let rename = |schema: &mut String| {
+            if *schema == was {
+                name.clone_into(schema);
+            }
+        };
+        self.schemas.iter_mut().for_each(rename);
+        self.enums.iter_mut().for_each(|e| rename(&mut e.schema));
+        for relation in &mut self.relations {
+            rename(&mut relation.schema);
+            relation
+                .foreign_keys
+                .iter_mut()
+                .for_each(|f| rename(&mut f.target_schema));
+            let types = relation.columns.iter_mut().map(|c| &mut c.data_type);
+            types
+                .filter(|t| t.kind == TypeKind::Enum)
+                .for_each(|t| rename(&mut t.schema));
+        }
     }
 }
 
@@ -100,11 +146,12 @@ pub struct Column {
     pub data_type: DataType,
     /// Whether it is NOT NULL; a view's columns never are.
     pub not_null: bool,
-    /// Its default, as PostgreSQL writes the expression.
+    /// Its default, as the database writes the expression.
     pub default: Option<String>,
-    /// Whether the database numbers it on its own: an identity column, or a `serial`'s default from a sequence.
+    /// Whether the database numbers it on its own: an identity column, a `serial`'s default from a
+    /// sequence, or `AUTO_INCREMENT`.
     pub generated_key: bool,
-    /// Whether it is computed by the database (`GENERATED ALWAYS AS (...) STORED`) and so never written.
+    /// Whether it is computed by the database (`GENERATED ALWAYS AS (...)`) and so never written.
     pub computed: bool,
     /// Its comment (`COMMENT ON COLUMN`).
     pub comment: Option<String>,
@@ -116,7 +163,7 @@ pub struct Column {
 /// A column's type.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DataType {
-    /// The schema of the type, `pg_catalog` for the built-in ones.
+    /// The schema of the type, `pg_catalog` for the built-in ones of PostgreSQL and `mysql` for MySQL's.
     pub schema: String,
     /// The type's own name, such as `int4`, `varchar` or an enum's name.
     pub name: String,
@@ -207,7 +254,7 @@ pub struct Check {
     pub name: String,
     /// The columns it reads, in the table's order.
     pub columns: Vec<String>,
-    /// Its condition as PostgreSQL writes it, such as `CHECK ((rental_rate >= (0)::numeric))`.
+    /// Its condition as the database writes it, such as `CHECK ((rental_rate >= (0)::numeric))`.
     pub definition: String,
 }
 

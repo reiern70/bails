@@ -1,4 +1,4 @@
-//! The baseline of `sqlx migrate` (#940): the database's schema as `pg_dump` writes it, as the first migration of a
+//! The baseline of `sqlx migrate` (#940): the database's schema as `pg_dump`, or `mysqldump`, writes it, as the first migration of a
 //! project whose database has no migration tool, and the SQL that records it as applied on that database.
 
 use std::collections::BTreeMap;
@@ -12,6 +12,11 @@ use sha2::{Digest, Sha384};
 use sqlx::PgPool;
 use url::Url;
 
+use crate::model::Engine;
+
+#[cfg(feature = "mysql")]
+mod mysql;
+
 /// The folder of a project's migrations, as `sqlx migrate` names it.
 pub const FOLDER: &str = "migrations";
 
@@ -20,6 +25,11 @@ pub const MARK: &str = "mark-applied.sql";
 
 /// The description of the baseline's migration.
 const DESCRIPTION: &str = "baseline";
+
+/// The first line of a baseline.
+const COMMENT: &str = "-- The schema of the database when its admin application was generated.\n";
+
+const MIGRATED: &str = "the database has migrations of sqlx already: leave out --with-migrations";
 
 /// What `pg_dump` is asked for: no owners and grants, whose roles another server lacks, and no subscriptions, which
 /// hold the passwords of their publishers.
@@ -35,6 +45,8 @@ const ARGS: [&str; 6] = [
 /// A database's baseline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Baseline {
+    /// The server of the database.
+    pub engine: Engine,
     /// The migration's version, the time it was read as sqlx writes it.
     pub version: i64,
     /// The migration.
@@ -58,10 +70,26 @@ impl Baseline {
         .await
         .map_err(|e| format!("cannot read the database: {e}"))?;
         if migrated {
-            return Err("the database has migrations of sqlx already: leave out --with-migrations".to_owned());
+            return Err(MIGRATED.to_owned());
         }
         let (sql, notes) = migration(&dump(url)?)?;
-        Ok(Self { version, sql, notes })
+        Ok(Self {
+            engine: Engine::Postgres,
+            version,
+            sql,
+            notes,
+        })
+    }
+
+    /// Reads the schema of the MySQL or MariaDB database behind `pool`, at `url`, with `mysqldump` or `mariadb-dump`.
+    ///
+    /// # Errors
+    ///
+    /// When the database has migrations of sqlx, or the tool is missing, fails or writes only a part; the message
+    /// never holds the URL.
+    #[cfg(feature = "mysql")]
+    pub async fn read_mysql(pool: &sqlx::MySqlPool, url: &str) -> Result<Self, String> {
+        mysql::read(pool, url).await
     }
 
     /// The baseline's files, by their names in [`FOLDER`].
@@ -95,6 +123,23 @@ impl Baseline {
                 let _ = write!(hex, "{byte:02x}");
                 hex
             });
+        if self.engine == Engine::MySql {
+            return format!(
+                "-- Records the baseline as applied on the database it was read from, where sqlx must not run it.
+CREATE TABLE IF NOT EXISTS _sqlx_migrations (
+    version BIGINT PRIMARY KEY,
+    description TEXT NOT NULL,
+    installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    success BOOLEAN NOT NULL,
+    checksum BLOB NOT NULL,
+    execution_time BIGINT NOT NULL
+);
+INSERT IGNORE INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+VALUES ({}, '{DESCRIPTION}', TRUE, x'{checksum}', 0);
+",
+                self.version
+            );
+        }
         format!(
             "-- Records the baseline as applied on the database it was read from, where sqlx must not run it.
 CREATE TABLE IF NOT EXISTS _sqlx_migrations (
@@ -135,12 +180,6 @@ fn dump(url: &str) -> Result<String, String> {
 /// the machine can read, never holds it.
 fn environment(url: &str) -> Result<BTreeMap<&'static str, String>, String> {
     let url = Url::parse(url).map_err(|e| format!("--from is not a URL: {e}"))?;
-    let decoded = |text: &str| {
-        percent_decode_str(text)
-            .decode_utf8()
-            .map(|t| t.into_owned())
-            .map_err(|_| "--from is not UTF-8".to_owned())
-    };
     let mut found = BTreeMap::new();
     if let Some(host) = url.host_str() {
         found.insert("PGHOST", decoded(host)?.trim_matches(['[', ']']).to_owned());
@@ -180,6 +219,14 @@ fn environment(url: &str) -> Result<BTreeMap<&'static str, String>, String> {
     Ok(found)
 }
 
+/// A part of the URL `--from` as it reads without its escapes.
+fn decoded(text: &str) -> Result<String, String> {
+    percent_decode_str(text)
+        .decode_utf8()
+        .map(|t| t.into_owned())
+        .map_err(|_| "--from is not UTF-8".to_owned())
+}
+
 /// The comment that ends what `pg_dump` writes: without it, a part is missing, whatever the status it ended with.
 const COMPLETE: &str = "\n-- PostgreSQL database dump complete\n";
 
@@ -192,7 +239,7 @@ fn migration(dump: &str) -> Result<(String, Vec<String>), String> {
     if !dump.contains(COMPLETE) {
         return Err("pg_dump wrote only a part of the schema: try again".to_owned());
     }
-    let mut sql = "-- The schema of the database when its admin application was generated.\n".to_owned();
+    let mut sql = COMMENT.to_owned();
     let mut notes = Vec::new();
     let mut starts: Vec<usize> = dump.match_indices(OBJECT).map(|(at, _)| at).collect();
     starts.push(dump.len());

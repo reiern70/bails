@@ -11,11 +11,11 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
-use sqlx::postgres::{PgPool, PgRow, Postgres};
-use sqlx::{QueryBuilder, Row, Transaction};
+use sqlx::postgres::PgPool;
 
 use crate::access::{Right, Rights, same};
 
+mod sql;
 mod tables;
 
 pub use tables::TABLES;
@@ -197,7 +197,7 @@ pub fn router(
     writes: BTreeSet<Right>,
 ) -> Router {
     let server = Server {
-        pool: pool.clone(),
+        pool: sql::pool(pool),
         rights: rights.clone(),
         tokens,
         writes,
@@ -373,48 +373,43 @@ impl Server {
 
     /// Does `verb` with `table`; what it gives, or why it did not, as the agent reads it.
     async fn run(&self, role: &str, table: &Table, verb: Verb, arguments: &Map<String, Value>) -> Result<Value, String> {
-        let mut transaction = self.pool.begin().await.map_err(failed)?;
-        if verb.right() == Right::Read {
-            sqlx::query("set transaction read only")
-                .execute(&mut *transaction)
-                .await
-                .map_err(failed)?;
-        }
-        sqlx::query("set local statement_timeout = '10s'")
-            .execute(&mut *transaction)
-            .await
-            .map_err(failed)?;
+        let reads = verb.right() == Right::Read;
+        let mut transaction = sql::begin(&self.pool, reads).await.map_err(failed)?;
+        let connection = &mut *transaction;
         let given = match verb {
-            Verb::List => table.list(&mut transaction, arguments).await?,
+            Verb::List => table.list(connection, arguments).await?,
             Verb::Read => {
-                let mut sql = table.select();
-                table.of_key(&mut sql, arguments, |_| false)?;
-                let row = sql.build().fetch_optional(&mut *transaction).await.map_err(failed)?;
-                read(&row.ok_or(NO_RECORD)?)?
+                let key = table.key(arguments, |_| false)?;
+                let record = sql::find(connection, table, &key, false).await.map_err(failed)?;
+                record.ok_or(NO_RECORD)?.given(MAX_READ)
             }
             Verb::Create => {
-                let mut sql = table.insert(arguments)?;
-                let after = sql.build().fetch_one(&mut *transaction).await.map_err(failed)?;
-                log(&mut transaction, role, table, "insert", None, Some(&after)).await?;
-                read(&after)?
+                let values = table.created(arguments)?;
+                let after = sql::insert(connection, table, &values).await.map_err(failed)?;
+                let change = Change::new("insert", None, Some(&after));
+                sql::log(connection, role, table, change).await.map_err(failed)?;
+                after.given(MAX_READ)
             }
             Verb::Edit => {
-                let before = table.locked(&mut transaction, arguments, |c| c.written && !c.key).await?;
-                let mut sql = table.update(arguments)?;
-                let after = sql.build().fetch_optional(&mut *transaction).await.map_err(failed)?;
+                let key = table.key(arguments, |c| c.written && !c.key)?;
+                let before = sql::find(connection, table, &key, true).await.map_err(failed)?;
+                let before = before.ok_or(NO_RECORD)?;
+                let values = table.changed(arguments)?;
+                let after = sql::update(connection, table, &key, &values).await.map_err(failed)?;
                 let after = after.ok_or(NO_RECORD)?;
-                log(&mut transaction, role, table, "update", Some(&before), Some(&after)).await?;
-                read(&after)?
+                let change = Change::new("update", Some(&before), Some(&after));
+                sql::log(connection, role, table, change).await.map_err(failed)?;
+                after.given(MAX_READ)
             }
             Verb::Delete => {
-                let before = table.locked(&mut transaction, arguments, |_| false).await?;
-                let mut sql = QueryBuilder::new(format!("delete from {} as t", table.sql));
-                table.of_key(&mut sql, arguments, |_| false)?;
-                let deleted = sql.build().execute(&mut *transaction).await.map_err(failed)?;
-                if deleted.rows_affected() != 1 {
+                let key = table.key(arguments, |_| false)?;
+                let before = sql::find(connection, table, &key, true).await.map_err(failed)?;
+                let before = before.ok_or(NO_RECORD)?;
+                if !sql::delete(connection, table, &key).await.map_err(failed)? {
                     return Err(NO_RECORD.to_owned());
                 }
-                log(&mut transaction, role, table, "delete", Some(&before), None).await?;
+                let change = Change::new("delete", Some(&before), None);
+                sql::log(connection, role, table, change).await.map_err(failed)?;
                 json!({ "deleted": true })
             }
         };
@@ -425,9 +420,88 @@ impl Server {
 
 const NO_RECORD: &str = "there is no record with that key";
 
+/// Values of columns, each as the text the database reads it from, none for null.
+type Values = Vec<(&'static Column, Option<String>)>;
+
+/// The records a list gives.
+struct Listed {
+    /// The pattern that one of their texts is like.
+    search: Option<String>,
+    /// The values of their columns.
+    values: Values,
+    limit: u64,
+    offset: u64,
+}
+
+/// A record of a [`Table`].
+struct Record {
+    /// Its values, as an object: those of texts and documents cut some characters after the most a tool gives.
+    shown: Value,
+    /// Its values as the audit log keeps them, and its key.
+    logged: String,
+    key: String,
+}
+
+impl Record {
+    /// It as a tool gives it: its values cut after `most` characters, and the names of those that were.
+    fn given(mut self, most: usize) -> Value {
+        let mut names = Vec::new();
+        for (name, value) in self.shown.as_object_mut().into_iter().flatten() {
+            if let Value::String(text) = value
+                && let Some((at, _)) = text.char_indices().nth(most)
+            {
+                text.truncate(at);
+                names.push(json!(name));
+            }
+        }
+        if names.is_empty() {
+            json!({ "record": self.shown })
+        } else {
+            json!({ "record": self.shown, "cut": names })
+        }
+    }
+}
+
+/// A change of a record, for the audit log.
+struct Change<'r> {
+    action: &'static str,
+    key: &'r str,
+    before: Option<&'r str>,
+    after: Option<&'r str>,
+}
+
+impl<'r> Change<'r> {
+    /// The change `action` of a record from `before` to `after`, one of which there is.
+    fn new(action: &'static str, before: Option<&'r Record>, after: Option<&'r Record>) -> Self {
+        Self {
+            action,
+            key: before.or(after).map(|record| record.key.as_str()).unwrap_or_default(),
+            before: before.map(|record| record.logged.as_str()),
+            after: after.map(|record| record.logged.as_str()),
+        }
+    }
+}
+
+/// What an agent is told of `error`: what the database says of its values, and of nothing else.
+fn failed(error: sqlx::Error) -> String {
+    if let Some(told) = error.as_database_error().and_then(sql::told) {
+        return told;
+    }
+    eprintln!("error: the MCP server: {error}");
+    "the database failed".to_owned()
+}
+
 impl Table {
     fn keys(&self) -> impl Iterator<Item = &'static Column> {
         self.columns.iter().filter(|column| column.key)
+    }
+
+    /// The columns a list is sorted by: the key, or all that can be when there is none.
+    fn ordered(&self) -> impl Iterator<Item = &'static Column> {
+        let keyed = self.keys().next().is_some();
+        self.columns
+            .iter()
+            .filter(move |column| column.key || (!keyed && !matches!(column.kind, Kind::Json)))
     }
 
     /// The tool that does `verb`, as `tools/list` gives it.
@@ -508,58 +582,17 @@ impl Table {
         })
     }
 
-    /// The columns of a select of the records `t`: each as the agent reads it, `shown`, its values cut after `most`
-    /// characters; as the audit log keeps it, `logged`; and its key as the log writes it, `key`.
-    fn selected(&self, most: usize) -> String {
-        let shown: Vec<String> = self.columns.iter().map(|column| column.shown(most)).collect();
-        let logged: Vec<String> = self
-            .columns
-            .iter()
-            .map(|column| format!("t.{0}::text as {0}", column.sql))
-            .collect();
-        let key: Vec<String> = self
-            .keys()
-            .map(|column| {
-                let text = format!("t.{}::text", column.sql);
-                if self.keys().count() > 1 {
-                    format!(r"replace(replace({text}, '\', '\\'), ',', '\,')")
-                } else {
-                    text
-                }
-            })
-            .collect();
-        let key = if key.is_empty() { "''".to_owned() } else { key.join(" || ',' || ") };
-        format!(
-            "(select to_jsonb(r) from (select {}) r) as shown, \
-             (select to_jsonb(r) from (select {}) r)::text as logged, {key} as key",
-            shown.join(", "),
-            logged.join(", ")
-        )
-    }
-
-    /// The select of the records, before its conditions.
-    fn select(&self) -> QueryBuilder<'static, Postgres> {
-        QueryBuilder::new(format!("select {} from {} t", self.selected(MAX_READ), self.sql))
-    }
-
-    /// Adds to `sql` the condition that keeps the record whose key `arguments` give, which hold nothing else but the
-    /// columns `others` takes.
-    fn of_key(
-        &self,
-        sql: &mut QueryBuilder<'static, Postgres>,
-        arguments: &Map<String, Value>,
-        others: fn(&Column) -> bool,
-    ) -> Result<(), String> {
+    /// The key `arguments` give, which hold nothing else but the columns `others` takes.
+    fn key(&self, arguments: &Map<String, Value>, others: fn(&Column) -> bool) -> Result<Values, String> {
         self.only(arguments, |column| column.key || others(column))?;
-        for (n, column) in self.keys().enumerate() {
+        let mut key = Vec::new();
+        for column in self.keys() {
             let value = arguments
                 .get(column.name)
                 .ok_or_else(|| format!("{} is missing", column.name))?;
-            sql.push(if n == 0 { " where " } else { " and " });
-            sql.push(format!("t.{} = ", column.sql));
-            column.bind(sql, column.text(value, false)?);
+            key.push((column, column.text(value, false)?));
         }
-        Ok(())
+        Ok(key)
     }
 
     /// Refuses `arguments` that are not of the columns `takes` takes.
@@ -572,22 +605,8 @@ impl Table {
         Ok(())
     }
 
-    /// The record whose key `arguments` give, kept as it is until the transaction ends.
-    async fn locked(
-        &self,
-        transaction: &mut Transaction<'_, Postgres>,
-        arguments: &Map<String, Value>,
-        others: fn(&Column) -> bool,
-    ) -> Result<PgRow, String> {
-        let mut sql = self.select();
-        self.of_key(&mut sql, arguments, others)?;
-        sql.push(" for update of t");
-        let row = sql.build().fetch_optional(&mut **transaction).await.map_err(failed)?;
-        row.ok_or_else(|| NO_RECORD.to_owned())
-    }
-
-    /// The insert of the record of `arguments`, which gives it.
-    fn insert(&self, arguments: &Map<String, Value>) -> Result<QueryBuilder<'static, Postgres>, String> {
+    /// The values of the record of `arguments`, to create.
+    fn created(&self, arguments: &Map<String, Value>) -> Result<Values, String> {
         self.only(arguments, |column| column.written)?;
         if let Some(missing) = self
             .columns
@@ -596,54 +615,33 @@ impl Table {
         {
             return Err(format!("{} is missing", missing.name));
         }
-        let mut given = Vec::new();
-        for column in self.columns {
-            if let Some(value) = arguments.get(column.name) {
-                given.push((column, column.text(value, !column.filled)?));
-            }
-        }
-        let mut sql = QueryBuilder::new(format!("with w as (insert into {}", self.sql));
-        if given.is_empty() {
-            sql.push(" default values");
-        } else {
-            let names: Vec<&str> = given.iter().map(|(column, _)| column.sql).collect();
-            sql.push(format!(" ({}) values (", names.join(", ")));
-            for (n, (column, text)) in given.into_iter().enumerate() {
-                if n > 0 {
-                    sql.push(", ");
-                }
-                column.bind(&mut sql, text);
-            }
-            sql.push(")");
-        }
-        sql.push(format!(" returning *) select {} from w t", self.selected(MAX_READ)));
-        Ok(sql)
+        self.values(arguments, |_| true)
     }
 
-    /// The update of the record whose key `arguments` give with their other columns, which gives it.
-    fn update(&self, arguments: &Map<String, Value>) -> Result<QueryBuilder<'static, Postgres>, String> {
-        let mut sql = QueryBuilder::new(format!("with w as (update {} as t set ", self.sql));
-        let mut changed = false;
-        for column in self.columns.iter().filter(|column| column.written && !column.key) {
-            if let Some(value) = arguments.get(column.name) {
-                sql.push(if changed { ", " } else { "" });
-                sql.push(format!("{} = ", column.sql));
-                column.bind(&mut sql, column.text(value, !column.filled)?);
-                changed = true;
-            }
-        }
-        if !changed {
+    /// The values `arguments` change, besides the key.
+    fn changed(&self, arguments: &Map<String, Value>) -> Result<Values, String> {
+        let values = self.values(arguments, |column| column.written && !column.key)?;
+        if values.is_empty() {
             return Err("there is no column to change".to_owned());
         }
-        self.of_key(&mut sql, arguments, |column| column.written && !column.key)?;
-        sql.push(format!(" returning t.*) select {} from w t", self.selected(MAX_READ)));
-        Ok(sql)
+        Ok(values)
+    }
+
+    /// The values `arguments` have of the columns `takes` takes.
+    fn values(&self, arguments: &Map<String, Value>, takes: impl Fn(&Column) -> bool) -> Result<Values, String> {
+        let mut values = Vec::new();
+        for column in self.columns.iter().filter(|column| takes(column)) {
+            if let Some(value) = arguments.get(column.name) {
+                values.push((column, column.text(value, !column.filled)?));
+            }
+        }
+        Ok(values)
     }
 
     /// The records `arguments` ask for.
     async fn list(
         &self,
-        transaction: &mut Transaction<'_, Postgres>,
+        connection: &mut sqlx::PgConnection,
         arguments: &Map<String, Value>,
     ) -> Result<Value, String> {
         if let Some(name) = arguments
@@ -661,60 +659,37 @@ impl Table {
         };
         let limit = number("limit", ROWS, 1, MAX_ROWS)?;
         let offset = number("offset", 0, 0, MAX_OFFSET)?;
-        let mut sql = QueryBuilder::new(format!("select {} from {} t where true", self.selected(MAX_LISTED), self.sql));
-        match arguments.get("search") {
-            None | Some(Value::Null) => {}
+        let search = match arguments.get("search") {
+            None | Some(Value::Null) => None,
             Some(Value::String(search)) if search.chars().count() <= MAX_SEARCH => {
                 let pattern = search.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
-                let pattern = format!("%{pattern}%");
-                sql.push(" and (false");
-                for column in self.columns.iter().filter(|column| matches!(column.kind, Kind::Text)) {
-                    sql.push(format!(" or t.{}::text ilike ", column.sql));
-                    sql.push_bind(pattern.clone());
-                }
-                sql.push(")");
+                Some(format!("%{pattern}%"))
             }
             Some(_) => return Err(format!("search is not a text of up to {MAX_SEARCH} characters")),
-        }
+        };
+        let mut compared = Vec::new();
         match arguments.get("where") {
             None | Some(Value::Null) => {}
             Some(Value::Object(values)) => {
                 self.only(values, |column| !matches!(column.kind, Kind::Json))?;
                 for column in self.columns {
-                    let Some(value) = values.get(column.name) else {
-                        continue;
-                    };
-                    sql.push(format!(" and t.{}", column.sql));
-                    match column.text(value, true)? {
-                        None => {
-                            sql.push(" is null");
-                        }
-                        text => {
-                            sql.push(" = ");
-                            column.bind(&mut sql, text);
-                        }
+                    if let Some(value) = values.get(column.name) {
+                        compared.push((column, column.text(value, true)?));
                     }
                 }
             }
             Some(_) => return Err("where is not an object".to_owned()),
         }
-        let keyed = self.keys().next().is_some();
-        let order: Vec<String> = self
-            .columns
-            .iter()
-            .filter(|column| column.key || (!keyed && !matches!(column.kind, Kind::Json)))
-            .map(|column| format!("t.{}", column.sql))
-            .collect();
-        if !order.is_empty() {
-            sql.push(format!(" order by {}", order.join(", ")));
-        }
-        sql.push(format!(" limit {} offset {offset}", limit + 1));
-        let rows = sql.build().fetch_all(&mut **transaction).await.map_err(failed)?;
-        let more = rows.len() as u64 > limit;
-        let mut records = Vec::new();
-        for row in rows.iter().take(limit as usize) {
-            records.push(cut(row, MAX_LISTED)?);
-        }
+        let listed = Listed {
+            search,
+            values: compared,
+            limit: limit + 1,
+            offset,
+        };
+        let mut found = sql::list(connection, self, listed).await.map_err(failed)?;
+        let more = found.len() as u64 > limit;
+        found.truncate(limit as usize);
+        let records: Vec<Value> = found.into_iter().map(|record| record.given(MAX_LISTED)).collect();
         let mut given = json!({ "records": records });
         if more {
             given["next_offset"] = json!(offset + limit);
@@ -765,20 +740,6 @@ impl Column {
         Value::Object(schema)
     }
 
-    /// Its value of the record `t`, cut after one character more than `most`, which tells it was.
-    fn shown(&self, most: usize) -> String {
-        let (sql, most) = (self.sql, most + 1);
-        match self.kind {
-            Kind::Text => format!("left(t.{sql}::text, {most}) as {sql}"),
-            Kind::Decimal => format!("t.{sql}::text as {sql}"),
-            Kind::Json => format!(
-                "case when length(t.{sql}::text) >= {most} then to_jsonb(left(t.{sql}::text, {most})) \
-                 else to_jsonb(t.{sql}) end as {sql}"
-            ),
-            _ => format!("t.{sql} as {sql}"),
-        }
-    }
-
     /// `value`, of an agent, as the text the database reads it from, none for null; refused when it is not of its
     /// kind, is too long, or is null or blank where it may not be.
     fn text(&self, value: &Value, nullable: bool) -> Result<Option<String>, String> {
@@ -787,7 +748,7 @@ impl Column {
         }
         let fits = match self.kind {
             Kind::Bool => value.is_boolean(),
-            Kind::Integer => value.is_i64(),
+            Kind::Integer => value.is_i64() || value.is_u64(),
             Kind::Float => value.is_number(),
             Kind::Decimal => value.is_number() || value.is_string(),
             Kind::Json => true,
@@ -810,81 +771,4 @@ impl Column {
         }
         Ok(Some(text))
     }
-
-    /// Adds to `sql` the value `text` of the column.
-    fn bind(&self, sql: &mut QueryBuilder<'static, Postgres>, text: Option<String>) {
-        sql.push("cast(");
-        sql.push_bind(text);
-        sql.push(format!("::text as {})", self.cast));
-    }
-}
-
-/// The record of `row`, as a tool gives it.
-fn read(row: &PgRow) -> Result<Value, String> {
-    cut(row, MAX_READ)
-}
-
-/// The record of `row`, its values cut after `most` characters, and the names of those that were.
-fn cut(row: &PgRow, most: usize) -> Result<Value, String> {
-    let mut record: Value = row.try_get("shown").map_err(failed)?;
-    let mut names = Vec::new();
-    for (name, value) in record.as_object_mut().into_iter().flatten() {
-        if let Value::String(text) = value
-            && let Some((at, _)) = text.char_indices().nth(most)
-        {
-            text.truncate(at);
-            names.push(json!(name));
-        }
-    }
-    Ok(if names.is_empty() {
-        json!({ "record": record })
-    } else {
-        json!({ "record": record, "cut": names })
-    })
-}
-
-/// Writes the change `action` of a record of `table`, from `before` to `after`, by an agent of `role`, into the audit
-/// log.
-async fn log(
-    transaction: &mut Transaction<'_, Postgres>,
-    role: &str,
-    table: &Table,
-    action: &str,
-    before: Option<&PgRow>,
-    after: Option<&PgRow>,
-) -> Result<(), String> {
-    let text = |row: Option<&PgRow>, name: &str| -> Result<Option<String>, String> {
-        row.map(|row| row.try_get(name)).transpose().map_err(failed)
-    };
-    sqlx::query(&format!(
-        "insert into {} (changed_at, changed_by, changed_table, changed_key, action, before, after) \
-         values (cast(current_timestamp as text), $1, $2, $3, $4, $5, $6)",
-        crate::audit::LOG
-    ))
-    .bind(format!("mcp:{role}"))
-    .bind(table.sql)
-    .bind(text(before.or(after), "key")?)
-    .bind(action)
-    .bind(text(before, "logged")?)
-    .bind(text(after, "logged")?)
-    .execute(&mut **transaction)
-    .await
-    .map_err(failed)?;
-    Ok(())
-}
-
-/// What an agent is told of `error`: what the database says of its values, and of nothing else.
-fn failed(error: sqlx::Error) -> String {
-    if let Some(error) = error.as_database_error() {
-        match error.code().as_deref() {
-            // Wrong values, broken constraints, and what a trigger raises.
-            Some(code) if code.starts_with("22") || code.starts_with("23") || code == "P0001" => {
-                return error.message().to_owned();
-            }
-            Some("57014") => return "the database took too long".to_owned(),
-            _ => {}
-        }
-    }
-    eprintln!("error: the MCP server: {error}");
-    "the database failed".to_owned()
 }
