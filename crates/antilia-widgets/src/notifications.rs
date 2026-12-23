@@ -252,7 +252,7 @@ pub trait NotifyExt {
     /// as [`EventContext::call`] does, unless the handler sends the browser elsewhere.
     fn notify_with(&mut self, notification: Notification);
 
-    /// Shows `notification` in the [`Notifications`] `component`, named by its path or its [`Handle`](bails::Handle)
+    /// Shows `notification` in the [`Notifications`] `component`, named by its path or its [`Handle`]
     /// (#1377) as [`EventContext::add`] takes it, in place of the page's: the server writes it in the Ajax answer,
     /// which renders that component again (#478).
     fn notify_in(&mut self, component: impl Named, notification: Notification);
@@ -650,7 +650,7 @@ impl<S> Notifications<S> {
 
     /// The same, showing as notifications the feedback messages of `component` and of every component in it, as
     /// [`FeedbackPanel::within`](bails::FeedbackPanel::within) does: `feedback_within("form")`. It is named by its path
-    /// from the parent of the notifications, or by its [`Handle`](bails::Handle), the nearest to them that carries it
+    /// from the parent of the notifications, or by its [`Handle`], the nearest to them that carries it
     /// (#1377).
     pub fn feedback_within(mut self, component: impl Named) -> Self {
         self.feedback = Some(Feedback::Within(component.address()));
