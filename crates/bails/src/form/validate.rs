@@ -553,20 +553,37 @@ pub fn validate_within<T: ?Sized>(
     cx: &PageContext<'_>,
     prefix: &str,
 ) -> Result<(), ValidationError> {
+    let prefix = prefix.to_owned();
+    validate_changing(validator, value, cx, move |error| error.within(&prefix))
+}
+
+/// Asks `validator` about `value`, its error changed by `change`, also when it [awaits](Awaiting) (#1552): for a field
+/// that writes what its validators' errors tell in a way of its own, as the moments on the clock of its time zone.
+///
+/// ```
+/// use bails::PageContext;
+/// use bails::form::{ValidationError, Validator, validate_changing};
+///
+/// fn check(validator: &dyn Validator<u32>, seats: u32, cx: &PageContext<'_>) -> Result<(), ValidationError> {
+///     validate_changing(validator, &seats, cx, |error| error.with("unit", "seats"))
+/// }
+/// ```
+pub fn validate_changing<T: ?Sized>(
+    validator: &dyn Validator<T>,
+    value: &T,
+    cx: &PageContext<'_>,
+    change: impl Fn(ValidationError) -> ValidationError + Clone + Send + 'static,
+) -> Result<(), ValidationError> {
     let own = Later::default();
-    validator
-        .validate_in(value, &cx.with_later(&own))
-        .map_err(|error| error.within(prefix))?;
+    validator.validate_in(value, &cx.with_later(&own)).map_err(&change)?;
     let checks = own.take();
     if checks.is_empty() {
         return Ok(());
     }
     let later = cx.later().ok_or_else(not_awaited)?;
     for check in checks {
-        let prefix = prefix.to_owned();
-        later.add(Box::pin(
-            async move { check.await.map_err(|error| error.within(&prefix)) },
-        ));
+        let change = change.clone();
+        later.add(Box::pin(async move { check.await.map_err(change) }));
     }
     Ok(())
 }
