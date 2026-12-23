@@ -72,7 +72,7 @@ use bails::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::calendar::{Calendar, Moment};
+use crate::calendar::{Calendar, Moment, TextOf};
 use crate::input::{self, Configure, Control, ControlAttributes};
 use crate::look::{Look, Part};
 use crate::{assets, modules};
@@ -376,11 +376,7 @@ fn own_locale(options: &DatePickerOptions) -> Result<Option<Language>> {
 }
 
 /// The calendar of `options`' locale (#457), else of the page's language and the region of `locale`, the request's (#375).
-fn calendar_of(
-    text: impl Fn(&str, Option<&Args>) -> Result<String>,
-    locale: &Language,
-    options: &DatePickerOptions,
-) -> Result<Calendar> {
+fn calendar_of(text: &TextOf<'_>, locale: &Language, options: &DatePickerOptions) -> Result<Calendar> {
     let own = own_locale(options)?;
     let region = own.as_ref().unwrap_or(locale);
     let mut calendar = Calendar::of(text, region, options.first_day_of_week, options.hour12)?;
@@ -484,7 +480,7 @@ pub(crate) fn render_picker(
     let calendar = {
         let cx = &*cx;
         calendar_of(
-            |key, args| match args {
+            &|key: &str, args: Option<&Args>| match args {
                 Some(args) => cx.text_with(key, args),
                 None => cx.text(key),
             },
@@ -603,7 +599,7 @@ pub(crate) fn written(moment: &Moment, time: bool, options: &DatePickerOptions) 
         .and_then(|request| {
             let locale = request.locale().clone();
             calendar_of(
-                |key, args| match args {
+                &|key: &str, args: Option<&Args>| match args {
                     Some(args) => request.text_with(key, args),
                     None => request.text(key),
                 },

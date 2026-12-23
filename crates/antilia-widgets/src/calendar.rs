@@ -147,11 +147,14 @@ pub(crate) struct Calendar {
     pub(crate) years_title: String,
 }
 
+/// Finds a text by its key, with its arguments, if any.
+pub(crate) type TextOf<'a> = dyn Fn(&str, Option<&Args>) -> Result<String> + 'a;
+
 impl Calendar {
     /// The calendar of `locale`, its texts found by `text`, a key with its arguments, if any; with the first day of the
     /// week and the clock of `first_day` and `hour12` when they are given, else of the locale's region.
     pub(crate) fn of(
-        text: impl Fn(&str, Option<&Args>) -> Result<String>,
+        text: &TextOf<'_>,
         locale: &Language,
         first_day: Option<u8>,
         hour12: Option<bool>,
@@ -389,7 +392,7 @@ mod tests {
             ("fa-IR", 6, false),
             ("dv-MV", 5, false),
         ] {
-            let calendar = Calendar::of(english, &locale(tag), None, None).unwrap();
+            let calendar = Calendar::of(&english, &locale(tag), None, None).unwrap();
             assert_eq!((calendar.first_day, calendar.hour12), (first, hour12), "{tag}");
         }
     }
@@ -403,7 +406,7 @@ mod tests {
             ("fa", 6, false),
             ("und", 1, false),
         ] {
-            let calendar = Calendar::of(english, &locale(tag), None, None).unwrap();
+            let calendar = Calendar::of(&english, &locale(tag), None, None).unwrap();
             assert_eq!((calendar.first_day, calendar.hour12), (first, hour12), "{tag}");
         }
     }
@@ -412,7 +415,7 @@ mod tests {
     fn a_locale_of_its_own_writes_the_calendar() {
         let of = |tag: &str| {
             let locale = locale(tag);
-            Calendar::of(english, &locale, None, None)
+            Calendar::of(&english, &locale, None, None)
                 .and_then(|calendar| calendar.in_locale(&locale))
                 .unwrap()
         };
@@ -524,7 +527,7 @@ mod tests {
 
     #[test]
     fn the_english_calendar_writes_dates_as_the_united_states_do() {
-        let calendar = Calendar::of(english, &locale("en"), None, None).unwrap();
+        let calendar = Calendar::of(&english, &locale("en"), None, None).unwrap();
         assert_eq!((calendar.first_day, calendar.hour12), (0, true));
         assert_eq!(calendar.months[0], "January");
         assert_eq!(calendar.weekdays_short[6], "Sat");
@@ -539,11 +542,11 @@ mod tests {
 
         let midnight = Moment::parse("2027-01-05T00:30", true).unwrap();
         assert_eq!(calendar.format(&midnight, true), "01/05/2027, 12:30 AM");
-        let british = Calendar::of(english, &locale("en-GB"), None, None).unwrap();
+        let british = Calendar::of(&english, &locale("en-GB"), None, None).unwrap();
         assert_eq!((british.first_day, british.hour12), (1, false));
         assert_eq!(british.format(&moment, true), "01/05/2027, 14:05");
-        let overridden = Calendar::of(english, &locale("en"), Some(1), Some(false)).unwrap();
+        let overridden = Calendar::of(&english, &locale("en"), Some(1), Some(false)).unwrap();
         assert_eq!((overridden.first_day, overridden.hour12), (1, false));
-        assert!(Calendar::of(english, &locale("en"), Some(7), None).is_err());
+        assert!(Calendar::of(&english, &locale("en"), Some(7), None).is_err());
     }
 }

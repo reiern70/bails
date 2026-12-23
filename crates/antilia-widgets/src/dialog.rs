@@ -596,120 +596,21 @@ where
     /// Renders the dialog into the element of `tag`, its content the body of `body`: the same markup, but a
     /// [`ConfirmDiscard`]'s own.
     fn render_in(&self, tag: &Markup, body: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        if !tag.has_body() {
-            let name = tag.element().map_or("", |element| element.name());
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!(
-                    "a Dialog needs an element with a body, but <{name}> at {} has none",
-                    tag.location()
-                ),
-            ));
-        }
-        let dialog = self.state.get(state).cloned().unwrap_or_default();
-        let options = &self.options;
-        let asks = self.closing.is_some() || matches!(self.discard, Discard::Asks(_));
-        cx.append_attribute("class", THEME_CLASS, " ");
-        cx.set_attribute(HOST, &dialog.opened.to_string());
-        if cx.is_enabled() {
-            let events: &[&str] = if asks {
-                &[CLOSE_EVENT, CLOSING_EVENT]
-            } else {
-                &[CLOSE_EVENT]
-            };
-            for event in events {
-                let url = cx.event_url(event);
-                cx.set_attribute(format!("{}{event}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
-            }
-        }
-        if dialog.open {
-            for (flag, on) in [
-                ("data-close-on-escape", options.close_on_escape),
-                ("data-close-on-click", options.close_on_click),
-                ("data-trap-focus", options.trap_focus),
-                ("data-close-on-request", asks),
-            ] {
-                if on {
-                    cx.set_flag(flag);
-                }
-            }
-            if let Some(width) = &options.width {
-                cx.set_attribute("data-width", width);
-            }
-            let label = cx.text("antilia-dialog-close").unwrap_or_else(|_| "Close".to_owned());
-            cx.set_attribute("data-close-label", &label);
-        }
-        // Named by its title (#437): the id the template gave it, else one the dialog writes on it.
-        let (labelled_by, title) = match (&options.labelled_by, dialog.open) {
-            (Some(id), _) => (Some(id.clone()), None),
-            (None, true) => match self.title(body) {
-                Some(title) => match title.id() {
-                    Some(id) if !id.is_empty() && !id.contains('&') => (Some(id.to_owned()), None),
-                    Some(_) => (None, None),
-                    None => match cx.markup_id(tag) {
-                        Some(id) => (Some(format!("{id}-title")), Some(title)),
-                        None => (None, None),
-                    },
-                },
-                None => (None, None),
-            },
-            (None, false) => (None, None),
-        };
-        let name = match (&self.name, dialog.open) {
-            (Some(name), true) => Some(name(state, cx)?),
+        let confirm = match &self.discard {
+            Discard::Asks(confirm) => Some(&**confirm),
             _ => None,
         };
-        cx.open_tag(tag);
-        if dialog.open {
-            let look = self.look.get(state, cx);
-            let mut class = match options.size {
-                Some(size) => look.classes(&[Part::DIALOG, size.part()]),
-                None => look.classes(&[Part::DIALOG]),
-            };
-            for (name, on) in [
-                ("modal-dialog-draggable", options.draggable),
-                ("modal-dialog-foldable", options.foldable),
-                ("modal-dialog-sized", options.size.is_some() || options.width.is_some()),
-            ] {
-                if on {
-                    class.push(' ');
-                    class.push_str(name);
-                }
-            }
-            let out = cx.out();
-            out.markup("<div");
-            out.attribute("class", &look.classes(&[Part::DIALOG_OVERLAY]));
-            if options.top_layer {
-                out.markup(" popover=\"manual\"");
-            }
-            out.markup("><div");
-            out.attribute("class", &class);
-            out.markup(" role=\"dialog\" aria-modal=\"true\"");
-            if options.trap_focus {
-                out.markup(" tabindex=\"0\"");
-            }
-            if let Some(id) = &labelled_by {
-                out.attribute("aria-labelledby", id);
-            }
-            if let Some(name) = &name {
-                out.attribute("aria-label", name);
-            }
-            out.markup("><div");
-            out.attribute("class", &look.classes(&[Part::DIALOG_CONTENT]));
-            out.markup(">");
-            match (&title, &labelled_by) {
-                (Some(title), Some(id)) => {
-                    cx.render_body_with_attribute(body, &self.children, state, title, ("id", id))?;
-                }
-                _ => cx.render_body(body, &self.children, state)?,
-            }
-            cx.out().markup("</div></div></div>");
-            if let Discard::Asks(confirm) = &self.discard {
-                cx.render_child(ASK, &**confirm, confirm_markup(), state)?;
-            }
-        }
-        cx.close_tag(tag);
-        Ok(())
+        let drawn = Drawn {
+            dialog: self.state.get(state).cloned().unwrap_or_default(),
+            options: &self.options,
+            asks: self.closing.is_some() || confirm.is_some(),
+            title: &|| self.title(body),
+            name: self.name.as_ref(),
+            look: &self.look,
+            children: &self.children,
+            confirm,
+        };
+        drawn.render(tag, body, state, cx)
     }
 
     /// The component `id` of the dialog's content in `body`, or the confirm it asks in, while it is open.
@@ -805,6 +706,139 @@ where
                 }
             }
         }
+    }
+}
+
+/// What a [`Dialog`] renders, without the types of its lens and its children, so that a program compiles it once for the
+/// state (#1256).
+struct Drawn<'a, S> {
+    dialog: DialogState,
+    options: &'a Options,
+    /// Whether the server is asked before it closes.
+    asks: bool,
+    title: &'a dyn Fn() -> Option<StaticElement>,
+    name: Option<&'a Name<S>>,
+    look: &'a WidgetLook<S>,
+    children: &'a dyn Children<S>,
+    confirm: Option<&'a dyn Asker<S>>,
+}
+
+impl<S> Drawn<'_, S> {
+    fn render(&self, tag: &Markup, body: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        if !tag.has_body() {
+            let name = tag.element().map_or("", |element| element.name());
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "a Dialog needs an element with a body, but <{name}> at {} has none",
+                    tag.location()
+                ),
+            ));
+        }
+        let Self {
+            dialog, options, asks, ..
+        } = self;
+        cx.append_attribute("class", THEME_CLASS, " ");
+        cx.set_attribute(HOST, &dialog.opened.to_string());
+        if cx.is_enabled() {
+            let events: &[&str] = if *asks {
+                &[CLOSE_EVENT, CLOSING_EVENT]
+            } else {
+                &[CLOSE_EVENT]
+            };
+            for event in events {
+                let url = cx.event_url(event);
+                cx.set_attribute(format!("{}{event}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
+            }
+        }
+        if dialog.open {
+            for (flag, on) in [
+                ("data-close-on-escape", options.close_on_escape),
+                ("data-close-on-click", options.close_on_click),
+                ("data-trap-focus", options.trap_focus),
+                ("data-close-on-request", *asks),
+            ] {
+                if on {
+                    cx.set_flag(flag);
+                }
+            }
+            if let Some(width) = &options.width {
+                cx.set_attribute("data-width", width);
+            }
+            let label = cx.text("antilia-dialog-close").unwrap_or_else(|_| "Close".to_owned());
+            cx.set_attribute("data-close-label", &label);
+        }
+        // Named by its title (#437): the id the template gave it, else one the dialog writes on it.
+        let (labelled_by, title) = match (&options.labelled_by, dialog.open) {
+            (Some(id), _) => (Some(id.clone()), None),
+            (None, true) => match (self.title)() {
+                Some(title) => match title.id() {
+                    Some(id) if !id.is_empty() && !id.contains('&') => (Some(id.to_owned()), None),
+                    Some(_) => (None, None),
+                    None => match cx.markup_id(tag) {
+                        Some(id) => (Some(format!("{id}-title")), Some(title)),
+                        None => (None, None),
+                    },
+                },
+                None => (None, None),
+            },
+            (None, false) => (None, None),
+        };
+        let name = match (self.name, dialog.open) {
+            (Some(name), true) => Some(name(state, cx)?),
+            _ => None,
+        };
+        cx.open_tag(tag);
+        if dialog.open {
+            let look = self.look.get(state, cx);
+            let mut class = match options.size {
+                Some(size) => look.classes(&[Part::DIALOG, size.part()]),
+                None => look.classes(&[Part::DIALOG]),
+            };
+            for (name, on) in [
+                ("modal-dialog-draggable", options.draggable),
+                ("modal-dialog-foldable", options.foldable),
+                ("modal-dialog-sized", options.size.is_some() || options.width.is_some()),
+            ] {
+                if on {
+                    class.push(' ');
+                    class.push_str(name);
+                }
+            }
+            let out = cx.out();
+            out.markup("<div");
+            out.attribute("class", &look.classes(&[Part::DIALOG_OVERLAY]));
+            if options.top_layer {
+                out.markup(" popover=\"manual\"");
+            }
+            out.markup("><div");
+            out.attribute("class", &class);
+            out.markup(" role=\"dialog\" aria-modal=\"true\"");
+            if options.trap_focus {
+                out.markup(" tabindex=\"0\"");
+            }
+            if let Some(id) = &labelled_by {
+                out.attribute("aria-labelledby", id);
+            }
+            if let Some(name) = &name {
+                out.attribute("aria-label", name);
+            }
+            out.markup("><div");
+            out.attribute("class", &look.classes(&[Part::DIALOG_CONTENT]));
+            out.markup(">");
+            match (&title, &labelled_by) {
+                (Some(title), Some(id)) => {
+                    cx.render_body_with_attribute(body, self.children, state, title, ("id", id))?;
+                }
+                _ => cx.render_body(body, self.children, state)?,
+            }
+            cx.out().markup("</div></div></div>");
+            if let Some(confirm) = self.confirm {
+                cx.render_child(ASK, confirm, confirm_markup(), state)?;
+            }
+        }
+        cx.close_tag(tag);
+        Ok(())
     }
 }
 
