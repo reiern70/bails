@@ -1,6 +1,6 @@
 //! LanguageTool as a proofreader of the rich text editor (#570): the form of its `POST /v2/check`, the texts joined by
 //! blank lines, and its answer read back into the issues of each text; posted by a client of the application's, or,
-//! with the feature `languagetool`, by the crate's own over plain HTTP to a server of the application's.
+//! with the feature `languagetool`, by the crate's own over HTTP or HTTPS.
 
 use std::fmt::Write as _;
 use std::io;
@@ -243,8 +243,8 @@ fn encode(value: &str, out: &mut String) {
     }
 }
 
-/// What posts the form of LanguageTool: the application's own client, of HTTPS for its public server, or, with the
-/// feature `languagetool`, [`LanguageToolHttp`].
+/// What posts the form of LanguageTool: the application's own client, or, with the feature `languagetool`,
+/// [`LanguageToolHttp`].
 pub trait LanguageToolClient: Send + Sync + 'static {
     /// Posts `body`, `application/x-www-form-urlencoded; charset=UTF-8`, to `url`, accepting JSON, waiting `timeout`
     /// at most: the status and the body of the answer.
@@ -302,21 +302,29 @@ pub use client::LanguageToolHttp;
 #[cfg(feature = "languagetool")]
 mod client {
     use std::io;
+    use std::sync::{Arc, OnceLock};
     use std::time::Duration;
 
     use bails::BoxFuture;
     use bytes::Bytes;
     use http_body_util::{BodyExt, Full, Limited};
     use hyper_util::rt::TokioIo;
+    use tokio::io::{AsyncRead, AsyncWrite};
     use tokio::net::TcpStream;
+    use tokio_rustls::TlsConnector;
+    use tokio_rustls::rustls::crypto::{CryptoProvider, ring};
+    use tokio_rustls::rustls::pki_types::ServerName;
+    use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
     use super::LanguageToolClient;
 
     /// The most bytes of an answer of LanguageTool's read.
     const MOST_ANSWER: usize = 4 * 1024 * 1024;
 
-    /// A client of plain HTTP/1.1, for a server of LanguageTool's of the application's own, `http://host:port/v2/check`
-    /// on its network; a server of HTTPS, such as the public one, takes a client of the application's.
+    /// A client of HTTP/1.1, over TLS for an address of `https://`, such as that of the
+    /// [public server](super::LANGUAGETOOL_PUBLIC_API), whose certificate is checked against those the system trusts,
+    /// or those of the file `SSL_CERT_FILE` names. The cryptography is that of the process's default provider of
+    /// rustls, or ring's.
     #[derive(Clone, Copy, Debug, Default)]
     pub struct LanguageToolHttp;
 
@@ -335,19 +343,72 @@ mod client {
         }
     }
 
+    fn invalid(what: &'static str) -> io::Error {
+        io::Error::new(io::ErrorKind::InvalidInput, what)
+    }
+
     async fn post(url: &str, body: String) -> io::Result<(u16, Vec<u8>)> {
         let uri: http::Uri = url.parse().map_err(io::Error::other)?;
-        if uri.scheme_str() != Some("http") {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "LanguageToolHttp speaks plain HTTP alone",
-            ));
-        }
+        let secure = match uri.scheme_str() {
+            Some("http") => false,
+            Some("https") => true,
+            _ => return Err(invalid("an address of LanguageTool is of http or https")),
+        };
         let host = uri
             .host()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "an address of LanguageTool has a host"))?;
-        let port = uri.port_u16().unwrap_or(80);
-        let stream = TcpStream::connect((host, port)).await?;
+            .ok_or_else(|| invalid("an address of LanguageTool has a host"))?;
+        // an address of IPv6 is in brackets
+        let name = host.trim_start_matches('[').trim_end_matches(']');
+        let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
+        if !secure {
+            return exchange(TcpStream::connect((name, port)).await?, &uri, body).await;
+        }
+        let server = ServerName::try_from(name.to_owned()).map_err(io::Error::other)?;
+        let connector = TlsConnector::from(tls().await?);
+        let stream = TcpStream::connect((name, port)).await?;
+        exchange(connector.connect(server, stream).await?, &uri, body).await
+    }
+
+    /// The TLS of the requests, made once; tried again while the system gives no certificates.
+    async fn tls() -> io::Result<Arc<ClientConfig>> {
+        static TLS: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+        if let Some(config) = TLS.get() {
+            return Ok(Arc::clone(config));
+        }
+        // the certificates are read from files
+        let config = tokio::task::spawn_blocking(tls_config)
+            .await
+            .map_err(io::Error::other)??;
+        Ok(Arc::clone(TLS.get_or_init(|| Arc::new(config))))
+    }
+
+    fn tls_config() -> io::Result<ClientConfig> {
+        let found = rustls_native_certs::load_native_certs();
+        let mut roots = RootCertStore::empty();
+        roots.add_parsable_certificates(found.certs);
+        if roots.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "the system trusts no certificates, which HTTPS to LanguageTool needs",
+            ));
+        }
+        // deprecated for having no post-quantum exchange, which an application gets by installing a provider that has
+        #[allow(deprecated)]
+        let provider = CryptoProvider::get_default()
+            .cloned()
+            .unwrap_or_else(|| Arc::new(ring::default_provider()));
+        Ok(ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(io::Error::other)?
+            .with_root_certificates(roots)
+            .with_no_client_auth())
+    }
+
+    /// Posts `body` to `uri` over `stream`: the status and the body of the answer.
+    async fn exchange<C>(stream: C, uri: &http::Uri, body: String) -> io::Result<(u16, Vec<u8>)>
+    where
+        C: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    {
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .map_err(io::Error::other)?;
@@ -356,7 +417,7 @@ mod client {
                 tracing::debug!("the connection to LanguageTool ended: {error}");
             }
         });
-        let authority = uri.authority().map_or(host, http::uri::Authority::as_str).to_owned();
+        let authority = uri.authority().map_or("", http::uri::Authority::as_str).to_owned();
         let request = http::Request::post(uri.path_and_query().map_or("/", http::uri::PathAndQuery::as_str))
             .header(http::header::HOST, authority)
             .header(

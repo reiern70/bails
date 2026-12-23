@@ -16,7 +16,7 @@ use bails::push::Audience;
 use bails::table::TableTextsExt;
 use bails::{App, Component, DataPage, InState, Keyed, Loaded, Mode, PageContext, Texts, lens, template};
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Tab, by_path};
+use bails_browser_tests::{Browser, Exchange, Tab, by_path};
 use serde::{Deserialize, Serialize};
 
 use crate::markup_contract;
@@ -160,6 +160,27 @@ async fn a_rows_button_greets_its_person_and_its_check_box_selects_it() {
     browser.close().await;
 }
 
+/// A line for each of `exchanges`: a link the browser followed itself is a `GET` with the event, answered with 303.
+fn requests(exchanges: &[Exchange]) -> String {
+    let line = |exchange: &Exchange| {
+        let status = exchange
+            .status
+            .map_or("unanswered".to_owned(), |status| status.as_u16().to_string());
+        let sender = if exchange.is_ajax() { "client" } else { "browser" };
+        let reload = exchange.answer.as_ref().and_then(|answer| answer.get("reload"));
+        let reload = reload.map_or(String::new(), |reload| format!(", reload: {reload}"));
+        format!(
+            "  {} {} by the {sender}: {status}{reload}",
+            exchange.method, exchange.uri
+        )
+    };
+    exchanges.iter().map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// The scripts the page loaded, each with the status of its answer, 0 when it got none.
+const SCRIPTS: &str = "performance.getEntriesByType('resource').filter((entry) => entry.initiatorType === 'script')\
+    .map((entry) => `  ${entry.name}: ${entry.responseStatus}`).join('\\n')";
+
 /// The JavaScript expression of whether the focused element is the table's element at `selector`, below the table.
 fn focused(selector: &str) -> String {
     format!("document.activeElement === document.querySelector('#bails-people {selector}')")
@@ -180,11 +201,14 @@ async fn the_focus_stays_on_the_link_that_turned_the_page_or_goes_to_the_table()
         .await;
     // The focus comes back in the task that applies the answer, so it is never late; a page loaded anew has lost it (#993).
     tab.run("window.turnedHere = true").await;
+    let scripts = tab.eval::<String>(SCRIPTS).await;
     tab.press("Enter").await;
     shows(&tab, 20, 21, "Showing 21 to 40 of 1000").await;
+    // The browser follows the link itself when the table's module does not take the key (#1492).
     assert!(
         tab.eval::<bool>("window.turnedHere === true").await,
-        "the page turned in place, not loaded anew"
+        "the page turned in place, not loaded anew; its scripts:\n{scripts}\nthe requests:\n{}",
+        requests(&server.exchanges())
     );
     assert!(
         tab.eval::<bool>(&focused(next)).await,

@@ -1,6 +1,6 @@
 //! LanguageTool as the rich text editor's proofreader (#570): the form posted, the answer read back into the issues of
 //! several texts by their offsets, the kinds of its rules, a failed answer, and, with the feature `languagetool`, the
-//! crate's own client of plain HTTP.
+//! crate's own client, over HTTP and HTTPS.
 
 use std::io;
 use std::sync::Mutex;
@@ -170,8 +170,15 @@ async fn the_proofreader_posts_the_form_through_its_client() {
 #[cfg(feature = "languagetool")]
 mod over_http {
     use antilia_widgets::rich_text::LanguageToolHttp;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use std::process::Command;
+    use std::sync::Arc;
+
+    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
     use tokio::net::TcpListener;
+    use tokio_rustls::TlsAcceptor;
+    use tokio_rustls::rustls::ServerConfig;
+    use tokio_rustls::rustls::crypto::ring;
+    use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
     use super::*;
 
@@ -180,36 +187,42 @@ mod over_http {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
         let address = listener.local_addr().expect("its address");
         let served = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.expect("a request");
-            let mut read = Vec::new();
-            let mut buffer = [0; 4096];
-            loop {
-                let n = stream.read(&mut buffer).await.expect("the request reads");
-                read.extend_from_slice(&buffer[..n]);
-                let text = String::from_utf8_lossy(&read).into_owned();
-                if let Some((head, rest)) = text.split_once("\r\n\r\n") {
-                    let length = head
-                        .lines()
-                        .find_map(|line| {
-                            line.to_ascii_lowercase()
-                                .strip_prefix("content-length: ")
-                                .map(str::to_owned)
-                        })
-                        .and_then(|length| length.trim().parse::<usize>().ok())
-                        .unwrap_or(0);
-                    if rest.len() >= length || n == 0 {
-                        break;
-                    }
-                }
-            }
-            let answer = format!(
-                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(answer.as_bytes()).await.expect("the answer writes");
-            String::from_utf8_lossy(&read).into_owned()
+            let (stream, _) = listener.accept().await.expect("a request");
+            serve(stream, status, body).await
         });
         (format!("http://{address}/v2/check"), served)
+    }
+
+    /// Answers the request of `stream` with `status` and `body`: the request it read.
+    async fn serve(mut stream: impl AsyncRead + AsyncWrite + Unpin, status: &str, body: &str) -> String {
+        let mut read = Vec::new();
+        let mut buffer = [0; 4096];
+        loop {
+            let n = stream.read(&mut buffer).await.expect("the request reads");
+            read.extend_from_slice(&buffer[..n]);
+            let text = String::from_utf8_lossy(&read).into_owned();
+            if let Some((head, rest)) = text.split_once("\r\n\r\n") {
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length: ")
+                            .map(str::to_owned)
+                    })
+                    .and_then(|length| length.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                if rest.len() >= length || n == 0 {
+                    break;
+                }
+            }
+        }
+        let answer = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(answer.as_bytes()).await.expect("the answer writes");
+        stream.flush().await.expect("the answer is sent");
+        String::from_utf8_lossy(&read).into_owned()
     }
 
     #[tokio::test]
@@ -242,16 +255,13 @@ mod over_http {
     }
 
     #[tokio::test]
-    async fn a_failed_answer_an_address_of_https_and_no_answer_in_time_are_errors() {
+    async fn a_failed_answer_an_address_of_another_scheme_and_no_answer_in_time_are_errors() {
         let (url, served) = server("503 Service Unavailable", "busy").await;
         let proofreader = LanguageToolProofreader::new(LanguageTool::new(&url), LanguageToolHttp);
         assert!(proofreader.check(&texts(&["a"]), None).await.is_err());
         served.await.expect("served");
-        let https = LanguageToolProofreader::new(
-            LanguageTool::new("https://api.languagetool.org/v2/check"),
-            LanguageToolHttp,
-        );
-        assert!(https.check(&texts(&["a"]), None).await.is_err());
+        let other = LanguageToolProofreader::new(LanguageTool::new("ftp://127.0.0.1/v2/check"), LanguageToolHttp);
+        assert!(other.check(&texts(&["a"]), None).await.is_err());
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
         let silent = format!("http://{}/v2/check", listener.local_addr().expect("its address"));
         let late = LanguageToolProofreader::new(
@@ -260,5 +270,64 @@ mod over_http {
         );
         assert!(late.check(&texts(&["a"]), None).await.is_err());
         drop(listener);
+    }
+
+    /// A server of HTTPS answering one request, and its certificate in PEM.
+    async fn secure_server() -> (String, String, tokio::task::JoinHandle<Option<String>>) {
+        let certified = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()]).expect("a certificate");
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der()));
+        #[allow(deprecated)]
+        let provider = Arc::new(ring::default_provider());
+        let config = ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("the provider's protocols")
+            .with_no_client_auth()
+            .with_single_cert(vec![certified.cert.der().clone()], key)
+            .expect("the certificate and its key");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let address = listener.local_addr().expect("its address");
+        let served = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("a connection");
+            let stream = TlsAcceptor::from(Arc::new(config)).accept(stream).await.ok()?;
+            Some(serve(stream, "200 OK", r#"{"matches": [{"offset": 0, "length": 3}]}"#).await)
+        });
+        (format!("https://{address}/v2/check"), certified.cert.pem(), served)
+    }
+
+    /// The client reads the certificates trusted once: the test runs itself in a process whose own are in a file.
+    #[tokio::test]
+    async fn the_client_posts_the_form_over_https_to_a_server_of_a_certificate_trusted_alone() {
+        const NAME: &str = "over_http::the_client_posts_the_form_over_https_to_a_server_of_a_certificate_trusted_alone";
+        const INNER: &str = "BAILS_TEST_LANGUAGETOOL_CERTIFICATE";
+        let Some(file) = std::env::var_os(INNER) else {
+            let file = std::env::temp_dir().join(format!("bails-languagetool-{}.pem", std::process::id()));
+            let run = Command::new(std::env::current_exe().expect("the tests"))
+                .args(["--exact", NAME])
+                .env(INNER, &file)
+                .env("SSL_CERT_FILE", &file)
+                .env_remove("SSL_CERT_DIR")
+                .output()
+                .expect("the tests run");
+            let _ = std::fs::remove_file(&file);
+            let said = String::from_utf8_lossy(&run.stdout);
+            assert!(run.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        };
+        let (url, certificate, served) = secure_server().await;
+        std::fs::write(file, certificate).expect("the certificate writes");
+        let proofreader = LanguageToolProofreader::new(LanguageTool::new(url), LanguageToolHttp);
+        let found = proofreader.check(&texts(&["Its ok"]), None).await.expect("checked");
+        assert_eq!(found[0][0].range, 0..3);
+        let request = served.await.expect("served").expect("the client trusts the server");
+        assert!(request.ends_with("\r\n\r\ntext=Its+ok&language=auto"), "{request}");
+
+        let (url, _, served) = secure_server().await;
+        let proofreader = LanguageToolProofreader::new(LanguageTool::new(url), LanguageToolHttp);
+        assert!(proofreader.check(&texts(&["a"]), None).await.is_err());
+        assert_eq!(
+            served.await.expect("served"),
+            None,
+            "a certificate not trusted is refused"
+        );
     }
 }

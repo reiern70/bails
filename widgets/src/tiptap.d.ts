@@ -52,6 +52,8 @@ declare module 'tiptap' {
 		setMeta(key: unknown, value: unknown): Transaction;
 		setSelection(selection: unknown): Transaction;
 		insertText(text: string, from?: number, to?: number): Transaction;
+		delete(from: number, to: number): Transaction;
+		scrollIntoView(): Transaction;
 	}
 
 	interface EditorState {
@@ -195,6 +197,7 @@ declare module 'tiptap' {
 
 	class TextSelection {
 		static between(anchor: unknown, head: unknown): unknown;
+		static create(doc: unknown, anchor: number, head?: number): unknown;
 	}
 
 	/** A widget of ProseMirror's, drawn at a position of the text without being of it. */

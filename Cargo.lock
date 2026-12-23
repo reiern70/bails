@@ -339,12 +339,15 @@ dependencies = [
  "hyper",
  "hyper-util",
  "postcard",
+ "rcgen",
  "rust_xlsxwriter",
+ "rustls-native-certs",
  "scraper",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
+ "tokio-rustls",
  "tower-service",
  "tracing",
  "web_atoms",
@@ -3997,6 +4000,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pem"
+version = "4.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d354a98a3d1251555de99e8fdd8afda05573c31b82f59063a7b0a29b5527f120"
+dependencies = [
+ "base64 0.23.1",
+ "serde_core",
+]
+
+[[package]]
 name = "pem-rfc7468"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4485,6 +4498,7 @@ version = "0.14.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "83cc7c8e8367375810f3aaec74e67c1eeecbd2a32efabeaaa7fd210dc61f0ceb"
 dependencies = [
+ "pem",
  "ring",
  "rustls-pki-types",
  "time",
