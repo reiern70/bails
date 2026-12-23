@@ -18,6 +18,7 @@ declare module 'tiptap' {
 		eq(other: PmNode): boolean;
 		cut(from: number, to?: number): PmNode;
 		resolve(position: number): unknown;
+		nodeAt(position: number): PmNode | null;
 		forEach(visit: (child: PmNode, offset: number) => void): void;
 		textBetween(from: number, to: number, blockSeparator?: string, leafText?: string): string;
 	}
@@ -53,6 +54,7 @@ declare module 'tiptap' {
 		setSelection(selection: unknown): Transaction;
 		insertText(text: string, from?: number, to?: number): Transaction;
 		delete(from: number, to: number): Transaction;
+		setNodeMarkup(position: number, type: undefined, attributes: Attributes): Transaction;
 		scrollIntoView(): Transaction;
 	}
 
@@ -83,6 +85,7 @@ declare module 'tiptap' {
 	/** A chain of the commands the module runs, then run(). */
 	interface Chain {
 		run(): boolean;
+		command(act: (props: { tr: Transaction }) => boolean): Chain;
 		focus(position?: 'end'): Chain;
 		toggleBold(): Chain;
 		toggleItalic(): Chain;
