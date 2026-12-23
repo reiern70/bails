@@ -333,8 +333,9 @@ async fn zero_dates_are_kept_by_an_edit_and_replaced_by_a_date() {
     .execute(&mut lax)
     .await
     .unwrap();
-    let read = "select concat_ws('|', rental_id, date(rented_at), ifnull(date(returned_at), '-'), \
-                ifnull(date(due), '-'), ifnull(day, '-')) from rental order by rental_id";
+    let read = "select concat_ws('|', rental_id, left(cast(rented_at as char), 10), \
+                ifnull(left(cast(returned_at as char), 10), '-'), ifnull(left(cast(due as char), 10), '-'), \
+                ifnull(day, '-')) from rental order by rental_id";
     let zero = "0000-00-00";
     let null = "8|2026-12-01|-|-|-";
     assert_eq!(
