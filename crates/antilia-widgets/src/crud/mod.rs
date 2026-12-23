@@ -227,6 +227,7 @@ use std::marker::PhantomData;
 use std::sync::{Arc, OnceLock};
 
 use bails::asset::Asset;
+use bails::configure::Configure;
 #[cfg(doc)]
 use bails::data::CrudProvider;
 use bails::data::{
@@ -236,7 +237,8 @@ use bails::form::{
     FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, Level, SentTwice, Submitter, TEXT_FIELD_MAX_LENGTH,
     ValidationError, Validator, validate_within,
 };
-
+use bails::hooks::{EachRow, HookContext, KeptRow, Presence, RowPresence, Stage};
+use bails::load::Loads;
 use bails::{
     Announcement, Answer, Args, BoxFuture, Button, Child, Children, Component, ComponentExt, ComponentPath, Constant,
     Container, DataPage, EachChild, Error, ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Label, Lens,
@@ -3113,6 +3115,45 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
         Some(FormSubmitter::new(SubmitterOnDraft(submitter, self.draft)))
     }
 
+    fn configure(&self, state: &T, configure: &mut Configure) {
+        if let Some(record) = self.draft.get(state) {
+            self.inner().configure(record, configure);
+        }
+        if self.fixed {
+            configure.set_enabled(false);
+        }
+    }
+
+    fn loaders(&self, state: &T, loads: &mut Loads<'_>) {
+        if let Some(record) = self.draft.get(state) {
+            self.inner().loaders(record, loads);
+        }
+    }
+
+    fn hears_presence(&self) -> bool {
+        self.inner().hears_presence()
+    }
+
+    fn row_presence(&self) -> Option<&dyn RowPresence<T>> {
+        self.inner().row_presence().map(|_| self as &dyn RowPresence<T>)
+    }
+
+    fn is_deaf(&self) -> bool {
+        self.inner().is_deaf()
+    }
+
+    fn presence(&self, state: &T, presence: Presence, cx: &mut HookContext<'_>) {
+        if let Some(record) = self.draft.get(state) {
+            self.inner().presence(record, presence, cx);
+        }
+    }
+
+    fn rendering(&self, state: &T, stage: Stage, cx: &mut RenderContext<'_>) {
+        if let Some(record) = self.draft.get(state) {
+            self.inner().rendering(record, stage, cx);
+        }
+    }
+
     fn placeholder(&self) -> bool {
         self.inner().placeholder()
     }
@@ -3239,6 +3280,22 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
 
     fn type_name(&self) -> &'static str {
         self.inner().type_name()
+    }
+}
+
+/// The rows a component of the record renders itself, whose hooks see the record.
+impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> RowPresence<T> for OnDraft<'_, T, R, F> {
+    fn each_row(&self, state: &T, row: &mut EachRow<'_>) -> Result<()> {
+        match (self.inner().row_presence(), self.draft.get(state)) {
+            (Some(rows), Some(record)) => rows.each_row(record, row),
+            _ => Ok(()),
+        }
+    }
+
+    fn presence(&self, state: &T, row: &KeptRow, presence: Presence, cx: &mut HookContext<'_>) {
+        if let (Some(rows), Some(record)) = (self.inner().row_presence(), self.draft.get(state)) {
+            rows.presence(record, row, presence, cx);
+        }
     }
 }
 
@@ -3606,6 +3663,35 @@ mod tests {
             };
             probe.assert_forwarded_by(&wrapper, &editing);
         }
+    }
+
+    #[test]
+    fn a_configure_hook_does_not_enable_a_fixed_field_of_the_key() {
+        let state: Arc<dyn Lens<CrudState<()>, Target = CrudState<()>>> = Arc::new(Whole);
+        let draft = Within::new(
+            &state,
+            |crud| crud.editing.as_ref().map(|editing| &editing.draft),
+            |crud| crud.editing.as_mut().map(|editing| &mut editing.draft),
+        );
+        let editing = CrudState {
+            editing: Some(Editing {
+                key: Some("1".to_owned()),
+                version: 0,
+                name: None,
+                draft: (),
+            }),
+            ..CrudState::default()
+        };
+        let enabled = |fixed| {
+            let field = Label::new(Constant(1)).on_configure(|(): &(), configure| configure.set_enabled(true));
+            let wrapper = OnDraft {
+                draft: &draft,
+                child: Child::owned(Box::new(field), Markup::empty()),
+                fixed,
+            };
+            bails::configure::of(&wrapper, "key", &editing).is_enabled()
+        };
+        assert_eq!((enabled(false), enabled(true)), (true, false));
     }
 
     #[test]

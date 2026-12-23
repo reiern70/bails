@@ -1268,6 +1268,42 @@ impl<S: Send + Sync> Component<S> for Sample<S> {
         self.preview.as_ref().and_then(|preview| preview.form_submitter(event))
     }
 
+    fn configure(&self, state: &S, configure: &mut bails::configure::Configure) {
+        if let Some(preview) = &self.preview {
+            preview.configure(state, configure);
+        }
+    }
+
+    fn loaders(&self, state: &S, loads: &mut bails::load::Loads<'_>) {
+        if let Some(preview) = &self.preview {
+            preview.loaders(state, loads);
+        }
+    }
+
+    fn hears_presence(&self) -> bool {
+        self.preview.as_ref().is_some_and(|preview| preview.hears_presence())
+    }
+
+    fn row_presence(&self) -> Option<&dyn bails::hooks::RowPresence<S>> {
+        self.preview.as_ref()?.row_presence()
+    }
+
+    fn is_deaf(&self) -> bool {
+        self.preview.as_ref().is_none_or(|preview| preview.is_deaf())
+    }
+
+    fn presence(&self, state: &S, presence: bails::hooks::Presence, cx: &mut bails::hooks::HookContext<'_>) {
+        if let Some(preview) = &self.preview {
+            preview.presence(state, presence, cx);
+        }
+    }
+
+    fn rendering(&self, state: &S, stage: bails::hooks::Stage, cx: &mut RenderContext<'_>) {
+        if let Some(preview) = &self.preview {
+            preview.rendering(state, stage, cx);
+        }
+    }
+
     fn placeholder(&self) -> bool {
         self.preview.as_ref().is_some_and(|preview| preview.placeholder())
     }
