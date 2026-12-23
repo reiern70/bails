@@ -2,8 +2,8 @@
  * The infinite lists of antilia-widgets (#116), Bails' own module: asks for the next entries as a list's «Show more»
  * link comes into sight, saying «Loading…» meanwhile; sends the actions of the entries' elements with their keys; Enter
  * on an entry sends its action, Page Down and Page Up move between the entries of a feed; scrolls a list back to its
- * first entry for the server's call, and moves the entries an answer adds (#1010) after those shown. It writes no
- * markup, only the status' text and the list's aria-busy.
+ * first entry for the server's call, moves the entries an answer adds (#1010) after those shown, and numbers those left
+ * once an answer took some out (#1523). It writes no markup, only the status' text and ARIA attributes.
  */
 
 /** An infinite list, the component's element. */
@@ -42,6 +42,17 @@ const TOP_CALL = 'antilia-infinite-list-top';
 /** The server's call that moves the entries an answer added to a list to their place. */
 const ADDED_CALL = 'antilia-infinite-list-added';
 
+/** The server's call that puts a list right after an answer took entries out or added some at its end (#1523). */
+const FIT_CALL = 'antilia-infinite-list-fit';
+
+/** The attributes of a status rendered alone: the rows in all, the entries the server has the list show, the first's number. */
+const COUNT = 'data-antilia-count';
+const ROWS = 'data-antilia-rows';
+const FIRST = 'data-antilia-first';
+
+/** The attribute of a status rendered alone when the list has more to show. */
+const HAS_MORE = 'data-antilia-more';
+
 /** The event of the timer that asks for the entries shown again. */
 const TIMER_EVENT = 'timer';
 
@@ -53,6 +64,9 @@ const loading = new Set<HTMLElement>();
 
 /** The lists whose last call for more failed, which wait for a click on their link. */
 const failed = new WeakSet<HTMLElement>();
+
+/** The lists that lack entries and have no link to ask for them, which ask once the current call is done. */
+const short = new Set<HTMLElement>();
 
 /** Whether the lists' links are to be watched anew once the current task ends. */
 let scanning = false;
@@ -269,6 +283,40 @@ function added(target: { id?: unknown }): void {
 	box.remove();
 }
 
+/** Puts the entries an answer added at the list's end in their place, and numbers and counts all as its new status says. */
+function fit(target: { id?: unknown; fill?: unknown }): void {
+	const list = typeof target?.id === 'string' ? document.getElementById(target.id) : null;
+	const status = list?.querySelector<HTMLElement>(`:scope > ${STATUS}`);
+	if (!list?.matches(LIST) || !status?.hasAttribute(COUNT)) {
+		return;
+	}
+	for (const entry of entriesOf(list)) {
+		if (status.compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING) {
+			list.insertBefore(entry, status);
+		}
+	}
+	const entries = entriesOf(list);
+	const first = Number(status.getAttribute(FIRST));
+	const count = status.getAttribute(COUNT) ?? '';
+	for (const [index, entry] of entries.entries()) {
+		const place = String(first + index);
+		if (entry.getAttribute('aria-posinset') !== place) {
+			entry.setAttribute('aria-posinset', place);
+		}
+		if (entry.getAttribute('aria-setsize') !== count) {
+			entry.setAttribute('aria-setsize', count);
+		}
+	}
+	const link = list.querySelector(`:scope > ${MORE}`);
+	const has = status.hasAttribute(HAS_MORE);
+	if (!has) {
+		link?.remove();
+	}
+	if (target.fill === true && (has ? !link : entries.length < Number(status.getAttribute(ROWS)))) {
+		short.add(list);
+	}
+}
+
 /** Whether a call is a timer's, which goes beside a call for more that waits its turn. */
 function isTick(call: unknown): boolean {
 	return (call as { e?: unknown } | undefined)?.e === TIMER_EVENT;
@@ -280,6 +328,7 @@ function start(): void {
 	const bails = window.Bails;
 	bails?.register(TOP_CALL, top as (...args: never[]) => unknown);
 	bails?.register(ADDED_CALL, added as (...args: never[]) => unknown);
+	bails?.register(FIT_CALL, fit as (...args: never[]) => unknown);
 	bails?.onNodeAdded(rescan);
 	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_FAILURE ?? '/ajax/call/failure', (_, call: unknown) => {
 		if (isTick(call)) {
@@ -293,6 +342,12 @@ function start(): void {
 		if (!isTick(call)) {
 			for (const list of Array.from(loading)) {
 				done(list);
+			}
+		}
+		for (const list of Array.from(short)) {
+			short.delete(list);
+			if (list.isConnected) {
+				more(list, true);
 			}
 		}
 		rescan();
