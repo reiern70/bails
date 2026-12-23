@@ -1364,6 +1364,8 @@ pub struct RenderContext<'r> {
     poll: std::time::Duration,
     /// The path of the lazy panel whose content the render loads (#771).
     lazy: Option<ComponentPath>,
+    /// The path of the component the Ajax answer renders only for the messages it shows (#1528).
+    for_messages: Option<ComponentPath>,
     /// What the debug bar's panel shows of the render (#1394).
     recording: Option<&'r Recording>,
 }
@@ -1552,6 +1554,7 @@ impl<'r> RenderContext<'r> {
             unguarded: false,
             poll: crate::reread::POLL_INTERVAL,
             lazy: None,
+            for_messages: None,
             recording: None,
         }
     }
@@ -1591,6 +1594,19 @@ impl<'r> RenderContext<'r> {
     }
 
     /// Renders for the request `page` describes, as the application does (#66).
+    /// Renders the component at `path` only for the messages it shows (#1528).
+    pub(crate) fn with_for_messages(mut self, path: Option<&ComponentPath>) -> Self {
+        self.for_messages = path.cloned();
+        self
+    }
+
+    /// Whether the Ajax answer renders the component only for the messages the event left it, as it asked with
+    /// [`EventContext::add_self_for_messages`](crate::EventContext::add_self_for_messages) (#1528), and nothing else
+    /// had it, or a component around it, render again: what it shows besides them is on the page already.
+    pub fn is_added_for_messages(&self) -> bool {
+        self.for_messages.as_ref() == Some(&self.path)
+    }
+
     /// Renders the content of the lazy panel at `path` in place of its placeholder (#771).
     pub(crate) fn with_lazy(mut self, path: Option<&ComponentPath>) -> Self {
         self.lazy = path.cloned();

@@ -79,6 +79,8 @@ struct Target {
     /// Whether the answer leaves it out when the page has no component at its path, as when an Ajax listener, which
     /// serves every page, added it (#152); else that is an error.
     lenient: bool,
+    /// Whether the answer renders it only for the messages it shows (#1528).
+    for_messages: bool,
 }
 
 impl Wanted {
@@ -147,7 +149,28 @@ impl Wanted {
             self.updates[at] = None;
         }
         self.positions.insert(text.to_owned(), self.updates.len());
-        self.updates.push(Some(Target { path, lenient }));
+        self.updates.push(Some(Target {
+            path,
+            lenient,
+            for_messages: false,
+        }));
+    }
+
+    /// Renders the component at `path` for the messages it shows alone (#1528), unless one added before is it or holds
+    /// it, which [`renders`](Self::renders) tells.
+    pub(crate) fn add_for_messages(&mut self, path: ComponentPath) {
+        if self.renders(&path) {
+            return;
+        }
+        self.add(path, true);
+        if let Some(Some(target)) = self.updates.last_mut() {
+            target.for_messages = true;
+        }
+    }
+
+    /// Whether the answer renders the component at `path`, by itself or within another.
+    pub(crate) fn renders(&self, path: &ComponentPath) -> bool {
+        self.held(path).is_some()
     }
 
     /// The length of the path of the component to render that is at `path` or holds it, and where it is in `updates`.
@@ -209,7 +232,11 @@ impl Wanted {
 
     /// Moves the focus to the component at `path`, in place of the one asked for before.
     pub(crate) fn focus(&mut self, path: ComponentPath, lenient: bool) {
-        self.focus = Some(Target { path, lenient });
+        self.focus = Some(Target {
+            path,
+            lenient,
+            for_messages: false,
+        });
     }
 
     /// Makes `call` after the others.
@@ -347,7 +374,7 @@ fn update<S>(
 ) -> Vec<Result<Updated>> {
     let mut ends: Vec<Option<Result<End>>> = targets.iter().map(|_| None).collect();
     walk(root, state, targets, true, true, &mut |at, reached| {
-        ends[at] = Some(reached.and_then(|reached| render(&targets[at].path, reached, state, rendering, panels)));
+        ends[at] = Some(reached.and_then(|reached| render(targets[at], reached, state, rendering, panels)));
     });
     let mut arounds: Vec<Target> = Vec::new();
     let mut places: HashMap<ComponentPath, usize> = HashMap::new();
@@ -361,6 +388,7 @@ fn update<S>(
                     arounds.push(Target {
                         path: path.clone(),
                         lenient: true,
+                        for_messages: false,
                     });
                     arounds.len() - 1
                 });
@@ -432,14 +460,15 @@ enum End {
     },
 }
 
-/// Renders where the walk to the component at `path` ended.
+/// Renders where the walk to the component of `target` ended.
 fn render<S>(
-    path: &ComponentPath,
+    target: &Target,
     reached: Reached<'_, S>,
     state: &S,
     rendering: &Rendering<'_>,
     panels: &dyn PagePanels,
 ) -> Result<End> {
+    let path = &target.path;
     let base = |at: ComponentPath| {
         RenderContext::new(at, rendering.mode, rendering.urls)
             .with_poll(rendering.poll)
@@ -451,6 +480,7 @@ fn render<S>(
             .with_panels(panels)
             .with_page(rendering.page)
             .with_lazy(rendering.lazy)
+            .with_for_messages(target.for_messages.then_some(path))
             .with_recording(rendering.recording)
     };
     Ok(match reached {
@@ -580,6 +610,7 @@ fn there<S>(root: &dyn Component<S>, state: &S, path: &ComponentPath) -> Result<
     let target = Target {
         path: path.clone(),
         lenient: true,
+        for_messages: false,
     };
     let mut there = Ok(None);
     walk(root, state, &[&target], false, false, &mut |_, reached| match reached {
@@ -948,6 +979,7 @@ mod tests {
         let requested = Requested {
             by_handle: Default::default(),
             visits: Vec::new(),
+            for_messages: Vec::new(),
             updates: vec!["count".into(), String::new()],
             places: Vec::new(),
             removals: Vec::new(),
@@ -964,6 +996,7 @@ mod tests {
         let requested = Requested {
             by_handle: Default::default(),
             visits: Vec::new(),
+            for_messages: Vec::new(),
             updates: vec!["form::name".into()],
             places: Vec::new(),
             removals: Vec::new(),
