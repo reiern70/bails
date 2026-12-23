@@ -872,7 +872,8 @@ async fn a_form_posted_whole_stays_while_its_files_break_a_limit_and_shows_its_b
     tab.wait_for(IDLE).await;
 
     choose_sized(&tab, 400_000).await;
-    // No script of the test runs while the browser waits for the answer, so the page keeps what its bar shows.
+    // No script of the test runs while the browser waits for the answer, so the page that posts keeps what its bar
+    // shows, which the assertions read once the next page is there.
     tab.run(&format!(
         "(() => {{
             const shown = [];
@@ -887,12 +888,27 @@ async fn a_form_posted_whole_stays_while_its_files_break_a_limit_and_shows_its_b
     .await;
     crate::uploads::throttle(&tab, Some(100_000.0)).await;
     tab.click(&by_path("cases:form_case:form:submit")).await;
-    // The bar runs until the page goes; it is without a percentage only until the server first tells one (#1424).
-    tab.wait_for(&format!(
-        "window.unloaded === false && {bar}.getAttribute('data-state') === 'running'"
-    ))
+    // A look into the page may go unanswered while it posts (#1541): the server tells that the body came, then that it
+    // answered.
+    eventually(
+        "the posted form",
+        || async { (posts() == 1).then_some(()) },
+        || format!("{} came", posts()),
+    )
     .await;
     crate::uploads::throttle(&tab, None).await;
+    let answered = || {
+        server
+            .exchanges()
+            .iter()
+            .any(|exchange| exchange.method == http::Method::POST && !exchange.is_ajax() && exchange.status.is_some())
+    };
+    eventually(
+        "the answer to the posted form",
+        || async { answered().then_some(()) },
+        || "it was not answered".to_owned(),
+    )
+    .await;
     tab.wait_for("window.unloaded === undefined && document.readyState === 'complete'")
         .await;
     started(&tab).await;
