@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use bails_crudifier::{Source, WriteOptions, plan, write};
+use bails_crudifier::{Database, Source, WriteOptions, plan, write};
 
 mod common;
 
@@ -27,10 +27,8 @@ fn files(root: &Path, dir: &Path, found: &mut BTreeSet<String>) {
     }
 }
 
-#[tokio::test]
-#[ignore = "needs BAILS_CRUDIFIER_PG_URL, or the feature containers"]
-async fn it_writes_the_shop_s_project() {
-    let (mut database, _pool, _container) = common::read("crudifier_writer").await;
+/// The shop as [`common::read`] reads it, large, and the options of its project, whose Bails is at `bails`.
+fn large(mut database: Database, bails: &str) -> (Database, WriteOptions) {
     // What the statistics of a shop with many films would say: films are picked, and their descriptions ticked.
     for relation in database.relations.iter_mut().filter(|r| r.name == "film") {
         relation.large = true;
@@ -40,11 +38,37 @@ async fn it_writes_the_shop_s_project() {
     }
     let options = WriteOptions {
         name: "shop-admin".to_owned(),
-        // The repository's root, from `crates/bails-crudifier/tests/snapshots/shop`.
-        bails: Source::Path("../../../../..".to_owned()),
+        bails: Source::Path(bails.to_owned()),
         mcp: true,
         ..WriteOptions::default()
     };
+    (database, options)
+}
+
+/// A project written before #1512 stays one crate: CI writes it into the folder `BAILS_CRUDIFIER_ONE_CRATE` names, and
+/// checks that it compiles.
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL, or the feature containers"]
+async fn it_writes_the_shop_s_project_as_one_crate() {
+    let (database, _pool, _container) = common::read("crudifier_writer_one").await;
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (database, mut options) = large(database, &repository.canonicalize().unwrap().to_string_lossy());
+    options.crates = None;
+    let project = write(&database, &plan(&database), &options);
+    assert!(!project.files.keys().any(|path| path.starts_with("crates/")));
+    assert!(project.files["src/sales/rental.rs"].contains("pub struct Rental {"));
+    assert!(project.files["src/sales/rental.rs"].contains(".link_to::<crate::public::film::Page, _, _, _>("));
+    if let Some(dir) = std::env::var_os("BAILS_CRUDIFIER_ONE_CRATE") {
+        project.save(Path::new(&dir)).unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL, or the feature containers"]
+async fn it_writes_the_shop_s_project() {
+    let (database, _pool, _container) = common::read("crudifier_writer").await;
+    // The repository's root, from `crates/bails-crudifier/tests/snapshots/shop`.
+    let (database, options) = large(database, "../../../../..");
     let project = write(&database, &plan(&database), &options);
     let notes: String = project
         .notes

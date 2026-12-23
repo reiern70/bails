@@ -23,7 +23,7 @@ for sample in pagila adventureworks; do
 	(
 		cd "target/admin/$sample"
 		export CARGO_TARGET_DIR="${ADMIN_TARGET_DIR:-$ROOT/target/crudifier-shop}"
-		cargo clippy --all-targets -- -D warnings
+		cargo clippy --workspace --all-targets -- -D warnings
 		DATABASE_URL="postgres://demo:demo@$server/$sample" cargo test -- --nocapture
 	)
 done

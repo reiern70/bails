@@ -1,6 +1,7 @@
 //! Writes the Cargo project of a [`Plan`]: a module per schema holding its enums, and per table a module with its
 //! record, the record's `FromRow` and `TableRecord`, its table's `SqlCrud`, and a page with the CRUD panel of
-//! antilia-widgets over it, its template and its texts.
+//! antilia-widgets over it, its template and its texts. The pages are in crates by schema, which need a crate of what
+//! they share, the records among it, and not each other (#1512); or all of it is in one crate.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -13,6 +14,7 @@ use crate::model::{Column, Database, Relation};
 use crate::plan::{FieldPlan, Note, Plan, RelationPlan, SchemaPlan};
 use crate::types::{Mapping, RustType};
 
+mod crates;
 mod mcp;
 
 /// The languages of the application's own texts.
@@ -60,6 +62,11 @@ pub struct WriteOptions {
     /// Whether the application has an MCP server.
     #[serde(default)]
     pub mcp: bool,
+    /// The crate of the pages of each table, by the names of the crate's folder and of the table, `schema.table`;
+    /// [`place`](Self::place) names those of tables without one. None for a project of one crate, as they were before
+    /// (#1512).
+    #[serde(default)]
+    pub crates: Option<BTreeMap<String, String>>,
 }
 
 /// The themes of Bails Widgets, by their names: the styles of a project. The first, which is light or dark as the
@@ -91,6 +98,7 @@ impl Default for WriteOptions {
             bails: Source::default(),
             theme: default_theme(),
             mcp: false,
+            crates: Some(BTreeMap::new()),
         }
     }
 }
@@ -445,6 +453,8 @@ struct Page<'a> {
     key: Vec<usize>,
     /// Whether the database gives the key: one column, serial or identity.
     generated_key: bool,
+    /// The crate of the records, as the page's module names it: its own, `crate`, in a project of one crate.
+    shared: &'a str,
     /// Whether its table is named after its schema: a table of an earlier schema of the search path has its name.
     qualified: bool,
     /// Whether its rows are only listed: a view's, or a table's without a key.
@@ -545,6 +555,22 @@ impl Page<'_> {
         }
     }
 
+    /// `path`, of an item of the records' crate, as the page's module names it.
+    fn at(&self, path: &str) -> String {
+        path.replace("crate::", &format!("{}::", self.shared))
+    }
+
+    /// Whether the records are in a crate of their own, and the pages reach each other through it.
+    fn apart(&self) -> bool {
+        self.shared != "crate"
+    }
+
+    /// Whether its panels, or those of a row's details or of its pickers, have a column filter, not only facets.
+    fn shows_filters(&self) -> bool {
+        let filters = |f: &&Field<'_>| f.filtered().is_some() && facet_of(self, f).is_none();
+        self.fields.iter().any(|f| filters(&f)) || self.pickers.iter().any(|p| p.panel.contains("ColumnFilter::"))
+    }
+
     /// What it is: a table or a view.
     fn kind(&self) -> &'static str {
         if self.relation.kind.is_table() { "table" } else { "view" }
@@ -566,6 +592,11 @@ impl Page<'_> {
         format!("/{}/{}", self.schema.module, self.plan.module)
     }
 
+    /// The path of its record's module in the records' crate.
+    fn module(&self) -> String {
+        format!("{}::{}", self.schema.module, self.plan.module)
+    }
+
     /// Its name among the tables of `admin.toml`.
     fn rights_name(&self) -> String {
         format!("{}.{}", self.schema.schema, self.relation.name)
@@ -580,6 +611,8 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         .filter(|n| !(n.column.is_none() && n.message.starts_with("listed read-only")))
         .cloned()
         .collect();
+    let crates = crates::Crates::of(plan, options);
+    let shared = crates.as_ref().map_or("crate", |crates| crates.shared.as_str());
     let mut files = BTreeMap::new();
     let mut taken_names = HashSet::new();
     let mut schemas: Vec<(&SchemaPlan, Vec<Page<'_>>)> = Vec::new();
@@ -599,7 +632,11 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
             };
             let qualified = !taken_names.insert(relation.name.clone());
             match page(plan, schema, relation_plan, relation, &mut note) {
-                Ok(page) => pages.push(Page { qualified, ..page }),
+                Ok(page) => pages.push(Page {
+                    qualified,
+                    shared,
+                    ..page
+                }),
                 Err(why) => note(None, format!("left out: {why}")),
             }
         }
@@ -620,12 +657,21 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         .flat_map(|(_, pages)| pages)
         .flat_map(|p| &p.fields)
         .any(|f| f.mapping.rust == RustType::Json);
-    let crate_name = options.name.replace('-', "_");
-    files.insert("Cargo.toml".to_owned(), cargo_toml(options));
-    files.insert("src/main.rs".to_owned(), main_rs(&crate_name, options.mcp));
-    files.insert("src/lib.rs".to_owned(), lib_rs(options, plan, &schemas, has_json));
+    files.insert(
+        "src/main.rs".to_owned(),
+        main_rs(&options.name.replace('-', "_"), options.mcp),
+    );
     for (path, text) in FIXED {
-        files.insert((*path).to_owned(), (*text).to_owned());
+        let shared = crates.is_some() && path.starts_with("src/");
+        let folder = if shared { crates::SHARED } else { "" };
+        files.insert(format!("{folder}{path}"), (*text).to_owned());
+    }
+    match &crates {
+        Some(crates) => crates.write(options, plan, &schemas, has_json, &mut files),
+        None => {
+            files.insert("Cargo.toml".to_owned(), cargo_toml(options));
+            files.insert("src/lib.rs".to_owned(), lib_rs(options, plan, &schemas, has_json));
+        }
     }
     if options.mcp {
         let (tables, left_out) = mcp::tables_rs(&schemas);
@@ -644,19 +690,28 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         files.insert(format!("texts/{language}.ftl"), ftl);
     }
     for (schema, pages) in &schemas {
-        files.insert(format!("src/{}/mod.rs", schema.module), schema_rs(schema, pages));
+        let shared = if crates.is_some() { crates::SHARED } else { "" };
+        files.insert(
+            format!("{shared}src/{}/mod.rs", schema.module),
+            schema_rs(schema, pages),
+        );
         for page in pages {
-            let base = format!("src/{}/{}", schema.module, page.plan.module);
-            files.insert(format!("{base}.rs"), table_rs(page));
-            files.insert(
-                format!("src/{}/{}.html", schema.module, page.template_name()),
-                table_html(page, None),
-            );
+            let base = format!("src/{}/{}.rs", schema.module, page.plan.module);
+            let folder = match &crates {
+                Some(crates) => {
+                    files.insert(format!("{shared}{base}"), record_rs(page));
+                    files.insert(format!("{}{base}", crates.folder(page)), page_rs(page));
+                    crates.folder(page)
+                }
+                None => {
+                    files.insert(base, table_rs(page));
+                    String::new()
+                }
+            };
+            let template = format!("{folder}src/{}/{}", schema.module, page.template_name());
+            files.insert(format!("{template}.html"), table_html(page, None));
             for f in page.scoped() {
-                files.insert(
-                    format!("src/{}/{}-{}.html", schema.module, page.template_name(), f.ident),
-                    table_html(page, Some(f)),
-                );
+                files.insert(format!("{template}-{}.html", f.ident), table_html(page, Some(f)));
             }
             files.insert(format!("texts/en/{}.ftl", page.template_name()), table_ftl(page));
         }
@@ -727,6 +782,7 @@ fn page<'a>(
             fields,
             key: Vec::new(),
             generated_key: false,
+            shared: "crate",
             qualified: false,
             read_only: true,
             label: None,
@@ -760,12 +816,18 @@ fn page<'a>(
         fields,
         key,
         generated_key,
+        shared: "crate",
         qualified: false,
         read_only: false,
         label,
         details: Vec::new(),
         pickers: Vec::new(),
     })
+}
+
+/// The route of the page of the table whose module is `module`.
+fn route(module: &str) -> String {
+    module.replacen("crate", "", 1).replace("::", "/")
 }
 
 /// The names of the columns that most often label a row, best first.
@@ -918,6 +980,7 @@ fn pickers(schemas: &[(&SchemaPlan, Vec<Page<'_>>)]) -> HashMap<String, Vec<Pick
 /// The picker of the number `n` of a page, for the facet of its field `f`, of the rows of `target`'s table.
 fn picker(n: usize, f: &Field<'_>, target: &Page<'_>, module: String) -> Picker {
     let id = format!("picker{n}");
+    let module = target.at(&module);
     let record = format!("{module}::{}", target.plan.type_name);
     let key = |ident: &str| format!("{id}-{ident}");
     let mut panel = format!(
@@ -945,8 +1008,9 @@ fn picker(n: usize, f: &Field<'_>, target: &Page<'_>, module: String) -> Picker 
         panel,
         "                }}),
             }})
-            .visible_when(|_: &Loaded<State, Shown>| crate::access::reads({})),
+            .visible_when(|_: &Loaded<State, Shown>| {}::access::reads({})),
 ",
+        target.shared,
         lit(&route)
     );
     let mut html = format!("<div bails:id=\"{id}\">\n  <table bails:id=\"columns\">\n");
@@ -975,17 +1039,19 @@ fn enum_path(plan: &Plan, schema: &str, name: &str) -> Option<String> {
     Some(format!("crate::{}::{}", schema.module, e.type_name))
 }
 
+/// Where a project takes the crate `name` of Bails from, as its manifest says it.
+fn source(options: &WriteOptions, name: &str) -> String {
+    match &options.bails {
+        Source::Path(root) => format!("path = {}", lit(&format!("{root}/crates/{name}"))),
+        Source::Git { url, rev } => match rev {
+            Some(rev) => format!("git = {}, rev = {}", lit(url), lit(rev)),
+            None => format!("git = {}", lit(url)),
+        },
+    }
+}
+
 fn cargo_toml(options: &WriteOptions) -> String {
-    let dependency = |name: &str, features: &str| {
-        let source = match &options.bails {
-            Source::Path(root) => format!("path = {}", lit(&format!("{root}/crates/{name}"))),
-            Source::Git { url, rev } => match rev {
-                Some(rev) => format!("git = {}, rev = {}", lit(url), lit(rev)),
-                None => format!("git = {}", lit(url)),
-            },
-        };
-        format!("{name} = {{ {source}{features} }}\n")
-    };
+    let dependency = |name: &str, features: &str| format!("{name} = {{ {}{features} }}\n", source(options, name));
     let mut toml = format!(
         "[package]\nname = {}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\n",
         lit(&options.name)
@@ -1044,7 +1110,7 @@ async fn main() -> std::io::Result<()> {{
     let url = std::env::var(\"DATABASE_URL\")
         .map_err(|_| std::io::Error::other(\"set DATABASE_URL to the database, as postgres://user:password@host/name\"))?;
     let pool = {crate_name}::connect(&url).map_err(std::io::Error::other)?;
-    let rights = {crate_name}::access::Rights::from_env().map_err(std::io::Error::other)?;
+    let rights = {crate_name}::access::Rights::from_env(include_str!(\"../admin.toml\")).map_err(std::io::Error::other)?;
     {crate_name}::audit::create(&pool).await.map_err(std::io::Error::other)?;
     let drift = {crate_name}::drift(&pool).await.map_err(std::io::Error::other)?;
     for change in &drift {{
@@ -1093,6 +1159,32 @@ pub mod layout;
     for (schema, _) in schemas {
         let _ = writeln!(rs, "pub mod {};", schema.module);
     }
+    connect_rs(plan, &mut rs);
+    rs.push_str(KEYS);
+    rs.push_str(DRIFT);
+    rs.push_str(
+        "    bails::App::builder()
+        .mount::<home::Page>(\"/\")
+        .mount::<sign_in::Page>(\"/sign-in\")
+        .mount::<audit::Page>(\"/audit\")
+        .extension(audit::records(pool.clone()))
+",
+    );
+    for (_, pages) in schemas {
+        mounts(pages.iter(), &mut rs);
+    }
+    rs.push_str(BUILT);
+    rs.push_str(VISIT);
+    texts_rs(schemas, &mut rs);
+    menu_rs(options, schemas, &mut rs);
+    if has_json {
+        rs.push_str(JSON_TEXT);
+    }
+    rs
+}
+
+/// The function that connects to the database, whose tables are in the schemas of `plan`.
+fn connect_rs(plan: &Plan, rs: &mut String) {
     let search_path: Vec<String> = plan.schemas.iter().map(|s| sql_ident(&s.schema)).collect();
     let _ = write!(
         rs,
@@ -1110,24 +1202,53 @@ pub fn connect(url: &str) -> Result<PgPool, sqlx::Error> {{
     let options = PgConnectOptions::from_str(url)?.options([(\"search_path\", SEARCH_PATH)]);
     Ok(PgPoolOptions::new().connect_lazy_with(options))
 }}
+",
+        lit(&search_path.join(","))
+    );
+}
 
+/// The lines of an application's builder that mount `pages` and give it their records.
+fn mounts<'p>(pages: impl Iterator<Item = &'p Page<'p>>, rs: &mut String) {
+    for page in pages {
+        let module = page.module();
+        let _ = writeln!(
+            rs,
+            "        .mount::<{module}::Page>({})\n        .extension({module}::records(pool.clone()))",
+            lit(&page.path())
+        );
+        for f in page.scoped() {
+            let _ = writeln!(
+                rs,
+                "        .mount::<{module}::by_{0}::Page>({1})\n        .extension({module}::by_{0}::records(pool.clone()))",
+                f.ident,
+                lit(&format!("{}/{}", page.path(), f.ident))
+            );
+        }
+    }
+}
+
+/// The items on keys and references of the crate of the records.
+const KEYS: &str = "
 /// The longest key as text that a page's address opens a record by.
 pub const MAX_KEY: usize = 256;
 
 /// The reference of a column to the row whose key it holds, labelled as that row's label reads; none when the column
 /// is empty.
-pub fn reference<K>(key: Option<K>, label: Option<String>) -> Option<bails::data::Reference<K>> {{
+pub fn reference<K>(key: Option<K>, label: Option<String>) -> Option<bails::data::Reference<K>> {
     key.map(|key| bails::data::Reference::new(key, label.as_deref().unwrap_or_default().trim()))
-}}
+}
+";
 
+/// The function that finds the drift, and the start of the one that builds the application.
+const DRIFT: &str = "
 /// What changed in the database of `pool` since the schema the project was written from, its `schema.json`.
 ///
 /// # Errors
 ///
 /// When the database cannot be read.
-pub async fn drift(pool: &PgPool) -> Result<Vec<bails_crudifier::drift::Drift>, String> {{
+pub async fn drift(pool: &PgPool) -> Result<Vec<bails_crudifier::drift::Drift>, String> {
     bails_crudifier::drift::check(pool, include_str!(\"../schema.json\")).await
-}}
+}
 
 /// The application on the database of `pool`, for the users and roles of `rights`, to be built; the tables `drift`
 /// says changed, or gone, get no pages.
@@ -1136,36 +1257,12 @@ pub fn builder(
     rights: access::Rights,
     drift: &[bails_crudifier::drift::Drift],
     mode: bails::Mode,
-) -> bails::AppBuilder {{
+) -> bails::AppBuilder {
     let changed = drift.iter().filter(|d| d.hides_pages()).map(|d| d.table()).collect();
-    bails::App::builder()
-        .mount::<home::Page>(\"/\")
-        .mount::<sign_in::Page>(\"/sign-in\")
-        .mount::<audit::Page>(\"/audit\")
-        .extension(audit::records(pool.clone()))
-",
-        lit(&search_path.join(","))
-    );
-    for (schema, pages) in schemas {
-        for page in pages {
-            let module = format!("{}::{}", schema.module, page.plan.module);
-            let _ = writeln!(
-                rs,
-                "        .mount::<{module}::Page>({})\n        .extension({module}::records(pool.clone()))",
-                lit(&page.path())
-            );
-            for f in page.scoped() {
-                let _ = writeln!(
-                    rs,
-                    "        .mount::<{module}::by_{0}::Page>({1})\n        .extension({module}::by_{0}::records(pool.clone()))",
-                    f.ident,
-                    lit(&format!("{}/{}", page.path(), f.ident))
-                );
-            }
-        }
-    }
-    rs.push_str(
-        "        .extension(rights)
+";
+
+/// The end of the function that builds the application.
+const BUILT: &str = "        .extension(rights)
         .extension(access::Changed(changed))
         .access_rule(access::Rule { tables: TABLES })
         .sign_in_page::<sign_in::Page>(())
@@ -1175,7 +1272,10 @@ pub fn builder(
         .texts(texts())
         .mode(mode)
 }
+";
 
+/// The session's data, and the time zone in it.
+const VISIT: &str = "
 /// The session's data: the user signed in and their role; their time zone, the clock the moments are written on, by its
 /// IANA name; and the style they chose, by its name.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -1193,7 +1293,12 @@ pub fn zone() -> chrono_tz::Tz {
         .and_then(|request| request.session::<Visit>().ok().and_then(|visit| visit.zone.clone()));
     chosen.and_then(|name| name.parse().ok()).unwrap_or(chrono_tz::UTC)
 }
+";
 
+/// The function that reads the application's texts.
+fn texts_rs(schemas: &[(&SchemaPlan, Vec<Page<'_>>)], rs: &mut String) {
+    rs.push_str(
+        "
 /// The application's texts, and those of its pages and widgets.
 ///
 /// # Panics
@@ -1238,6 +1343,10 @@ pub fn texts() -> bails::Texts {
 }
 ",
     );
+}
+
+/// The constants of the application's name, style, menu and tables.
+fn menu_rs(options: &WriteOptions, schemas: &[(&SchemaPlan, Vec<Page<'_>>)], rs: &mut String) {
     let _ = write!(
         rs,
         "
@@ -1282,9 +1391,10 @@ pub const TABLES: &[(&str, &str)] = &[
         }
     }
     rs.push_str("];\n");
-    if has_json {
-        rs.push_str(
-            "
+}
+
+/// The module that keeps the JSON values of the records.
+const JSON_TEXT: &str = "
 /// A JSON value kept as its text, which the page's state, kept with postcard, reads back.
 mod json_text {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -1299,11 +1409,7 @@ mod json_text {
             .transpose()
     }
 }
-",
-        );
-    }
-    rs
-}
+";
 
 /// The files of every project, the same whatever the database: by their paths in the project.
 const FIXED: &[(&str, &str)] = &[
@@ -1521,10 +1627,109 @@ impl std::str::FromStr for {name} {{
     rs
 }
 
+/// The module of `page` in a project of one crate: its record, how it reads and writes it, and its page.
 fn table_rs(page: &Page<'_>) -> String {
-    let record = &page.plan.type_name;
-    let table = &page.relation.name;
+    let mut rs = table_uses(page);
+    record_items(page, &mut rs);
+    view_rs(page, &mut rs);
+    requested_rs(page, &mut rs);
+    page_items(page, &mut rs);
+    label_rs(page, &mut rs);
+    rest_rs(page, &mut rs);
+    rs
+}
+
+/// The module of the record of `page` in the crate of the records, with what the pages of other tables need of it.
+fn record_rs(page: &Page<'_>) -> String {
+    let table = lit(&page.relation.name);
+    let filtered = if page.fields.iter().any(|f| f.filtered().is_some()) {
+        "Filtered, "
+    } else {
+        ""
+    };
     let mut rs = if page.read_only {
+        format!(
+            "//! The {} {table}: its record, and how it lists it.
+
+use antilia_widgets::crud::ReadOnly;
+use bails::Keyed;
+use bails::data::InRequest;
+use bails_sqlx::records::{{{filtered}SqlList, Table}};
+use sqlx::postgres::{{PgPool, PgRow}};
+use sqlx::{{FromRow, Row}};
+",
+            page.kind()
+        )
+    } else {
+        format!(
+            "//! The table {table}: its record, and how it reads and writes it.
+
+use bails::data::{{Identifiable, InRequest}};
+use bails_sqlx::records::{{{filtered}SqlCrud, Table, TableRecord, Values}};
+use sqlx::postgres::{{PgPool, PgRow}};
+use sqlx::{{FromRow, Row}};
+"
+        )
+    };
+    record_items(page, &mut rs);
+    requested_rs(page, &mut rs);
+    label_rs(page, &mut rs);
+    rs
+}
+
+/// The module of `page` in the crate of its schema's pages, whose record is in the crate of the records.
+fn page_rs(page: &Page<'_>) -> String {
+    let filter = if page.shows_filters() { "ColumnFilter, " } else { "" };
+    let mut rs = format!("//! The page of the {} {}", page.kind(), lit(&page.relation.name));
+    rs.push_str(if page.read_only {
+        ", which only lists it.\n\n"
+    } else {
+        ".\n\n"
+    });
+    if page.edited().any(Field::drawn_as_field) {
+        rs.push_str("use antilia_widgets::FieldExt as _;\n");
+    }
+    let _ = write!(
+        rs,
+        "use antilia_widgets::crud::{{{filter}Columns, Crud, CrudState}};
+use antilia_widgets::fields;
+use antilia_widgets::table::{{Column, TableData}};
+"
+    );
+    let detailed = page.scoped().next().is_some();
+    let mut data = vec!["Filters"];
+    if !page.read_only && (page.label.is_none() || !page.details.is_empty()) {
+        data.push("Identifiable");
+    }
+    if detailed {
+        data.push("InRequest");
+    }
+    let data = match data.as_slice() {
+        [one] => (*one).to_owned(),
+        several => format!("{{{}}}", several.join(", ")),
+    };
+    let component_ext = if page.pickers.is_empty() { "" } else { "ComponentExt, " };
+    let container = if page.read_only { "" } else { "Container, " };
+    let _ = write!(
+        rs,
+        "use bails::data::{data};
+use bails::{{Component, {component_ext}{container}DataPage, InState, Loaded, PageContext, lens, template}};
+"
+    );
+    if detailed {
+        rs.push_str("use bails_sqlx::records::SqlCrud;\nuse sqlx::postgres::PgPool;\n");
+    }
+    let _ = writeln!(rs, "\npub use {}::{}::*;", page.shared, page.module());
+    view_rs(page, &mut rs);
+    page_items(page, &mut rs);
+    rest_rs(page, &mut rs);
+    rs
+}
+
+/// The start of the module of `page` in a project of one crate: what it is and what it uses.
+fn table_uses(page: &Page<'_>) -> String {
+    let table = &page.relation.name;
+    if page.read_only {
         let filtered = page.fields.iter().any(|f| f.filtered().is_some());
         let (column_filter, sql_filtered) = if filtered {
             ("ColumnFilter, ", "Filtered, ")
@@ -1547,22 +1752,7 @@ use sqlx::{{FromRow, Row}};
             lit(table)
         )
     } else {
-        let filtered = |page: &Page<'_>| {
-            page.fields
-                .iter()
-                .any(|f| f.filtered().is_some() && facet_of(page, f).is_none())
-        };
-        let detailed = page.scoped().any(|scoped| {
-            page.fields
-                .iter()
-                .any(|f| f.filtered().is_some() && f.ident != scoped.ident && facet_of(page, f).is_none())
-        });
-        let column_filter =
-            if filtered(page) || detailed || page.pickers.iter().any(|p| p.panel.contains("ColumnFilter::")) {
-                "ColumnFilter, "
-            } else {
-                ""
-            };
+        let column_filter = if page.shows_filters() { "ColumnFilter, " } else { "" };
         let component_ext = if page.pickers.is_empty() { "" } else { "ComponentExt, " };
         let field_ext = if page.edited().any(Field::drawn_as_field) {
             "use antilia_widgets::FieldExt as _;\n"
@@ -1583,9 +1773,13 @@ use sqlx::{{FromRow, Row}};
 ",
             lit(table)
         )
-    };
+    }
+}
 
-    // The record.
+/// The record of `page`, and its table: how it is read and, unless it is only listed, written.
+fn record_items(page: &Page<'_>, rs: &mut String) {
+    let record = &page.plan.type_name;
+    let table = &page.relation.name;
     let _ = write!(
         rs,
         "
@@ -1622,8 +1816,8 @@ pub struct {record} {{
     }
     rs.push_str("}\n");
     if page.read_only {
-        list_rs(page, &mut rs);
-        return rs;
+        list_items(page, rs);
+        return;
     }
 
     // Its id.
@@ -1759,11 +1953,46 @@ pub fn records(pool: PgPool) -> Records {{
             );
         }
     }
-    searched_sorted_filtered(page, &mut rs);
+    searched_sorted_filtered(page, rs);
     rs.truncate(rs.trim_end().len());
     rs.push_str(";\n    SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)\n}\n");
+}
 
-    // Its page.
+/// The struct of the template of `page`.
+fn view_rs(page: &Page<'_>, rs: &mut String) {
+    let _ = write!(
+        rs,
+        "
+#[template({})]
+struct View;
+",
+        lit(&format!("{}.html", page.template_name()))
+    );
+}
+
+/// The constant of the records of `page` that a request has.
+fn requested_rs(page: &Page<'_>, rs: &mut String) {
+    rs.push_str(if page.read_only {
+        "
+/// The rows of the request, which the application puts into its extensions; the panel only lists them.
+pub const RECORDS: ReadOnly<InRequest<Records>> = ReadOnly(InRequest::new());
+"
+    } else {
+        "
+/// The records of the request, which the application puts into its extensions.
+pub const RECORDS: InRequest<Records> = InRequest::new();
+"
+    });
+}
+
+/// The page of `page`: its state, what it loads, and its panels.
+fn page_items(page: &Page<'_>, rs: &mut String) {
+    if page.read_only {
+        list_page_items(page, rs);
+        return;
+    }
+    let record = &page.plan.type_name;
+    let shared = page.shared;
     let [mut states, mut rows, mut loads, mut panels] = [const { String::new() }; 4];
     if page.scoped().next().is_some() {
         states.push_str(
@@ -1793,7 +2022,7 @@ pub fn records(pool: PgPool) -> Records {{
         );
         let _ = writeln!(
             loads,
-            "            {id}: if state.{id}.is_picking() && crate::access::reads({}) {{
+            "            {id}: if state.{id}.is_picking() && {shared}::access::reads({}) {{
                 state.{id}.rows(&{module}::RECORDS, PER_PAGE, cx).await?
             }} else {{
                 TableData::default()
@@ -1805,12 +2034,6 @@ pub fn records(pool: PgPool) -> Records {{
     let _ = write!(
         rs,
         "
-#[template({})]
-struct View;
-
-/// The records of the request, which the application puts into its extensions.
-pub const RECORDS: InRequest<Records> = InRequest::new();
-
 /// How many records a page of the list shows.
 pub const PER_PAGE: u64 = {PER_PAGE};
 
@@ -1853,7 +2076,7 @@ impl DataPage for Page {{
 
     async fn init(opened: Opened, cx: &PageContext<'_>) -> bails::Result<State> {{
         let mut state = State::default();
-        let key = opened.open.filter(|key| key.len() <= crate::MAX_KEY);
+        let key = opened.open.filter(|key| key.len() <= {shared}::MAX_KEY);
         if let Some(key) = key.and_then(|key| key.parse().ok()) {{
             state.crud.open(&RECORDS, &key, cx).await?;
         }}
@@ -1868,15 +2091,19 @@ impl DataPage for Page {{
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
         Box::new(View {{
-            layout: crate::layout::layout(),
+            layout: {shared}::layout::layout(),
 {}{panels}        }})
     }}
 }}
 ",
-        lit(&format!("{}.html", page.template_name())),
         page.path(),
         panel(page, None),
     );
+}
+
+/// The function that names a record of `page`, if a column does.
+fn label_rs(page: &Page<'_>, rs: &mut String) {
+    let record = &page.plan.type_name;
     if let Some(label) = page.label {
         let _ = write!(
             rs,
@@ -1890,30 +2117,35 @@ pub fn label(record: &{record}) -> String {{
             page.fields[label].ident
         );
     }
+}
+
+/// What follows the page of `page`: the choices of yes and no, and the pages of the rows of a row it refers to.
+fn rest_rs(page: &Page<'_>, rs: &mut String) {
     if page.edited().any(|f| f.edit == Edit::YesNo) {
-        rs.push_str(
+        let _ = write!(
+            rs,
             "
 /// The value of a choice of yes, no or none.
-fn yes_no(choice: &Option<bool>) -> String {
-    match choice {
+fn yes_no(choice: &Option<bool>) -> String {{
+    match choice {{
         Some(true) => \"yes\",
         Some(false) => \"no\",
         None => \"\",
-    }
+    }}
     .to_owned()
-}
+}}
 
 /// The label of a choice of yes, no or none, in the language of the request.
-fn yes_no_label(choice: &Option<bool>) -> String {
-    crate::shown::Shown::shown(choice)
-}
+fn yes_no_label(choice: &Option<bool>) -> String {{
+    {}::shown::Shown::shown(choice)
+}}
 ",
+            page.shared
         );
     }
     for f in page.scoped() {
         rs.push_str(&scoped_rs(page, f));
     }
-    rs
 }
 
 /// The lines of the CRUD panel of `page`, as the field `crud` of its view: of every row; or, with `scoped`, of the
@@ -1929,7 +2161,8 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
     );
     let _ = writeln!(
         rs,
-        "            .permits(|write| crate::access::permits({}, write))",
+        "            .permits(|write| {}::access::permits({}, write))",
+        page.shared,
         lit(&page.rights_name())
     );
     if let Some(f) = scoped {
@@ -1942,7 +2175,7 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
                 record.{ident} = master(page).map(|key| Reference::new({}, master_label(page)));
             }})
 ",
-            refers.module,
+            page.at(&refers.module),
             if refers.keyed { "key" } else { "key.0" }
         );
     }
@@ -1951,6 +2184,20 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
         let _ = writeln!(rs, "            .key_fields([{}])", ids.join(", "));
     }
     for detail in &page.details {
+        if page.apart() {
+            let _ = writeln!(
+                rs,
+                "            .row_action({}, antilia_widgets::font_awesome::LIST, |_, record: &{record}, cx| {{
+                if let Some(key) = record.id() {{
+                    {}::pages::open({}, &key, cx);
+                }}
+            }})",
+                lit(&detail.action),
+                page.shared,
+                lit(&format!("{}/{}", route(&detail.module), detail.field))
+            );
+            continue;
+        }
         let _ = writeln!(
             rs,
             "            .row_action({}, antilia_widgets::font_awesome::LIST, |_, record: &{record}, cx| {{
@@ -1965,6 +2212,23 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
     }
     for f in &page.fields {
         if let Some(refers) = &f.refers {
+            if page.apart() {
+                let _ = writeln!(
+                    rs,
+                    "            .table(|table| {{
+                table.action({0}, |_, record: &{record}, cx| {{
+                    if let Some(to) = &record.{1} {{
+                        {2}::pages::open({3}, &to.id, cx);
+                    }}
+                }})
+            }})",
+                    lit(f.ident),
+                    f.ident,
+                    page.shared,
+                    lit(&route(&refers.module))
+                );
+                continue;
+            }
             let _ = writeln!(
                 rs,
                 "            .link_to::<{0}::Page, _, _, _>(\n                {1},\n                |record: &{record}| record.{2}.as_ref(),\n                {0}::Opened::of,\n            )",
@@ -1984,14 +2248,17 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
         let widget = if let Some(refers) = &f.refers {
             format!(
                 "antilia_widgets::Autocomplete::new(\n                        {lens},\n                        antilia_widgets::crud::Lookup::new({0}::RECORDS, {0}::label),\n                    )",
-                refers.module
+                page.at(&refers.module)
             )
         } else {
             match f.edit {
                 Edit::Amount | Edit::Number("decimal") => format!("bails::TextField::new({lens}).localized()"),
                 Edit::Text | Edit::Number(_) => format!("bails::TextField::new({lens})"),
                 Edit::Date => format!("antilia_widgets::DatePicker::new({lens})"),
-                Edit::Moment => format!("antilia_widgets::ZonedDatePicker::new({lens}, |_: &{record}| crate::zone())"),
+                Edit::Moment => format!(
+                    "antilia_widgets::ZonedDatePicker::new({lens}, |_: &{record}| {}::zone())",
+                    page.shared
+                ),
                 Edit::Json => format!("bails::TextArea::new({lens})"),
                 Edit::Check => format!("bails::CheckBox::new({lens})"),
                 Edit::YesNo => format!(
@@ -1999,7 +2266,7 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
                 ),
                 Edit::Choice => format!(
                     "antilia_widgets::Dropdown::new({lens}, |_: &{record}| {rust}::choices())\n                        .renderer(({rust}::choice_name, {rust}::choice_name))",
-                    rust = f.rust
+                    rust = page.at(&f.rust)
                 ),
             }
         };
@@ -2029,14 +2296,12 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
 fn scoped_rs(page: &Page<'_>, f: &Field<'_>) -> String {
     let record = &page.plan.type_name;
     let refers = f.refers.as_ref().expect("a scoped field refers to a row");
-    let (ident, column, rust, master) = (f.ident, &f.column.name, &f.rust, &refers.module);
+    let (ident, column, shared) = (f.ident, &f.column.name, page.shared);
+    let (rust, master, id_type) = (page.at(&f.rust), page.at(&refers.module), page.at(&refers.id));
     let scope_value = if refers.keyed {
         format!("Master::key::<{rust}>")
     } else {
-        format!(
-            "|cx: &PageContext<'_>| Master::key::<{}>(cx).map(|key| key.0)",
-            refers.id
-        )
+        format!("|cx: &PageContext<'_>| Master::key::<{id_type}>(cx).map(|key| key.0)")
     };
     let rows: String = page
         .pickers
@@ -2106,7 +2371,7 @@ impl DataPage for Page {{
 
     async fn init(opened: Opened, cx: &PageContext<'_>) -> bails::Result<State> {{
         let mut state = State::default();
-        if let Some(of) = opened.of.filter(|key| key.len() <= crate::MAX_KEY)
+        if let Some(of) = opened.of.filter(|key| key.len() <= {shared}::MAX_KEY)
             && let Ok(key) = of.parse::<{id_type}>()
             && let Some(row) = {master}::RECORDS.row(&key, cx).await?
         {{
@@ -2127,7 +2392,7 @@ impl DataPage for Page {{
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
         Box::new(View {{
-            layout: crate::layout::layout(),
+            layout: {shared}::layout::layout(),
             master: Label::new(|page: &Loaded<State, Shown>| master_label(page)),
 {panel}        }})
     }}
@@ -2140,7 +2405,6 @@ impl DataPage for Page {{
         referred = lit(&refers.table),
         path = page.path(),
         template = lit(&format!("{}-{ident}.html", page.template_name())),
-        id_type = refers.id,
         panel = panel(page, Some(f)),
     );
     // The module's body, a level in.
@@ -2220,7 +2484,8 @@ fn narrowing(page: &Page<'_>, scoped: Option<&Field<'_>>, key: &dyn Fn(&str) -> 
                 Some(picker) => {
                     let _ = writeln!(
                         rs,
-                        "            .facet(crate::access::picked(\n                {facet},\n                {name},\n                {},\n            ))",
+                        "            .facet({}::access::picked(\n                {facet},\n                {name},\n                {},\n            ))",
+                        page.shared,
                         lit(&picker.route)
                     );
                 }
@@ -2235,13 +2500,13 @@ fn narrowing(page: &Page<'_>, scoped: Option<&Field<'_>>, key: &dyn Fn(&str) -> 
             let _ = writeln!(
                 rs,
                 "            .filter(ColumnFilter::refers(\n                {name},\n                {caption},\n                antilia_widgets::crud::Lookup::new({0}::RECORDS, {0}::label),\n            ))",
-                refers.module
+                page.at(&refers.module)
             );
         } else if filter == "values" {
             let _ = writeln!(
                 rs,
                 "            .filter(ColumnFilter::values({name}, {caption}, {}::ALL.map(|value| (value.name(), value.name()))))",
-                f.rust
+                page.at(&f.rust)
             );
         } else {
             let _ = writeln!(rs, "            .filter(ColumnFilter::{filter}({name}, {caption}))");
@@ -2265,8 +2530,8 @@ fn columns(page: &Page<'_>, record: &str, key: &dyn Fn(&str) -> String, rs: &mut
         if f.localized() {
             let _ = write!(
                 column,
-                "\n                        .shown(|record: &{record}| crate::shown::Shown::shown(&record.{}))",
-                f.ident
+                "\n                        .shown(|record: &{record}| {}::shown::Shown::shown(&record.{}))",
+                page.shared, f.ident
             );
         }
         if f.mapping.rust != RustType::Json {
@@ -2294,9 +2559,8 @@ fn filters_and_columns(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut Str
     rs.push_str("                }),\n");
 }
 
-/// The rest of the module of `page`, whose rows are only listed, after its record: how it reads and lists it, and
-/// its page.
-fn list_rs(page: &Page<'_>, rs: &mut String) {
+/// What follows the record of `page`, whose rows are only listed: how it reads and lists it.
+fn list_items(page: &Page<'_>, rs: &mut String) {
     let record = &page.plan.type_name;
     let _ = write!(
         rs,
@@ -2362,13 +2626,17 @@ pub fn records(pool: PgPool) -> Records {{
         ";
     SqlList::new(pool, table).placed_by([{}])
 }}
+",
+        placed.join(", ")
+    );
+}
 
-#[template({})]
-struct View;
-
-/// The rows of the request, which the application puts into its extensions; the panel only lists them.
-pub const RECORDS: ReadOnly<InRequest<Records>> = ReadOnly(InRequest::new());
-
+/// The page of `page`, whose rows are only listed.
+fn list_page_items(page: &Page<'_>, rs: &mut String) {
+    let record = &page.plan.type_name;
+    let _ = write!(
+        rs,
+        "
 /// How many rows a page of the list shows.
 pub const PER_PAGE: u64 = {PER_PAGE};
 
@@ -2405,15 +2673,14 @@ impl DataPage for Page {{
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
         Box::new(View {{
-            layout: crate::layout::layout(),
+            layout: {}::layout::layout(),
             crud: Crud::new(RECORDS, InState(lens!(State => crud)), |page: &Loaded<State, Shown>| {{
                 &page.data().rows
             }})
             .rows_per_page(PER_PAGE)
 ",
-        placed.join(", "),
-        lit(&format!("{}.html", page.template_name())),
         page.path(),
+        page.shared,
         kind = page.kind(),
     );
     filters_and_columns(page, None, rs);
@@ -2438,8 +2705,6 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The template of the page of `page`: of every row, or, with `scoped`, of the rows that refer to one row, which its
-/// heading names and whose form leaves that field out.
 /// The line of the column of `f` in a page's HTML, whose cell links to the row a reference is to when it is `linked`.
 fn cell(f: &Field<'_>, linked: bool) -> String {
     let ident = f.ident;
@@ -2453,6 +2718,8 @@ fn cell(f: &Field<'_>, linked: bool) -> String {
     }
 }
 
+/// The template of the page of `page`: of every row, or, with `scoped`, of the rows that refer to one row, which its
+/// heading names and whose form leaves that field out.
 fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
     let title = escaped(&caption(&page.relation.name));
     let master = if scoped.is_some() {
@@ -2460,6 +2727,7 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
     } else {
         ""
     };
+    let layout = if page.apart() { crates::LAYOUT } else { "../layout.html" };
     let mut html = format!(
         "<!DOCTYPE html>
 <html>
@@ -2467,7 +2735,7 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
 <bails:head><title><bails:message key=\"page-title\">{title}</bails:message></title></bails:head>
 </head>
 <body>
-<bails:extend layout=\"../layout.html\">
+<bails:extend layout=\"{layout}\">
 <h1><bails:message key=\"page-title\">{title}</bails:message></h1>
 {master}<div bails:id=\"crud\">
   <table bails:id=\"columns\">
@@ -2675,6 +2943,7 @@ mod tests {
         let options = WriteOptions {
             name: "item-admin".to_owned(),
             bails: Source::Path("/src/bails".to_owned()),
+            crates: None,
             ..WriteOptions::default()
         };
         write(&database, &plan(&database), &options)
@@ -2736,6 +3005,7 @@ mod tests {
         let options = WriteOptions {
             name: "line-admin".to_owned(),
             bails: Source::Path("/src/bails".to_owned()),
+            crates: None,
             ..WriteOptions::default()
         };
         let project = write(&database, &plan(&database), &options);
@@ -2987,6 +3257,39 @@ mod tests {
     }
 
     #[test]
+    fn the_pages_are_in_crates_by_schema_which_do_not_need_each_other() {
+        let database = database();
+        let options = WriteOptions {
+            name: "item-admin".to_owned(),
+            ..WriteOptions::default()
+        };
+        let project = write(&database, &plan(&database), &options);
+        let record = &project.files["crates/shared/src/public/item.rs"];
+        assert!(record.contains("pub struct Item {"), "{record}");
+        assert!(record.contains("pub fn label(record: &Item)"), "{record}");
+        assert!(!record.contains("struct Page"), "{record}");
+        let page = &project.files["crates/public/src/public/item.rs"];
+        for line in [
+            "pub use item_admin_shared::public::item::*;",
+            "pub struct Page;",
+            "item_admin_shared::layout::layout()",
+            "item_admin_shared::public::ItemKind::choices()",
+        ] {
+            assert!(page.contains(line), "{line}\n{page}");
+        }
+        assert!(!page.contains("crate::"), "{page}");
+        assert!(
+            project.files["crates/public/src/public/public-item.html"]
+                .contains("layout=\"../../../shared/src/layout.html\"")
+        );
+        let manifest = &project.files["crates/sales/Cargo.toml"];
+        assert!(manifest.contains("item-admin-shared.workspace"), "{manifest}");
+        assert!(!manifest.contains("item-admin-public"), "{manifest}");
+        let lib = &project.files["src/lib.rs"];
+        assert!(lib.contains("item_admin_sales::mount(app, pool)"), "{lib}");
+    }
+
+    #[test]
     fn the_mcp_server_is_written_when_asked_for() {
         let without = project();
         assert!(!without.files.contains_key("src/mcp.rs"));
@@ -2998,6 +3301,7 @@ mod tests {
             .push(column("api_key", "text", TypeKind::Base, false));
         let options = WriteOptions {
             mcp: true,
+            crates: None,
             ..WriteOptions::default()
         };
         let project = write(&database, &plan(&database), &options);

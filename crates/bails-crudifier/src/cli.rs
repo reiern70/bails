@@ -37,6 +37,8 @@ Options:
       --update             Write the project in --out anew from the database, of the schemas and with the options
                            it was written with: new tables get their files, the generator's changes are merged with
                            yours from the copy it kept in .bails-admin/, and conflicts are marked as in git
+      --crates             With --update, split a project written as one crate, as they were before: a crate per schema
+                           for its pages, which compile apart. The files you changed that move stay where they were
       --with-migrations    Write migrations/ too, with the whole database's schema as the baseline of sqlx migrate, and
                            the SQL that records it as applied; needs pg_dump, as new as the server or newer
   -h, --help               Print this help
@@ -51,7 +53,7 @@ pub enum Command {
     /// Print the usage.
     Help,
     /// Write the project of a database.
-    Admin(Admin),
+    Admin(Box<Admin>),
 }
 
 /// The arguments of `cargo bails admin`.
@@ -69,6 +71,8 @@ pub struct Admin {
     pub check: bool,
     /// Whether to update the project written before instead of writing a new one.
     pub update: bool,
+    /// Whether the update splits a project of one crate into crates by schema.
+    pub crates: bool,
     /// Whether to write the baseline of its migrations too.
     pub with_migrations: bool,
 }
@@ -105,6 +109,7 @@ where
     let mut update = false;
     let mut with_migrations = false;
     let mut mcp = false;
+    let mut crates = false;
     while let Some(arg) = args.next() {
         let (flag, inline) = match arg.split_once('=') {
             Some((flag, value)) if flag.starts_with("--") => (flag.to_owned(), Some(value.to_owned())),
@@ -123,6 +128,10 @@ where
         }
         if flag == "--with-migrations" && inline.is_none() {
             with_migrations = true;
+            continue;
+        }
+        if flag == "--crates" && inline.is_none() {
+            crates = true;
             continue;
         }
         if flag == "--mcp" && inline.is_none() {
@@ -154,6 +163,9 @@ where
     }
     if with_migrations && (check || update) {
         return Err("--with-migrations goes without --check and --update".to_owned());
+    }
+    if crates && !update {
+        return Err("--crates goes with --update: a new project has them".to_owned());
     }
     let from = from
         .or(database_url)
@@ -191,7 +203,7 @@ where
             Source::Path(_) => unreachable!("Bails comes by git by default"),
         },
     };
-    Ok(Command::Admin(Admin {
+    Ok(Command::Admin(Box::new(Admin {
         from,
         out: PathBuf::from(out.unwrap_or_else(|| name.clone())),
         schemas,
@@ -200,11 +212,13 @@ where
             bails,
             theme,
             mcp,
+            ..WriteOptions::default()
         },
         check,
         update,
+        crates,
         with_migrations,
-    }))
+    })))
 }
 
 /// The value of `flag`, from `--flag=value` or the next argument.
@@ -269,11 +283,14 @@ pub async fn run(admin: &Admin) -> Result<Written, String> {
     pool.close().await;
     let database = read.map_err(|e| e.to_string())?;
     let baseline = baseline?;
-    let project = write(&database, &plan(&database), &admin.options);
+    let plan = plan(&database);
+    let mut options = admin.options.clone();
+    options.place(&plan);
+    let project = write(&database, &plan, &options);
     project
         .save(&admin.out)
         .map_err(|e| format!("cannot write the project: {e}"))?;
-    update::keep_base(&admin.out, &project, &admin.options).map_err(|e| format!("cannot write the project: {e}"))?;
+    update::keep_base(&admin.out, &project, &options).map_err(|e| format!("cannot write the project: {e}"))?;
     let mut written = Written {
         files: project.files.len(),
         notes: notes(&project),
@@ -311,6 +328,9 @@ fn notes(project: &Project) -> Vec<String> {
 pub async fn update(admin: &Admin) -> Result<(Updated, Vec<String>), String> {
     let mut options = update::options(&admin.out)?;
     options.mcp |= admin.options.mcp;
+    if admin.crates {
+        options.crates.get_or_insert_default();
+    }
     let schemas = if admin.schemas.is_empty() {
         let path = admin.out.join(update::BASE).join(SNAPSHOT);
         let snapshot = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -329,7 +349,9 @@ pub async fn update(admin: &Admin) -> Result<(Updated, Vec<String>), String> {
     let read = read_schema(&pool, &ReadOptions { schemas }).await;
     pool.close().await;
     let database = read.map_err(|e| e.to_string())?;
-    let project = write(&database, &plan(&database), &options);
+    let plan = plan(&database);
+    options.place(&plan);
+    let project = write(&database, &plan, &options);
     let updated = update::update(&admin.out, &project, &options)?;
     Ok((updated, notes(&project)))
 }
@@ -364,7 +386,7 @@ mod tests {
 
     fn admin(line: &str) -> Admin {
         match parse(args(line), None) {
-            Ok(Command::Admin(admin)) => admin,
+            Ok(Command::Admin(admin)) => *admin,
             other => panic!("{line}: {other:?}"),
         }
     }
@@ -454,6 +476,13 @@ mod tests {
         assert!(admin("admin --update --from postgres://h/db --out shop").update);
         assert!(!admin("admin --from postgres://h/db --out shop").update);
         assert!(parse(args("admin --update --check --from postgres://h/db"), None).is_err());
+    }
+
+    #[test]
+    fn a_project_is_split_into_crates_only_by_an_update() {
+        assert!(admin("admin --update --crates --from postgres://h/db").crates);
+        assert!(!admin("admin --update --from postgres://h/db").crates);
+        assert!(parse(args("admin --crates --from postgres://h/db"), None).is_err());
     }
 
     #[test]

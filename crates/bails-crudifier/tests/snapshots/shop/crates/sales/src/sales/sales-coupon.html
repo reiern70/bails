@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head><title><bails:message key="page-title">Coupon</bails:message></title></bails:head>
+</head>
+<body>
+<bails:extend layout="../../../shared/src/layout.html">
+<h1><bails:message key="page-title">Coupon</bails:message></h1>
+<div bails:id="crud">
+  <table bails:id="columns">
+    <td bails:id="coupon_id">{{coupon_id}}</td>
+    <td bails:id="percent" class="number">{{percent}}</td>
+    <td bails:id="access_token" class="text">{{access_token}}</td>
+  </table>
+  <div bails:id="form" class="admin-form">
+    <div class="field"><label><bails:message key="coupon_id">Coupon id</bails:message>
+      <input type="text" bails:id="coupon_id"></label></div>
+    <div class="field"><label><bails:message key="percent">Percent</bails:message>
+      <input type="text" bails:id="percent" inputmode="numeric"></label></div>
+    <div class="field"><label><bails:message key="access_token">Access token</bails:message>
+      <input type="text" bails:id="access_token"></label></div>
+  </div>
+</div>
+</bails:extend>
+</body>
+</html>

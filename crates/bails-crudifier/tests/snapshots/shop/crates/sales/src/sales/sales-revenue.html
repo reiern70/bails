@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head><title><bails:message key="page-title">Revenue</bails:message></title></bails:head>
+</head>
+<body>
+<bails:extend layout="../../../shared/src/layout.html">
+<h1><bails:message key="page-title">Revenue</bails:message></h1>
+<div bails:id="crud">
+  <table bails:id="columns">
+    <td bails:id="month" class="moment">{{month}}</td>
+    <td bails:id="total" class="number">{{total}}</td>
+  </table>
+</div>
+</bails:extend>
+</body>
+</html>

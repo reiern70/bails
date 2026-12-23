@@ -116,13 +116,13 @@ impl Rights {
         })
     }
 
-    /// The roles of the project's `admin.toml`, and the users of `BAILS_ADMIN_USERS`.
+    /// The roles of `roles`, the text of the project's `admin.toml`, and the users of `BAILS_ADMIN_USERS`.
     ///
     /// # Errors
     ///
     /// As [`new`](Self::new).
-    pub fn from_env() -> Result<Self, String> {
-        Self::new(include_str!("../admin.toml"), &std::env::var(USERS).unwrap_or_default())
+    pub fn from_env(roles: &str) -> Result<Self, String> {
+        Self::new(roles, &std::env::var(USERS).unwrap_or_default())
     }
 
     /// The role of the user `name`, if `password` is theirs.
@@ -156,7 +156,7 @@ impl Rights {
 }
 
 /// Whether `a` and `b` are the same, in a time that does not depend on where they differ.
-pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
+pub fn same(a: &[u8], b: &[u8]) -> bool {
     let differ = a.iter().zip(b).fold(0u8, |differ, (a, b)| differ | (a ^ b));
     (differ == 0) & (a.len() == b.len())
 }
