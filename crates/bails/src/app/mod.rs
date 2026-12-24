@@ -227,7 +227,7 @@ use crate::ajax::{
     TAB_FIELD, TOKEN_FIELD, UPLOAD_PATH,
 };
 use crate::announce::AppListener;
-use crate::asset::{Asset, Assets, Bundle, Minifier};
+use crate::asset::{Asset, AssetNeeds, Assets, Bundle, Minifier};
 use crate::cookie::{self, AnswerCookies, LanguageCookie};
 use crate::current::{self, Answering, Scope};
 use crate::form::room::{Room, UploadRoom};
@@ -2029,8 +2029,8 @@ impl AppBuilder {
     ///
     /// When the item would not be written: a script, a style sheet or a link whose URL has another scheme than
     /// `http` and `https`, a user name, a backslash or a space, a malformed integrity, a `<meta>` named `http-equiv`
-    /// or `charset`; or when a path it goes under is malformed or has a `{…}` segment: mistakes of the code, found at
-    /// startup.
+    /// or `charset`, or another item it [needs](crate::HeadItem::needs); or when a path it goes under is malformed or
+    /// has a `{…}` segment: mistakes of the code, found at startup.
     pub fn head(mut self, item: impl Into<GlobalHeadItem>) -> Self {
         self.head.add(item.into());
         self
@@ -2243,6 +2243,8 @@ impl AppBuilder {
         self.head
             .bundles
             .finish(bundling, self.assets.minified_forms(), integrity);
+        self.head.needs = AssetNeeds::new(&self.assets, &mut self.head.bundles);
+        self.head.check_needs();
         if self.mode == Mode::Development && self.assets.unsourced() {
             tracing::warn!(
                 "the application runs in development mode, but assets of `asset!` were built without debug assertions, \

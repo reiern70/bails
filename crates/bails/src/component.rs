@@ -2262,6 +2262,11 @@ impl<'r> RenderContext<'r> {
         std::mem::take(&mut self.head)
     }
 
+    /// The HTML written so far.
+    pub(crate) fn written(&self) -> &str {
+        self.out.as_str()
+    }
+
     /// The path of the component being rendered.
     pub fn path(&self) -> &ComponentPath {
         &self.path

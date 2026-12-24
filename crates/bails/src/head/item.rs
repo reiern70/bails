@@ -85,6 +85,9 @@ pub struct HeadItem {
     /// Its URL is a path within the application (#331), which the page has yet to write the base path in front of.
     #[serde(default, skip_serializing_if = "is_false")]
     in_app: bool,
+    /// What is written before it (#1578); no part of an Ajax answer, which brings them as items of their own.
+    #[serde(skip)]
+    pub(super) needs: Vec<HeadItem>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -114,6 +117,7 @@ impl HeadItem {
             body: false,
             place: None,
             in_app: false,
+            needs: Vec::new(),
         }
     }
 
@@ -274,6 +278,36 @@ impl HeadItem {
         self
     }
 
+    /// The item needs `item`, as a classic script the library it calls (#1578): whoever asks for it asks for `item` too,
+    /// and for what `item` needs, each written once and before what needs it, on pages and in Ajax answers. An item of
+    /// an [asset](mod@crate::asset) brings what [`Asset::needs`](crate::asset::Asset::needs) names without this.
+    ///
+    /// `item` is written where it says, but never after what needs it: one that would come later in the page, as
+    /// [at the end of the `<body>`](Self::at_body_end), moves to the place of the item that needs it. An
+    /// [`async`](Self::asynchronous) script runs as soon as it has loaded, whatever was written before it.
+    ///
+    /// Items that need each other in a circle fail in development, and when the application is built if they are its
+    /// own ([`AppBuilder::head`](crate::AppBuilder::head)); production writes them, and warns. An import map needs
+    /// nothing.
+    ///
+    /// ```
+    /// use bails::HeadItem;
+    ///
+    /// let library = HeadItem::script("/lib/charts.js").classic();
+    /// let theme = HeadItem::script("/lib/charts-theme.js").classic().needs(library.clone());
+    ///
+    /// assert_eq!(theme.needed(), [library]);
+    /// ```
+    pub fn needs(mut self, item: HeadItem) -> Self {
+        self.needs.push(item);
+        self
+    }
+
+    /// The items it [needs](Self::needs).
+    pub fn needed(&self) -> &[HeadItem] {
+        &self.needs
+    }
+
     /// Gives a script `defer`, or takes it away.
     pub fn set_defer(&mut self, defer: bool) {
         self.defer = defer;
@@ -422,6 +456,7 @@ impl HeadItem {
             body: false,
             place: None,
             in_app: false,
+            needs: Vec::new(),
             ..self.clone()
         }
     }
@@ -442,6 +477,12 @@ impl HeadItem {
         }
         if let Some(place) = &self.place {
             check_name("place", place)?;
+        }
+        if self.kind == HeadKind::ImportMap && !self.needs.is_empty() {
+            return Err("an import map goes before the page's modules, so it needs no other item".into());
+        }
+        for needed in &self.needs {
+            needed.check()?;
         }
         match self.kind {
             HeadKind::Script | HeadKind::Style | HeadKind::Related => check_url(&self.url)?,
