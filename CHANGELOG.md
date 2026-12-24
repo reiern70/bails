@@ -19,6 +19,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   feedback of every Ajax answer by themselves (#1528); the rich text editor takes features of the page's own, with
   menus and tools (#1228).
 
+- **A crafted text no longer holds the server (#1662, #1663, #1675).** Cleaning the HTML of a rich text, highlighting its
+  code and reading the addresses of its Markdown take time and memory that grow with the text's length, where a text
+  within the editor's limit took seconds, or gigabytes of memory. HTML nested 512 elements deep or more, which was
+  never kept, is left out before it is parsed, its words kept.
+
 ## 0.1.0 (2026-12-23)
 
 The first release of Bails, a server-side component framework for Rust built on the ideas of Apache Wicket: plain HTML

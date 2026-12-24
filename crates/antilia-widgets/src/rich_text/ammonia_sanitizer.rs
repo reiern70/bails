@@ -2,9 +2,10 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ammonia::{Builder, UrlRelative};
-use scraper::{Html, Node};
+use scraper::Node;
 
 use super::clean::DROPPED_WITH_CONTENT;
+use super::parse::{Parsed, parse};
 use super::{CleanHtml, Cleaned, CleaningReport, HtmlPolicy, HtmlSanitizer, RichTextPolicy, Values};
 
 /// Values ammonia can set on an element lacking them, as `&'static str`.
@@ -91,9 +92,15 @@ impl From<&RichTextPolicy> for AmmoniaSanitizer {
 
 impl HtmlSanitizer for AmmoniaSanitizer {
     fn clean(&self, html: &str) -> Cleaned {
-        let clean = self.builder.clean(html).to_string();
-        let (elements, attributes) = names(html);
-        let (kept_elements, kept_attributes) = names(&clean);
+        let parsed = parse(html);
+        let (mut elements, attributes) = names(&parsed);
+        for (name, count) in parsed.report.elements() {
+            *elements.entry(name.clone()).or_insert(0) += count;
+        }
+        // what the parser of ammonia would take too long over comes to it with that left out
+        let bounded = parsed.cut.then(|| parsed.html.root_element().inner_html());
+        let clean = self.builder.clean(bounded.as_deref().unwrap_or(html)).to_string();
+        let (kept_elements, kept_attributes) = names(&parse(&clean));
         let mut report = CleaningReport::default();
         for (name, count) in elements {
             for _ in kept_elements.get(&name).copied().unwrap_or(0)..count {
@@ -118,12 +125,11 @@ impl std::fmt::Debug for AmmoniaSanitizer {
     }
 }
 
-/// How many times each element and each attribute appears in the fragment `html`.
-fn names(html: &str) -> (BTreeMap<String, u32>, BTreeMap<String, u32>) {
-    let fragment = Html::parse_fragment(html);
+/// How many times each element and each attribute appears in the fragment `parsed`.
+fn names(parsed: &Parsed) -> (BTreeMap<String, u32>, BTreeMap<String, u32>) {
     let mut elements = BTreeMap::new();
     let mut attributes = BTreeMap::new();
-    for node in fragment.root_element().descendants().skip(1) {
+    for node in parsed.html.root_element().descendants().skip(1) {
         if let Node::Element(element) = node.value() {
             *elements.entry(element.name().to_owned()).or_insert(0) += 1;
             for (attribute, _) in element.attrs() {

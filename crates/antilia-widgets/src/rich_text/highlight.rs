@@ -332,9 +332,30 @@ fn closing(line: &[u8], from: usize, mark: &[u8]) -> Option<usize> {
     find(line, mark, from + mark.len() + 1).map(|at| at + mark.len())
 }
 
+/// Where a text is next found in a line read from its start to its end: each part of the line is searched once, however
+/// often it is asked.
+#[derive(Default)]
+struct Next(Option<Option<usize>>);
+
+impl Next {
+    /// Where `needle`, always the same, is first found in `line` from `from`, never before that of the last call.
+    fn find(&mut self, line: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+        match self.0 {
+            Some(None) => None,
+            Some(Some(at)) if at >= from => Some(at),
+            _ => {
+                let found = find(line, needle, from);
+                self.0 = Some(found);
+                found
+            }
+        }
+    }
+}
+
 /// A line of Markdown out of a fence: code, strong and emphasized text, and links.
 fn inline(line: &str, pieces: &mut Pieces) {
     let bytes = line.as_bytes();
+    let (mut labels, mut targets) = (Next::default(), Next::default());
     let mut at = 0;
     while at < bytes.len() {
         let byte = bytes[at];
@@ -343,8 +364,9 @@ fn inline(line: &str, pieces: &mut Pieces) {
             b'*' | b'_' if bytes.get(at + 1) == Some(&byte) => (closing(bytes, at, &[byte, byte]), "tok-strong"),
             b'*' | b'_' => (closing(bytes, at, &[byte]), "tok-emphasis"),
             b'[' => (
-                find(bytes, b"](", at + 1)
-                    .and_then(|label| find(bytes, b")", label + 2))
+                labels
+                    .find(bytes, b"](", at + 1)
+                    .and_then(|label| targets.find(bytes, b")", label + 2))
                     .map(|target| target + 1),
                 "tok-string2",
             ),
@@ -475,7 +497,7 @@ fn unescaped(html: &str) -> Option<String> {
         if rest.starts_with('<') {
             return None;
         }
-        let end = rest.find(';').filter(|end| *end <= 10)?;
+        let end = rest.bytes().take(11).position(|byte| byte == b';')?;
         let char = match &rest[1..end] {
             "amp" => '&',
             "lt" => '<',
@@ -514,16 +536,22 @@ fn escape(text: &str, out: &mut String) {
 pub fn highlight_html(html: &str) -> String {
     let mut out = String::with_capacity(html.len() * 2);
     let mut rest = html;
+    let (mut quotes, mut ends) = (Next::default(), Next::default());
     while let Some(start) = rest.find(BLOCK_START) {
         let after = start + BLOCK_START.len();
         out.push_str(&rest[..after]);
         rest = &rest[after..];
-        let Some(quote) = rest.find("\">") else {
-            continue;
+        let from = html.len() - rest.len();
+        // without one after this block, there is none after the next
+        let Some(quote) = quotes.find(html.as_bytes(), b"\">", from).map(|at| at - from) else {
+            break;
         };
         let language = &rest[..quote];
-        let Some(end) = rest.find(BLOCK_END) else {
-            continue;
+        let Some(end) = ends
+            .find(html.as_bytes(), BLOCK_END.as_bytes(), from)
+            .map(|at| at - from)
+        else {
+            break;
         };
         let code = (quote < end && HIGHLIGHTED_LANGUAGES.contains(&language))
             .then(|| unescaped(&rest[quote + 2..end]))
@@ -548,4 +576,71 @@ pub fn highlight_html(html: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The spans of links of `line`, each looked for from its own start.
+    fn links(line: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut at = 0;
+        while at < line.len() {
+            let end = line[at..].starts_with('[').then(|| {
+                let label = line[at + 1..].find("](")? + at + 1;
+                Some(line[label + 2..].find(')')? + label + 3)
+            });
+            if let Some(end) = end.flatten() {
+                found.push(line[at..end].to_owned());
+                at = end;
+            } else {
+                at += 1;
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn finds_the_links_of_a_line_as_each_looked_for_alone() {
+        let parts = ["[", "](", ")", "a", "]"];
+        for number in 0..parts.len().pow(7) {
+            let line: String = (0..7)
+                .map(|at| parts[number / parts.len().pow(at) % parts.len()])
+                .collect();
+            let shown: String = highlight("markdown", &line)
+                .into_iter()
+                .filter(|(kind, _)| *kind == "tok-string2")
+                .map(|(_, text)| text)
+                .collect();
+            assert_eq!(shown, links(&line).concat(), "{line}");
+        }
+    }
+
+    #[test]
+    fn searches_each_part_of_a_text_once() {
+        // each start searching the rest anew, a million of them take minutes at the least
+        let started = std::time::Instant::now();
+        for piece in ["[", "[](", "[a", "`a ", "*[", "**["] {
+            let text = piece.repeat(1_000_000);
+            assert_eq!(
+                highlight("markdown", &text)
+                    .iter()
+                    .map(|(_, text)| text.len())
+                    .sum::<usize>(),
+                text.len()
+            );
+        }
+        for piece in [
+            BLOCK_START,
+            "<pre><code class=\"language-java\">",
+            "<pre><code class=\"language-java\">&",
+        ] {
+            let html = piece.repeat(100_000);
+            assert_eq!(highlight_html(&html), html);
+            let closed = html + BLOCK_END;
+            assert!(highlight_html(&closed).starts_with(piece));
+        }
+        assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+    }
 }
