@@ -4,9 +4,11 @@ A Wicket application can move to Bails one page at a time. Both applications run
 which sends the pages already moved to Bails and everything else to Wicket. The users see one site, and signed in once
 they are signed in on both.
 
-[Bails for Wicket developers](for-wicket-developers.md) maps each Wicket idea to Bails; this page is about the move
-itself. No tool converts templates, texts or pages yet ([#35](https://github.com/reiern70/bails/issues/35)): the
-tables below say how to do it by hand.
+[Bails for Wicket developers](for-wicket-developers.md) maps each Wicket idea to Bails, and [Converting a Wicket
+application, step by step](converting-an-application.md) converts a small one whole, from its templates to its tests:
+start there to see what the work is like. This page is about moving a large one while it runs. A command [converts the
+templates](#templates); no tool converts texts or pages yet ([#35](https://github.com/reiern70/bails/issues/35)), and
+the tables below say how to do it by hand.
 
 1. [Choose the order](#the-order)
 2. [Put both applications behind one proxy](#side-by-side)
@@ -226,8 +228,17 @@ impl RequestListener for ToWicketsSignIn {
 
 ## Templates
 
-A Wicket template is most of a Bails one. `#[template]` reports what is left over, with its line and column, when the
-crate compiles:
+A Wicket template is most of a Bails one, and `cargo bails-convert` writes the rest:
+
+```sh
+cargo install --git https://github.com/reiern70/bails bails-convert
+cargo bails-convert templates src/main/java src/main/resources                  # says what it would do
+cargo bails-convert templates src/main/java src/main/resources --out templates  # writes the new templates
+```
+
+It lists what is left to do by hand, with the file, the line and the column, as a link in a `<wicket:link>` or an
+`onclick`. `CustomerPage.html` becomes `customer.html`, and the Java classes tell the layout a page extends. The
+command's [README](../crates/bails-convert/README.md) says the rest. What it does, by hand:
 
 | In the Wicket template | In the Bails template |
 |---|---|

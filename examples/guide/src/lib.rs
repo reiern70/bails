@@ -1,6 +1,11 @@
 //! The code of the guide's pages in `docs/`, compiled and run as doc tests (#37), which `build.rs` takes out of them. The
 //! templates the pages show are next to this file; `tests/templates.rs` checks that they are the same.
 
+/// `docs/converting-an-application.md`.
+#[cfg(doctest)]
+#[doc = include_str!(concat!(env!("OUT_DIR"), "/converting-an-application.md"))]
+pub mod converting_an_application {}
+
 /// `docs/migrating-from-wicket.md`.
 #[cfg(doctest)]
 #[doc = include_str!(concat!(env!("OUT_DIR"), "/migrating-from-wicket.md"))]

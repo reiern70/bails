@@ -230,7 +230,7 @@ counterparts:
 
 | In Wicket | In Bails |
 |---|---|
-| `RadioGroup` with `Radio`, `CheckGroup` with `Check`, placed freely in the markup | `RadioGroup` with `Radio`, `CheckGroup` with `Check`, also in the rows of a list; no `CheckGroupSelector` yet ([#1004](https://github.com/reiern70/bails/issues/1004)) |
+| `RadioGroup` with `Radio`, `CheckGroup` with `Check`, placed freely in the markup | `RadioGroup` with `Radio`, `CheckGroup` with `Check`, also in the rows of a list, and `CheckGroupSelector`, which checks them all |
 | A subclass of `FormComponentPanel`: one value made of several fields | `FieldPanel`, given a function that splits the value into its parts and one that joins them |
 | `Form.setDefaultButton`, the button Enter presses | `Form::default_button("save")`, which works without JavaScript |
 | `IFeedbackMessageFilter` | `FeedbackPanel`'s `of`, `within`, `at_least`, `only` and `matching` |
@@ -500,9 +500,9 @@ they do not cover](benchmarks.md#what-this-part-does-not-cover-yet).
 - **Larger pages.** Each link carries the page's state and a random key, so that it works without JavaScript: 58 KB
   gzipped for the benchmarks' page against Wicket's 31 KB, though Wicket writes a script for each link.
 - **No Trusted Types**, as said above.
-- **Missing features.** [The guide lists them](for-wicket-developers.md#what-is-still-missing). No tool converts a
-  Wicket application yet ([#35](https://github.com/reiern70/bails/issues/35)): it is [moved by
-  hand](migrating-from-wicket.md), page by page.
+- **Missing features.** [The guide lists them](for-wicket-developers.md#what-is-still-missing). `cargo bails-convert`
+  converts the templates of a Wicket application, and the rest of it is [moved by hand](migrating-from-wicket.md), page
+  by page ([#35](https://github.com/reiern70/bails/issues/35)).
 
 Both share one limit: every interaction is a round trip to the server, unless a widget's own script handles it.
 

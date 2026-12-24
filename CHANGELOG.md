@@ -1,8 +1,8 @@
 # Changelog
 
 What changes in each version of Bails' crates: `bails`, `bails-template`, `bails-macros`, `bails-axum`, `bails-actix`,
-`bails-poem`, `bails-rocket`, `bails-salvo`, `bails-test`, `bails-sqlx`, `bails-redis`, `antilia-widgets` and
-`bails-crudifier`, which are released together, with one version.
+`bails-poem`, `bails-rocket`, `bails-salvo`, `bails-test`, `bails-sqlx`, `bails-redis`, `antilia-widgets`,
+`bails-crudifier` and `bails-convert`, which are released together, with one version.
 
 Bails follows [Semantic Versioning](https://semver.org). Before 1.0, a minor version (0.1 to 0.2) may change
 interfaces, and its entry here says what changed and how to move to it; a patch version (0.1.0 to 0.1.1) fixes without
@@ -13,6 +13,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and
   `TableRows::load_for_event` answers it for a data table, so a sort or a search reads the rows once. Components that
   load nothing are no longer walked for loaders.
+- `bails-convert`: the command `cargo bails-convert templates` converts the HTML templates of a Wicket application, and
+  lists what is left to do by hand (#35). `docs/converting-an-application.md` converts a small application with it, step
+  by step.
 - **Crudifier** reads MySQL and MariaDB (#1253) and SQLite (#1252) besides PostgreSQL.
 - **Antilia Widgets**: `TabsAt`, `DesktopAt`, `CodeEditorAt`, `RichTextEditorAt` and `SplitPanelAt` take a `Handle`
   (#1524, #1533); the CRUD dialog keeps open and says so when the database refuses a write (#1531); the notifications show the

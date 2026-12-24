@@ -6,7 +6,12 @@
 use std::path::Path;
 use std::{env, fs};
 
-const PAGES: [&str; 3] = ["migrating-from-wicket", "reusing-components", "tutorial"];
+const PAGES: [&str; 4] = [
+    "converting-an-application",
+    "migrating-from-wicket",
+    "reusing-components",
+    "tutorial",
+];
 
 fn main() {
     let out = env::var("OUT_DIR").expect("cargo sets OUT_DIR");
