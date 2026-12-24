@@ -170,6 +170,10 @@
 //! form's submit then goes as `multipart/form-data`, as the client sends it (#66), and its files reach the
 //! application's [`FileParts`](bails::form::FileParts).
 //!
+//! The session (#1610) is read with [`session`](Tester::session) and changed with
+//! [`change_session`](Tester::change_session), as a handler changes it: a test signs its user in before it starts the
+//! page, without the application's sign-in page, and checks what the page left in the session.
+//!
 //! What the server pushes to the current page (#13) comes once the tester [connects](Tester::connect) it, as the client
 //! connects it, and is applied as the client applies it, one push at each [`receive`](Tester::receive). In an
 //! application that takes WebSockets (#14) the connection is a socket, unless [`set_websocket`](Tester::set_websocket)
@@ -211,6 +215,7 @@ use tower_service::Service;
 
 pub use http::StatusCode;
 pub use probe::Probe;
+pub use session::SessionChange;
 
 pub mod backings;
 mod component;
@@ -219,6 +224,7 @@ mod markup;
 mod probe;
 mod push;
 mod references;
+mod session;
 mod socket;
 pub mod stores;
 mod tree;
@@ -2120,12 +2126,17 @@ impl Tester {
             Ok(response) => response.into_parts(),
             Err(never) => match never {},
         };
-        for cookie in parts.headers.get_all(SET_COOKIE) {
+        self.keep_cookies(&parts.headers);
+        (parts, body)
+    }
+
+    /// Keeps the cookies the `Set-Cookie` headers of an answer's `headers` set.
+    fn keep_cookies(&mut self, headers: &HeaderMap) {
+        for cookie in headers.get_all(SET_COOKIE) {
             self.keep_cookie(cookie);
             self.set_cookies
                 .push(String::from_utf8_lossy(cookie.as_bytes()).into_owned());
         }
-        (parts, body)
     }
 
     /// Keeps the cookie a `Set-Cookie` header sets, or forgets it when the header removes it (`Max-Age=0`). The
