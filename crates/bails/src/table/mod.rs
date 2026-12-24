@@ -341,6 +341,10 @@ type RowsFn<S, R> = dyn for<'s> Fn(&'s S) -> &'s TableRows<R> + Send + Sync;
 
 /// A table of rows `R` of a [`DataProvider`](crate::data::DataProvider), rendered on the server, in a page whose tree's
 /// state is `S`, with a filter `F`: see the [module](self).
+///
+/// An Ajax event loads the page's data twice, before its handler and after it. A page whose
+/// [`load_for_event`](crate::DataPage::load_for_event) asks [`TableRows::load_for_event`] reads the rows once for a sort
+/// or another page.
 pub struct DataTable<S, R, F = ()> {
     state: Box<dyn Lens<S, Target = TableState<F>>>,
     rows: Box<RowsFn<S, R>>,
@@ -529,6 +533,25 @@ impl<S, R, F> DataTable<S, R, F> {
         self.columns.len().max(1).to_string()
     }
 
+    /// Whether `quiet` holds for the components the table is given, and `column` for those of its cells: its own links
+    /// and labels hear nothing and load nothing.
+    fn all(&self, quiet: fn(&dyn Component<S>) -> bool, column: fn(&dyn Column<S, R>) -> bool) -> bool {
+        let given = |placed: &Placed<S>| match placed {
+            Placed::BuiltIn(_) => true,
+            Placed::Own(_, component) => quiet(component.as_ref()),
+        };
+        self.caption.as_deref().is_none_or(quiet)
+            && self.top.iter().chain(&self.bottom).all(given)
+            && self.columns.iter().all(|own| {
+                column(own.as_ref())
+                    && own.header_component().is_none_or(quiet)
+                    && match own.filter() {
+                        Some(Filter::Field(field)) => quiet(field),
+                        Some(Filter::Buttons) | None => true,
+                    }
+            })
+    }
+
     /// The navigator of the toolbar at `<table>:<section>:navigation`.
     fn pager(&self) -> Pager<'_, S, R, F> {
         Pager {
@@ -614,6 +637,14 @@ where
 
     fn hears_presence(&self) -> bool {
         !self.row_hooks.is_empty()
+    }
+
+    fn is_deaf(&self) -> bool {
+        self.row_hooks.is_empty() && self.all(|component| component.is_deaf(), |column| column.is_deaf())
+    }
+
+    fn is_loadless(&self) -> bool {
+        self.all(|component| component.is_loadless(), |column| column.is_loadless())
     }
 
     fn row_presence(&self) -> Option<&dyn RowPresence<S>> {

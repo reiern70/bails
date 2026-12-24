@@ -7,9 +7,9 @@ use bails::data::{DataProvider, Query};
 use bails::form::{DropDownChoice, Email, Length, Range};
 use bails::table::{DataTable, PanelColumn, PropertyColumn, TableRows, TableState, Toolbar};
 use bails::{
-    AppBuilder, BoxFuture, Button, Component, ComponentExt, Constant, DataPage, Error, ErrorKind, EventContext,
-    FeedbackPanel, Form, InState, Label, Link, ListView, Loaded, Page, PageContext, PageLink, Result, TextField, Texts,
-    lens, template,
+    AppBuilder, BoxFuture, Button, Component, ComponentExt, ComponentPath, Constant, DataPage, Error, ErrorKind,
+    EventContext, FeedbackPanel, Form, InState, Label, Link, ListView, Loaded, Page, PageContext, PageLink, Result,
+    TextField, Texts, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +77,15 @@ impl DataPage for CustomersPage {
         Ok(Shown {
             customers: TableRows::load(&Everyone, &listing.customers, PER_PAGE, cx).await?,
         })
+    }
+
+    async fn load_for_event(listing: &Listing, target: &ComponentPath, cx: &PageContext<'_>) -> Result<Option<Shown>> {
+        // The search sets the table's filter, and reads no rows.
+        let customers = match target.segments().next() {
+            Some("search") => Some(TableRows::default()),
+            _ => TableRows::load_for_event(&Everyone, &listing.customers, PER_PAGE, "customers", target, cx).await?,
+        };
+        Ok(customers.map(|customers| Shown { customers }))
     }
 
     fn build(_page: &ListingView) -> Box<dyn Component<ListingView>> {

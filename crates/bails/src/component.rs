@@ -145,6 +145,25 @@ pub trait Component<S>: Send + Sync {
         false
     }
 
+    /// Whether no component of this type, nor one below it, ever declares [`loaders`](Self::loaders), whatever the
+    /// state (#1655): what a list asks of the type of its rows, as [`deaf`](Self::deaf).
+    ///
+    /// The default, `false`, does not know. A type that says `true` never declares any, or what it declares is not
+    /// loaded.
+    fn loadless() -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
+
+    /// Whether neither this component nor one below it declares [`loaders`](Self::loaders) (#1655): the walk that asks
+    /// for them before the render then skips it, and builds nothing below it, as a list's rows. The default, `false`,
+    /// walks it.
+    fn is_loadless(&self) -> bool {
+        false
+    }
+
     /// The component was initialized, removed or readded (#766): see [`hooks`](crate::hooks).
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
         let _ = (state, presence, cx);
@@ -375,6 +394,24 @@ pub trait Children<S>: Send + Sync {
     {
         false
     }
+
+    /// Whether each of its components [is deaf](Component::is_deaf), whatever their types (#1655), which the
+    /// `#[template]` macro tells too: a data table knows it only of itself. The default asks their types alone.
+    fn are_deaf(&self) -> bool
+    where
+        Self: Sized,
+    {
+        Self::all_deaf()
+    }
+
+    /// Whether all its components are of [loadless](Component::loadless) types (#1655), which the `#[template]` macro
+    /// tells. The default, `false`, does not know.
+    fn all_loadless() -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
 }
 
 /// What `find` gives for each of `ids`: compiled once for a state, not for each component that has
@@ -391,6 +428,10 @@ impl<S> Children<S> for () {
     }
 
     fn all_deaf() -> bool {
+        true
+    }
+
+    fn all_loadless() -> bool {
         true
     }
 }
@@ -501,7 +542,15 @@ where
     }
 
     fn is_deaf(&self) -> bool {
-        <T as Children<S>>::all_deaf()
+        <T as Children<S>>::are_deaf(self)
+    }
+
+    fn loadless() -> bool {
+        <T as Children<S>>::all_loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        <T as Children<S>>::all_loadless()
     }
 
     fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
@@ -620,6 +669,14 @@ where
 
     fn is_deaf(&self) -> bool {
         self.inner.is_deaf()
+    }
+
+    fn loadless() -> bool {
+        <T as Component<S>>::loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        self.inner.is_loadless()
     }
 
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
@@ -785,6 +842,14 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn is_deaf(&self) -> bool {
         (**self).is_deaf()
+    }
+
+    fn loadless() -> bool {
+        false
+    }
+
+    fn is_loadless(&self) -> bool {
+        (**self).is_loadless()
     }
 
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {

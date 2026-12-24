@@ -68,6 +68,18 @@ pub trait Column<S, R>: Send + Sync {
     /// state while it holds the component.
     fn cell<'a>(&'a self, row: &R) -> Box<dyn Component<S> + 'a>;
 
+    /// Whether the components of all its cells are [deaf](Component::is_deaf), whatever the row (#1655): the table then
+    /// builds no cells to find that nothing in them hears. The default, `false`, does not know.
+    fn is_deaf(&self) -> bool {
+        false
+    }
+
+    /// Whether the components of all its cells are [loadless](Component::is_loadless), whatever the row (#1655). The
+    /// default, `false`, does not know.
+    fn is_loadless(&self) -> bool {
+        false
+    }
+
     /// The column's filter, which the table's filter row shows under its header; `None`, the default, for none.
     fn filter(&self) -> Option<Filter<'_, S>> {
         None
@@ -272,6 +284,14 @@ where
     fn cell<'a>(&'a self, row: &R) -> Box<dyn Component<S> + 'a> {
         Box::new(Label::new(Constant(self.model.get(row).to_string())))
     }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
 }
 
 /// The handler of a [`LinkColumn`]'s links.
@@ -367,6 +387,14 @@ where
             text,
         })
     }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
 }
 
 /// The cell of a [`LinkColumn`]: its link, with the row it runs its handler with.
@@ -444,6 +472,8 @@ type CellBuilder<S, R> = dyn Fn(&R) -> Box<dyn Component<S>> + Send + Sync;
 pub struct PanelColumn<S, R> {
     base: Base<S, R>,
     build: Box<CellBuilder<S, R>>,
+    deaf: bool,
+    loadless: bool,
 }
 
 impl<S, R> PanelColumn<S, R> {
@@ -456,6 +486,8 @@ impl<S, R> PanelColumn<S, R> {
         Self {
             base: Base::new(id.into()),
             build: Box::new(move |row: &R| -> Box<dyn Component<S>> { Box::new(build(row)) }),
+            deaf: C::deaf(),
+            loadless: C::loadless(),
         }
     }
 
@@ -467,6 +499,14 @@ impl<S, R> Column<S, R> for PanelColumn<S, R> {
 
     fn cell<'a>(&'a self, row: &R) -> Box<dyn Component<S> + 'a> {
         (self.build)(row)
+    }
+
+    fn is_deaf(&self) -> bool {
+        self.deaf
+    }
+
+    fn is_loadless(&self) -> bool {
+        self.loadless
     }
 }
 
