@@ -50,6 +50,11 @@
 //! anywhere in the page, names a place, where an item goes that names it ([`HeadItem::at_place`]) or that a decorator
 //! sends there ([`HeadItem::set_place`]).
 //!
+//! An item can name those it needs ([`HeadItem::needs`]), and an asset the assets it needs
+//! ([`Asset::needs`](crate::asset::Asset::needs)) (#1578): asking for it brings them, each once and before what needs
+//! it, whatever the bundles, the places and the decorators do. A decorator sees them, and one that drops or replaces
+//! one has the last word.
+//!
 //! ```
 //! use bails::{Component, Head, Markup, RenderContext, Result};
 //!
@@ -79,6 +84,7 @@
 mod data;
 mod decorate;
 mod item;
+mod needs;
 mod place;
 
 pub use data::{Eagerness, ImportMap, LinkCondition, SpeculationRule, SpeculationRules};
@@ -164,8 +170,17 @@ impl<'r> Head<'r> {
     ///
     /// An item whose kind, integrity, `crossorigin`, module against classic, or data differ from those of the item of
     /// its key is kept too, once, so that the page refuses the pair in development, and in production writes one and warns
-    /// (see the [module](self)).
+    /// (see the [module](self)). What `item` [needs](HeadItem::needs) is asked for whichever stays.
     pub fn add(&mut self, item: HeadItem) -> &mut Self {
+        if !item.needs.is_empty()
+            && let Some(first) = self.items.iter_mut().find(|other| other.same_key(&item))
+        {
+            for needed in &item.needs {
+                if !first.needs.contains(needed) {
+                    first.needs.push(needed.clone());
+                }
+            }
+        }
         let mut same = self.items.iter().filter(|other| other.same_key(&item));
         match same.next() {
             None => self.items.push(item),

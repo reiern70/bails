@@ -38,6 +38,16 @@ pub(crate) fn place_shown(name: Option<&str>) -> String {
     }
 }
 
+/// The places whose marks `html` holds, each with where it is; the name of that of the items without one is empty.
+pub(super) fn marked(html: &str) -> Vec<(&str, usize)> {
+    html.match_indices(mark())
+        .filter_map(|(at, mark)| {
+            let (name, _) = html[at + mark.len()..].split_once(END)?;
+            Some((name, at))
+        })
+        .collect()
+}
+
 /// `html` with the items of `places` in the place of the mark of each, and without any other; with where the mark of
 /// the items without a place was.
 pub(super) fn fill(html: &str, places: &[(&str, String)]) -> (String, Option<usize>) {
@@ -76,6 +86,10 @@ mod tests {
         out.push_raw("<!--bails-:b-->");
         write_place(&mut out, Some("b"));
         out.push_raw("é");
+        assert_eq!(
+            marked(out.as_str()).iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            ["", "a", "b"]
+        );
 
         let (html, main) = fill(&out.into_string(), &[("a", "<i></i>".to_owned())]);
 
