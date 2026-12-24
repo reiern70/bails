@@ -262,6 +262,14 @@ where
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         self.input.render(markup, false, "a FileField", cx)
     }
@@ -407,6 +415,14 @@ where
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         self.input.render(markup, true, "a FilesField", cx)
     }
@@ -521,6 +537,14 @@ impl<S> Component<S> for UploadProgress {
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 

@@ -478,9 +478,10 @@ Most of Wicket's time on a click is serializing the page, which Bails does not d
 resident memory follows the collector more than its need.
 
 On [ordinary pages with PostgreSQL](benchmarks.md#an-ordinary-application-with-postgresql) the difference is much
-smaller: about a millisecond for the user, and 1.3 to 2.7 times less CPU in Bails. Wicket is ahead on the search of
-a data table, and on a mix of pages it takes a third more requests a second before its p99 passes 50 ms, as Bails reads
-a table's rows twice on an Ajax event ([#1655](https://github.com/reiern70/bails/issues/1655)). The benchmarks say [what
+smaller: about a millisecond for the user, and 1.5 to 3.1 times less CPU in Bails with its pages in memory. With them in
+files too, as Wicket keeps its own, Bails takes more CPU than Wicket on a form or a single button. On a mix of pages both
+take about the same requests a second before p99 passes 50 ms, as the database is full first; for that a page with a data
+table says what its events need (`DataPage::load_for_event`), or its rows are read twice on each. The benchmarks say [what
 they do not cover](benchmarks.md#what-this-part-does-not-cover-yet).
 
 ## Where Bails is worse

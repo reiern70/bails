@@ -125,6 +125,14 @@ macro_rules! holds_children {
             <C as Children<S>>::all_deaf()
         }
 
+        fn loadless() -> bool {
+            <C as Children<S>>::all_loadless()
+        }
+
+        fn is_loadless(&self) -> bool {
+            <C as Children<S>>::all_loadless()
+        }
+
         fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
             child_of(markup, &self.children, id)
         }
@@ -445,6 +453,14 @@ impl<S, T: Clone + PartialEq + Send + Sync + 'static> Component<S> for Radio<T> 
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         render_input::<T, false>(markup, cx, &self.0, ("a Radio", "a RadioGroup", "radio"))
     }
@@ -460,6 +476,14 @@ impl<S, T: Clone + PartialEq + Send + Sync + 'static> Component<S> for Check<T> 
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 
@@ -540,6 +564,14 @@ impl<S> Component<S> for CheckGroupSelector {
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 

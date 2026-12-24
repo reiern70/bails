@@ -17,6 +17,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   default, so it does not compile without it. One that keeps the sessions on the server writes only while it still has
   the session, in one step; one that wraps another calls its `replace`; one in the browser saves. Its documentation says
   how, and `SessionStoreSuite` checks it.
+- **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and
+  `TableRows::load_for_event` answers it for a data table, so a sort or a search reads the rows once. Components that
+  load nothing are no longer walked for loaders.
 - `bails-convert`: the command `cargo bails-convert templates` converts the HTML templates of a Wicket application, and
   lists what is left to do by hand (#35). `docs/converting-an-application.md` converts a small application with it, step
   by step.
