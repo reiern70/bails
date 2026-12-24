@@ -35,7 +35,7 @@ impl Page for NamedPage {
             heard: Label::new(|heard: &Heard| heard.names.join(" ")).with_markup_id(),
             more: Container::empty().on("toggle", hear),
             r#box: Container::empty().on("scroll", hear).with_markup_id(),
-            own: Container::empty().on("itemMoved", hear),
+            own: Container::empty().on("itemMoved shown.bs.modal item:moved_on", hear),
         })
     }
 }
@@ -75,5 +75,12 @@ async fn an_element_sends_the_events_it_names() {
         .await;
     heard(&tab, "toggle scroll itemMoved").await;
     assert_eq!(server.ajax().len(), 3, "each once, the scrolls together");
+
+    tab.run("document.getElementById('inner').dispatchEvent(new Event('shown.bs.modal', { bubbles: true }))")
+        .await;
+    heard(&tab, "toggle scroll itemMoved shown.bs.modal").await;
+    tab.run("document.getElementById('inner').dispatchEvent(new Event('item:moved_on', { bubbles: true }))")
+        .await;
+    heard(&tab, "toggle scroll itemMoved shown.bs.modal item:moved_on").await;
     browser.close().await;
 }

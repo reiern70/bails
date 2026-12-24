@@ -350,7 +350,7 @@ impl From<ResourceName> for String {
 }
 
 /// Whether `name` is a resource's: ASCII letters, digits and `-`, one at least.
-const fn is_name(name: &str) -> bool {
+pub(crate) const fn is_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     let mut at = 0;
     while at < bytes.len() {

@@ -2995,13 +2995,13 @@ fn answering(route: &Route, parts: &Parts) -> Answering {
             let target = value
                 .split_once(LINK_KEY_SEPARATOR)
                 .map_or(&*value, |(target, _)| target);
-            if let Ok((path, event)) = parse_target(target, "event") {
+            if let Ok((path, event)) = parse_event_target(target) {
                 answering.component = Some(path);
                 answering.event = Some(event.to_owned());
                 answering.requested = Some(Requested::Event);
             }
         } else if name == RESOURCE_PARAM
-            && let Ok((path, resource)) = parse_target(&value, "resource")
+            && let Ok((path, resource)) = parse_resource_target(&value)
         {
             answering.component = Some(path);
             answering.resource = Some(resource.to_owned());
@@ -3840,7 +3840,7 @@ impl Inner {
         let (target, key) = event
             .split_once(LINK_KEY_SEPARATOR)
             .expect("a link's event holds its key");
-        let (path, name) = parse_target(target, "event")?;
+        let (path, name) = parse_event_target(target)?;
         let Some(token) = query
             .iter()
             .find(|(n, _)| n == STATE_PARAM)
@@ -3941,7 +3941,7 @@ impl Inner {
         if !security::is_same_origin(&exchange.parts, &self.origins) {
             return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
         }
-        let (target, name) = parse_target(event, "event")?;
+        let (target, name) = parse_event_target(event)?;
         let ceilings = self.ceilings(route, exchange, &target, query);
         let submitted = match multipart::boundary(&exchange.parts)? {
             Some(boundary) => self.read_multipart(exchange, body, boundary, &ceilings).await?,
@@ -4532,13 +4532,22 @@ pub(crate) fn accept_language(parts: &Parts) -> &str {
         .unwrap_or_default()
 }
 
-/// Reads `e=<path>.<event>`, `form:save.submit`, or `.click` for the page's root; and `r=<path>.<resource>`, which
-/// `what` names.
-fn parse_target<'t>(text: &'t str, what: &str) -> Result<(ComponentPath, &'t str)> {
+/// Reads `e=<path>.<event>`: `form:save.submit`, or `.click` for the page's root.
+fn parse_event_target(text: &str) -> Result<(ComponentPath, &str)> {
+    parse_target(text, "event", crate::event::is_event_name)
+}
+
+/// Reads `r=<path>.<resource>`.
+fn parse_resource_target(text: &str) -> Result<(ComponentPath, &str)> {
+    parse_target(text, "resource", crate::download::is_name)
+}
+
+/// Splits at the first dot: a path has none, an event's name may (#1632).
+fn parse_target<'t>(text: &'t str, what: &str, is_name: fn(&str) -> bool) -> Result<(ComponentPath, &'t str)> {
     let bad = || Error::new(ErrorKind::BadRequest, format!("`{text}` names no component and {what}"));
-    let (path, name) = text.rsplit_once('.').ok_or_else(bad)?;
+    let (path, name) = text.split_once('.').ok_or_else(bad)?;
     let path = ComponentPath::parse(path).map_err(|_| bad())?;
-    if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
+    if !is_name(name) {
         return Err(bad());
     }
     Ok((path, name))
@@ -4604,19 +4613,33 @@ mod tests {
 
     #[test]
     fn an_event_names_a_component_and_an_event() {
-        let (path, name) = parse_target("form:save.submit", "event").unwrap();
+        let (path, name) = parse_event_target("form:save.submit").unwrap();
         assert_eq!((path.as_str(), name), ("form:save", "submit"));
 
-        let (path, name) = parse_target(".click", "event").unwrap();
+        let (path, name) = parse_event_target(".click").unwrap();
         assert!(path.is_root());
         assert_eq!(name, "click");
 
+        let (path, name) = parse_event_target("form:save.shown.bs.modal").unwrap();
+        assert_eq!((path.as_str(), name), ("form:save", "shown.bs.modal"));
+        let (path, name) = parse_event_target(".item:moved_on").unwrap();
+        assert_eq!((path.as_str(), name), ("", "item:moved_on"));
+
         for bad in ["click", "form:save.", "form::save.click", "a b.click", "form.sub mit"] {
             assert_eq!(
-                parse_target(bad, "event").unwrap_err().kind(),
+                parse_event_target(bad).unwrap_err().kind(),
                 ErrorKind::BadRequest,
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn a_resource_s_name_has_no_dot() {
+        let (path, name) = parse_resource_target("form:save.report").unwrap();
+        assert_eq!((path.as_str(), name), ("form:save", "report"));
+        for bad in ["form.save.report", "form:save.", "form:save.a_b", "form:save.a:b"] {
+            assert!(parse_resource_target(bad).is_err(), "{bad}");
         }
     }
 

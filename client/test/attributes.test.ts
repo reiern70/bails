@@ -186,6 +186,23 @@ describe('the events an element names', () => {
 		expect(server.urls).toEqual(['/p?e=itemMoved']);
 	});
 
+	// A colon is tested in a browser, by named_events.rs: jsdom matches no attribute whose name has one.
+	test('may have dots and underscores in their names', async () => {
+		shows(
+			'<div id="box" data-bails-listens="shown.bs.modal item.moved_on" data-bails-on-shown.bs.modal="/p?e=box.shown.bs.modal" data-bails-on-item.moved_on="/p?e=box.item.moved_on"><b id="in">x</b></div>'
+		);
+
+		dispatch('#in', 'shown.bs.modal');
+		await server.answer();
+		dispatch('#in', 'item.moved_on');
+		await server.answer();
+		expect(client.fire(document.querySelector('#in')!, 'shown.bs.modal')).toBe(true);
+		expect(client.fire(document.querySelector('#in')!, 'shown.bs')).toBe(false);
+		expect(() => client.fire(document.querySelector('#in')!, 'a"]b')).toThrow(TypeError);
+
+		expect(server.urls).toEqual(['/p?e=box.shown.bs.modal', '/p?e=box.item.moved_on', '/p?e=box.shown.bs.modal']);
+	});
+
 	test('leave alone an element whose script fires an event of the name', () => {
 		shows(`<div data-bails-on-select="/p?e=tabs.select"><input id="field"></div>${listens('select')}`);
 

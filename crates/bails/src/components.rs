@@ -1108,7 +1108,8 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     ///
     /// # Panics
     ///
-    /// When one of its events has characters other than ASCII letters, digits and `-`: a mistake of the code.
+    /// When one of its events has characters other than ASCII letters, digits, `-`, `_`, `.` and `:`: a mistake of the
+    /// code.
     fn with_behavior(self, behavior: impl Behavior<S> + 'static) -> Decorated<S, Self, true> {
         Decorated::new(self).with_behavior(behavior)
     }
@@ -1296,7 +1297,7 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// `mouseenter` and `mouseleave`, which do not bubble, from the element itself (#186).
     ///
     /// It hears an event of any other name too (#1605), as `toggle`, `ended`, `drop` or one a script sends with
-    /// `dispatchEvent`: from the elements inside it when the event bubbles, and even when a script prevented its default
+    /// `dispatchEvent`, such as `shown.bs.modal` (#1632): from the elements inside it when the event bubbles, and even when a script prevented its default
     /// action, as one that accepts a `drop` does. A frequent one, as `scroll`, `wheel` or `pointermove`, is held for
     /// [`FREQUENT_THROTTLE`](crate::ajax::FREQUENT_THROTTLE) unless its attributes have a throttle of their own. A
     /// script may also fire an event with `Bails.fire`; when the browser has one of the same name,
@@ -1317,8 +1318,8 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     ///
     /// # Panics
     ///
-    /// When `event` names no event, or one with characters other than ASCII letters, digits and `-`: a mistake of the
-    /// code.
+    /// When `event` names no event, or one with characters other than ASCII letters, digits, `-`, `_`, `.` and `:`: a
+    /// mistake of the code.
     fn on<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
     where
         S: 'static,
@@ -2392,7 +2393,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     ///
     /// # Panics
     ///
-    /// When `event` names no event, or one with characters other than ASCII letters, digits and `-`.
+    /// When `event` names no event, or one with characters other than ASCII letters, digits, `-`, `_`, `.` and `:`.
     pub fn on<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
     where
         S: 'static,
@@ -2419,7 +2420,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     ///
     /// # Panics
     ///
-    /// When `event` is empty or holds characters other than ASCII letters, digits and `-`.
+    /// When `event` is empty or holds characters other than ASCII letters, digits, `-`, `_`, `.` and `:`.
     pub fn on_update<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
     where
         S: 'static,
@@ -2445,7 +2446,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     ///
     /// # Panics
     ///
-    /// When `event` names no event, or one with characters other than ASCII letters, digits and `-`.
+    /// When `event` names no event, or one with characters other than ASCII letters, digits, `-`, `_`, `.` and `:`.
     pub fn submit_on<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
     where
         S: 'static,
@@ -2471,7 +2472,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     ///
     /// # Panics
     ///
-    /// When `event` names no event, or one with characters other than ASCII letters, digits and `-`.
+    /// When `event` names no event, or one with characters other than ASCII letters, digits, `-`, `_`, `.` and `:`.
     pub fn submit_form_on<F>(self, form: impl Named, event: impl Into<Cow<'static, str>>, handler: F) -> Self
     where
         S: 'static,
@@ -2675,7 +2676,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     ///
     /// # Panics
     ///
-    /// When `events` names no event, or one with characters other than ASCII letters, digits and `-`.
+    /// When `events` names no event, or one with characters other than ASCII letters, digits, `-`, `_`, `.` and `:`.
     pub fn ajax_attributes(mut self, events: &str, attributes: AjaxAttributes) -> Self {
         for event in event_names(Cow::Owned(events.to_owned())) {
             self.own.ajax.push((event, attributes.clone()));
@@ -2907,7 +2908,8 @@ fn caption(markup: &Markup, cx: &RenderContext<'_>) -> Result<()> {
 ///
 /// # Panics
 ///
-/// When it names none, or one with characters other than ASCII letters, digits and `-`: a mistake of the code.
+/// When it names none, or one with characters other than ASCII letters, digits, `-`, `_`, `.` and `:`: a mistake of the
+/// code.
 fn event_names(events: Cow<'static, str>) -> Vec<Cow<'static, str>> {
     let names: Vec<Cow<'static, str>> = match &events {
         Cow::Borrowed(one) if !one.is_empty() && !one.contains(char::is_whitespace) => vec![Cow::Borrowed(*one)],
@@ -2920,8 +2922,8 @@ fn event_names(events: Cow<'static, str>) -> Vec<Cow<'static, str>> {
     let mut unique: Vec<Cow<'static, str>> = Vec::with_capacity(names.len());
     for name in names {
         assert!(
-            name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'),
-            "`{name}` is no event's name: ASCII letters, digits and `-`"
+            crate::event::is_event_name(&name),
+            "`{name}` is no event's name: ASCII letters, digits, `-`, `_`, `.` and `:`"
         );
         if !unique.contains(&name) {
             unique.push(name);

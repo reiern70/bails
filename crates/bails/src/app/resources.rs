@@ -11,7 +11,7 @@ use http::{Method, Response};
 
 use super::pages::PageHandler;
 use super::routes::{HASH_PARAM, Route, STATE_PARAM};
-use super::{Exchange, Failure, Inner, is_form, parse_target, security};
+use super::{Exchange, Failure, Inner, is_form, parse_resource_target, security};
 use crate::access::{Access, AccessContext, Requested, Target};
 use crate::ajax::{STATE_FIELD, TOKEN_FIELD};
 use crate::request_body::{BodyStream, Taken, check_encoding};
@@ -231,7 +231,7 @@ impl Inner {
         B::Error: Into<crate::BoxError>,
     {
         let parts = &exchange.parts;
-        let (target, name) = parse_target(resource, "resource")?;
+        let (target, name) = parse_resource_target(resource)?;
         if name == crate::lazy::LAZY_RESOURCE {
             return self.lazy(page, route, exchange, query, target).await;
         }

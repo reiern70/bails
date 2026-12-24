@@ -423,12 +423,12 @@ api(){const topics=this.topics;const base=()=>this.#base()??'';return Object.fre
 topics.publish(topic,...args);}})});}
 #alias(names,listener,what){if(typeof listener!=='function'){throw new TypeError(`Bails: a listener of ${what} is a function`);}
 const stops=names.map((topic)=>this.topics.subscribe(topic,(_event,value)=>(listener)(value)));return()=>{for(const stop of stops){stop();}};}
-fire(element,event,fields,veil){if(!isElement(element)||typeof event!=='string'||!/^[A-Za-z0-9-]+$/.test(event)){throw new TypeError('Bails: fire an event, named with ASCII letters, digits and -, at an element');}
-const sent=fieldsOf(fields);const attribute=EVENT_ATTRIBUTE_PREFIX+event;const source=element.closest(`[${attribute}]`);const url=source&&eventUrlOf(source,attribute);if(!source||!url||this.#leaving||this.#stopped){return false;}
+fire(element,event,fields,veil){if(!isElement(element)||typeof event!=='string'||!EVENT_NAME.test(event)){throw new TypeError('Bails: fire an event, named with ASCII letters, digits, -, _, . and :, at an element');}
+const sent=fieldsOf(fields);const attribute=EVENT_ATTRIBUTE_PREFIX+event;const source=element.closest(having(attribute));const url=source&&eventUrlOf(source,attribute);if(!source||!url||this.#leaving||this.#stopped){return false;}
 const request=requestOf(url,source,event,sent);if(veil&&isElement(veil)){request.region=veil;}
 this.#take(request);return true;}
-leave(element,event,fields){if(!isElement(element)||typeof event!=='string'||!/^[A-Za-z0-9-]+$/.test(event)){throw new TypeError('Bails: leave with an event, named with ASCII letters, digits and -, at an element');}
-const attribute=EVENT_ATTRIBUTE_PREFIX+event;const source=element.closest(`[${attribute}]`);const url=source&&eventUrlOf(source,attribute);if(!source||!url||this.#stopped||this.#duplicated||this.#checking){return false;}
+leave(element,event,fields){if(!isElement(element)||typeof event!=='string'||!EVENT_NAME.test(event)){throw new TypeError('Bails: leave with an event, named with ASCII letters, digits, -, _, . and :, at an element');}
+const attribute=EVENT_ATTRIBUTE_PREFIX+event;const source=element.closest(having(attribute));const url=source&&eventUrlOf(source,attribute);if(!source||!url||this.#stopped||this.#duplicated||this.#checking){return false;}
 const request=requestOf(url,source,event,fieldsOf(fields));this.#addParameters(request);const sent=sentFields(request.attrs.ep);if(sent.some(([,value])=>typeof value!=='string')){return false;}
 const form=bodyOf(this.#document,sent,[meta(this.#document,STATE_FIELD),meta(this.#document,TOKEN_FIELD),this.#tabId()]);form.append(LEAVING_FIELD,'1');const body=form.toString();const keepalive=this.#leavingBytes+body.length<=LEAVING_LIMIT;const counted=keepalive?body.length:0;this.#leavingBytes+=counted;const ended=()=>{this.#leavingBytes-=counted;};this.#environment.fetch(url,{method:'POST',headers:{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body,credentials:'same-origin',keepalive}).then(ended,ended);return true;}
 register(name,fn){if(typeof name!=='string'||typeof fn!=='function'){throw new TypeError('Bails: register a function under a name');}
@@ -447,7 +447,7 @@ if(typeof errorText==='string'){this.options.errorText=errorText;}
 if(typeof websocket==='boolean'){this.options.websocket=websocket;}}
 #handle(event,listened=false){const type=event.type;if(type==='keydown'){this.#enter(event);}
 const target=event.target;if(!isElement(target)||(event.defaultPrevented&&!listened)||postsPage(event)){return;}
-const attribute=EVENT_ATTRIBUTE_PREFIX+(listened?type.toLowerCase():type);const sends=listened?`[${attribute}][${LISTENS_ATTRIBUTE}~="${type}"]`:`[${attribute}]`;const bubbles=listened?event.bubbles:!TARGET_EVENTS.includes(type);let source=bubbles?sourceOf(event,target,sends):target.closest(sends);for(;source;source=source.parentElement?.closest(sends)??null){const call=callOf(source,type);const child=call.sel?childOf(target,source,call.sel,bubbles):null;if(call.sel?!child:!bubbles&&source!==target){continue;}
+const attribute=EVENT_ATTRIBUTE_PREFIX+(listened?type.toLowerCase():type);const sends=listened?`${having(attribute)}[${LISTENS_ATTRIBUTE}~="${type}"]`:having(attribute);const bubbles=listened?event.bubbles:!TARGET_EVENTS.includes(type);let source=bubbles?sourceOf(event,target,sends):target.closest(sends);for(;source;source=source.parentElement?.closest(sends)??null){const call=callOf(source,type);const child=call.sel?childOf(target,source,call.sel,bubbles):null;if(call.sel?!child:!bubbles&&source!==target){continue;}
 const url=eventUrlOf(source,attribute);if(!url){return;}
 if(call.pd||type==='submit'||(type==='click'&&isLinkOrButton(child??source))){event.preventDefault();}
 if(call.sp==='stop'){event.stopPropagation();}else if(call.sp==='stop-immediate'){event.stopImmediatePropagation();}
@@ -466,7 +466,7 @@ for(const[element,timers]of this.#timers){for(const[event,ticking]of timers){if(
 if(timers.size===0){this.#timers.delete(element);}}
 this.#syncListened();this.#lazy.scan();this.#selectors.sync();}
 #syncListened(){if(this.#stopped){return;}
-const named=new Map();for(const element of this.#document.querySelectorAll(`[${LISTENS_ATTRIBUTE}]`)){for(const type of(element.getAttribute(LISTENS_ATTRIBUTE)??'').split(/\s+/)){if(/^[A-Za-z0-9-]+$/.test(type)&&!EVENTS.includes(type)&&!TARGET_EVENTS.includes(type)){const prevents=PASSIVE_EVENTS.includes(type)&&callOf(element,type).pd===true;named.set(type,named.get(type)===true||prevents);}}}
+const named=new Map();for(const element of this.#document.querySelectorAll(`[${LISTENS_ATTRIBUTE}]`)){for(const type of(element.getAttribute(LISTENS_ATTRIBUTE)??'').split(/\s+/)){if(EVENT_NAME.test(type)&&!EVENTS.includes(type)&&!TARGET_EVENTS.includes(type)){const prevents=PASSIVE_EVENTS.includes(type)&&callOf(element,type).pd===true;named.set(type,named.get(type)===true||prevents);}}}
 for(const[type,{prevents,stop}]of this.#listened){if(named.get(type)!==prevents){stop();this.#listened.delete(type);}}
 for(const[type,prevents]of named){if(this.#listened.has(type)){continue;}
 const passive=PASSIVE_EVENTS.includes(type)&&!prevents;const captured=(event)=>{if(!event.bubbles){this.#handle(event,true);}};const bubbled=(event)=>this.#handle(event,true);this.#document.addEventListener(type,captured,{capture:true,passive});this.#document.addEventListener(type,bubbled,{passive});const stop=()=>{this.#document.removeEventListener(type,captured,true);this.#document.removeEventListener(type,bubbled);};this.#listened.set(type,{prevents,stop});}}
@@ -710,6 +710,7 @@ return call;}
 function channelOf(ch){if(typeof ch!=='string'||ch===''){return['','queue'];}
 const at=ch.lastIndexOf('|');return at<0?[ch,'queue']:[ch.slice(0,at),ch.slice(at+1)];}
 function childOf(target,source,selector,bubbles){try{const child=bubbles?target.closest(selector):target.matches(selector)?target:null;return child&&child!==source&&source.contains(child)?child:null;}catch(error){console.error(`Bails: "${selector}" is no CSS selector`,error);return null;}}
+const EVENT_NAME=/^[\w.:-]+$/;function having(attribute){return`[${attribute.replace(/[.:]/g, '\\$&')}]`;}
 const KEYS=new WeakMap();let lastKey=0;function eventUrlOf(element,attribute){const url=element.getAttribute(attribute);if(url!==''||element.localName!=='a'){return url||null;}
 const href=element.getAttribute('href');return href&&isSameOrigin(element.ownerDocument,href)?linkEventUrl(href):null;}
 function isSameOrigin(document,url){try{return new URL(url,document.baseURI).origin===document.location?.origin;}catch{return false;}}
