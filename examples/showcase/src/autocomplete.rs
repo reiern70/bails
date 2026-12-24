@@ -4,16 +4,21 @@ use antilia_widgets::{
     Autocomplete, AutocompleteAction, ChoiceProvider, FindAutocomplete, MultiAutocomplete, SearchAutocomplete,
 };
 use bails::{
-    Args, BoxFuture, Button, Component, ComponentExt, Container, EventContext, Form, Label, Link, ListView, Page,
-    PageContext, Result, TrustedHtml, template,
+    Args, BoxFuture, Button, Component, ComponentExt, Container, EventContext, Form, Handle, Label, Link, ListView,
+    Page, PageContext, Result, TrustedHtml, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text, text_with};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, text, text_with};
 use crate::names::{self, COUNTRIES};
 use crate::tree_grid::FontAwesomeStyle;
 use crate::users::{self, User};
+
+const CALLING: Handle = Handle::new();
+const VISITS: Handle = Handle::new();
+const SEARCHED: Handle = Handle::new();
+const CHOICES: Handle = Handle::new();
 
 #[template("autocomplete.html")]
 pub struct AutocompleteView;
@@ -148,7 +153,7 @@ fn call() -> AutocompleteAction {
 /// Tells whom the phone clicked calls.
 fn calls(state: &mut Autocompletes, _action: &str, user: User, cx: &mut EventContext<'_>) {
     state.calling = Some(user);
-    cx.add("calling");
+    cx.add(&CALLING);
 }
 
 /// The users whose first or last name holds what was typed, by id.
@@ -331,7 +336,7 @@ impl Page for AutocompletePage {
                         if !state.visits.contains(&code) {
                             state.visits.push(code);
                         }
-                        cx.add("form:visits");
+                        cx.add(&VISITS);
                     },
                 )
                 .max_choices(MAX)
@@ -351,7 +356,7 @@ impl Page for AutocompletePage {
                                 name: Label::new(move |_: &Autocompletes| names::country(&named)),
                                 remove: Link::new(move |state: &mut Autocompletes, cx| {
                                     state.visits.retain(|visit| *visit != code);
-                                    cx.add("form:visits");
+                                    cx.add(&VISITS);
                                 })
                                 .set_attribute(
                                     "aria-label",
@@ -367,7 +372,7 @@ impl Page for AutocompletePage {
                     ),
                     none: Container::empty().visible_when(|state: &Autocompletes| state.visits.is_empty()),
                 })
-                .with_markup_id(),
+                .handle(VISITS),
                 send: Button::new(|state: &mut Autocompletes, cx| {
                     let sent = text_with("sent", &Args::new().with("choices", state.choices()));
                     cx.info(sent);
@@ -384,13 +389,14 @@ impl Page for AutocompletePage {
                     })
                     .row(TrustedHtml::trust(SEARCH_ROW))
                     .action(info()),
-                search_send: Button::new(|_: &mut Autocompletes, cx| cx.add("search_form:searched")),
-                searched: Label::new(Autocompletes::searched).with_markup_id(),
+                search_send: Button::new(|_: &mut Autocompletes, cx| cx.add(&SEARCHED)),
+                searched: Label::new(Autocompletes::searched).handle(SEARCHED),
             }),
-            choices: Label::new(Autocompletes::choices).with_markup_id(),
+            choices: Label::new(Autocompletes::choices).handle(CHOICES),
             calling: Label::new(Autocompletes::called)
                 .visible_when(|state: &Autocompletes| state.calling.is_some())
-                .with_placeholder(),
+                .with_placeholder()
+                .handle(CALLING),
             font_awesome: FontAwesomeStyle,
         })
     }
@@ -398,11 +404,11 @@ impl Page for AutocompletePage {
 
 /// Tells the choices by Ajax.
 fn told(_state: &mut Autocompletes, cx: &mut EventContext<'_>) {
-    cx.add("choices");
+    cx.add(&CHOICES);
 }
 
 /// Tells the choices, kept, and why the change was refused.
 fn refused(_state: &mut Autocompletes, cx: &mut EventContext<'_>) {
-    cx.add("choices");
-    cx.add("notifications");
+    cx.add(&CHOICES);
+    cx.add(&NOTIFICATIONS);
 }

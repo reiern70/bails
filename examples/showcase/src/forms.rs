@@ -2,16 +2,19 @@
 
 use bails::form::{FileField, UploadedFile};
 use bails::{
-    Args, Button, CheckBox, CheckBoxMultipleChoice, Component, ComponentExt, Container, DropDownChoice, Form, Label,
-    Page, PageContext, RadioChoice, Result, Text, TextArea, TextField, template,
+    Args, Button, CheckBox, CheckBoxMultipleChoice, Component, ComponentExt, Container, DropDownChoice, Form, Handle,
+    Label, Page, PageContext, RadioChoice, Result, Text, TextArea, TextField, template,
 };
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text, text_with};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, text, text_with};
 use crate::names::{self, COUNTRIES};
+
+const FORM: Handle = Handle::new();
+const SAVED: Handle = Handle::new();
 
 #[template("forms.html")]
 struct FormsView;
@@ -159,21 +162,22 @@ impl Page for FormsPage {
                         profile: forms.profile.clone(),
                         attachment,
                     });
-                    cx.add("form");
-                    cx.add("saved");
+                    cx.add(&FORM);
+                    cx.add(&SAVED);
                 }),
                 reset: Button::new(|forms: &mut Forms, cx| {
                     forms.profile = Profile::sample();
                     forms.saved = None;
-                    cx.add("form");
-                    cx.add("saved");
+                    cx.add(&FORM);
+                    cx.add(&SAVED);
                 })
                 .skip_validation(),
             })
             .on_error(|_: &mut Forms, cx| {
-                cx.add("form");
-                cx.add("notifications");
-            }),
+                cx.add(&FORM);
+                cx.add(&NOTIFICATIONS);
+            })
+            .handle(FORM),
             saved: Container::new(forms_view::Saved {
                 nothing: Container::empty().visible_when(|forms: &Forms| forms.saved.is_none()),
                 values: Container::new(forms_view::saved::Values {
@@ -240,7 +244,7 @@ impl Page for FormsPage {
                 })
                 .visible_when(|forms: &Forms| forms.saved.is_some()),
             })
-            .with_markup_id(),
+            .handle(SAVED),
         })
     }
 }

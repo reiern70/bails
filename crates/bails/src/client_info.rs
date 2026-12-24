@@ -13,7 +13,7 @@
 //! # use bails::{ComponentExt, Label};
 //! # struct Visit;
 //! // Renders the time in the visitor's time zone, once the browser said which it is.
-//! let clock = Label::new(|_: &Visit| "09:00 UTC").on_client_info(|_: &mut Visit, cx| cx.add("clock"));
+//! let clock = Label::new(|_: &Visit| "09:00 UTC").on_client_info(|_: &mut Visit, cx| cx.add_self());
 //! ```
 //!
 //! # What is kept

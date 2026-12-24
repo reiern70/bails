@@ -31,6 +31,7 @@ const PER_PAGE: u64 = 10;
 /// The most of a product an order takes.
 const MOST_ORDERED: u32 = 999;
 
+/// The tables of two tabs, by their paths: each is inside a `Crud`, which makes it, so no handle can be given to it.
 const USERS_TABLE: &str = "tabs:users:crud:table";
 const PRODUCTS_TABLE: &str = "tabs:products:crud:table";
 
@@ -99,7 +100,7 @@ where
     field.on_announce(move |changed: &Changed<T>, record: &mut R, cx| {
         if let Changed::Added { key, record: added } = changed {
             set(record, Pick::new(*key, added.name()));
-            cx.add(cx.path().clone());
+            cx.add_self();
         }
     })
 }

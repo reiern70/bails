@@ -48,6 +48,14 @@ where
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let name = markup.element().map_or("", |element| element.name());
         if name != "div" || !markup.has_body() {

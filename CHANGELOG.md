@@ -30,6 +30,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **A page left with several editors changed keeps the text of each (#1704).** What each sends as the page is left ran at
   the same time over the same version of the page, so a reload could show all but one of them without the last typing.
   Such events now run one after the other.
+- **A page loaded again right after typing shows the last of it, also when it reaches the server before the text does
+  (#1704).** The client names what it sent as the page is left in the cookie `bails-leaving`, for ten seconds, and the
+  server waits for it, up to a second. The cookie holds random ids alone.
 - The guide reads as one site, with a search: `docs/` is an mdBook, with a start page by where the reader comes from
   (#33). New pages: forms and validation, sessions and signing in, and deploying a first application.
 - **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and
@@ -61,6 +64,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   and fifty from an address, then refuses more until they end (#1664). Behind a proxy, set the new `BAILS_HOST` and
   `BAILS_PROXIES`, or all its users share one count. `bails::sign_in::SignInLimit::begin` gives a sign-in form of an
   application's own the same limit.
+- **Antilia Widgets**: `Reading::load_for_event`, `CrudState::rows_for_event` and `tree_grid::needs_nodes` answer
+  `load_for_event` for a table, a CRUD panel and a tree grid; `PageContext::event` tells it the event (#1678).
 - **Antilia Widgets**: `TabsAt`, `DesktopAt`, `CodeEditorAt`, `RichTextEditorAt` and `SplitPanelAt` take a `Handle`
   (#1524, #1533); the CRUD dialog keeps open and says so when the database refuses a write (#1531); the notifications show the
   feedback of every Ajax answer by themselves (#1528); the rich text editor takes features of the page's own, with

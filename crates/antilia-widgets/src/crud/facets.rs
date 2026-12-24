@@ -990,6 +990,14 @@ where
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         input::expect_element(markup, &["ul"], "the values of a facet")?;
         let facet = &self.facets[self.n];

@@ -130,6 +130,15 @@ pub const BESIDE_FIELD: &str = "bails-beside";
 /// what it changes is saved over the version the page's URL names, as nothing hears the URL of a new one.
 pub const LEAVING_FIELD: &str = "bails-leaving";
 
+/// The field of such an event that holds its random id (#1704), which [`LEAVING_COOKIE`] names until it is answered: 1 to
+/// 64 ASCII letters, digits, `-` and `_`. An event without one is as one the cookie does not name.
+pub const LEAVING_ID_FIELD: &str = "bails-leaving-id";
+
+/// The cookie the client names the events it sent as the page is left in (#1704), until each is answered: their ids, 16
+/// at most, with a `.` between them, for 10 seconds. The page, asked for again, may reach the server before them, and so
+/// waits for those that did not come yet, for up to a second.
+pub const LEAVING_COOKIE: &str = "bails-leaving";
+
 /// The attribute of a form that says what becomes of a submit made while another of it waits or is on its way (#1043),
 /// as [`Form::sent_twice`](crate::Form::sent_twice) asks: `refuse` or `run`. Without it, the client drops it.
 pub const SENT_TWICE_ATTRIBUTE: &str = "data-bails-sent-twice";

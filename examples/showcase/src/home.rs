@@ -2,8 +2,8 @@
 
 use antilia_widgets::{Dialog, DialogState, Theme};
 use bails::{
-    Args, Component, ComponentExt, Container, Label, Link, ListView, Markup, Page, PageContext, RenderContext, Result,
-    Text, template,
+    Args, Component, ComponentExt, Container, Handle, Label, Link, ListView, Markup, Page, PageContext, RenderContext,
+    Result, Text, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteExamples, SiteIndex};
@@ -11,6 +11,8 @@ use site_bar::{SiteExamples, SiteIndex};
 use crate::catalog::{Category, DEMOS, Demo, Status};
 use crate::frame::{Explanation, Frame, Framed, frame, looks, open_runs_where};
 use crate::pictures;
+
+const DETAILS: Handle = Handle::new();
 
 #[template("home.html")]
 pub struct HomeView;
@@ -96,7 +98,7 @@ impl Page for HomePage {
                                     entry: Entry(demo),
                                     details_open: Link::new(move |home: &mut Home, cx| {
                                         home.detail = Some(demo.id.to_owned());
-                                        home.details.open(cx, "details");
+                                        home.details.open(cx, &DETAILS);
                                     }),
                                 }
                             },
@@ -117,7 +119,8 @@ impl Page for HomePage {
                         .visible_when(|home: &Home| badge_of(home.demo()).is_some()),
                     details_explanation: Explanation(Home::demo),
                     details_go: Go,
-                }),
+                })
+                .handle(DETAILS),
         })
     }
 }

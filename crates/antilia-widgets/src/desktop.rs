@@ -1611,6 +1611,10 @@ impl<S> Component<S> for Slot<'_, S> {
         self.placed.content.component().is_deaf()
     }
 
+    fn is_loadless(&self) -> bool {
+        self.placed.content.component().is_loadless()
+    }
+
     fn carries(&self, handle: bails::Handle) -> bool {
         self.placed.content.component().carries(handle)
     }
@@ -1869,6 +1873,14 @@ where
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 

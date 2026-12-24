@@ -7,8 +7,8 @@ use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardS
 use antilia_widgets::{ButtonExt, ButtonOptions, Dialog, DialogSize, DialogState, Dropdown, Wizard, font_awesome};
 use bails::form::{ChoiceRenderer, Level};
 use bails::{
-    Answer, Args, Component, ComponentExt, ComponentPath, Error, ErrorKind, EventContext, Form, Label, Link, Markup,
-    Page, PageContext, RadioChoice, RenderContext, ResourceContext, Result, TextArea, TextField, template,
+    Answer, Args, Component, ComponentExt, ComponentPath, Error, ErrorKind, EventContext, Form, Handle, Label, Link,
+    Markup, Page, PageContext, RadioChoice, RenderContext, ResourceContext, Result, TextArea, TextField, template,
 };
 use http::HeaderValue;
 use http::header::X_CONTENT_TYPE_OPTIONS;
@@ -16,7 +16,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::date_picker::today;
-use crate::frame::{Frame, Framed, demo};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo};
+
+const PAGE_KEY: Handle = Handle::new();
+const KEY_DIALOG: Handle = Handle::new();
+const CARD_DIALOG: Handle = Handle::new();
+const PAGE_CARD: Handle = Handle::new();
 
 #[template("wizard.html")]
 struct WizardView;
@@ -85,11 +90,11 @@ enum Place {
 
 impl Place {
     /// The dialog of the key or of the card, in a dialog.
-    fn dialog(self, card: bool) -> Option<&'static str> {
+    fn dialog(self, card: bool) -> Option<&'static Handle> {
         match (self, card) {
             (Place::Page, _) => None,
-            (Place::Dialog, false) => Some("key_dialog"),
-            (Place::Dialog, true) => Some("card_dialog"),
+            (Place::Dialog, false) => Some(&KEY_DIALOG),
+            (Place::Dialog, true) => Some(&CARD_DIALOG),
         }
     }
 }
@@ -365,20 +370,20 @@ impl Page for WizardPage {
                 .required()
                 .on_update("change", restyled),
             }),
-            key: key_wizard!(state, key, Place::Page, wizard_view::Key),
+            key: key_wizard!(state, key, Place::Page, wizard_view::Key).handle(PAGE_KEY),
             open_key: Link::new(|state: &mut WizardDemo, cx| open(state, cx, false)).drawn_as_button(opener),
-            key_dialog: in_dialog(bails::lens!(WizardDemo => key_dialog), false).with_children(
-                wizard_view::KeyDialog {
+            key_dialog: in_dialog(bails::lens!(WizardDemo => key_dialog), false)
+                .with_children(wizard_view::KeyDialog {
                     wizard: key_wizard!(state, key_in_dialog, Place::Dialog, wizard_view::key_dialog::Wizard),
-                },
-            ),
-            card: card_wizard!(state, card, Place::Page, wizard_view::Card),
+                })
+                .handle(KEY_DIALOG),
+            card: card_wizard!(state, card, Place::Page, wizard_view::Card).handle(PAGE_CARD),
             open_card: Link::new(|state: &mut WizardDemo, cx| open(state, cx, true)).drawn_as_button(opener),
-            card_dialog: in_dialog(bails::lens!(WizardDemo => card_dialog), true).with_children(
-                wizard_view::CardDialog {
+            card_dialog: in_dialog(bails::lens!(WizardDemo => card_dialog), true)
+                .with_children(wizard_view::CardDialog {
                     wizard: card_wizard!(state, card_in_dialog, Place::Dialog, wizard_view::card_dialog::Wizard),
-                },
-            ),
+                })
+                .handle(CARD_DIALOG),
         })
     }
 }
@@ -413,7 +418,7 @@ fn in_dialog<L>(state: L, card: bool) -> Dialog<WizardDemo, L>
 where
     L: bails::Lens<WizardDemo, Target = DialogState> + 'static,
 {
-    let dialog = Place::Dialog.dialog(card).unwrap_or_default();
+    let dialog = if card { "card_dialog" } else { "key_dialog" };
     Dialog::new(state)
         .size(if card { DialogSize::Large } else { DialogSize::Medium })
         .labelled_by(title_id(&format!("{dialog}:wizard")))
@@ -434,13 +439,13 @@ fn open(state: &mut WizardDemo, cx: &mut EventContext<'_>, card: bool) {
     } else {
         state.key_in_dialog = Key::default();
     }
-    let dialog = Place::Dialog.dialog(card).unwrap_or_default();
+    let dialog = if card { &CARD_DIALOG } else { &KEY_DIALOG };
     state.dialog_mut(card).open(cx, dialog);
 }
 
 fn restyled(_state: &mut WizardDemo, cx: &mut EventContext<'_>) {
-    cx.add("key");
-    cx.add("card");
+    cx.add(&PAGE_KEY);
+    cx.add(&PAGE_CARD);
 }
 
 fn route(place: Place) -> impl Component<WizardDemo> {
@@ -484,9 +489,9 @@ fn done(state: &mut WizardDemo, cx: &mut EventContext<'_>, place: Place, card: b
     match place.dialog(card) {
         Some(dialog) if state.dialog_mut(card).is_open() => state.dialog_mut(card).close(cx, dialog),
         Some(_) => {}
-        None => cx.add(if card { "card" } else { "key" }),
+        None => cx.add(if card { &PAGE_CARD } else { &PAGE_KEY }),
     }
-    cx.add("notifications");
+    cx.add(&NOTIFICATIONS);
 }
 
 /// Starts the card at `place` again, its image deleted from the uploads.

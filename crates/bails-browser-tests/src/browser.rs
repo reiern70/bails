@@ -13,6 +13,7 @@ use chromiumoxide::cdp::browser_protocol::emulation::{
 use chromiumoxide::cdp::browser_protocol::input::{
     DispatchKeyEventParams, DispatchKeyEventType, DispatchMouseEventParams, DispatchMouseEventType, MouseButton,
 };
+use chromiumoxide::cdp::browser_protocol::network::EventLoadingFailed;
 use chromiumoxide::cdp::browser_protocol::page::{
     DialogType, EventJavascriptDialogOpening, GetNavigationHistoryParams, HandleJavaScriptDialogParams, NavigateParams,
     NavigateToHistoryEntryParams,
@@ -47,6 +48,10 @@ const LAUNCH_ATTEMPTS: u32 = 2;
 
 /// How long [`Tab::wait_for`] waits for one look at its condition: a page that navigates meanwhile may never answer it.
 const LOOK: Duration = Duration::from_secs(2);
+
+/// What Chrome says of a request it dropped because an address of the machine came or went, as when a container starts
+/// (#1492).
+const NETWORK_CHANGED: &str = "net::ERR_NETWORK_CHANGED";
 
 /// The function through which a page tells the test what its Content Security Policy refused (#183).
 const VIOLATION_BINDING: &str = "cspViolation";
@@ -272,8 +277,24 @@ impl Browser {
         folder
     }
 
-    /// Hears from every document `page` shows what its Content Security Policy refused (#183).
+    /// Hears from every document `page` shows what its Content Security Policy refused (#183), and writes to the test's
+    /// output each request the browser dropped because the machine's network changed (#1492).
     async fn watch(&self, page: &Page) {
+        let mut failures = page
+            .event_listener::<EventLoadingFailed>()
+            .await
+            .unwrap_or_else(|error| panic!("cannot listen to the tab's requests: {error}"));
+        tokio::spawn(async move {
+            while let Some(failure) = failures.next().await {
+                if failure.error_text == NETWORK_CHANGED {
+                    eprintln!(
+                        "the machine's network changed, as when a container starts, and the browser dropped a request \
+                         ({:?}): the page may lack what it asked for (#1492)",
+                        failure.r#type
+                    );
+                }
+            }
+        });
         let calls = page
             .event_listener::<EventBindingCalled>()
             .await

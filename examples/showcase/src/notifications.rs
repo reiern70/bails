@@ -6,13 +6,15 @@ use antilia_widgets::rich_text::RichTextPolicy;
 use antilia_widgets::{Dropdown, Notification, NotifyExt, Position};
 use bails::form::Level;
 use bails::{
-    Args, Button, CheckBox, Component, ComponentExt, EventContext, Form, Link, Page, PageContext, Result, TextArea,
-    TextField, template,
+    Args, Button, CheckBox, Component, ComponentExt, EventContext, Form, Handle, Link, Page, PageContext, Result,
+    TextArea, TextField, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text, text_with};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, text, text_with};
+
+const SAVE_FORM: Handle = Handle::new();
 
 #[template("notifications.html")]
 struct NotificationsView;
@@ -153,13 +155,14 @@ impl Page for NotificationsPage {
                 save: Button::new(|toasts: &mut Toasts, cx: &mut EventContext<'_>| {
                     let args = Args::new().with("name", toasts.name.trim().to_owned());
                     cx.success(text_with("notifications-saved", &args));
-                    cx.add("notifications");
+                    cx.add(&NOTIFICATIONS);
                 }),
             })
             .on_error(|_: &mut Toasts, cx| {
-                cx.add("save_form");
-                cx.add("notifications");
-            }),
+                cx.add(&SAVE_FORM);
+                cx.add(&NOTIFICATIONS);
+            })
+            .handle(SAVE_FORM),
         })
     }
 }

@@ -22,20 +22,20 @@ use serde::{Deserialize, Serialize};
 use crate::Kept;
 use crate::catalog::Demo;
 use crate::code_samples::{FILES, NOTES, NOTES_NAME, SAMPLES, SETTINGS, SETTINGS_NAME, Sample};
-use crate::frame::{Frame, Framed, demo, text, text_with};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, text, text_with};
 
 #[template("code_editor.html")]
 struct CodeEditorView;
 
 /// The form of the editor, which the options render again.
-const EDITOR_FORM: &str = "cases:editor_case:editor_form";
+const EDITOR_FORM: Handle = Handle::new();
 const EDITOR: Handle = Handle::new();
 
 /// What the server heard last.
-const HEARD: &str = "cases:editor_case:editor_form:heard";
+const HEARD: Handle = Handle::new();
 
 /// What the server knows of the sample shown.
-const KNOWN: &str = "cases:editor_case:known";
+const KNOWN: Handle = Handle::new();
 
 /// The most characters a sample takes, so that its text, in UTF-8, fits in the page's state.
 const MOST_CHARACTERS: usize = 10_000;
@@ -50,13 +50,13 @@ const NOTES_EDITOR: Handle = Handle::new();
 const NOTES_SPLIT: Handle = Handle::new();
 
 /// The preview, written anew when it comes in step or out of it.
-const PREVIEW: &str = "cases:notes_case:notes_form:split:panel:second";
+const PREVIEW: Handle = Handle::new();
 
 /// The button that hides or shows the preview.
-const TOGGLE_PREVIEW: &str = "cases:notes_case:notes_form:toggle_preview";
+const TOGGLE_PREVIEW: Handle = Handle::new();
 
 /// What happened to the notes.
-const NOTES_STATUS: &str = "cases:notes_case:notes_status";
+const NOTES_STATUS: Handle = Handle::new();
 
 /// The tabs of the files.
 const FILES_TABS: Handle = Handle::new();
@@ -65,19 +65,19 @@ const FILES_TABS: Handle = Handle::new();
 const FILE_EDITOR: Handle = Handle::new();
 
 /// What happened to the files.
-const FILES_STATUS: &str = "cases:files_case:files_status";
+const FILES_STATUS: Handle = Handle::new();
 
 /// The dialog that asks before a file with changes closes.
-const CLOSING_DIALOG: &str = "cases:files_case:closing_dialog";
+const CLOSING_DIALOG: Handle = Handle::new();
 
 /// The form of the settings, which the check boxes render again.
-const JSON_FORM: &str = "cases:json_case:json_form";
+const JSON_FORM: Handle = Handle::new();
 
 /// The editor of the settings.
 const JSON_EDITOR: Handle = Handle::new();
 
 /// What happened to the settings.
-const JSON_STATUS: &str = "cases:json_case:json_form:json_status";
+const JSON_STATUS: Handle = Handle::new();
 
 /// The notes in Markdown as the user left them, kept in the session, and how they show.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -479,7 +479,7 @@ fn save_notes(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
     keep_notes(state, cx);
     CodeEditorAt::new(&NOTES_EDITOR).saved(cx, &state.notes.saved);
     state.notes_said = Some(NotesSaid::Saved);
-    cx.add(NOTES_STATUS);
+    cx.add(&NOTES_STATUS);
 }
 
 /// Hides the preview, giving the editor all the room, or shows it again, in the browser: both stay as they are.
@@ -501,8 +501,8 @@ fn notes_split(state: &mut CodeEditorDemo, split: SplitState, cx: &mut EventCont
         Some(SplitPane::Second) => NotesSaid::PreviewHidden,
         None => NotesSaid::BothShown,
     });
-    cx.add(TOGGLE_PREVIEW);
-    cx.add(NOTES_STATUS);
+    cx.add(&TOGGLE_PREVIEW);
+    cx.add(&NOTES_STATUS);
 }
 
 /// Saves the file `key`, telling its editor and saying so.
@@ -514,7 +514,7 @@ fn save_file(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>, key: &str) {
     let saved = file.saved.clone();
     CodeEditorAt::new(&FILE_EDITOR).saved(cx, &saved);
     state.files_said = Some(FilesSaid::Saved(key.to_owned()));
-    cx.add(FILES_STATUS);
+    cx.add(&FILES_STATUS);
 }
 
 /// Closes a file, but one with changes, which the dialog asks about first.
@@ -524,12 +524,12 @@ fn closing_file(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>, closing: 
     };
     if closing.modified || file.text != file.saved {
         closing.tab.clone_into(&mut state.asked);
-        state.closing_dialog.open(cx, CLOSING_DIALOG);
+        state.closing_dialog.open(cx, &CLOSING_DIALOG);
         return;
     }
     state.files.retain(|file| file.key != closing.tab);
     state.files_said = Some(FilesSaid::Closed(closing.tab.to_owned()));
-    cx.add(FILES_STATUS);
+    cx.add(&FILES_STATUS);
 }
 
 /// Closes the file the dialog asked about, its changes lost.
@@ -541,7 +541,7 @@ fn discard_file(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
     state.files.retain(|file| file.key != asked);
     TabsAt::new(&FILES_TABS).remove(cx, &asked);
     state.files_said = Some(FilesSaid::Closed(asked));
-    cx.add(FILES_STATUS);
+    cx.add(&FILES_STATUS);
 }
 
 /// Keeps the settings in the session as the user left them.
@@ -573,13 +573,13 @@ fn save_settings(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
     }
     let _ = CodeEditorAt::new(&JSON_EDITOR).problems(cx, &problems);
     keep_settings(state, cx);
-    cx.add(JSON_STATUS);
+    cx.add(&JSON_STATUS);
 }
 
 /// Keeps a check box of the settings, rendering the editor again with its new options.
 fn settings_chosen(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
     keep_settings(state, cx);
-    cx.add(JSON_FORM);
+    cx.add(&JSON_FORM);
 }
 
 /// Keeps the sample shown in the session as the user left it, and whether it has changes not saved.
@@ -600,8 +600,8 @@ fn keep(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
 fn hear(state: &mut CodeEditorDemo, heard: Heard, cx: &mut EventContext<'_>) {
     keep(state, cx);
     state.heard = Some(heard);
-    cx.add(HEARD);
-    cx.add(KNOWN);
+    cx.add(&HEARD);
+    cx.add(&KNOWN);
 }
 
 /// Saves the sample shown, saying so.
@@ -629,8 +629,8 @@ fn chosen(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
         state.show(&language, &kept);
         state.heard = None;
     }
-    cx.add(EDITOR_FORM);
-    cx.add(KNOWN);
+    cx.add(&EDITOR_FORM);
+    cx.add(&KNOWN);
 }
 
 /// The page.
@@ -722,7 +722,7 @@ impl Page for CodeEditorPage {
                             .max_length(MOST_CHARACTERS)
                             .on_change(|state: &mut CodeEditorDemo, cx: &mut EventContext<'_>| {
                                 keep(state, cx);
-                                cx.add(KNOWN);
+                                cx.add(&KNOWN);
                             })
                             .on_focus(|state: &mut CodeEditorDemo, cx: &mut EventContext<'_>| {
                                 hear(state, Heard::Focus, cx);
@@ -733,10 +733,10 @@ impl Page for CodeEditorPage {
                             .on_save(save)
                             .handle(EDITOR),
                             save: Button::new(save).drawn_as_button(|_: &CodeEditorDemo| small_primary()),
-                            heard: Label::new(CodeEditorDemo::heard).with_markup_id(),
+                            heard: Label::new(CodeEditorDemo::heard).handle(HEARD),
                         })
-                        .with_markup_id(),
-                        known: Label::new(CodeEditorDemo::known).with_markup_id(),
+                        .handle(EDITOR_FORM),
+                        known: Label::new(CodeEditorDemo::known).handle(KNOWN),
                     }),
                     notes_case: Container::new(code_editor_view::cases::NotesCase {
                         notes_form: Form::new(code_editor_view::cases::notes_case::NotesForm {
@@ -756,12 +756,12 @@ impl Page for CodeEditorPage {
                                 Some(if state.preview_shown() { "true" } else { "false" }.to_owned())
                             })
                             .on("click", toggle_preview)
-                            .with_markup_id(),
+                            .handle(TOGGLE_PREVIEW),
                             in_step: CheckBox::new(bails::lens!(CodeEditorDemo => notes.in_step)).on_update(
                                 "change",
                                 |state: &mut CodeEditorDemo, cx: &mut EventContext<'_>| {
                                     keep_notes(state, cx);
-                                    cx.add(PREVIEW);
+                                    cx.add(&PREVIEW);
                                 },
                             ),
                             split: Resizable::new(
@@ -790,7 +790,8 @@ impl Page for CodeEditorPage {
                                             .on_save(save_notes)
                                             .handle(NOTES_EDITOR),
                                             second: MarkdownPreview::following(&NOTES_EDITOR)
-                                                .in_step(|state: &CodeEditorDemo| state.notes.in_step),
+                                                .in_step(|state: &CodeEditorDemo| state.notes.in_step)
+                                                .handle(PREVIEW),
                                         })
                                         .handle(NOTES_SPLIT),
                                 }),
@@ -804,7 +805,7 @@ impl Page for CodeEditorPage {
                                 },
                             ),
                         }),
-                        notes_status: Label::new(CodeEditorDemo::notes_status).with_markup_id(),
+                        notes_status: Label::new(CodeEditorDemo::notes_status).handle(NOTES_STATUS),
                     }),
                     files_case: Container::new(code_editor_view::cases::FilesCase {
                         files: Tabs::new("file", bails::lens!(CodeEditorDemo => file))
@@ -841,7 +842,7 @@ impl Page for CodeEditorPage {
                                 ),
                             })
                             .handle(FILES_TABS),
-                        files_status: Label::new(CodeEditorDemo::files_status).with_markup_id(),
+                        files_status: Label::new(CodeEditorDemo::files_status).handle(FILES_STATUS),
                         closing_dialog: ConfirmDiscard::new(bails::lens!(CodeEditorDemo => closing_dialog))
                             .title(|state: &CodeEditorDemo| {
                                 text_with(
@@ -856,7 +857,8 @@ impl Page for CodeEditorPage {
                                 )
                             })
                             .on_discard(discard_file)
-                            .on_keep(|state: &mut CodeEditorDemo, _| state.asked.clear()),
+                            .on_keep(|state: &mut CodeEditorDemo, _| state.asked.clear())
+                            .handle(CLOSING_DIALOG),
                     }),
                     json_case: Container::new(code_editor_view::cases::JsonCase {
                         json_controls: Form::new(code_editor_view::cases::json_case::JsonControls {
@@ -882,13 +884,13 @@ impl Page for CodeEditorPage {
                             .handle(JSON_EDITOR),
                             save: Button::new(save_settings)
                                 .on_error(|_: &mut CodeEditorDemo, cx| {
-                                    cx.add(JSON_FORM);
-                                    cx.add("notifications");
+                                    cx.add(&JSON_FORM);
+                                    cx.add(&NOTIFICATIONS);
                                 })
                                 .drawn_as_button(|_: &CodeEditorDemo| small_primary()),
-                            json_status: Label::new(CodeEditorDemo::json_status).with_markup_id(),
+                            json_status: Label::new(CodeEditorDemo::json_status).handle(JSON_STATUS),
                         })
-                        .with_markup_id(),
+                        .handle(JSON_FORM),
                     }),
                 }),
         })

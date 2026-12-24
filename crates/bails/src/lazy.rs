@@ -241,15 +241,16 @@ impl<C, R> LazyPanel<C, R> {
     /// handler that adds the panel itself loads it without end.
     ///
     /// ```
-    /// use bails::{Label, LazyPanel};
+    /// use bails::{Handle, Label, LazyPanel};
     ///
     /// struct Page {
     ///     shown: bool,
     /// }
     ///
-    /// let report = LazyPanel::new(Label::new(|_: &Page| "The report")).on_content_loaded(|page: &mut Page, cx| {
+    /// let status = Handle::new(); // Given to the label of the status.
+    /// let report = LazyPanel::new(Label::new(|_: &Page| "The report")).on_content_loaded(move |page: &mut Page, cx| {
     ///     page.shown = true;
-    ///     cx.add("status");
+    ///     cx.add(&status);
     /// });
     /// ```
     pub fn on_content_loaded<S, F>(self, handler: F) -> Decorated<S, Self>

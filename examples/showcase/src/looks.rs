@@ -8,7 +8,7 @@ use antilia_widgets::{
 };
 use bails::form::Level;
 use bails::{
-    Args, Component, ComponentExt, Container, EventContext, Form, Label, Lens, Page, PageContext, Result, Text,
+    Args, Component, ComponentExt, Container, EventContext, Form, Handle, Label, Lens, Page, PageContext, Result, Text,
     template,
 };
 use chrono::NaiveDate;
@@ -17,6 +17,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
+
+/// The parts of a sample. Each column has its own, and an event means those of the column it comes from, the nearest.
+const MENU: Handle = Handle::new();
+const DIALOG: Handle = Handle::new();
+const POPOVER: Handle = Handle::new();
+const OPEN_POPOVER: Handle = Handle::new();
 
 #[template("looks.html")]
 struct LooksView;
@@ -242,9 +248,6 @@ fn native(framework: Framework) -> Box<dyn Component<LooksDemo>> {
 fn sample(column: Column) -> Box<dyn Component<LooksDemo>> {
     let field =
         |get: fn(&Sample) -> &String, get_mut: fn(&mut Sample) -> &mut String| InSample { column, get, get_mut };
-    let dialog = format!("{}:sample:dialog", column.name());
-    let popover = format!("{}:sample:popover", column.name());
-    let open_popover = format!("bails-{}:sample:open_popover", column.name());
     let is_shown = |tab: &'static str| {
         move |state: &LooksDemo| !state.samples[column.at()].closed.iter().any(|closed| closed == tab)
     };
@@ -351,19 +354,17 @@ fn sample(column: Column) -> Box<dyn Component<LooksDemo>> {
                 ),
                 chosen(column, "menu-about"),
             ])
-            .with_markup_id(),
+            .handle(MENU),
         open_dialog: WidgetButton::new(|_: &LooksDemo| ButtonOptions::new(text("looks-dialog-open"))).on(
             "click",
             move |state: &mut LooksDemo, cx| {
-                state.samples[column.at()].dialog.open(cx, &dialog);
+                state.samples[column.at()].dialog.open(cx, &DIALOG);
             },
         ),
         open_popover: WidgetButton::new(|_: &LooksDemo| ButtonOptions::new(text("looks-popover-open")))
-            .with_markup_id()
+            .handle(OPEN_POPOVER)
             .on("click", move |state: &mut LooksDemo, cx| {
-                state.samples[column.at()]
-                    .popover
-                    .open(cx, &popover, open_popover.clone());
+                state.samples[column.at()].popover.open(cx, &POPOVER, &OPEN_POPOVER);
             }),
         popover: Popover::new(
             InSample {
@@ -379,13 +380,14 @@ fn sample(column: Column) -> Box<dyn Component<LooksDemo>> {
                     .max_width("16rem")
             },
         )
-        .with_markup_id(),
+        .handle(POPOVER),
         dialog: Dialog::new(InSample {
             column,
             get: |sample| &sample.dialog,
             get_mut: |sample| &mut sample.dialog,
         })
-        .size(DialogSize::Small),
+        .size(DialogSize::Small)
+        .handle(DIALOG),
     })
 }
 
@@ -393,7 +395,7 @@ fn sample(column: Column) -> Box<dyn Component<LooksDemo>> {
 fn chosen(column: Column, key: &'static str) -> MenuItem<LooksDemo> {
     MenuItem::event(key, move |state: &mut LooksDemo, cx: &mut EventContext<'_>| {
         key.clone_into(&mut state.samples[column.at()].menu);
-        cx.add(format!("{}:sample:menu", column.name()));
+        cx.add(&MENU);
     })
     .current_when(move |state: &LooksDemo| state.samples[column.at()].menu == key)
 }

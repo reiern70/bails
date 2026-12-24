@@ -2,12 +2,19 @@
 
 use bails::format::{CurrencyDisplay, Date, DateStyle, DateTime, Number, TimeStyle};
 use bails::{
-    Args, Button, Component, ComponentExt, Form, Label, Link, Page, PageContext, Result, Text, TextArea, template,
+    Args, Button, Component, ComponentExt, Form, Handle, Label, Link, Page, PageContext, Result, Text, TextArea,
+    template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo};
+
+const ECHOED: Handle = Handle::new();
+const MESSAGES: Handle = Handle::new();
+const FEWER: Handle = Handle::new();
+const STATUS: Handle = Handle::new();
+const TOGGLE: Handle = Handle::new();
 
 #[template("labels.html")]
 struct LabelsView;
@@ -61,28 +68,28 @@ impl Page for LabelsPage {
                 typed: TextArea::new(bails::lens!(Labels => typed)).max_length(200),
                 show: Button::new(|labels: &mut Labels, cx| {
                     labels.echoed = labels.typed.clone();
-                    cx.add("echoed");
+                    cx.add(&ECHOED);
                 }),
             }),
             echoed: Label::new(|labels: &Labels| labels.echoed.clone())
                 .multi_line()
-                .with_markup_id(),
+                .handle(ECHOED),
             messages: Label::text("labels-messages", |labels: &Labels| {
                 Args::new().with("count", labels.messages)
             })
-            .with_markup_id(),
+            .handle(MESSAGES),
             more: Link::new(|labels: &mut Labels, cx| {
                 labels.messages = labels.messages.saturating_add(1).min(99);
-                cx.add("messages");
-                cx.add("fewer");
+                cx.add(&MESSAGES);
+                cx.add(&FEWER);
             }),
             fewer: Link::new(|labels: &mut Labels, cx| {
                 labels.messages = labels.messages.saturating_sub(1);
-                cx.add("messages");
-                cx.add("fewer");
+                cx.add(&MESSAGES);
+                cx.add(&FEWER);
             })
             .enabled_when(|labels: &Labels| labels.messages > 0)
-            .with_markup_id(),
+            .handle(FEWER),
             number: Label::new(|_: &Labels| Number::from(1_234_567.891).fraction_digits(0, 3)),
             amount: Label::new(|_: &Labels| Number::from(1_234.5).currency("EUR")),
             amount_code: Label::new(|_: &Labels| {
@@ -120,18 +127,18 @@ impl Page for LabelsPage {
                     "labels-open-title"
                 })
             })
-            .with_markup_id(),
+            .handle(STATUS),
             toggle: Link::new(|labels: &mut Labels, cx| {
                 labels.closed = !labels.closed;
-                cx.add("status");
-                cx.add("toggle");
+                cx.add(&STATUS);
+                cx.add(&TOGGLE);
             })
             .with_children(labels_view::Toggle {
                 toggle_text: Label::new(|labels: &Labels| {
                     Text::new(if labels.closed { "labels-reopen" } else { "labels-close" })
                 }),
             })
-            .with_markup_id(),
+            .handle(TOGGLE),
         })
     }
 }

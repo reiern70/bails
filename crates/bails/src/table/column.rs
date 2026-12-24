@@ -314,12 +314,14 @@ enum LinkText<R> {
 /// and [adds](EventContext::add) what an Ajax answer updates, or leaves the browser to load the page's new version.
 ///
 /// ```
+/// # use bails::Handle;
 /// # use bails::table::LinkColumn;
 /// # #[derive(Clone)] struct Customer { name: String }
 /// # struct Shown { chosen: Option<String> }
-/// let open = LinkColumn::new("open", |shown: &mut Shown, customer: &Customer, cx| {
+/// let chosen = Handle::new(); // Given to the label of the customer chosen.
+/// let open = LinkColumn::new("open", move |shown: &mut Shown, customer: &Customer, cx| {
 ///     shown.chosen = Some(customer.name.clone());
-///     cx.add("chosen");
+///     cx.add(&chosen);
 /// });
 /// ```
 pub struct LinkColumn<S, R> {

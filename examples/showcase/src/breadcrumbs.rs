@@ -7,13 +7,17 @@ use antilia_widgets::font_awesome::{
 };
 use antilia_widgets::{Breadcrumb, BreadcrumbSeparator, Crumb, Dropdown, Icon, Tabs};
 use bails::{
-    Args, Component, ComponentExt, Container, EventContext, Form, Label, Link, ListView, Page, PageContext, Result,
-    template,
+    Args, Component, ComponentExt, Container, EventContext, Form, Handle, Label, Link, ListView, Page, PageContext,
+    Result, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
+
+const PREVIEW: Handle = Handle::new();
+const SETTINGS_STATUS: Handle = Handle::new();
+const FOLDER_VIEW: Handle = Handle::new();
 
 #[template("breadcrumbs.html")]
 struct BreadcrumbsView;
@@ -286,7 +290,7 @@ fn icon_of(name: &str) -> Icon {
 
 /// Draws the settings' trail again as chosen.
 fn chosen(_: &mut Breadcrumbs, cx: &mut EventContext<'_>) {
-    cx.add("cases:settings_case:preview");
+    cx.add(&PREVIEW);
 }
 
 /// The crumb of a place, with its icon when it is the first.
@@ -301,7 +305,7 @@ fn settings_trail(breadcrumbs: &Breadcrumbs) -> impl Component<Breadcrumbs> + us
         .max_items(breadcrumbs.max_items)
         .on_crumb(|breadcrumbs: &mut Breadcrumbs, place, cx: &mut EventContext<'_>| {
             breadcrumbs.chosen = Some(LONG_TRAIL[..place].last().copied().unwrap_or(FILES.name).to_owned());
-            cx.add("cases:settings_case:settings_status");
+            cx.add(&SETTINGS_STATUS);
         })
 }
 
@@ -373,7 +377,7 @@ impl Page for BreadcrumbsPage {
                                 .max_items(FOLDERS_MAX_ITEMS)
                                 .on_crumb(|breadcrumbs: &mut Breadcrumbs, place, cx| {
                                     breadcrumbs.folder.truncate(place);
-                                    cx.add("cases:folders_case:folder_view");
+                                    cx.add(&FOLDER_VIEW);
                                 }),
                             folder_heading: Label::new(|breadcrumbs: &Breadcrumbs| {
                                 label_of(&breadcrumbs.folder_places())
@@ -386,7 +390,7 @@ impl Page for BreadcrumbsPage {
                                         if FILES.at(&breadcrumbs.folder).is_none() {
                                             breadcrumbs.folder.pop();
                                         }
-                                        cx.add("cases:folders_case:folder_view");
+                                        cx.add(&FOLDER_VIEW);
                                     })
                                     .with_children(
                                         breadcrumbs_view::cases::folders_case::folder_view::subfolders::Open {
@@ -399,7 +403,7 @@ impl Page for BreadcrumbsPage {
                             empty_folder: Container::empty()
                                 .visible_when(|breadcrumbs: &Breadcrumbs| breadcrumbs.subfolders().is_empty()),
                         })
-                        .with_markup_id(),
+                        .handle(FOLDER_VIEW),
                     }),
                     settings_case: Container::new(breadcrumbs_view::cases::SettingsCase {
                         form: Form::new(breadcrumbs_view::cases::settings_case::Form {
@@ -433,12 +437,12 @@ impl Page for BreadcrumbsPage {
                         preview: Container::new(breadcrumbs_view::cases::settings_case::Preview {
                             settings_trail: settings_trail(breadcrumbs),
                         })
-                        .with_markup_id(),
+                        .handle(PREVIEW),
                         settings_status: Label::new(|breadcrumbs: &Breadcrumbs| match &breadcrumbs.chosen {
                             Some(name) => text_with("breadcrumbs-chose", &Args::new().with("place", text(&key(name)))),
                             None => text("breadcrumbs-settings-start"),
                         })
-                        .with_markup_id(),
+                        .handle(SETTINGS_STATUS),
                     }),
                 }),
         })

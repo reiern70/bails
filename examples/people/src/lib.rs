@@ -25,12 +25,17 @@ use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::form::FormTextsExt;
 use bails::table::TableTextsExt;
 use bails::{
-    Answer, App, AppBuilder, Args, Button, Component, ComponentExt, DataPage, Download, EventContext, Form, Handle,
-    InState, Keyed, Label, Link, Loaded, Mode, PageContext, ResourceName, Result, Text, TextField, Texts, current,
-    lens, template,
+    Answer, App, AppBuilder, Args, Button, Component, ComponentExt, ComponentPath, DataPage, Download, EventContext,
+    Form, Handle, InState, Keyed, Label, Link, Loaded, Mode, PageContext, ResourceName, Result, Text, TextField, Texts,
+    current, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
+
+const PEOPLE_TABLE: Handle = Handle::new();
+const GREETED: Handle = Handle::new();
+const SELECTED: Handle = Handle::new();
+const EXPORTED: Handle = Handle::new();
 
 pub mod server;
 
@@ -261,6 +266,10 @@ pub struct Shown {
 
 type View = Loaded<Directory, Shown>;
 
+fn reading() -> Reading {
+    Reading::new().sortable(["name", "city"])
+}
+
 /// The page, at `/`.
 pub struct PeoplePage;
 
@@ -275,11 +284,27 @@ impl DataPage for PeoplePage {
 
     async fn load(directory: &Directory, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
-            people: Reading::new()
-                .sortable(["name", "city"])
+            people: reading()
                 .load_with_footer(&Everyone, &directory.people, &Counted, cx)
                 .await?,
         })
+    }
+
+    async fn load_for_event(
+        directory: &Directory,
+        target: &ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> Result<Option<Shown>> {
+        // The search, beside the table, sets its filter and reads no rows.
+        if target.segments().next() == Some("search") {
+            return Ok(Some(Shown {
+                people: TableData::default(),
+            }));
+        }
+        let people = reading()
+            .load_for_event(&Everyone, &directory.people, "people", target, cx)
+            .await?;
+        Ok(people.map(|people| Shown { people }))
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
@@ -295,7 +320,7 @@ impl DataPage for PeoplePage {
             .on_submit(|page: &mut View, cx| {
                 let search = page.search.trim().to_owned();
                 page.people.set_filter(search);
-                table::reload(cx, "people");
+                table::reload(cx, &PEOPLE_TABLE);
             }),
             people: AntiliaTable::new(InState(lens!(Directory => people)), |page: &View| &page.data().people)
                 .columns(page_view::People {
@@ -307,11 +332,12 @@ impl DataPage for PeoplePage {
                 .selection(Selection::Many)
                 .action("greet", |page: &mut View, person: &Person, cx| {
                     page.greeted = Some(person.name.clone());
-                    cx.add("greeted");
-                }),
-            greeted: Label::new(|page: &View| greeted(page.greeted.as_deref())).with_markup_id(),
-            count: Link::new(|_page: &mut View, cx| cx.add("selected")),
-            selected: Label::new(|page: &View| page.people.selected().len()).with_markup_id(),
+                    cx.add(&GREETED);
+                })
+                .handle(PEOPLE_TABLE),
+            greeted: Label::new(|page: &View| greeted(page.greeted.as_deref())).handle(GREETED),
+            count: Link::new(|_page: &mut View, cx| cx.add(&SELECTED)),
+            selected: Label::new(|page: &View| page.people.selected().len()).handle(SELECTED),
             // The people the search keeps, as a spreadsheet the browser saves without leaving the page (#179).
             export: Link::new(move |_page: &mut View, cx| {
                 cx.download(Download::resource(&export, CSV))
@@ -326,14 +352,14 @@ impl DataPage for PeoplePage {
                 let count = found(page.people.filter()).len();
                 let args = Args::new().with("count", count).with("file", "people.csv");
                 page.exported = Some(told(cx, "exported", &args));
-                cx.add("exported");
+                cx.add(&EXPORTED);
             })
             .on_download_failed(|page: &mut View, cx, failure| {
                 let args = Args::new().with("reason", failure.text().to_owned());
                 page.exported = Some(told(cx, "export-failed", &args));
-                cx.add("exported");
+                cx.add(&EXPORTED);
             }),
-            exported: Label::new(|page: &View| page.exported.clone().unwrap_or_default()).with_markup_id(),
+            exported: Label::new(|page: &View| page.exported.clone().unwrap_or_default()).handle(EXPORTED),
         })
     }
 }

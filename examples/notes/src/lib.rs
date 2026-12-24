@@ -19,11 +19,19 @@ use antilia_widgets::{Menu, MenuIcon, MenuItem, Theme, WidgetTextsExt, WidgetsEx
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
-    App, AppBuilder, Child, Children, Component, ComponentExt, Container, EventContext, Head, Label, Markup, Mode,
-    Page, PageContext, RenderContext, Result, Text, Texts, WithChildren, lens, template,
+    App, AppBuilder, Child, Children, Component, ComponentExt, Container, EventContext, Handle, Head, Label, Markup,
+    Mode, Page, PageContext, RenderContext, Result, Text, Texts, WithChildren, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt, SiteLook};
+
+const PAGE: Handle = Handle::new();
+const MENU: Handle = Handle::new();
+const NOTEBOOKS_MENU: Handle = Handle::new();
+const TITLE: Handle = Handle::new();
+const TEXT: Handle = Handle::new();
+const SAVED: Handle = Handle::new();
+const LAST: Handle = Handle::new();
 
 #[template("page.html")]
 struct PageView;
@@ -83,38 +91,33 @@ impl Page for NotesPage {
             page: Body(page_view::Page {
                 // The page keeps its own theme, which the bar shows and changes too.
                 site_bar: SiteBar::new().keeps_theme(lens!(Notes => theme)),
-                menu: bar(),
-                notebooks: notebooks(),
-                title: Label::new(|notes: &Notes| notes.title.clone()).with_markup_id(),
-                text: Label::new(|notes: &Notes| notes.text.clone()).with_markup_id(),
+                menu: bar().handle(MENU),
+                notebooks: notebooks().handle(NOTEBOOKS_MENU),
+                title: Label::new(|notes: &Notes| notes.title.clone()).handle(TITLE),
+                text: Label::new(|notes: &Notes| notes.text.clone()).handle(TEXT),
                 saved: Container::new(page_view::page::Saved {
                     yes: Container::empty().visible_when(|notes: &Notes| notes.saved),
                     no: Container::empty().visible_when(|notes: &Notes| !notes.saved),
                 })
-                .with_markup_id(),
-                last: Label::new(|notes: &Notes| notes.last.clone()).with_markup_id(),
+                .handle(SAVED),
+                last: Label::new(|notes: &Notes| notes.last.clone()).handle(LAST),
             })
-            .with_markup_id(),
+            .handle(PAGE),
         })
     }
 }
 
-/// The path of the components of the page.
-fn at(id: &str) -> String {
-    format!("page:{id}")
+/// Updates the components that carry the handles `shown`, and says what was done: the text `key`.
+fn done(notes: &mut Notes, cx: &mut EventContext<'_>, key: &'static str, shown: &[&Handle]) {
+    said(notes, cx, Text::new(key), shown);
 }
 
-/// Updates the components `ids` of the page, and says what was done: the text `key`.
-fn done(notes: &mut Notes, cx: &mut EventContext<'_>, key: &'static str, ids: &[&str]) {
-    said(notes, cx, Text::new(key), ids);
-}
-
-/// Updates the components `ids` of the page, and says `last` was done.
-fn said(notes: &mut Notes, cx: &mut EventContext<'_>, last: Text, ids: &[&str]) {
+/// Updates the components that carry the handles `shown`, and says `last` was done.
+fn said(notes: &mut Notes, cx: &mut EventContext<'_>, last: Text, shown: &[&Handle]) {
     notes.last = last;
-    cx.add(at("last"));
-    for id in ids {
-        cx.add(at(id));
+    cx.add(&LAST);
+    for shown in shown {
+        cx.add(*shown);
     }
 }
 
@@ -130,12 +133,12 @@ fn bar() -> Menu<Notes> {
                         notes.title = cx.text("untitled").unwrap_or_else(|_| "untitled".into());
                         notes.text.clear();
                         notes.saved = false;
-                        done(notes, cx, "last-new", &["title", "text", "saved", "menu"]);
+                        done(notes, cx, "last-new", &[&TITLE, &TEXT, &SAVED, &MENU]);
                     })
                     .icon(MenuIcon::svg_trusted(icons::PLUS)),
                     MenuItem::event("save", |notes: &mut Notes, cx| {
                         notes.saved = true;
-                        done(notes, cx, "last-saved", &["saved", "menu"]);
+                        done(notes, cx, "last-saved", &[&SAVED, &MENU]);
                     })
                     .icon(MenuIcon::svg_trusted(icons::SAVE))
                     .enabled_when(|notes: &Notes| !notes.saved),
@@ -153,7 +156,7 @@ fn bar() -> Menu<Notes> {
                     MenuItem::event("delete", |notes: &mut Notes, cx| {
                         notes.text.clear();
                         notes.saved = false;
-                        done(notes, cx, "last-deleted", &["text", "saved", "menu"]);
+                        done(notes, cx, "last-deleted", &[&TEXT, &SAVED, &MENU]);
                     })
                     .icon(MenuIcon::svg_trusted(icons::TRASH))
                     .enabled_when(|notes: &Notes| !notes.text.is_empty()),
@@ -181,7 +184,7 @@ fn bar() -> Menu<Notes> {
                     }),
                     MenuItem::event("resign", |notes: &mut Notes, cx| {
                         notes.admin = false;
-                        done(notes, cx, "last-resigned", &["menu"]);
+                        done(notes, cx, "last-resigned", &[&MENU]);
                     }),
                 ],
             )
@@ -191,7 +194,7 @@ fn bar() -> Menu<Notes> {
         .item(
             MenuItem::event("sign-in", |notes: &mut Notes, cx| {
                 notes.admin = true;
-                done(notes, cx, "last-signed-in", &["menu"]);
+                done(notes, cx, "last-signed-in", &[&MENU]);
             })
             .icon(MenuIcon::svg_trusted(icons::USER))
             .visible_when(|notes: &Notes| !notes.admin),
@@ -216,7 +219,7 @@ fn theme(key: &'static str, chosen: Theme) -> MenuItem<Notes> {
     MenuItem::event(key, move |notes: &mut Notes, cx| {
         notes.theme = chosen.clone();
         notes.last = Text::new("last-theme");
-        cx.add("page");
+        cx.add(&PAGE);
     })
     .current_when(move |notes: &Notes| notes.theme == current)
 }
@@ -240,7 +243,7 @@ fn notebooks() -> Menu<Notes> {
                             notes,
                             cx,
                             "last-notebook",
-                            &["title", "text", "saved", "menu", "notebooks"],
+                            &[&TITLE, &TEXT, &SAVED, &MENU, &NOTEBOOKS_MENU],
                         );
                     })
                     .current_when(move |notes: &Notes| notes.notebook == key)

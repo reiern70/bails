@@ -36,13 +36,16 @@ use bails::component::{child_of, for_each_child_of};
 use bails::form::{FormTextsExt, TextChoices, ValidationError};
 use bails::{
     App, AppBuilder, Args, BoxFuture, Button, Child, Children, Component, ComponentExt, EventContext, FeedbackPanel,
-    Form, Head, Label, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, choice_texts,
-    current, lens, template,
+    Form, Handle, Head, Label, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren,
+    choice_texts, current, lens, template,
 };
 use chrono::{NaiveDate, NaiveDateTime};
 use frameworks::{Frameworks, FrameworksExt};
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt, SiteLook};
+
+const SUMMARY: Handle = Handle::new();
+const PAGE: Handle = Handle::new();
 
 #[template("page.html")]
 struct PageView;
@@ -371,7 +374,7 @@ impl Page for BookingPage {
                     arrival: DatePicker::new(lens!(Booking => arrival)).required().min(opening()),
                     pickup: DatePicker::new(lens!(Booking => pickup))
                         .configure(|options| options.minute_step = Some(15))
-                        .on_update("change", |_: &mut Booking, cx| cx.add("page:summary")),
+                        .on_update("change", |_: &mut Booking, cx| cx.add(&SUMMARY)),
                     wishes: Chips::new(lens!(Booking => wishes))
                         .suggestions(|_: &Booking| WISHES.iter().map(|wish| worded("wish", wish)).collect::<Vec<_>>())
                         .validator(|wish: &String| {
@@ -387,12 +390,12 @@ impl Page for BookingPage {
                         cx.success(booked);
                     }),
                 }),
-                summary: Label::new(Booking::summary).with_markup_id(),
+                summary: Label::new(Booking::summary).handle(SUMMARY),
             })
             .look(|booking: &Booking| booking.look)
             .theme(|booking: &Booking| booking.theme.clone())
             .brings(Frameworks::styles)
-            .with_markup_id(),
+            .handle(PAGE),
         })
     }
 }
@@ -408,7 +411,7 @@ fn chosen(booking: &mut Booking, cx: &mut EventContext<'_>) {
     if booking.shown.follow(Some(&booking.theme), Some(&booking.look)) {
         cx.add("");
     } else {
-        cx.add("page");
+        cx.add(&PAGE);
     }
 }
 

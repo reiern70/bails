@@ -1102,7 +1102,7 @@ form's validators, then write the values into the state; on a failure the state 
 field's message, and the fields show again what was typed.
 
 ```rust
-            feedback: FeedbackPanel::new(),
+            feedback: FeedbackPanel::new().handle(FEEDBACK),
             // …
             form: Form::new(guestbook_view::Form {
                 name: TextField::new(InState(lens!(Browsing => draft.name)))
@@ -1114,10 +1114,11 @@ field's message, and the fields show again what was typed.
                 sign: Button::new(sign),
             })
             .on("submit", |_page: &mut View, cx| {
-                cx.add("feedback");
-                cx.add("form");
-                cx.add("book");
-            }),
+                cx.add(&FEEDBACK);
+                cx.add(&FORM);
+                cx.add(&BOOK);
+            })
+            .handle(FORM),
 ```
 
 ```rust
@@ -1169,11 +1170,12 @@ a `DataPage`'s `Loaded`.
   handler runs, and `on_update_error` is its `onError`:
 
   ```rust
+  let (total, feedback) = (Handle::new(), Handle::new()); // of the total's label and the feedback panel
   let quantity = TextField::new(lens!(Order => quantity))
-      .on_update("change", |_: &mut Order, cx| cx.add("total"))
-      .on_update_error(|_: &mut Order, cx| {
-          cx.add("quantity");
-          cx.add("feedback");
+      .on_update("change", move |_: &mut Order, cx| cx.add(&total))
+      .on_update_error(move |_: &mut Order, cx| {
+          cx.add_self();
+          cx.add(&feedback);
       });
   ```
 
@@ -1198,8 +1200,8 @@ a `DataPage`'s `Loaded`.
   own, `split` makes the parts of the value, as `onBeforeRender` fills the inner fields, and `join` makes the value of
   the parts, as `convertInput`, or says why not. `required`, validators, labels, `on_update` and `on_change` are the
   panel's, as of any field (#948).
-- `Form#setDefaultButton(save)` is `Form::default_button(&save)`, with the button's handle (#1375), or
-  `Form::default_button("save")`, its path from the form. Rendering fails when the form has no such button, or it is
+- `Form#setDefaultButton(save)` is `Form::default_button(&save)`, with the button's handle (#1375), or its
+  path from the form. Rendering fails when the form has no such button, or it is
   hidden, disabled or a button of a form inside it (#947).
 - `new SubmitLink("save", form)`, a button outside its form, is `Button::new(…).submits(&form)`, with the form's handle
   (#1375) or its path from the page's root, and `AjaxFormSubmitBehavior(form, "change")` is
@@ -1210,7 +1212,7 @@ a `DataPage`'s `Loaded`.
 - `IFeedbackMessageFilter` is `FeedbackPanel`'s `at_least(Level::Warning)`, `only(Level::Error)` and
   `matching(|message| …)`, which combine with the panel's scope, `of` or `within`; `bails::form::MessageFilter` is the
   same choice for `antilia-widgets`' notifications (#942). `FencedFeedbackPanel` is
-  `FeedbackPanel::within("form").fenced()`: it leaves out what a visible panel of a narrower scope inside its own
+  `FeedbackPanel::within(&form).fenced()`: it leaves out what a visible panel of a narrower scope inside its own
   shows, in an Ajax answer only if that answer renders that panel too (#949).
 
 The messages are texts looked up as Wicket's are: `form-name-required`, then `required`, as Wicket tries
@@ -1312,6 +1314,8 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   `.handle(count)` on the component, which also writes its markup id. Moving or renaming the component breaks nothing,
   where a path, `cx.add("panel:count")`, fails when the event runs. Of several components that carry a handle, as a
   panel used twice, those nearest to the one whose event runs are updated. `target.add(this)` is `cx.add_self()`.
+  A handle that nothing in the page carries fails the event too: a closed `Dialog` holds no components, so a handler
+  that closes one adds the dialog, not what was in it.
   `current::target()`, the `RequestCycle`'s `AjaxRequestTarget` in a service, updates and focuses by a handle too, and
   `cx.insert(path, &list, None)` puts a new row into the list that carries one (#1374).
   Whatever else takes a component in Wicket takes a handle in place of a path or an element's id: the functions of
@@ -1346,7 +1350,7 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   `Timer::when(|state| …)`: the element has the timer while it gives `true`, so the handler that makes it `false` and
   adds the component stops it. Each tick waits for the last one's answer, shows no veil, and waits while the browser
   hides the page; none is shorter than 100 ms.
-- `target.focusComponent(c)` is `cx.focus(&handle)`, or `cx.focus("path")`; `getLastFocusedElementId()` is
+- `target.focusComponent(c)` is `cx.focus(&handle)`; `getLastFocusedElementId()` is
   `cx.focused()` (#1164).
 - `target.appendJavaScript("…")` and `prependJavaScript("…")` have no equivalent that takes a string, on purpose: the
   server never sends code, so pages keep a strict Content Security Policy. `cx.call("name", args)` calls a function
@@ -1363,14 +1367,14 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   `on_after_respond`; a closure is one:
 
   ```rust
+  // Each page gives it to its own panel, wherever it has one: `FeedbackPanel::new().handle(FEEDBACK)` (#1374).
+  static FEEDBACK: Handle = Handle::new();
+
   let app = App::builder()
-      // Every answer that updates a page also updates its feedback panel, on the pages that have one there.
-      .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| cx.add("feedback"))
+      // Every answer that updates a page also updates its feedback panel, on the pages that have one.
+      .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| cx.add(&FEEDBACK))
       .build();
   ```
-
-  Pages that have the panel at different paths share a handle, `static FEEDBACK: Handle = Handle::new();`, which each
-  gives to its own, `.handle(FEEDBACK)`, and the listener adds `&FEEDBACK` (#1374).
 
   From the documentation of [`crates/bails/src/listener.rs`](../crates/bails/src/listener.rs).
 - The browser's global Ajax topics keep Wicket's names and strings: a page's script, loaded from a layout's
@@ -1415,7 +1419,7 @@ cx.announce(ProductSaved { name: product.name.clone() });
 let summary = Container::new(page_view::Summary { last: Label::new(|shop: &Shop| shop.last.clone()) })
     .on_announce(|saved: &ProductSaved, shop: &mut Shop, cx| {
         shop.last = saved.name.clone();
-        cx.add(cx.path().clone());
+        cx.add_self();
     });
 ```
 
@@ -1714,11 +1718,11 @@ export: Link::new(move |_directory: &mut Directory, cx| {
 .on_downloaded(|directory: &mut Directory, cx| {
     let count = found(directory.people.filter()).len();
     directory.exported = Some(format!("Exported {count} people to people.csv."));
-    cx.add("exported");
+    cx.add(&EXPORTED);
 })
 .on_download_failed(|directory: &mut Directory, cx, failure| {
     directory.exported = Some(format!("The export failed: {}", failure.text()));
-    cx.add("exported");
+    cx.add(&EXPORTED);
 }),
 ```
 
@@ -1760,7 +1764,7 @@ event finds its row however the list changed since it rendered (`book:entries:2:
                             if let Some(guestbook) = cx.extension::<Guestbook>() {
                                 guestbook.remove(id);
                             }
-                            cx.add("book");
+                            cx.add(&BOOK);
                         }),
                     },
                 ),
@@ -1813,7 +1817,7 @@ add(new AjaxFallbackDefaultDataTable<>("people", columns, new PeopleProvider(), 
             .column(
                 LinkColumn::new("greet", |page: &mut View, person: &Person, cx| {
                     page.greeted = Some(person.name.clone());
-                    cx.add("greeted");
+                    cx.add(&GREETED);
                 })
                 .header("actions")
                 .text("greet")
@@ -2152,7 +2156,7 @@ in the page's own session, with the page's current state:
                     if data["page"].as_str() == Some(cx.page_key().as_str()) {
                         return;
                     }
-                    cx.add("page:tasks");
+                    cx.add(&TASKS);
                     // …
                 }),
 ```
@@ -2491,7 +2495,7 @@ Wicket Extensions' rating panel, captcha and thumbnail resource have no counterp
   renders for every server; with the sealed store each server keeps its own, unless the servers share a `SpentSet`
   in Redis or a SQL database (`AppBuilder::spent_set`, #198).
 - **Parent pointers and `getParent()`.** The tree lives for one request and is built top-down; components read the
-  state they are given, and handlers reach other components by `Handle` or by path, `cx.add("book")`.
+  state they are given, and handlers reach other components by `Handle`, `cx.add(&BOOK)`.
 - **Markup that changes its components at runtime.** Templates are read at compile time, so a template's mistake is a
   build error. In development a changed template is read again, but only its markup changes: a change to its
   components, which the code names, is a rebuild.

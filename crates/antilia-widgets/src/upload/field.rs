@@ -951,6 +951,14 @@ where
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         crate::input::expect_element(markup, &["div"], "an UploadField")?;
         let name = crate::input::control_name(cx, markup)?;

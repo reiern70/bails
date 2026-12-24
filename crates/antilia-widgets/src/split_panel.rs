@@ -308,6 +308,14 @@ where
         <C as bails::Children<S>>::all_deaf()
     }
 
+    fn loadless() -> bool {
+        <C as bails::Children<S>>::all_loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        <C as bails::Children<S>>::all_loadless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let Some(id) = cx.markup_id(markup).filter(|_| markup.element().is_some()) else {
             return Err(Error::new(

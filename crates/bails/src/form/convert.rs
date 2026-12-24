@@ -345,12 +345,20 @@ impl Convert for rust_decimal::Decimal {
     }
 }
 
-/// A date, `2026-12-31`, as `<input type="date">` sends it: `not-a-date` when it is none.
+/// Whether the year of `date` is one a field takes, 1 to 9999: others do not read back as they show.
+#[cfg(feature = "chrono")]
+fn year_fits(date: chrono::NaiveDate) -> bool {
+    (1..=9999).contains(&chrono::Datelike::year(&date))
+}
+
+/// A date, `2026-12-31`, as `<input type="date">` sends it: `not-a-date` when it is none, or its year is not 1 to 9999.
 #[cfg(feature = "chrono")]
 impl Convert for chrono::NaiveDate {
     fn from_input(input: &str) -> Result<Self, ValidationError> {
         chrono::NaiveDate::parse_from_str(input, "%Y-%m-%d")
-            .map_err(|_| ValidationError::new("not-a-date").with("example", "2026-12-31"))
+            .ok()
+            .filter(|date| year_fits(*date))
+            .ok_or_else(|| ValidationError::new("not-a-date").with("example", "2026-12-31"))
     }
 
     fn to_input(&self) -> String {
@@ -464,8 +472,10 @@ impl Convert for chrono::NaiveDateTime {
 impl Convert for chrono::DateTime<chrono::Utc> {
     fn from_input(input: &str) -> Result<Self, ValidationError> {
         chrono::DateTime::parse_from_rfc3339(input)
+            .ok()
             .map(|moment| moment.with_timezone(&chrono::Utc))
-            .map_err(|_| ValidationError::new("not-a-date-time").with("example", "2026-12-31T14:30:00Z"))
+            .filter(|moment| year_fits(moment.date_naive()))
+            .ok_or_else(|| ValidationError::new("not-a-date-time").with("example", "2026-12-31T14:30:00Z"))
     }
 
     fn to_input(&self) -> String {
@@ -616,6 +626,30 @@ mod tests {
             "2026-12-31T14:30:05"
         );
         assert_eq!(key::<NaiveDateTime>("2026-12-31"), "not-a-date-time");
+    }
+
+    #[cfg(feature = "chrono")]
+    #[test]
+    fn a_year_is_one_of_four_digits_that_reads_back() {
+        use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
+
+        for year in ["+12026", "0000", "-0001", "+262142"] {
+            assert_eq!(key::<NaiveDate>(&format!("{year}-12-31")), "not-a-date", "{year}");
+            assert_eq!(
+                key::<NaiveDateTime>(&format!("{year}-12-31T14:30")),
+                "not-a-date-time",
+                "{year}"
+            );
+        }
+        for moment in ["9999-12-31T23:59:59-01:00", "0001-01-01T00:00:00+01:00"] {
+            assert_eq!(key::<DateTime<Utc>>(moment), "not-a-date-time", "{moment}");
+        }
+        for day in ["0001-01-01", "9999-12-31"] {
+            assert_eq!(NaiveDate::from_input(day).unwrap().to_input(), day);
+        }
+        for moment in ["0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z"] {
+            assert_eq!(DateTime::<Utc>::from_input(moment).unwrap().to_input(), moment);
+        }
     }
 
     /// The argument `name` of `error`.
@@ -842,6 +876,24 @@ mod tests {
                 refusal::<NaiveDate>("12/31/2026", "es"),
                 ("not-a-date".into(), Some("31/12/2026".into()))
             );
+        }
+
+        #[cfg(feature = "chrono")]
+        #[test]
+        fn what_a_field_shows_of_any_year_it_takes_reads_back() {
+            use chrono::{NaiveDate, NaiveDateTime};
+
+            for tag in ["en", "es", "de", "ja", "ar-EG", "th", "fa"] {
+                for input in ["0001-01-01", "0026-12-31", "0987-12-31", "1000-01-01", "9999-12-31"] {
+                    let date = NaiveDate::from_input(input).unwrap();
+                    let shown = date.to_text(&locale(tag));
+                    assert_eq!(read::<NaiveDate>(&shown, tag), Some(date), "{shown:?} in {tag}");
+                    let moment = NaiveDateTime::from_input(&format!("{input}T14:30")).unwrap();
+                    let shown = moment.to_text(&locale(tag));
+                    assert_eq!(read::<NaiveDateTime>(&shown, tag), Some(moment), "{shown:?} in {tag}");
+                }
+                assert_eq!(read::<NaiveDate>("0000-12-31", tag), None, "in {tag}");
+            }
         }
 
         #[cfg(feature = "chrono")]

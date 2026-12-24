@@ -33,7 +33,7 @@
 //! with the classes above: a `modal-dialog-header` is written `modal-dialog-header modal-header` in Bootstrap's (#1202).
 //!
 //! ```
-//! use bails::{Link, lens};
+//! use bails::{ComponentExt, Handle, Link, lens};
 //! use antilia_widgets::{Dialog, DialogState};
 //! use serde::{Deserialize, Serialize};
 //!
@@ -42,8 +42,9 @@
 //!     edit: DialogState,
 //! }
 //!
-//! let open = Link::new(|people: &mut People, cx| people.edit.open(cx, "edit"));
-//! let edit = Dialog::new(lens!(People => edit)).labelled_by("edit-title");
+//! let dialog = Handle::new();
+//! let open = Link::new(move |people: &mut People, cx| people.edit.open(cx, &dialog));
+//! let edit = Dialog::new(lens!(People => edit)).labelled_by("edit-title").handle(dialog);
 //! # let _ = (open, edit);
 //! ```
 //!
@@ -74,7 +75,7 @@
 //!
 //! The dialog is updated as any component: an update of the dialog, or of a component around it, writes it as the
 //! state says, and the module keeps where the user moved it, whether it is folded, and the focus; a dialog opened anew
-//! starts anew. A handler that changes what an open dialog shows adds the components inside it, `cx.add("edit:form")`,
+//! starts anew. A handler that changes what an open dialog shows adds the components inside it, `cx.add(&form)`,
 //! or the dialog. A form in a dialog shows the input it refused there so: its [`on_error`](bails::Form::on_error)
 //! handler adds the form, and the dialog stays open. Its handler that saves closes the dialog and reports on the page,
 //! as with a notification ([`NotifyExt::notify`](crate::NotifyExt::notify)), not in the dialog, which is gone. A close
@@ -857,6 +858,14 @@ where
             }
     }
 
+    fn is_loadless(&self) -> bool {
+        <C as bails::Children<S>>::all_loadless()
+            && match &self.discard {
+                Discard::Asks(confirm) => confirm.is_loadless(),
+                _ => true,
+            }
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         self.render_in(markup, markup, state, cx)
     }
@@ -953,6 +962,14 @@ impl<S> Component<S> for DialogClose {
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 
@@ -1193,6 +1210,14 @@ impl<S> Component<S> for DiscardButton<S> {
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 

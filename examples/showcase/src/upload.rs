@@ -10,13 +10,25 @@ use antilia_widgets::{
 };
 use bails::form::Level;
 use bails::{
-    Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, FileField, FilesField, Form, Label,
-    ListView, Page, PageContext, Result, TextField, UploadedFile, template,
+    Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, FileField, FilesField, Form, Handle,
+    Label, ListView, Page, PageContext, Result, TextField, UploadedFile, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, part, text, text_with};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, part, text, text_with};
+
+const RECEIVED: Handle = Handle::new();
+const BUTTONS: Handle = Handle::new();
+const FILES: Handle = Handle::new();
+const SELECTION: Handle = Handle::new();
+const PROGRESS: Handle = Handle::new();
+const RESOURCE_FILES: Handle = Handle::new();
+const DROP_FILES: Handle = Handle::new();
+const IMAGES_FIELD: Handle = Handle::new();
+const BLOCKED_COUNT: Handle = Handle::new();
+const BYPASSING_COUNT: Handle = Handle::new();
+const DROP_FORM_PROGRESS: Handle = Handle::new();
 
 #[template("upload.html")]
 struct UploadView;
@@ -144,13 +156,13 @@ impl UploadDemo {
             self.receive(file.name(), file.size(), file.content_type(), way);
         }
         told(cx, files.len());
-        cx.add("received");
+        cx.add(&RECEIVED);
     }
 
     /// The upload to the resource ended: the buttons start the next one.
     fn uploaded(&mut self, cx: &mut EventContext<'_>) {
         self.uploading = false;
-        cx.add("cases:resource_case:buttons");
+        cx.add(&BUTTONS);
     }
 }
 
@@ -182,12 +194,14 @@ impl Page for UploadPage {
                         .max_size(FILE_MAX_SIZE)
                         .max_total(MAX_SIZE),
                 )
-                .on_chosen(chosen),
+                .on_chosen(chosen)
+                .handle(FILES),
             )
         } else {
             Box::new(
                 FilePicker::new(FileField::new(bails::lens!(UploadDemo => file)).max_size(FILE_MAX_SIZE))
-                    .on_chosen(chosen),
+                    .on_chosen(chosen)
+                    .handle(FILES),
             )
         };
         let images: Box<dyn Component<UploadDemo>> = if state.several_images {
@@ -199,7 +213,8 @@ impl Page for UploadPage {
                         .max_total(MAX_SIZE)
                         .types(IMAGES),
                 )
-                .design(Design::DropZone),
+                .design(Design::DropZone)
+                .handle(IMAGES_FIELD),
             )
         } else {
             Box::new(
@@ -208,7 +223,8 @@ impl Page for UploadPage {
                         .max_size(FILE_MAX_SIZE)
                         .types(IMAGES),
                 )
-                .design(Design::DropZone),
+                .design(Design::DropZone)
+                .handle(IMAGES_FIELD),
             )
         };
         Box::new(UploadView {
@@ -226,17 +242,18 @@ impl Page for UploadPage {
                             files,
                             selection: Label::new(|state: &UploadDemo| state.selection.clone().unwrap_or_default())
                                 .visible_when(|state: &UploadDemo| state.selection.is_some())
-                                .with_placeholder(),
+                                .with_placeholder()
+                                .handle(SELECTION),
                             limits: Label::new(|_: &UploadDemo| limits()),
                             several: CheckBox::new(bails::lens!(UploadDemo => several)).on_update(
                                 "change",
                                 |state: &mut UploadDemo, cx| {
                                     state.selection = None;
-                                    cx.add("cases:form_case:form:files");
-                                    cx.add("cases:form_case:form:selection");
+                                    cx.add(&FILES);
+                                    cx.add(&SELECTION);
                                 },
                             ),
-                            progress: UploadProgressBar::new(),
+                            progress: UploadProgressBar::new().handle(PROGRESS),
                             // «Post» posts the page whole, while JavaScript is on too (#471).
                             submit: Button::new(|state: &mut UploadDemo, cx| {
                                 let files = form_files(state);
@@ -247,29 +264,27 @@ impl Page for UploadPage {
                                 let files = form_files(state);
                                 state.take(files, cx, Way::AjaxForm);
                                 state.selection = None;
-                                cx.add("cases:form_case:form:files");
-                                cx.add("cases:form_case:form:selection");
-                                cx.add("received");
+                                cx.add(&FILES);
+                                cx.add(&SELECTION);
+                                cx.add(&RECEIVED);
                             }),
                         })
-                        .on_error(|_: &mut UploadDemo, cx| refused(cx, "cases:form_case:form:progress")),
+                        .on_error(|_: &mut UploadDemo, cx| refused(cx, &PROGRESS)),
                     }),
                     resource_case: Container::new(upload_view::cases::ResourceCase {
-                        resource_files: field(state.several_resource, Way::Resource).on_failure(
-                            |state: &mut UploadDemo, reason, cx| {
+                        resource_files: field(state.several_resource, Way::Resource)
+                            .on_failure(|state: &mut UploadDemo, reason, cx| {
                                 logged(
                                     cx,
                                     "on_failure(state, reason, cx)",
                                     &text_with("upload-hook-upload-failure", &Args::new().with("reason", reason)),
                                 );
                                 state.uploaded(cx);
-                            },
-                        ),
+                            })
+                            .handle(RESOURCE_FILES),
                         resource_limits: Label::new(|_: &UploadDemo| limits()),
                         several: CheckBox::new(bails::lens!(UploadDemo => several_resource))
-                            .on_update("change", |_: &mut UploadDemo, cx| {
-                                cx.add("cases:resource_case:resource_files")
-                            }),
+                            .on_update("change", |_: &mut UploadDemo, cx| cx.add(&RESOURCE_FILES)),
                         keep_on_page: CheckBox::new(bails::lens!(UploadDemo => keep_on_page))
                             .on_update("change", |_: &mut UploadDemo, _| {}),
                         block_requests: CheckBox::new(bails::lens!(UploadDemo => block_requests))
@@ -286,7 +301,7 @@ impl Page for UploadPage {
                                 state.uploading = true;
                                 cx.call("showcase.upload.clear", Vec::new());
                                 start_upload(cx, RESOURCE_FIELD, state.keep_on_page, state.block_requests);
-                                cx.add("cases:resource_case:buttons");
+                                cx.add(&BUTTONS);
                             }),
                             cancel: WidgetButton::new(|_: &UploadDemo| {
                                 ButtonOptions::new(text("upload-cancel"))
@@ -296,41 +311,41 @@ impl Page for UploadPage {
                             .enabled_when(|state: &UploadDemo| state.uploading)
                             .on("click", |_: &mut UploadDemo, cx| cancel_upload(cx, RESOURCE_FIELD)),
                         })
-                        .with_markup_id(),
-                        blocked: request_button("upload-blocked", |state| &mut state.blocked_clicks, "blocked_count"),
-                        blocked_count: Label::new(|state: &UploadDemo| clicks(state.blocked_clicks)).with_markup_id(),
+                        .handle(BUTTONS),
+                        blocked: request_button("upload-blocked", |state| &mut state.blocked_clicks, BLOCKED_COUNT),
+                        blocked_count: Label::new(|state: &UploadDemo| clicks(state.blocked_clicks))
+                            .handle(BLOCKED_COUNT),
                         bypassing: request_button(
                             "upload-bypassing",
                             |state| &mut state.bypassing_clicks,
-                            "bypassing_count",
+                            BYPASSING_COUNT,
                         ),
                         bypassing_count: Label::new(|state: &UploadDemo| clicks(state.bypassing_clicks))
-                            .with_markup_id(),
+                            .handle(BYPASSING_COUNT),
                     }),
                     drop_case: Container::new(upload_view::cases::DropCase {
                         several_dropped: CheckBox::new(bails::lens!(UploadDemo => several_dropped))
-                            .on_update("change", |_: &mut UploadDemo, cx| cx.add("cases:drop_case:drop_files")),
+                            .on_update("change", |_: &mut UploadDemo, cx| cx.add(&DROP_FILES)),
                         drop_files: field(state.several_dropped, Way::Dropped)
                             .design(Design::DropZone)
-                            .at_once(),
+                            .at_once()
+                            .handle(DROP_FILES),
                         drop_progress: UploadProgressBar::of(DROP_FIELD),
                         several_images: CheckBox::new(bails::lens!(UploadDemo => several_images))
-                            .on_update("change", |_: &mut UploadDemo, cx| {
-                                cx.add("cases:drop_case:drop_form:images")
-                            }),
+                            .on_update("change", |_: &mut UploadDemo, cx| cx.add(&IMAGES_FIELD)),
                         drop_form: Form::new(upload_view::cases::drop_case::DropForm {
                             images,
-                            drop_form_progress: UploadProgressBar::new(),
+                            drop_form_progress: UploadProgressBar::new().handle(DROP_FORM_PROGRESS),
                             send: Button::new(|state: &mut UploadDemo, cx| {
                                 let images: Vec<UploadedFile> =
                                     state.images.drain(..).chain(state.image.take()).collect();
                                 state.take(images, cx, Way::DroppedInForm);
-                                cx.add("cases:drop_case:drop_form:images");
-                                cx.add("received");
+                                cx.add(&IMAGES_FIELD);
+                                cx.add(&RECEIVED);
                             }),
                         })
                         .on_error(|_: &mut UploadDemo, cx| {
-                            refused(cx, "cases:drop_case:drop_form:drop_form_progress");
+                            refused(cx, &DROP_FORM_PROGRESS);
                         }),
                     }),
                 }),
@@ -357,7 +372,7 @@ impl Page for UploadPage {
                 .visible_when(|state: &UploadDemo| !state.received.is_empty()),
                 none: Container::empty().visible_when(|state: &UploadDemo| state.received.is_empty()),
             })
-            .with_markup_id(),
+            .handle(RECEIVED),
         })
     }
 }
@@ -367,8 +382,8 @@ fn form_files(state: &mut UploadDemo) -> Vec<UploadedFile> {
     state.files.drain(..).chain(state.file.take()).collect()
 }
 
-/// Shows in the bar at `bar` why the server refused the files of its form.
-fn refused(cx: &mut EventContext<'_>, bar: &str) {
+/// Shows in the bar that carries `bar` why the server refused the files of its form.
+fn refused(cx: &mut EventContext<'_>, bar: &Handle) {
     let why = cx
         .messages()
         .iter()
@@ -376,7 +391,7 @@ fn refused(cx: &mut EventContext<'_>, bar: &str) {
         .and_then(|message| cx.message_text(message).ok())
         .unwrap_or_else(|| text("upload-refused"));
     fail_upload(cx, bar, &why);
-    cx.add("notifications");
+    cx.add(&NOTIFICATIONS);
 }
 
 /// Tells what the browser said of the files chosen, before sending any.
@@ -393,7 +408,7 @@ fn chosen(state: &mut UploadDemo, files: &[ChosenFile], cx: &mut EventContext<'_
         },
         &args,
     ));
-    cx.add("cases:form_case:form:selection");
+    cx.add(&SELECTION);
 }
 
 /// A field sending its files to its resource, which lists them as coming `way`.
@@ -436,13 +451,13 @@ fn logged(cx: &mut EventContext<'_>, hook: &str, said: &str) {
 fn request_button(
     label: &'static str,
     count: fn(&mut UploadDemo) -> &mut u32,
-    counted: &'static str,
+    counted: Handle,
 ) -> impl Component<UploadDemo> {
     WidgetButton::new(move |_: &UploadDemo| ButtonOptions::new(text(label)).size(ButtonSize::Small)).on(
         "click",
         move |state: &mut UploadDemo, cx| {
             *count(state) += 1;
-            cx.add(format!("cases:resource_case:{counted}"));
+            cx.add(&counted);
         },
     )
 }

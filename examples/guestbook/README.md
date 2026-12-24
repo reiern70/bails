@@ -31,7 +31,7 @@ other getting English, until the links at the top choose one. `BAILS_ADDR` chang
   link in each row that removes its entry from the guestbook.
 - A pager, whose links are enabled only where there is a page to go to, shown only when there is more than one page.
 - Ajax: removing an entry and going from page to page update the `book` alone, the part of the page that shows the
-  entries. The handlers add it to the answer (`cx.add("book")`), which brings it rendered from the entries loaded
+  entries. The handlers add it to the answer (`cx.add(&BOOK)`), which brings it rendered from the entries loaded
   again after the handler. A `ListView` writes only its rows, so the update is of a `Container` around it. Without
   JavaScript the same links load the page's new version whole.
 - Texts in [Fluent](https://projectfluent.org) bundles, in [`texts/`](texts/): the application's in `en.ftl`,

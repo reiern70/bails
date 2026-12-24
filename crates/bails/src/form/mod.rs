@@ -709,9 +709,6 @@ impl<S, C> Form<S, C> {
     /// # use bails::{Form, Handle};
     /// # struct Person;
     /// # fn person<C>(children: C) -> Form<Person, C> {
-    /// Form::new(children).default_button("save")
-    /// # }
-    /// # fn by_handle<C>(children: C) -> Form<Person, C> {
     /// let save = Handle::new();
     /// // Among the children: save: Button::new(…).handle(save)
     /// Form::new(children).default_button(&save)
@@ -849,11 +846,11 @@ impl<S, C> Form<S, C> {
     /// The handler sees the state as the fields left it; what it changes is dropped with the input.
     ///
     /// ```
-    /// # use bails::{Form, ComponentExt};
+    /// # use bails::Form;
     /// # struct Person { name: String }
     /// # fn person<C>(children: C) -> Form<Person, C> {
     /// Form::new(children).on_error(|_person: &mut Person, cx| {
-    ///     cx.add("dialog:form");
+    ///     cx.add_self();
     /// })
     /// # }
     /// ```
@@ -882,12 +879,13 @@ impl<S, C> Form<S, C> {
     /// page; it is not loaded again, whatever the handler adds.
     ///
     /// ```
-    /// # use bails::{Form, ComponentExt};
+    /// # use bails::{Form, Handle};
     /// # struct Signup { name: String }
     /// # fn signup<C>(children: C) -> Form<Signup, C> {
-    /// Form::new(children).validating(|_: &mut Signup, cx| {
-    ///     cx.add("signup");
-    ///     cx.add("feedback");
+    /// let feedback = Handle::new(); // Given to the feedback panel.
+    /// Form::new(children).validating(move |_: &mut Signup, cx| {
+    ///     cx.add_self();
+    ///     cx.add(&feedback);
     /// })
     /// # }
     /// ```
@@ -1190,11 +1188,12 @@ impl<F, C, E> Button<F, C, E> {
     /// does. What it changes in the state is dropped with the input.
     ///
     /// ```
-    /// # use bails::Button;
+    /// # use bails::{Button, Handle};
     /// # struct Person { name: String }
-    /// let save = Button::new(|_: &mut Person, _| {}).on_error(|_: &mut Person, cx| {
+    /// let feedback = Handle::new(); // Given to the feedback panel.
+    /// let save = Button::new(|_: &mut Person, _| {}).on_error(move |_: &mut Person, cx| {
     ///     cx.warning("Nothing was saved.");
-    ///     cx.add("feedback");
+    ///     cx.add(&feedback);
     /// });
     /// # fn of<C: bails::Component<Person>>(_: C) {}
     /// # of(save);
@@ -1305,14 +1304,11 @@ impl<F, C, E> Button<F, C, E> {
     /// ```
     /// # use bails::{Button, Handle};
     /// # struct Person { name: String }
-    /// let save = Button::new(|_: &mut Person, _| {}).submits("panel:form");
-    ///
     /// // Given to the form with `.handle(form)`.
     /// let form = Handle::new();
-    /// let save_by_handle = Button::new(|_: &mut Person, _| {}).submits(&form);
+    /// let save = Button::new(|_: &mut Person, _| {}).submits(&form);
     /// # fn of<C: bails::Component<Person>>(_: C) {}
     /// # of(save);
-    /// # of(save_by_handle);
     /// ```
     pub fn submits(mut self, form: impl Named) -> Self {
         self.form = Some(form.address());

@@ -2039,7 +2039,7 @@ impl std::str::FromStr for {name} {{
     }}
 }}
 ",
-            e.name.replace(['"', '\\', '{', '}'], "")
+            one_line(&e.name.replace(['"', '\\', '{', '}'], ""))
         );
     }
     rs
@@ -3172,20 +3172,32 @@ impl DataPage for Page {{
 
 /// `text` escaped for HTML.
 fn escaped(text: &str) -> String {
-    text.replace('&', "&amp;")
+    text.replace(BIDI, "")
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
 
-/// `text` as the value of a message of Fluent: on one line, without its placeables' braces.
+/// `text` as the value of a message of Fluent: on one line, without its placeables' braces; quoted when nothing else
+/// is left of it, since Fluent refuses a message without a value.
 fn fluent(text: &str) -> String {
-    one_line(&text.replace(['{', '}'], ""))
+    let value = one_line(&text.replace(['{', '}'], ""));
+    if value.is_empty() {
+        format!("{{ \"{}\" }}", one_line(text))
+    } else {
+        value
+    }
 }
 
-/// `text` on one line.
+/// The characters that change the direction of the text after them, which rustc refuses in a comment or a literal.
+const BIDI: [char; 9] = [
+    '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+];
+
+/// `text` on one line, without its [`BIDI`] characters.
 fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    text.replace(BIDI, "").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The line of the column of `f` in a page's HTML, whose cell links to the row a reference is to when it is `linked`.
@@ -3642,6 +3654,67 @@ mod tests {
             "day: antilia_widgets::DatePicker::new(lens!(Task => day)),",
         ] {
             assert!(rs.contains(code), "{code}: {rs}");
+        }
+    }
+
+    #[test]
+    fn no_name_or_comment_of_the_database_breaks_the_build() {
+        let bidi = "a\u{202e}b\u{2066}c {x}";
+        let mut id = column("id", "int4", TypeKind::Base, true);
+        id.comment = Some(bidi.to_owned());
+        let mut table = relation(
+            bidi,
+            RelationKind::Table,
+            &["id"],
+            vec![
+                id,
+                column(bidi, "text", TypeKind::Base, false),
+                column("{}", "text", TypeKind::Base, false),
+                column(" ", "text", TypeKind::Base, false),
+                column("\u{202e}", "text", TypeKind::Base, false),
+                column("kind", bidi, TypeKind::Enum, false),
+            ],
+        );
+        table.comment = Some(bidi.to_owned());
+        let database = Database {
+            engine: Engine::Postgres,
+            schemas: vec!["public".to_owned()],
+            relations: vec![
+                table,
+                relation(
+                    "{\u{202e}}",
+                    RelationKind::Table,
+                    &["id"],
+                    vec![column("id", "int4", TypeKind::Base, true)],
+                ),
+            ],
+            enums: vec![EnumType {
+                schema: "public".to_owned(),
+                name: bidi.to_owned(),
+                labels: vec![String::new(), bidi.to_owned()],
+                comment: Some(bidi.to_owned()),
+            }],
+        };
+        for crates in [None, Some(BTreeMap::new())] {
+            let options = WriteOptions {
+                name: "item-admin".to_owned(),
+                bails: Source::Path("/src/bails".to_owned()),
+                crates,
+                mcp: true,
+                ..WriteOptions::default()
+            };
+            let project = write(&database, &plan(&database), &options);
+            let mut wrong = Vec::new();
+            for (path, text) in &project.files {
+                for (line, text) in text.lines().enumerate() {
+                    let marked = text.contains(BIDI) && !path.ends_with(".json");
+                    let empty = path.ends_with(".ftl") && text.ends_with("= ");
+                    if marked || empty {
+                        wrong.push(format!("{path}:{}: {text:?}", line + 1));
+                    }
+                }
+            }
+            assert!(wrong.is_empty(), "{}", wrong.join("\n"));
         }
     }
 

@@ -3,12 +3,17 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use antilia_widgets::{DatePicker, Dropdown};
-use bails::{Args, Button, Component, ComponentExt, EventContext, Form, Label, Page, PageContext, Result, template};
+use bails::{
+    Args, Button, Component, ComponentExt, EventContext, Form, Handle, Label, Page, PageContext, Result, template,
+};
 use chrono::{Days, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
+
+const FORM: Handle = Handle::new();
+const CHOICES: Handle = Handle::new();
 
 #[template("date_picker.html")]
 pub struct DatePickerView;
@@ -148,7 +153,7 @@ impl Page for DatePickerPage {
                 })
                 .renderer((|tag: &String| tag.clone(), |tag: &String| locale_name(tag)))
                 .required()
-                .on_update("change", |_: &mut Dates, cx: &mut EventContext<'_>| cx.add("form")),
+                .on_update("change", |_: &mut Dates, cx: &mut EventContext<'_>| cx.add(&FORM)),
                 disabled: DatePicker::new(bails::lens!(Dates => disabled))
                     .configure(in_locale())
                     .enabled_when(|_: &Dates| false),
@@ -157,8 +162,8 @@ impl Page for DatePickerPage {
                     cx.info(sent);
                 }),
             })
-            .with_markup_id(),
-            choices: Label::new(Dates::choices).with_markup_id(),
+            .handle(FORM),
+            choices: Label::new(Dates::choices).handle(CHOICES),
         })
     }
 }
@@ -173,5 +178,5 @@ fn locale_name(tag: &str) -> String {
 
 /// Tells the choices by Ajax.
 fn told(_dates: &mut Dates, cx: &mut EventContext<'_>) {
-    cx.add("choices");
+    cx.add(&CHOICES);
 }
