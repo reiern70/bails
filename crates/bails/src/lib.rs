@@ -267,7 +267,7 @@ pub use request_body::{BodyStream, ResourceBody};
 pub use resource::{Answer, Callers, Resource, ResourceContext};
 pub use session::{
     Forgotten, MemorySessionStore, ReadSession, SealedSessionStore, SessionData, SessionGuard, SessionKey,
-    SessionRenewal, SessionStore, SignInStore, SignedIn, SpillLimits, TokenHash,
+    SessionRenewal, SessionStore, SignInStore, SignedIn, SpillLimits, TokenHash, Updated,
 };
 pub use state::{
     InstanceId, MemoryStore, RenderKey, SealedStore, SealingKey, SessionId, Spend, SpentId, SpentSet, StateKey,

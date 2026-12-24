@@ -82,7 +82,7 @@ use std::fmt;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bails::session::{Forgotten, SessionStore};
+use bails::session::{Forgotten, SessionStore, Updated};
 use bails::state::{
     InstanceId, RENDER_SLOTS, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken,
     StoredState,
@@ -294,6 +294,20 @@ redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - 86400000)
 if last and tonumber(last) <= now then
     return 1
 end
+return 0
+",
+    )
+});
+
+/// Notes in the sessions' expiries when a session updated now expires, unless what ended the session meanwhile removed
+/// its entry (#1660). KEYS: the sessions' expiries. ARGV: the session, and its time to live in milliseconds.
+static NOTE_UPDATE: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r"
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+redis.call('ZADD', KEYS[1], 'XX', now + tonumber(ARGV[2]), ARGV[1])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - 86400000)
 return 0
 ",
     )
@@ -815,6 +829,37 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> SessionStore for RedisSe
                 forgotten.push_back(id.clone());
             }
             Ok(None)
+        })
+    }
+
+    fn update<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, bails::Result<Updated>> {
+        Box::pin(async move {
+            let Some(keys) = self.store.session_keys(id) else {
+                return Ok(Updated::Ended);
+            };
+            let ttl = px(ttl);
+            let failed = |error| Error::internal("the Redis store cannot update a session", error);
+            let mut connection = self.store.connection.clone();
+            let kept: Option<String> = redis::cmd("SET")
+                .arg(format!("{keys}session"))
+                .arg(session.as_ref())
+                .arg("XX")
+                .arg("PX")
+                .arg(ttl)
+                .query_async(&mut connection)
+                .await
+                .map_err(failed)?;
+            if kept.is_none() {
+                return Ok(Updated::Ended);
+            }
+            let _: i64 = NOTE_UPDATE
+                .key(self.expiries())
+                .arg(id.as_str())
+                .arg(ttl)
+                .invoke_async(&mut connection)
+                .await
+                .map_err(failed)?;
+            Ok(Updated::Kept(None))
         })
     }
 

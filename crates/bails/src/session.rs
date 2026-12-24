@@ -277,6 +277,15 @@ pub trait SessionStore: Send + Sync {
     /// in the browser gives back the value of the session's cookie; one on the server, `None`.
     fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>>;
 
+    /// Keeps `session` for `id` as [`save`](Self::save) does, but only in place of a session the store still keeps for
+    /// `id` and whose time did not run out (#1660): otherwise it keeps nothing, and gives [`Updated::Ended`]. A request
+    /// writes the session it found this way, so one still being answered when another ends the session does not bring
+    /// it back.
+    ///
+    /// The store looks and writes in one step: a [`remove`](Self::remove) or a [`take`](Self::take) at the same time
+    /// leaves nothing kept, whichever comes first. A store in the browser cannot tell, and saves the session.
+    fn update<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Updated>>;
+
     /// The session of `id`, as [`save`](Self::save) got it. `carried` is the value of the session's cookie the
     /// request brings, which a store in the browser opens and one on the server ignores.
     ///
@@ -313,6 +322,15 @@ pub trait SessionStore: Send + Sync {
     }
 }
 
+/// What a store did with a session a request wrote again: see [`SessionStore::update`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Updated {
+    /// It keeps it; with the value of the session's cookie, as [`SessionStore::save`] gives it.
+    Kept(Option<String>),
+    /// The session ended before, so nothing is kept.
+    Ended,
+}
+
 /// Why a store forgot a session it was not asked to forget: see [`SessionStore::take_expired`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -328,6 +346,10 @@ pub enum Forgotten {
 impl<T: SessionStore + ?Sized> SessionStore for Arc<T> {
     fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
         (**self).save(id, session, ttl)
+    }
+
+    fn update<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Updated>> {
+        (**self).update(id, session, ttl)
     }
 
     fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {
@@ -557,6 +579,25 @@ impl MemorySessionStore {
         Ok(())
     }
 
+    /// Keeps `session` in place of the one of `id` that lives: whether there was one.
+    fn update_now(&self, id: &SessionId, session: Bytes, ttl: Duration) -> io::Result<bool> {
+        let now = Instant::now();
+        let mut kept = self.lock();
+        let expires = match kept.sessions.get(id) {
+            Some((_, expires)) => Some(expires),
+            None => kept.disk.as_ref().and_then(|disk| disk.expires(id)),
+        };
+        if expires.is_none_or(|expires| expires <= now) {
+            return Ok(false);
+        }
+        if let Some(disk) = &mut kept.disk {
+            disk.take(id)?;
+        }
+        let expires = now + ttl;
+        kept.keep(id, Kept { session, expires }, now, self.limit);
+        Ok(true)
+    }
+
     fn load_now(&self, id: &SessionId) -> io::Result<Option<Bytes>> {
         let now = Instant::now();
         let mut kept = self.lock();
@@ -604,6 +645,14 @@ impl SessionStore for MemorySessionStore {
         Box::pin(ready(
             self.save_now(id, session, ttl)
                 .map(|()| None)
+                .map_err(spill_failed("cannot write a session to disk")),
+        ))
+    }
+
+    fn update<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Updated>> {
+        Box::pin(ready(
+            self.update_now(id, session, ttl)
+                .map(|kept| if kept { Updated::Kept(None) } else { Updated::Ended })
                 .map_err(spill_failed("cannot write a session to disk")),
         ))
     }
@@ -750,6 +799,10 @@ impl SessionStore for SealedSessionStore {
             Ok(Some(cookie.as_str().to_owned()))
         };
         Box::pin(ready(saved))
+    }
+
+    fn update<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Updated>> {
+        Box::pin(async move { self.save(id, session, ttl).await.map(Updated::Kept) })
     }
 
     fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {
@@ -1770,11 +1823,15 @@ pub(crate) struct Told {
 pub(crate) struct Closed {
     pub(crate) cookies: Vec<HeaderValue>,
     pub(crate) told: Told,
+    /// Whether the session ended while the request was being answered, so nothing of it was kept (#1660).
+    pub(crate) ended: bool,
 }
 
 enum Write {
     Nothing,
     Save(Bytes, Duration),
+    /// The session the request found under its id, unless it ended meanwhile (#1660).
+    Update(Bytes, Duration),
 }
 
 impl Closing {
@@ -2095,7 +2152,10 @@ impl Sessions {
                 if continuing && session.moved() {
                     closing.told.renewed = session.sent.clone();
                 }
-                closing.write = Write::Save(bytes, ttl);
+                closing.write = match kept_now {
+                    Some(_) => Write::Update(bytes, ttl),
+                    None => Write::Save(bytes, ttl),
+                };
             } else {
                 closing.told.language_changed = false;
             }
@@ -2148,6 +2208,18 @@ impl Sessions {
         match closing.write {
             Write::Nothing => {}
             Write::Save(session, ttl) => carried = self.store.save(&closing.id, session, ttl).await?,
+            Write::Update(session, ttl) => match self.store.update(&closing.id, session, ttl).await? {
+                Updated::Kept(value) => carried = value,
+                Updated::Ended => {
+                    // What ended it let its pages go, but not those this request wrote after.
+                    self.let_go(states, &closing.id).await?;
+                    return Ok(Closed {
+                        cookies: Vec::new(),
+                        told: Told::default(),
+                        ended: true,
+                    });
+                }
+            },
         }
         if let Some(ended) = &closing.ended {
             if told.logged_out.is_some() {
@@ -2185,7 +2257,11 @@ impl Sessions {
             ))?),
             None => {}
         }
-        Ok(Closed { cookies, told })
+        Ok(Closed {
+            cookies,
+            told,
+            ended: false,
+        })
     }
 
     /// The `Set-Cookie` header of a session kept in the browser, whose store gave `value`.
@@ -2542,7 +2618,7 @@ mod tests {
         session.stored = Some(record(now_millis() - 60_000));
         assert!(matches!(
             sessions.closing(&session, true).unwrap().write,
-            Write::Save(..)
+            Write::Update(..)
         ));
 
         session.leave_time();
@@ -2628,7 +2704,7 @@ mod tests {
         ));
 
         assert!(session.spend([7; 16], 61_000, 1_000));
-        let Write::Save(bytes, _) = sessions.closing_at(&session, false, 1_000).unwrap().write else {
+        let Write::Update(bytes, _) = sessions.closing_at(&session, false, 1_000).unwrap().write else {
             panic!("a spent ticket is kept after an error too");
         };
         let record = known(&bytes);
@@ -2647,7 +2723,7 @@ mod tests {
             ..record
         });
         let closing = sessions.closing_at(&session, true, 61_000).unwrap();
-        let Write::Save(bytes, _) = closing.write else {
+        let Write::Update(bytes, _) = closing.write else {
             panic!("a record kept is kept empty");
         };
         let record = known(&bytes);
@@ -2691,7 +2767,7 @@ mod tests {
         // One that remembered as it failed keeps the destination, the newest, and nothing else it did.
         assert!(session.remember("/orders/7?tab=lines".into(), true, None));
         assert!(session.remember("/orders/8".into(), true, None));
-        let Write::Save(bytes, _) = sessions.closing(&session, false).unwrap().write else {
+        let Write::Update(bytes, _) = sessions.closing(&session, false).unwrap().write else {
             panic!("the destination is kept after a refusal");
         };
         let record = known(&bytes);
@@ -2719,13 +2795,13 @@ mod tests {
         // A handler's intercept, then the request failed after all.
         assert!(session.remember("/shop".into(), false, None));
         session.spend([7; 16], u64::MAX, 0);
-        let Write::Save(bytes, _) = sessions.closing(&session, false).unwrap().write else {
+        let Write::Update(bytes, _) = sessions.closing(&session, false).unwrap().write else {
             panic!("the spent ticket is kept");
         };
         assert_eq!(known(&bytes).destination.as_deref(), Some("/older"));
 
         // Kept, the request keeps its own.
-        let Write::Save(bytes, _) = sessions.closing(&session, true).unwrap().write else {
+        let Write::Update(bytes, _) = sessions.closing(&session, true).unwrap().write else {
             panic!("written");
         };
         assert_eq!(known(&bytes).destination.as_deref(), Some("/shop"));
@@ -3078,7 +3154,7 @@ mod tests {
         assert!(session.brought() && session.stored_format == 1);
         assert_eq!(session.stored.as_ref().unwrap().client, None, "format 1 has none");
         let closing = newest.closing(&session, true).unwrap();
-        let Write::Save(bytes, _) = closing.write else {
+        let Write::Update(bytes, _) = closing.write else {
             panic!("written again, though nothing changed");
         };
         assert_eq!(bytes[0], SESSION_FORMAT);
@@ -3100,7 +3176,7 @@ mod tests {
 
         let cell = SessionCell::new(session);
         cell.data::<Visit>().unwrap().visits += 1;
-        let Write::Save(bytes, _) = pinned.closing(&cell.lock(), true).unwrap().write else {
+        let Write::Update(bytes, _) = pinned.closing(&cell.lock(), true).unwrap().write else {
             panic!("written, as it changed");
         };
         assert_eq!(bytes[0], 1, "in the format pinned");

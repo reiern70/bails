@@ -13,6 +13,7 @@ use axum::http::header::SET_COOKIE;
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use bails::session::Updated;
 use bails::{
     App, BoxFuture, Component, Error, ErrorKind, Label, Link, MemorySessionStore, Mode, Page, PageContext, Result,
     SealedSessionStore, SealingKey, SessionId, SessionRenewal, SessionStore, template,
@@ -57,6 +58,10 @@ struct Failing {
 impl SessionStore for Failing {
     fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
         self.store.save(id, session, ttl)
+    }
+
+    fn update<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Updated>> {
+        self.store.update(id, session, ttl)
     }
 
     fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {

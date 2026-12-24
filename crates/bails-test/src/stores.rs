@@ -40,7 +40,7 @@ use std::task::Poll;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bails::push::Timer;
-use bails::session::{Forgotten, SessionStore};
+use bails::session::{Forgotten, SessionStore, Updated};
 use bails::state::SESSION_COOKIE;
 use bails::state::{
     InstanceId, RENDER_SLOTS, RenderKey, SPENT_MARK_FORMAT, SPENT_NOTE_LIMIT, SessionId, Spend, SpentId, SpentSet,
@@ -1174,6 +1174,7 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
         self.sessions_apart().await;
         self.removal().await;
         self.taking().await;
+        self.updating().await;
         self.concurrent_saves().await;
         self.expiry().await;
     }
@@ -1284,6 +1285,76 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
             .filter(|took| *took)
             .count();
         assert_eq!(took, 1, "{CHECK}: of takes at once of one session, {took} took it");
+    }
+
+    /// Updating a session replaces it, and gives it a new time to live; updating one that was removed, was taken, ran out
+    /// of time or was never saved keeps nothing, and says so (#1660), and so does an update at once with the end of its
+    /// session, whichever comes first.
+    pub async fn updating(&self) {
+        const CHECK: &str = "updating a session";
+        let (ana, luis, short) = (SessionId::generate(), SessionId::generate(), SessionId::generate());
+        self.save(CHECK, &ana, state("ana"), Duration::from_secs(1)).await;
+        self.save(CHECK, &luis, state("luis"), HOUR).await;
+        self.save(CHECK, &short, state("short"), Duration::from_secs(1)).await;
+        assert!(
+            self.update(CHECK, &ana, state("ana again")).await,
+            "{CHECK}: a session kept was not updated"
+        );
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(
+            self.load(CHECK, &ana).await.as_deref(),
+            Some(&b"ana again"[..]),
+            "{CHECK}: a session updated does not hold its new data for its new time"
+        );
+        assert_eq!(
+            self.load(CHECK, &luis).await.as_deref(),
+            Some(&b"luis"[..]),
+            "{CHECK}: updating a session changed another"
+        );
+
+        if let Err(error) = self.store.remove(&ana).await {
+            panic!("{CHECK}: removing a session failed: {}", causes(&error));
+        }
+        assert!(self.take(CHECK, &luis).await, "{CHECK}: a session kept was not taken");
+        for (id, what) in [
+            (&ana, "removed"),
+            (&luis, "taken"),
+            (&short, "whose time ran out"),
+            (&SessionId::generate(), "never saved"),
+        ] {
+            assert!(
+                !self.update(CHECK, id, state("back")).await,
+                "{CHECK}: a session {what} was updated"
+            );
+            assert_eq!(
+                self.load(CHECK, id).await,
+                None,
+                "{CHECK}: updating a session {what} brought it back"
+            );
+        }
+
+        for round in 0..16 {
+            let id = SessionId::generate();
+            self.save(CHECK, &id, state("first"), HOUR).await;
+            let mut calls: Vec<BoxFuture<'_, bails::Result<()>>> = (0..4)
+                .map(|_| {
+                    let update = self.store.update(&id, state("back"), HOUR);
+                    Box::pin(async move { update.await.map(drop) }) as BoxFuture<'_, _>
+                })
+                .collect();
+            let take = self.store.take(&id);
+            calls.insert(round % 5, Box::pin(async move { take.await.map(drop) }));
+            for called in join_all(calls).await {
+                if let Err(error) = called {
+                    panic!("{CHECK}: updating and taking at once failed: {}", causes(&error));
+                }
+            }
+            assert_eq!(
+                self.load(CHECK, &id).await,
+                None,
+                "{CHECK}: an update at once with the end of its session brought it back"
+            );
+        }
     }
 
     /// Saves at once of many sessions all hold; saves at once of the same session leave one of them whole.
@@ -1451,6 +1522,17 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
             .take(id)
             .await
             .unwrap_or_else(|error| panic!("{check}: taking a session failed: {}", causes(&error)))
+    }
+
+    async fn update(&self, check: &str, id: &SessionId, session: Bytes) -> bool {
+        match self.store.update(id, session, HOUR).await {
+            Ok(Updated::Kept(None)) => true,
+            Ok(Updated::Kept(Some(_))) => {
+                panic!("{check}: the store gave back a cookie, as a store in the browser does")
+            }
+            Ok(Updated::Ended) => false,
+            Err(error) => panic!("{check}: updating a session failed: {}", causes(&error)),
+        }
     }
 
     async fn take_expired(&self, check: &str, limit: usize) -> Vec<(SessionId, Forgotten)> {

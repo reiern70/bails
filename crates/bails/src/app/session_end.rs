@@ -227,12 +227,14 @@ impl Inner {
         } else if keep && session.found() {
             session.touch();
             let now = now_millis();
+            let ended;
             let closed = match self.sessions.closing(&session, true) {
                 Ok(closing) => self.sessions.close(closing, self.store.as_ref()).await,
                 Err(error) => Err(error),
             };
             match closed {
                 Ok(closed) => {
+                    ended = closed.ended;
                     self.tell_closed(&closed.told, &parts.extensions);
                     cookies = closed.cookies;
                 }
@@ -241,7 +243,11 @@ impl Inner {
                     return push::plain(StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable");
                 }
             }
-            seconds(self.sessions.left_renewed(&session, now))
+            if ended {
+                Checked::Redirect(&page.url)
+            } else {
+                seconds(self.sessions.left_renewed(&session, now))
+            }
         } else {
             seconds(self.sessions.left(&session, now_millis()))
         };

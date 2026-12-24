@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use bails::session::Updated;
 use bails::state::{BackedStore, FileBacking};
 use bails::{
     App, AppBuilder, BoxFuture, Component, DataPage, EventContext, Forgotten, Label, Link, Loaded, MemorySessionStore,
@@ -92,6 +93,11 @@ impl SessionStore for Sessions {
     fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
         self.saved.lock().unwrap().push(id.clone());
         self.kept.save(id, session, ttl)
+    }
+
+    fn update<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Updated>> {
+        self.saved.lock().unwrap().push(id.clone());
+        self.kept.update(id, session, ttl)
     }
 
     fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {

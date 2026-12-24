@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use bails::access::{Access, AccessContext, AccessRule, Requested};
 use bails::push::{MARK_META, MARK_PARAM, MemoryPushBus, PUSH_ATTRIBUTE, PUSH_PATH, Push, TOKEN_PARAM, Timer, Topic};
-use bails::session::SESSION_DATA_COOKIE;
+use bails::session::{SESSION_DATA_COOKIE, Updated};
 use bails::socket::{Accepted, Outgoing, SOCKET_PATH, Socket, Upgrades};
 use bails::state::SESSION_COOKIE;
 use bails::{
@@ -622,6 +622,10 @@ impl Failing {
 impl SessionStore for Failing {
     fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
         self.store.save(id, session, ttl)
+    }
+
+    fn update<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Updated>> {
+        self.store.update(id, session, ttl)
     }
 
     fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {

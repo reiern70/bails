@@ -4,13 +4,15 @@
 //! listeners of the sessions and of the application's start and stop (#181); and the formats of their records, which
 //! servers of two versions read and leave alone in a rolling deploy (#233).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bails::lifecycle::{ApplicationListener, SessionEnd, SessionEvent, SessionListener};
 use bails::push::Timer;
-use bails::session::{Forgotten, HOST_SESSION_DATA_COOKIE, SESSION_DATA_COOKIE, SESSION_FORMAT};
+use bails::session::{
+    Forgotten, HOST_SESSION_DATA_COOKIE, SESSION_DATA_COOKIE, SESSION_FORMAT, SessionRenewal, Updated,
+};
 use bails::state::{HOST_SESSION_COOKIE, SESSION_COOKIE};
 use bails::{
     Answer, App, AppBuilder, BoxFuture, Component, ComponentExt, DataPage, Label, Language, Link, Loaded,
@@ -21,6 +23,7 @@ use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
+use tokio::sync::Notify;
 use tower_service::Service;
 
 // The page: who is logged in, how many visits, in which language.
@@ -118,6 +121,32 @@ impl Resource for Welcome {
     }
 }
 
+/// Holds a request of [`Slow`]: it tells when it began, and goes on once it is let.
+#[derive(Clone, Default)]
+struct Held {
+    begun: Arc<Notify>,
+    go_on: Arc<Notify>,
+}
+
+/// Counts a visit, and answers once it is let.
+struct Slow;
+
+impl Resource for Slow {
+    type Params = ();
+
+    async fn respond(_params: (), cx: &ResourceContext<'_>) -> Result<Answer> {
+        let held = cx
+            .page_context()
+            .extension::<Held>()
+            .expect("the test holds it")
+            .clone();
+        cx.session::<Visit>()?.visits += 1;
+        held.begun.notify_one();
+        held.go_on.notified().await;
+        Ok(Answer::text("done"))
+    }
+}
+
 /// The key of the request's session, as a resource and a page's load see it.
 struct KeyOf;
 
@@ -188,6 +217,7 @@ fn builder() -> AppBuilder {
     App::builder()
         .mount::<HomePage>("/home")
         .mount_resource::<Welcome>("/welcome")
+        .mount_resource::<Slow>("/slow")
         .mount_resource::<KeyOf>("/key")
         .mount::<KeyedPage>("/keyed")
         .extension(Shop("corner"))
@@ -213,6 +243,11 @@ impl SessionStore for Counting {
     fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
         self.saves.fetch_add(1, Ordering::Relaxed);
         self.store.save(id, session, ttl)
+    }
+
+    fn update<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Updated>> {
+        self.saves.fetch_add(1, Ordering::Relaxed);
+        self.store.update(id, session, ttl)
     }
 
     fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {
@@ -428,6 +463,137 @@ async fn a_logout_ends_the_session_with_its_data_and_its_pages() {
     kept.set_cookie(SESSION_COOKIE, &id);
     kept.get(&page).await.assert_status(StatusCode::GONE);
     kept.start::<HomePage>(()).await.assert_text("user", "nobody");
+}
+
+/// Clicks `link` while another request of the same session, which changes it, is being answered: gives the application's
+/// store, the cookie both requests brought, and the tester of the other request.
+async fn click_during_a_request(link: &'static str, heard: &Heard) -> (Arc<MemorySessionStore>, String, Tester) {
+    let store = Arc::new(MemorySessionStore::new());
+    let app = heard_by(builder().session_store(Arc::clone(&store)), heard);
+    let mut tester = Tester::new(app.clone());
+    tester.start::<HomePage>(()).await;
+    tester.click("login").await.assert_text("user", "ana");
+    let cookie = tester.cookie(SESSION_COOKIE).unwrap().to_owned();
+    heard.take();
+
+    let held = Held::default();
+    let mut other = Tester::new(app).with_extension(held.clone());
+    other.set_cookie(SESSION_COOKIE, &cookie);
+    let (slow, ()) = tokio::join!(other.fetch::<Slow>(()), async {
+        held.begun.notified().await;
+        tester.click(link).await;
+        held.go_on.notify_one();
+    });
+    assert_eq!(slow.status(), StatusCode::OK);
+    assert_eq!(slow.text(), "done");
+    assert_eq!(
+        slow.header("set-cookie"),
+        None,
+        "its session ended, so it gets no cookie"
+    );
+    (store, cookie, other)
+}
+
+#[tokio::test]
+async fn a_request_in_flight_during_a_logout_does_not_bring_the_session_back() {
+    let heard = Heard::default();
+    let (store, cookie, other) = click_during_a_request("logout", &heard).await;
+
+    assert!(store.is_empty(), "the request in flight wrote the session again");
+    let mut kept = Tester::new(other.app().clone());
+    kept.set_cookie(SESSION_COOKIE, &cookie);
+    kept.start::<HomePage>(())
+        .await
+        .assert_text("user", "nobody")
+        .assert_text("visits", "0");
+    assert_eq!(heard.take().len(), 2, "each listener hears the logout alone");
+}
+
+#[tokio::test]
+async fn a_request_in_flight_during_a_login_does_not_bring_the_old_id_back() {
+    let heard = Heard::default();
+    let (store, cookie, other) = click_during_a_request("login", &heard).await;
+
+    assert_eq!(store.len(), 1, "the session is kept under its new id alone");
+    let mut kept = Tester::new(other.app().clone());
+    kept.set_cookie(SESSION_COOKIE, &cookie);
+    kept.start::<HomePage>(()).await.assert_text("user", "nobody");
+}
+
+/// A store whose sessions end right after they are read, once the test says so, as another request's logout does.
+#[derive(Default)]
+struct EndsOnceRead {
+    store: MemorySessionStore,
+    ends: AtomicBool,
+}
+
+impl SessionStore for EndsOnceRead {
+    fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
+        self.store.save(id, session, ttl)
+    }
+
+    fn update<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Updated>> {
+        self.store.update(id, session, ttl)
+    }
+
+    fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {
+        Box::pin(async move {
+            let found = self.store.load(id, carried).await;
+            if self.ends.load(Ordering::Relaxed) {
+                self.store.remove(id).await?;
+            }
+            found
+        })
+    }
+
+    fn remove<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<()>> {
+        self.store.remove(id)
+    }
+}
+
+#[tokio::test]
+async fn a_read_or_a_keep_alive_in_flight_during_a_logout_does_not_bring_the_session_back() {
+    for keep_alive in [false, true] {
+        let store = Arc::new(EndsOnceRead::default());
+        let app = builder()
+            .session_store(Arc::clone(&store))
+            .session_idle_timeout(Duration::from_secs(1))
+            .session_end_page("/home")
+            .build();
+        let mut tester = Tester::new(app.clone());
+        tester.start::<HomePage>(()).await;
+        tester.click("login").await;
+        let cookie = format!("{SESSION_COOKIE}={}", tester.cookie(SESSION_COOKIE).unwrap());
+        wait(300);
+        store.ends.store(true, Ordering::Relaxed);
+
+        if keep_alive {
+            let request = http::Request::post("http://localhost/_bails/session")
+                .header("host", "localhost")
+                .header("origin", "http://localhost")
+                .header("sec-fetch-site", "same-origin")
+                .header("cookie", &cookie)
+                .body(bails::Body::empty())
+                .unwrap();
+            let answer = app.clone().call(request).await.unwrap();
+            assert_eq!(answer.status(), StatusCode::OK);
+            assert!(answer.headers().get("set-cookie").is_none());
+            let body = http_body_util::BodyExt::collect(answer.into_body())
+                .await
+                .unwrap()
+                .to_bytes();
+            assert_eq!(&body[..], br#"{"redirect":"/home"}"#);
+        } else {
+            let mut headers = http::HeaderMap::new();
+            headers.insert("cookie", cookie.parse().unwrap());
+            let read = app
+                .read_session::<Visit>(&headers, SessionRenewal::Renew)
+                .await
+                .unwrap();
+            assert!(read.is_none(), "the session ended as it was read");
+        }
+        assert!(store.store.is_empty(), "keep-alive {keep_alive}: the session came back");
+    }
 }
 
 #[tokio::test]
@@ -1037,6 +1203,10 @@ struct Lenient(MemorySessionStore);
 impl SessionStore for Lenient {
     fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
         self.0.save(id, session, ttl * 10)
+    }
+
+    fn update<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Updated>> {
+        self.0.update(id, session, ttl * 10)
     }
 
     fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {

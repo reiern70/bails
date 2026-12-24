@@ -182,6 +182,11 @@ impl Disk {
         }))
     }
 
+    /// When the session of `id` expires, `None` when it keeps none.
+    pub(super) fn expires(&self, id: &SessionId) -> Option<Instant> {
+        self.files.get(id).map(|(_, expires)| expires)
+    }
+
     /// Removes the file of `id`: gives when it expires, `None` when it keeps none.
     pub(super) fn take(&mut self, id: &SessionId) -> io::Result<Option<Instant>> {
         if self.files.get(id).is_none() {
