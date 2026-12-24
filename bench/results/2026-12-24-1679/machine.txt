@@ -1,0 +1,8 @@
+machine: AMD Ryzen 7 5800H with Radeon Graphics, 16 CPUs, 31 GB
+kernel: 6.8.0-142-generic
+rust: rustc 1.100.1 (20ddd0171 2026-11-25)
+java: openjdk version "21.0.12.1" 2026-08-18 LTS
+postgresql: 17 (postgres:17-alpine), its default settings
+server: CPUs 8,10,12,14; database: CPUs 4-7; driver: CPUs 0-3; heap: 4g
+flows: WARMUP=3 SECS=10 RUNS=3
+bails: cb9eabb6; bails-backed's table, button and sessions: 995c8020

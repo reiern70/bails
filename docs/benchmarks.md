@@ -5,7 +5,7 @@ does each spend its time? [#38](https://github.com/reiern70/bails/issues/38) ask
 each written in both and measured on the same machine: one big page, which measures the frameworks alone, and
 [the pages of an ordinary application, with PostgreSQL](#an-ordinary-application-with-postgresql), with Wicket on Spring
 Boot too and under loads of fixed rates. On the big page Bails is many times faster. On the ordinary pages the
-difference is much smaller, and with its pages in files too Bails takes more CPU than Wicket on the smallest of them.
+difference is much smaller, and Bails takes less CPU than Wicket on each, with its pages in files too.
 
 Everything is in [`bench/`](../bench/): both applications, the driver, and one script that builds them, runs it all and
 writes the results. The numbers below are from one machine, shared with other work while they were taken; each run
@@ -898,6 +898,9 @@ Three servers run them: Bails on Axum; Wicket on Jetty, as above, with plain JDB
   again is of the first and marked †: Wicket on Spring Boot, the sealed store and some rows.
 - **Bails, files too** is Bails with a `BackedStore`: the last 10,000 pages in memory and all of them in files, written
   by a thread of their own behind a queue of 1,024, as Wicket keeps its pages. The other Bails keeps them in memory alone.
+  Its CPU time, its memory and its disk are of a third run, after
+  [#1679](https://github.com/reiern70/bails/issues/1679) made its files cheaper; its latencies and its highest rates are
+  of the second, before that.
 
 What a flow costs the database is part of the answer. The statements each sends, from PostgreSQL's log:
 
@@ -952,15 +955,15 @@ The server's own, with 16 users in a closed loop, in ms:
 
 | | Bails | Bails, files too | Wicket | Wicket on Spring Boot † | Wicket ÷ Bails |
 |---|---:|---:|---:|---:|---:|
-| First GET: the table | 0.58 | 0.81 | 1.80 | 1.93 | 3.1× |
-| First GET: the form | 0.22 | 0.56 | 0.51 | 0.52 | 2.4× |
-| First GET: 50 rows | 0.37 | 0.38 | 0.55 | 0.55 | 1.5× |
-| Ajax: the next page | 0.76 | 0.96 | 1.90 | 2.11 | 2.5× |
-| Ajax: a sort | 0.65 | 0.82 | 1.75 | 1.92 | 2.7× |
-| Ajax: a search | 0.63 | 0.84 | 1.56 | 1.69 | 2.5× |
-| Ajax: the button | 0.15 | 0.38 | 0.22 | 0.22 | 1.5× |
-| The form, saved | 0.40 | 0.76 | 0.61 | 0.72 | 1.5× |
-| The form, refused | 0.31 | 0.70 | 0.46 | 0.47 | 1.5× |
+| First GET: the table | 0.58 | 0.66 | 1.80 | 1.93 | 3.1× |
+| First GET: the form | 0.22 | 0.28 | 0.51 | 0.52 | 2.4× |
+| First GET: 50 rows | 0.37 | 0.37 | 0.55 | 0.55 | 1.5× |
+| Ajax: the next page | 0.76 | 0.84 | 1.90 | 2.11 | 2.5× |
+| Ajax: a sort | 0.65 | 0.74 | 1.75 | 1.92 | 2.7× |
+| Ajax: a search | 0.63 | 0.69 | 1.56 | 1.69 | 2.5× |
+| Ajax: the button | 0.15 | 0.17 | 0.22 | 0.22 | 1.5× |
+| The form, saved | 0.40 | 0.44 | 0.61 | 0.72 | 1.5× |
+| The form, refused | 0.31 | 0.35 | 0.46 | 0.47 | 1.5× |
 | *In memory:* the table | 0.36 | – | 1.64 | – | 4.5× |
 | *In memory:* the next page | 0.41 | – | 1.66 | – | 4.0× |
 | *In memory:* a search | 1.07 | – | 1.46 | – | 1.4× |
@@ -969,12 +972,16 @@ So with its pages in memory Bails uses less CPU on every page, 1.5 to 3.1 times 
 times of the big page: Wicket's page is small here too. The search in memory goes through the 10,000 names; Bails did it
 twice before #1655, took 1.93 ms and answered 2,074 a second against Wicket's 2,691. Now it answers 3,726, and Wicket 2,687.
 
-**With its pages in files too, Bails uses more CPU than Wicket where the page is small**: on the form, saved or refused,
-and on the button. `FileBacking` creates a file for each version of a page and renames it into place, 0.2 to 0.4 ms of
-CPU a version, where Wicket writes into one file per session. In this closed loop versions also come faster than one
-thread writes them, so the queue fills and the requests write themselves: the button is answered 5,781 times a second,
-against 20,052 from memory and 11,910 in Wicket. At the fixed rates of this page the queue keeps up and the latencies are
-those of the memory store.
+**With its pages in files too, Bails still uses less CPU than Wicket on every page**, 0.01 to 0.09 ms more than with
+them in memory alone. Before #1679 it used more than Wicket on the form, saved or refused, and on the button (0.76, 0.70
+and 0.38 ms): `FileBacking` created two files for each version of a page, renamed them into place and listed the page's
+folder, about 45 system calls. Now a page has one file, and a version is a record written at its end. The queue also
+leaves out the versions an Ajax event replaced before they were written, so in this closed loop it no longer fills: the
+button is answered 19,203 times a second, against 5,781 before, 19,611 from memory and 11,614 in Wicket. Wicket and
+Bails' memory store, measured again on the button and the forms in that run, were within 0.01 ms of the table.
+
+The writes alone, with `bench/backings`, 100 bytes of state, in the request: 15 µs of CPU for a version, against 212 to
+271 before; with 8 KB of state, 40 to 54 µs against 214 to 393.
 
 The requests a second of that closed loop are in the results, but on the button, the forms and Bails' tables in memory
 the driver used all its 4 CPUs, so there they say how fast the driver is, for both frameworks.
@@ -1052,7 +1059,7 @@ Resident memory in MB, with sessions of 3 pages each, the table, a form and the 
 | | At rest | 1,000 sessions | 10,000 sessions | Heap in use, 10,000 | On disk, 10,000 |
 |---|---:|---:|---:|---:|---:|
 | Bails, memory store | 13 | 19 | 49 | – | – |
-| Bails, files too | 14 | 21 | 35 | – | 430 |
+| Bails, files too | 14 | 22 | 46 | – | 157 |
 | Bails, sealed store † | 13 | 18 | 27 | – | – |
 | Wicket, 4 GB of heap | 184 | 1,946 | 2,761 | 46 | 611 |
 | Wicket, 512 MB of heap † | 145 | 499 | 548 | 46 | 611 |
@@ -1061,7 +1068,8 @@ Resident memory in MB, with sessions of 3 pages each, the table, a form and the 
 Wicket's process is much larger, but not for its sessions: what each adds to the heap is about 3.6 KB, as much as in
 Bails' memory store, since Wicket keeps only the session's last page there, a small one here, and the others in its files.
 On the big page it was 1 MB. Bails' memory store keeps 10,000 pages by default and drops the least used; it was given
-room for 100,000 here (`BENCH_PAGES`), as 10,000 sessions of 3 pages do not fit otherwise.
+room for 100,000 here (`BENCH_PAGES`), as 10,000 sessions of 3 pages do not fit otherwise. With files too, the index of
+the files is in memory, for the 30,000 pages: before #1679 there was a smaller one, 35 MB in all, and 430 MB on disk.
 
 With the files the default of 10,000 pages in memory is enough: the others are read from the files. Their 430 MB hold
 3.5 MB of state: they are 70,000 files and folders, and the file system gives each at least a block of 4 KB. Wicket's 611
