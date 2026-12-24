@@ -149,6 +149,14 @@ where
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a Label")?;
         if self.links
@@ -272,6 +280,14 @@ where
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a TrustedLabel")?;
         let html = self.model.get(state);
@@ -315,7 +331,15 @@ impl<S, C: Children<S>> Component<S> for Container<C> {
     }
 
     fn is_deaf(&self) -> bool {
-        <C as Children<S>>::all_deaf()
+        <C as Children<S>>::are_deaf(&self.children)
+    }
+
+    fn loadless() -> bool {
+        <C as Children<S>>::all_loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        <C as Children<S>>::all_loadless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
@@ -401,6 +425,14 @@ where
 
     fn is_deaf(&self) -> bool {
         <C as Children<S>>::all_deaf()
+    }
+
+    fn loadless() -> bool {
+        <C as Children<S>>::all_loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        <C as Children<S>>::all_loadless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
@@ -641,6 +673,14 @@ impl<S, C: Children<S>> Component<S> for PageLink<S, C> {
         <C as Children<S>>::all_deaf()
     }
 
+    fn loadless() -> bool {
+        <C as Children<S>>::all_loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        <C as Children<S>>::all_loadless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         // In XML any element may have the link, as the `<link>` of an Atom feed (#1591).
         if !cx.is_xml() && !markup.element().is_some_and(|element| element.is("a")) {
@@ -734,6 +774,14 @@ where
 
     fn is_deaf(&self) -> bool {
         <C as Children<S>>::all_deaf()
+    }
+
+    fn loadless() -> bool {
+        <C as Children<S>>::all_loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        <C as Children<S>>::all_loadless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
@@ -3481,6 +3529,15 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
 
     fn is_deaf(&self) -> bool {
         !self.own.hears_presence() && self.inner.is_deaf()
+    }
+
+    /// Its loaders are known only when it is built: [`is_loadless`](Component::is_loadless) asks it.
+    fn loadless() -> bool {
+        false
+    }
+
+    fn is_loadless(&self) -> bool {
+        self.own.loaders.is_empty() && self.inner.is_loadless()
     }
 
     fn presence(&self, state: &S, presence: Presence, cx: &mut HookContext<'_>) {

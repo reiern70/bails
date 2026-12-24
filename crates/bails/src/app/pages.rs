@@ -574,7 +574,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let mut targets = vec![target.clone()];
             targets.extend(outside_path(&event));
             let cx = PageContext::new(exchange, &app.routes, P::template());
-            let (mut page, root) = hosted::<P>(app, &stored.key, state, &cx, Focus::Paths(&targets)).await?;
+            // What the page says the event needs, when that is not all its data (#1655). The components that hear their
+            // presence are known without it only when the version keeps them.
+            let alone = (targets.len() == 1 && seen.heard.is_some()).then_some(&target);
+            let (mut page, mut root, mut partial) =
+                hosted::<P>(app, &stored.key, state, &cx, Focus::Paths(&targets), alone).await?;
             let opened = (stored.key.instance, stored.key.version);
             tell::<P>(app, route, exchange, opened, &page.state, |listener, info| {
                 listener.loaded(info)
@@ -744,7 +748,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
             }
             // The handler may have changed what the components' configure steps hang on (#765).
             crate::configure::forget();
-            // What the handler announced, its listeners hear (#185).
+            // What the handler announced, its listeners hear (#185), any of which may read the page's data.
+            if partial && !cx.announcements().is_empty() {
+                page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes, P::template())).await?;
+                partial = false;
+                root = P::build(&page);
+            }
             crate::announce::deliver(root.as_ref(), &mut page, &mut cx, &app.hears)?;
             if let Some(error) = cx.take_failure() {
                 return Err(error);
@@ -753,6 +762,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if app.announce_ajax_answers && exchange.ajax && cx.updates_components() {
                 cx.announce(AjaxAnswer::new(event.name(), &target));
                 crate::configure::forget();
+                if partial {
+                    page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes, P::template())).await?;
+                    partial = false;
+                    root = P::build(&page);
+                }
                 crate::announce::deliver(root.as_ref(), &mut page, &mut cx, &app.hears)?;
                 if let Some(error) = cx.take_failure() {
                     return Err(error);
@@ -770,7 +784,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let mut fresh = None;
             if !cx.is_rejected() {
                 let calls;
-                (calls, fresh) = presences::<P>(app, route, exchange, &stored, &before, &mut page, &mut seen).await?;
+                (calls, fresh) =
+                    presences::<P>(app, route, exchange, &stored, &before, (&mut page, partial), &mut seen).await?;
                 cx.hooks_called(calls);
             }
             if let Some(scope) = scope.take() {
@@ -1306,7 +1321,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let mut response = answer.into_response(&exchange.parts, app.routes.sites())?;
             if posted {
                 // The resource's answer updates no part of the page: what the hooks call is not made.
-                presences::<P>(app, route, exchange, &stored, &before, &mut page, &mut seen).await?;
+                presences::<P>(app, route, exchange, &stored, &before, (&mut page, false), &mut seen).await?;
                 app.completing(exchange).await?;
                 // A number of its own (#176): a resource's `POST` spends no render of the page, which may post again.
                 let key = StateKey {
@@ -1627,28 +1642,46 @@ fn keep<P: DataPage>(
     }
 }
 
-/// The page and tree of version `key`: kept ones when there are (#767), else loaded and built anew.
+/// A page, its tree, and whether its data is only what its event needs.
+type Hosted<P> = (
+    Loaded<<P as DataPage>::State, <P as DataPage>::Data>,
+    Box<dyn Component<Loaded<<P as DataPage>::State, <P as DataPage>::Data>>>,
+    bool,
+);
+
+/// The page and tree of version `key`, for an event: kept ones when there are (#767), else loaded and built anew, with
+/// what the page [says](DataPage::load_for_event) that an event sent to `alone` needs, and whether that is not all its
+/// data (#1655).
 async fn hosted<P: DataPage>(
     app: &Inner,
     key: &StateKey,
     state: P::State,
     cx: &PageContext<'_>,
     focus: Focus<'_>,
-) -> Result<(Loaded<P::State, P::Data>, Box<dyn Component<Loaded<P::State, P::Data>>>)> {
+    alone: Option<&ComponentPath>,
+) -> Result<Hosted<P>> {
     let kept = app
         .kept
         .contains(&TypeId::of::<P>())
         .then(|| app.kept_trees.take::<P>(key))
         .flatten();
     let Some(KeptTree { data, root }) = kept else {
-        let page = load::<P>(state, cx).await?;
+        let part = match alone {
+            Some(target) => P::load_for_event(&state, target, cx).await?,
+            None => None,
+        };
+        let partial = part.is_some();
+        let page = match part {
+            Some(data) => Loaded::new(state, data),
+            None => load::<P>(state, cx).await?,
+        };
         let root = built::<P>(&page, cx, focus).await?;
-        return Ok((page, root));
+        return Ok((page, root, partial));
     };
     let page = Loaded::new(state, data);
     crate::configure::forget();
     crate::load::run(root.as_ref(), &page, cx, focus).await?;
-    Ok((page, root))
+    Ok((page, root, false))
 }
 
 /// The page's data for `state`, loaded for this request, with the state.
@@ -2365,22 +2398,26 @@ fn for_event_messages<P: DataPage>(
 ///
 /// When a widget hears the presence of its rows (#782), the page's data is loaded again first, so the rows are those
 /// the new version shows, compared with those `seen` kept: the push mark taken before is returned, and the page's
-/// data is fresh for its render.
+/// data is fresh for its render. So it is when the page holds only a part of its data (#1655), unless its components
+/// are all [deaf](Component::is_deaf).
 async fn presences<P: DataPage>(
     app: &Inner,
     route: &Route,
     exchange: &Exchange,
     stored: &StoredState,
     before: &[u64],
-    page: &mut Loaded<P::State, P::Data>,
+    (page, partial): (&mut Loaded<P::State, P::Data>, bool),
     seen: &mut Kept,
 ) -> Result<(Vec<Call>, Option<Mark>)> {
     crate::configure::forget();
     let mut fresh = None;
     // One walk of the tree after the event finds what it holds (#842), unless a widget hears its rows: their data is
     // loaded again, and the tree walked again.
-    let mut now = crate::hooks::present(P::build(page).as_ref(), page, false)?;
-    if now.hears_rows {
+    let root = P::build(page);
+    let hears = partial && !root.is_deaf();
+    let mut now = crate::hooks::present(root.as_ref(), page, false)?;
+    drop(root);
+    if hears || now.hears_rows {
         // Before the components read the data they render: the mark of a page that subscribes only now (#139).
         fresh = Some(app.hub.mark());
         page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes, P::template())).await?;
