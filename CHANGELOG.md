@@ -26,6 +26,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and
   `TableRows::load_for_event` answers it for a data table, so a sort or a search reads the rows once. Components that
   load nothing are no longer walked for loaders.
+- **`FileBacking` costs far less** (#1679): it keeps the versions of a page in one file, not one file each, so small
+  pages take about a tenth of the CPU for a write, and a third of the disk. It writes the files of an older version anew when
+  it opens; going back to 0.1.0 does not find the pages written since. `Queued` no longer writes a version forgotten
+  while it waited.
 - **Security**: `set_attribute` and `append_attribute` write no URL that runs code (#1673): `javascript:` and `vbscript:`
   where the browser follows or loads a URL, and `data:` in a script or for the page of a frame. Such a URL fails the
   render in development, and is left out with a warning in production. Other URLs are written as before.

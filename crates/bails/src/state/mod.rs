@@ -44,10 +44,12 @@ mod cached;
 mod encrypted;
 mod file;
 mod memory;
+mod on_disk;
 mod queued;
 mod sealed;
 mod session_file;
 mod spent;
+mod version_files;
 
 use std::fmt;
 use std::time::Duration;
@@ -582,7 +584,12 @@ pub(crate) fn try_random_bytes<const N: usize>() -> Result<[u8; N], getrandom::E
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    bytes
+        .iter()
+        .flat_map(|byte| [byte >> 4, byte & 15])
+        .map(|digit| char::from(DIGITS[usize::from(digit)]))
+        .collect()
 }
 
 /// The session a store keeps the pages set aside for `user` under (#578): `aside-` and a hash of the user, of a form no
