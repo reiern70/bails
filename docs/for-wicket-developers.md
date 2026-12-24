@@ -2242,7 +2242,9 @@ Rust has no subclasses, so what Wicket does by overriding is done another way:
 - A factory method (`newLabel(id)`) is a function that returns `impl Component<S>`, or a field of a panel's struct
   filled with another component. `.with_<id>(…)` on the struct replaces one part of a ready-made panel.
 
-A guide page for each of these ways is [#37](https://github.com/reiern70/bails/issues/37).
+[Reusing components](reusing-components.md) shows each of these ways with its code, and two more: a trait with default
+methods for a family of factory methods, and a `Behavior` or a component around another for a subclass that calls
+`super`.
 
 ## Wicket's interfaces and Bails' traits
 

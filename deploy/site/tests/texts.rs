@@ -32,6 +32,7 @@ const OFF_SITE: [&str; 2] = ["lifecycle", "workshop"];
 const NOT_EXAMPLES: &[&str] = &[
     "favicon",
     "frameworks",
+    "guide",
     "plain-hyper",
     "serverless-lambda",
     "serverless-workers",
