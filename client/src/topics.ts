@@ -93,7 +93,8 @@ export const Topic = Object.freeze({
  * - `throttle`: a newer event took its place while the throttle held it.
  * - `newer`: a newer `input` or `change` of the same control, or a newer push of the same topic, took its place.
  * - `failure`: the call before it failed.
- * - `gone`: its timer stopped, or its form left the page, while it waited.
+ * - `gone`: while it waited, its timer stopped, its element or its form left the page, or its element stopped sending
+ *   the event.
  * - `leave`: the page goes away.
  */
 export type DropReason = 'drop' | 'active' | 'throttle' | 'newer' | 'failure' | 'gone' | 'leave';

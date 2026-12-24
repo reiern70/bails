@@ -197,7 +197,8 @@ impl Inner {
             &self.routes,
             &exchange.texts,
             &self.uploads,
-        );
+        )
+        .with_language_prefix(self.language_prefix);
         // The version of the content the URL names (#1576): only one that is the resource's now is looked for in the
         // answer, so that a made-up one has no file read.
         let asked = match query.iter().find(|(name, _)| name == HASH_PARAM).filter(|_| reads) {

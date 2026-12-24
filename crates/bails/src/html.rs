@@ -1,6 +1,9 @@
 //! Writing HTML: escaped by default, raw only through a clearly named type (#3).
 
+use std::borrow::Cow;
 use std::fmt;
+
+use bails_template::html::is_xml_char;
 
 /// Where components write their HTML.
 ///
@@ -9,6 +12,10 @@ use std::fmt;
 #[derive(Debug, Default)]
 pub struct HtmlWriter {
     html: String,
+    /// Whether it writes a document of XML (#1591), whose only markup is that of its templates.
+    xml: bool,
+    /// Whether a component wrote markup of its own into the XML, which is left out.
+    refused: bool,
 }
 
 impl HtmlWriter {
@@ -21,18 +28,54 @@ impl HtmlWriter {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             html: String::with_capacity(capacity),
+            ..Self::default()
         }
+    }
+
+    /// An empty writer of XML (#1591): it leaves out, and [tells](Self::take_refused), what is not text, an attribute or
+    /// a [template's](Self::template).
+    pub(crate) fn xml() -> Self {
+        Self {
+            xml: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether markup was left out of the XML since the last time it was asked.
+    pub(crate) fn take_refused(&mut self) -> bool {
+        std::mem::take(&mut self.refused)
     }
 
     /// Writes static markup as it is: the chunks of a template (#2) between its components. Only `&'static str`, so
     /// nothing read at runtime passes through here.
+    ///
+    /// In a document of XML ([`Document::render_xml`](crate::Document::render_xml)) it fails the render, as
+    /// [`trusted`](Self::trusted) does: there a component writes the elements of its template alone.
     pub fn markup(&mut self, markup: &'static str) {
+        self.push_raw(markup);
+    }
+
+    /// Writes markup of a template, as it is.
+    pub(crate) fn template(&mut self, markup: &str) {
         self.html.push_str(markup);
+    }
+
+    /// Writes the value of an attribute, escaped already.
+    pub(crate) fn escaped_value(&mut self, value: &str) {
+        if self.xml {
+            self.html.push_str(&xml_text(value));
+        } else {
+            self.html.push_str(value);
+        }
     }
 
     /// Writes text, escaped for the content of an element.
     pub fn text(&mut self, text: &str) {
-        escape_into(&mut self.html, text);
+        if self.xml {
+            escape_into(&mut self.html, &xml_text(text));
+        } else {
+            escape_into(&mut self.html, text);
+        }
     }
 
     /// Writes an attribute, ` name="value"`, with the value escaped. The name comes from code, never from input.
@@ -40,13 +83,13 @@ impl HtmlWriter {
         self.html.push(' ');
         self.html.push_str(name);
         self.html.push_str("=\"");
-        escape_into(&mut self.html, value);
+        self.text(value);
         self.html.push('"');
     }
 
     /// Writes HTML that the application vouches for, as it is.
     pub fn trusted(&mut self, html: &TrustedHtml) {
-        self.html.push_str(&html.0);
+        self.push_raw(&html.0);
     }
 
     /// The HTML written so far.
@@ -61,14 +104,34 @@ impl HtmlWriter {
 
     /// Writes HTML that the framework built and escaped itself.
     pub(crate) fn push_raw(&mut self, html: &str) {
+        if self.xml {
+            self.refused |= !html.is_empty();
+            return;
+        }
         self.html.push_str(html);
     }
 
     /// Writes HTML that the framework built and escaped itself at `at`, a place it wrote before, as an attribute
     /// into a start tag written (#124).
     pub(crate) fn insert_raw(&mut self, at: usize, html: &str) {
+        if self.xml {
+            self.refused = true;
+            return;
+        }
         self.html.insert_str(at, html);
     }
+}
+
+/// `text` with U+FFFD in the place of each character XML cannot hold, not even as a reference (#1591).
+fn xml_text(text: &str) -> Cow<'_, str> {
+    if text.chars().all(is_xml_char) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(
+        text.chars()
+            .map(|c| if is_xml_char(c) { c } else { char::REPLACEMENT_CHARACTER })
+            .collect(),
+    )
 }
 
 /// The entities that replace the bytes that must be escaped, by their number in [`ENTITY`].
@@ -271,6 +334,26 @@ mod tests {
 
         assert_eq!(escaped, "bails-table:rows:0:click");
         assert_eq!(escaped.as_ptr(), at, "not copied");
+    }
+
+    #[test]
+    fn xml_holds_text_and_attributes_and_no_markup_of_components() {
+        let mut out = HtmlWriter::xml();
+        out.template("<a");
+        out.attribute("b", "1\u{0}\"");
+        out.template(">");
+        out.text("\u{b}<\t");
+        out.push_raw("");
+        assert!(!out.take_refused());
+
+        out.markup("<br>");
+        assert!(out.take_refused());
+        out.trusted(&TrustedHtml::trust("<b>"));
+        assert!(out.take_refused());
+        out.insert_raw(0, "x");
+        assert!(out.take_refused());
+
+        assert_eq!(out.as_str(), "<a b=\"1\u{fffd}&quot;\">\u{fffd}&lt;\t");
     }
 
     #[test]
