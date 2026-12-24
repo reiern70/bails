@@ -257,12 +257,20 @@ pub(crate) fn read_date(input: &str, locale: &Language) -> Option<Ymd> {
     if year.len() != 4 || !(1..=2).contains(&month.len()) || !(1..=2).contains(&day.len()) {
         return None;
     }
-    let date = (year.parse().ok()?, month.parse().ok()?, day.parse().ok()?);
+    let date = (
+        year.parse().ok().filter(|year| *year > 0)?,
+        month.parse().ok()?,
+        day.parse().ok()?,
+    );
     Date::new(date.0, date.1, date.2).map(|_| date)
 }
 
-/// The date as a field shows it in `locale`: in numbers, with the year in full.
+/// The date as a field shows it in `locale`: in numbers, with the year in full. `None` when its year has not four
+/// digits, which [`read_date`] would not read in the locale's order.
 pub(crate) fn write_date(year: i32, month: u8, day: u8, locale: &Language) -> Option<String> {
+    if !(1000..=9999).contains(&year) {
+        return None;
+    }
     Date::new(year, month, day)?.format(locale).ok()
 }
 
