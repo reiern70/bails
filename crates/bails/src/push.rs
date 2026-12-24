@@ -54,6 +54,12 @@
 //! goes by [`fire`](Push::fire), whose handler renders from the state and the data, and messages are written so that
 //! showing one twice does no harm, or carry an id the page's script skips.
 //!
+//! # Who is connected
+//!
+//! A [`ConnectionListener`](crate::lifecycle::ConnectionListener) hears a page's connection open and end, and
+//! [`Pusher::connection_count`] and [`Pusher::connections`] tell the connections of a topic, a session or a page now
+//! (#1596): see [Connections](crate::lifecycle#connections).
+//!
 //! # Sending
 //!
 //! A handler pushes with [`EventContext::push`](crate::EventContext::push), once the event is handled; anything else,
@@ -62,12 +68,14 @@
 
 use std::borrow::Cow;
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::ajax::{AjaxResponse, Call};
+use crate::app::push::Hub;
+use crate::lifecycle::PageConnection;
 use crate::{BoxFuture, ComponentPath, Error, ErrorKind, Result, SessionKey};
 
 /// The path of the connection a page receives its pushes through: `GET /_bails/push?t=<token>&t=<token>`, as server-sent
@@ -521,11 +529,13 @@ impl PushBus for MemoryPushBus {
 #[derive(Clone)]
 pub struct Pusher {
     bus: Arc<dyn PushBus>,
+    /// This server's connections.
+    hub: Weak<Hub>,
 }
 
 impl Pusher {
-    pub(crate) fn new(bus: Arc<dyn PushBus>) -> Self {
-        Self { bus }
+    pub(crate) fn new(bus: Arc<dyn PushBus>, hub: Weak<Hub>) -> Self {
+        Self { bus, hub }
     }
 
     /// Sends `push` to the pages of `to` that have a connection open, on every server: a [`Topic`] (or
@@ -566,6 +576,35 @@ impl Pusher {
     /// ```
     pub fn end_session(&self, session: &SessionKey) {
         self.bus.publish(Arc::new(Pushed::reconnect(session.clone().into())));
+    }
+
+    /// How many connections the pages of `to` have open to this server now (#1596), by server-sent events and
+    /// WebSockets alike: those of a [`Topic`], of a session, by its [`SessionKey`], or of a page. A page has one, but
+    /// for a moment when it connects again before the server finds its last one broken, and none while it
+    /// [comes back](crate::lifecycle#connections).
+    ///
+    /// The connections open to the other servers of a [`PushBus`] are not counted, as a bus carries pushes alone:
+    /// see [Several servers](crate::lifecycle#connections-on-several-servers).
+    pub fn connection_count(&self, to: impl Into<Audience>) -> usize {
+        self.hub.upgrade().map_or(0, |hub| hub.count(&to.into()))
+    }
+
+    /// The connections the pages of `to` have open to this server now, the oldest first (#1596), as
+    /// [`connection_count`](Self::connection_count) counts them.
+    ///
+    /// ```
+    /// use bails::App;
+    /// use bails::push::Audience;
+    ///
+    /// let app = App::builder().build();
+    /// for page in app.pusher().connections(Audience::topic("chat")) {
+    ///     println!("{} has {} open", page.session_key(), page.route());
+    /// }
+    /// ```
+    pub fn connections(&self, to: impl Into<Audience>) -> Vec<PageConnection> {
+        self.hub
+            .upgrade()
+            .map_or_else(Vec::new, |hub| hub.connected(&to.into()))
     }
 }
 
@@ -716,7 +755,7 @@ mod tests {
         }
 
         let pushed = Arc::new(Pushed::new(Audience::topic("people"), Push::new()));
-        Pusher::new(Arc::new(bus)).bus.publish(Arc::clone(&pushed));
+        Pusher::new(Arc::new(bus), Weak::new()).bus.publish(Arc::clone(&pushed));
 
         assert_eq!(
             *got.lock().unwrap(),
