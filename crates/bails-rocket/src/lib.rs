@@ -34,7 +34,8 @@
 //! once the application took it (#14). Stop the application with [`App::stop`] once Rocket stopped.
 //!
 //! Rocket reads the start of a URL-encoded form's body before routing it, so it answers `Expect: 100-continue` itself
-//! for those alone (#754): the application asks for every other body when it reads it. And it runs each request to its
+//! for those alone (#754): the application asks for every other body when it reads it. Only on a [`Watched`] listener
+//! does the application's [idle timeout](bails::AppBuilder::body_idle_timeout) cover that start (#1670). And it runs each request to its
 //! end once its connection closed, so an event past [`detached_events`](bails::AppBuilder::detached_events) would too:
 //! on a [`Watched`] listener, a request stops with its connection unless the application detached it (#755).
 
@@ -68,8 +69,11 @@ use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 use tracing::{Instrument, Span};
 
+use idle::{IdleBodies, Reading};
+
 pub use listener::{Watched, WatchedConnection};
 
+mod idle;
 mod listener;
 
 /// The rank of the application's routes, `/` one before: after those Rocket gives a site's own routes, which come
@@ -87,7 +91,8 @@ pub fn mount(rocket: Rocket<Build>, app: App) -> Rocket<Build> {
         .filter(|_| !app.base_path_stripped())
         .unwrap_or("/")
         .to_owned();
-    rocket.mount(&base, routes(app))
+    let idle = IdleBodies(app.body_idle_timeout());
+    rocket.attach(idle).mount(&base, routes(app))
 }
 
 /// `app`'s routes, `/` and `/<path..>` for every method, from [`RANK`] `- 1`: it answers every request they get
@@ -150,6 +155,8 @@ impl Bailed {
             .and_then(|length| length.parse().ok());
         let (body, pump) = if socket || length == Some(0) {
             (Incoming::Empty, None)
+        } else if listener::reading(request, |reading| *reading == Reading::Stalled) == Some(true) {
+            (Incoming::Stalled, None)
         } else {
             let (demand, asked) = mpsc::channel(1);
             let (sent, pieces) = mpsc::channel(1);
@@ -331,6 +338,8 @@ async fn pump(data: Data<'_>, mut asked: mpsc::Receiver<()>, sent: mpsc::Sender<
 /// application by [`pump`].
 enum Incoming {
     Empty,
+    /// Its start did not come in time (#1670).
+    Stalled,
     Streamed {
         demand: mpsc::Sender<()>,
         pieces: mpsc::Receiver<io::Result<Bytes>>,
@@ -344,11 +353,12 @@ impl http_body::Body for Incoming {
     type Error = io::Error;
 
     fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<io::Result<Frame<Bytes>>>> {
-        let Self::Streamed {
-            demand, pieces, asked, ..
-        } = self.get_mut()
-        else {
-            return Poll::Ready(None);
+        let (demand, pieces, asked) = match self.get_mut() {
+            Self::Empty => return Poll::Ready(None),
+            Self::Stalled => return Poll::Ready(Some(Err(listener::stalled_error()))),
+            Self::Streamed {
+                demand, pieces, asked, ..
+            } => (demand, pieces, asked),
         };
         if !*asked {
             let _ = demand.try_send(());
@@ -369,7 +379,7 @@ impl http_body::Body for Incoming {
             Self::Streamed {
                 length: Some(length), ..
             } => SizeHint::with_exact(*length),
-            Self::Streamed { .. } => SizeHint::default(),
+            Self::Stalled | Self::Streamed { .. } => SizeHint::default(),
         }
     }
 }

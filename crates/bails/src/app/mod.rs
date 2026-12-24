@@ -295,6 +295,12 @@ impl App {
         self.inner.base.as_ref().map(BasePath::as_str)
     }
 
+    /// How long a request's body may stop coming, as [`AppBuilder::body_idle_timeout`] said; [`Duration::ZERO`] for as
+    /// long as the server lets the connection live. For a server's adapter whose server reads some of a body first.
+    pub fn body_idle_timeout(&self) -> Duration {
+        self.inner.body_idle_timeout
+    }
+
     /// Whether the requests come without the [base path](Self::base_path), which a proxy removed (#330), as
     /// [`AppBuilder::base_path_stripped`] said; `false` without a base path.
     pub fn base_path_stripped(&self) -> bool {
@@ -4632,6 +4638,15 @@ fn parse_target<'t>(text: &'t str, what: &str, is_name: fn(&str) -> bool) -> Res
         return Err(bad());
     }
     Ok((path, name))
+}
+
+/// Whether reading a body failed because the server waited too long for it.
+pub(crate) fn is_timed_out(error: &(dyn std::error::Error + 'static)) -> bool {
+    std::iter::successors(Some(error), |error| error.source()).any(|error| {
+        error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::TimedOut)
+    })
 }
 
 /// Whether reading a body failed because it is larger than a limit: the application's own, or one a middleware set
