@@ -118,7 +118,8 @@ pub async fn reset(State(stats): State<Arc<Stats>>) -> Json<serde_json::Value> {
 }
 
 /// Times each request by its kind, from when the router has it to when its answer, whole in memory, is ready: `new`
-/// for a fresh visit, `get` for a version of the page again (`?s=`), `ajax` for an event sent by Ajax.
+/// for a fresh visit, `get` for a version of the page again (`?s=`), `ajax` for an event sent by Ajax,
+/// `post` for a form sent without it.
 pub async fn timing(State(stats): State<Arc<Stats>>, request: Request, next: Next) -> Response {
     if request.uri().path().starts_with("/bench/") {
         return next.run(request).await;
@@ -130,6 +131,8 @@ pub async fn timing(State(stats): State<Arc<Stats>>, request: Request, next: Nex
         "get"
     } else if request.method() == Method::GET {
         "new"
+    } else if request.method() == Method::POST {
+        "post"
     } else {
         "other"
     };

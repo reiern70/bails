@@ -12,12 +12,15 @@
 //! counts the bytes the process allocated, and how many allocations.
 //!
 //! `BENCH_ADDR` is the address (`127.0.0.1:8081`), `BENCH_STORE` the state store: `memory` (the default),
-//! `memory-sharded` (64 memory stores, a session's pages in the one its id picks, to measure what the memory store's one
+//! which keeps `BENCH_PAGES` pages (10000, Bails' default), `memory-sharded` (64 memory stores, a session's pages in the one its id picks, to measure what the memory store's one
 //! lock costs, #821), `sealed` (signed), `sealed-encrypted`, `redis` (the states and the sessions in the Redis at
 //! `BENCH_REDIS`, so several servers share them), `sealed-redis` (the state signed in the page and the session in the
 //! cookie, with the spent renders alone in that Redis), or `file`, which writes each version of the state into a
 //! file of its own under `BENCH_FILE_DIR`, as Wicket's `DiskPageStore` writes its pages. `BENCH_MODE` is the
 //! application's mode: `production` (the default) or `development`.
+//!
+//! Beside the big page are the showcase's pages, `/customers`, `/customer/{id}`, `/button` and `/fifty`: see `showcase`.
+//! `BENCH_DATABASE` is the URL of the PostgreSQL that holds their customers, which are in memory without it.
 //!
 //! `BENCH_COMPONENT_LISTENER` adds a component listener (#181), to measure what one costs: `idle`, which does nothing,
 //! or `testid`, which gives each component's element the `data-testid` of its path.
@@ -26,6 +29,8 @@
 
 #[cfg(feature = "alloc")]
 mod alloc;
+mod customers;
+mod showcase;
 mod store;
 
 use std::collections::BTreeMap;
@@ -36,6 +41,7 @@ use antilia_widgets::{Look, LookExt};
 use axum::Router;
 use axum::routing::{get, post};
 use bails::lifecycle::{ComponentInfo, ComponentListener, ComponentTag};
+use bails::state::MemoryStoreLimits;
 use bails::{
     App, Component, ComponentExt, Constant, Container, DataPage, Label, Link, ListView, Loaded, MemoryStore, Mode,
     PageContext, Result, SealedSessionStore, SealedStore, SealingKey, template,
@@ -61,8 +67,9 @@ pub struct Customer {
 
 /// The customers, in memory: the same rows as the Wicket application's.
 #[derive(Clone)]
-struct Customers(Arc<Vec<Customer>>);
+struct AllCustomers(Arc<Vec<Customer>>);
 
+/// The cities of the customers, of both applications'.
 const CITIES: [&str; 10] = [
     "Panama",
     "Colon",
@@ -148,7 +155,9 @@ impl DataPage for BigPage {
     }
 
     async fn load(_clicks: &Clicks, cx: &PageContext<'_>) -> Result<Arc<Vec<Customer>>> {
-        let customers = cx.extension::<Customers>().expect("the application adds the customers");
+        let customers = cx
+            .extension::<AllCustomers>()
+            .expect("the application adds the customers");
         Ok(Arc::clone(&customers.0))
     }
 
@@ -210,14 +219,26 @@ async fn main() -> std::io::Result<()> {
             "development" => Mode::Development,
             other => panic!("no such mode: {other}"),
         })
-        .extension(Customers(Arc::new(customers(rows))))
+        .extension(AllCustomers(Arc::new(customers(rows))))
         // The sealed token of a page that was clicked often grows past the default; the memory store has room anyway.
         .state_limit(1024 * 1024)
         // The same on every server, as several of them behind one load balancer need.
         .secret([7; 32])
         .state_ttl(Duration::from_secs(30 * 60));
+    let customers = match env("BENCH_DATABASE", "").as_str() {
+        "" => customers::Customers::in_memory(),
+        url => customers::Customers::connect(url).await,
+    };
+    let builder = showcase::mount(builder, customers);
     let builder = match store_name.as_str() {
-        "memory" => builder.store(Counting::new(MemoryStore::new(), Arc::clone(&stats))),
+        "memory" => {
+            // Its default keeps 10,000 pages: more sessions than that hold needs more, as Wicket's disk has room for.
+            let limits = MemoryStoreLimits {
+                pages: env("BENCH_PAGES", "10000").parse().expect("BENCH_PAGES is a number"),
+                ..MemoryStoreLimits::default()
+            };
+            builder.store(Counting::new(MemoryStore::with_limits(limits), Arc::clone(&stats)))
+        }
         "memory-sharded" => builder.store(Counting::new(store::Sharded::new(64), Arc::clone(&stats))),
         "sealed" => builder.store(Counting::new(SealedStore::signed(key()), Arc::clone(&stats))),
         "sealed-encrypted" => builder.store(Counting::new(SealedStore::encrypted(key()), Arc::clone(&stats))),

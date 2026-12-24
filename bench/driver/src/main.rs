@@ -3,8 +3,11 @@
 //!
 //! ```text
 //! bench-driver run <bails|wicket> <scenario> [--base URL] [--users N] [--warmup SECS] [--secs SECS] [--pid PID]
-//! bench-driver sessions <bails|wicket> <count> [--base URL]
-//! bench-driver ready <bails|wicket> --since-ns <unix ns> [--base URL]
+//! bench-driver open <bails|wicket> <scenario> --rate RATE [--trace FILE] [the options of run]
+//! bench-driver limit <bails|wicket> <scenario> [the options of run]
+//! bench-driver times <bails|wicket> <scenario> <count> [--base URL]
+//! bench-driver sessions <bails|wicket> <count> [--pages 3] [--base URL]
+//! bench-driver ready <bails|wicket> --since-ns <unix ns> [--path /big] [--base URL]
 //! bench-driver check <bails|wicket> [--base URL]
 //! bench-driver quiet [--secs SECS]
 //! ```
@@ -20,11 +23,23 @@
 //! - `list`: an Ajax click that reverses the rows' order, which updates the whole table.
 //! - `get`: the page again after an action, from its stored state: the `GET` after the redirect of post/redirect/get.
 //!
+//! The flows of the showcase's pages (#38), `table`, `page`, `sort`, `search`, `edit`, `save`, `refused`, `button`,
+//! `fifty` and `journey`, are in `showcase.rs`.
+//!
+//! `open` measures a scenario under an open-model load: the requests come at the times of a Poisson process of `--rate`
+//! a second, whether the server keeps up or not, the same times for every server, and each latency counts from when
+//! its request was due, so the wait of those behind a slow one is counted, which a closed loop misses. `--users`
+//! sessions take them, each one request at a time. `limit` looks for the highest rate a server takes with its p99 under
+//! 50 ms: it measures a closed loop first, for where to look, then halves the interval, with a run of `--secs` seconds
+//! each. With `--trace FILE`, `open` writes when each request was due, was sent and ended, for `gc.py` to set beside
+//! the collector's pauses.
+//!
 //! `run` warms up for `--warmup` seconds (not counted), resets the server's counts, measures for `--secs` seconds, and
 //! prints one JSON object: the latencies the users saw, the throughput, the server's CPU time per request (from
 //! `/proc/<pid>/stat`, all its threads), the CPUs the server and the driver kept busy, the server's own times and
-//! store counts (`/bench/stats`), and the load of the machine; it fails when no request of the measured ones succeeded. `sessions` opens `count` sessions, each
-//! holding the page after one Ajax click, and keeps them. `ready` waits for the page's first answer and prints the time
+//! store counts (`/bench/stats`), and the load of the machine; it fails when no request of the measured ones succeeded.
+//! `sessions` opens `count` sessions, each holding the page after one Ajax click, or with `--pages 3` three pages of the
+//! showcase, each after one event, and keeps them. `ready` waits for the page's first answer and prints the time
 //! since `--since-ns`. `check` follows each scenario once and fails, with why, when the page no longer answers as the
 //! driver expects, so that `run.sh` stops before it measures anything (#348). `quiet` prints how many CPUs the machine
 //! used, on average, over `--secs` seconds (3), for the script to measure only when nothing else is running.
@@ -33,6 +48,9 @@
 //! as the client reads it (#140), and posted by Ajax with the page's state and request tokens from its `meta`
 //! elements, the state of each answer for the next.
 
+mod load;
+mod showcase;
+
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -40,6 +58,8 @@ use regex::Regex;
 use reqwest::header::{COOKIE, HeaderMap, HeaderValue, LOCATION, SET_COOKIE};
 use reqwest::{Client, Response, StatusCode};
 use serde_json::{Value, json};
+
+use showcase::{Flow, Visit};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -55,6 +75,31 @@ enum Scenario {
     Row,
     List,
     Get,
+    Showcase(Flow),
+}
+
+impl Scenario {
+    fn named(name: &str) -> Option<Self> {
+        let big = [Self::New, Self::Row, Self::List, Self::Get];
+        big.into_iter()
+            .chain(Flow::ALL.map(Self::Showcase))
+            .find(|scenario| scenario.name() == name)
+    }
+
+    fn name(self) -> String {
+        match self {
+            Self::Showcase(flow) => flow.name(),
+            other => format!("{other:?}").to_lowercase(),
+        }
+    }
+
+    /// Whether the first request of the scenario is told apart from the redirect after it.
+    fn redirects(self) -> bool {
+        match self {
+            Self::Showcase(flow) => flow.redirects(),
+            other => other == Self::New,
+        }
+    }
 }
 
 /// One user: a session and a connection of its own, and where the page it holds is.
@@ -80,6 +125,8 @@ struct User {
     /// The latencies, in µs, of the first request of each `open`: for Wicket the page's render, which answers with
     /// the redirect to the page's instance, without that redirect.
     first_requests: Vec<f64>,
+    /// Where the user is on the showcase's pages.
+    visit: Visit,
 }
 
 fn client() -> Client {
@@ -147,6 +194,7 @@ impl User {
             clicked: HashMap::new(),
             sequence: 0,
             first_requests: Vec::new(),
+            visit: Visit::default(),
         }
     }
 
@@ -366,6 +414,9 @@ impl User {
 
     /// Prepares the user for `scenario`: a page to click on, or to show again after a click.
     async fn prepare(&mut self, scenario: Scenario) -> Result<()> {
+        if let Scenario::Showcase(flow) = scenario {
+            return self.prepare_flow(flow).await;
+        }
         self.start().await?;
         if scenario == Scenario::Get {
             let row = self.next_row();
@@ -393,6 +444,7 @@ impl User {
             }
             Scenario::List => self.click("reverse").await,
             Scenario::Get => self.again().await,
+            Scenario::Showcase(flow) => self.once_flow(flow).await.map(|()| 1),
         }
     }
 }
@@ -531,6 +583,13 @@ struct Options {
     /// The ports between the servers, or between them and their shared store, whose bytes are counted.
     wire_ports: Vec<u16>,
     since_ns: Option<u128>,
+    /// The requests a second of an open-model load.
+    rate: f64,
+    trace: Option<String>,
+    /// How many pages each of the `sessions` holds.
+    pages: usize,
+    /// The page whose first answer `ready` waits for.
+    path: String,
 }
 
 /// The values of `text`, separated by commas.
@@ -553,6 +612,10 @@ fn options(args: &[String], target: Target) -> Options {
         pids: Vec::new(),
         wire_ports: Vec::new(),
         since_ns: None,
+        rate: 100.0,
+        trace: None,
+        pages: 1,
+        path: "/big".into(),
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -574,6 +637,10 @@ fn options(args: &[String], target: Target) -> Options {
                     .map(|v| v.parse().expect("--wire-ports is ports"))
                     .collect();
             }
+            "--rate" => options.rate = value.parse().expect("--rate is a number"),
+            "--trace" => options.trace = Some(value.clone()),
+            "--pages" => options.pages = value.parse().expect("--pages is a number"),
+            "--path" => options.path = value.clone(),
             "--since-ns" => options.since_ns = Some(value.parse().expect("--since-ns is a number")),
             other => panic!("unknown option {other}"),
         }
@@ -673,7 +740,7 @@ async fn run(target: Target, scenario: Scenario, options: Options) -> Result<Val
         .map(|(before, after)| (after - before) as f64 * 10.0);
     Ok(json!({
         "target": format!("{target:?}").to_lowercase(),
-        "scenario": format!("{scenario:?}").to_lowercase(),
+        "scenario": scenario.name(),
         "users": options.users,
         "secs": elapsed,
         "requests": requests,
@@ -689,7 +756,7 @@ async fn run(target: Target, scenario: Scenario, options: Options) -> Result<Val
             "p99": percentile(&times, 99.0),
             "max": times.last().copied().unwrap_or(0.0),
         },
-        "first_request_latency_us": (scenario == Scenario::New).then(|| json!({
+        "first_request_latency_us": scenario.redirects().then(|| json!({
             "p50": percentile(&first, 50.0),
             "p95": percentile(&first, 95.0),
             "p99": percentile(&first, 99.0),
@@ -720,24 +787,41 @@ async fn run(target: Target, scenario: Scenario, options: Options) -> Result<Val
 /// Opens `count` sessions, each holding the page after one Ajax click, eight at a time.
 async fn sessions(target: Target, count: usize, options: Options) -> Result<Value> {
     let started = Instant::now();
+    let pages = options.pages;
     let mut opened = 0;
     let mut kept = Vec::new();
+    let mut oldest = None;
     while opened < count {
         let batch = (count - opened).min(8);
         let tasks: Vec<_> = (0..batch)
             .map(|n| {
                 let mut user = User::new(target, &options.bases, (opened + n) as u64 + 1);
                 tokio::spawn(async move {
-                    user.prepare(Scenario::Row).await?;
-                    user.once(Scenario::Row).await?;
-                    Ok::<_, String>(user.cookie)
+                    if pages == 3 {
+                        user.three_pages().await?;
+                    } else {
+                        user.prepare(Scenario::Row).await?;
+                        user.once(Scenario::Row).await?;
+                    }
+                    Ok::<_, String>(user)
                 })
             })
             .collect();
         for task in tasks {
-            kept.push(task.await.expect("a session's task ends")?);
+            let user = task.await.expect("a session's task ends")?;
+            kept.push(user.cookie.clone());
+            oldest.get_or_insert(user);
         }
         opened += batch;
+    }
+    // The server still has the first one's page: it did not make room for the others with it.
+    if let Some(user) = &mut oldest {
+        let last = if pages == 3 {
+            Scenario::Showcase(Flow::Button)
+        } else {
+            Scenario::Row
+        };
+        user.once(last).await?;
     }
     Ok(json!({ "sessions": kept.len(), "secs": started.elapsed().as_secs_f64(), "rss_kib": rss_of(&options.pids) }))
 }
@@ -747,7 +831,9 @@ async fn ready(target: Target, options: Options) -> Result<Value> {
     let deadline = Instant::now() + Duration::from_secs(120);
     let mut user = User::new(target, &options.bases, 1);
     loop {
-        if user.open().await.is_ok() {
+        let base = user.base();
+        let answered = user.get(&format!("{base}{}", options.path)).await;
+        if answered.is_ok_and(|(status, ..)| status == StatusCode::OK || status.is_redirection()) {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .expect("the clock is after 1970")
@@ -759,6 +845,16 @@ async fn ready(target: Target, options: Options) -> Result<Value> {
         }
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
+}
+
+/// Follows a scenario `times` times, one after another, for what it costs the database.
+async fn follow(target: Target, scenario: Scenario, times: usize, options: Options) -> Result<Value> {
+    let mut user = User::new(target, &options.bases, 1);
+    user.prepare(scenario).await?;
+    for _ in 0..times {
+        user.once(scenario).await?;
+    }
+    Ok(json!({ "times": times }))
 }
 
 /// Follows each scenario once, as `run` does, and says which it followed: an error when the page no longer answers as
@@ -786,7 +882,26 @@ async fn check(target: Target, options: Options) -> Result<Value> {
         checked.push(name);
         rows = user.rows;
     }
+    for flow in Flow::ALL {
+        let mut user = User::new(target, &options.bases, 1);
+        let name = flow.name();
+        user.prepare_flow(flow)
+            .await
+            .map_err(|error| format!("{name}: {error}"))?;
+        for n in 1..=12 {
+            user.once_flow(flow)
+                .await
+                .map_err(|error| format!("{name}, time {n}: {error}"))?;
+        }
+        checked.push(name);
+    }
     Ok(json!({ "target": format!("{target:?}").to_lowercase(), "checked": checked, "rows": rows }))
+}
+
+fn scenario(args: &[String]) -> Scenario {
+    args.get(2)
+        .and_then(|name| Scenario::named(name))
+        .expect("the scenarios are new, row, list, get and the showcase's flows")
 }
 
 #[tokio::main]
@@ -799,7 +914,7 @@ async fn main() {
         println!("{:.2}", (busy_jiffies() - before) as f64 / 100.0 / secs);
         return;
     }
-    let usage = "bench-driver run|sessions|ready|check bails|wicket ...";
+    let usage = "bench-driver run|open|limit|times|sessions|ready|check bails|wicket ...";
     let target = match args.get(1).map(String::as_str) {
         Some("bails") => Target::Bails,
         Some("wicket") => Target::Wicket,
@@ -807,15 +922,15 @@ async fn main() {
     };
     let result = match args.first().map(String::as_str) {
         Some("run") => {
-            let scenario = match args.get(2).map(String::as_str) {
-                Some("new") => Scenario::New,
-                Some("row") => Scenario::Row,
-                Some("list") => Scenario::List,
-                Some("get") => Scenario::Get,
-                _ => panic!("the scenarios are new, row, list and get"),
-            };
+            let scenario = scenario(&args);
             run(target, scenario, options(&args[3..], target)).await
         }
+        Some("times") => {
+            let times = args.get(3).and_then(|n| n.parse().ok()).expect("times needs how many");
+            follow(target, scenario(&args), times, options(&args[4..], target)).await
+        }
+        Some("open") => load::open(target, scenario(&args), options(&args[3..], target)).await,
+        Some("limit") => load::limit(target, scenario(&args), options(&args[3..], target)).await,
         Some("sessions") => {
             let count = args
                 .get(2)

@@ -1,0 +1,35 @@
+{
+ "seconds": 44.988251884,
+ "collections": {
+  "ZGC Minor": 157,
+  "ZGC Major": 8
+ },
+ "pauses": {
+  "count": 511,
+  "total_ms": 13.605338,
+  "p50_ms": 0.026051,
+  "max_ms": 0.05301
+ },
+ "all": {
+  "requests": 2321,
+  "p50_ms": 37.830571,
+  "p95_ms": 83.373865,
+  "p99_ms": 105.465657,
+  "max_ms": 143.00365
+ },
+ "met_a_pause": {
+  "requests": 920,
+  "p50_ms": 43.722633,
+  "p95_ms": 92.359874,
+  "p99_ms": 113.914745,
+  "max_ms": 143.00365
+ },
+ "others": {
+  "requests": 1401,
+  "p50_ms": 35.870123,
+  "p95_ms": 79.296272,
+  "p99_ms": 96.596291,
+  "max_ms": 115.382499
+ },
+ "slowest_1_percent_that_met_a_pause": 0.75
+}

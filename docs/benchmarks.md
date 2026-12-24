@@ -1,9 +1,11 @@
 # Benchmarks: Bails and Wicket
 
 How fast and how light is a page in Bails next to the same page in [Apache Wicket](https://wicket.apache.org), and where
-does each spend its time? This is the first part of [#38](https://github.com/reiern70/bails/issues/38): one big page,
-written in both, measured on the same machine. The rest of #38 (the showcase's pages, a database, a variant on Spring
-Boot, open-model load at fixed rates) comes later and builds on what is here.
+does each spend its time? [#38](https://github.com/reiern70/bails/issues/38) asked, and this answers it in two parts,
+each written in both and measured on the same machine: one big page, which measures the frameworks alone, and
+[the pages of an ordinary application, with PostgreSQL](#an-ordinary-application-with-postgresql), with Wicket on Spring
+Boot too and under loads of fixed rates. On the big page Bails is many times faster. On the ordinary pages the
+difference is much smaller, and in some places Bails is behind.
 
 Everything is in [`bench/`](../bench/): both applications, the driver, and one script that builds them, runs it all and
 writes the results. The numbers below are from one machine, shared with other work while they were taken; each run
@@ -155,8 +157,8 @@ request alone, without the redirect, takes 21.17 ms on the driver's side, as Wic
 serializes the page; the server-side time above, 28.11 ms, includes the serializing.
 
 **With more users** Wicket's tail grows faster than Bails': with 4 users its p99 is 62 to 80 ms against 5 to 9 ms. The
-flame graphs below show no time of Wicket's collector in the request threads, but G1's pauses were not measured in
-this part (JFR, later in #38).
+flame graphs below show no time of Wicket's collector in the request threads; what G1's pauses add is
+[measured apart](#the-collectors-pauses).
 
 ## Scaling
 
@@ -858,16 +860,234 @@ Every number is in the [results](../bench/results/2026-12-18-cluster/summary.md)
 `WARMUP=12 SECS=15 RUNS=3 bench/run.sh cluster`, for the clicks on a row with `USERS="1 4"` and for the whole list with
 `USERS=1` (`CLUSTER_SCENARIOS`).
 
+## An ordinary application, with PostgreSQL
+
+The big page measures the frameworks. Most pages are small and wait for a database, so here are four of them, the same
+in [Bails](../bench/bails/src/showcase/mod.rs) and in
+[Wicket](../bench/wicket/src/main/java/bench/showcase/CustomersPage.java), over 10,000 customers:
+
+- `/customers`: a data table, 20 customers a page, with paging, sorting by name or city and a search by name, all by
+  Ajax: Bails' `DataTable`, Wicket's `DataTable` with its Ajax toolbars.
+- `/customer/{id}`: a form with four fields, a required name, an email, a city and a number in a range, with a feedback
+  panel. It is sent without Ajax, and the browser then loads the page again (post/redirect/get).
+- `/button`: a link that updates one label by Ajax.
+- `/fifty`: a list of 50 customers in a `ListView`, without events, so neither side keeps anything of it.
+
+Three servers run them: Bails on Axum; Wicket on Jetty, as above, with plain JDBC; and the same Wicket pages on
+[Spring Boot](../bench/wicket-spring/) 4.1.0, with its Tomcat, `JdbcClient` and a transaction around the write.
+
+### How it was measured
+
+- **The database** is PostgreSQL 17 in Docker, on the host's network, with its default settings, so a write waits for the
+  disk. Both sides send the same `SELECT`s and `UPDATE`, have indexes for the sorts and the search
+  ([`schema.sql`](../bench/schema.sql)), and a pool of 10 connections. Bails' pool does not ping a connection before
+  each use, as HikariCP does not when it was used just before; `sqlx` pings by default.
+- **The CPUs**: the server has 4 cores, one thread of each, the database 2 cores and the driver 2 cores, both threads.
+  Nothing else ran on the machine.
+- **The load of fixed rates** is an open model: the requests come at the times of a Poisson process, the same for every
+  server, whether it keeps up or not, and each latency counts from when its request was due. 256 sessions take them.
+  A closed loop of 16 users gives the CPU time per request.
+- **The journey** is a mix, each step a request: the table, a search, two pages, a sort, a customer's form, a refused
+  save, a save, the button's page, a click on it, and the 50 rows.
+- **The warm-up**: 30 seconds of the journey for each server and 5 seconds more for each flow, not counted. Three runs of
+  each; the tables give the median, and the lowest and the highest in brackets where they matter. Wicket's heap is
+  4 GB unless said.
+
+What a flow costs the database is part of the answer. The statements each sends, from PostgreSQL's log:
+
+| | Table | Page | Sort | Search | Form | Save | Refused | Button | Fifty |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Bails | 2 | **4** | **4** | **4** | 1 | 1 | 0 | 0 | 1 |
+| Wicket | 2 | 3 | 2 | 2 | 1 | 2 | 0 | 0 | 1 |
+| Wicket on Spring Boot | 2 | 3 | 2 | 2 | 1 | 4 | 0 | 0 | 1 |
+
+On an Ajax event Bails loads the page's rows twice, before the handler, to find the event's component, and after it, to
+render. On a save Wicket reads the customer again, to show it, where Bails has it in the page's state; Spring's
+transaction adds its `BEGIN` and `COMMIT`.
+
+### At 200 requests a second
+
+A load that every server takes with ease. Milliseconds, as the driver saw them, both requests where there is a redirect:
+
+| p50 / p99 | Bails | Wicket | Wicket on Spring Boot |
+|---|---:|---:|---:|
+| First GET: the table | **2.69** / **4.54** | 3.73 / 5.58 | 4.15 / 6.69 |
+| First GET: the form | **1.30** / **2.50** | 1.35 / 2.82 | 1.74 / 3.09 |
+| First GET: 50 rows | **1.57** / **2.70** | 1.74 / 3.13 | 1.81 / 3.10 |
+| Ajax: the next page | **3.71** / **5.70** | 4.21 / 6.31 | 4.31 / 6.85 |
+| Ajax: a sort | **3.67** / **5.64** | 3.74 / 5.71 | 3.91 / 5.88 |
+| Ajax: a search | 5.06 / 9.85 | **4.19** / 7.30 | 4.30 / **7.26** |
+| Ajax: the button | 1.41 / **2.13** | **0.93** / 2.20 | 0.99 / 2.23 |
+| The form, saved | **2.47** / **5.53** | 2.54 / 81.53 (4.4–92.9) | 2.98 / 6.63 |
+| The form, refused | 1.71 / **2.80** | **1.40** / 2.83 | 1.62 / 3.02 |
+
+**A user would not notice the difference.** At the median it is a millisecond at most, 1.5 ms on Spring Boot. Wicket is faster on the
+search, the button and the refused form. The `GET` after the redirect takes the server 0.18 ms in Bails, which renders
+the page then, and 0.07 ms in Wicket, which rendered it within the `POST` and answers from a buffer. The 81 ms of
+Wicket's save came in two of its three runs; what stalled there was not found.
+
+The sealed store is within 0.1 ms of the memory store at p50 in every row.
+
+### CPU time per request
+
+The server's own, with 16 users in a closed loop, in ms:
+
+| | Bails | Wicket | Wicket on Spring Boot | Wicket ÷ Bails |
+|---|---:|---:|---:|---:|
+| First GET: the table | 0.66 | 1.82 | 1.93 | 2.7× |
+| First GET: the form | 0.22 | 0.52 | 0.52 | 2.4× |
+| First GET: 50 rows | 0.42 | 0.56 | 0.55 | 1.3× |
+| Ajax: the next page | 0.94 | 1.91 | 2.11 | 2.0× |
+| Ajax: a sort | 0.93 | 1.77 | 1.92 | 1.9× |
+| Ajax: a search | 0.94 | 1.59 | 1.69 | 1.7× |
+| Ajax: the button | 0.15 | 0.22 | 0.22 | 1.5× |
+| The form, saved | 0.40 | 0.60 | 0.72 | 1.5× |
+| The form, refused | 0.31 | 0.45 | 0.47 | 1.5× |
+| *In memory:* the table | 0.45 | 1.62 | – | 3.6× |
+| *In memory:* the next page | 0.51 | 1.64 | – | 3.2× |
+| *In memory:* a search | 1.93 | 1.46 | – | 0.8× |
+
+So Bails uses less CPU on every page with the database, 1.3 to 2.7 times less, not the 7 to 8 times of the big page:
+Wicket's page is small here too. Without the database the search is the one flow where Bails uses more. The search in
+memory goes through the 10,000 names, and Bails does it twice, as it loads twice.
+
+The requests a second of that closed loop are in the results, but on the button, the forms and Bails' tables in memory
+the driver used all its 4 CPUs, so there they say how fast the driver is, for both frameworks.
+
+### The highest rate with p99 under 50 ms
+
+Requests a second, each rate tried under the open load:
+
+| | Bails | Bails, sealed | Wicket | Wicket on Spring Boot |
+|---|---:|---:|---:|---:|
+| First GET: the table | 3,823 (3,767–4,269) | **4,356** (3,780–4,366) | 1,932 (1,924–1,958) | 1,835 (1,737–1,846) |
+| Ajax: the next page | 2,021 (1,986–2,310) | **2,327** (2,001–2,333) | 1,786 (1,770–1,796) | 1,725 (1,699–1,733) |
+| The form, saved | 5,310 (5,290–5,361) | **5,317** (4,791–5,363) | 3,948 (2,776–4,224) | 3,567 (3,408–3,769) |
+| The journey | 1,631 (1,608–1,851) | 1,636 (1,591–1,696) | **2,159** (1,954–2,400) | 2,150 (2,058–2,346) |
+
+For the button the driver was the limit, at about 19,000 for Bails and 12,000 for Wicket. Bails' memory and sealed stores
+differ here by less than their runs do.
+
+**On the journey Bails is behind.** The same at fixed rates, p50 / p99 in ms:
+
+| The journey, requests a second | Bails | Wicket | Wicket on Spring Boot |
+|---:|---:|---:|---:|
+| 100 | 5.77 / 11.48 | 5.66 / 11.35 | **5.56** / **9.87** |
+| 250 | **2.44** / 10.12 | 2.81 / 9.02 | 3.31 / **8.45** |
+| 500 | **1.81** / 9.07 | 2.01 / 7.64 | 2.33 / **7.10** |
+| 1,000 | **1.86** / 12.01 | 2.12 / 8.37 | 2.48 / **7.50** |
+| 2,000 | 793 / 1,651 | **3.90** / 29.85 | 3.96 / **17.20** |
+| 4,000 | too much | too much | too much |
+
+At 2,000 requests a second Bails falls behind the load, and answers 1,825 of them a second; Wicket holds it. Bails' server
+was not busy: it used 1.2 of its 4 CPUs, against Wicket's 2.3. The rest of the machine, which is the database, used 3.7
+of the database's 4. So the database is full, and Bails asks more of it: twice the statements for each sort and search,
+and the search's are the dearest. With 16 users in a closed loop Bails answers 932 searches a second against
+Wicket's 1,648, the database full in both. On a larger database the same load would show Bails' lower CPU instead.
+[#1655](https://github.com/reiern70/bails/issues/1655) follows it up. At 4,000 none keeps up: Bails answers 1,795 a
+second, Wicket 2,345, and 2,581 on Spring Boot.
+
+### The collector's pauses
+
+Wicket's JVM recorded its collector's pauses (JFR) for 45 seconds of a fixed rate, and each request was set beside them:
+one met a pause when it overlaps the time from when it was due to its answer. Medians of 3 runs, ms:
+
+| | Pauses a minute | Pause, p50 / longest | Requests that met one | p99 | p99 of the others |
+|---|---:|---:|---:|---:|---:|
+| The journey, 1,000 a second: | | | | | |
+| Wicket, G1, 4 GB | 19 | 11.2 / 11.9 | 0.4% | 11.6 (8.3–18.2) | 9.1 |
+| Wicket, G1, 512 MB | 145 | 4.8 / 8.0 | 2.2% | 13.6 (11.9–14.9) | 9.4 |
+| Wicket, ZGC, 4 GB | 65 | 0.03 / 0.04 | 0.3% | 8.5 (7.9–8.5) | 8.4 |
+| Wicket on Spring Boot, G1, 4 GB | 17 | 9.1 / 10.2 | 0.4% | 10.0 (9.0–25.7) | 8.9 |
+| Bails | – | – | – | 11.3 (10.7–11.7) | – |
+| The big page's first GET, 50 a second: | | | | | |
+| Wicket, G1, 4 GB | 59 | 51.7 / 63.5 | 10.5% | 126.5 (113.7–142.8) | 80.5 |
+| Wicket, ZGC, 4 GB | 559 | 0.03 / 0.05 | 31.9% | 101.1 (87.0–105.5) | 93.3 |
+| Bails | – | – | – | 25.2 (25.1–25.5) | – |
+
+- **On ordinary pages the pauses hardly move p99**: G1 stops the JVM for 0.3% of the time, 1.2% with 512 MB of heap, and
+  Bails' p99 is no better, for the reason above.
+- **On the big page they do**: G1 stops for 5% of the time, 52 ms each, and nearly all of the slowest 1% of the requests met a
+  pause. ZGC takes the pauses away, for a third more CPU, and p99 is still four times Bails'.
+- Some of Wicket's runs of the journey had stalls of 100 to 480 ms, seen in p99.9 (111 ms with G1, against Bails' 17 ms).
+  They are longer than any pause, and one run with ZGC had them too, so the collector is not their cause. What is was
+  not found.
+
+### State and memory
+
+| State kept per page | Bails | Wicket |
+|---|---:|---:|
+| The table | 22 to 28 B | 35 KB |
+| The form | 74 to 117 B, 348 B refused | 6.5 to 8.0 KB |
+| The button's page | 17 B | 3.1 KB |
+| Token in the page, sealed store | 139 to 580 B | – |
+
+Serializing the table's page takes Wicket 0.3 to 0.4 ms of each request; Bails saves its state in 5 to 8 µs.
+
+Resident memory in MB, with sessions of 3 pages each, the table, a form and the button's, each after one event:
+
+| | At rest | 1,000 sessions | 10,000 sessions | Heap in use, 10,000 | On disk, 10,000 |
+|---|---:|---:|---:|---:|---:|
+| Bails, memory store | 13 | 19 | 50 | – | – |
+| Bails, sealed store | 13 | 18 | 27 | – | – |
+| Wicket, 4 GB of heap | 186 | 2,624 | 2,758 | 46 | 611 |
+| Wicket, 512 MB of heap | 145 | 499 | 548 | 46 | 611 |
+| Wicket on Spring Boot, 4 GB | 354 | 2,758 | 2,802 | 52 | 611 |
+
+Wicket's process is much larger, but not for its sessions: what each adds to the heap is about 3.6 KB, as much as in
+Bails' memory store, since Wicket keeps only the session's last page there, a small one here, and the others in its files.
+On the big page it was 1 MB. Bails' memory store keeps 10,000 pages by default and drops the least used; it was given
+room for 100,000 here (`BENCH_PAGES`), as 10,000 sessions of 3 pages do not fit otherwise.
+
+### Images and startup
+
+| | Image, compressed | Image's files | Start to the first answer |
+|---|---:|---:|---:|
+| Bails | 6.6 MB | 17.6 MB | 35 ms |
+| Wicket | 85.5 MB | 220 MB | 1,031 ms |
+| Wicket on Spring Boot | 104.9 MB | 242 MB | 2,280 ms |
+
+Bails is one static binary on an empty image; Wicket is on `eclipse-temurin:21-jre-alpine`, almost all of it Java. The
+start is of the process, outside a container, to the answer of `/customers`, the connections to the database included.
+
+### Where the time goes, with a database
+
+| | Bails | Wicket |
+|---|---|---|
+| First GET: the table | [flame graph](benchmarks/flame/showcase-bails-table.svg) | [flame graph](benchmarks/flame/showcase-wicket-table.svg) |
+| The form, saved | [flame graph](benchmarks/flame/showcase-bails-save.svg) | [flame graph](benchmarks/flame/showcase-wicket-save.svg) |
+
+Taken as those of the big page, after a minute of warm-up. The shares are of the server's CPU time; the wait for the
+database is not in them.
+
+- **Bails, the table:** 44% renders the page. 26% goes through the page's components before that, looking for some that
+  load data of their own, of which this page has none (`bails::load::walk`). The database's client takes 10%.
+- **Wicket, the table:** 55% renders the page, a third of that the Ajax bindings in its head; 16% serializes the page;
+  the database's client takes 6%.
+- **The form:** 8% of Bails' time and 13% of Wicket's is the database's client; Wicket serializes for 8%. The rest is
+  spread over the request, the form's fields and the page.
+
+### What was expected
+
+The issue's guesses, for these pages:
+
+- *CPU per request 3 to 10 times lower*: **no**, 1.3 to 2.7 times with the database.
+- *Memory per session 10 to 100 times smaller*: **no** in memory, where it is about the same; yes for the state, a
+  hundred times and more, which Wicket keeps on disk. The process is 11 times smaller than Wicket's with 512 MB of heap.
+- *Startup in milliseconds instead of seconds*: yes. *No collector's pauses in p99*: true, but on ordinary pages
+  they hardly are in Wicket's.
+- *With a database the difference a user notices shrinks to a few milliseconds*: yes, to about one.
+- *More users on a smaller server*: for the CPU of the application's server, yes; but until
+  [#1655](https://github.com/reiern70/bails/issues/1655) a page with a data table needs more of the database.
+
+Every number is in the [results](../bench/results/2026-12-24-showcase/summary.md), with Bails as of `d0a774d2`.
+
 ## What this part does not cover yet
 
-- A database: the data is in memory on both sides. With a real query in each request, the difference a user notices
-  shrinks by the query's time; the CPU and memory per request do not.
-- Wicket on Spring Boot, and Bails' SQL stores.
-- An open-model load at fixed request rates, and the highest rate that keeps p99 under 50 ms; the closed loop here
-  shows where each saturates, but it misses the slow answers an open load counts.
-- Wicket's garbage-collection pauses (JFR) and how they move its p99.
-- Form submits, the data table with paging, sorting and filtering, and the other pages of the showcase (#33).
-- Several servers on machines of their own, with a network between them, and the container image's size.
+- Bails' SQL stores, for the pages' states.
+- Several servers on machines of their own, with a network between them; the database and the driver share the server's
+  machine too.
+- Pages with JavaScript in a real browser: the driver sends what the clients send, and runs no script.
 
 ## Running it again
 
@@ -876,6 +1096,8 @@ bench/run.sh                     # everything: build, pages, startup, latency, s
 bench/run.sh build latency       # some steps only
 SERVERS="bails-memory wicket" RUNS=3 USERS="1 4" bench/run.sh latency
 bench/run.sh build cluster       # two servers: needs Docker, for Redis, and ss
+bench/run.sh showcase            # the pages with PostgreSQL, about 4 hours: needs Docker (bench/showcase.sh)
+bench/run.sh build rates limits  # some of its steps
 bench/run.sh regress             # before a release: against bench/baseline.json, the last release's (#844)
 bench/run.sh baseline            # writes the numbers of this checkout there
 ```

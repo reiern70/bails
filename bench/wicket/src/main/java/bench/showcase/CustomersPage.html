@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html xmlns:wicket="http://wicket.apache.org" lang="en">
+<head>
+<meta charset="utf-8">
+<title>Customers</title>
+</head>
+<body>
+<h1>Customers</h1>
+<form wicket:id="search">
+<label>Name <input type="text" wicket:id="text"></label> <button type="submit" wicket:id="find">Find</button>
+</form>
+<table wicket:id="customers" class="ant-data-table"></table>
+</body>
+</html>
