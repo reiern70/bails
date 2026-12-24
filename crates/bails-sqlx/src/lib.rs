@@ -262,7 +262,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bails::session::{Forgotten, SessionStore};
+use bails::session::{Forgotten, Replaced, SessionStore};
 use bails::state::{
     InstanceId, RENDER_SLOTS, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken,
     StoredState,
@@ -1209,6 +1209,35 @@ impl<D: Dialect> SessionStore for DatabaseSessionStore<D> {
         })
     }
 
+    fn replace<'a>(
+        &'a self,
+        id: &'a SessionId,
+        session: Bytes,
+        ttl: Duration,
+    ) -> BoxFuture<'a, bails::Result<Replaced>> {
+        Box::pin(async move {
+            let now = now_millis();
+            // One statement: a row that another request or server deletes meanwhile is not written again. A row left as
+            // it was counts too, on MySQL as well, whose rows `sqlx` counts as found.
+            let written = D::Database::execute(
+                &self.store.pool,
+                &self.store.statements.replace_session,
+                vec![
+                    Value::Bytes(session.to_vec()),
+                    Value::Int(now.saturating_add(millis(ttl))),
+                    Value::Text(id.as_str().to_owned()),
+                    Value::Int(now),
+                ],
+            )
+            .await
+            .map_err(|error| Error::internal("the database store cannot save a session", error))?;
+            Ok(match written {
+                0 => Replaced::Gone,
+                _ => Replaced::Kept(None),
+            })
+        })
+    }
+
     fn load<'a>(&'a self, id: &'a SessionId, _carried: Option<&'a str>) -> BoxFuture<'a, bails::Result<Option<Bytes>>> {
         Box::pin(async move {
             let session = D::Database::fetch_bytes(
@@ -1291,6 +1320,7 @@ struct Statements {
     release_lease: String,
     delete_expired: String,
     save_session: SessionSaving,
+    replace_session: String,
     load_session: String,
     remove_session_data: String,
     take_expired_sessions: SessionTaking,
@@ -1345,6 +1375,9 @@ impl Statements {
                 SessionSaving::Conditional(upsert) => SessionSaving::Conditional(numbered::<D>(&upsert)),
                 SessionSaving::DeleteFirst(upsert) => SessionSaving::DeleteFirst(numbered::<D>(&upsert)),
             },
+            replace_session: numbered::<D>(&format!(
+                "UPDATE {sessions} SET data = ?, expires_at = ? WHERE session_id = ? AND expires_at > ?"
+            )),
             load_session: numbered::<D>(&format!(
                 "SELECT data FROM {sessions} WHERE session_id = ? AND expires_at > ?"
             )),

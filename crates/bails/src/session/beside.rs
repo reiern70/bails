@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use http::{HeaderMap, HeaderValue};
 
-use super::{Read, Record, SESSION_FORMAT, SessionData, SessionType, Sessions, decode_data, millis, now_millis};
+use super::{
+    Read, Record, Replaced, SESSION_FORMAT, SessionData, SessionType, Sessions, decode_data, millis, now_millis,
+};
 use crate::state::cookie;
 use crate::{ErrorKind, Result, SessionId};
 
@@ -87,19 +89,22 @@ impl Sessions {
         };
         let renewal_cookie = match renewal {
             SessionRenewal::Renew if now.saturating_sub(record.seen) >= self.renew_every() => {
-                self.renew(&sent.id, record, now).await?
+                match self.renew(&sent.id, record, now).await? {
+                    Replaced::Kept(cookie) => cookie.map(|value| self.carried_cookie(&value)).transpose()?,
+                    // It ended as it was read (#1660).
+                    Replaced::Gone => return Ok(None),
+                }
             }
             SessionRenewal::Renew | SessionRenewal::Leave => None,
         };
         Ok(Some(ReadSession { data, renewal_cookie }))
     }
 
-    /// Writes `record`, as it is, again at `now`; gives the cookie of a session the browser keeps.
-    async fn renew(&self, id: &SessionId, mut record: Record, now: u64) -> Result<Option<HeaderValue>> {
+    /// Writes `record`, as it is, again at `now`, while the session lives.
+    async fn renew(&self, id: &SessionId, mut record: Record, now: u64) -> Result<Replaced> {
         record.seen = now;
         let left = millis(self.absolute).saturating_sub(now.saturating_sub(record.created));
         let ttl = self.idle.min(Duration::from_millis(left));
-        let saved = self.store.save(id, record.encode(self.format)?, ttl).await?;
-        saved.map(|value| self.carried_cookie(&value)).transpose()
+        self.store.replace(id, record.encode(self.format)?, ttl).await
     }
 }

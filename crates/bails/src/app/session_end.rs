@@ -232,6 +232,8 @@ impl Inner {
                 Err(error) => Err(error),
             };
             match closed {
+                // The session ended as it was renewed (#1660).
+                Ok(closed) if closed.too_late => return checked_answer(&Checked::Redirect(&page.url), Vec::new()),
                 Ok(closed) => {
                     self.tell_closed(&closed.told, &parts.extensions);
                     cookies = closed.cookies;
@@ -245,15 +247,20 @@ impl Inner {
         } else {
             seconds(self.sessions.left(&session, now_millis()))
         };
-        let mut response = Response::new(Body::from(serde_json::to_string(&checked).expect("the answer is JSON")));
-        let headers = response.headers_mut();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        for cookie in cookies {
-            headers.append(SET_COOKIE, cookie);
-        }
-        response
+        checked_answer(&checked, cookies)
     }
+}
+
+/// The answer that says `checked`, with `cookies`.
+fn checked_answer(checked: &Checked<'_>, cookies: Vec<HeaderValue>) -> Response<Body> {
+    let mut response = Response::new(Body::from(serde_json::to_string(checked).expect("the answer is JSON")));
+    let headers = response.headers_mut();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    for cookie in cookies {
+        headers.append(SET_COOKIE, cookie);
+    }
+    response
 }
 
 /// The seconds of `left`, rounded up.

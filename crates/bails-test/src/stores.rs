@@ -40,7 +40,7 @@ use std::task::Poll;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bails::push::Timer;
-use bails::session::{Forgotten, SessionStore};
+use bails::session::{Forgotten, Replaced, SessionStore};
 use bails::state::SESSION_COOKIE;
 use bails::state::{
     InstanceId, RENDER_SLOTS, RenderKey, SPENT_MARK_FORMAT, SPENT_NOTE_LIMIT, SessionId, Spend, SpentId, SpentSet,
@@ -1152,8 +1152,8 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
 }
 
 /// The checks every [`SessionStore`] that keeps the sessions on the server passes (#15), as a database or Redis does:
-/// round trips, sessions kept apart, removal, taking a session once, concurrent saves, and expiry, with the sessions it
-/// forgot told once (#181). A store that keeps them in the browser, as
+/// round trips, sessions kept apart, removal, taking a session once, sessions closed that stay closed (#1660), concurrent
+/// saves, and expiry, with the sessions it forgot told once (#181). A store that keeps them in the browser, as
 /// [`SealedSessionStore`](bails::SealedSessionStore) does, needs the cookie it gives back, and is not one.
 ///
 /// It runs as [`StoreSuite`] does: on Tokio, each check with sessions of its own, panicking with the check's name.
@@ -1174,6 +1174,7 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
         self.sessions_apart().await;
         self.removal().await;
         self.taking().await;
+        self.replacing().await;
         self.concurrent_saves().await;
         self.expiry().await;
     }
@@ -1286,6 +1287,86 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
         assert_eq!(took, 1, "{CHECK}: of takes at once of one session, {took} took it");
     }
 
+    /// A session is [replaced](SessionStore::replace) while the store keeps it, and never brought back once it was removed
+    /// or taken (#1660): not by a replacement that comes after, nor by those at the same time as the take, after which
+    /// the store tells of no such session either.
+    pub async fn replacing(&self) {
+        const CHECK: &str = "replacing a session";
+        let (ana, luis) = (SessionId::generate(), SessionId::generate());
+        assert!(
+            !self.replace(CHECK, &ana, state("ana"), HOUR).await,
+            "{CHECK}: a session the store never saw was replaced"
+        );
+        assert_eq!(
+            self.load(CHECK, &ana).await,
+            None,
+            "{CHECK}: replacing a session the store never saw kept it"
+        );
+
+        self.save(CHECK, &ana, state("ana"), HOUR).await;
+        self.save(CHECK, &luis, state("luis"), HOUR).await;
+        // The second leaves the session as it is.
+        for _ in 0..2 {
+            assert!(
+                self.replace(CHECK, &ana, state("ana again"), HOUR).await,
+                "{CHECK}: a session kept was not replaced"
+            );
+            assert_eq!(
+                self.load(CHECK, &ana).await.as_deref(),
+                Some(&b"ana again"[..]),
+                "{CHECK}: a session replaced does not hold its new data"
+            );
+        }
+
+        if let Err(error) = self.store.remove(&ana).await {
+            panic!("{CHECK}: removing a session failed: {}", causes(&error));
+        }
+        assert!(self.take(CHECK, &luis).await, "{CHECK}: a session kept was not taken");
+        for (id, closed) in [(&ana, "removed"), (&luis, "taken")] {
+            assert!(
+                !self.replace(CHECK, id, state("late"), HOUR).await,
+                "{CHECK}: a session {closed} was replaced"
+            );
+            assert_eq!(
+                self.load(CHECK, id).await,
+                None,
+                "{CHECK}: replacing a session {closed} brought it back"
+            );
+        }
+
+        let mut closed = Vec::new();
+        for _ in 0..16 {
+            let id = SessionId::generate();
+            self.save(CHECK, &id, state("open"), HOUR).await;
+            let replacing = || async {
+                let replaced = self.store.replace(&id, state("late"), HOUR).await;
+                replaced.map(|replaced| replaced == Replaced::Gone)
+            };
+            let mut calls: Vec<BoxFuture<'_, bails::Result<bool>>> = Vec::new();
+            for n in 0..8 {
+                match n {
+                    4 => calls.push(self.store.take(&id)),
+                    _ => calls.push(Box::pin(replacing())),
+                }
+            }
+            for (n, done) in join_all(calls).await.into_iter().enumerate() {
+                let done = done.unwrap_or_else(|error| panic!("{CHECK}: replacing at once failed: {}", causes(&error)));
+                assert!(n != 4 || done, "{CHECK}: a session was not taken as others replaced it");
+            }
+            assert_eq!(
+                self.load(CHECK, &id).await,
+                None,
+                "{CHECK}: a session taken as others replaced it is still there"
+            );
+            closed.push(id);
+        }
+        let told = self.take_expired(CHECK, 1000).await;
+        assert!(
+            !told.iter().any(|(id, _)| closed.contains(id)),
+            "{CHECK}: a session the application took was told of as forgotten"
+        );
+    }
+
     /// Saves at once of many sessions all hold; saves at once of the same session leave one of them whole.
     pub async fn concurrent_saves(&self) {
         const CHECK: &str = "concurrent session saves";
@@ -1355,11 +1436,23 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
         self.save(CHECK, &late, state("late"), Duration::from_secs(1)).await;
         self.save(CHECK, &lives, state("lives"), HOUR).await;
         self.save(CHECK, &taken, state("taken"), HOUR).await;
+        // Replaced, a session lives as long as its replacement says (#1660).
+        let renewed = SessionId::generate();
+        self.save(CHECK, &renewed, state("brief"), Duration::from_secs(1)).await;
+        assert!(
+            self.replace(CHECK, &renewed, state("renewed"), HOUR).await,
+            "{CHECK}: a session kept was not replaced"
+        );
         tokio::time::sleep_until((saved + Duration::from_secs(2)).into()).await;
         assert_eq!(
             self.load(CHECK, &short).await,
             None,
             "{CHECK}: a session saved for a second is there two seconds later"
+        );
+        assert_eq!(
+            self.load(CHECK, &renewed).await.as_deref(),
+            Some(&b"renewed"[..]),
+            "{CHECK}: a session replaced for an hour is gone two seconds later"
         );
         // The browser comes back with the id of a session that expired: a new one takes its place.
         self.save(CHECK, &revived, state("second"), HOUR).await;
@@ -1373,9 +1466,19 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
             !self.take(CHECK, &late).await,
             "{CHECK}: the application took a session whose time ran out"
         );
+        // Nor does a request that found it before write it again (#1660).
+        assert!(
+            !self.replace(CHECK, &late, state("later"), HOUR).await,
+            "{CHECK}: a session whose time ran out was replaced"
+        );
+        assert_eq!(
+            self.load(CHECK, &late).await,
+            None,
+            "{CHECK}: replacing a session whose time ran out brought it back"
+        );
 
         // The store may hold the sessions of others, which it may tell of too.
-        let ours = [&at_once, &short, &revived, &late, &taken, &lives];
+        let ours = [&at_once, &short, &revived, &late, &taken, &lives, &renewed];
         let mut told: Vec<(SessionId, Forgotten)> = Vec::new();
         let first = self.take_expired(CHECK, 1).await;
         assert!(
@@ -1429,6 +1532,11 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
             0,
             "{CHECK}: a session that lives was told of as forgotten"
         );
+        assert_eq!(
+            times(&renewed),
+            0,
+            "{CHECK}: a session replaced for an hour was told of as forgotten"
+        );
         assert!(times(&at_once) <= 1, "{CHECK}: a session was told of twice");
         assert!(
             told.iter().all(|(_, why)| *why == Forgotten::Expired),
@@ -1458,6 +1566,18 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
             .take_expired(limit)
             .await
             .unwrap_or_else(|error| panic!("{check}: taking the expired sessions failed: {}", causes(&error)))
+    }
+
+    /// Whether the store kept `session` in place of the one of `id`.
+    async fn replace(&self, check: &str, id: &SessionId, session: Bytes, ttl: Duration) -> bool {
+        match self.store.replace(id, session, ttl).await {
+            Ok(Replaced::Kept(None)) => true,
+            Ok(Replaced::Gone) => false,
+            Ok(Replaced::Kept(Some(_))) => {
+                panic!("{check}: the store gave back a cookie, as a store in the browser does")
+            }
+            Err(error) => panic!("{check}: replacing a session failed: {}", causes(&error)),
+        }
     }
 
     async fn save(&self, check: &str, id: &SessionId, session: Bytes, ttl: Duration) {
@@ -2372,6 +2492,53 @@ mod tests {
         };
 
         StoreSuite::new(&store).sessions_and_keys().await;
+    }
+
+    /// A session store on the server whose `replace` only saves.
+    struct Resurrecting(bails::MemorySessionStore);
+
+    impl SessionStore for Resurrecting {
+        fn save<'a>(
+            &'a self,
+            id: &'a SessionId,
+            session: Bytes,
+            ttl: Duration,
+        ) -> BoxFuture<'a, bails::Result<Option<String>>> {
+            self.0.save(id, session, ttl)
+        }
+
+        fn replace<'a>(
+            &'a self,
+            id: &'a SessionId,
+            session: Bytes,
+            ttl: Duration,
+        ) -> BoxFuture<'a, bails::Result<Replaced>> {
+            Box::pin(async move { self.0.save(id, session, ttl).await.map(Replaced::Kept) })
+        }
+
+        fn load<'a>(
+            &'a self,
+            id: &'a SessionId,
+            carried: Option<&'a str>,
+        ) -> BoxFuture<'a, bails::Result<Option<Bytes>>> {
+            self.0.load(id, carried)
+        }
+
+        fn remove<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, bails::Result<()>> {
+            self.0.remove(id)
+        }
+
+        fn take<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, bails::Result<bool>> {
+            self.0.take(id)
+        }
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "replacing a session: a session the store never saw was replaced")]
+    async fn a_session_store_that_brings_back_what_was_closed_fails() {
+        let store = Resurrecting(bails::MemorySessionStore::new());
+
+        SessionStoreSuite::new(&store).replacing().await;
     }
 
     #[tokio::test]

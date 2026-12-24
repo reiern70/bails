@@ -266,7 +266,7 @@ pub use path::{ComponentPath, PathError};
 pub use request_body::{BodyStream, ResourceBody};
 pub use resource::{Answer, Callers, Resource, ResourceContext};
 pub use session::{
-    Forgotten, MemorySessionStore, ReadSession, SealedSessionStore, SessionData, SessionGuard, SessionKey,
+    Forgotten, MemorySessionStore, ReadSession, Replaced, SealedSessionStore, SessionData, SessionGuard, SessionKey,
     SessionRenewal, SessionStore, SignInStore, SignedIn, SpillLimits, TokenHash,
 };
 pub use state::{

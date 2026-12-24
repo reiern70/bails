@@ -14,7 +14,7 @@ use bails::session::{Forgotten, HOST_SESSION_DATA_COOKIE, SESSION_DATA_COOKIE, S
 use bails::state::{HOST_SESSION_COOKIE, SESSION_COOKIE};
 use bails::{
     Answer, App, AppBuilder, BoxFuture, Component, ComponentExt, DataPage, Label, Language, Link, Loaded,
-    MemorySessionStore, Mode, PageContext, Resource, ResourceContext, Result, SealedSessionStore, SealingKey,
+    MemorySessionStore, Mode, PageContext, Replaced, Resource, ResourceContext, Result, SealedSessionStore, SealingKey,
     SessionId, SessionKey, SessionStore, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
@@ -213,6 +213,11 @@ impl SessionStore for Counting {
     fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
         self.saves.fetch_add(1, Ordering::Relaxed);
         self.store.save(id, session, ttl)
+    }
+
+    fn replace<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Replaced>> {
+        self.saves.fetch_add(1, Ordering::Relaxed);
+        self.store.replace(id, session, ttl)
     }
 
     fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {
@@ -1037,6 +1042,10 @@ struct Lenient(MemorySessionStore);
 impl SessionStore for Lenient {
     fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
         self.0.save(id, session, ttl * 10)
+    }
+
+    fn replace<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Replaced>> {
+        self.0.replace(id, session, ttl * 10)
     }
 
     fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {

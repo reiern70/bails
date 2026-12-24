@@ -224,6 +224,15 @@ impl SignIns {
         Ok(())
     }
 
+    /// Forgets the sign-in a handler asked to keep, as the session it was kept for ended before the request did (#1660).
+    pub(crate) async fn take_back(&self, answered: &SignInCell) -> Result<()> {
+        let kept = answered.lock().kept.take();
+        match kept {
+            Some(Change::Set(token)) => self.store.forget(&token.hash).await,
+            _ => Ok(()),
+        }
+    }
+
     /// The `Set-Cookie` header the answer gets, `kept` or not; `None` when the cookie stays as it is.
     pub(crate) fn header(&self, answered: &SignInCell, kept: bool) -> Option<HeaderValue> {
         let Answered { always, kept: asked } = std::mem::take(&mut *answered.lock());
