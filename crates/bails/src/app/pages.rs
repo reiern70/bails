@@ -23,13 +23,13 @@ use super::expired::Restarted;
 use super::host::KeptTree;
 use super::noscript;
 use super::push::Mark;
-use super::renders::{Again, Made, Spent, new_render};
+use super::renders::{Again, Made, Spent, Turn, new_render};
 use super::routes::{
     EVENT_PARAM, MountId, RESOURCE_PARAM, Route, Routes, STATE_PARAM, STATEFUL_LINKS_PARAM, UrlParams, push_param,
     with_param,
 };
-use super::security::{AnswerLinkKeys, LINK_NONCE_LEN, MAX_PUSH_PARAMS, REQUEST_PAD_LEN};
-use super::stateless::StatelessUrls;
+use super::security::{AnswerLinkKeys, LINK_NONCE_LEN, MAX_PUSH_PARAMS, REQUEST_PAD_LEN, StatelessToken};
+use super::stateless::{self, Handled, StatelessUrls};
 use super::updates::{Rendering, Wanted, inside, read};
 use super::url_params::Written;
 use super::{Exchange, Inner, compressed_json, html_response, security};
@@ -41,7 +41,7 @@ use crate::ajax::{
 use crate::announce::AjaxAnswer;
 use crate::component::shown;
 use crate::download::Ordered;
-use crate::event::{ByHandle, Removal, Sought};
+use crate::event::{ByHandle, Removal, Requested as Requests, Sought};
 use crate::form::{
     Feedback, FormPart, Message, MessagesOf, NEXT_PAGE_MESSAGES, PagePanels, Panels, PlainFeedback, Sent, SentTwice,
     TextFeedback, has_messages, outside_button, outside_path, warn_unshown,
@@ -65,7 +65,7 @@ use crate::visit::{AnswerVisitor, visit_for_answer};
 use crate::{
     AjaxAnswerContext, Answer, Body, BoxFuture, Component, ComponentPath, DataPage, DuplicateTabs, Error, ErrorKind,
     Event, EventContext, EventUrls, HtmlWriter, InstanceId, Language, Loaded, Markup, PageContext, Params,
-    RenderContext, RenderKey, ResourceContext, Result, SessionKey, StateKey, StateToken, StoredState,
+    RenderContext, RenderKey, ResourceContext, Result, SessionKey, StateKey, StateToken, StatelessEvents, StoredState,
 };
 
 /// The render an event's state token names (#176), and whether the request spent it already.
@@ -84,6 +84,9 @@ pub(crate) enum EventRender {
     /// Spent by a submit sent again (#1043), on the version the submit before it made, for the version of this number;
     /// with the token of the version it is of.
     Next(u32, StateToken),
+    /// Of a page that takes events without a session (#1611), not spent yet: the render's id, and the calls the
+    /// components made as the page was made again. With the token the event brought.
+    Stateless(u64, Vec<Call>, StateToken),
 }
 
 impl EventRender {
@@ -94,7 +97,8 @@ impl EventRender {
             | Self::Spent(_, token)
             | Self::Beside(token)
             | Self::Leaving(token)
-            | Self::Next(_, token) => token,
+            | Self::Next(_, token)
+            | Self::Stateless(_, _, token) => token,
         }
     }
 }
@@ -137,11 +141,19 @@ pub(crate) const RECREATED_KEY: &str = "page-recreated";
 /// The warning a page started again shows, in English.
 const RECREATED: &str = "This page had expired, so it was started again.";
 
+/// The key of the warning a page that takes events without a session shows for one sent twice, whose first answer showed
+/// what it did (#1611); [`ALREADY_ANSWERED`] unless the application's texts have it.
+pub(crate) const ALREADY_ANSWERED_KEY: &str = "already-answered";
+
+/// The warning for an event sent twice, in English.
+const ALREADY_ANSWERED: &str = "This was sent already, and it was not done again.";
+
 /// The wording, in English, of the warning `key` of Bails about a page; `None` when it has no such warning.
 pub(crate) fn default_warning(key: &str) -> Option<&'static str> {
     match key {
         STILL_PROCESSING_KEY => Some(STILL_PROCESSING),
         RECREATED_KEY => Some(RECREATED),
+        ALREADY_ANSWERED_KEY => Some(ALREADY_ANSWERED),
         _ => None,
     }
 }
@@ -153,6 +165,11 @@ pub(crate) trait PageHandler: Send + Sync {
 
     /// Whether the page takes no events (#1381).
     fn is_stateless(&self) -> bool {
+        false
+    }
+
+    /// Whether the page takes events without a session (#1611).
+    fn takes_stateless_events(&self) -> bool {
         false
     }
 
@@ -238,6 +255,21 @@ pub(crate) trait PageHandler: Send + Sync {
         render: EventRender,
     ) -> BoxFuture<'a, Result<Response<Body>>>;
 
+    /// An event of a page that takes them without a session (#1611), whose token was read as `token`: the page is made
+    /// from the token's parameters, or else the URL's, guarded as a fresh visit and as an event, and the event runs on it
+    /// as [`event`](Self::event) runs one, saving no version.
+    #[allow(clippy::too_many_arguments)]
+    fn stateless_event<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        url: UrlParams<'a>,
+        token: (StatelessToken, StateToken),
+        target: ComponentPath,
+        event: Event,
+    ) -> BoxFuture<'a, Result<Response<Body>>>;
+
     /// A request for the resource `name` of the component at `target` (#27): its data is loaded, and the component
     /// answers from the state and the data. By `GET` the state it changes is dropped; by `POST` it is stored as a
     /// new version, of a number higher than every one of the page's (#176), whose state token for events the answer
@@ -295,7 +327,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
     }
 
     fn is_stateless(&self) -> bool {
-        P::stateless()
+        is_stateless::<P>()
+    }
+
+    fn takes_stateless_events(&self) -> bool {
+        takes_stateless_events::<P>()
     }
 
     fn connection_access(&self, route: &Route, params: Option<&str>, cx: &AccessContext<'_>) -> Access {
@@ -326,7 +362,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
         Box::pin(async move {
             // Before the page reads its data: what is pushed from now on, its connection gets (#139).
             let mark = app.hub.mark();
-            if P::stateless() {
+            if is_stateless::<P>() {
                 exchange.session.lock().set_unstarted(true);
             }
             let (key, page, seen) =
@@ -336,8 +372,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 };
             // The request's work is done: the request listeners commit it before its state is written (#181).
             app.completing(exchange).await?;
-            if P::stateless() {
-                return stateless::<P>(app, route, exchange, page, (&key, &seen), &mark).await;
+            if is_stateless::<P>() {
+                return unsaved::<P>(app, route, exchange, page, (&key, &seen), Feedback::new(), &mark).await;
             }
             let sealed = seal::<P>(app, route, &page.state, &seen, &mut Feedback::new(), None)?;
             let size = sealed.len();
@@ -512,7 +548,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 | EventRender::Unspent(..)
                 | EventRender::Beside(_)
                 | EventRender::Leaving(_)
-                | EventRender::Next(..) => {}
+                | EventRender::Next(..)
+                | EventRender::Stateless(..) => {}
             }
             let beside = match &render {
                 EventRender::Beside(token) => Some(token.clone()),
@@ -531,8 +568,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 listener.loaded(info)
             });
             let segments: Vec<&str> = target.segments().collect();
+            let without_session = matches!(render, EventRender::Stateless(..));
             // The page started again does not show what the version that is gone did (#1126).
-            let gone = |error: Error| match exchange.is_restarted() {
+            let gone = |error: Error| match exchange.is_restarted() || without_session {
                 true => Error::new(
                     ErrorKind::Expired,
                     "the page's state is gone, and the page started again has no such component",
@@ -580,6 +618,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 ask_pages(&app.page_listeners, |listener| listener.handling(&info, &heard))?;
             }
             let came_from = render.token().clone();
+            let mut made_calls = Vec::new();
             let version = match render {
                 EventRender::Spent(Spent::First(version), _) => version,
                 EventRender::Spent(Spent::Again(_) | Spent::Clashed, _) => unreachable!("answered above"),
@@ -590,6 +629,22 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     stored.key.version
                 }
                 EventRender::Next(version, _) => version,
+                EventRender::Stateless(id, calls, _) => {
+                    made_calls = calls;
+                    match app.spend_stateless(exchange, &stored.key, id).await? {
+                        Turn::Runs(version) => version,
+                        Turn::Went(url) => return app.redirect(exchange, &url),
+                        turn => {
+                            drop(root);
+                            let warning = match turn {
+                                Turn::Running => STILL_PROCESSING_KEY,
+                                _ => ALREADY_ANSWERED_KEY,
+                            };
+                            return stateless::warned::<P>(app, route, exchange, (page, seen), made_calls, warning)
+                                .await;
+                        }
+                    }
+                }
                 EventRender::Unspent(id, token) => {
                     let (version, render) = match app.spend(exchange, &stored.key, id).await? {
                         Spent::First(version) => {
@@ -725,6 +780,30 @@ impl<P: DataPage> PageHandler for PageType<P> {
             drop(cx);
             drop(root);
 
+            if without_session {
+                let handled = Handled {
+                    stored,
+                    page,
+                    seen,
+                    fresh,
+                    target,
+                    event,
+                    feedback,
+                    rejected,
+                    renders_anew: language != exchange.language || restyled,
+                    redirect,
+                    opens,
+                    destination,
+                    closes_popup,
+                    requested,
+                    made_calls,
+                    kept_calls,
+                    pushes,
+                    orders_download: download.is_some(),
+                    compression,
+                };
+                return stateless::answer::<P>(app, route, exchange, handled).await;
+            }
             if let Some(mut url) = redirect {
                 if let Some(opens) = opens {
                     url = version_url(exchange.ajax, &url, opens.open(app, exchange).await?.as_str());
@@ -732,20 +811,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 // The page the browser goes to makes the calls that follow it (#63), and the session remembers where it
                 // was going when the handler intercepted (#270). Another site's page makes none (#372): the calls
                 // would wait for the user's next page of the application's, maybe much later, so they are dropped.
-                {
-                    let mut session = exchange.session.lock();
-                    if !crate::app::sites::is_absolute(&url) {
-                        session.keep_calls(kept_calls);
-                    } else if !kept_calls.is_empty() {
-                        tracing::debug!(
-                            calls = kept_calls.len(),
-                            "the browser leaves for another site, so the calls kept for the next page are dropped"
-                        );
-                    }
-                    if let Some(destination) = destination {
-                        session.remember(destination, false, exchange.base_path.as_ref());
-                    }
-                }
+                keep_for_next(exchange, &url, kept_calls, destination);
                 // The version the event made keeps where it sent the browser, so a double submit goes there too, to
                 // another site's page as well (#176).
                 let key = StateKey {
@@ -795,24 +861,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let renewed = exchange.session.lock().moved() || language != exchange.language || restyled;
             // The browser shows the version that is gone, so the page started again renders whole too (#1126).
             let anew = renewed || exchange.is_restarted();
-            let mut requested = requested.filter(|_| !anew);
-            let visits = requested
-                .as_mut()
-                .map(|requested| std::mem::take(&mut requested.visits))
-                .unwrap_or_default();
-            let for_messages = requested
-                .as_mut()
-                .map(|requested| std::mem::take(&mut requested.for_messages))
-                .unwrap_or_default();
-            let by_handle = requested
-                .as_mut()
-                .map(|requested| std::mem::take(&mut requested.by_handle))
-                .unwrap_or_default();
-            if rejected && let Some(requested) = &mut requested {
-                // The state goes back, so what the handler took out of it is there again (#1393).
-                requested.removals.clear();
-            }
-            let wanted = requested.map(Wanted::read).transpose()?.flatten();
+            let Asked {
+                wanted,
+                by_handle,
+                visits,
+                for_messages,
+            } = Asked::of(requested.filter(|_| !anew), rejected)?;
             if rejected {
                 // A form refused its input after writing some of it: the state goes back to the stored one.
                 page.state = open::<P>(app, route, &stored.state)?.0;
@@ -938,107 +992,43 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 exchange.session.lock().keep_calls(kept_calls);
                 return app.redirect(exchange, &url);
             };
-            let wanted = by_visits::<P>(wanted, visits, &page, &target)?;
-            let carriers = |handle| carriers_of::<P>(&page, handle);
-            // The application's Ajax listeners see what the handler asked for, and add to it (#152).
-            let mut listened = AjaxAnswerContext::new::<P>(
-                PageContext::new(exchange, &app.routes, P::template()),
-                &page.state,
-                event.name(),
-                &target,
-                feedback.messages(),
-                wanted,
-                &carriers,
-            );
-            for listener in &app.ajax_listeners {
-                listener.on_before_respond(&mut listened);
-            }
-            let mut wanted = listened.take_wanted()?;
-            for path in removals::<P>(app, route, exchange, &stored, wanted.take_removing()).await? {
-                wanted.remove(path);
-            }
-            for_event_messages::<P>(&mut wanted, for_messages, &page, &feedback, &cx)?;
-            let updated: Vec<ComponentPath> = wanted.updates().cloned().collect();
-            let root = built::<P>(
-                &page,
-                &PageContext::new(exchange, &app.routes, P::template()),
-                Focus::Paths(&updated),
-            )
-            .await?;
             let pushed = PushPage::of::<P>(&app.routes, route, &page.state)?;
             let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance, pushed, false)?;
-            let recording = inspecting(app, exchange);
-            let rendering = Rendering {
-                mode: app.mode,
-                urls: &urls,
-                routes: &app.routes,
-                texts: &exchange.texts,
-                language: &exchange.language,
+            let updating = Updating {
+                stored: &stored,
+                made,
+                size,
+                target: &target,
+                event: event.name(),
                 feedback: &feedback,
-                page: PageContext::new(exchange, &app.routes, P::template()),
-                listeners: &app.ajax_listeners,
-                components: &app.component_listeners,
-                forward_panics: app.forward_panics,
-                poll: app.poll_interval,
-                lazy: None,
-                recording: recording.as_ref(),
+                urls: &urls,
             };
-            tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
-                listener.render_started(info, Rendered::Ajax);
-            });
-            let answer = wanted.answer(root.as_ref(), &page, &rendering)?;
-            let forms = app.head.forms(&rendering.page);
-            tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
-                listener.render_finished(info, Rendered::Ajax);
-            });
-            let Some(mut answer) = answer else {
+            let version = url.clone();
+            let updated = updated::<P>(
+                app,
+                route,
+                exchange,
+                &page,
+                (wanted, visits, for_messages),
+                updating,
+                |answer| {
+                    // A call beside an upload leaves the page on its version, which the upload's answer moves on (#811).
+                    answer.state = beside.is_none().then(|| urls.events.clone());
+                    answer.url = beside.is_none().then(|| url.clone());
+                    answer.mark = signed_mark(app, exchange, &urls, &mark);
+                    if let Some(download) = &download {
+                        answer.download =
+                            Some(app.download_order(exchange, key.instance, download, &base, token.as_str())?);
+                    }
+                    Ok(())
+                },
+            )
+            .await?;
+            let Some((mut answer, root)) = updated else {
                 // The page renders anew instead (#158), as when the handler asks for the whole page.
                 exchange.session.lock().keep_calls(kept_calls);
                 return app.redirect(exchange, &url);
             };
-            // The application's head items and decorators, as on the page, so the page and its updates agree (#182).
-            answer.head = app
-                .head
-                .ajax(std::mem::take(&mut answer.head), route, app.mode, &forms)?;
-            // The page stays, so it makes the calls kept for the next page it shows, before the handler's (#63).
-            let mut calls = exchange.session.lock().take_calls();
-            calls.append(&mut answer.append);
-            let version = url.clone();
-            // A call beside an upload leaves the page on its version, which the upload's answer moves on (#811).
-            let mut answer = AjaxResponse {
-                state: beside.is_none().then(|| urls.events.clone()),
-                url: beside.is_none().then_some(url),
-                mark: signed_mark(app, exchange, &urls, &mark),
-                append: calls,
-                ..answer
-            };
-            if let Some(download) = &download {
-                answer.download = Some(app.download_order(exchange, key.instance, download, &base, token.as_str())?);
-            }
-            inspect::<P>(exchange, &page.state, recording.as_ref());
-            // What the debug bar shows of the page now, in development alone (#184).
-            if app.debug.is_some_and(|aids| aids.bar) {
-                answer.debug = Some(debug_sizes(exchange, size, made.1));
-                answer.figures = debug::Figure::shown(&app.debug_figures);
-                answer.rendered = recording.map(Recording::into_render);
-            }
-            if !app.ajax_listeners.is_empty() {
-                let settled = answer.head.clone();
-                for listener in &app.ajax_listeners {
-                    listener.on_after_respond(&listened, &mut answer);
-                }
-                // What the listeners added is checked as the rest (#182), and where they send the browser as any
-                // redirect (#374).
-                answer.head = app
-                    .head
-                    .check(std::mem::take(&mut answer.head), &settled, app.mode, &forms)?;
-                if let Some(url) = answer.redirect.take() {
-                    answer.redirect = Some(app.routes.sites().fit(&url)?);
-                }
-            }
-            if answer.redirect.is_none() && !answer.reload {
-                warn_unshown(feedback.messages());
-            }
             // The address bar moves on to the new version in place: the back button no longer reaches the old (#591).
             if made.1 != stored.key.version && answer.url.is_some() && answer.redirect.is_none() && !answer.reload {
                 app.replaced(&stored.key).await;
@@ -1053,6 +1043,49 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 .or_else(|| app.page_compression.get(&TypeId::of::<P>()).copied())
                 .unwrap_or(app.compression);
             Ok(compressed_json(&answer, compression, &exchange.parts.headers))
+        })
+    }
+
+    fn stateless_event<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        (path, query): UrlParams<'a>,
+        (token, brought): (StatelessToken, StateToken),
+        target: ComponentPath,
+        event: Event,
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        Box::pin(async move {
+            let params = match &token.params {
+                Some(params) => route.encoded_params::<P::Params>(params)?,
+                None => route.params::<P::Params>(path, query)?,
+            };
+            // What the components call as the page is made again is for a page that renders whole: the browser made the
+            // calls of the page it shows.
+            let kept = exchange.session.lock().take_calls();
+            let started = start_of::<P>(app, route, exchange, params, token.instance).await;
+            let made = {
+                let mut session = exchange.session.lock();
+                let made = session.take_calls();
+                session.keep_calls(kept);
+                made
+            };
+            let (key, page, seen) = match started? {
+                Started::Made(key, page, seen) => (key, page, seen),
+                Started::Answered(response) => return Ok(response),
+            };
+            let stored = StoredState {
+                state: seal::<P>(app, route, &page.state, &seen, &mut Feedback::new(), None)?,
+                key: StateKey {
+                    session: crate::state::stateless(token.instance),
+                    tab: None,
+                    ..key
+                },
+            };
+            drop(page);
+            let render = EventRender::Stateless(token.render, made, brought);
+            self.event(app, route, exchange, stored, target, event, render).await
         })
     }
 
@@ -1338,6 +1371,17 @@ async fn start<P: DataPage>(
     instance: InstanceId,
 ) -> Result<Started<P>> {
     let params = route.params::<P::Params>(path, query)?;
+    start_of::<P>(app, route, exchange, params, instance).await
+}
+
+/// Starts the page of `params`, as [`start`] does.
+async fn start_of<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    params: P::Params,
+    instance: InstanceId,
+) -> Result<Started<P>> {
     // The page and the application's rule may refuse it, or send the browser to sign in, before anything of it
     // runs (#160).
     if let Some(answer) = admit::<P>(app, route, exchange, Some(&params), Requested::Visit)? {
@@ -1353,7 +1397,7 @@ async fn start<P: DataPage>(
         );
         ask_pages(&app.page_listeners, |listener| listener.making(&start))?;
     }
-    if P::stateless() {
+    if is_stateless::<P>() {
         exchange.session.page_answer().allow_shared();
     }
     // The page's `init` and `load` may send the browser elsewhere, to another page or on to where an intercept
@@ -1392,7 +1436,7 @@ async fn start<P: DataPage>(
     Ok(Started::Made(key, page, seen))
 }
 
-fn first_version(exchange: &Exchange, instance: InstanceId) -> StateKey {
+pub(super) fn first_version(exchange: &Exchange, instance: InstanceId) -> StateKey {
     StateKey {
         session: exchange.session_id(),
         instance,
@@ -1487,7 +1531,12 @@ impl<P: DataPage> Opens for Opening<P> {
 
 /// The page's URL for `state` without Bails' own parameters: the URL of the parameters the page gives for it
 /// ([`DataPage::params`]), or else the request's, as the URL listeners map them (#181).
-fn base_url<P: DataPage>(app: &Inner, route: &Route, exchange: &Exchange, state: &P::State) -> Result<String> {
+pub(super) fn base_url<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    state: &P::State,
+) -> Result<String> {
     match P::params(state) {
         Some(params) => app.routes.url(route, &params),
         None => Ok(exchange.page_url()),
@@ -1495,7 +1544,7 @@ fn base_url<P: DataPage>(app: &Inner, route: &Route, exchange: &Exchange, state:
 }
 
 /// Where a page about to be shown sent the browser instead (#270, #296), if it did.
-fn sent(going: &std::sync::Mutex<Option<String>>) -> Option<String> {
+pub(super) fn sent(going: &std::sync::Mutex<Option<String>>) -> Option<String> {
     going.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
 }
 
@@ -1549,8 +1598,8 @@ async fn hosted<P: DataPage>(
 }
 
 /// The page's data for `state`, loaded for this request, with the state.
-async fn load<P: DataPage>(state: P::State, cx: &PageContext<'_>) -> Result<Loaded<P::State, P::Data>> {
-    if P::stateless() {
+pub(super) async fn load<P: DataPage>(state: P::State, cx: &PageContext<'_>) -> Result<Loaded<P::State, P::Data>> {
+    if is_stateless::<P>() {
         cx.allow_shared();
     }
     let data = P::load(&state, cx).await?;
@@ -1862,7 +1911,7 @@ fn page_type<P: DataPage>() -> (&'static str, TypeId) {
 }
 
 /// Tells the page listeners, with `tell`, of the version `at` of page `P`, whose state is `state` (#181).
-fn tell<P: DataPage>(
+pub(super) fn tell<P: DataPage>(
     app: &Inner,
     route: &Route,
     exchange: &Exchange,
@@ -1904,11 +1953,182 @@ fn changed(
     state_part(before, before_rest) != state_part(after, after_rest)
 }
 
+/// What an Ajax event's handler asked the answer for, apart.
+pub(super) struct Asked {
+    /// `None` when the page renders anew.
+    pub(super) wanted: Option<Wanted>,
+    pub(super) by_handle: ByHandle,
+    pub(super) visits: Vec<(Address, AnswerVisitor)>,
+    pub(super) for_messages: Vec<(ComponentPath, MessagesOf)>,
+}
+
+impl Asked {
+    /// Of an event that `rejected` its input, or not.
+    pub(super) fn of(mut requested: Option<Requests>, rejected: bool) -> Result<Self> {
+        let (mut by_handle, mut visits, mut for_messages) = Default::default();
+        if let Some(requested) = &mut requested {
+            by_handle = std::mem::take(&mut requested.by_handle);
+            visits = std::mem::take(&mut requested.visits);
+            for_messages = std::mem::take(&mut requested.for_messages);
+            if rejected {
+                // The state goes back, so what the handler took out of it is there again (#1393).
+                requested.removals.clear();
+            }
+        }
+        Ok(Self {
+            wanted: requested.map(Wanted::read).transpose()?.flatten(),
+            by_handle,
+            visits,
+            for_messages,
+        })
+    }
+}
+
+/// Keeps what the page at `url`, where a handler sent the browser, is to know: the calls that follow it (#63), and where
+/// the browser was going when the handler intercepted (#270). Another site's page makes none (#372): the calls would wait
+/// for the user's next page of the application's, maybe much later, so they are dropped.
+pub(super) fn keep_for_next(exchange: &Exchange, url: &str, calls: Vec<Call>, destination: Option<String>) {
+    let mut session = exchange.session.lock();
+    if !crate::app::sites::is_absolute(url) {
+        session.keep_calls(calls);
+    } else if !calls.is_empty() {
+        tracing::debug!(
+            calls = calls.len(),
+            "the browser leaves for another site, so the calls kept for the next page are dropped"
+        );
+    }
+    if let Some(destination) = destination {
+        session.remember(destination, false, exchange.base_path.as_ref());
+    }
+}
+
+/// The event an Ajax answer updates the page after.
+pub(super) struct Updating<'a> {
+    /// The version the event came from.
+    pub(super) stored: &'a StoredState,
+    pub(super) made: (InstanceId, u32),
+    /// The bytes the version takes in its store.
+    pub(super) size: usize,
+    pub(super) target: &'a ComponentPath,
+    pub(super) event: &'a str,
+    pub(super) feedback: &'a Feedback,
+    pub(super) urls: &'a dyn EventUrls,
+}
+
+/// What a handler asked its Ajax answer for: its components, by path and by visit, and those of the messages.
+type ToRender = (Wanted, Vec<(Address, AnswerVisitor)>, Vec<(ComponentPath, MessagesOf)>);
+
+/// The Ajax answer that updates `page` with what its event asked for, and the tree it was rendered from; `complete`
+/// gives it the page's tokens and URL before the application's Ajax listeners see it. `None` when the page renders anew
+/// instead (#158).
+pub(super) async fn updated<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    page: &Loaded<P::State, P::Data>,
+    (wanted, visits, for_messages): ToRender,
+    updating: Updating<'_>,
+    complete: impl FnOnce(&mut AjaxResponse) -> Result<()>,
+) -> Result<Option<(AjaxResponse, Tree<P>)>> {
+    let Updating {
+        stored,
+        made,
+        size,
+        target,
+        event,
+        feedback,
+        urls,
+    } = updating;
+    let cx = PageContext::new(exchange, &app.routes, P::template());
+    let wanted = by_visits::<P>(wanted, visits, page, target)?;
+    let carriers = |handle| carriers_of::<P>(page, handle);
+    // The application's Ajax listeners see what the handler asked for, and add to it (#152).
+    let mut listened = AjaxAnswerContext::new::<P>(
+        PageContext::new(exchange, &app.routes, P::template()),
+        &page.state,
+        event,
+        target,
+        feedback.messages(),
+        wanted,
+        &carriers,
+    );
+    for listener in &app.ajax_listeners {
+        listener.on_before_respond(&mut listened);
+    }
+    let mut wanted = listened.take_wanted()?;
+    for path in removals::<P>(app, route, exchange, stored, wanted.take_removing()).await? {
+        wanted.remove(path);
+    }
+    for_event_messages::<P>(&mut wanted, for_messages, page, feedback, &cx)?;
+    let updated: Vec<ComponentPath> = wanted.updates().cloned().collect();
+    let root = built::<P>(page, &cx, Focus::Paths(&updated)).await?;
+    let recording = inspecting(app, exchange);
+    let rendering = Rendering {
+        mode: app.mode,
+        urls,
+        routes: &app.routes,
+        texts: &exchange.texts,
+        language: &exchange.language,
+        feedback,
+        page: PageContext::new(exchange, &app.routes, P::template()),
+        listeners: &app.ajax_listeners,
+        components: &app.component_listeners,
+        forward_panics: app.forward_panics,
+        poll: app.poll_interval,
+        lazy: None,
+        recording: recording.as_ref(),
+    };
+    tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
+        listener.render_started(info, Rendered::Ajax);
+    });
+    let answer = wanted.answer(root.as_ref(), page, &rendering)?;
+    let forms = app.head.forms(&rendering.page);
+    tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
+        listener.render_finished(info, Rendered::Ajax);
+    });
+    let Some(mut answer) = answer else {
+        return Ok(None);
+    };
+    // The application's head items and decorators, as on the page, so the page and its updates agree (#182).
+    answer.head = app
+        .head
+        .ajax(std::mem::take(&mut answer.head), route, app.mode, &forms)?;
+    // The page stays, so it makes the calls kept for the next page it shows, before the handler's (#63).
+    let mut calls = exchange.session.lock().take_calls();
+    calls.append(&mut answer.append);
+    answer.append = calls;
+    complete(&mut answer)?;
+    inspect::<P>(exchange, &page.state, recording.as_ref());
+    // What the debug bar shows of the page now, in development alone (#184).
+    if app.debug.is_some_and(|aids| aids.bar) {
+        answer.debug = Some(debug_sizes(exchange, size, made.1));
+        answer.figures = debug::Figure::shown(&app.debug_figures);
+        answer.rendered = recording.map(Recording::into_render);
+    }
+    if !app.ajax_listeners.is_empty() {
+        let settled = answer.head.clone();
+        for listener in &app.ajax_listeners {
+            listener.on_after_respond(&listened, &mut answer);
+        }
+        // What the listeners added is checked as the rest (#182), and where they send the browser as any redirect (#374).
+        answer.head = app
+            .head
+            .check(std::mem::take(&mut answer.head), &settled, app.mode, &forms)?;
+        if let Some(url) = answer.redirect.take() {
+            answer.redirect = Some(app.routes.sites().fit(&url)?);
+        }
+    }
+    if answer.redirect.is_none() && !answer.reload {
+        warn_unshown(feedback.messages());
+    }
+    Ok(Some((answer, root)))
+}
+
 /// Adds to `wanted` what the handler `asked` for by [handles](crate::Handle) (#1373), and gives `download` the path of
 /// the component whose resource it is (#1376): found in the tree of `page`, the page as the event leaves it, those that
 /// carry them nearest to the component that asked. `None` when one of those to render is the page's root: the whole
 /// page.
-fn by_handles<P: DataPage>(
+pub(super) fn by_handles<P: DataPage>(
     wanted: Wanted,
     asked: &ByHandle,
     download: Option<&mut Ordered>,
@@ -2143,7 +2363,7 @@ async fn presences<P: DataPage>(
 /// A form keeps its refused input within the room the state leaves (#379); should what it keeps still not fit, as when
 /// a form's error handler added long messages, the input is dropped, in `feedback` too, so the fields show empty, and
 /// the page answers with its messages. Only a state that passes the limit by itself is an error.
-fn seal<P: DataPage>(
+pub(super) fn seal<P: DataPage>(
     app: &Inner,
     route: &Route,
     state: &P::State,
@@ -2227,7 +2447,7 @@ pub(crate) fn failed(sealed: &[u8]) -> Result<Bytes> {
 /// The state, the feedback and what else the event that made it did, that [`seal`] stored; an error of kind
 /// [`Expired`](ErrorKind::Expired) when they belong to another page, no longer fit the page's state, or are of a
 /// newer format than this version of Bails reads (#233), which is logged once.
-fn open<P: DataPage>(app: &Inner, route: &Route, bytes: &[u8]) -> Result<Opened<P::State>> {
+pub(super) fn open<P: DataPage>(app: &Inner, route: &Route, bytes: &[u8]) -> Result<Opened<P::State>> {
     let opened = unseal::<P::State>(route.pattern(), bytes);
     if let Err(Unsealed::Newer(format)) = &opened
         && !app.newer_page_found.swap(true, Ordering::Relaxed)
@@ -2601,21 +2821,39 @@ async fn begun<P: DataPage>(
     built::<P>(page, &cx, Focus::Page).await
 }
 
-/// Renders a [stateless](DataPage::stateless) page (#1381), whose version `key` is not saved. One that writes an event
-/// all the same fails in development; in production it is logged, and saved and rendered as any other.
-async fn stateless<P: DataPage>(
+/// Whether page `P` starts no session and saves no version for a visit (#1381).
+fn is_stateless<P: DataPage>() -> bool {
+    P::stateless() || takes_stateless_events::<P>()
+}
+
+/// Whether page `P` takes events without a session (#1611).
+fn takes_stateless_events<P: DataPage>() -> bool {
+    P::stateless_events() != StatelessEvents::Refused
+}
+
+/// Renders a [stateless](DataPage::stateless) page (#1381), whose version `key` is not saved, with `feedback`. One that
+/// writes what only a stored page answers fails in development; in production it is logged, and saved and rendered as any
+/// other.
+pub(super) async fn unsaved<P: DataPage>(
     app: &Inner,
     route: &Route,
     exchange: &Exchange,
     page: Loaded<P::State, P::Data>,
     (key, seen): (&StateKey, &Kept),
+    mut feedback: Feedback,
     mark: &Mark,
 ) -> Result<Response<Body>> {
     let at = (key.instance, key.version);
-    let feedback = Feedback::new();
     let root = begun::<P>(app, route, exchange, at, &page).await?;
     let base = base_url::<P>(app, route, exchange, &page.state)?;
-    let urls = Urls::Stateless(StatelessUrls::new(&base));
+    let urls = Urls::Stateless(Box::new(StatelessUrls::of::<P>(
+        app,
+        route,
+        exchange,
+        &base,
+        at.0,
+        &page.state,
+    )?));
     let drawn = draw::<P>(
         app,
         route,
@@ -2636,12 +2874,16 @@ async fn stateless<P: DataPage>(
     tracing::error!("{broken}: it is stored as any other");
     exchange.session.lock().set_unstarted(false);
     exchange.session.mark_read();
-    let sealed = seal::<P>(app, route, &page.state, seen, &mut Feedback::new(), None)?;
+    let sealed = seal::<P>(app, route, &page.state, seen, &mut feedback, None)?;
     let size = sealed.len();
     let token = app.save(key, sealed).await?;
     tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
         listener.saved(info);
     });
+    if exchange.ajax {
+        // The page in the browser has no request token, which a stored one needs (#1611).
+        return app.redirect(exchange, &version_url(true, &base, token.as_str()));
+    }
     render::<P>(app, route, exchange, page, &token, (key, size), &feedback, mark).await
 }
 
@@ -2650,14 +2892,14 @@ enum Urls<'a> {
     /// Those of a version the store keeps.
     Kept(Box<PageUrls<'a>>),
     /// Those of a page that takes no events (#1381).
-    Stateless(StatelessUrls<'a>),
+    Stateless(Box<StatelessUrls<'a>>),
 }
 
 impl<'a> Urls<'a> {
     fn events(&self) -> &(dyn EventUrls + 'a) {
         match self {
             Self::Kept(urls) => &**urls,
-            Self::Stateless(urls) => urls,
+            Self::Stateless(urls) => &**urls,
         }
     }
 
@@ -2665,6 +2907,14 @@ impl<'a> Urls<'a> {
         match self {
             Self::Kept(urls) => Some(urls),
             Self::Stateless(_) => None,
+        }
+    }
+
+    /// The state token of the render's events; `None` when it takes none.
+    fn event_token(&self) -> Option<&str> {
+        match self {
+            Self::Kept(urls) => Some(&urls.events),
+            Self::Stateless(urls) => urls.written_token(),
         }
     }
 
@@ -2713,6 +2963,15 @@ fn draw<P: DataPage>(
     }
     warn_unshown(feedback.messages());
     let asked = cx.take_head();
+    // An Ajax event of a page without a session may be answered with the page itself (#1611).
+    let by_ajax =
+        exchange.ajax && exchange.parts.method == Method::POST && kept.is_none() && urls.events().takes_events();
+    let updated = match by_ajax {
+        true => app
+            .head
+            .ajax(asked.items().to_vec(), route, app.mode, &app.head.forms(&context))?,
+        false => Vec::new(),
+    };
     let head = app.head.page(asked, cx.written(), route, app.mode, exchange.nonce())?;
     let mut html_attributes = cx.take_html_attributes();
     let veil = cx.take_veil().or(app.veil).map(Veil::content);
@@ -2735,8 +2994,14 @@ fn draw<P: DataPage>(
         live_mark = mark;
     }
     // The calls kept for the next page the browser shows are this page's to make, once (#63).
-    let calls = exchange.session.lock().take_calls();
-    let socket = (app.push.sockets && (kept.is_some() || live_mark.is_some())).then(|| exchange.based(SOCKET_PATH));
+    let mut calls = exchange.session.lock().take_calls();
+    let append = match by_ajax {
+        true => std::mem::take(&mut calls),
+        false => Vec::new(),
+    };
+    // A socket takes events of a session's page alone (#1611).
+    let socketed = kept.is_some() || live_mark.is_some() && urls.event_token().is_none();
+    let socket = (app.push.sockets && socketed).then(|| exchange.based(SOCKET_PATH));
     let mark = kept.map_or(live_mark, |urls| signed_mark(app, exchange, urls, mark));
     // A page that switched the session guard off neither watches its session nor warns (#793).
     let guard = app.session_end.as_ref().filter(|_| kept.is_some() && !cx.unguarded());
@@ -2766,7 +3031,7 @@ fn draw<P: DataPage>(
     });
     let html = with_meta(
         html,
-        kept.map(|urls| urls.events.as_str()),
+        urls.event_token(),
         kept.and_then(PageUrls::stateful_url).as_deref(),
         kept.map(|urls| urls.request.as_str()),
         socket.as_deref(),
@@ -2785,12 +3050,27 @@ fn draw<P: DataPage>(
         app.base.as_ref(),
     );
     route.rendered(html.len());
+    if by_ajax {
+        let answer = AjaxResponse {
+            state: urls.events().state_token().map(str::to_owned),
+            url: Some(base.to_owned()),
+            head: updated,
+            page: Some(html),
+            append,
+            ..AjaxResponse::default()
+        };
+        return Ok(compressed_json(
+            &answer,
+            app.compression_of::<P>(),
+            &exchange.parts.headers,
+        ));
+    }
     let mut response = html_response(StatusCode::OK, html);
     let for_error = super::ShownError::of(&exchange.parts).is_some();
     exchange
         .session
         .page_answer()
-        .give(&mut response, for_error, kept.is_none());
+        .give(&mut response, for_error, urls.event_token().is_none());
     Ok(response)
 }
 
@@ -3325,6 +3605,19 @@ impl PageHandler for () {
         _: ComponentPath,
         _: Event,
         _: EventRender,
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        unreachable!("a route of the routes' tests")
+    }
+
+    fn stateless_event<'a>(
+        &'a self,
+        _: &'a Inner,
+        _: &'a Route,
+        _: &'a Exchange,
+        _: UrlParams<'a>,
+        _: (StatelessToken, StateToken),
+        _: ComponentPath,
+        _: Event,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         unreachable!("a route of the routes' tests")
     }

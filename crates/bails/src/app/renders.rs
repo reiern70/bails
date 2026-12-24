@@ -39,6 +39,7 @@ use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
+use super::pages::Outcome;
 use super::{Exchange, Inner};
 use crate::push::Timer;
 use crate::state::{RENDER_RANDOM_BITS, new_render_id, now_millis, random_bytes};
@@ -96,6 +97,12 @@ pub(crate) fn forgotten() -> Error {
     )
 }
 
+/// Whether the render `id` was made no further than `ttl` from now (#1611).
+pub(crate) fn is_in_time(id: u64, ttl: Duration) -> bool {
+    let ttl = u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX);
+    in_time(id >> RENDER_RANDOM_BITS, ttl, now_millis())
+}
+
 /// Whether a render made at `minted` is no further than `ttl` from `now`, before or after, all in milliseconds (#218).
 fn in_time(minted: u64, ttl: u64, now: u64) -> bool {
     minted.saturating_add(ttl) >= now && minted <= now.saturating_add(ttl)
@@ -118,6 +125,18 @@ pub(crate) struct Again {
     made: Option<StateToken>,
 }
 
+/// What becomes of an event without a session (#1611).
+pub(crate) enum Turn {
+    /// It runs, and what it did is noted under the version of this number.
+    Runs(u32),
+    /// It was sent before, and that one sent the browser to this address.
+    Went(String),
+    /// It was sent before, and answered with the page itself.
+    Answered,
+    /// It was sent before, and still runs.
+    Running,
+}
+
 /// What a render's first event made, found.
 pub(crate) enum Made {
     /// The version, with its token.
@@ -135,6 +154,8 @@ pub(crate) struct Unsaved {
     pub(crate) state: Bytes,
     pub(crate) render: RenderKey,
     pub(crate) token: StateToken,
+    /// How long the store keeps what the event made.
+    pub(crate) ttl: Duration,
 }
 
 /// Where the application spends the renders.
@@ -166,8 +187,13 @@ impl Inner {
         if !exchange.is_restarted() && !in_time(render.minted(), ttl, now_millis()) {
             return Err(forgotten());
         }
+        self.spend_for(render, self.state_ttl).await
+    }
+
+    /// Spends `render`, which is to be remembered for `ttl`, whenever it was made.
+    async fn spend_for(&self, render: RenderKey, ttl: Duration) -> Result<Spent> {
         Ok(match &self.renders {
-            Renders::Store => match self.store.spend(&render, self.state_ttl).await? {
+            Renders::Store => match self.store.spend(&render, ttl).await? {
                 Spend::First { version } => Spent::First(version),
                 Spend::Spent { token, .. } => Spent::Again(Again {
                     made: Some(token),
@@ -181,12 +207,12 @@ impl Inner {
                     Spent::Clashed
                 }
             },
-            Renders::Memory(renders) => match renders.spend(&render, self.state_ttl)? {
+            Renders::Memory(renders) => match renders.spend(&render, ttl)? {
                 Some(version) => Spent::First(version),
                 None => Spent::Again(Again { made: None, render }),
             },
             Renders::Shared(shared) => {
-                if shared.spend(&render, self.state_ttl).await? {
+                if shared.spend(&render, ttl).await? {
                     Spent::First(shared.numbers.next(&render)?)
                 } else {
                     Spent::Again(Again { made: None, render })
@@ -229,7 +255,60 @@ impl Inner {
             state,
             render,
             token,
+            ttl: self.state_ttl,
         });
+    }
+
+    /// Spends the render `id` of a page that takes events without a session (#1611), of the version `stored`, for as long
+    /// as such events run. The store keeps no state of the page: under the version's number goes a note of what the event
+    /// did, that it failed until it is [`answered_stateless`](Self::answered_stateless).
+    pub(crate) async fn spend_stateless(&self, exchange: &Exchange, stored: &StateKey, id: u64) -> Result<Turn> {
+        let render = RenderKey {
+            session: stored.session.clone(),
+            instance: stored.instance,
+            version: stored.version,
+            render: id,
+        };
+        let (version, render) = match self.spend_for(render.clone(), self.stateless_events_ttl).await? {
+            Spent::First(version) => (version, render),
+            Spent::Clashed => return Ok(Turn::Answered),
+            Spent::Again(again) => match self.made(exchange, &again).await? {
+                None => return Ok(Turn::Running),
+                Some(Made::Went(url)) => return Ok(Turn::Went(url)),
+                Some(Made::Version(_, made)) => match postcard::from_bytes(&made.state) {
+                    Ok(Outcome::Failed) => (made.key.version, again.render),
+                    Ok(Outcome::Went(url)) if !url.is_empty() => return Ok(Turn::Went(url)),
+                    _ => return Ok(Turn::Answered),
+                },
+            },
+        };
+        *exchange.unsaved.lock().unwrap_or_else(PoisonError::into_inner) = Some(Unsaved {
+            key: StateKey {
+                version,
+                ..stored.clone()
+            },
+            state: Bytes::new(),
+            render,
+            token: StateToken::new(""),
+            ttl: self.stateless_events_ttl,
+        });
+        self.detach(exchange);
+        Ok(Turn::Runs(version))
+    }
+
+    /// Notes that the event whose render the request [spent](Self::spend_stateless) is done: it sent the browser to `url`,
+    /// or, with none, answered with the page itself.
+    pub(crate) async fn answered_stateless(&self, exchange: &Exchange, url: Option<&str>) -> Result<()> {
+        let unsaved = exchange.unsaved.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let Some(unsaved) = unsaved else {
+            return Ok(());
+        };
+        let outcome = Outcome::Went(url.unwrap_or_default().to_owned());
+        let note =
+            postcard::to_allocvec(&outcome).map_err(|error| Error::internal("cannot encode the outcome", error))?;
+        let token = self.store.save(&unsaved.key, note.into(), unsaved.ttl).await?;
+        self.note_made(&unsaved.render, &token, url, unsaved.ttl).await;
+        Ok(())
     }
 
     /// Saves the version a render's first event made, `state` under `key`, which `went` sent the browser on from.
@@ -245,7 +324,7 @@ impl Inner {
         let unsaved = exchange.unsaved.lock().unwrap_or_else(PoisonError::into_inner).take();
         let token = self.save(key, state).await?;
         if let Some(unsaved) = unsaved {
-            self.note_made(&unsaved.render, &token, went).await;
+            self.note_made(&unsaved.render, &token, went, unsaved.ttl).await;
         }
         Ok(token)
     }
@@ -267,19 +346,19 @@ impl Inner {
             return Ok(None);
         };
         exchange.unsaved.lock().unwrap_or_else(PoisonError::into_inner).take();
-        self.note_made(&render, &kept, None).await;
+        self.note_made(&render, &kept, None, self.state_ttl).await;
         Ok(Some(kept))
     }
 
     /// Notes what the first event of `render` made, when the application keeps the spent renders: the version of
     /// `token`, which `went` sent the browser on from. A set that fails to note it is logged: the event's work is done,
     /// and a later event of the render waits for it, then goes to the page as it was.
-    async fn note_made(&self, render: &RenderKey, token: &StateToken, went: Option<&str>) {
+    async fn note_made(&self, render: &RenderKey, token: &StateToken, went: Option<&str>, ttl: Duration) {
         match &self.renders {
             Renders::Store => {}
             Renders::Memory(renders) => renders.made(render, token, went),
             Renders::Shared(shared) => {
-                if let Err(error) = shared.note(render, token, went, self.state_ttl).await {
+                if let Err(error) = shared.note(render, token, went, ttl).await {
                     tracing::warn!(
                         error = %error,
                         "what an event made could not be noted in the spent set (#198): a double submit of it waits, \
@@ -305,8 +384,8 @@ impl Inner {
                 return;
             }
         };
-        match self.save(&unsaved.key, failed).await {
-            Ok(token) => self.note_made(&unsaved.render, &token, None).await,
+        match self.store.save(&unsaved.key, failed, unsaved.ttl).await {
+            Ok(token) => self.note_made(&unsaved.render, &token, None, unsaved.ttl).await,
             Err(error) => tracing::warn!(
                 error = %error,
                 "the page's version, as it was, could not be saved for the event that failed"

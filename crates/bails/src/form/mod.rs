@@ -1416,13 +1416,18 @@ const RESERVED_NAMES: [&str; 2] = [STATE_FIELD, TOKEN_FIELD];
 /// Writes the state token of the render's events (#176) and the session's request token as the first fields of a form, hidden, so a browser
 /// without the JavaScript client posts them as the client does (#131): first, before any file of a
 /// `multipart/form-data` post, which the server takes only after the request token. Only the outermost form writes
-/// them, the one the browser submits, and only in a page, which has the tokens.
+/// them, the one the browser submits, and only in a page, which has the tokens; one that takes events without a session
+/// (#1611) has no request token.
 fn write_tokens(cx: &mut RenderContext<'_>) {
-    let (Some(state), Some(token)) = (cx.event_state_token(), cx.request_token()) else {
+    let Some(state) = cx.event_state_token().map(str::to_owned) else {
         return;
     };
-    let (state, token) = (state.to_owned(), token.to_owned());
-    for (name, value) in [(STATE_FIELD, state), (TOKEN_FIELD, token)] {
+    let token = cx.request_token().map(str::to_owned);
+    let fields = [(STATE_FIELD, Some(state)), (TOKEN_FIELD, token)];
+    for (name, value) in fields
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|value| (name, value)))
+    {
         let out = cx.out();
         out.markup("<input type=\"hidden\"");
         out.attribute("name", name);

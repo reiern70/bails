@@ -35,6 +35,38 @@ use crate::{
     Markup, Model, Params, RenderContext, ResourceContext, Result, SessionData, SessionGuard, WithChildren,
 };
 
+/// Whether a page takes events without a session and without a stored state (#1611), as [`Page::stateless_events`] says:
+/// a public search, a sign-in or a contact form, whose visit starts no session and stores nothing.
+///
+/// An event makes the page's state again with [`init`](Page::init), from its URL's parameters, through the page's
+/// access, the application's access rule and the page listeners, and runs its handler on it. After an Ajax event the
+/// parameters are those [`params`](Page::params) gave for the state it left. When the answer has messages to show, a
+/// refused form's among them, the page renders in the answer itself; otherwise the browser goes to the page's URL. A
+/// handler that writes to the session starts one.
+///
+/// No session's token guards the events: the browser must say, in `Sec-Fetch-Site`, `Origin` or `Referer`, that a page of
+/// the application sent them, and they bring a token signed for the page, which runs one event, for as long as
+/// [`AppBuilder::stateless_events_ttl`](crate::AppBuilder::stateless_events_ttl) says. A link followed without the
+/// JavaScript client runs only in the session it was written in, or, written without one, while there is none; else it
+/// opens the page anew. A submit sent twice runs once, whatever the form says of it
+/// ([`SentTwice`]).
+///
+/// The page takes no file field, topic, lazy panel, resource of a component nor download a handler orders: they need a
+/// stored page, and such a render or event fails as in a [stateless](Page::stateless) page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StatelessEvents {
+    /// It takes none.
+    #[default]
+    Refused,
+    /// What an event leaves is kept in the page's URL, by [`params`](Page::params), which must give them for every
+    /// state. What they do not hold is lost.
+    KeptInUrl,
+    /// What an event leaves in the state is shown in its answer, then lost, but for what [`params`](Page::params) gives,
+    /// if anything: the next event starts from the page's URL again.
+    Lost,
+}
+
 /// A page without data, mounted at a URL with [`AppBuilder::mount`](crate::AppBuilder::mount).
 ///
 /// A fresh visit to the page's URL makes its state with [`init`](Self::init), from the URL's parameters alone, so the
@@ -118,6 +150,12 @@ pub trait Page: Send + Sync + 'static {
     /// Whether the page takes no events (#1381), as [`DataPage::stateless`]: `false` by default.
     fn stateless() -> bool {
         false
+    }
+
+    /// Whether the page takes events without a session or a stored state (#1611): see [`StatelessEvents`]. A page that
+    /// does is [stateless](Self::stateless) besides.
+    fn stateless_events() -> StatelessEvents {
+        StatelessEvents::Refused
     }
 
     /// What the page adds to the application's Content Security Policy for itself, and who may frame it (#1592), asked
@@ -299,9 +337,15 @@ pub trait DataPage: Send + Sync + 'static {
     ///
     /// A render that writes the URL of an event or of a component's resource, or subscribes to a topic, fails in
     /// [`Development`](crate::Mode::Development), naming the component; in production it is logged, and the page is
-    /// stored as any other.
+    /// stored as any other. A page whose [`stateless_events`](Self::stateless_events) says so takes events all the same.
     fn stateless() -> bool {
         false
+    }
+
+    /// Whether the page takes events without a session or a stored state (#1611): see [`StatelessEvents`]. A page that
+    /// does is [stateless](Self::stateless) besides.
+    fn stateless_events() -> StatelessEvents {
+        StatelessEvents::Refused
     }
 
     /// What the page adds to the application's Content Security Policy for itself, and who may frame it (#1592), asked
@@ -339,6 +383,10 @@ impl<P: Page> DataPage for P {
 
     fn stateless() -> bool {
         P::stateless()
+    }
+
+    fn stateless_events() -> StatelessEvents {
+        P::stateless_events()
     }
 
     fn policy() -> PagePolicy {

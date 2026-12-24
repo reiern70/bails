@@ -1266,6 +1266,12 @@ pub trait EventUrls: Send + Sync {
         None
     }
 
+    /// The [file grant](Self::file_grant) for the component at `path`, for an error to name it. By default the file grant.
+    fn file_grant_at(&self, path: &ComponentPath, control: &str, limits: &str) -> Option<String> {
+        let _ = path;
+        self.file_grant(control, limits)
+    }
+
     /// The grant that lets the events of the form at `form`, and of what is inside it, bring as much as `limits`, as
     /// the form writes them (#1584): signed for the page's mount and its session. `None` by default, outside a page.
     fn form_grant(&self, form: &str, limits: &str) -> Option<String> {
@@ -1279,6 +1285,13 @@ pub trait EventUrls: Send + Sync {
     fn push_token(&self, topic: &Topic) -> Option<String> {
         let _ = topic;
         None
+    }
+
+    /// The [push token](Self::push_token) for the component at `path`, for an error to name it. By default the push
+    /// token.
+    fn push_token_at(&self, path: &ComponentPath, topic: &Topic) -> Option<String> {
+        let _ = path;
+        self.push_token(topic)
     }
 }
 
@@ -2569,7 +2582,7 @@ impl<'r> RenderContext<'r> {
     /// The name of the control of the file field named `name`, which takes files within `limits` (#177):
     /// `<name>~<grant>`, its grant signed for the page and its session; `name` alone outside a page.
     pub(crate) fn file_control_name(&self, name: &str, limits: &crate::form::FileLimits) -> String {
-        match self.urls.file_grant(name, &limits.encode()) {
+        match self.urls.file_grant_at(&self.path, name, &limits.encode()) {
             Some(grant) => format!("{name}{}{grant}", crate::form::GRANT_SEPARATOR),
             None => name.to_owned(),
         }
@@ -2614,7 +2627,7 @@ impl<'r> RenderContext<'r> {
     /// [`ComponentExt::subscribe`](crate::ComponentExt::subscribe) does: the page gets the pushes to the topic while
     /// the element is on it. `None` outside a page, as in tests of components.
     pub fn push_token(&self, topic: &Topic) -> Option<String> {
-        self.urls.push_token(topic)
+        self.urls.push_token_at(&self.path, topic)
     }
 
     /// The bookmarkable URL of page `P` with `params` (#159), for the component to write into its markup, as a

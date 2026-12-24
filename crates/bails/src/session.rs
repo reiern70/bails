@@ -1782,6 +1782,11 @@ impl Closing {
     pub(crate) fn ended(&self) -> Option<&SessionId> {
         self.ended.as_ref()
     }
+
+    /// Whether the store keeps the session once the request is done.
+    pub(crate) fn kept(&self) -> bool {
+        self.kept
+    }
 }
 
 impl Sessions {

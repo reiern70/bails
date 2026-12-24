@@ -113,6 +113,7 @@ mod scrollbar;
 mod session_end;
 mod showcase;
 mod socket;
+mod stateless_events;
 mod submit;
 mod suspend_calls;
 mod table;

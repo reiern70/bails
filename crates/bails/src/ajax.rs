@@ -408,6 +408,11 @@ pub struct AjaxResponse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prepend: Vec<Call>,
 
+    /// The HTML of the whole page, whose `<body>` the browser's becomes before the updates, with its title: only for a
+    /// page that takes events [without a session](crate::DataPage::stateless_events) (#1611).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+
     /// The components to replace, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub updates: Vec<Update>,
@@ -524,6 +529,7 @@ impl Default for AjaxResponse {
             mark: None,
             head: Vec::new(),
             prepend: Vec::new(),
+            page: None,
             updates: Vec::new(),
             removals: Vec::new(),
             labels: BTreeMap::new(),

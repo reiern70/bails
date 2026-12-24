@@ -600,6 +600,15 @@ pub(crate) fn claimed(session: &SessionId) -> SessionId {
     ))
 }
 
+/// The session a store keeps the spent renders of the page `instance` under, which takes events without a session
+/// (#1611): `stateless-` and a hash of the instance, of a form no session's id has.
+pub(crate) fn stateless(instance: InstanceId) -> SessionId {
+    SessionId(format!(
+        "stateless-{}",
+        digest(b"bails stateless page\0", &instance.0.to_string())
+    ))
+}
+
 /// 32 hexadecimal digits of a SHA-256 of `purpose` and `text`.
 fn digest(purpose: &[u8], text: &str) -> String {
     use sha2::{Digest, Sha256};

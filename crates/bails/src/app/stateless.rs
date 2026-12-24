@@ -1,22 +1,94 @@
-//! The URLs of a page that takes no events (#1381).
+//! Pages that start no session and store no state: those that take no events (#1381), and those whose events make the
+//! page again from its URL (#1611).
+
+use std::any::type_name;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use http::Response;
 
 use super::document::NoEvents;
+use super::pages::{
+    Asked, Opens, Updating, base_url, by_handles, first_version, keep_for_next, load, sent, tell, unsaved, updated,
+};
+use super::push::Mark;
+use super::renders::{forgotten, is_in_time, new_render};
+use super::routes::{EVENT_PARAM, MountId, Route, STATE_PARAM, push_param};
+use super::security::{self, AnswerLinkKeys, LINK_NONCE_LEN, LinkKeys, MAX_STATELESS_PARAMS, StatelessToken};
+use super::url_params::Written;
+use super::{Exchange, Inner, compressed_json};
+use crate::ajax::{Call, LINK_KEY_SEPARATOR};
 use crate::component::EventUrls;
-use crate::push::Topic;
-use crate::{ComponentPath, Error, ErrorKind};
+use crate::event::Requested;
+use crate::form::{Feedback, Message};
+use crate::hooks::Kept;
+use crate::lifecycle::EventInfo;
+use crate::push::{Audience, Push, Topic};
+use crate::state::try_random_bytes;
+use crate::{
+    Body, ComponentPath, DataPage, Error, ErrorKind, Event, InstanceId, Loaded, Mode, PageContext, Result, SessionKey,
+    StatelessEvents, StoredState,
+};
 
-/// Has the page's URL alone, and keeps what was first asked besides it, which only a stored page answers.
+/// The key of no session, which none has: what a page without a session signs its links and its forms' limits for.
+pub(super) fn no_session() -> SessionKey {
+    SessionKey::new(String::new())
+}
+
+/// Has the page's URL, and those of its events when it takes them without a session, and keeps what was first asked
+/// besides them, which only a stored page answers.
 pub(super) struct StatelessUrls<'a> {
     base: &'a str,
     asked: NoEvents,
+    events: Option<Events>,
+}
+
+/// What the URLs of the events of a render of a page without a session are written from (#1611).
+struct Events {
+    secret: [u8; 32],
+    mount: MountId,
+    token: String,
+    links: LinkKeys,
+    nonce: [u8; LINK_NONCE_LEN],
+    /// The keys of the render's links, made at the first.
+    answer_links: OnceLock<AnswerLinkKeys>,
+    /// Whether the render wrote the token or the URL of an event, so its answer is good for one browser alone.
+    written: AtomicBool,
 }
 
 impl<'a> StatelessUrls<'a> {
-    pub(super) fn new(base: &'a str) -> Self {
-        Self {
+    /// The URLs of a render of `state`, of the page `instance` at `base`.
+    pub(super) fn of<P: DataPage>(
+        app: &Inner,
+        route: &Route,
+        exchange: &Exchange,
+        base: &'a str,
+        instance: InstanceId,
+        state: &P::State,
+    ) -> Result<Self> {
+        let events = match P::stateless_events() {
+            StatelessEvents::Refused => None,
+            _ => {
+                let mount = route.mount_id();
+                let params = params_part::<P>(app, route, state)?;
+                Some(Events {
+                    secret: app.secret,
+                    mount,
+                    token: security::stateless_token(&app.secret, mount, instance, new_render(), &params),
+                    links: app.stateless_link_keys(exchange, instance),
+                    nonce: try_random_bytes().map_err(|error| {
+                        Error::internal("the operating system gave no random bytes for the answer", error)
+                    })?,
+                    answer_links: OnceLock::new(),
+                    written: AtomicBool::new(false),
+                })
+            }
+        };
+        Ok(Self {
             base,
             asked: NoEvents::default(),
-        }
+            events,
+        })
     }
 
     /// The error of a component of the page `name` that asked for what only a stored page answers, if one did.
@@ -27,36 +99,375 @@ impl<'a> StatelessUrls<'a> {
             format!("{asked}, but the page `{name}` says it is stateless"),
         ))
     }
+
+    /// The state token of the render's events, when it wrote one.
+    pub(super) fn written_token(&self) -> Option<&str> {
+        self.events
+            .as_ref()
+            .filter(|events| events.written.load(Ordering::Relaxed))
+            .map(|events| events.token.as_str())
+    }
+
+    /// What the events' URLs are written from, which the render now holds.
+    fn writing(&self) -> Option<&Events> {
+        let events = self.events.as_ref()?;
+        events.written.store(true, Ordering::Relaxed);
+        Some(events)
+    }
 }
 
 impl EventUrls for StatelessUrls<'_> {
     fn event_url(&self, path: &ComponentPath, event: &str) -> String {
-        self.asked.event_url(path, event)
+        if self.writing().is_none() {
+            return self.asked.event_url(path, event);
+        }
+        let mut url = self.base.to_owned();
+        push_param(&mut url, EVENT_PARAM, &[path.as_ref(), ".", event]);
+        url
+    }
+
+    fn link_url(&self, path: &ComponentPath, event: &str) -> String {
+        let Some(events) = self.writing() else {
+            return self.asked.event_url(path, event);
+        };
+        let mut url = self.base.to_owned();
+        push_param(&mut url, STATE_PARAM, &[&events.token]);
+        push_param(&mut url, EVENT_PARAM, &[path.as_ref(), ".", event]);
+        url.push(LINK_KEY_SEPARATOR);
+        events
+            .answer_links
+            .get_or_init(|| events.links.of_answer(&events.nonce))
+            .write_key(path.as_ref(), event, &mut url);
+        url
     }
 
     fn resource_url(&self, path: &ComponentPath, name: &str) -> String {
         self.asked.resource_url(path, name)
     }
 
+    fn state_token(&self) -> Option<&str> {
+        self.events.as_ref().map(|events| events.token.as_str())
+    }
+
+    fn event_state_token(&self) -> Option<&str> {
+        self.writing().map(|events| events.token.as_str())
+    }
+
     fn takes_events(&self) -> bool {
-        false
+        self.events.is_some()
     }
 
     fn page_url(&self) -> &str {
         self.base
     }
 
-    fn file_grant(&self, control: &str, _limits: &str) -> Option<String> {
+    fn file_grant(&self, control: &str, limits: &str) -> Option<String> {
+        self.file_grant_at(&ComponentPath::root(), control, limits)
+    }
+
+    fn file_grant_at(&self, path: &ComponentPath, control: &str, _limits: &str) -> Option<String> {
         self.asked
             .0
-            .get_or_init(|| format!("the file field `{control}` takes files"));
+            .get_or_init(|| format!("the file field `{control}`, the component `{path}`, takes files"));
         None
     }
 
+    fn form_grant(&self, form: &str, limits: &str) -> Option<String> {
+        let events = self.writing()?;
+        Some(security::form_grant(
+            &events.secret,
+            &no_session(),
+            events.mount,
+            form,
+            limits,
+        ))
+    }
+
     fn push_token(&self, topic: &Topic) -> Option<String> {
+        self.push_token_at(&ComponentPath::root(), topic)
+    }
+
+    fn push_token_at(&self, path: &ComponentPath, topic: &Topic) -> Option<String> {
         self.asked
             .0
-            .get_or_init(|| format!("a component subscribes to the topic {topic:?}"));
+            .get_or_init(|| format!("the component `{path}` subscribes to the topic {topic:?}"));
         None
     }
+}
+
+/// The parameters' part of the state token of a render of `state` (#1611): those [`DataPage::params`] gives, sealed when
+/// the page's URLs are.
+fn params_part<P: DataPage>(app: &Inner, route: &Route, state: &P::State) -> Result<String> {
+    let Some(params) = P::params(state) else {
+        if P::stateless_events() == StatelessEvents::KeptInUrl {
+            let error = Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the page `{}` says that its URL keeps what its events leave, but its `params` gives none",
+                    type_name::<P>()
+                ),
+            );
+            if app.mode == Mode::Development {
+                return Err(error);
+            }
+            tracing::error!("{error}: what its events leave is lost");
+        }
+        return Ok(security::params_part(None));
+    };
+    let params = Written::of(&params)
+        .map_err(|error| Error::internal(format!("cannot write the parameters of `{}`", route.pattern()), error))?
+        .encoded();
+    let part = match app.routes.sealed_push_params(route, &params) {
+        Some(sealed) => format!("x{sealed}"),
+        None => security::params_part(Some(&params)),
+    };
+    if part.len() > MAX_STATELESS_PARAMS {
+        return Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "the parameters of `{}` take more than the {MAX_STATELESS_PARAMS} bytes the events of a page without a \
+                 session carry",
+                route.pattern()
+            ),
+        ));
+    }
+    Ok(part)
+}
+
+impl Inner {
+    /// What the state `token` of an event of the page at `route`, which takes events without a session, names (#1611); an
+    /// error of kind [`Expired`](ErrorKind::Expired) for one of another page, or made too long ago.
+    pub(super) fn read_stateless(&self, route: &Route, token: &str) -> Result<StatelessToken> {
+        let read = security::read_stateless_token(&self.secret, route.mount_id(), token)
+            .ok_or_else(|| Error::new(ErrorKind::Expired, "the state token is not one of the page's"))?;
+        if !is_in_time(read.render, self.stateless_events_ttl) {
+            return Err(forgotten());
+        }
+        Ok(read)
+    }
+
+    /// The keys of the links of the page `instance`, which takes events without a session (#1611): for the session the
+    /// browser has once it got the answer, or for none.
+    pub(super) fn stateless_link_keys(&self, exchange: &Exchange, instance: InstanceId) -> LinkKeys {
+        let starts = || {
+            let mut session = exchange.session.lock();
+            // The page that is rendered makes these: they start no session.
+            let calls = session.take_calls();
+            let starts = self
+                .sessions
+                .closing(&session, true)
+                .is_ok_and(|closing| closing.kept());
+            session.keep_calls(calls);
+            starts
+        };
+        if exchange.new_session() && !starts() {
+            return LinkKeys::new(&self.secret, &no_session(), instance);
+        }
+        exchange.session.link_keys(instance)
+    }
+}
+
+/// What an event of a page without a session did (#1611), for its answer.
+pub(super) struct Handled<P: DataPage> {
+    /// The page as the event found it, which no store keeps.
+    pub(super) stored: StoredState,
+    pub(super) page: Loaded<P::State, P::Data>,
+    pub(super) seen: Kept,
+    /// Whether the page's data was loaded again after the event.
+    pub(super) fresh: Option<Mark>,
+    pub(super) target: ComponentPath,
+    pub(super) event: Event,
+    pub(super) feedback: Feedback,
+    pub(super) rejected: bool,
+    /// Whether the event changed the language or the style the page renders in.
+    pub(super) renders_anew: bool,
+    pub(super) redirect: Option<String>,
+    pub(super) opens: Option<Box<dyn Opens>>,
+    pub(super) destination: Option<String>,
+    pub(super) closes_popup: bool,
+    pub(super) requested: Option<Requested>,
+    /// The calls the components made as the page was made again.
+    pub(super) made_calls: Vec<Call>,
+    /// The calls the handler made.
+    pub(super) kept_calls: Vec<Call>,
+    pub(super) pushes: Vec<(Audience, Push)>,
+    pub(super) orders_download: bool,
+    pub(super) compression: Option<crate::Compression>,
+}
+
+/// Answers an event of page `P`, which takes them without a session (#1611): by sending the browser where the handler
+/// did, by updating the page, by sending the browser to the page's URL, or, when that would lose what there is to show,
+/// with the page itself.
+pub(super) async fn answer<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    handled: Handled<P>,
+) -> Result<Response<Body>> {
+    let Handled {
+        stored,
+        mut page,
+        seen,
+        fresh,
+        target,
+        event,
+        mut feedback,
+        rejected,
+        renders_anew,
+        redirect,
+        opens,
+        destination,
+        closes_popup,
+        requested,
+        made_calls,
+        kept_calls,
+        pushes,
+        orders_download,
+        compression,
+    } = handled;
+    if orders_download {
+        return Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "the handler of `{}` on `{target}` orders a download, which needs a session, but the page `{}` takes \
+                 events without one",
+                event.name(),
+                type_name::<P>()
+            ),
+        ));
+    }
+    if rejected {
+        // A form refused its input after writing some of it: the state goes back.
+        page = Loaded::new(super::pages::open::<P>(app, route, &stored.state)?.0, page.into_data());
+    }
+    let changed = super::pages::seal::<P>(app, route, &page.state, &seen, &mut feedback, None)? != stored.state;
+    let at = (stored.key.instance, stored.key.version);
+    tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
+        listener.event_handled(info, &EventInfo::new(&target, event.name(), false), changed);
+    });
+
+    if let Some(mut url) = redirect {
+        if let Some(opens) = opens {
+            // The page opened is a stored one, of a session.
+            exchange.session.lock().set_unstarted(false);
+            url = super::pages::version_url(exchange.ajax, &url, opens.open(app, exchange).await?.as_str());
+        }
+        keep_for_next(exchange, &url, kept_calls, destination);
+        app.completing(exchange).await?;
+        app.answered_stateless(exchange, Some(&url)).await?;
+        app.push_all(pushes);
+        return match closes_popup {
+            true => app.close_popup(exchange, &url),
+            false => app.redirect(exchange, &url),
+        };
+    }
+
+    let base = base_url::<P>(app, route, exchange, &page.state)?;
+    let anew = renders_anew || exchange.session.lock().moved();
+    // What the page's URL alone would not show.
+    let lost = !feedback.tells_nothing()
+        || !kept_calls.is_empty()
+        || changed && (P::stateless_events() == StatelessEvents::Lost || P::params(&page.state).is_none());
+    app.completing(exchange).await?;
+    let kept = renders_anew || !lost;
+    app.answered_stateless(exchange, kept.then_some(base.as_str())).await?;
+    app.push_all(pushes);
+    if exchange.ajax {
+        let Asked {
+            wanted,
+            by_handle,
+            visits,
+            for_messages,
+        } = Asked::of(requested.filter(|_| !anew), rejected)?;
+        let cx = || PageContext::new(exchange, &app.routes, P::template());
+        if let Some(wanted) = wanted {
+            if fresh.is_none() {
+                page = load::<P>(page.state, &cx()).await?;
+            }
+            if let Some(wanted) = by_handles::<P>(wanted, &by_handle, None, &page, &cx())? {
+                let urls = StatelessUrls::of::<P>(app, route, exchange, &base, at.0, &page.state)?;
+                let updating = Updating {
+                    stored: &stored,
+                    made: at,
+                    size: 0,
+                    target: &target,
+                    event: event.name(),
+                    feedback: &feedback,
+                    urls: &urls,
+                };
+                let asked = (wanted, visits, for_messages);
+                let answer = updated::<P>(app, route, exchange, &page, asked, updating, |answer| {
+                    answer.state = urls.state_token().map(str::to_owned);
+                    answer.url = Some(base.clone());
+                    Ok(())
+                })
+                .await?;
+                if let Some(broken) = urls.broken(type_name::<P>()) {
+                    return Err(broken);
+                }
+                if let Some((answer, _)) = answer {
+                    let compression = compression.unwrap_or_else(|| app.compression_of::<P>());
+                    return Ok(compressed_json(&answer, compression, &exchange.parts.headers));
+                }
+            }
+        }
+    }
+    if kept {
+        return app.redirect(exchange, &base);
+    }
+    {
+        let mut session = exchange.session.lock();
+        session.keep_calls(made_calls);
+        session.keep_calls(kept_calls);
+    }
+    whole::<P>(app, route, exchange, (at.0, page.state, seen), feedback).await
+}
+
+/// Answers an event sent twice, which runs nothing, with the page as its URL makes it and the warning `key` (#1611).
+pub(super) async fn warned<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    (page, seen): (Loaded<P::State, P::Data>, Kept),
+    calls: Vec<Call>,
+    key: &'static str,
+) -> Result<Response<Body>> {
+    exchange.session.lock().keep_calls(calls);
+    let mut feedback = Feedback::new();
+    feedback.push(Message::page_warning(key));
+    feedback.reword(&exchange.texts, &exchange.language, &exchange.locale)?;
+    whole::<P>(
+        app,
+        route,
+        exchange,
+        (InstanceId::generate(), page.state, seen),
+        feedback,
+    )
+    .await
+}
+
+/// The page of `state` with `feedback`, its data loaded anew, as the answer to an event.
+async fn whole<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    (instance, state, seen): (InstanceId, P::State, Kept),
+    feedback: Feedback,
+) -> Result<Response<Body>> {
+    let mark = app.hub.mark();
+    let going = std::sync::Mutex::new(None);
+    let page_url = exchange.page_url();
+    let cx = PageContext::new(exchange, &app.routes, P::template()).showing(crate::page::Going {
+        to: &going,
+        page_url: &page_url,
+        base: exchange.base_path.as_ref(),
+        route,
+        itself: None,
+    });
+    let page = load::<P>(state, &cx).await?;
+    if let Some(url) = sent(&going) {
+        return app.redirect(exchange, &url);
+    }
+    let key = first_version(exchange, instance);
+    unsaved::<P>(app, route, exchange, page, (&key, &seen), feedback, &mark).await
 }
