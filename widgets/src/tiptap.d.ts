@@ -5,12 +5,17 @@ declare module 'tiptap' {
 
 	/** A node or a mark of ProseMirror, as the module reads them. */
 	interface PmNode {
-		readonly type: { readonly name: string };
+		readonly type: {
+			readonly name: string;
+			readonly spec: { readonly tableRole?: string };
+			create(attrs: Attributes, content: PmNode[], marks: readonly unknown[]): PmNode;
+		};
 		readonly attrs: Attributes;
 		readonly textContent: string;
 		readonly content: { readonly size: number };
 		readonly isTextblock: boolean;
 		readonly isText: boolean;
+		readonly isLeaf: boolean;
 		readonly text?: string;
 		readonly nodeSize: number;
 		readonly marks: readonly PmMark[];
@@ -54,6 +59,7 @@ declare module 'tiptap' {
 		setSelection(selection: unknown): Transaction;
 		insertText(text: string, from?: number, to?: number): Transaction;
 		delete(from: number, to: number): Transaction;
+		replaceWith(from: number, to: number, content: unknown): Transaction;
 		setNodeMarkup(position: number, type: undefined, attributes: Attributes): Transaction;
 		scrollIntoView(): Transaction;
 	}

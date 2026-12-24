@@ -213,8 +213,8 @@ impl RichTextFeature {
             Self::HorizontalRule => policy.allow_elements(&["hr"]),
             Self::Table => policy
                 .allow_elements(&["table", "thead", "tbody", "tr", "th", "td"])
-                .allow_attribute("colspan", Values::Matching(number), &["th", "td"])
-                .allow_attribute("rowspan", Values::Matching(number), &["th", "td"])
+                .allow_attribute("colspan", Values::Matching(columns_spanned), &["th", "td"])
+                .allow_attribute("rowspan", Values::Matching(rows_spanned), &["th", "td"])
                 .allow_attribute("colwidth", Values::Matching(widths), &["th", "td"])
                 .allow_attribute("class", align(), &["th", "td"]),
             Self::Image => policy
@@ -264,6 +264,18 @@ fn digits(text: &str, max: usize) -> bool {
 
 fn number(value: &str) -> bool {
     digits(value, 6)
+}
+
+/// The most columns and the most rows a cell spans, as HTML says: a browser reads more as these (#1668).
+pub(crate) const MOST_COLUMNS_SPANNED: u64 = 1000;
+pub(crate) const MOST_ROWS_SPANNED: u64 = 65_534;
+
+fn columns_spanned(value: &str) -> bool {
+    number(value) && value.parse().is_ok_and(|columns: u64| columns <= MOST_COLUMNS_SPANNED)
+}
+
+fn rows_spanned(value: &str) -> bool {
+    number(value) && value.parse().is_ok_and(|rows: u64| rows <= MOST_ROWS_SPANNED)
 }
 
 fn widths(value: &str) -> bool {

@@ -19,6 +19,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   feedback of every Ajax answer by themselves (#1528); the rich text editor takes features of the page's own, with
   menus and tools (#1228).
 
+- **A table of huge spans no longer freezes the rich text editor (#1668).** When the tables of a text ask for over
+  50,000 cells more than they have, the editor takes the spans out of those that ask for too many, and keeps only the
+  content of a table whose rows still fall too far short of its widest. The server keeps a `colspan` of 1,000 and
+  a `rowspan` of 65,534 at most, as HTML does.
+
 ## 0.1.0 (2026-12-23)
 
 The first release of Bails, a server-side component framework for Rust built on the ideas of Apache Wicket: plain HTML
