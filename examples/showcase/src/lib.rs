@@ -17,6 +17,8 @@ mod double_submit;
 mod downloads;
 mod dropdown;
 mod errors;
+#[cfg(test)]
+mod event_loads;
 mod forms;
 mod frame;
 mod grid_options;

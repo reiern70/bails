@@ -7,8 +7,8 @@ use antilia_widgets::table::{DOWNLOAD, TableData, TableState};
 use antilia_widgets::{Clipboard, ClipboardOptions, CopyOn, Placement, font_awesome};
 use bails::model::Constant;
 use bails::{
-    Component, ComponentExt, DataPage, EventContext, Form, Handle, InState, Label, Loaded, PageContext, Result, lens,
-    template,
+    Component, ComponentExt, ComponentPath, DataPage, EventContext, Form, Handle, InState, Label, Loaded, PageContext,
+    Result, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -116,6 +116,11 @@ impl DataPage for BeanGridPage {
                 .load_with_footer(&UserRecords::shared(), grid.users.table(), &UsersFooter, cx)
                 .await?,
         })
+    }
+
+    async fn load_for_event(grid: &BeanGrid, target: &ComponentPath, cx: &PageContext<'_>) -> Result<Option<Shown>> {
+        let users = grid.options.rows_for_event(&grid.users, "users", target, cx).await?;
+        Ok(users.map(|users| Shown { users }))
     }
 
     fn build(page: &View) -> Box<dyn Component<View>> {

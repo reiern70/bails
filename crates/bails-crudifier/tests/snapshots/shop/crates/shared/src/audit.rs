@@ -5,7 +5,7 @@ use antilia_widgets::crud::{Columns, Crud, CrudState, ReadOnly};
 use antilia_widgets::fields;
 use antilia_widgets::table::{Column, TableData};
 use bails::data::{Filters, InRequest};
-use bails::{Component, DataPage, InState, Loaded, PageContext, lens, template};
+use bails::{Component, ComponentPath, DataPage, InState, Loaded, PageContext, lens, template};
 use bails_sqlx::records::{AuditEntry, SqlCrud, audit_log_table};
 use sqlx::postgres::PgPool;
 
@@ -70,6 +70,15 @@ impl DataPage for Page {
         Ok(Shown {
             rows: state.crud.rows(&RECORDS, PER_PAGE, cx).await?,
         })
+    }
+
+    async fn load_for_event(
+        state: &State,
+        target: &ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> bails::Result<Option<Shown>> {
+        let rows = state.crud.rows_for_event(&RECORDS, PER_PAGE, "crud", target, cx).await?;
+        Ok(rows.map(|rows| Shown { rows }))
     }
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {

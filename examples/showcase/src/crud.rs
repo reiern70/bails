@@ -28,8 +28,8 @@ use antilia_widgets::{Autocomplete, DatePicker, Dropdown, Tabs, fields};
 use bails::data::{CrudProvider, Filters, Groups, Identifiable, InRequest, Searched};
 use bails::form::{Range, ValidationError};
 use bails::{
-    Args, Component, ComponentExt, Container, DataPage, EachChild, EventContext, InState, Keyed, Lens, Link, Loaded,
-    Markup, PageContext, RenderContext, Result, TextField, lens, template,
+    Args, Component, ComponentExt, ComponentPath, Container, DataPage, EachChild, EventContext, InState, Keyed, Lens,
+    Link, Loaded, Markup, PageContext, RenderContext, Result, TextField, lens, template,
 };
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
@@ -138,6 +138,7 @@ impl Component<View> for ChangesLine {
 }
 
 /// What the page loads for each request: the page of each tab's table.
+#[derive(Default)]
 pub struct Shown {
     /// The users of the page shown.
     pub customers: TableData<Customer>,
@@ -379,6 +380,37 @@ impl DataPage for CrudPage {
             product_groups: shop.products.groups(&PRODUCTS, cx).await?,
             warehouses: TableData::default(),
         })
+    }
+
+    async fn load_for_event(shop: &Shop, target: &ComponentPath, cx: &PageContext<'_>) -> Result<Option<Shown>> {
+        let customers = shop
+            .customers
+            .rows_for_event(&CUSTOMERS, PER_PAGE, "tabs:users:crud", target, cx)
+            .await?;
+        if let Some(customers) = customers {
+            return Ok(Some(Shown {
+                customers,
+                ..Shown::default()
+            }));
+        }
+        let orders = shop
+            .orders
+            .rows_for_event(&ORDERS, PER_PAGE, "tabs:orders:crud", target, cx)
+            .await?;
+        if let Some(orders) = orders {
+            return Ok(Some(Shown {
+                orders,
+                ..Shown::default()
+            }));
+        }
+        let products = shop
+            .products
+            .rows_for_event(&PRODUCTS, PER_PAGE, "tabs:products:crud", target, cx)
+            .await?;
+        Ok(products.map(|products| Shown {
+            products,
+            ..Shown::default()
+        }))
     }
 
     fn build(page: &View) -> Box<dyn Component<View>> {

@@ -71,6 +71,17 @@ impl DataPage for Page {
         })
     }
 
+    async fn load_for_event(
+        state: &State,
+        target: &bails::ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> bails::Result<Option<Shown>> {
+        let rows = state.crud.rows_for_event(&RECORDS, PER_PAGE, "crud", target, cx).await?;
+        Ok(rows.map(|rows| Shown {
+            rows,
+        }))
+    }
+
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {
         Box::new(View {
             layout: shop_admin_shared::layout::layout(),
@@ -241,6 +252,29 @@ pub mod by_language_id {
                     .detail_rows(&RECORDS, PER_PAGE, &shop_admin_shared::public::language::RECORDS, key.as_ref(), cx)
                     .await?,
             })
+        }
+
+        async fn load_for_event(
+            state: &State,
+            target: &bails::ComponentPath,
+            cx: &PageContext<'_>,
+        ) -> bails::Result<Option<Shown>> {
+            let key = master(state);
+            let rows = state
+                .crud
+                .detail_rows_for_event(
+                    &RECORDS,
+                    PER_PAGE,
+                    &shop_admin_shared::public::language::RECORDS,
+                    key.as_ref(),
+                    "crud",
+                    target,
+                    cx,
+                )
+                .await?;
+            Ok(rows.map(|rows| Shown {
+                rows,
+            }))
         }
 
         fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {

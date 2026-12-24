@@ -13,9 +13,9 @@ use antilia_widgets::{
 };
 use bails::form::{Email, ValidationError};
 use bails::{
-    Answer, Args, BoxFuture, CheckBox, Component, ComponentExt, Container, DataPage, Download, DownloadMode,
-    EventContext, Form, Handle, InState, Label, Lens, Link, ListView, Loaded, PageContext, Result, TextField,
-    TrustedHtml, lens, template,
+    Answer, Args, BoxFuture, CheckBox, Component, ComponentExt, ComponentPath, Container, DataPage, Download,
+    DownloadMode, EventContext, Form, Handle, InState, Label, Lens, Link, ListView, Loaded, PageContext, Result,
+    TextField, TrustedHtml, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -103,6 +103,7 @@ pub struct Listed {
     pub chosen: bool,
 }
 
+#[derive(Default)]
 pub struct Shown {
     pub contacts: TableData<Contact>,
     /// How many contacts there are, whatever the filter.
@@ -305,6 +306,17 @@ impl DataPage for AddressBookPage {
                 .and_then(|id| changes.get(id))
                 .map(|(_, contact)| contact.shown()),
         })
+    }
+
+    async fn load_for_event(book: &AddressBook, target: &ComponentPath, cx: &PageContext<'_>) -> Result<Option<Shown>> {
+        let contacts = book
+            .contacts
+            .rows_for_event(&Contacts, PER_PAGE, "split:second:contacts", target, cx)
+            .await?;
+        Ok(contacts.map(|contacts| Shown {
+            contacts,
+            ..Shown::default()
+        }))
     }
 
     fn build(page: &View) -> Box<dyn Component<View>> {
