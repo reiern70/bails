@@ -3943,7 +3943,9 @@ impl Inner {
         if !security::is_same_origin(&exchange.parts, &self.origins) {
             return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
         }
-        let form = self.read_form(&exchange.parts, body).await?;
+        // Only what the copy needs, whatever else the body holds (#1674).
+        let body = self.read_form_within(&exchange.parts, body, self.body_limit).await?;
+        let form = first_fields(&body, &[FORK_FIELD, TAB_FIELD, TOKEN_FIELD, STATE_FIELD]);
         let field = |name: &str| form.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str());
         if field(FORK_FIELD) != Some("1") {
             return Err(Failure::method_not_allowed("GET, HEAD"));
@@ -3988,10 +3990,16 @@ impl Inner {
         let submitted = match multipart::boundary(&exchange.parts)? {
             Some(boundary) => self.read_multipart(exchange, body, boundary, &ceilings).await?,
             None => {
-                let (fields, body) = self.read_form_within(&exchange.parts, body, ceilings.body).await?;
+                let body = self.read_form_within(&exchange.parts, body, ceilings.body).await?;
+                let fields = if self.is_proven(page, route, exchange, query, &body) {
+                    form_urlencoded::parse(&body).into_owned().collect()
+                } else {
+                    // What the refusal below reads, and nothing of the other fields (#1674).
+                    first_fields(&body, &[TAB_FIELD, STATE_FIELD, TOKEN_FIELD])
+                };
                 multipart::Submitted {
                     brought: Brought {
-                        body,
+                        body: body.len(),
                         ..Brought::default()
                     },
                     ..multipart::Submitted::form(fields)
@@ -4116,31 +4124,40 @@ impl Inner {
         answered.map_err(|failure| failure.brought(brought.as_deref()))
     }
 
-    /// The fields of a form body; none when the body is not a form.
-    async fn read_form<B>(&self, parts: &Parts, body: B) -> Result<Vec<(String, String)>, Failure>
-    where
-        B: http_body::Body<Data = Bytes> + Send + 'static,
-        B::Error: Into<BoxError>,
-    {
-        Ok(self.read_form_within(parts, body, self.body_limit).await?.0)
+    /// Whether the event whose form is `body` brings what [`event`](Self::event) asks before it runs: the session's
+    /// request token, or the state token of a page that takes events without a session. Asked of the bytes, before their
+    /// fields are taken apart, as many short ones take some forty times the memory of the body (#1674).
+    fn is_proven(
+        &self,
+        page: &dyn pages::PageHandler,
+        route: &Route,
+        exchange: &Exchange,
+        query: &[(String, String)],
+        body: &[u8],
+    ) -> bool {
+        let fields = first_fields(body, &[STATE_FIELD, TOKEN_FIELD]);
+        let field = |name: &str| find_field(&fields, name);
+        let state = field(STATE_FIELD).or_else(|| find_field(query, STATE_PARAM));
+        if let Some(token) = state.filter(|token| security::is_stateless_token(token))
+            && page.takes_stateless_events()
+        {
+            return security::is_own_page(&exchange.parts, &self.origins) && self.read_stateless(route, token).is_ok();
+        }
+        !exchange.new_session()
+            && field(TOKEN_FIELD)
+                .is_some_and(|token| security::is_request_token(&self.secret, &exchange.session_id(), token))
     }
 
-    /// The fields of a form body of at most `limit` bytes, and its bytes; none when the body is not a form.
-    async fn read_form_within<B>(
-        &self,
-        parts: &Parts,
-        body: B,
-        limit: usize,
-    ) -> Result<(Vec<(String, String)>, usize), Failure>
+    /// The bytes of a form body of at most `limit` bytes; none when the body is not a form.
+    async fn read_form_within<B>(&self, parts: &Parts, body: B, limit: usize) -> Result<Bytes, Failure>
     where
         B: http_body::Body<Data = Bytes> + Send + 'static,
         B::Error: Into<BoxError>,
     {
         if !is_form(parts) {
-            return Ok((Vec::new(), 0));
+            return Ok(Bytes::new());
         }
-        let body = self.unread(parts, body).whole(limit as u64).await?;
-        Ok((form_urlencoded::parse(&body).into_owned().collect(), body.len()))
+        Ok(self.unread(parts, body).whole(limit as u64).await?)
     }
 
     /// The most the request of an event for `target` may bring, before its body is read (#1584): the application's
@@ -4593,6 +4610,25 @@ pub(crate) fn is_form(parts: &Parts) -> bool {
         .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/x-www-form-urlencoded"))
 }
 
+/// The first field of each of `names` in the form `body`, and nothing of the others.
+fn first_fields(body: &[u8], names: &[&str]) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = Vec::with_capacity(names.len());
+    for (name, value) in form_urlencoded::parse(body) {
+        if names.contains(&&*name) && find_field(&found, &name).is_none() {
+            found.push((name.into_owned(), value.into_owned()));
+            if found.len() == names.len() {
+                break;
+            }
+        }
+    }
+    found
+}
+
+/// The value of the first of `fields` named `name`.
+fn find_field<'f>(fields: &'f [(String, String)], name: &str) -> Option<&'f str> {
+    fields.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str())
+}
+
 /// Whether the request's `Accept` takes HTML, as a browser's navigation does; `*/*` alone, as `fetch` sends, does not.
 fn accepts_html(headers: &http::HeaderMap) -> bool {
     headers
@@ -4722,6 +4758,17 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn the_first_field_of_a_name_is_found_among_many() {
+        let body = b"a&a&_ta%62=one&_tab=two&b=3&_token=t+1";
+        assert_eq!(
+            first_fields(body, &["_tab", "_token", "_state"]),
+            [("_tab".into(), "one".into()), ("_token".into(), "t 1".into())]
+        );
+        assert!(first_fields(body, &["_state"]).is_empty());
+        assert!(first_fields(b"", &["_state"]).is_empty());
     }
 
     #[test]
