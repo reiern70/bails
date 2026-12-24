@@ -18,7 +18,7 @@ use crate::request_body::{BodyStream, Taken, check_encoding};
 use crate::resource::{Arrived, Asked, TOKEN_HEADER};
 use crate::{
     Answer, Body, BoxFuture, Callers, ComponentPath, ContentHash, Error, ErrorKind, Params, Resource, ResourceBody,
-    ResourceContext, Result, StateToken,
+    ResourceContext, Result, StateToken, StoredState,
 };
 
 /// A mounted resource type, with its types erased, so the routes can hold resources of any type.
@@ -235,6 +235,9 @@ impl Inner {
         if name == crate::lazy::LAZY_RESOURCE {
             return self.lazy(page, route, exchange, query, target).await;
         }
+        if name == crate::lazy::LAZY_READY_RESOURCE {
+            return self.lazy_ready(page, route, exchange, query, target).await;
+        }
         let methods = &[Method::GET, Method::POST];
         if !takes(methods, &parts.method) {
             return Err(Failure::method_not_allowed(allow(methods)));
@@ -293,6 +296,43 @@ impl Inner {
         query: &[(String, String)],
         target: ComponentPath,
     ) -> Result<Response<Body>, Failure> {
+        let (stored, token) = self.lazy_version(exchange, query).await?;
+        Ok(page.lazy(self, route, exchange, stored, token, target).await?)
+    }
+
+    /// Answers the request that asks which of a page's lazy panels have their content ready (#1588), as
+    /// [`lazy`](Self::lazy) does that for a content: the panel at `target` and those the query's
+    /// [`LAZY_READY_FIELD`](crate::lazy::LAZY_READY_FIELD)s name. It does not renew the session.
+    async fn lazy_ready(
+        &self,
+        page: &dyn PageHandler,
+        route: &Route,
+        exchange: &Exchange,
+        query: &[(String, String)],
+        target: ComponentPath,
+    ) -> Result<Response<Body>, Failure> {
+        exchange.session.lock().leave_time();
+        let mut targets = vec![target];
+        for (_, path) in query.iter().filter(|(name, _)| name == crate::lazy::LAZY_READY_FIELD) {
+            if targets.len() == crate::lazy::LAZY_READY_PANELS {
+                return Err(Error::new(ErrorKind::BadRequest, "the request asks for too many lazy panels").into());
+            }
+            targets.push(
+                ComponentPath::parse(path)
+                    .map_err(|_| Error::new(ErrorKind::BadRequest, "the request names no lazy panel"))?,
+            );
+        }
+        let (stored, _) = self.lazy_version(exchange, query).await?;
+        Ok(page.lazy_ready(self, route, exchange, stored, targets).await?)
+    }
+
+    /// The version of the page's state that a request of its lazy panels names in the query's `s`, and its token, once
+    /// the request was checked: a `GET` by the client, from the page's own site.
+    async fn lazy_version(
+        &self,
+        exchange: &Exchange,
+        query: &[(String, String)],
+    ) -> Result<(StoredState, StateToken), Failure> {
         let methods = &[Method::GET];
         if !takes(methods, &exchange.parts.method) {
             return Err(Failure::method_not_allowed(allow(methods)));
@@ -317,7 +357,7 @@ impl Inner {
         {
             return Err(Error::new(ErrorKind::Forbidden, "the state token is of another page").into());
         }
-        Ok(page.lazy(self, route, exchange, stored, token, target).await?)
+        Ok((stored, token))
     }
 
     /// Checks what a request that changes things from the application's pages needs before anything of its body: that
