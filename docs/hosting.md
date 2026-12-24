@@ -30,6 +30,20 @@ before this page.
   lags by more than the span of a page's last 64 renders has its renders of that page refused, and the page reloads,
   never runs an event twice.
 
+## The connections to the database and to Redis
+
+They carry the states, the sessions and a password, and by default they may go in the clear (#1671). On one machine, or a
+network of the application's own, that may do. Across any other, turn on the feature `tls` of `bails-sqlx` or
+`bails-redis`, and have the URL ask for it:
+
+- PostgreSQL: `postgres://shop@db.example.com/shop?sslmode=verify-full`.
+- MySQL and MariaDB: `mysql://shop@db.example.com/shop?ssl-mode=VERIFY_IDENTITY`.
+- Redis: `rediss://user:password@redis.example.com:6380`, with two `s`.
+
+These connect only to a server whose certificate is for that host and signed by an authority the system trusts, or by the
+one `sslrootcert` (`ssl-ca` for MySQL) names; for Redis, `SSL_CERT_FILE`. The default of a database's URL, `prefer`,
+goes on in the clear when it is told that there is no TLS, and `require` encrypts without checking who answers.
+
 ## Rolling deploys
 
 While a deploy replaces the servers, a page rendered by a server of the new version sends its next request to one of

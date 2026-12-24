@@ -18,6 +18,31 @@
 //! # }
 //! ```
 //!
+//! # TLS
+//!
+//! `redis://` sends the states, the sessions and the password in the clear: it is for a Redis on the same machine or on a
+//! network of the application's own. Over any other network, use TLS (#1671): the Cargo feature `tls`, and a URL that
+//! starts with `rediss://`, with two `s`:
+//!
+//! ```toml
+//! bails-redis = { version = "0.1", features = ["tls"] }
+//! ```
+//!
+//! ```no_run
+//! # async fn example() -> bails::Result<()> {
+//! let store = bails_redis::RedisStore::connect("rediss://user:password@redis.example.com:6380").await?;
+//! # let _ = store;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! The server's certificate must be for the host the URL names, and signed by an authority the system trusts, or one of
+//! the file the variable `SSL_CERT_FILE` names. Without the feature, connecting to such a URL is an error, never a
+//! connection in the clear.
+//!
+//! The cryptography is `ring`'s. An application that builds `rustls` with another one too, such as `aws-lc-rs`, chooses
+//! one before it connects, with `rustls::crypto::CryptoProvider::install_default`, or `rustls` panics.
+//!
 //! # The keys
 //!
 //! For a session `<session>`, with the prefix `bails`:
@@ -398,8 +423,8 @@ impl<C> fmt::Debug for RedisStore<C> {
 }
 
 impl RedisStore<ConnectionManager> {
-    /// A store on one Redis node, at `url` (such as `redis://127.0.0.1:6379` or `rediss://` with TLS), through a
-    /// connection that reconnects by itself.
+    /// A store on one Redis node, at `url`, such as `redis://127.0.0.1:6379`, through a connection that reconnects by
+    /// itself. With the feature `tls`, a `rediss://` URL connects [with TLS](crate#tls); without it, it is an error.
     pub async fn connect(url: impl IntoConnectionInfo) -> bails::Result<Self> {
         let client = redis::Client::open(url).map_err(cannot_connect)?;
         let connection = ConnectionManager::new(client).await.map_err(cannot_connect)?;
@@ -408,7 +433,8 @@ impl RedisStore<ConnectionManager> {
 }
 
 impl RedisStore<ClusterConnection> {
-    /// A store on a Redis cluster, which it finds through `nodes`: one or more of its nodes' URLs.
+    /// A store on a Redis cluster, which it finds through `nodes`: one or more of its nodes' URLs, all `rediss://` for
+    /// [TLS](crate#tls).
     pub async fn connect_cluster<T: IntoConnectionInfo>(nodes: impl IntoIterator<Item = T>) -> bails::Result<Self> {
         let client = ClusterClient::new(nodes).map_err(cannot_connect)?;
         let connection = client.get_async_connection().await.map_err(cannot_connect)?;

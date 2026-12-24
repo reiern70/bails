@@ -15,6 +15,9 @@ categories = ["web-programming", "database"]
 sqlite = ["sqlx/sqlite"]
 postgres = ["sqlx/postgres"]
 mysql = ["sqlx/mysql"]
+# TLS to PostgreSQL, MySQL and MariaDB (#1671), trusting the certificates the system does. Without it a URL that asks for
+# TLS is refused, and one that says nothing connects in the clear.
+tls = ["sqlx/tls-rustls-ring-native-roots"]
 # The tests against PostgreSQL, MySQL and MariaDB in Docker, through testcontainers: not run in CI.
 containers = ["postgres", "mysql", "uuid", "dep:testcontainers-modules"]
 # Records keyed by a `uuid::Uuid` column (#911).
@@ -40,7 +43,7 @@ bails-test.workspace = true
 http.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-util", "net"] }
 
 [[test]]
 name = "containers"
@@ -51,4 +54,4 @@ workspace = true
 
 # docs.rs documents every driver.
 [package.metadata.docs.rs]
-features = ["sqlite", "postgres", "mysql", "uuid", "chrono"]
+features = ["sqlite", "postgres", "mysql", "tls", "uuid", "chrono"]

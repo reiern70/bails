@@ -37,6 +37,28 @@
 //! The store uses the application's own connection pool ([`DatabaseStore::new`]), or opens one
 //! ([`DatabaseStore::connect`]). `sqlx` comes re-exported, so the pool is of the same version.
 //!
+//! # TLS
+//!
+//! **By default the connection to PostgreSQL, MySQL and MariaDB may be in the clear** (#1671): `sqlx` then asks for TLS
+//! only where the build has it, and goes on without it when the server, or anyone on the way, says it has none. That
+//! suits a database on the same machine, not one across a network. There, turn on the Cargo feature `tls` and have the URL
+//! ask for it:
+//!
+//! ```toml
+//! bails-sqlx = { version = "0.1", features = ["postgres", "tls"] }
+//! ```
+//!
+//! | PostgreSQL's `?sslmode=` | MySQL's `?ssl-mode=` | Connects |
+//! |---|---|---|
+//! | `prefer`, the default | `PREFERRED`, the default | in the clear without the feature, or when the server has no TLS |
+//! | `require` | `REQUIRED` | with TLS or not at all, whoever the server is |
+//! | `verify-full` | `VERIFY_IDENTITY` | with TLS, to the host the URL names alone, by its certificate |
+//!
+//! Use the last one, as in `postgres://shop@db.example.com/shop?sslmode=verify-full`: only it keeps out a server that
+//! passes for the database. The certificate must be signed by an authority the system trusts, or by the one in the file
+//! `sslrootcert` names (`ssl-ca` for MySQL). Without the feature, a URL with either of the last two is an error, never a
+//! connection in the clear.
+//!
 //! # The tables
 //!
 //! The states are kept in one table, `bails_state` unless the application names another ([`DatabaseStore::table`]):
@@ -442,7 +464,7 @@ impl<D: Dialect> DatabaseStore<D> {
     }
 
     /// A store on a pool of its own, opened with `sqlx`'s defaults for `url`, such as
-    /// `postgres://user:password@host/database`.
+    /// `postgres://user:password@host/database`. Across a network, the URL asks for TLS: see [the crate](crate#tls).
     pub async fn connect(url: &str) -> bails::Result<Self> {
         let pool = Pool::connect(url)
             .await

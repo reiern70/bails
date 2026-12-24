@@ -39,7 +39,7 @@ const DEPENDENCIES: [(&str, &str); 10] = [
     ("serde_json", "\"1\""),
     (
         "sqlx",
-        "{ version = \"0.8\", default-features = false, features = [\"chrono\", \"derive\", \"json\", \"postgres\", \"runtime-tokio\", \"rust_decimal\", \"uuid\"] }",
+        "{ version = \"0.8\", default-features = false, features = [\"chrono\", \"derive\", \"json\", \"postgres\", \"runtime-tokio\", \"rust_decimal\", \"tls-rustls-ring-native-roots\", \"uuid\"] }",
     ),
     (
         "tokio",

@@ -21,6 +21,12 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   long as something waited for it, the access rule was not asked again, so it kept getting pushes after its right was
   taken away or its session ended. While a check is on its way, what waits stays; a session that is gone gets nothing of
   it.
+- **TLS to the database and to Redis (#1671)**: `bails-sqlx` and `bails-redis` have the feature `tls`. Until now neither
+  could use it: `rediss://`, which the documentation named, was an error, and so was a database's `sslmode=require`, while
+  a URL that said nothing connected in the clear, as it still may. **To do** for a database across a network: turn the
+  feature on, and use `sslmode=verify-full` (`ssl-mode=VERIFY_IDENTITY` for MySQL) or `rediss://`. The Crudifier and the
+  applications it generates for PostgreSQL and MySQL have it built in; one generated before gets it with
+  `cargo bails admin --update`.
 - The guide reads as one site, with a search: `docs/` is an mdBook, with a start page by where the reader comes from
   (#33). New pages: forms and validation, sessions and signing in, and deploying a first application.
 - **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and

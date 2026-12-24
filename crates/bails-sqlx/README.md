@@ -8,4 +8,7 @@ On SQLite and PostgreSQL it also reads and writes an application's records in on
 of them at a time, searched and sorted, and each inserted, updated and deleted at the version it was read at, within
 what the user may see, with every value bound as a parameter.
 
+With the feature `tls`, it connects to PostgreSQL, MySQL and MariaDB with TLS: across a network, have the URL ask for it,
+with `?sslmode=verify-full` or `?ssl-mode=VERIFY_IDENTITY`.
+
 [The repository](https://github.com/reiern70/bails) · Licensed under the Apache License, Version 2.0.
