@@ -48,7 +48,7 @@ its issue. The first version, built in the milestone
 - htmx with a template engine is good enough for many.
 - Wicket itself is a niche in Java.
 - It is a one-person project, so trust depends on documentation, examples and steady releases. Today there are the
-  README, the API documentation, [Bails for Wicket developers](for-wicket-developers.md),
+  README, a [tutorial](tutorial.md), the API documentation, [Bails for Wicket developers](for-wicket-developers.md),
   [Bails and Apache Wicket](comparison.md), [Layouts](layouts.md), [Reusing components](reusing-components.md),
   [the CRUD panel](crud.md), [the Ajax protocol](ajax-protocol.md), [the benchmarks](benchmarks.md) and the
   [examples](../examples/), each with its tests; one release, 0.1.0, and its [changelog](../CHANGELOG.md).
