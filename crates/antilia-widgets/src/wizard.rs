@@ -120,6 +120,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use bails::form::{FeedbackPanel, FormHandler, FormPart, Submitter, ValidationError, Validator, validate_within};
 use bails::{
@@ -132,6 +133,7 @@ use crate::assets;
 use crate::button::ButtonVariant;
 use crate::icon::Icon;
 use crate::look::{self, Look, Part, WidgetLook};
+use crate::shared::visible;
 
 /// The id of the wizard's form, its child.
 const FORM: &str = "form";
@@ -612,14 +614,35 @@ struct Step<'a, S> {
     markup: &'static Markup,
 }
 
+/// Where a wizard's steps are.
+#[derive(Clone)]
+struct Steps<'a> {
+    /// The markup of the wizard's element, which holds them.
+    markup: &'a Markup,
+    /// The path of the element of the step shown, below which each is configured, when the wizard's is known.
+    body: Option<Arc<ComponentPath>>,
+}
+
+impl<'a> Steps<'a> {
+    /// The steps in `markup`, of the wizard at `wizard`.
+    fn new(markup: &'a Markup, wizard: Option<&ComponentPath>) -> Self {
+        let body = wizard.and_then(|wizard| wizard.child(FORM).and_then(|form| form.child(BODY)).ok());
+        Self {
+            markup,
+            body: body.map(Arc::new),
+        }
+    }
+}
+
 impl<S, C: Children<S>> Wizard<S, C> {
     /// The steps shown, in the order of the markup.
-    fn steps<'a>(&'a self, markup: &Markup, state: &S) -> Vec<Step<'a, S>> {
-        markup
+    fn steps<'a>(&'a self, among: &Steps<'_>, state: &S) -> Vec<Step<'a, S>> {
+        among
+            .markup
             .children()
             .filter_map(|child| {
                 let component = self.children.get(child.id())?;
-                component.is_visible(state).then_some(Step {
+                visible(component, among.body.as_deref(), child.id(), state).then_some(Step {
                     key: child.id(),
                     component,
                     markup: child,
@@ -638,22 +661,22 @@ impl<S, C: Children<S>> Wizard<S, C> {
     }
 
     /// The place of the step shown, and how many steps are shown.
-    fn place(&self, markup: &Markup, state: &S) -> Option<(usize, usize)> {
-        let steps = self.steps(markup, state);
+    fn place(&self, among: &Steps<'_>, state: &S) -> Option<(usize, usize)> {
+        let steps = self.steps(among, state);
         self.current(&steps, state).map(|current| (current, steps.len()))
     }
 
     /// The step shown, and whether it is the last.
-    fn shown<'a>(&'a self, markup: &Markup, state: &S) -> Option<(Step<'a, S>, bool)> {
-        let mut steps = self.steps(markup, state);
+    fn shown<'a>(&'a self, among: &Steps<'_>, state: &S) -> Option<(Step<'a, S>, bool)> {
+        let mut steps = self.steps(among, state);
         let current = self.current(&steps, state)?;
         let last = current + 1 == steps.len();
         Some((steps.swap_remove(current), last))
     }
 
     /// The keys of the steps before the one shown.
-    fn before(&self, markup: &Markup, state: &S) -> Vec<&'static str> {
-        let steps = self.steps(markup, state);
+    fn before(&self, among: &Steps<'_>, state: &S) -> Vec<&'static str> {
+        let steps = self.steps(among, state);
         let current = self.current(&steps, state).unwrap_or(0);
         steps[..current].iter().map(|step| step.key).collect()
     }
@@ -667,8 +690,8 @@ impl<S, C: Children<S>> Wizard<S, C> {
     }
 
     /// Whether the step shown shows `button`: as the step says, or else the wizard's buttons.
-    fn shows(&self, button: WizardButton, markup: &Markup, state: &S) -> bool {
-        let steps = self.steps(markup, state);
+    fn shows(&self, button: WizardButton, among: &Steps<'_>, state: &S) -> bool {
+        let steps = self.steps(among, state);
         let Some(current) = self.current(&steps, state) else {
             return false;
         };
@@ -685,8 +708,8 @@ impl<S, C: Children<S>> Wizard<S, C> {
     }
 
     /// Whether `button` is enabled on the step shown: it has something to do, and the step lets it.
-    fn enables(&self, button: WizardButton, markup: &Markup, state: &S) -> bool {
-        let steps = self.steps(markup, state);
+    fn enables(&self, button: WizardButton, among: &Steps<'_>, state: &S) -> bool {
+        let steps = self.steps(among, state);
         let Some(current) = self.current(&steps, state) else {
             return false;
         };
@@ -699,15 +722,15 @@ impl<S, C: Children<S>> Wizard<S, C> {
     }
 
     /// The button Enter presses on the step shown.
-    fn default_button(&self, markup: &Markup, state: &S) -> Option<WizardButton> {
+    fn default_button(&self, among: &Steps<'_>, state: &S) -> Option<WizardButton> {
         [WizardButton::Next, WizardButton::Finish]
             .into_iter()
-            .find(|button| self.shows(*button, markup, state) && self.enables(*button, markup, state))
+            .find(|button| self.shows(*button, among, state) && self.enables(*button, among, state))
     }
 
     /// The own buttons of the step shown, each with the step's key.
-    fn own_shown(&self, markup: &Markup, state: &S) -> Vec<(&str, &OwnButton<S>)> {
-        match self.shown(markup, state) {
+    fn own_shown(&self, among: &Steps<'_>, state: &S) -> Vec<(&str, &OwnButton<S>)> {
+        match self.shown(among, state) {
             Some((step, _)) => self.own_of(step.key).collect(),
             None => Vec::new(),
         }
@@ -733,12 +756,14 @@ impl<S, C: Children<S>> Wizard<S, C> {
     }
 
     /// Runs the handler of the change of step, if the step shown is no longer `from`.
-    fn tell_step(&self, markup: &Markup, from: &str, state: &mut S, cx: &mut EventContext<'_>) {
+    fn tell_step(&self, among: &Steps<'_>, from: &str, state: &mut S, cx: &mut EventContext<'_>) {
         let Some(handler) = &self.on_step_changed else {
             return;
         };
+        // The step shown, and what the input changed, may be what the configure steps hang on.
+        bails::configure::forget();
         if let Some(to) = self
-            .shown(markup, state)
+            .shown(among, state)
             .map(|(step, _)| step.key)
             .filter(|to| *to != from)
         {
@@ -774,8 +799,8 @@ impl<S, C: Children<S>> Wizard<S, C> {
 
     /// The texts the wizard shows from its own scope: the titles of the steps up to the one shown, and its own
     /// buttons'.
-    fn texts(&self, markup: &Markup, state: &S, cx: &RenderContext<'_>) -> Result<Texts> {
-        let steps = self.steps(markup, state);
+    fn texts(&self, among: &Steps<'_>, state: &S, cx: &RenderContext<'_>) -> Result<Texts> {
+        let steps = self.steps(among, state);
         let Some(current) = self.current(&steps, state) else {
             return Ok(Texts::default());
         };
@@ -854,13 +879,14 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for Wizard<S, C> {
                 ),
             ));
         }
-        let texts = self.texts(markup, state, cx)?;
+        let steps = Steps::new(markup, Some(cx.path()));
+        let texts = self.texts(&steps, state, cx)?;
         if !self.dialog {
             self.look.mark(state, cx);
             cx.append_attribute("class", "antilia-wizard-host", " ");
             cx.open_tag(markup);
         }
-        let form = WizardForm::new(self, markup, texts);
+        let form = WizardForm::new(self, &steps, texts);
         cx.render_child(FORM, &form, form_markup(self.position, self.dialog), state)?;
         if !self.dialog {
             cx.close_tag(markup);
@@ -875,8 +901,9 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for Wizard<S, C> {
 
     fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
         (id == FORM).then(|| {
+            let steps = Steps::new(markup, bails::configure::path_of(markup).as_ref());
             Child::owned(
-                Box::new(WizardForm::new(self, markup, Texts::default())),
+                Box::new(WizardForm::new(self, &steps, Texts::default())),
                 form_markup(self.position, self.dialog),
             )
         })
@@ -888,7 +915,8 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for Wizard<S, C> {
         _state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
-        let form = WizardForm::new(self, markup, Texts::default());
+        let steps = Steps::new(markup, bails::configure::path_of(markup).as_ref());
+        let form = WizardForm::new(self, &steps, Texts::default());
         visit(FORM, Child::borrowed(&form, form_markup(self.position, self.dialog)))
     }
 
@@ -942,25 +970,27 @@ impl<S, C: Children<S>> Children<S> for Parts<'_, S, C> {
 /// The wizard's form, made anew for each render and each event, as the step shown asks.
 struct WizardForm<'a, S, C> {
     wizard: &'a Wizard<S, C>,
-    /// The markup of the wizard's element, which holds the steps.
-    steps: &'a Markup,
+    steps: Steps<'a>,
     form: Form<S, Parts<'a, S, C>>,
 }
 
 impl<'a, S, C: Children<S>> WizardForm<'a, S, C> {
-    fn new(wizard: &'a Wizard<S, C>, steps: &'a Markup, texts: Texts) -> Self {
+    fn new(wizard: &'a Wizard<S, C>, steps: &Steps<'a>, texts: Texts) -> Self {
         let trail = |place| Trail {
             wizard,
-            steps,
+            steps: steps.clone(),
             place,
             titles: texts.titles.clone(),
         };
         let in_title = wizard.trail == TrailPosition::InTitle && texts.titles.len() > 1;
         Self {
             wizard,
-            steps,
+            steps: steps.clone(),
             form: Form::new(Parts {
-                default: DefaultButton { wizard, steps },
+                default: DefaultButton {
+                    wizard,
+                    steps: steps.clone(),
+                },
                 before: trail(Place::Before),
                 title: Text {
                     text: texts.titles.last().cloned().unwrap_or_default(),
@@ -969,13 +999,20 @@ impl<'a, S, C: Children<S>> WizardForm<'a, S, C> {
                 },
                 after: trail(Place::After),
                 feedback: FeedbackPanel::within_parent(),
-                body: Body { wizard, steps },
+                body: Body {
+                    wizard,
+                    steps: steps.clone(),
+                },
                 own: OwnButtons {
                     wizard,
-                    steps,
+                    steps: steps.clone(),
                     texts: texts.own,
                 },
-                buttons: WizardButton::ALL.map(|kind| Button { wizard, steps, kind }),
+                buttons: WizardButton::ALL.map(|kind| Button {
+                    wizard,
+                    steps: steps.clone(),
+                    kind,
+                }),
             }),
         }
     }
@@ -989,7 +1026,7 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for WizardForm<'_, S, C> {
         if self.wizard.dialog
             && self
                 .wizard
-                .place(self.steps, state)
+                .place(&self.steps, state)
                 .is_some_and(|(current, _)| current > 0)
         {
             cx.set_attribute("data-modified", "true");
@@ -1035,7 +1072,9 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for WizardForm<'_, S, C> {
 impl<S, C: Children<S>> FormHandler<S> for WizardForm<'_, S, C> {
     /// The validators of the step shown; on the last step, those of every step shown.
     fn validate(&self, state: &S, cx: &PageContext<'_>) -> Vec<ValidationError> {
-        let steps = self.wizard.steps(self.steps, state);
+        // The fields wrote their input since the steps were configured.
+        bails::configure::forget();
+        let steps = self.wizard.steps(&self.steps, state);
         let Some(current) = self.wizard.current(&steps, state) else {
             return Vec::new();
         };
@@ -1049,7 +1088,9 @@ impl<S, C: Children<S>> FormHandler<S> for WizardForm<'_, S, C> {
 
     /// Finish before the last step checks the steps up to the one shown: those after it are optional.
     fn validate_for(&self, button: Option<&str>, state: &S, cx: &PageContext<'_>) -> Vec<ValidationError> {
-        let steps = self.wizard.steps(self.steps, state);
+        // The fields wrote their input since the steps were configured.
+        bails::configure::forget();
+        let steps = self.wizard.steps(&self.steps, state);
         match self.wizard.current(&steps, state) {
             Some(current) if button == Some(WizardButton::Finish.id()) && current + 1 < steps.len() => {
                 let checked: Vec<&str> = steps[..=current].iter().map(|step| step.key).collect();
@@ -1117,7 +1158,7 @@ enum Place {
 /// The trail of the steps before the one shown, each a link back to it, and the step shown.
 struct Trail<'a, S, C> {
     wizard: &'a Wizard<S, C>,
-    steps: &'a Markup,
+    steps: Steps<'a>,
     place: Place,
     titles: Vec<String>,
 }
@@ -1127,7 +1168,7 @@ impl<'a, S, C: Children<S>> Trail<'a, S, C> {
         TrailParts {
             crumbs: Crumbs {
                 wizard: self.wizard,
-                steps: self.steps,
+                steps: self.steps.clone(),
                 titles: self.titles.clone(),
             },
             current: Text {
@@ -1156,7 +1197,7 @@ impl<S, C: Children<S>> Component<S> for Trail<'_, S, C> {
         at == self.place
             && self
                 .wizard
-                .place(self.steps, state)
+                .place(&self.steps, state)
                 .is_some_and(|(current, _)| current > 0)
     }
 
@@ -1197,7 +1238,7 @@ impl<S, C: Children<S>> Children<S> for TrailParts<'_, S, C> {
 /// The crumbs of a trail, one per step before the one shown, by its key.
 struct Crumbs<'a, S, C> {
     wizard: &'a Wizard<S, C>,
-    steps: &'a Markup,
+    steps: Steps<'a>,
     titles: Vec<String>,
 }
 
@@ -1205,7 +1246,7 @@ impl<'a, S, C: Children<S>> Crumbs<'a, S, C> {
     fn crumb(&self, key: &'static str, index: usize) -> Crumb<'a, S, C> {
         Crumb {
             wizard: self.wizard,
-            steps: self.steps,
+            steps: self.steps.clone(),
             key,
             title: self.titles.get(index).cloned().unwrap_or_default(),
         }
@@ -1214,18 +1255,18 @@ impl<'a, S, C: Children<S>> Crumbs<'a, S, C> {
 
 impl<S, C: Children<S>> Component<S> for Crumbs<'_, S, C> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        for (index, key) in self.wizard.before(self.steps, state).into_iter().enumerate() {
+        for (index, key) in self.wizard.before(&self.steps, state).into_iter().enumerate() {
             cx.render_child(key, &self.crumb(key, index), markup, state)?;
         }
         Ok(())
     }
 
     fn is_enabled(&self, state: &S) -> bool {
-        self.wizard.enables(WizardButton::Previous, self.steps, state)
+        self.wizard.enables(WizardButton::Previous, &self.steps, state)
     }
 
     fn child<'b>(&'b self, markup: &'b Markup, state: &S, id: &str) -> Option<Child<'b, S>> {
-        let before = self.wizard.before(self.steps, state);
+        let before = self.wizard.before(&self.steps, state);
         let index = before.iter().position(|key| *key == id)?;
         Some(Child::owned(Box::new(self.crumb(before[index], index)), markup))
     }
@@ -1236,7 +1277,7 @@ impl<S, C: Children<S>> Component<S> for Crumbs<'_, S, C> {
         state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
-        for (index, key) in self.wizard.before(self.steps, state).into_iter().enumerate() {
+        for (index, key) in self.wizard.before(&self.steps, state).into_iter().enumerate() {
             visit(key, Child::borrowed(&self.crumb(key, index), markup))?;
         }
         Ok(())
@@ -1246,7 +1287,7 @@ impl<S, C: Children<S>> Component<S> for Crumbs<'_, S, C> {
 /// A crumb of the trail, which holds its link.
 struct Crumb<'a, S, C> {
     wizard: &'a Wizard<S, C>,
-    steps: &'a Markup,
+    steps: Steps<'a>,
     key: &'static str,
     title: String,
 }
@@ -1256,15 +1297,15 @@ type CrumbLink<'a, S> = Link<Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + 
 
 impl<'a, S, C: Children<S>> Crumb<'a, S, C> {
     fn link(&self) -> CrumbLink<'a, S> {
-        let (wizard, steps, key) = (self.wizard, self.steps, self.key);
+        let (wizard, steps, key) = (self.wizard, self.steps.clone(), self.key);
         let back = move |state: &mut S, cx: &mut EventContext<'_>| {
-            let from = wizard.shown(steps, state).map(|(step, _)| step.key);
+            let from = wizard.shown(&steps, state).map(|(step, _)| step.key);
             if let Err(error) = wizard.show(state, key) {
                 cx.error(error.to_string());
                 return;
             }
             if let Some(from) = from {
-                wizard.tell_step(steps, from, state, cx);
+                wizard.tell_step(&steps, from, state, cx);
             }
             // The link's path is `<wizard>:form:<trail>:crumb:<key>:link`.
             if let Some(form) = above(cx.path(), 4) {
@@ -1326,7 +1367,7 @@ impl<S> Children<S> for LabelPart {
 /// so that Enter does not press the button after it, Cancel.
 struct DefaultButton<'a, S, C> {
     wizard: &'a Wizard<S, C>,
-    steps: &'a Markup,
+    steps: Steps<'a>,
 }
 
 impl<S, C: Children<S>> Component<S> for DefaultButton<'_, S, C> {
@@ -1339,7 +1380,7 @@ impl<S, C: Children<S>> Component<S> for DefaultButton<'_, S, C> {
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        match self.wizard.default_button(self.steps, state) {
+        match self.wizard.default_button(&self.steps, state) {
             // Named as the form names its buttons: in a form inside another, from the outermost one (#142).
             Some(default) => cx.set_attribute("name", &sibling_name(&cx.field_name(), default.id())),
             None => cx.set_flag("disabled"),
@@ -1351,14 +1392,14 @@ impl<S, C: Children<S>> Component<S> for DefaultButton<'_, S, C> {
     }
 
     fn is_visible(&self, state: &S) -> bool {
-        self.wizard.shown(self.steps, state).is_some()
+        self.wizard.shown(&self.steps, state).is_some()
     }
 }
 
 /// The element of the step shown, which holds it.
 struct Body<'a, S, C> {
     wizard: &'a Wizard<S, C>,
-    steps: &'a Markup,
+    steps: Steps<'a>,
 }
 
 impl<S, C: Children<S>> Component<S> for Body<'_, S, C> {
@@ -1368,7 +1409,7 @@ impl<S, C: Children<S>> Component<S> for Body<'_, S, C> {
             cx.set_attribute("aria-labelledby", &title.markup_id());
         }
         cx.open_tag(markup);
-        if let Some((step, _)) = self.wizard.shown(self.steps, state) {
+        if let Some((step, _)) = self.wizard.shown(&self.steps, state) {
             // The input the user typed in the step before going back, shown again.
             if let Some(wizard) = self.wizard.state.get(state) {
                 let prefix = format!("{BODY}{sep}{}{sep}", step.key, sep = ComponentPath::SEPARATOR);
@@ -1389,7 +1430,7 @@ impl<S, C: Children<S>> Component<S> for Body<'_, S, C> {
     }
 
     fn child<'b>(&'b self, _markup: &'b Markup, state: &S, id: &str) -> Option<Child<'b, S>> {
-        let (step, _) = self.wizard.shown(self.steps, state)?;
+        let (step, _) = self.wizard.shown(&self.steps, state)?;
         (step.key == id).then(|| Child::borrowed(step.component, step.markup))
     }
 
@@ -1399,7 +1440,7 @@ impl<S, C: Children<S>> Component<S> for Body<'_, S, C> {
         state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
-        match self.wizard.shown(self.steps, state) {
+        match self.wizard.shown(&self.steps, state) {
             Some((step, _)) => visit(step.key, Child::borrowed(step.component, step.markup)),
             None => Ok(()),
         }
@@ -1420,7 +1461,7 @@ fn write_icon(cx: &mut RenderContext<'_>, look: &Look, icon: Icon) {
 /// A button of the wizard's form, shown as the step shown and the wizard's [buttons](Wizard::buttons) ask.
 struct Button<'a, S, C> {
     wizard: &'a Wizard<S, C>,
-    steps: &'a Markup,
+    steps: Steps<'a>,
     kind: WizardButton,
 }
 
@@ -1464,11 +1505,11 @@ impl<S, C: Children<S>> Component<S> for Button<'_, S, C> {
     }
 
     fn is_visible(&self, state: &S) -> bool {
-        self.wizard.shows(self.kind, self.steps, state)
+        self.wizard.shows(self.kind, &self.steps, state)
     }
 
     fn is_enabled(&self, state: &S) -> bool {
-        self.wizard.enables(self.kind, self.steps, state)
+        self.wizard.enables(self.kind, &self.steps, state)
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
@@ -1497,7 +1538,9 @@ impl<S, C: Children<S>> Button<'_, S, C> {
     /// What the button does once the form let it: see the [module](self).
     fn press(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
         let wizard = self.wizard;
-        let steps = wizard.steps(self.steps, state);
+        // The fields wrote their input since the steps were configured.
+        bails::configure::forget();
+        let steps = wizard.steps(&self.steps, state);
         let Some(current) = wizard.current(&steps, state) else {
             return Ok(());
         };
@@ -1508,7 +1551,7 @@ impl<S, C: Children<S>> Button<'_, S, C> {
             WizardButton::Cancel => {
                 drop(steps);
                 *wizard.wizard_state(state)? = WizardState::new();
-                wizard.tell_step(self.steps, key, state, cx);
+                wizard.tell_step(&self.steps, key, state, cx);
                 if let Some(handler) = &wizard.on_cancel {
                     handler(state, cx);
                 }
@@ -1522,13 +1565,14 @@ impl<S, C: Children<S>> Button<'_, S, C> {
                 drop(steps);
                 wizard.keep(state, &form, cx)?;
                 wizard.show(state, to)?;
-                wizard.tell_step(self.steps, key, state, cx);
+                wizard.tell_step(&self.steps, key, state, cx);
             }
             WizardButton::Next | WizardButton::Last => {
                 drop(steps);
                 wizard.forget(state, key);
                 // The steps after this one, as the input it took shows them.
-                let steps = wizard.steps(self.steps, state);
+                bails::configure::forget();
+                let steps = wizard.steps(&self.steps, state);
                 let to = match self.kind {
                     WizardButton::Last => steps.last(),
                     _ => steps
@@ -1540,7 +1584,7 @@ impl<S, C: Children<S>> Button<'_, S, C> {
                 drop(steps);
                 if let Some(to) = to {
                     wizard.show(state, to)?;
-                    wizard.tell_step(self.steps, key, state, cx);
+                    wizard.tell_step(&self.steps, key, state, cx);
                 }
             }
             WizardButton::Finish => {
@@ -1560,7 +1604,7 @@ impl<S, C: Children<S>> Button<'_, S, C> {
 /// The own buttons of the step shown, after Cancel, each by its key.
 struct OwnButtons<'a, S, C> {
     wizard: &'a Wizard<S, C>,
-    steps: &'a Markup,
+    steps: Steps<'a>,
     texts: Vec<String>,
 }
 
@@ -1568,7 +1612,7 @@ impl<'a, S, C: Children<S>> OwnButtons<'a, S, C> {
     fn view(&self, (step, button): (&'a str, &'a OwnButton<S>), index: usize) -> OwnButtonView<'a, S, C> {
         OwnButtonView {
             wizard: self.wizard,
-            steps: self.steps,
+            steps: self.steps.clone(),
             step,
             button,
             text: self.texts.get(index).cloned().unwrap_or_default(),
@@ -1578,14 +1622,14 @@ impl<'a, S, C: Children<S>> OwnButtons<'a, S, C> {
 
 impl<S, C: Children<S>> Component<S> for OwnButtons<'_, S, C> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        for (index, button) in self.wizard.own_shown(self.steps, state).into_iter().enumerate() {
+        for (index, button) in self.wizard.own_shown(&self.steps, state).into_iter().enumerate() {
             cx.render_child(button.1.key, &self.view(button, index), markup, state)?;
         }
         Ok(())
     }
 
     fn child<'b>(&'b self, markup: &'b Markup, state: &S, id: &str) -> Option<Child<'b, S>> {
-        let shown = self.wizard.own_shown(self.steps, state);
+        let shown = self.wizard.own_shown(&self.steps, state);
         let index = shown.iter().position(|(_, button)| button.key == id)?;
         Some(Child::owned(Box::new(self.view(shown[index], index)), markup))
     }
@@ -1596,7 +1640,7 @@ impl<S, C: Children<S>> Component<S> for OwnButtons<'_, S, C> {
         state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
-        for (index, button) in self.wizard.own_shown(self.steps, state).into_iter().enumerate() {
+        for (index, button) in self.wizard.own_shown(&self.steps, state).into_iter().enumerate() {
             visit(button.1.key, Child::borrowed(&self.view(button, index), markup))?;
         }
         Ok(())
@@ -1606,7 +1650,7 @@ impl<S, C: Children<S>> Component<S> for OwnButtons<'_, S, C> {
 /// A button of a step's own.
 struct OwnButtonView<'a, S, C> {
     wizard: &'a Wizard<S, C>,
-    steps: &'a Markup,
+    steps: Steps<'a>,
     /// The key of the button's step, the one shown.
     step: &'a str,
     button: &'a OwnButton<S>,
@@ -1699,8 +1743,9 @@ impl<S, C: Children<S>> OwnButtonView<'_, S, C> {
             cx.look_up_input_from(step);
         }
         (self.button.handler)(state, cx);
+        bails::configure::forget();
         let stays = wizard
-            .shown(self.steps, state)
+            .shown(&self.steps, state)
             .is_some_and(|(step, _)| step.key == from);
         if keeps && stays {
             add(cx, &form, wizard.dialog);
@@ -1709,7 +1754,7 @@ impl<S, C: Children<S>> OwnButtonView<'_, S, C> {
         if keeps {
             wizard.keep(state, &form, cx)?;
         }
-        wizard.tell_step(self.steps, from, state, cx);
+        wizard.tell_step(&self.steps, from, state, cx);
         update(cx, &form, wizard.dialog);
         Ok(())
     }

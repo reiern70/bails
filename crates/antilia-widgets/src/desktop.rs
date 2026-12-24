@@ -49,7 +49,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::icon::Icon;
 use crate::look::{Look, Part, WidgetLook};
-use crate::shared::child_id;
+use crate::shared::{child_id, visible};
 use crate::{assets, modules};
 
 /// The event the module sends with what the user changed: the fields `windows`, `panes`, `pane`, `front`,
@@ -805,21 +805,28 @@ where
 
     /// The windows shown, from the back to the front: those the state does not know in the order of the markup, each
     /// list's rows in its place, then those it knows in its order, so that one it brought to the front is in front.
-    fn placed<'a>(&'a self, markup: &'a Markup, state: &S, kept: &DesktopState) -> Vec<Placed<'a, S>> {
+    /// Configured below the desktop's path `at`, when it is known.
+    fn placed<'a>(
+        &'a self,
+        at: Option<&ComponentPath>,
+        markup: &'a Markup,
+        state: &S,
+        kept: &DesktopState,
+    ) -> Vec<Placed<'a, S>> {
         let panes = kept.panes();
         let mut found: Vec<Option<Found<'a, S>>> = Vec::new();
         for child in markup.children() {
             let Some(component) = self.children.get(child.id()) else {
                 continue;
             };
-            if !component.is_visible(state) {
+            if !visible(component, at, child.id(), state) {
                 continue;
             }
             if self.launched == Some(child.id()) {
                 for launched in &kept.launched {
                     if let Some(row) = component
                         .child(child, state, &launched.key)
-                        .filter(|row| row.component().is_visible(state))
+                        .filter(|row| visible(row.component(), at, &launched.key, state))
                     {
                         found.push(Some((launched.key.clone(), self.kind_of(launched), true, row)));
                     }
@@ -864,8 +871,8 @@ where
         placed
     }
 
-    /// Whether `key` names a window of the desktop.
-    fn knows(&self, key: &str, state: &S, kept: &DesktopState) -> bool {
+    /// Whether `key` names a window of the desktop at `at`.
+    fn knows(&self, at: &ComponentPath, key: &str, state: &S, kept: &DesktopState) -> bool {
         if kept.launched.iter().any(|launched| launched.key == key) {
             return true;
         }
@@ -874,18 +881,18 @@ where
             && self
                 .children
                 .get(key)
-                .is_some_and(|component| component.is_visible(state))
+                .is_some_and(|component| visible(component, Some(at), key, state))
     }
 
     /// Whether `key` names a window the launcher opened that is closed since: the browser may still send it.
-    fn is_gone(&self, key: &str, state: &S, kept: &DesktopState) -> bool {
+    fn is_gone(&self, at: &ComponentPath, key: &str, state: &S, kept: &DesktopState) -> bool {
         let opened = self.kinds.iter().any(|kind| {
             key.strip_prefix(kind.key.as_ref())
                 .and_then(|rest| rest.strip_prefix('-'))
                 .and_then(|number| number.parse::<u32>().ok())
                 .is_some_and(|number| (1..=kept.next).contains(&number))
         });
-        opened && !self.knows(key, state, kept)
+        opened && !self.knows(at, key, state, kept)
     }
 
     fn spec_for(&self, key: &str, kept: &DesktopState) -> (Cow<'_, DesktopWindow>, bool) {
@@ -928,10 +935,10 @@ where
             let mut windows = Vec::with_capacity(sent.len());
             let mut disposed = Vec::new();
             for window in sent {
-                if self.is_gone(&window.key, state, &desktop) {
+                if self.is_gone(cx.path(), &window.key, state, &desktop) {
                     continue;
                 }
-                if !seen.insert(window.key.clone()) || !self.knows(&window.key, state, &desktop) {
+                if !seen.insert(window.key.clone()) || !self.knows(cx.path(), &window.key, state, &desktop) {
                     return Err(bad(format!("the desktop has no window `{}`", window.key)));
                 }
                 if !panes.iter().any(|pane| pane.id == window.pane) {
@@ -948,7 +955,7 @@ where
                 windows.push(spec.kept(&kept, &panes, launched));
             }
             for old in &desktop.windows {
-                if !seen.contains(&old.key) && self.knows(&old.key, state, &desktop) {
+                if !seen.contains(&old.key) && self.knows(cx.path(), &old.key, state, &desktop) {
                     windows.insert(0, old.clone());
                 }
             }
@@ -961,7 +968,7 @@ where
             }
         }
         if let Some(front) = fields.get("front") {
-            desktop.front = if front.is_empty() || self.is_gone(front, state, &desktop) {
+            desktop.front = if front.is_empty() || self.is_gone(cx.path(), front, state, &desktop) {
                 None
             } else if desktop.windows.iter().any(|window| window.key == front) {
                 Some(front.to_owned())
@@ -1033,7 +1040,7 @@ where
         let key = loop {
             number = number.saturating_add(1);
             let key = format!("{}-{number}", kind.key);
-            if !self.knows(&key, state, &desktop) {
+            if !self.knows(cx.path(), &key, state, &desktop) {
                 break key;
             }
         };
@@ -1063,7 +1070,7 @@ where
     fn dispose(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
         let key = event.form().get("window").unwrap_or_default().to_owned();
         let mut desktop = self.kept(state);
-        if self.is_gone(&key, state, &desktop) {
+        if self.is_gone(cx.path(), &key, state, &desktop) {
             cx.keep_page();
             return Ok(());
         }
@@ -1077,11 +1084,11 @@ where
         Ok(())
     }
 
-    /// The slot of window `id` among those shown.
-    fn slot<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Slot<'a, S>> {
+    /// The slot of window `id` among those shown, of the desktop at `at` when it is known.
+    fn slot<'a>(&'a self, at: Option<&ComponentPath>, markup: &'a Markup, state: &S, id: &str) -> Option<Slot<'a, S>> {
         let kept = self.kept(state);
         let shown = kept.shown_pane().to_owned();
-        let placed = self.placed(markup, state, &kept);
+        let placed = self.placed(at, markup, state, &kept);
         let front = front_of(&placed, &kept, &shown);
         let count = placed.len();
         placed
@@ -1335,7 +1342,7 @@ where
         cx.out().attribute("id", &area);
         cx.out().markup(">");
         let shown = kept.shown_pane().to_owned();
-        let placed = self.placed(markup, state, &kept);
+        let placed = self.placed(Some(cx.path()), markup, state, &kept);
         let front = front_of(&placed, &kept, &shown);
         let count = placed.len();
         for (index, placed) in placed.into_iter().enumerate() {
@@ -1371,7 +1378,11 @@ where
                 &TASKBAR_MARKUP,
             ));
         }
-        let slot = self.slot(markup, state, id)?;
+        let desktop = bails::configure::path_of(markup);
+        // One its configure step hides is still there, hidden, for an answer that names it, as when it is launched.
+        let slot = self
+            .slot(desktop.as_ref(), markup, state, id)
+            .or_else(|| self.slot(None, markup, state, id))?;
         let at = slot.placed.content.markup();
         Some(Child::owned(Box::new(slot), at))
     }
@@ -1383,13 +1394,14 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         let kept = self.kept(state);
+        let at = bails::configure::path_of(markup);
         let keys: Vec<String> = self
-            .placed(markup, state, &kept)
+            .placed(at.as_ref(), markup, state, &kept)
             .into_iter()
             .map(|placed| placed.key)
             .collect();
         for key in keys {
-            if let Some(slot) = self.slot(markup, state, &key) {
+            if let Some(slot) = self.slot(at.as_ref(), markup, state, &key) {
                 let at = slot.placed.content.markup();
                 visit(&key, Child::owned(Box::new(slot), at))?;
             }
@@ -1877,7 +1889,7 @@ where
             "aria-orientation",
             if side.vertical() { "vertical" } else { "horizontal" },
         );
-        let placed = desktop.placed(self.markup, state, &kept);
+        let placed = desktop.placed(Some(&parent_path), self.markup, state, &kept);
         let front = front_of(&placed, &kept, &shown);
         let mut tasks = Vec::with_capacity(placed.len());
         for placed in &placed {

@@ -205,7 +205,7 @@ use crate::dialog::{self, ConfirmDiscard, DialogState};
 use crate::icon::Icon;
 use crate::look::{Look, Part, WidgetLook};
 use crate::modules;
-use crate::shared::{Shared, child_id};
+use crate::shared::{Shared, child_id, visible};
 
 /// The tabs' event that chooses a tab, with the fields [`TAB_FIELD`] and [`FROM_FIELD`].
 pub const SELECT_EVENT: &str = "select";
@@ -799,16 +799,6 @@ impl Design {
             Design::Underline => Some(Part::TABS_LIST_UNDERLINE),
             _ => None,
         }
-    }
-}
-
-/// Whether `component`, the tabs' child `id`, is visible: as configured below the tabs' path `at`, when it is known.
-fn visible<S>(component: &dyn Component<S>, at: Option<&ComponentPath>, id: &str, state: &S) -> bool {
-    match at {
-        Some(at) => {
-            bails::configure::of(component, &format!("{at}{}{id}", ComponentPath::SEPARATOR), state).is_visible()
-        }
-        None => component.is_visible(state),
     }
 }
 

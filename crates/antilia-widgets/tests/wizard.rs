@@ -7,7 +7,9 @@
 use antilia_widgets::font_awesome;
 use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardButton, WizardState, title_id};
 use antilia_widgets::{Dialog, DialogSize, DialogState, Look, WidgetTextsExt, WidgetsExt, Wizard};
+use bails::configure::Configure;
 use bails::form::{Awaiting, ValidationError};
+use bails::lifecycle::{ComponentInfo, ConfigureListener, Configuring};
 use bails::{
     App, Args, Button, CheckBox, Component, ComponentExt, Container, Form, Label, Link, Mode, Page, PageContext,
     PasswordField, Result, TextArea, TextField, Texts, lens, template,
@@ -1763,4 +1765,134 @@ async fn cancel_closes_a_wizard_s_dialog_without_the_client() {
     tester.form("dialog:wizard:form").submit_with("cancel").await;
     tester.assert_text("said", "Cancelled.");
     assert!(tester.element("dialog:wizard:form").is_none(), "the dialog is closed");
+}
+
+// The configure step (#1622).
+
+/// The order again, its delivery or else its note hidden by their configure steps.
+struct ConfiguredPage;
+
+impl Page for ConfiguredPage {
+    type Params = ();
+    type State = Order;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Order> {
+        Ok(Order::default())
+    }
+
+    fn build(_order: &Order) -> Box<dyn Component<Order>> {
+        Box::new(OrderView {
+            wizard: Wizard::new(lens!(Order => wizard))
+                .validator("delivery", |order: &Order| {
+                    if order.city.is_empty() {
+                        Err(ValidationError::new("not-a-place").with("label", "City"))
+                    } else {
+                        Ok(())
+                    }
+                })
+                .on_finish(|order: &mut Order, cx| {
+                    order.done = true;
+                    cx.add("done");
+                })
+                .with_children(order_view::Wizard {
+                    customer: Container::new(order_view::wizard::Customer {
+                        name: TextField::new(lens!(Order => name)),
+                        gift: CheckBox::new(lens!(Order => gift)),
+                    }),
+                    delivery: Container::new(order_view::wizard::Delivery {
+                        street: TextField::new(lens!(Order => street)),
+                        city: TextField::new(lens!(Order => city)),
+                    })
+                    .on_configure(|order: &Order, configure: &mut Configure| configure.set_visible(!order.gift)),
+                    note: Container::new(order_view::wizard::Note {
+                        message: TextArea::new(lens!(Order => message)),
+                    })
+                    .on_configure(|order: &Order, configure: &mut Configure| configure.set_visible(order.gift)),
+                    confirm: Container::new(order_view::wizard::Confirm {
+                        summary: Label::new(|order: &Order| order.message.clone()),
+                    }),
+                }),
+            done: Label::new(|order: &Order| if order.done { "Ordered." } else { "Not yet." }).with_markup_id(),
+        })
+    }
+}
+
+/// Hides the component at its path.
+struct Hides(&'static str);
+
+impl ConfigureListener for Hides {
+    fn configuring(&self, component: &ComponentInfo<'_>, step: &mut Configuring<'_>) {
+        if component.path().as_str() == self.0 {
+            step.hide();
+        }
+    }
+}
+
+async fn configured<P: Page<Params = ()>>(hidden: &'static str) -> Tester {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<P>("/order")
+        .widgets()
+        .texts(texts)
+        .mode(Mode::Development)
+        .configure_listener(Hides(hidden))
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<P>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+}
+
+#[tokio::test]
+async fn a_step_its_configure_step_hides_is_skipped_as_the_input_just_sent_says() {
+    let mut tester = configured::<ConfiguredPage>("nowhere").await;
+
+    tester
+        .form("wizard:form")
+        .check("body:customer:gift", true)
+        .submit_with("next")
+        .await;
+    assert_eq!(step(&tester), "note");
+
+    tester.form("wizard:form").submit_with("previous").await;
+    assert_eq!(step(&tester), "customer");
+
+    tester
+        .form("wizard:form")
+        .check("body:customer:gift", false)
+        .submit_with("next")
+        .await;
+    assert_eq!(step(&tester), "delivery");
+
+    tester.form("wizard:form").submit_with("previous").await;
+    tester
+        .form("wizard:form")
+        .check("body:customer:gift", true)
+        .submit_with("next")
+        .await;
+    tester.form("wizard:form").submit_with("next").await;
+    assert_eq!(step(&tester), "confirm");
+
+    // The validator of the delivery, which is hidden, is not asked.
+    tester.form("wizard:form").submit_with("finish").await;
+    tester.assert_text("done", "Ordered.");
+}
+
+#[tokio::test]
+async fn a_step_the_application_s_configure_listener_hides_is_skipped() {
+    let mut tester = configured::<OrderPage>("wizard:form:body:customer").await;
+    assert_eq!(step(&tester), "delivery");
+    assert!(!has_button(&tester, "previous"), "the hidden step is not before it");
+
+    tester
+        .form("wizard:form")
+        .fill("body:delivery:street", "1 Sea Road")
+        .fill("body:delivery:city", "Lima")
+        .submit_with("next")
+        .await;
+    assert_eq!(step(&tester), "confirm");
 }
