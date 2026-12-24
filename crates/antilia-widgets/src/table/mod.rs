@@ -516,6 +516,15 @@ impl Reading {
             .is_none_or(|keys| keys.iter().any(|own| own == key))
     }
 
+    /// The rows a page of `state` shows.
+    fn per_page_of<T: AsTableState + ?Sized>(&self, state: &T) -> u64 {
+        state
+            .selection()
+            .and_then(TableState::per_page)
+            .filter(|rows| (1..=MOST_PER_PAGE).contains(rows))
+            .unwrap_or(self.per_page)
+    }
+
     /// Reads the rows `state` asks for from `provider`: how many its filter keeps, then those of its page, the last
     /// one when its page is past it; of an infinite table, those of its first pages up to its page, up to
     /// [`most`](Self::most).
@@ -525,11 +534,7 @@ impl Reading {
         T: AsTableState<Filter = P::Filter> + ?Sized,
     {
         let table = state.table();
-        let per_page = state
-            .selection()
-            .and_then(TableState::per_page)
-            .filter(|rows| (1..=MOST_PER_PAGE).contains(rows))
-            .unwrap_or(self.per_page);
+        let per_page = self.per_page_of(state);
         let count = provider.count(table.filter(), cx).await?;
         let page = table.page_shown(count, per_page);
         let (first, length) = if self.infinite {
@@ -555,6 +560,82 @@ impl Reading {
         })
     }
 
+    /// What the event sent to `target` needs of the rows before its handler runs, for
+    /// [`DataPage::load_for_event`](bails::DataPage::load_for_event) (#1678), `path` being the path of the
+    /// [`AntiliaTable`] that shows them: nothing for a sort, the [search](AntiliaTable::search), the columns the user
+    /// shows, moves or resizes, and the cancel of a confirmation; how many rows there are for another page or other
+    /// rows a page. `None` for any other event, whose handler may read the rows: they are to be loaded, as
+    /// [`load`](Self::load) does.
+    ///
+    /// The page's own handlers of those events see the table without its rows: those of
+    /// [`on_navigation`](AntiliaTable::on_navigation), [`on_columns`](AntiliaTable::on_columns) and
+    /// [`on_columns_resized`](AntiliaTable::on_columns_resized), and that of
+    /// [`on_selection`](AntiliaTable::on_selection) when a sort or another page clears the selection. A page whose
+    /// handlers read the rows there does not use it.
+    ///
+    /// ```
+    /// # use bails::data::{DataProvider, Query};
+    /// # use bails::{ComponentPath, Keyed, PageContext, Result};
+    /// # use antilia_widgets::table::{Reading, TableData, TableState};
+    /// # #[derive(Clone)] struct Order { id: u32 }
+    /// # impl Keyed for Order { type Key = u32; fn key(&self) -> u32 { self.id } }
+    /// # struct Orders;
+    /// # impl DataProvider for Orders {
+    /// #     type Row = Order;
+    /// #     type Filter = ();
+    /// #     async fn count(&self, _: &(), _: &PageContext<'_>) -> Result<u64> { Ok(0) }
+    /// #     async fn rows(&self, _: &Query<'_, ()>, _: &PageContext<'_>) -> Result<Vec<Order>> { Ok(vec![]) }
+    /// #     async fn row(&self, _: &u32, _: &PageContext<'_>) -> Result<Option<Order>> { Ok(None) }
+    /// # }
+    /// // The page's `load` and `load_for_event`, of a table at `orders`.
+    /// async fn load(orders: &TableState, cx: &PageContext<'_>) -> Result<TableData<Order>> {
+    ///     Reading::new().load(&Orders, orders, cx).await
+    /// }
+    ///
+    /// async fn load_for_event(
+    ///     orders: &TableState,
+    ///     target: &ComponentPath,
+    ///     cx: &PageContext<'_>,
+    /// ) -> Result<Option<TableData<Order>>> {
+    ///     Reading::new().load_for_event(&Orders, orders, "orders", target, cx).await
+    /// }
+    /// ```
+    pub async fn load_for_event<P, T>(
+        &self,
+        provider: &P,
+        state: &T,
+        path: &str,
+        target: &ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> Result<Option<TableData<P::Row>>>
+    where
+        P: DataProvider,
+        T: AsTableState<Filter = P::Filter> + ?Sized,
+    {
+        Ok(match Needs::of(path, target, cx.event()) {
+            Needs::Nothing => Some(self.without_rows(state, None)),
+            Needs::Count => {
+                let count = provider.count(state.table().filter(), cx).await?;
+                Some(self.without_rows(state, Some(count)))
+            }
+            Needs::Rows => None,
+        })
+    }
+
+    /// The data of `state` without its rows, of `count` the filter keeps when they were counted.
+    pub(crate) fn without_rows<T, R>(&self, state: &T, count: Option<u64>) -> TableData<R>
+    where
+        T: AsTableState + ?Sized,
+    {
+        let table = state.table();
+        let per_page = self.per_page_of(state);
+        let page = count.map_or(table.page(), |count| table.page_shown(count, per_page));
+        TableData {
+            infinite: self.infinite,
+            ..TableData::new(Vec::new(), count.unwrap_or(0), page, per_page)
+        }
+    }
+
     /// Reads the rows as [`load`](Self::load) does, and the data of the table's footer that `footer` gives for them.
     pub async fn load_with_footer<P, T, Ft>(
         &self,
@@ -571,6 +652,44 @@ impl Reading {
         let data = self.load(provider, state, cx).await?;
         let footer = footer.footer(state.table().filter(), data.count, cx).await?;
         Ok(data.with_footer(footer))
+    }
+}
+
+/// What an event's handler needs of a table's rows (#1678).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Needs {
+    Nothing,
+    /// How many there are.
+    Count,
+    Rows,
+}
+
+impl Needs {
+    /// What `event`, sent to `target`, needs of the rows of the [`AntiliaTable`] at `table`.
+    pub(crate) fn of(table: &str, target: &ComponentPath, event: Option<&Event>) -> Self {
+        let Some(inside) = target.as_str().strip_prefix(table) else {
+            return Self::Rows;
+        };
+        if !inside.is_empty() {
+            let search = inside.strip_prefix(':').and_then(|inside| inside.split(':').next());
+            return if search == Some(SEARCH_SEGMENT) {
+                Self::Nothing
+            } else {
+                Self::Rows
+            };
+        }
+        // One the table refuses is left to it.
+        let Some(Ok(Some((action, _)))) = event.map(requested) else {
+            return Self::Rows;
+        };
+        match action.as_str() {
+            CANCEL_ACTION | SHOW_COLUMNS_ACTION | MOVE_COLUMN_ACTION | RESIZE_COLUMNS_ACTION => Self::Nothing,
+            FIRST_PAGE_ACTION | PREVIOUS_PAGE_ACTION | NEXT_PAGE_ACTION | LAST_PAGE_ACTION | ROWS_PER_PAGE_ACTION
+            | RECOUNT_ACTION => Self::Count,
+            action if action.starts_with(SORT_ACTION_PREFIX) => Self::Nothing,
+            action if action.starts_with(PAGE_ACTION_PREFIX) => Self::Count,
+            _ => Self::Rows,
+        }
     }
 }
 
@@ -3930,6 +4049,14 @@ impl<S> Component<S> for Via<'_, S> {
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         cx.render_child(self.id, self.inner, markup, state)
     }
@@ -4185,6 +4312,11 @@ where
 {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         self.render_with(markup, state, None, cx)
+    }
+
+    /// Its search loads nothing; the components of its cells, built for each row, may.
+    fn is_loadless(&self) -> bool {
+        self.components.is_empty() && self.toolbars.iter().all(|toolbar| toolbar.component.is_loadless())
     }
 
     /// The table renders itself again when its rows sort or turn (#140).

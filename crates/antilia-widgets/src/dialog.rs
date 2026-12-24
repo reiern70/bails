@@ -857,6 +857,14 @@ where
             }
     }
 
+    fn is_loadless(&self) -> bool {
+        <C as bails::Children<S>>::all_loadless()
+            && match &self.discard {
+                Discard::Asks(confirm) => confirm.is_loadless(),
+                _ => true,
+            }
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         self.render_in(markup, markup, state, cx)
     }
@@ -953,6 +961,14 @@ impl<S> Component<S> for DialogClose {
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 
@@ -1193,6 +1209,14 @@ impl<S> Component<S> for DiscardButton<S> {
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 

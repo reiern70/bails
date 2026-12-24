@@ -53,7 +53,7 @@ use bails::markup::Node;
 use bails::resource::Answer;
 use bails::{
     BoxFuture, Child, Component, ComponentPath, EachChild, Error, ErrorKind, Event, EventContext, Head, HtmlWriter,
-    Lens, Markup, NamedRef, Params, RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
+    Lens, Markup, NamedRef, PageContext, Params, RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -269,6 +269,20 @@ type Compare<N> = Box<dyn Fn(&N, &N, &str) -> Ordering + Send + Sync>;
 /// itself.
 pub fn update_node(cx: &mut EventContext<'_>, grid: &(impl NamedRef + ?Sized), key: &str) {
     crate::tree::update_row(cx, grid, key);
+}
+
+/// Whether the event sent to `target` needs the nodes of the [`TreeGrid`] at `path` before its handler runs, for the
+/// [`load_for_event`](bails::DataPage::load_for_event) of a page whose data holds them (#1678): not for a sort or the
+/// columns' widths, which such a page answers with no nodes.
+pub fn needs_nodes(path: &str, target: &ComponentPath, cx: &PageContext<'_>) -> bool {
+    let Some(event) = cx.event().filter(|_| target.as_str() == path) else {
+        return true;
+    };
+    let name = event.name();
+    let sorts = name
+        .strip_prefix(SORT_EVENT)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'));
+    !(sorts || (name == ACTION_EVENT && event.form().get(ACTION_FIELD) == Some(RESIZE_COLUMNS_ACTION)))
 }
 
 /// The tree grid: see the [module](self).
@@ -968,6 +982,14 @@ where
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
         Err(Error::new(
             ErrorKind::Internal,
@@ -1004,6 +1026,14 @@ where
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 
@@ -1174,6 +1204,14 @@ where
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 

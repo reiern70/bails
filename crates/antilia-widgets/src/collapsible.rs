@@ -94,6 +94,14 @@ impl<S> Component<S> for Absent {
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
         Ok(())
     }
@@ -116,6 +124,14 @@ where
 
     fn is_deaf(&self) -> bool {
         <C as bails::Children<S>>::all_deaf()
+    }
+
+    fn loadless() -> bool {
+        <C as bails::Children<S>>::all_loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        <C as bails::Children<S>>::all_loadless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
@@ -251,6 +267,14 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for CollapsibleActions<C> {
 
     fn is_deaf(&self) -> bool {
         <C as bails::Children<S>>::all_deaf()
+    }
+
+    fn loadless() -> bool {
+        <C as bails::Children<S>>::all_loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        <C as bails::Children<S>>::all_loadless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {

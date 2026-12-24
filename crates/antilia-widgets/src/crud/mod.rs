@@ -229,7 +229,7 @@ use std::marker::PhantomData;
 use std::sync::{Arc, OnceLock};
 
 use bails::asset::Asset;
-use bails::configure::Configure;
+use bails::configure::{self, Configure};
 #[cfg(doc)]
 use bails::data::CrudProvider;
 use bails::data::{
@@ -253,7 +253,8 @@ use crate::dialog::{Dialog, DialogSize, DialogState};
 use crate::floating_panel::{FloatingPanel, Placement};
 use crate::look::{self, Look, Part, WidgetLook};
 use crate::table::{
-    self, AntiliaTable, BIN, Column, Extras, JsonRows, PENCIL, PLUS, Reading, TableData, TableState, ToolbarAction,
+    self, AntiliaTable, BIN, Column, Extras, JsonRows, Needs, PENCIL, PLUS, Reading, TableData, TableState,
+    ToolbarAction,
 };
 use crate::{Icon, NotifyExt, assets};
 
@@ -449,6 +450,14 @@ impl<S, C: Component<S>> Component<S> for Attributed<C> {
         true
     }
 
+    fn loadless() -> bool {
+        <C as Component<S>>::loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        self.inner.is_loadless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let value = match &self.value {
             Plain(value) => (*value).to_owned(),
@@ -489,6 +498,14 @@ impl<S> Component<S> for Absent {
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 
@@ -738,21 +755,91 @@ impl<R, F> CrudState<R, F> {
         P: Records<Row = R, Filter = F>,
         F: Searched,
     {
-        let reading = Reading::new().per_page(per_page);
-        if !self.shows_groups() {
-            return reading.load(records, &self.table, cx).await;
-        }
-        let narrowed = self.charted.grouped.open.as_ref().and_then(|open| {
-            let filter = self.table.filter().narrowed(&open.by, &open.criterion)?;
-            let mut table = self.table.clone();
-            let page = table.page();
-            table.set_filter(filter);
-            table.set_page(page);
-            Some(table)
-        });
-        match narrowed {
-            Some(table) => reading.load(records, &table, cx).await,
+        match self.listed() {
+            Some(table) => Reading::new().per_page(per_page).load(records, &*table, cx).await,
             None => Ok(TableData::new(Vec::new(), 0, 0, per_page)),
+        }
+    }
+
+    /// The table's state whose rows the panel shows: that of the group opened while it shows its groups, `None` while
+    /// none is.
+    fn listed(&self) -> Option<Cow<'_, TableState<F>>>
+    where
+        F: Searched,
+    {
+        if !self.shows_groups() {
+            return Some(Cow::Borrowed(&self.table));
+        }
+        let open = self.charted.grouped.open.as_ref()?;
+        let filter = self.table.filter().narrowed(&open.by, &open.criterion)?;
+        let mut table = self.table.clone();
+        let page = table.page();
+        table.set_filter(filter);
+        table.set_page(page);
+        Some(Cow::Owned(table))
+    }
+
+    /// What the event sent to `target` needs of the rows before its handler runs, for
+    /// [`DataPage::load_for_event`] (#1678), `path` being the path of the panel and
+    /// `per_page` as [`rows`](Self::rows) takes it: nothing for the panel's search and its [filters](Crud::filter),
+    /// and for its table's own events what [`Reading::load_for_event`] says, with the same care for the page's
+    /// handlers, that of [`Crud::on_search`] too. `None` for any other event: the rows are to be loaded, as `rows`
+    /// does.
+    pub async fn rows_for_event<P>(
+        &self,
+        records: &P,
+        per_page: u64,
+        path: &str,
+        target: &ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> Result<Option<TableData<R>>>
+    where
+        P: Records<Row = R, Filter = F>,
+        F: Searched,
+    {
+        let reading = Reading::new().per_page(per_page);
+        let count = match needs(path, target, cx) {
+            Needs::Nothing => None,
+            Needs::Count => match self.listed() {
+                Some(table) => Some(records.count(table.filter(), cx).await?),
+                None => Some(0),
+            },
+            Needs::Rows => return Ok(None),
+        };
+        Ok(Some(reading.without_rows(&self.table, count)))
+    }
+
+    /// What an event needs of the rows of a detail panel, which [`detail_rows`](Self::detail_rows) reads, as
+    /// [`rows_for_event`](Self::rows_for_event) says it of another's (#1678).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn detail_rows_for_event<P, M>(
+        &self,
+        records: &P,
+        per_page: u64,
+        master: &M,
+        key: Option<&<M::Row as Keyed>::Key>,
+        path: &str,
+        target: &ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> Result<Option<TableData<R>>>
+    where
+        P: Records<Row = R, Filter = F>,
+        F: Searched,
+        M: DataProvider<Row: Identifiable>,
+    {
+        if needs(path, target, cx) != Needs::Count {
+            return self.rows_for_event(records, per_page, path, target, cx).await;
+        }
+        let master = match key {
+            Some(key) => Master::check(master, key, cx).await?,
+            None => None,
+        };
+        match master {
+            Some(master) => {
+                self.rows_for_event(records, per_page, path, target, &master.context(cx))
+                    .await
+            }
+            None => Ok(Some(TableData::new(Vec::new(), 0, 0, per_page))),
         }
     }
 
@@ -2461,6 +2548,25 @@ fn below(crud: &ComponentPath, ids: &[&str]) -> String {
     path_below(crud, ids).as_str().to_owned()
 }
 
+/// What the event sent to `target` needs of the rows of the panel at `crud` (#1678).
+fn needs(crud: &str, target: &ComponentPath, cx: &PageContext<'_>) -> Needs {
+    let Some(inside) = target
+        .as_str()
+        .strip_prefix(crud)
+        .and_then(|inside| inside.strip_prefix(':'))
+    else {
+        return Needs::Rows;
+    };
+    let mut segments = inside.split(':');
+    match (segments.next(), segments.next()) {
+        (Some("toolbar"), Some("search")) | (Some(filters::FILTERS), Some("form")) | (Some(TABLE), Some(SEARCH)) => {
+            Needs::Nothing
+        }
+        (Some(TABLE), _) => Needs::of(&format!("{crud}:{TABLE}"), target, cx.event()),
+        _ => Needs::Rows,
+    }
+}
+
 /// The path below `crud` at `ids`.
 fn path_below(crud: &ComponentPath, ids: &[&str]) -> ComponentPath {
     let mut path = crud.clone();
@@ -2699,6 +2805,10 @@ where
         })
     }
 
+    fn is_loadless(&self) -> bool {
+        self.0.table.is_loadless()
+    }
+
     /// The table writes its element, with the id of its path.
     fn has_markup_id(&self) -> bool {
         true
@@ -2807,6 +2917,14 @@ where
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 
@@ -3042,10 +3160,18 @@ fn no_draft() -> Error {
 
 impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDraft<'_, T, R, F> {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
-        match self.draft.get(state) {
-            Some(record) => self.inner().render(self.own_markup(markup), record, cx),
-            None => Ok(()),
+        let Some(record) = self.draft.get(state) else {
+            return Ok(());
+        };
+        // `inner` renders its fields as the record's, which are not fixed: the request keeps the answers of these.
+        for id in self.key_fields.unwrap_or_default() {
+            if let Some(field) = self.child(markup, state, id)
+                && let Ok(path) = cx.path().child(id)
+            {
+                configure::of(field.component(), path.as_str(), state);
+            }
         }
+        self.inner().render(self.own_markup(markup), record, cx)
     }
 
     fn is_visible(&self, state: &T) -> bool {
@@ -3104,6 +3230,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
 
     fn is_deaf(&self) -> bool {
         self.inner().is_deaf()
+    }
+
+    fn is_loadless(&self) -> bool {
+        self.inner().is_loadless()
     }
 
     fn presence(&self, state: &T, presence: Presence, cx: &mut HookContext<'_>) {
@@ -3566,6 +3696,14 @@ where
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 

@@ -559,6 +559,14 @@ impl<S, C: Component<S>> Component<S> for Dressed<C> {
         self.inner.is_deaf()
     }
 
+    fn loadless() -> bool {
+        <C as Component<S>>::loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        self.inner.is_loadless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         add_classes(cx, &Look::around(cx), self.parts);
         self.inner.render(markup, state, cx)

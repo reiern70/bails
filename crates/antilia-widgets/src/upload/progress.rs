@@ -74,6 +74,14 @@ impl<S> Component<S> for UploadProgressBar {
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         crate::input::expect_element(markup, &["div"], "an UploadProgressBar")?;
         if cx.markup_id(markup).is_none() {

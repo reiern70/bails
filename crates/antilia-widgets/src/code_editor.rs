@@ -847,6 +847,14 @@ where
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn control_id(&self, id: String) -> String {
         format!("{id}-text")
     }

@@ -278,6 +278,14 @@ where
         self.inner.is_deaf()
     }
 
+    fn loadless() -> bool {
+        <C as Component<S>>::loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        self.inner.is_loadless()
+    }
+
     fn carries(&self, handle: bails::Handle) -> bool {
         self.inner.carries(handle)
     }
