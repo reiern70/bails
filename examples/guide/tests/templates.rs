@@ -23,6 +23,7 @@ fn shown(page: &str) -> usize {
 
 #[test]
 fn the_templates_shown_are_the_files() {
+    assert_eq!(shown("migrating-from-wicket.md"), 1);
     assert_eq!(shown("reusing-components.md"), 5);
     assert_eq!(shown("tutorial.md"), 4);
 }

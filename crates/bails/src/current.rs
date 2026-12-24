@@ -191,6 +191,11 @@ impl Scope {
         &self.configured
     }
 
+    /// The application's configure listeners (#1589).
+    pub(crate) fn configure_listeners(&self) -> &[crate::lifecycle::Named<dyn crate::lifecycle::ConfigureListener>] {
+        &self.app.configure_listeners
+    }
+
     pub(crate) fn told(&self) -> &crate::form::Told {
         &self.told
     }

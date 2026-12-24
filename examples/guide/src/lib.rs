@@ -1,6 +1,11 @@
 //! The code of the guide's pages in `docs/`, compiled and run as doc tests (#37), which `build.rs` takes out of them. The
 //! templates the pages show are next to this file; `tests/templates.rs` checks that they are the same.
 
+/// `docs/migrating-from-wicket.md`.
+#[cfg(doctest)]
+#[doc = include_str!(concat!(env!("OUT_DIR"), "/migrating-from-wicket.md"))]
+pub mod migrating_from_wicket {}
+
 /// `docs/reusing-components.md`.
 #[cfg(doctest)]
 #[doc = include_str!(concat!(env!("OUT_DIR"), "/reusing-components.md"))]

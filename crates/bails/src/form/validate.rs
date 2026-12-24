@@ -1973,6 +1973,7 @@ mod tests {
                             args.with("min", bound).with("max", 9)
                         }
                         "not-json" => args.with("line", "2").with("column", "8"),
+                        "not-in-mask" => args.with("example", "##-##"),
                         "not-equal" => args.with("other", "Email"),
                         "off-step" => args.with("step", bound).with("min", bound),
                         "file-too-large" => args.with("file", "a.png").with("size", "2 MB"),
@@ -2058,6 +2059,7 @@ mod tests {
             .with("min", 1)
             .with("max", 2)
             .with("pattern", "x")
+            .with("example", "##-##")
             .with("size", "2 MB")
             .with("file", "a.png")
             .with("count", 3)

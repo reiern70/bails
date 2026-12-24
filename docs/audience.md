@@ -49,7 +49,8 @@ its issue. The first version, built in the milestone
 - Wicket itself is a niche in Java.
 - It is a one-person project, so trust depends on documentation, examples and steady releases. Today there are the
   README, a [tutorial](tutorial.md), the API documentation, [Bails for Wicket developers](for-wicket-developers.md),
-  [Bails and Apache Wicket](comparison.md), [Layouts](layouts.md), [Reusing components](reusing-components.md),
+  [Moving a Wicket application to Bails](migrating-from-wicket.md), [Bails and Apache Wicket](comparison.md),
+  [Layouts](layouts.md), [Reusing components](reusing-components.md),
   [the CRUD panel](crud.md), [the Ajax protocol](ajax-protocol.md), [the benchmarks](benchmarks.md) and the
   [examples](../examples/), each with its tests; one release, 0.1.0, and its [changelog](../CHANGELOG.md).
 

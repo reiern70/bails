@@ -236,8 +236,8 @@ use crate::head::{GlobalHeadItem, HeadDecorator, PageHead};
 use crate::headers::{AnsweredPages, Csp, CspNonce, PagePolicy, REPORT_PATH, SecurityHeaders};
 use crate::https::{self, Https, OverHttps};
 use crate::lifecycle::{
-    ApplicationListener, Begun, ComponentListener, ConnectionListener, Mapped, Named, OverSocket, PageListener,
-    RequestListener, Resolved, SessionListener, Tracked, Unmatched, UrlListener,
+    ApplicationListener, Begun, ComponentListener, ConfigureListener, ConnectionListener, Mapped, Named, OverSocket,
+    PageListener, RequestListener, Resolved, SessionListener, Tracked, Unmatched, UrlListener,
 };
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
@@ -571,6 +571,7 @@ pub struct AppBuilder {
     application_listeners: Vec<Named<dyn ApplicationListener>>,
     page_listeners: Vec<Named<dyn PageListener>>,
     component_listeners: Vec<Named<dyn ComponentListener>>,
+    configure_listeners: Vec<Named<dyn ConfigureListener>>,
     connection_listeners: Vec<Named<dyn ConnectionListener>>,
     session_sweep: Duration,
     /// How long the pages of a session that ended on its own are set aside for its user's next login (#578).
@@ -714,6 +715,7 @@ impl Default for AppBuilder {
             page_listeners: Vec::new(),
             connection_listeners: Vec::new(),
             component_listeners: Vec::new(),
+            configure_listeners: Vec::new(),
             session_sweep: Duration::from_secs(60),
             resumable_pages: None,
             session_guard: None,
@@ -1949,6 +1951,14 @@ impl AppBuilder {
         self
     }
 
+    /// Adds `listener` to the listeners of the configure step of the application's components (#1589), after those
+    /// added before: it hears each component configured, and may hide or disable it, for its events too
+    /// ([Configuring](crate::lifecycle#configuring)).
+    pub fn configure_listener<L: ConfigureListener>(mut self, listener: L) -> Self {
+        self.configure_listeners.push(Named::new::<L>(Box::new(listener)));
+        self
+    }
+
     /// Adds `listener` to the listeners of the application's start and stop (#181), after those added before
     /// ([The application](crate::lifecycle#the-application)).
     pub fn application_listener<L: ApplicationListener>(mut self, listener: L) -> Self {
@@ -2435,6 +2445,7 @@ impl AppBuilder {
                 application_listeners: self.application_listeners,
                 page_listeners: self.page_listeners,
                 component_listeners: self.component_listeners,
+                configure_listeners: self.configure_listeners,
                 running: running::Running::new(self.session_sweep, self.stop_timeout),
                 forward_panics: self.forward_panics,
                 announce_ajax_answers: self.announce_ajax_answers,
@@ -2670,6 +2681,8 @@ pub(crate) struct Inner {
     page_listeners: Vec<Named<dyn PageListener>>,
     /// The listeners of the rendering of the application's components (#181), in order.
     component_listeners: Vec<Named<dyn ComponentListener>>,
+    /// The listeners of the configure step of the application's components (#1589), in order.
+    pub(crate) configure_listeners: Vec<Named<dyn ConfigureListener>>,
     /// Whether the application stops, and what sweeps its sessions (#181).
     running: running::Running,
     /// Whether the panics answered go to the panic hook before Bails' too (#156).
