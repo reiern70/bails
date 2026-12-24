@@ -8,21 +8,9 @@
 //! [`on_after_respond`](AjaxRequestListener::on_after_respond) sees the answer as it goes, and adds calls to it.
 //!
 //! ```
-//! use bails::{AjaxAnswerContext, App};
-//!
-//! let app = App::builder()
-//!     // Every answer that updates a page also updates its feedback panel, on the pages that have one there.
-//!     .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| cx.add("feedback"))
-//!     .build();
-//! ```
-//!
-//! A page that moves the component still has it updated when the listener names it by a [`Handle`] (#1374), one the pages
-//! share as a `static`:
-//!
-//! ```
 //! use bails::{AjaxAnswerContext, App, ComponentExt, FeedbackPanel, Handle};
 //!
-//! /// The feedback panel of the page, wherever the page has it.
+//! /// The feedback panel of the page, wherever the page has it (#1374).
 //! static FEEDBACK: Handle = Handle::new();
 //!
 //! # fn of<C: bails::Component<()>>(_: C) {}
@@ -31,6 +19,7 @@
 //! # of(feedback);
 //!
 //! let app = App::builder()
+//!     // Every answer that updates a page also updates its feedback panel, on the pages that have one.
 //!     .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| cx.add(&FEEDBACK))
 //!     .build();
 //! ```

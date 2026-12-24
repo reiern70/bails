@@ -70,7 +70,7 @@
 //! - [`Clipboard`]: a button, or any element, that copies a text when it is clicked or double clicked, and shows a
 //!   check mark once it did: `Clipboard::copying(|order: &Order| order.number.clone())`; rendered on the server, a
 //!   module of this crate's own copying, and hidden in a page without JavaScript (#229).
-//! - [`dialog`]: a panel shown over the page, which a handler opens and closes, `people.edit.open(cx, "edit")`, kept
+//! - [`dialog`]: a panel shown over the page, which a handler opens and closes, `people.edit.open(cx, &dialog)`, kept
 //!   open in the page state; dialogs stack (#63); rendered on the server, its focus kept in it and given back (#229).
 //! - [`notifications`]: messages in a corner of the window: the page's feedback messages, rendered on the server and
 //!   shown without JavaScript too, and those a handler sends, `cx.notify(Level::Success, "Saved.")`, to the next page

@@ -172,7 +172,7 @@
 //!
 //! The tabs are updated as any component: an update of the tabs, or of a component around them, writes them as the
 //! state says, the tab chosen with them. A handler that changes what a panel shows adds the components inside it,
-//! `cx.add("tabs:billing:paid")`, or the panel, `cx.add("tabs:billing")`, which are updated as anywhere else. The list
+//! `cx.add(&paid)`, or the panel, `cx.add(&billing)`, which are updated as anywhere else. The list
 //! of tabs, with the menu of all tabs, is the tabs' child `-list`, which [`TabsAt::update_list`] updates.
 //!
 //! # Looks

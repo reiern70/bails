@@ -11,28 +11,30 @@
 //! page, such as a button enabled again or a notification.
 //!
 //! ```no_run
-//! use bails::{Answer, ComponentExt, Container, Download, DownloadMode, Link};
+//! use bails::{Answer, ComponentExt, Container, Download, DownloadMode, Handle, Link};
 //! # #[derive(Default)]
 //! # struct Orders { rows: Vec<String>, exporting: bool }
 //!
-//! let table = Container::empty().with_resource("csv", |_params, orders: &mut Orders, _cx| {
+//! // The second is given to the feedback panel.
+//! let (orders_table, feedback) = (Handle::new(), Handle::new());
+//! let table = Container::empty().handle(orders_table).with_resource("csv", |_params, orders: &mut Orders, _cx| {
 //!     Ok(Answer::bytes("text/csv; charset=utf-8", orders.rows.join("\n")).download("orders.csv"))
 //! });
-//! let export = Link::new(|orders: &mut Orders, cx| {
+//! let export = Link::new(move |orders: &mut Orders, cx| {
 //!     orders.exporting = true;
-//!     cx.add("export");
-//!     cx.download(Download::resource("table", "csv").mode(DownloadMode::Frame))
+//!     cx.add_self();
+//!     cx.download(Download::resource(&orders_table, "csv").mode(DownloadMode::Frame))
 //!         .expect("the table's resource has a path");
 //! })
 //! .on_downloaded(|orders: &mut Orders, cx| {
 //!     orders.exporting = false;
-//!     cx.add("export");
+//!     cx.add_self();
 //! })
-//! .on_download_failed(|orders: &mut Orders, cx, failure| {
+//! .on_download_failed(move |orders: &mut Orders, cx, failure| {
 //!     orders.exporting = false;
 //!     cx.error(format!("The export failed: {}", failure.text()));
-//!     cx.add("export");
-//!     cx.add("feedback");
+//!     cx.add_self();
+//!     cx.add(&feedback);
 //! });
 //! ```
 //!

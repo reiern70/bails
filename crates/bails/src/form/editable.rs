@@ -42,14 +42,15 @@ type HandlerFn<S> = Box<dyn EventHandler<S>>;
 /// It saves its value itself, so a form around it does not read it. It needs the JavaScript client to be edited.
 ///
 /// ```
-/// # use bails::{EditableLabel, TextField, lens};
+/// # use bails::{EditableLabel, Handle, TextField, lens};
 /// # #[derive(Default)] struct Person { name: String, editing_name: bool }
+/// let feedback = Handle::new(); // Given to the feedback panel.
 /// let name = EditableLabel::new(
 ///     lens!(Person => editing_name),
 ///     |person: &Person| person.name.clone(),
 ///     TextField::new(lens!(Person => name)).required(),
 /// )
-/// .on_error(|_, cx| cx.add("feedback"));
+/// .on_error(move |_, cx| cx.add(&feedback));
 /// # fn of<C: bails::Component<Person>>(_: C) {}
 /// # of(name);
 /// ```
