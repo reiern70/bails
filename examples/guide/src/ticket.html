@@ -1,0 +1,9 @@
+<bails:extend layout="base.html">
+<h1><bails:message key="page-title">A ticket</bails:message></h1>
+<ul bails:id="messages"></ul>
+<form bails:id="form">
+<p><label bails:for="subject"><bails:label><bails:message key="form-subject"/></bails:label></label> <input bails:id="subject"></p>
+<p><textarea bails:id="details" bails:message-placeholder="details-hint"></textarea></p>
+<p><button bails:id="save"><bails:message key="save">Save</bails:message></button></p>
+</form>
+</bails:extend>

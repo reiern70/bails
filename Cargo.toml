@@ -125,7 +125,7 @@ redis = { version = "1", default-features = false, features = ["cluster-async", 
 testcontainers-modules = { version = "0.15", default-features = false }
 # A response body that Poem takes, which must be Sync, around one that is only Send (#680).
 sync_wrapper = "1"
-syn = { version = "2", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
+syn = { version = "2", default-features = false, features = ["clone-impls", "derive", "parsing", "printing", "proc-macro"] }
 tokio = { version = "1", features = ["macros", "rt"] }
 # HTTPS to LanguageTool (#1232), trusting the certificates the system does.
 rustls-native-certs = "0.8"
