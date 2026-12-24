@@ -20,11 +20,12 @@ use futures_util::stream::{BoxStream, Stream, StreamExt};
 use hmac::{Hmac, KeyInit, Mac};
 use http::HeaderValue;
 use http::header::{CONTENT_SECURITY_POLICY, X_CONTENT_TYPE_OPTIONS};
-use scraper::{Html, Selector};
+use scraper::Selector;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 use super::markdown::Kind;
+use super::parse::parse;
 use super::{
     RichTextFileFormat, RichTextFormat, RichTextImageFormat, RichTextOwnAttachmentFormat, RichTextOwnImageType,
     RichTextState,
@@ -1134,6 +1135,9 @@ impl Addresses {
     fn of_markdown(markdown: &str) -> Self {
         let mut addresses = Self::default();
         for found in super::markdown::destinations(markdown) {
+            if found.long {
+                continue;
+            }
             let known = match found.kind {
                 Kind::Image => &mut addresses.images,
                 Kind::Link => &mut addresses.attachments,
@@ -1152,7 +1156,7 @@ impl Addresses {
         let images = IMAGES.get_or_init(|| Selector::parse("img[src]").expect("a selector"));
         let attachments =
             ATTACHMENTS.get_or_init(|| Selector::parse("a.antilia-attachment[href]").expect("a selector"));
-        let document = Html::parse_fragment(html);
+        let document = parse(html).html;
         let collect = |selector: &Selector, attribute: &str| {
             document
                 .select(selector)

@@ -12,6 +12,7 @@ mod json;
 mod languagetool;
 mod markdown;
 mod own;
+mod parse;
 mod view;
 mod writing;
 

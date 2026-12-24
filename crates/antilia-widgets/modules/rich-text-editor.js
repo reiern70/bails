@@ -259,7 +259,9 @@ pieces.push(kind,text.slice(at,end));at=end;}
 return pieces.list;}
 function closing(line,from,mark){if(from+mark.length>=line.length||space(line[from+mark.length])){return-1;}
 const at=line.indexOf(mark,from+mark.length+1);return at<0?-1:at+mark.length;}
-function inline(line,pieces){let at=0;while(at<line.length){const char=line[at];let end=-1;let kind='';if(char==='`'){end=closing(line,at,'`');kind='tok-string';}else if((char==='*'||char==='_')&&line[at+1]===char){end=closing(line,at,char+char);kind='tok-strong';}else if(char==='*'||char==='_'){end=closing(line,at,char);kind='tok-emphasis';}else if(char==='['){const label=line.indexOf('](',at+1);const target=label<0?-1:line.indexOf(')',label+2);end=target<0?-1:target+1;kind='tok-string2';}
+function nextOf(line,needle){let found=null;return(from)=>{if(found===null||(found>=0&&found<from)){found=line.indexOf(needle,from);}
+return found;};}
+function inline(line,pieces){const labelFrom=nextOf(line,'](');const targetFrom=nextOf(line,')');let at=0;while(at<line.length){const char=line[at];let end=-1;let kind='';if(char==='`'){end=closing(line,at,'`');kind='tok-string';}else if((char==='*'||char==='_')&&line[at+1]===char){end=closing(line,at,char+char);kind='tok-strong';}else if(char==='*'||char==='_'){end=closing(line,at,char);kind='tok-emphasis';}else if(char==='['){const label=labelFrom(at+1);const target=label<0?-1:targetFrom(label+2);end=target<0?-1:target+1;kind='tok-string2';}
 if(end<0){pieces.push('',char);at++;}else{pieces.push(kind,line.slice(at,end));at=end;}}}
 function markdown(text){const pieces=new Pieces();let fence=null;for(const[index,line]of text.split('\n').entries()){if(index>0){pieces.push(fence===null?'':'tok-meta','\n');}
 const trimmed=line.trimStart();const opens=/^(`{3,}|~{3,})/.exec(trimmed)?.[1]??null;if(fence!==null){pieces.push('tok-meta',line);if(opens!==null&&opens[0]===fence[0]&&opens.length>=fence.length&&trimmed.trim()===opens){fence=null;}

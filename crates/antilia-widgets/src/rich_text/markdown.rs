@@ -13,6 +13,10 @@ const MOST_SCHEME: usize = 32;
 /// The most bytes of an address read: one longer is taken out, as one whose scheme the reading may not have seen.
 const MOST_SCANNED: usize = 2048;
 
+/// How many times the length of the Markdown its addresses read may have together. Those of links and images apart have
+/// it once; only one starting inside another, inside another, has more (#1675).
+const MOST_READ: usize = 2;
+
 /// What takes out of Markdown the addresses its links may not go to and its images may not load. It answers for what
 /// it keeps; the HTML written in the Markdown is the renderer's, which shows it as text or leaves it out.
 pub trait MarkdownSanitizer: Send + Sync {
@@ -146,18 +150,20 @@ pub(super) struct Destination {
     /// Where it sits in the text, its angle brackets left out.
     range: Range<usize>,
     /// Whether it runs on past what was read of it.
-    long: bool,
+    pub(super) long: bool,
     /// As a renderer reads it.
     pub(super) address: String,
     pub(super) kind: Kind,
 }
 
 /// The addresses of `markdown`, in the order they start, wherever a renderer may find one: in a code span too, and
-/// those a renderer may end sooner, each start looked at whatever came before it.
+/// those a renderer may end sooner, each start looked at whatever came before it. Once they read [`MOST_READ`] times the
+/// text together, one inside the other, those after are not read, but told as [`long`](Destination::long).
 pub(super) fn destinations(markdown: &str) -> Vec<Destination> {
     let bytes = markdown.as_bytes();
     let mut found = Vec::new();
     let mut brackets = Brackets::default();
+    let mut left = bytes.len() * MOST_READ + MOST_SCANNED;
     for (at, &byte) in bytes.iter().enumerate() {
         let kind = match byte {
             b'[' => {
@@ -190,7 +196,8 @@ pub(super) fn destinations(markdown: &str) -> Vec<Destination> {
             }
             _ => continue,
         };
-        if let Some((range, long)) = address(bytes, at + 2) {
+        if let Some((range, long)) = address(bytes, at + 2, left) {
+            left = left.saturating_sub(range.len());
             found.push(destination(markdown, range, long, kind));
         }
     }
@@ -245,15 +252,17 @@ fn destination(markdown: &str, mut range: Range<usize>, long: bool, kind: Kind) 
 }
 
 /// The address starting at `from`, past blanks and line breaks: within angle brackets, or up to a blank or a
-/// parenthesis that closes none; and whether it runs on past [`MOST_SCANNED`] bytes, where its reading stops.
-fn address(bytes: &[u8], from: usize) -> Option<(Range<usize>, bool)> {
+/// parenthesis that closes none; and whether it runs on past [`MOST_SCANNED`] bytes, or `left` when fewer, where its reading stops.
+fn address(bytes: &[u8], from: usize, left: usize) -> Option<(Range<usize>, bool)> {
     let start = from
         + bytes
             .get(from..)?
             .iter()
             .take_while(|byte| byte.is_ascii_whitespace())
             .count();
-    let most = bytes.len().min(start + MOST_SCANNED);
+    // one byte at least, so that an address not read is told rather than missed
+    let scanned = left.clamp(1, MOST_SCANNED);
+    let most = bytes.len().min(start + scanned);
     if bytes.get(start) == Some(&b'<') {
         let mut at = start + 1;
         while at < most {
@@ -283,7 +292,7 @@ fn address(bytes: &[u8], from: usize) -> Option<(Range<usize>, bool)> {
             _ => at += 1,
         }
     }
-    let long = at >= start + MOST_SCANNED;
+    let long = at >= start + scanned;
     (at > start).then_some((start..at.min(most), long))
 }
 
@@ -440,6 +449,35 @@ mod tests {
         let cleaned = MarkdownPolicy::new().clean(&long);
         assert!(cleaned.markdown.starts_with("[a](#"), "{}", &cleaned.markdown[..8]);
         assert_eq!(cleaned.report.names(), ["<a>"]);
+    }
+
+    #[test]
+    fn reads_the_text_a_few_times_however_many_addresses_start_inside_others() {
+        for piece in ["](", "](a", "](<", "](ab\\)", "]:x](", "](é"] {
+            let text = piece.repeat(100_000 / piece.len());
+            let read: usize = destinations(&text).iter().map(|found| found.address.len().max(1)).sum();
+            // without the bound, up to a thousand times the text
+            assert!(read < 4 * text.len() + MOST_SCANNED, "{piece}: {read}");
+        }
+    }
+
+    #[test]
+    fn takes_out_the_addresses_it_does_not_read() {
+        let crossed = "](".repeat(20_000);
+        for unsafe_address in ["javascript:x()", "<javascript:x()>", "é", "\\javascript:x()"] {
+            let text = format!("{crossed}x\n\n[a]({unsafe_address}) ![b]({unsafe_address})\n\n[c]: {unsafe_address}");
+            let cleaned = MarkdownPolicy::new().clean(&text);
+            let kept: Vec<_> = destinations(&cleaned.markdown)
+                .into_iter()
+                .filter(|found| !found.long && !found.address.starts_with(['#', ']']))
+                .collect();
+            assert!(kept.is_empty(), "{unsafe_address}: {kept:?}");
+            let end = &cleaned.markdown[cleaned.markdown.find("[a]").expect("the link")..];
+            assert!(end.starts_with("[a](#") && end.contains("![b](#"), "{end}");
+        }
+        // addresses apart are all read, however many
+        let apart = "[![i](/i.png)](https://a.org/(b)) ".repeat(20_000);
+        assert_eq!(MarkdownPolicy::new().clean(&apart).markdown, apart);
     }
 
     #[test]

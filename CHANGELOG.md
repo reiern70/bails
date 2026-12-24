@@ -40,6 +40,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   saved before; only those uploaded since the text was last saved go unasked. **To do:** a store that deletes files
   implements `may_delete`, answering whether the file is the user's of the request; until it does, the files taken out
   of texts saved before are kept.
+- **A crafted text no longer holds the server (#1662, #1663, #1675).** Cleaning the HTML of a rich text, highlighting its
+  code and reading the addresses of its Markdown take time and memory that grow with the text's length, where a text
+  within the editor's limit took seconds, or gigabytes of memory. HTML nested 512 elements deep or more, which was
+  never kept, is left out before it is parsed, its words kept.
 
 ## 0.1.0 (2026-12-23)
 
