@@ -520,12 +520,12 @@ baseline() {
 } >"$OUT/machine.txt"
 
 [[ $STEPS != showcase ]] ||
-    STEPS="build check statements flows rates limits pauses sessions images flames"
+    STEPS="build check statements flows rates awake limits pauses sessions images flames"
 checked=
 for step in $STEPS; do
     case $step in
         check) checked=1 ;;
-        latency | scaling | memory | alloc | profile | statements | flows | rates | limits | pauses | sessions | flames) [[ -n $checked ]] || { checked=1 && check; } ;;
+        latency | scaling | memory | alloc | profile | statements | flows | rates | awake | limits | pauses | sessions | flames) [[ -n $checked ]] || { checked=1 && check; } ;;
     esac
     $step
 done

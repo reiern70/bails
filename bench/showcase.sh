@@ -4,6 +4,7 @@
 #   statements  how many statements each flow sends to the database
 #   flows       each flow in a closed loop: throughput and the server's CPU time per request
 #   rates       each flow under an open-model load of RATE requests a second, and the journey at each of JOURNEY_RATES
+#   awake       flows at RATE with the server's cores kept from sleeping, which shows what their waking costs (#1655)
 #   limits      the highest rate each server takes with its p99 under 50 ms
 #   pauses      the collector's pauses (JFR) under an open-model load, and how they move p99
 #   sessions    resident memory with 1,000 and 10,000 sessions of 3 pages each
@@ -157,6 +158,31 @@ rates() {
                 measure_open "$server" journey "$rate" "$run" rates
             done
         done
+        stop
+    done
+}
+
+# AWAKE_FLOWS at RATE while a loop of the idle scheduling class, which gives way to the server, keeps each of its cores
+# awake and at speed: at a low rate a request mostly wakes a core, and a JVM's own threads do that for it (#1655).
+awake() {
+    start_db
+    mkdir -p "$OUT/awake"
+    local server flow run cpu loops=()
+    for server in $RATE_SERVERS; do
+        start_showcase "$server" >/dev/null
+        warm_server "$server"
+        for cpu in ${SERVER_CPUS//,/ }; do
+            chrt -i 0 taskset -c "$cpu" sh -c "while kill -0 $$ 2>/dev/null; do i=0; while [ \$i -lt 100000 ]; do i=\$((i + 1)); done; done" &
+            loops+=($!)
+        done
+        for run in $(seq "$RUNS"); do
+            for flow in ${AWAKE_FLOWS:-button}; do
+                measure_open "$server" "$flow" "$RATE" "$run" awake
+            done
+        done
+        kill "${loops[@]}"
+        wait "${loops[@]}" 2>/dev/null || true
+        loops=()
         stop
     done
 }

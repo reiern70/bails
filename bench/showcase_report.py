@@ -80,18 +80,27 @@ table("Flows", "A closed loop. Client: ms, the whole flow. Database: with -nodb,
        for (server, flow, users), g in sorted(runs("flows", r"(.+)-(\w+)-u(\d+)").items(),
                                              key=lambda item: (item[0][1], item[0][0]))])
 
+HEAD = ["Flow", "Rate", "Server", "Answered/s", "p50", "p95", "p99", "p99.9", "First p50", "Server times, p50",
+        "CPU ms/req", "Errors"]
+
+
+def rates(step):
+    """The rows of a step of open-model loads."""
+    return [[flow, rate, server, spread([r["throughput"] for r in g], 0),
+             *(spread(ms(g, "latency_us", p)) for p in ("p50", "p95", "p99", "p999")),
+             spread(ms(g, "first_request_latency_us", "p50")),
+             ", ".join(f"{kind} {spread(ms(g, 'server', 'requests', kind, 'p50_us'))}"
+                       for kind in sorted(g[0]["server"]["requests"])),
+             spread([r["cpu_ms_per_request"] for r in g], 3), errors(g)]
+            for (server, flow, rate), g in sorted(runs(step, r"(.+)-(\w+)-q(\d+)").items(),
+                                                 key=lambda item: (item[0][1], int(item[0][2]), item[0][0]))]
+
+
 table("Rates", "An open-model load, each latency from when its request was due, in ms. First: the request before the"
-      " redirect. Server: its own time, of the kinds of request it had.",
-      ["Flow", "Rate", "Server", "Answered/s", "p50", "p95", "p99", "p99.9", "First p50", "Server times, p50",
-       "CPU ms/req", "Errors"],
-      [[flow, rate, server, spread([r["throughput"] for r in g], 0),
-        *(spread(ms(g, "latency_us", p)) for p in ("p50", "p95", "p99", "p999")),
-        spread(ms(g, "first_request_latency_us", "p50")),
-        ", ".join(f"{kind} {spread(ms(g, 'server', 'requests', kind, 'p50_us'))}"
-                  for kind in sorted(g[0]["server"]["requests"])),
-        spread([r["cpu_ms_per_request"] for r in g], 3), errors(g)]
-       for (server, flow, rate), g in sorted(runs("rates", r"(.+)-(\w+)-q(\d+)").items(),
-                                            key=lambda item: (item[0][1], int(item[0][2]), item[0][0]))])
+      " redirect. Server: its own time, of the kinds of request it had.", HEAD, rates("rates"))
+
+table("Rates, the server's cores awake", "The same, with a loop of the idle scheduling class on each of the server's"
+      " cores, which keeps it from sleeping (#1655).", HEAD, rates("awake"))
 
 table("Limits", "The highest rate with p99 under 50 ms, an open-model load.",
       ["Flow", "Server", "Limit, req/s", "Closed loop, req/s", "CPU ms/req in it", "p50 at the limit",
