@@ -1291,6 +1291,11 @@ impl RequestSession {
         self.sign_in = Some(Asked::Stay(user.to_owned()));
     }
 
+    /// Forgets the sign-in the browser kept, and keeps the session.
+    pub(crate) fn forget_sign_in(&mut self) {
+        self.sign_in = Some(Asked::Leave);
+    }
+
     /// What the handlers asked of the sign-in that outlasts the session, once.
     pub(crate) fn take_sign_in(&mut self) -> Option<Asked> {
         self.sign_in.take()
