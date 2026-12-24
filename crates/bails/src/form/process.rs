@@ -4,18 +4,21 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::future::ready;
 
+use super::feedback::template_arg;
 use super::panel::{AroundParts, KeptParts, Reading};
 use super::rules::place_within;
 use super::validate::{Later, Named, Spot, characters};
 use super::{
     Field, FormHandler, FormPart, Level, Message, MessageText, Naming, Outside, SentTwice, Submitter, ValidationError,
 };
-use crate::component::{below, shown};
+use crate::component::{Child, below, own_label, shown};
 use crate::event::{SentField, SentInput};
 use crate::given::{Gifts, Given, SharedGifts, givers};
 use crate::hooks::carriers_within;
+use crate::markup::TemplateInfo;
 use crate::state::encoded_len;
 use crate::text::Scope;
+use crate::text::labels::id_when_shared;
 use crate::{
     Args, BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, PageContext, Result, Text,
 };
@@ -1557,17 +1560,15 @@ struct Labels<'a, S> {
 }
 
 impl<S> Labels<'_, S> {
-    /// The own [label](Component::field_label) of the component at `path`; `None` when it has none, or is not there.
-    fn own(&self, state: &mut S, path: &ComponentPath) -> Option<MessageText> {
+    /// The own [label](Component::field_label) of the component at `path`, and the template it is written in; `None` for
+    /// what it has not, or when it is not there.
+    fn own(&self, state: &S, path: &ComponentPath) -> (Option<MessageText>, Option<&'static TemplateInfo>) {
         if !path.is_within(self.base) {
-            return None;
+            return (None, None);
         }
-        let segments: Vec<String> = path.segments().skip(self.base.depth()).map(str::to_owned).collect();
-        let at = self.base.as_str();
-        with_part(self.root, self.markup, at, state, &segments, &mut |component, state| {
-            component.field_label(state)
-        })
-        .flatten()
+        let segments: Vec<&str> = path.segments().skip(self.base.depth()).collect();
+        let root = Child::borrowed(self.root, self.markup);
+        own_label(root, self.base.as_str(), &segments, state, &mut Scope::default()).unwrap_or_default()
     }
 }
 
@@ -1581,13 +1582,19 @@ fn message<S>(labels: &Labels<'_, S>, state: &mut S, cx: &EventContext<'_>, refu
     let mut named = Vec::new();
     let has = |name: &str| error.args().iter().any(|(given, _)| given == name);
     let mut label = |args: &mut Args, name: Cow<'static, str>, path: &ComponentPath, scope: &Scope| {
-        let own = match labels.own(state, path) {
+        let (own, template) = labels.own(state, path);
+        let own = match own {
             Some(MessageText::Plain(label)) => {
                 args.set(name, label);
                 return;
             }
             Some(MessageText::Text(text)) => Some(text),
-            None => None,
+            None => {
+                if let Some(id) = template.and_then(|template| id_when_shared(scope, path, template)) {
+                    args.set(template_arg(&name), id);
+                }
+                None
+            }
         };
         let (path, scope) = (path.clone(), scope.clone());
         named.push((name, Naming::Label { own, path, scope }));

@@ -85,6 +85,7 @@ fn add(body: &[Piece], around: &mut Vec<Vec<String>>, found: &mut Vec<Shape>) {
             | Piece::MessageAttribute(_)
             | Piece::LabelFor(_)
             | Piece::LabelText(_)
+            | Piece::LabelName(_)
             | Piece::Child
             | Piece::Nonce
             | Piece::Body

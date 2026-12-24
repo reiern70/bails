@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use super::{FormLimits, FormPart, default_message, outside::FormPlace};
 use crate::component::{Child, shown};
 use crate::handle::{Address, Named};
-use crate::text::Scope as TextScope;
+use crate::text::labels::template_of;
+use crate::text::{Arg, ArgValue, Scope as TextScope};
 use crate::{
     Component, ComponentPath, Error, ErrorKind, Handle, Language, Markup, RenderContext, Result, Style, Text, Texts,
     configure,
@@ -122,12 +123,18 @@ pub struct Message {
 pub(crate) enum Naming {
     /// The text of the key, for the message's component.
     Text(Cow<'static, str>),
-    /// The label of a component: its own, else its text `label`, else its id.
+    /// The label of a component: its own, else its text `label`, else its `<bails:label>`, else its id.
     Label {
         own: Option<Text>,
         path: ComponentPath,
         scope: TextScope,
     },
+}
+
+/// The argument of a built-in message that tells the template of the component whose label is the argument `name`, when
+/// it is not the only one of its name (#1583): not in [`Naming`], whose form every server of a rolling deploy reads.
+pub(super) fn template_arg(name: &str) -> String {
+    format!("bails-template-of-{name}")
 }
 
 /// A message kept in the session for the next page (#278): a string, which every version of Bails reads, and the
@@ -267,9 +274,23 @@ impl Message {
                             own.key()
                         ))
                     })?,
-                Naming::Label { own: None, path, scope } => texts
-                    .try_find(language, locale, scope, path, "label", None)?
-                    .unwrap_or_else(|| path.id().unwrap_or_default().to_owned()),
+                Naming::Label { own: None, path, scope } => {
+                    match texts.try_find(language, locale, scope, path, "label", None)? {
+                        Some(label) => label,
+                        None => {
+                            let told = template_arg(name);
+                            let written = match text.args().iter().find(|(given, _)| *given == told) {
+                                None => texts.written_label(language, locale, scope, path, None)?,
+                                Some((_, Arg(ArgValue::Text(id)))) => match template_of(id) {
+                                    Some(of) => texts.written_label(language, locale, scope, path, Some(of))?,
+                                    None => None,
+                                },
+                                Some(_) => None,
+                            };
+                            written.unwrap_or_else(|| path.id().unwrap_or_default().to_owned())
+                        }
+                    }
+                }
             };
             args.set(name.clone(), value);
         }

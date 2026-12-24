@@ -41,6 +41,7 @@ macro_rules! templates {
 templates! {
     "templates/counter.html" => Counter, __bails_template_counter, 1;
     "templates/form.html" => Form, __bails_template_form, 1;
+    "templates/label_names/survey.html" => Survey, __bails_template_survey, 1;
     "templates/choices.html" => Choices, __bails_template_choices, 1;
     "templates/head.html" => Head, __bails_template_head, 1;
     "templates/headless.html" => Headless, __bails_template_headless, 1;
