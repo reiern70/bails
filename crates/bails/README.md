@@ -9,11 +9,12 @@ forms that convert and validate, Ajax that re-renders single components over pla
 struct HelloView;
 
 fn view() -> Box<dyn Component<Greeting>> {
+    let hello = Handle::new();
     Box::new(HelloView {
-        greeting: Label::new(|greeting: &Greeting| greet(&greeting.name, greeting.times)),
-        more: Link::new(|greeting: &mut Greeting, cx| {
+        greeting: Label::new(|greeting: &Greeting| greet(&greeting.name, greeting.times)).handle(hello),
+        more: Link::new(move |greeting: &mut Greeting, cx| {
             greeting.times = (greeting.times + 1).min(10);
-            cx.add("greeting"); // the Ajax answer re-renders the greeting alone
+            cx.add(&hello); // the Ajax answer re-renders the greeting alone
         }),
     })
 }

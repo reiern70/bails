@@ -226,7 +226,7 @@ What works on `main`:
   bar), events by `POST` with post/redirect/get, expired pages and error pages, a page a second tab shows sent to
   the home page (`AppBuilder::duplicate_tabs`), and an application under a path of the site, `/shop`, next to others
   on one host (`AppBuilder::base_path`).
-- **Ajax**: answers that update just the components a handler adds (`cx.add("count")`), Ajax behaviors on any
+- **Ajax**: answers that update just the components a handler adds (`cx.add(&count)`), Ajax behaviors on any
   component (`.on("change", …)`), the application's listeners of every Ajax answer, which add components and calls to
   it (`.ajax_request_listener(…)`), and calls of the functions the page's scripts registered, made by the Ajax answer
   or, kept in the session, by the next page the browser loads (`cx.call_on_next_page`). The JavaScript client sends the

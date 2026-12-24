@@ -18,11 +18,14 @@
 
 use antilia_widgets::WidgetTextsExt;
 use bails::{
-    App, AppBuilder, Component, ComponentExt, EventContext, Label, Link, Mode, Page, PageContext, Result, Texts,
-    template,
+    App, AppBuilder, Component, ComponentExt, EventContext, Handle, Label, Link, Mode, Page, PageContext, Result,
+    Texts, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
+
+/// The panel of the Ajax counter, wherever the page has it: what its links' handlers add to their answers.
+const AJAX: Handle = Handle::new();
 
 #[template("page.html")]
 struct PageView;
@@ -80,7 +83,7 @@ impl Page for CounterPage {
         Box::new(PageView {
             site_bar: SiteBar::new(),
             plain: panel(Counter::Plain),
-            ajax: panel(Counter::Ajax).with_markup_id(),
+            ajax: panel(Counter::Ajax).handle(AJAX),
         })
     }
 }
@@ -108,7 +111,7 @@ fn panel(counter: Counter) -> impl Component<Counters> {
 /// the answer sends the browser to the page's new version.
 fn answer(counter: Counter, cx: &mut EventContext<'_>) {
     if counter == Counter::Ajax {
-        cx.add("ajax");
+        cx.add(&AJAX);
     }
 }
 
