@@ -41,6 +41,23 @@ impl HtmlWriter {
         }
     }
 
+    /// Starts a part written on its own: leaves an empty writer of the same kind here, and gives the one that was, for
+    /// [`rejoin`](Self::rejoin).
+    pub(crate) fn part(&mut self) -> Self {
+        let part = Self {
+            xml: self.xml,
+            ..Self::default()
+        };
+        std::mem::replace(self, part)
+    }
+
+    /// Puts back `whole`, which [`part`](Self::part) gave; gives what was written since.
+    pub(crate) fn rejoin(&mut self, whole: Self) -> TrustedHtml {
+        let part = std::mem::replace(self, whole);
+        self.refused |= part.refused;
+        TrustedHtml(part.html)
+    }
+
     /// Whether markup was left out of the XML since the last time it was asked.
     pub(crate) fn take_refused(&mut self) -> bool {
         std::mem::take(&mut self.refused)

@@ -47,7 +47,7 @@ use crate::text::Scope;
 use crate::{
     AjaxAttributesContext, AjaxRequestListener, Announcement, Answer, Args, BoxFuture, ComponentPath, DataPage, Error,
     ErrorKind, Event, EventContext, Handle, Head, HeadItem, HtmlWriter, Language, Mode, PageContext, Params, Resource,
-    ResourceBody, ResourceContext, Result, Texts,
+    ResourceBody, ResourceContext, Result, Texts, TrustedHtml,
 };
 
 /// A piece of a page that renders HTML and may answer events.
@@ -2958,6 +2958,18 @@ impl<'r> RenderContext<'r> {
             self.scope.leave(markup);
         }
         result
+    }
+
+    /// Gives the markup `render` writes, which stays out of the page (#1590): for a component that writes something else
+    /// in its place with [`HtmlWriter::trusted`], as [`Transformed`](crate::Transformed) does with its body.
+    ///
+    /// All but the markup is as if it had been written: what the components rendered ask of the page's head stays. A tag
+    /// opened in `render` is closed in it.
+    pub fn capture(&mut self, render: impl FnOnce(&mut Self) -> Result<()>) -> Result<TrustedHtml> {
+        let whole = self.out.part();
+        let rendered = render(self);
+        let html = self.out.rejoin(whole);
+        rendered.map(|()| html)
     }
 
     /// Renders the border whose template's root is `root`, its ids among `children`, with `body` writing what goes at its
