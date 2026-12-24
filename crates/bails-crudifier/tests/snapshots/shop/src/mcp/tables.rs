@@ -1,4 +1,6 @@
-//! The tables of the MCP server, and their columns but those that look like secrets, which no tool gives.
+//! The tables of the MCP server, and their columns but those that look like secrets by their names, which
+//! no tool gives. Look it over: what is listed here is what an agent can read, so take out any column that it must not,
+//! whatever its name. An update of the project keeps that.
 
 use super::{Column, Kind, Table};
 

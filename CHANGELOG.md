@@ -25,6 +25,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   forms and their search, nor the page of a row's details; they see the key instead. An application generated before
   needs its pages written again: `cargo bails admin --update`, then build and deploy it. Applications that write their
   own pages have `Join::read_when` in `bails-sqlx` and `Lookup::read_when` in `antilia-widgets`.
+- **Crudifier**, security: the sign-in page takes five wrong passwords for a name from an address in fifteen minutes,
+  and fifty from an address, then refuses more until they end (#1664). Behind a proxy, set the new `BAILS_HOST` and
+  `BAILS_PROXIES`, or all its users share one count. `bails::sign_in::SignInLimit::begin` gives a sign-in form of an
+  application's own the same limit.
 - **Antilia Widgets**: `TabsAt`, `DesktopAt`, `CodeEditorAt`, `RichTextEditorAt` and `SplitPanelAt` take a `Handle`
   (#1524, #1533); the CRUD dialog keeps open and says so when the database refuses a write (#1531); the notifications show the
   feedback of every Ajax answer by themselves (#1528); the rich text editor takes features of the page's own, with

@@ -7,6 +7,7 @@ sign-in = Sign in
 user-name = Name
 password = Password
 sign-in-failed = The name or the password is wrong.
+sign-in-limited = Too many attempts. Wait a while before you try again.
 sign-out = Sign out
 audit-log = Audit log
 changed-tables = Changed since the project was written, without pages:

@@ -747,6 +747,32 @@ async fn a_visitor_signs_in_and_goes_on_to_the_page_asked() {
 
 #[tokio::test]
 #[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn after_five_wrong_passwords_a_name_waits_even_with_the_right_one_and_others_do_not() {
+    let (mut tester, _pool) = anonymous_shop("crudifier_shop_attempts").await;
+    let limited = "Too many attempts.";
+    for _ in 0..5 {
+        sign_in_as(&mut tester, "ana", "wrong").await;
+        tester
+            .assert_contains("The name or the password is wrong.")
+            .assert_not_contains(limited);
+    }
+    sign_in_as(&mut tester, "ana", "secret").await;
+    tester.assert_page::<sign_in::Page>().assert_contains(limited);
+
+    // A name of no user counts too, and answers the same.
+    for _ in 0..5 {
+        sign_in_as(&mut tester, "nobody", "wrong").await;
+        tester.assert_contains("The name or the password is wrong.");
+    }
+    sign_in_as(&mut tester, "nobody", "wrong").await;
+    tester.assert_contains(limited);
+
+    sign_in_as(&mut tester, "rita", "also secret").await;
+    tester.assert_page::<home::Page>();
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
 async fn a_reader_only_reads_and_not_the_audit_log() {
     let (mut tester, pool) = anonymous_shop("crudifier_shop_reader").await;
     sign_in_as(&mut tester, "rita", "also secret").await;
