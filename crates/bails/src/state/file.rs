@@ -1,42 +1,36 @@
 //! A backing on disk (#568), as Wicket keeps its pages.
 
-use std::collections::{BTreeMap, HashMap};
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::future::ready;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use bytes::Bytes;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::on_disk::{Sessions, lock};
+use super::version_files::{OldPage, read_page};
 use super::{
     BackedVersion, Backing, BackingLimits, Found, InstanceId, Record, SessionId, Spending, StateKey, TabId, hex,
     now_millis, random_bytes,
 };
 use crate::{BoxFuture, Error, Result};
 
-/// The format of the files a [`FileBacking`] writes, their first byte: with the stamp of the version's write (#576).
-const FILE_FORMAT: u8 = 2;
+/// The first bytes of a page's file.
+const FILE_MAGIC: [u8; 4] = *b"BPF1";
 
-/// The format of the files written before #576, still read: without the stamp.
-const FIRST_FORMAT: u8 = 1;
+/// The bytes of a record before its head: the lengths of its head, its state and its spending, and their checksum.
+const FRAME: usize = 16;
 
-/// The bytes of a version's file before its state.
-const HEAD: usize = 17;
+/// What a page's file ends with after its name.
+const EXTENSION: &str = "page";
 
-/// The name of a page's spending in its folder.
-const SPENDING: &str = "spent";
-
-/// The name of the file in a page's folder that holds the id of the browser tab whose event wrote it last (#576).
-const TAB: &str = "browser-tab";
-
-/// How many locks the pages share, each page always the same one.
-const LOCKS: usize = 64;
-
-/// How old a file being written is when [`FileBacking::clean_up`] takes it as left by a crash.
-const LEFT: Duration = Duration::from_secs(60);
+/// The bytes a page's file may hold of records no longer needed before it is written anew without them, or as many as
+/// those needed when they are more.
+const SLACK: u64 = 16 * 1024;
 
 /// How much a [`FileBacking`] keeps on disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,55 +71,82 @@ impl Default for FileLimits {
 }
 
 /// Keeps the versions of the pages in files (#568), in a folder of the application's: a folder for each session, named
-/// by a hash of its id, a folder for each page instance in it, a file for each version, one for the page's spending,
-/// and one for its browser tab, once an event of a tab wrote it. Each file is written whole, then renamed into place.
+/// by a hash of its id, with a file for each page instance in it (#1679).
+///
+/// Each version is a record written at the end of its page's file, with the page's spending, its browser tab and which
+/// other versions the page keeps. The file is written anew, and renamed into place, once the records it no longer
+/// needs take more than 16 KiB and more than the others. The index of the records is in memory: when the backing opens
+/// it reads the files, and a record a crash left half written fails its checksum and is dropped. A version it
+/// [forgets](Backing::forget) goes from the index at once and from the disk with the page's next write, so a restart
+/// before that finds it again.
 ///
 /// Bounded in versions per page, pages per session and bytes, a session's and all of them (#576), so the events of
 /// one page never push out the last version of another; and, when set, in pages and bytes per browser tab, so neither
-/// do those of one tab push out another's pages; [`clean_up`](Backing::clean_up) removes what expired, and runs when
-/// it opens. Its writes and reads are blocking, in the thread that calls them: in the request's, or in
-/// [`Queued`](super::Queued)'s writer. For one server: the folder is its own.
+/// do those of one tab push out another's pages. The bytes are those of the records needed.
+/// [`clean_up`](Backing::clean_up) removes what expired, and so does opening it, which also writes the pages a version
+/// before #1679 left, a file for each of their versions, into files of this form. Its writes and reads are blocking,
+/// in the thread that calls them: in the request's, or in [`Queued`](super::Queued)'s writer. For one server: the
+/// folder is its own.
 #[derive(Debug)]
 pub struct FileBacking {
     root: PathBuf,
     limits: FileLimits,
-    usage: Mutex<Usage>,
-    locks: Box<[Mutex<()>]>,
+    sessions: Mutex<Sessions<Session>>,
 }
 
-/// The bytes each session takes, and which was written longest ago.
-#[derive(Debug, Default)]
-struct Usage {
-    sessions: HashMap<String, Use>,
-    /// The sessions by when they were last written, oldest first.
-    used: BTreeMap<u64, String>,
-    total: u64,
+/// The pages of a session, each in a file of its folder.
+#[derive(Debug)]
+struct Session {
+    folder: PathBuf,
+    /// Whether its folder was removed: a write takes the session anew.
+    removed: bool,
+    pages: HashMap<u64, Page>,
+    /// When its last version was written: see [`Head::written`].
     clock: u64,
 }
 
-#[derive(Debug, Default)]
-struct Use {
-    bytes: u64,
-    used: u64,
-    /// Its pages, by the name of their folder.
-    pages: HashMap<String, PageUse>,
-}
-
-/// What a page takes, and when it was last written.
-#[derive(Clone, Debug, Default)]
-struct PageUse {
-    used: u64,
-    bytes: u64,
+/// The index of a page's file.
+#[derive(Debug)]
+struct Page {
+    /// The versions kept, by the stamps of their writes, then by when they were written.
+    versions: Vec<Entry>,
+    /// The last record of the file, whose spending is the page's.
+    last: Entry,
+    /// The stamp of its spending.
+    stamp: u64,
+    /// The bytes of its file.
+    len: u64,
     /// The browser tab whose event wrote it last (#576).
     tab: Option<String>,
 }
 
-/// What the head of a version's file holds.
+/// Where a version's record is, and what the index needs of its head.
 #[derive(Clone, Copy, Debug)]
-struct Head {
+struct Entry {
+    version: u32,
+    head: u32,
+    state: u32,
+    spending: u32,
+    at: u64,
     expires: u64,
-    /// The stamp of its write: higher for a later write of its page.
     stamp: u64,
+    written: u64,
+}
+
+/// The head of a record.
+#[derive(Debug, Serialize, Deserialize)]
+struct Head {
+    version: u32,
+    expires: u64,
+    /// The stamp of the version's write: higher for a later write of its page.
+    stamp: u64,
+    /// The stamp of the spending, the highest written to the page.
+    spent: u64,
+    /// When it was written, in milliseconds since the Unix epoch, but after every other of its session.
+    written: u64,
+    tab: Option<String>,
+    /// The other versions the page keeps.
+    kept: Vec<u32>,
 }
 
 impl FileBacking {
@@ -140,7 +161,8 @@ impl FileBacking {
     pub fn with_limits(root: impl Into<PathBuf>, limits: FileLimits) -> io::Result<Self> {
         let root = root.into();
         make_root(&root)?;
-        let backing = Self {
+        let sessions = load(&root)?;
+        Ok(Self {
             root,
             limits: FileLimits {
                 bytes_per_session: limits.bytes_per_session.min(limits.bytes),
@@ -150,11 +172,8 @@ impl FileBacking {
                 bytes_per_tab: limits.bytes_per_tab,
                 pages_per_tab: limits.pages_per_tab.max(1),
             },
-            usage: Mutex::default(),
-            locks: (0..LOCKS).map(|_| Mutex::new(())).collect(),
-        };
-        backing.scan(Duration::ZERO)?;
-        Ok(backing)
+            sessions: Mutex::new(sessions),
+        })
     }
 
     /// The folder it keeps the files in.
@@ -162,492 +181,735 @@ impl FileBacking {
         &self.root
     }
 
-    /// The bytes its files take, as it counts them.
+    /// The bytes of what it keeps, as it counts them; its files may take more, up to twice as many and 16 KiB for each
+    /// page.
     pub fn bytes(&self) -> u64 {
-        self.usage().total
+        self.sessions().total()
     }
 
-    fn usage(&self) -> MutexGuard<'_, Usage> {
-        self.usage.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The lock of the page in `folder`.
-    fn lock(&self, folder: &Path) -> MutexGuard<'_, ()> {
-        let digest = Sha256::digest(folder.as_os_str().as_encoded_bytes());
-        let at = usize::from(digest[0]) % self.locks.len();
-        self.locks[at].lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn page(&self, session: &str, instance: InstanceId) -> PathBuf {
-        self.root.join(session).join(format!("{:016x}", instance.0))
+    fn sessions(&self) -> MutexGuard<'_, Sessions<Session>> {
+        lock(&self.sessions)
     }
 
     fn write_now(&self, record: &Record) -> io::Result<()> {
-        let session = folder(&record.key.session);
-        let page = self.page(&session, record.key.instance);
-        let version = page.join(format!("v{}", record.key.version));
-        let mut grown = 0i64;
-        {
-            let _lock = self.lock(&page);
-            // Never the root again: a backing whose folder went writes nothing.
-            make_folder(page.parent().expect("a page is in its session's folder"))?;
-            make_folder(&page)?;
-            let mut bytes = Vec::with_capacity(HEAD + record.state.len());
-            bytes.push(FILE_FORMAT);
-            bytes.extend_from_slice(&record.expires.to_le_bytes());
-            bytes.extend_from_slice(&record.spending.stamp.to_le_bytes());
-            bytes.extend_from_slice(&record.state);
-            grown += replace(&page, &version, &bytes)?;
-            let spending = page.join(SPENDING);
-            let written = read_spending(&spending)?;
-            if written.is_none_or(|written| written.stamp <= record.spending.stamp) {
-                grown += replace(&page, &spending, &record.spending.to_bytes())?;
-            }
-            if let Some(tab) = &record.key.tab {
-                let path = page.join(TAB);
-                if read_tab(&path)?.as_deref() != Some(tab.as_str()) {
-                    grown += replace(&page, &path, tab.as_str().as_bytes())?;
+        let name = folder(&record.key.session);
+        loop {
+            let session = self
+                .sessions()
+                .get_or_add(&name, || Session::new(self.root.join(&name)));
+            let over = {
+                let mut written = lock(&session);
+                if written.removed {
+                    continue;
                 }
+                let result = written.write(record, &self.limits);
+                let total = self.sessions().wrote(&name, &session, written.bytes());
+                result?;
+                total > self.limits.bytes
+            };
+            if over {
+                self.trim_all(&name);
             }
-            grown -= i64::try_from(self.trim_page(&page, &version)?).unwrap_or(i64::MAX);
+            return Ok(());
         }
-        let tab = record.key.tab.as_ref().map(|tab| tab.as_str().to_owned());
-        let (stale, tab) = self.usage().wrote(&session, &name(&page), grown, tab, &self.limits);
-        for stale in stale {
-            let freed = self.remove_page(&page.with_file_name(stale))?;
-            self.usage().shrink(&session, freed);
-        }
-        let (over_tab, over_session, over_all) = {
-            let usage = self.usage();
-            let found = usage.sessions.get(&session);
-            (
-                self.limits.bytes_per_tab < self.limits.bytes_per_session
-                    && found.is_some_and(|found| found.tab_bytes(&tab) > self.limits.bytes_per_tab),
-                found.is_some_and(|found| found.bytes > self.limits.bytes_per_session),
-                usage.total > self.limits.bytes,
-            )
-        };
-        if over_tab {
-            self.trim_session(&session, Some(&tab), &version)?;
-        }
-        if over_session {
-            self.trim_session(&session, None, &version)?;
-        }
-        if over_all {
-            self.trim_all(&session);
-        }
-        Ok(())
     }
 
-    /// Removes the versions of the page in `folder` written longest ago, but `newest`, past its limit: gives the bytes
-    /// they took. Called with the page's lock.
-    fn trim_page(&self, folder: &Path, newest: &Path) -> io::Result<u64> {
-        let others: Vec<_> = files(folder)?
-            .into_iter()
-            .filter(|(path, file, _)| file.starts_with('v') && path != newest)
-            .collect();
-        let past = (others.len() + 1).saturating_sub(self.limits.versions_per_page);
-        if past == 0 {
-            return Ok(0);
+    /// Runs `work` on `session`, unless it keeps nothing of it.
+    fn with<T>(&self, session: &SessionId, work: impl FnOnce(&mut Session) -> T) -> Option<T> {
+        let name = folder(session);
+        let session = self.sessions().get(&name)?;
+        let mut found = lock(&session);
+        if found.removed {
+            return None;
         }
-        let mut versions = Vec::with_capacity(others.len());
-        for (path, _, metadata) in others {
-            versions.push((written(&path, &metadata)?, path, metadata.len()));
+        let before = found.bytes();
+        let done = work(&mut found);
+        let after = found.bytes();
+        if before != after {
+            self.sessions().resize(&name, &session, after);
         }
-        versions.sort();
-        let mut freed = 0;
-        for (_, path, len) in versions.into_iter().take(past) {
-            if remove(&path)? {
-                freed += len;
-            }
-        }
-        Ok(freed)
+        Some(done)
     }
 
-    /// Removes versions of `session`, or of its pages of browser tab `tab` alone (#576), until they are within their
-    /// limit: those written longest ago but each page's last and `newest`, then the pages written longest ago but
-    /// `newest`'s.
-    fn trim_session(&self, session: &str, tab: Option<&Option<String>>, newest: &Path) -> io::Result<()> {
-        let limit = match tab {
-            Some(_) => self.limits.bytes_per_tab,
-            None => self.limits.bytes_per_session,
+    /// Removes the folder of `session`, held as `locked`, and forgets it: a write takes a new one.
+    fn remove(&self, name: &str, session: &Arc<Mutex<Session>>, locked: &mut Session) -> io::Result<()> {
+        let result = if locked.removed {
+            Ok(())
+        } else {
+            locked.removed = true;
+            remove_folder(&locked.folder)
         };
-        let written_pages = self
-            .usage()
-            .sessions
-            .get(session)
-            .map(|found| found.pages.clone())
-            .unwrap_or_default();
-        let mut bytes = 0;
-        let mut sizes = HashMap::new();
-        let mut older = Vec::new();
-        let mut pages = Vec::new();
-        for page in folders(&self.root.join(session))? {
-            let page_name = name(&page);
-            let known = written_pages.get(&page_name);
-            if tab.is_some_and(|tab| known.is_none_or(|known| known.tab != *tab)) {
-                continue;
-            }
-            let lock = self.lock(&page);
-            let mut size = 0;
-            let mut versions = Vec::new();
-            for (path, file, metadata) in files(&page)? {
-                size += metadata.len();
-                if file.starts_with('v') {
-                    versions.push((metadata.modified()?, path, metadata.len()));
-                }
-            }
-            if let Some(last) = last(&versions, newest)? {
-                versions.swap_remove(last);
-            }
-            drop(lock);
-            bytes += size;
-            older.extend(
-                versions
-                    .into_iter()
-                    .map(|(at, path, len)| (at, path, len, page_name.clone())),
-            );
-            if Some(page.as_path()) != newest.parent() {
-                pages.push((known.map_or(0, |known| known.used), page));
-            }
-            sizes.insert(page_name, size);
-        }
-        older.sort();
-        for (_, path, len, page) in older {
-            if bytes <= limit {
-                break;
-            }
-            if remove(&path)? {
-                bytes -= len;
-                sizes.entry(page).and_modify(|size| *size = size.saturating_sub(len));
-            }
-        }
-        pages.sort();
-        for (_, page) in pages {
-            if bytes <= limit {
-                break;
-            }
-            bytes = bytes.saturating_sub(self.remove_page(&page)?);
-            sizes.remove(&name(&page));
-        }
-        let mut usage = self.usage();
-        let usage = &mut *usage;
-        if let Some(found) = usage.sessions.get_mut(session) {
-            let before = found.bytes;
-            let mut after = before;
-            if tab.is_none() {
-                after = bytes;
-            }
-            found.pages.retain(|page, known| {
-                if tab.is_some_and(|tab| known.tab != *tab) {
-                    return true;
-                }
-                let size = sizes.get(page).copied();
-                if tab.is_some() {
-                    after = after.saturating_sub(known.bytes).saturating_add(size.unwrap_or(0));
-                }
-                if let Some(size) = size {
-                    known.bytes = size;
-                }
-                size.is_some()
-            });
-            found.bytes = after;
-            usage.total = usage.total.saturating_sub(before).saturating_add(after);
-        }
-        Ok(())
+        self.sessions().forget(name, session);
+        result
+    }
+
+    fn remove_now(&self, session: &SessionId) -> io::Result<()> {
+        let name = folder(session);
+        let found = self.sessions().get(&name);
+        found.map_or(Ok(()), |session| self.remove(&name, &session, &mut lock(&session)))
     }
 
     /// Removes the sessions written longest ago, but `newest`, until all are within their limit.
     fn trim_all(&self, newest: &str) {
         loop {
-            let oldest = {
-                let mut usage = self.usage();
-                if usage.total <= self.limits.bytes {
+            let (name, session) = {
+                let sessions = self.sessions();
+                if sessions.total() <= self.limits.bytes {
                     return;
                 }
-                let Some(oldest) = usage.used.values().find(|session| *session != newest).cloned() else {
+                let Some(oldest) = sessions.oldest(newest) else {
                     return;
                 };
-                usage.forget(&oldest);
                 oldest
             };
-            if let Err(error) = remove_folder(&self.root.join(oldest)) {
+            if let Err(error) = self.remove(&name, &session, &mut lock(&session)) {
                 tracing::warn!("the files of a session were not removed: {error}");
             }
         }
     }
 
-    /// Removes the page in `folder`: gives the bytes it took.
-    fn remove_page(&self, folder: &Path) -> io::Result<u64> {
-        let _lock = self.lock(folder);
-        let bytes = files(folder)?.iter().map(|(_, _, metadata)| metadata.len()).sum();
-        remove_folder(folder)?;
-        Ok(bytes)
+    /// Removes the versions that expired, the pages left with none and the sessions left with none.
+    fn clean_up_now(&self) -> io::Result<()> {
+        let now = now_millis();
+        let sessions = self.sessions().all();
+        for (name, session) in sessions {
+            let mut locked = lock(&session);
+            locked.expire(now)?;
+            if locked.pages.is_empty() {
+                self.remove(&name, &session, &mut locked)?;
+            } else {
+                self.sessions().resize(&name, &session, locked.bytes());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The sessions whose folders are in `root`, without what expired.
+fn load(root: &Path) -> io::Result<Sessions<Session>> {
+    let now = now_millis();
+    let mut found = Vec::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if name.len() != 32 || !name.bytes().all(|byte| byte.is_ascii_hexdigit()) || !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let mut session = Session::load(entry.path())?;
+        session.expire(now)?;
+        if session.pages.is_empty() {
+            remove_folder(&session.folder)?;
+        } else {
+            found.push((session.clock, name, session));
+        }
+    }
+    found.sort_by_key(|(written, _, _)| *written);
+    let mut sessions = Sessions::default();
+    for (_, name, session) in found {
+        let bytes = session.bytes();
+        sessions.add(name, session, bytes);
+    }
+    Ok(sessions)
+}
+
+impl Session {
+    fn new(folder: PathBuf) -> Self {
+        Self {
+            folder,
+            removed: false,
+            pages: HashMap::new(),
+            clock: 0,
+        }
     }
 
-    fn read_now(&self, key: &StateKey) -> io::Result<Found> {
-        let page = self.page(&folder(&key.session), key.instance);
-        let _lock = self.lock(&page);
-        let version = match fs::read(page.join(format!("v{}", key.version))) {
-            Ok(bytes) => {
-                let (head, state) = version(&bytes)?;
-                (head.expires > now_millis()).then(|| BackedVersion {
-                    state: Bytes::copy_from_slice(state),
-                    expires: head.expires,
-                })
+    /// The session whose files are in `folder`; what is being written there was left by a crash, and goes.
+    fn load(folder: PathBuf) -> io::Result<Self> {
+        let mut session = Self::new(folder);
+        let mut old = Vec::new();
+        for entry in fs::read_dir(&session.folder)? {
+            let entry = entry?;
+            let path = entry.path();
+            let instance = path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .and_then(|name| u64::from_str_radix(name, 16).ok());
+            if entry.file_type()?.is_dir() {
+                old.extend(instance.map(|instance| (instance, path)));
+                continue;
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error),
-        };
-        Ok(Found {
-            version,
-            spending: read_spending(&page.join(SPENDING))?,
-        })
+            let is_page = path.extension().is_some_and(|extension| extension == EXTENSION);
+            let page = match instance {
+                Some(instance) if is_page => Page::load(&path)?.map(|page| (instance, page)),
+                _ => None,
+            };
+            match page {
+                Some((instance, page)) => {
+                    session.clock = session.clock.max(page.last.written);
+                    session.pages.insert(instance, page);
+                }
+                None => remove(&path)?,
+            }
+        }
+        for (instance, path) in old {
+            // A crash may have left the folder of a page written again already.
+            if !session.pages.contains_key(&instance) {
+                session.adopt(instance, read_page(&path)?)?;
+            }
+            remove_folder(&path)?;
+        }
+        Ok(session)
     }
 
-    fn forget_now(&self, key: &StateKey) -> io::Result<()> {
-        let session = folder(&key.session);
-        let page = self.page(&session, key.instance);
-        let path = page.join(format!("v{}", key.version));
-        let freed = {
-            let _lock = self.lock(&page);
-            match fs::metadata(&path) {
-                Ok(metadata) if remove(&path)? => metadata.len(),
-                Ok(_) => 0,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
-                Err(error) => return Err(error),
-            }
-        };
-        self.usage().forgot(&session, &name(&page), freed);
+    /// Writes the versions of `old` in the file of the page `instance`.
+    fn adopt(&mut self, instance: u64, old: OldPage) -> io::Result<()> {
+        let spending = old.spending.to_bytes();
+        for version in old.versions {
+            let head = Head {
+                version: version.version,
+                expires: version.expires,
+                stamp: version.stamp,
+                spent: old.spending.stamp,
+                written: version.written,
+                tab: old.tab.clone(),
+                kept: Vec::new(),
+            };
+            self.append(instance, head, &version.state, &spending, usize::MAX)?;
+            self.clock = self.clock.max(version.written);
+        }
         Ok(())
     }
 
-    /// Every version of `session` that did not expire, each page's in the order of the stamps of their writes (#578).
-    fn pages_now(&self, session: &SessionId) -> io::Result<Vec<Record>> {
+    fn path(&self, instance: u64) -> PathBuf {
+        self.folder.join(format!("{instance:016x}.{EXTENSION}"))
+    }
+
+    fn bytes(&self) -> u64 {
+        self.pages.values().map(Page::bytes).sum()
+    }
+
+    fn write(&mut self, record: &Record, limits: &FileLimits) -> io::Result<()> {
+        let instance = record.key.instance.0;
+        let mut spending = None;
+        let mut spent = record.spending.stamp;
+        if let Some(page) = self.pages.get(&instance).filter(|page| page.stamp > spent) {
+            spending = page.spending(&self.path(instance))?;
+            if spending.is_some() {
+                spent = page.stamp;
+            }
+        }
+        let known = self.pages.get(&instance).and_then(|page| page.tab.as_ref());
+        self.clock = now_millis().max(self.clock + 1);
+        let head = Head {
+            version: record.key.version,
+            expires: record.expires,
+            stamp: record.spending.stamp,
+            spent,
+            written: self.clock,
+            tab: record
+                .key
+                .tab
+                .as_ref()
+                .map(|tab| tab.as_str().to_owned())
+                .or_else(|| known.cloned()),
+            kept: Vec::new(),
+        };
+        let spending = spending.unwrap_or_else(|| record.spending.to_bytes());
+        self.append(instance, head, &record.state, &spending, limits.versions_per_page)?;
+        self.trim(instance, limits)
+    }
+
+    /// Writes a version at the end of the file of the page `instance`, which then keeps at most `most` versions; or
+    /// writes the file anew, with those kept alone, when too much of it is no longer needed.
+    fn append(&mut self, instance: u64, mut head: Head, state: &[u8], spending: &[u8], most: usize) -> io::Result<()> {
+        let path = self.path(instance);
+        let known = self.pages.get(&instance);
+        let mut kept: Vec<Entry> = known.map(|page| page.versions.clone()).unwrap_or_default();
+        kept.retain(|entry| entry.version != head.version);
+        kept.drain(..(kept.len() + 1).saturating_sub(most));
+        head.kept = kept.iter().map(|entry| entry.version).collect();
+
+        let mut bytes = Vec::with_capacity(FRAME + 128 + state.len() + spending.len());
+        let mut entry = push(&mut bytes, &head, state, spending)?;
+        let needed = kept.iter().map(Entry::bytes).sum::<u64>() + entry.size();
+        let end = known.map(|page| page.len);
+        entry.at = match end {
+            Some(end) if end + entry.size() - needed <= needed.max(SLACK) && write_end(&path, end, &bytes)? => end,
+            _ => {
+                let (mut whole, moved) = rewrite(&path, &kept, None)?;
+                kept = moved;
+                let at = whole.len() as u64;
+                whole.append(&mut bytes);
+                self.replace(&path, &whole, end.is_none())?;
+                at
+            }
+        };
+        let place = kept.partition_point(|other| other.order() <= entry.order());
+        kept.insert(place, entry);
+        self.pages.insert(
+            instance,
+            Page {
+                versions: kept,
+                last: entry,
+                stamp: head.spent,
+                len: entry.at + entry.size(),
+                tab: head.tab,
+            },
+        );
+        Ok(())
+    }
+
+    /// Writes `bytes` to `path` whole: a `new` file at once, as one that is not whole counts for nothing, another through
+    /// a file renamed into place.
+    fn replace(&self, path: &Path, bytes: &[u8], new: bool) -> io::Result<()> {
+        let written = if new {
+            path.to_owned()
+        } else {
+            self.folder.join(format!("t{}", hex(&random_bytes::<8>())))
+        };
+        let create = || private_file().write(true).create(true).truncate(true).open(&written);
+        let result = create()
+            .or_else(|error| {
+                if error.kind() != io::ErrorKind::NotFound {
+                    return Err(error);
+                }
+                // Never the root again: a backing whose folder went writes nothing.
+                make_folder(&self.folder)?;
+                create()
+            })
+            .and_then(|mut file| file.write_all(bytes))
+            .and_then(|()| if new { Ok(()) } else { fs::rename(&written, path) });
+        if result.is_err() {
+            let _ = fs::remove_file(&written);
+        }
+        result
+    }
+
+    /// Lets go of pages and versions until the session is within `limits`, but of the last version of `newest`.
+    fn trim(&mut self, newest: u64, limits: &FileLimits) -> io::Result<()> {
+        let tab = self.pages.get(&newest).and_then(|page| page.tab.clone());
+        if limits.pages_per_tab < limits.pages_per_session {
+            self.trim_pages(newest, Some(&tab), limits.pages_per_tab)?;
+        }
+        self.trim_pages(newest, None, limits.pages_per_session)?;
+        if limits.bytes_per_tab < limits.bytes_per_session {
+            self.trim_bytes(newest, Some(&tab), limits.bytes_per_tab)?;
+        }
+        self.trim_bytes(newest, None, limits.bytes_per_session)
+    }
+
+    /// The pages of browser tab `tab`, or all.
+    fn pages_of(&self, tab: Option<&Option<String>>) -> impl Iterator<Item = (u64, &Page)> {
+        self.pages
+            .iter()
+            .filter(move |(_, page)| tab.is_none_or(|tab| page.tab == *tab))
+            .map(|(instance, page)| (*instance, page))
+    }
+
+    /// The pages of browser tab `tab`, or all, but `newest`, the one written longest ago first.
+    fn oldest_pages(&self, newest: u64, tab: Option<&Option<String>>) -> Vec<u64> {
+        let mut pages: Vec<_> = self
+            .pages_of(tab)
+            .filter(|(instance, _)| *instance != newest)
+            .map(|(instance, page)| (page.last.written, instance))
+            .collect();
+        pages.sort_unstable();
+        pages.into_iter().map(|(_, instance)| instance).collect()
+    }
+
+    fn trim_pages(&mut self, newest: u64, tab: Option<&Option<String>>, most: usize) -> io::Result<()> {
+        if self.pages.len() <= most {
+            return Ok(());
+        }
+        let past = self.pages_of(tab).count().saturating_sub(most);
+        for instance in self.oldest_pages(newest, tab).into_iter().take(past) {
+            self.remove_page(instance)?;
+        }
+        Ok(())
+    }
+
+    /// Lets go of the versions written longest ago but each page's last, then of the pages written longest ago.
+    fn trim_bytes(&mut self, newest: u64, tab: Option<&Option<String>>, most: u64) -> io::Result<()> {
+        let mut bytes: u64 = self.pages_of(tab).map(|(_, page)| page.bytes()).sum();
+        if bytes <= most {
+            return Ok(());
+        }
+        let mut older = Vec::new();
+        for (instance, page) in self.pages_of(tab) {
+            let last = page.versions.iter().map(|entry| entry.written).max();
+            older.extend(
+                page.versions
+                    .iter()
+                    .filter(|entry| Some(entry.written) != last)
+                    .map(|entry| (entry.written, instance, entry.version)),
+            );
+        }
+        older.sort_unstable();
+        let mut trimmed = HashSet::new();
+        for (_, instance, version) in older {
+            if bytes <= most {
+                break;
+            }
+            if let Some(page) = self.pages.get_mut(&instance) {
+                bytes = bytes.saturating_sub(page.forget(version));
+                trimmed.insert(instance);
+            }
+        }
+        for instance in self.oldest_pages(newest, tab) {
+            if bytes <= most {
+                break;
+            }
+            bytes = bytes.saturating_sub(self.pages.get(&instance).map_or(0, Page::bytes));
+            self.remove_page(instance)?;
+        }
+        trimmed.into_iter().try_for_each(|instance| self.shrink(instance))
+    }
+
+    /// Writes the file of the page `instance` anew when too much of it is no longer needed.
+    fn shrink(&mut self, instance: u64) -> io::Result<()> {
+        let path = self.path(instance);
+        let Some(page) = self.pages.get(&instance) else {
+            return Ok(());
+        };
+        let mut kept = page.versions.clone();
+        let forgotten = !page.keeps_last();
+        if forgotten {
+            kept.push(page.last);
+        }
+        let needed = kept.iter().map(Entry::bytes).sum::<u64>() + u64::from(page.last.spending);
+        if page.len.saturating_sub(needed) <= needed.max(SLACK) {
+            return Ok(());
+        }
+        let (bytes, mut moved) = rewrite(&path, &kept, Some(page.last.at))?;
+        let Some(last) = moved.iter().max_by_key(|entry| entry.at).copied() else {
+            return Ok(());
+        };
+        // Without its last record the page has no spending: it stays as it is.
+        if last.written != page.last.written {
+            return Ok(());
+        }
+        if forgotten {
+            moved.retain(|entry| entry.at != last.at);
+        }
+        self.replace(&path, &bytes, false)?;
+        if let Some(page) = self.pages.get_mut(&instance) {
+            page.versions = moved;
+            page.last = last;
+            page.len = bytes.len() as u64;
+        }
+        Ok(())
+    }
+
+    fn remove_page(&mut self, instance: u64) -> io::Result<()> {
+        self.pages.remove(&instance);
+        remove(&self.path(instance))
+    }
+
+    /// Lets go of the versions that expired by `now`, and removes the pages left with none.
+    fn expire(&mut self, now: u64) -> io::Result<()> {
+        let mut expired = Vec::new();
+        for (instance, page) in &mut self.pages {
+            let before = page.versions.len();
+            page.versions.retain(|entry| entry.expires > now);
+            if page.versions.len() < before || page.versions.is_empty() {
+                expired.push((*instance, page.versions.is_empty()));
+            }
+        }
+        for (instance, gone) in expired {
+            if gone {
+                self.remove_page(instance)?;
+            } else {
+                self.shrink(instance)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn read(&self, key: &StateKey) -> io::Result<Found> {
+        let Some(page) = self.pages.get(&key.instance.0) else {
+            return Ok(Found::default());
+        };
+        let Some(mut file) = open(&self.path(key.instance.0))? else {
+            return Ok(Found::default());
+        };
+        let entry = page
+            .versions
+            .iter()
+            .find(|entry| entry.version == key.version && entry.expires > now_millis());
+        let mut found = Found::default();
+        let last = read_at(&mut file, &page.last)?;
+        let (state, spending) = whole(&last)?;
+        found.spending = Some(read_spending(spending)?);
+        if let Some(entry) = entry {
+            let state = if entry.at == page.last.at {
+                Bytes::copy_from_slice(state)
+            } else {
+                Bytes::copy_from_slice(whole(&read_at(&mut file, entry)?)?.0)
+            };
+            found.version = Some(BackedVersion {
+                state,
+                expires: entry.expires,
+            });
+        }
+        Ok(found)
+    }
+
+    /// Every version that did not expire, each page's in the order of the stamps of their writes (#578).
+    fn records(&self, session: &SessionId) -> io::Result<Vec<Record>> {
         let now = now_millis();
         let mut records = Vec::new();
-        for page in folders(&self.root.join(folder(session)))? {
-            let Ok(instance) = u64::from_str_radix(&name(&page), 16) else {
+        for (instance, page) in &self.pages {
+            let Some(mut file) = open(&self.path(*instance))? else {
                 continue;
             };
-            let _lock = self.lock(&page);
-            let Some(spending) = read_spending(&page.join(SPENDING))? else {
-                continue;
-            };
-            let tab = read_tab(&page.join(TAB))?.and_then(|tab| TabId::parse(&tab));
-            let mut versions = Vec::new();
-            for (path, file, _) in files(&page)? {
-                let Some(number) = file.strip_prefix('v').and_then(|number| number.parse::<u32>().ok()) else {
-                    continue;
-                };
-                let bytes = match fs::read(&path) {
-                    Ok(bytes) => bytes,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                    Err(error) => return Err(error),
-                };
-                let (head, state) = version(&bytes)?;
-                if head.expires <= now {
-                    continue;
-                }
-                versions.push(Record {
+            let spending = read_spending(whole(&read_at(&mut file, &page.last)?)?.1)?;
+            let tab = page.tab.as_deref().and_then(TabId::parse);
+            let first = records.len();
+            for entry in page.versions.iter().filter(|entry| entry.expires > now) {
+                records.push(Record {
                     key: StateKey {
                         session: session.clone(),
-                        instance: InstanceId(instance),
-                        version: number,
+                        instance: InstanceId(*instance),
+                        version: entry.version,
                         tab: tab.clone(),
                     },
-                    state: Bytes::copy_from_slice(state),
-                    expires: head.expires,
+                    state: Bytes::copy_from_slice(whole(&read_at(&mut file, entry)?)?.0),
+                    expires: entry.expires,
                     spending: Spending {
-                        stamp: head.stamp,
+                        stamp: entry.stamp,
                         ..spending.clone()
                     },
                 });
             }
-            versions.sort_by_key(|record| (record.spending.stamp, record.key.version));
-            records.extend(versions);
+            records[first..].sort_by_key(|record| (record.spending.stamp, record.key.version));
         }
         Ok(records)
     }
+}
 
-    fn remove_now(&self, session: &SessionId) -> io::Result<()> {
-        let session = folder(session);
-        self.usage().forget(&session);
-        remove_folder(&self.root.join(session))
+impl Page {
+    /// The page whose file is at `path`: `None` when it holds no whole record.
+    fn load(path: &Path) -> io::Result<Option<Self>> {
+        let bytes = fs::read(path)?;
+        if !bytes.starts_with(&FILE_MAGIC) {
+            return Ok(None);
+        }
+        let mut page: Option<Self> = None;
+        let mut at = FILE_MAGIC.len();
+        while let Some((head, entry)) = parse(&bytes[at..]) {
+            let entry = Entry { at: at as u64, ..entry };
+            at += FRAME + (entry.head + entry.state + entry.spending) as usize;
+            let mut versions = page.map(|page| page.versions).unwrap_or_default();
+            versions.retain(|other| other.version != entry.version && head.kept.contains(&other.version));
+            let place = versions.partition_point(|other| other.order() <= entry.order());
+            versions.insert(place, entry);
+            page = Some(Self {
+                versions,
+                last: entry,
+                stamp: head.spent,
+                len: at as u64,
+                tab: head.tab.filter(|tab| TabId::parse(tab).is_some()),
+            });
+        }
+        if page.is_some() && at < bytes.len() {
+            private_file().write(true).open(path)?.set_len(at as u64)?;
+        }
+        Ok(page)
     }
 
-    /// Removes the versions that expired, the pages left with none, the sessions left with none, and the files being
-    /// written older than `left`; counts what stays.
-    fn scan(&self, left: Duration) -> io::Result<()> {
-        let now = now_millis();
-        let mut pages = Vec::new();
-        for session in folders(&self.root)? {
-            let mut bytes = 0;
-            for page in folders(&session)? {
-                let _lock = self.lock(&page);
-                let mut kept = 0;
-                let mut versions = 0;
-                let mut newest = SystemTime::UNIX_EPOCH;
-                let mut tab = None;
-                for (path, file, metadata) in files(&page)? {
-                    if file.starts_with('t') {
-                        if metadata.modified()?.elapsed().unwrap_or_default() >= left {
-                            remove(&path)?;
-                        }
-                    } else if file.starts_with('v') {
-                        if head(&path)?.is_none_or(|head| head.expires <= now) {
-                            remove(&path)?;
-                        } else {
-                            versions += 1;
-                            kept += metadata.len();
-                            newest = newest.max(metadata.modified()?);
-                        }
-                    } else {
-                        if file == TAB {
-                            tab = read_tab(&path)?;
-                        }
-                        kept += metadata.len();
-                    }
-                }
-                if versions == 0 {
-                    remove_folder(&page)?;
-                } else {
-                    bytes += kept;
-                    pages.push((newest, name(&session), name(&page), kept, tab));
-                }
-            }
-            if bytes == 0 {
-                // A write that just made it keeps it.
-                let _ = fs::remove_dir(&session);
-            }
-        }
-        pages.sort();
-        let mut usage = Usage::default();
-        let unbounded = FileLimits {
-            pages_per_session: usize::MAX,
-            pages_per_tab: usize::MAX,
-            ..self.limits
+    /// The bytes its file needs: of its versions, and of its last record, which holds its spending.
+    fn bytes(&self) -> u64 {
+        let versions: u64 = self.versions.iter().map(Entry::bytes).sum();
+        let last = if self.keeps_last() { 0 } else { FRAME as u64 };
+        versions + last + u64::from(self.last.spending)
+    }
+
+    /// Whether the version of its last record was not forgotten.
+    fn keeps_last(&self) -> bool {
+        self.versions.iter().any(|entry| entry.at == self.last.at)
+    }
+
+    /// The bytes of its spending, from its file at `path`; `None` when that is gone.
+    fn spending(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
+        let Some(mut file) = open(path)? else {
+            return Ok(None);
         };
-        for (_, session, page, bytes, tab) in pages {
-            usage.wrote(
-                &session,
-                &page,
-                i64::try_from(bytes).unwrap_or(i64::MAX),
-                tab,
-                &unbounded,
-            );
-        }
-        *self.usage() = usage;
-        Ok(())
+        Ok(Some(whole(&read_at(&mut file, &self.last)?)?.1.to_vec()))
+    }
+
+    /// Lets go of `version`: gives the bytes it took.
+    fn forget(&mut self, version: u32) -> u64 {
+        let before = self.bytes();
+        self.versions.retain(|entry| entry.version != version);
+        before.saturating_sub(self.bytes())
     }
 }
 
-impl Usage {
-    fn tick(&mut self) -> u64 {
-        self.clock += 1;
-        self.clock
+impl Entry {
+    /// The bytes of its record but its spending, which only a page's last record needs.
+    fn bytes(&self) -> u64 {
+        FRAME as u64 + u64::from(self.head) + u64::from(self.state)
     }
 
-    /// Counts a write of `grown` bytes to `page` of `session`, by browser tab `tab`, or by none, which leaves the page
-    /// in its tab (#576): gives the pages written longest ago past the `limits` of the page's tab, then of the session,
-    /// forgotten, and the page's tab.
-    fn wrote(
-        &mut self,
-        session: &str,
-        page: &str,
-        grown: i64,
-        tab: Option<String>,
-        limits: &FileLimits,
-    ) -> (Vec<String>, Option<String>) {
-        let used = self.tick();
-        let found = self.sessions.entry(session.to_owned()).or_default();
-        found.bytes = found.bytes.saturating_add_signed(grown);
-        let previous = std::mem::replace(&mut found.used, used);
-        let written = found.pages.entry(page.to_owned()).or_default();
-        written.used = used;
-        written.bytes = written.bytes.saturating_add_signed(grown);
-        if tab.is_some() {
-            written.tab = tab;
-        }
-        let tab = written.tab.clone();
-        let mut stale = found.stale(page, Some(&tab), limits.pages_per_tab);
-        stale.extend(found.stale(page, None, limits.pages_per_session));
-        self.used.remove(&previous);
-        self.used.insert(used, session.to_owned());
-        self.total = self.total.saturating_add_signed(grown);
-        (stale, tab)
+    /// The bytes of its record.
+    fn size(&self) -> u64 {
+        self.bytes() + u64::from(self.spending)
     }
 
-    /// Counts `freed` bytes of `session` gone.
-    fn shrink(&mut self, session: &str, freed: u64) {
-        if let Some(found) = self.sessions.get_mut(session) {
-            found.bytes = found.bytes.saturating_sub(freed);
-            self.total = self.total.saturating_sub(freed);
-        }
-    }
-
-    /// Counts `freed` bytes of `page` of `session` gone.
-    fn forgot(&mut self, session: &str, page: &str, freed: u64) {
-        if let Some(found) = self.sessions.get_mut(session) {
-            if let Some(page) = found.pages.get_mut(page) {
-                page.bytes = page.bytes.saturating_sub(freed);
-            }
-            found.bytes = found.bytes.saturating_sub(freed);
-            self.total = self.total.saturating_sub(freed);
-        }
-    }
-
-    fn forget(&mut self, session: &str) {
-        if let Some(found) = self.sessions.remove(session) {
-            self.used.remove(&found.used);
-            self.total = self.total.saturating_sub(found.bytes);
-        }
+    fn order(&self) -> (u64, u64) {
+        (self.stamp, self.written)
     }
 }
 
-impl Use {
-    /// Forgets the pages of browser tab `tab`, or of all, written longest ago but `page`, past `limit`: gives them.
-    fn stale(&mut self, page: &str, tab: Option<&Option<String>>, limit: usize) -> Vec<String> {
-        if self.pages.len() <= limit {
-            return Vec::new();
-        }
-        let mut written: Vec<(u64, String)> = self
-            .pages
-            .iter()
-            .filter(|(_, known)| tab.is_none_or(|tab| known.tab == *tab))
-            .map(|(name, known)| (known.used, name.clone()))
-            .collect();
-        if written.len() <= limit {
-            return Vec::new();
-        }
-        let past = written.len() - limit;
-        written.retain(|(_, name)| name != page);
-        written.sort();
-        written.truncate(past);
-        written
-            .into_iter()
-            .map(|(_, name)| {
-                self.pages.remove(&name);
-                name
-            })
-            .collect()
-    }
+/// Adds a record to `bytes`: gives its entry, as if they started the file.
+fn push(bytes: &mut Vec<u8>, head: &Head, state: &[u8], spending: &[u8]) -> io::Result<Entry> {
+    let entry = Entry {
+        version: head.version,
+        head: 0,
+        state: length(state)?,
+        spending: length(spending)?,
+        at: bytes.len() as u64,
+        expires: head.expires,
+        stamp: head.stamp,
+        written: head.written,
+    };
+    let head = postcard::to_extend(head, Vec::new()).map_err(invalid)?;
+    push_raw(bytes, &head, state, spending)?;
+    Ok(Entry {
+        head: length(&head)?,
+        ..entry
+    })
+}
 
-    /// The bytes of its pages of browser tab `tab`.
-    fn tab_bytes(&self, tab: &Option<String>) -> u64 {
-        self.pages
-            .values()
-            .filter(|known| known.tab == *tab)
-            .map(|known| known.bytes)
-            .sum()
+fn push_raw(bytes: &mut Vec<u8>, head: &[u8], state: &[u8], spending: &[u8]) -> io::Result<()> {
+    let mut lengths = [0; 12];
+    lengths[..4].copy_from_slice(&length(head)?.to_le_bytes());
+    lengths[4..8].copy_from_slice(&length(state)?.to_le_bytes());
+    lengths[8..].copy_from_slice(&length(spending)?.to_le_bytes());
+    let mut sum = crc32fast::Hasher::new();
+    for part in [&lengths[..], head, state, spending] {
+        sum.update(part);
+    }
+    bytes.extend_from_slice(&lengths);
+    bytes.extend_from_slice(&sum.finalize().to_le_bytes());
+    bytes.extend_from_slice(head);
+    bytes.extend_from_slice(state);
+    bytes.extend_from_slice(spending);
+    Ok(())
+}
+
+fn length(bytes: &[u8]) -> io::Result<u32> {
+    u32::try_from(bytes.len()).map_err(|_| invalid("a version of 4 GiB or more is not kept"))
+}
+
+fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
+}
+
+/// The parts of the record `bytes` start with, its head, its state and its spending, unless its checksum fails.
+fn parts(bytes: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+    let number = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    let (head, state, spending) = (number(0)? as usize, number(4)? as usize, number(8)? as usize);
+    let sum = number(12)?;
+    let size = head.checked_add(state)?.checked_add(spending)?;
+    let body = bytes[FRAME..].get(..size)?;
+    let mut found = crc32fast::Hasher::new();
+    found.update(&bytes[..12]);
+    found.update(body);
+    if found.finalize() != sum {
+        return None;
+    }
+    let (head, rest) = body.split_at(head);
+    let (state, spending) = rest.split_at(state);
+    Some((head, state, spending))
+}
+
+/// The head of the record `bytes` start with and its entry, as if they started the file; `None` when it is not whole.
+fn parse(bytes: &[u8]) -> Option<(Head, Entry)> {
+    let (head, state, spending) = parts(bytes)?;
+    let read: Head = postcard::from_bytes(head).ok()?;
+    let entry = Entry {
+        version: read.version,
+        head: length(head).ok()?,
+        state: length(state).ok()?,
+        spending: length(spending).ok()?,
+        at: 0,
+        expires: read.expires,
+        stamp: read.stamp,
+        written: read.written,
+    };
+    Some((read, entry))
+}
+
+/// The state and the spending of the record `bytes` are.
+fn whole(bytes: &[u8]) -> io::Result<(&[u8], &[u8])> {
+    parts(bytes)
+        .map(|(_, state, spending)| (state, spending))
+        .ok_or_else(|| invalid("a version's record on disk is not whole"))
+}
+
+/// A page's file with the records `kept` of the one at `path` alone, and their entries there: each without its
+/// spending, but the one at `last`, when there is one. Those that file no longer holds whole are left out.
+fn rewrite(path: &Path, kept: &[Entry], last: Option<u64>) -> io::Result<(Vec<u8>, Vec<Entry>)> {
+    let mut bytes = FILE_MAGIC.to_vec();
+    let mut moved = Vec::with_capacity(kept.len());
+    let Some(mut file) = open(path)? else {
+        return Ok((bytes, moved));
+    };
+    let mut kept = kept.to_vec();
+    kept.sort_unstable_by_key(|entry| entry.at);
+    for entry in kept {
+        let record = match read_at(&mut file, &entry) {
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => continue,
+            record => record?,
+        };
+        let Some((head, state, spending)) = parts(&record) else {
+            continue;
+        };
+        let spending = if last == Some(entry.at) { spending } else { &[] };
+        moved.push(Entry {
+            at: bytes.len() as u64,
+            spending: length(spending)?,
+            ..entry
+        });
+        push_raw(&mut bytes, head, state, spending)?;
+    }
+    moved.sort_by_key(Entry::order);
+    Ok((bytes, moved))
+}
+
+/// Writes `bytes` at `at`, the end of the file at `path`: `false` when the file is gone.
+fn write_end(path: &Path, at: u64, bytes: &[u8]) -> io::Result<bool> {
+    let mut file = match private_file().write(true).open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    file.seek(SeekFrom::Start(at))?;
+    file.write_all(bytes)?;
+    Ok(true)
+}
+
+/// The file at `path`, to read; `None` when it is gone.
+fn open(path: &Path) -> io::Result<Option<File>> {
+    match File::open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
-/// The name of the file or folder at `path`.
-fn name(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
+/// The bytes of the record of `entry`.
+fn read_at(file: &mut File, entry: &Entry) -> io::Result<Vec<u8>> {
+    let mut bytes = vec![0; usize::try_from(entry.size()).map_err(invalid)?];
+    file.seek(SeekFrom::Start(entry.at))?;
+    file.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn read_spending(bytes: &[u8]) -> io::Result<Spending> {
+    Spending::from_bytes(bytes).map_err(invalid)
 }
 
 /// The name of the folder of `session`: a hash of its id, so no id is ever a path.
@@ -655,162 +917,11 @@ pub(super) fn folder(session: &SessionId) -> String {
     hex(&Sha256::digest(session.as_str().as_bytes())[..16])
 }
 
-/// Writes `bytes` to `path` whole, through a file in `folder` renamed into place: gives how many bytes more it takes.
-fn replace(folder: &Path, path: &Path, bytes: &[u8]) -> io::Result<i64> {
-    let before = match fs::metadata(path) {
-        Ok(metadata) => metadata.len(),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
-        Err(error) => return Err(error),
-    };
-    let temporary = folder.join(format!("t{}", hex(&random_bytes::<8>())));
-    let written = private_file()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .and_then(|mut file| file.write_all(bytes))
-        .and_then(|()| fs::rename(&temporary, path));
-    if let Err(error) = written {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
-    }
-    let after = bytes.len() as u64;
-    Ok(i64::try_from(after).unwrap_or(i64::MAX) - i64::try_from(before).unwrap_or(i64::MAX))
-}
-
-/// What the head of a version's file holds, and its state.
-fn version(bytes: &[u8]) -> io::Result<(Head, &[u8])> {
-    let number = |bytes: &[u8]| u64::from_le_bytes(bytes.try_into().expect("eight bytes"));
-    match bytes {
-        [FILE_FORMAT, rest @ ..] if rest.len() >= HEAD - 1 => {
-            let (expires, rest) = rest.split_at(8);
-            let (stamp, state) = rest.split_at(8);
-            Ok((
-                Head {
-                    expires: number(expires),
-                    stamp: number(stamp),
-                },
-                state,
-            ))
-        }
-        [FIRST_FORMAT, rest @ ..] if rest.len() >= 8 => {
-            let (expires, state) = rest.split_at(8);
-            Ok((
-                Head {
-                    expires: number(expires),
-                    stamp: 0,
-                },
-                state,
-            ))
-        }
-        _ => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "a version's file is of no known format",
-        )),
-    }
-}
-
-/// The head of the version's file at `path`: `None` when its format is unknown or it is gone.
-fn head(path: &Path) -> io::Result<Option<Head>> {
-    let mut head = Vec::with_capacity(HEAD);
-    match fs::File::open(path) {
-        Ok(file) => file.take(HEAD as u64).read_to_end(&mut head)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    Ok(version(&head).ok().map(|(head, _)| head))
-}
-
-/// Which of a page's `versions`, by when each was written, is its last: `newest`, else the one written last, by time,
-/// then by the stamp of its write.
-fn last(versions: &[(SystemTime, PathBuf, u64)], newest: &Path) -> io::Result<Option<usize>> {
-    if let Some(at) = versions.iter().position(|(_, path, _)| path == newest) {
-        return Ok(Some(at));
-    }
-    let Some(latest) = versions.iter().map(|(modified, _, _)| *modified).max() else {
-        return Ok(None);
-    };
-    let tied: Vec<usize> = (0..versions.len()).filter(|at| versions[*at].0 == latest).collect();
-    if let [only] = tied[..] {
-        return Ok(Some(only));
-    }
-    let mut last = None;
-    for at in tied {
-        let stamp = head(&versions[at].1)?.map_or(0, |head| head.stamp);
-        if last.is_none_or(|(_, highest)| stamp >= highest) {
-            last = Some((at, stamp));
-        }
-    }
-    Ok(last.map(|(at, _)| at))
-}
-
-/// When the version's file at `path` was written: the stamp of its write, then its time.
-fn written(path: &Path, metadata: &fs::Metadata) -> io::Result<(u64, SystemTime)> {
-    Ok((head(path)?.map_or(0, |head| head.stamp), metadata.modified()?))
-}
-
-fn read_spending(path: &Path) -> io::Result<Option<Spending>> {
-    match fs::read(path) {
-        Ok(bytes) => Spending::from_bytes(&bytes)
-            .map(Some)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-/// The browser tab the file at `path` names (#576); none when it is not there, or names none.
-fn read_tab(path: &Path) -> io::Result<Option<String>> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(String::from_utf8(bytes).ok().filter(|tab| TabId::parse(tab).is_some())),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-/// The folders in `folder`; none when it is not there.
-fn folders(folder: &Path) -> io::Result<Vec<PathBuf>> {
-    Ok(entries(folder)?
-        .into_iter()
-        .filter(|(_, _, metadata)| metadata.is_dir())
-        .map(|(path, _, _)| path)
-        .collect())
-}
-
-/// The files in `folder`, with their names and metadata; none when it is not there.
-fn files(folder: &Path) -> io::Result<Vec<(PathBuf, String, fs::Metadata)>> {
-    Ok(entries(folder)?
-        .into_iter()
-        .filter(|(_, _, metadata)| metadata.is_file())
-        .collect())
-}
-
-fn entries(folder: &Path) -> io::Result<Vec<(PathBuf, String, fs::Metadata)>> {
-    let read = match fs::read_dir(folder) {
-        Ok(read) => read,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
-    let mut found = Vec::new();
-    for entry in read {
-        let entry = entry?;
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        match entry.metadata() {
-            Ok(metadata) => found.push((entry.path(), name, metadata)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(found)
-}
-
-/// Removes the file at `path`: `false` when it was gone.
-fn remove(path: &Path) -> io::Result<bool> {
+/// Removes the file at `path`, unless it is gone.
+fn remove(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
 }
 
@@ -864,16 +975,19 @@ impl Backing for FileBacking {
 
     fn read<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, Result<Found>> {
         Box::pin(ready(
-            self.read_now(key)
+            self.with(&key.session, |session| session.read(key))
+                .unwrap_or_else(|| Ok(Found::default()))
                 .map_err(failed("cannot read a page's version from disk")),
         ))
     }
 
     fn forget<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, Result<()>> {
-        Box::pin(ready(
-            self.forget_now(key)
-                .map_err(failed("cannot remove a page's version from disk")),
-        ))
+        self.with(&key.session, |session| {
+            if let Some(page) = session.pages.get_mut(&key.instance.0) {
+                page.forget(key.version);
+            }
+        });
+        Box::pin(ready(Ok(())))
     }
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {
@@ -885,7 +999,7 @@ impl Backing for FileBacking {
 
     fn clean_up(&self) -> BoxFuture<'_, Result<()>> {
         Box::pin(ready(
-            self.scan(LEFT).map_err(failed("cannot clean up the pages on disk")),
+            self.clean_up_now().map_err(failed("cannot clean up the pages on disk")),
         ))
     }
 
@@ -895,7 +1009,8 @@ impl Backing for FileBacking {
 
     fn pages<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<Vec<Record>>> {
         Box::pin(ready(
-            self.pages_now(session)
+            self.with(session, |found| found.records(session))
+                .unwrap_or_else(|| Ok(Vec::new()))
                 .map_err(failed("cannot read a session's pages from disk")),
         ))
     }

@@ -1,15 +1,16 @@
 //! A backing on disk that keeps the pages of a session in one file (#575), as Wicket's disk store does.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
 use std::future::ready;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use bytes::Bytes;
 
 use super::file::{failed, folder, make_root, private_file};
+use super::on_disk::{Sessions, lock};
 use super::{
     BackedVersion, Backing, FileLimits, Found, InstanceId, Record, SessionId, Spending, StateKey, TabId, now_millis,
 };
@@ -50,24 +51,7 @@ const RECORD_HEAD: usize = 64;
 pub struct SessionFileBacking {
     root: PathBuf,
     limits: FileLimits,
-    sessions: Mutex<Sessions>,
-}
-
-/// The sessions' files, the bytes each takes, and which was written longest ago.
-#[derive(Debug, Default)]
-struct Sessions {
-    files: HashMap<String, Slot>,
-    /// The sessions by when they were last written, oldest first.
-    used: BTreeMap<u64, String>,
-    total: u64,
-    clock: u64,
-}
-
-#[derive(Debug)]
-struct Slot {
-    ring: Arc<Mutex<Ring>>,
-    bytes: u64,
-    used: u64,
+    sessions: Mutex<Sessions<Ring>>,
 }
 
 /// A session's file and the index of its records.
@@ -172,36 +156,20 @@ impl SessionFileBacking {
 
     /// The bytes its files take, as it counts them.
     pub fn bytes(&self) -> u64 {
-        self.sessions().total
+        self.sessions().total()
     }
 
-    fn sessions(&self) -> MutexGuard<'_, Sessions> {
-        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+    fn sessions(&self) -> MutexGuard<'_, Sessions<Ring>> {
+        lock(&self.sessions)
     }
 
     /// The ring of the session whose file is `name`, made when it has none.
     fn ring(&self, name: &str) -> Arc<Mutex<Ring>> {
-        let mut sessions = self.sessions();
-        let sessions = &mut *sessions;
-        if let Some(slot) = sessions.files.get(name) {
-            return Arc::clone(&slot.ring);
-        }
-        let ring = Arc::new(Mutex::new(Ring::new(self.root.join(name))));
-        sessions.clock += 1;
-        sessions.used.insert(sessions.clock, name.to_owned());
-        sessions.files.insert(
-            name.to_owned(),
-            Slot {
-                ring: Arc::clone(&ring),
-                bytes: 0,
-                used: sessions.clock,
-            },
-        );
-        ring
+        self.sessions().get_or_add(name, || Ring::new(self.root.join(name)))
     }
 
     fn found(&self, name: &str) -> Option<Arc<Mutex<Ring>>> {
-        self.sessions().files.get(name).map(|slot| Arc::clone(&slot.ring))
+        self.sessions().get(name)
     }
 
     fn write_now(&self, record: &Record) -> io::Result<()> {
@@ -281,13 +249,13 @@ impl SessionFileBacking {
         loop {
             let (name, ring) = {
                 let sessions = self.sessions();
-                if sessions.total <= self.limits.bytes {
+                if sessions.total() <= self.limits.bytes {
                     return;
                 }
-                let Some(name) = sessions.used.values().find(|name| *name != newest) else {
+                let Some(oldest) = sessions.oldest(newest) else {
                     return;
                 };
-                (name.clone(), Arc::clone(&sessions.files[name].ring))
+                oldest
             };
             if let Err(error) = self.remove_ring(&name, &ring) {
                 tracing::warn!("the file of a session was not removed: {error}");
@@ -298,12 +266,7 @@ impl SessionFileBacking {
     /// Lets go of the versions that expired, and removes the files left with none.
     fn clean_up_now(&self) -> io::Result<()> {
         let now = now_millis();
-        let rings: Vec<_> = self
-            .sessions()
-            .files
-            .iter()
-            .map(|(name, slot)| (name.clone(), Arc::clone(&slot.ring)))
-            .collect();
+        let rings = self.sessions().all();
         for (name, ring) in rings {
             let mut locked = lock(&ring);
             locked.prune(now);
@@ -339,43 +302,11 @@ impl SessionFileBacking {
         found.sort_by_key(|(modified, _, _)| *modified);
         let mut sessions = Sessions::default();
         for (_, name, ring) in found {
-            sessions.clock += 1;
-            sessions.total += ring.len;
-            sessions.used.insert(sessions.clock, name.clone());
-            sessions.files.insert(
-                name,
-                Slot {
-                    bytes: ring.len,
-                    ring: Arc::new(Mutex::new(ring)),
-                    used: sessions.clock,
-                },
-            );
+            let bytes = ring.len;
+            sessions.add(name, ring, bytes);
         }
         *self.sessions() = sessions;
         Ok(())
-    }
-}
-
-impl Sessions {
-    /// Counts the `len` bytes of the file of `ring`, written now: gives the bytes of all.
-    fn wrote(&mut self, name: &str, ring: &Arc<Mutex<Ring>>, len: u64) -> u64 {
-        self.clock += 1;
-        if let Some(slot) = self.files.get_mut(name).filter(|slot| Arc::ptr_eq(&slot.ring, ring)) {
-            self.total = self.total.saturating_sub(slot.bytes).saturating_add(len);
-            slot.bytes = len;
-            self.used.remove(&slot.used);
-            slot.used = self.clock;
-            self.used.insert(self.clock, name.to_owned());
-        }
-        self.total
-    }
-
-    fn forget(&mut self, name: &str, ring: &Arc<Mutex<Ring>>) {
-        if self.files.get(name).is_some_and(|slot| Arc::ptr_eq(&slot.ring, ring)) {
-            let slot = self.files.remove(name).expect("the slot was just found");
-            self.used.remove(&slot.used);
-            self.total = self.total.saturating_sub(slot.bytes);
-        }
     }
 }
 
@@ -949,10 +880,6 @@ fn length(len: usize) -> io::Result<u32> {
 
 fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
-}
-
-fn lock(ring: &Mutex<Ring>) -> MutexGuard<'_, Ring> {
-    ring.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn write_at(file: &mut File, at: u64, bytes: &[u8]) -> io::Result<()> {
