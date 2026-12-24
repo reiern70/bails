@@ -37,8 +37,8 @@ pub struct Template {
 }
 
 /// An `.html` file found.
-struct Found {
-    file: PathBuf,
+pub(crate) struct Found {
+    pub file: PathBuf,
     source: Result<String, String>,
 }
 
@@ -46,8 +46,10 @@ struct Found {
 pub(crate) struct Sources {
     /// The classes.
     pub classes: Classes,
+    /// The files of the classes, with what they hold, by their paths without the extension.
+    pub java: BTreeMap<String, (PathBuf, String)>,
     /// The templates, by their paths without the extension.
-    pages: BTreeMap<String, Found>,
+    pub pages: BTreeMap<String, Found>,
     /// How many other `.html` files there are.
     others: usize,
 }
@@ -59,13 +61,16 @@ impl Sources {
         other: &mut impl FnMut(&Path, &str) -> Result<(), String>,
     ) -> Result<Self, String> {
         let mut classes = Classes::default();
+        let mut java = BTreeMap::new();
         let mut pages = BTreeMap::new();
         for folder in folders {
             walk(folder, "", &mut |file, path| {
                 if let Some(path) = path.strip_suffix(".java") {
                     // One that is no UTF-8 still says which class it extends.
                     let source = fs::read(file).map_err(|e| cannot("read", file, &e))?;
-                    classes.add(path.to_owned(), &String::from_utf8_lossy(&source));
+                    let source = String::from_utf8_lossy(&source).into_owned();
+                    classes.add(path.to_owned(), &source);
+                    java.insert(path.to_owned(), (file.to_owned(), source));
                 } else if let Some(path) = path.strip_suffix(".html") {
                     let source = fs::read(file).map_err(|e| cannot("read", file, &e))?;
                     let source = String::from_utf8(source).map_err(|_| "it is not UTF-8: convert it first".to_owned());
@@ -91,7 +96,12 @@ impl Sources {
             has_class(&classes, path) || page.source.as_ref().map_or(true, |source| markup::has_wicket(source))
         });
         let others = found - pages.len();
-        Ok(Self { classes, pages, others })
+        Ok(Self {
+            classes,
+            java,
+            pages,
+            others,
+        })
     }
 
     /// The files of the templates, by the paths of their classes.
@@ -106,13 +116,18 @@ impl Sources {
 ///
 /// When a folder cannot be read, or two templates have one name.
 pub fn convert(folders: &[PathBuf]) -> Result<Templates, String> {
-    let Sources { classes, pages, others } = Sources::read(folders, &mut |_, _| Ok(()))?;
-    let files = names_of(pages.keys())?;
+    converted(&Sources::read(folders, &mut |_, _| Ok(()))?)
+}
+
+/// Converts the templates of `sources`.
+pub(crate) fn converted(sources: &Sources) -> Result<Templates, String> {
+    let Sources { classes, pages, .. } = sources;
+    let files = sources.files()?;
     let mut templates = Templates {
-        others,
+        others: sources.others,
         ..Templates::default()
     };
-    for (path, page) in &pages {
+    for (path, page) in pages {
         let to = &files[path];
         // The markup of a language or of a variation is that of the class without it.
         let base = base(path, |path| pages.contains_key(path));
@@ -139,14 +154,7 @@ pub fn convert(folders: &[PathBuf]) -> Result<Templates, String> {
                 )),
             );
         }
-        let refused = template::read(&converted.html, to).err().map(|e| {
-            let (line, column) = html::line_column(&converted.html, e.offset);
-            Note {
-                line,
-                column,
-                message: e.message,
-            }
-        });
+        let refused = refused(&converted.html, to);
         templates.templates.push(Template {
             from: page.file.clone(),
             to: to.clone(),
@@ -156,6 +164,29 @@ pub fn convert(folders: &[PathBuf]) -> Result<Templates, String> {
         });
     }
     Ok(templates)
+}
+
+/// Why `#[template]` refuses `html`, the template `label`, if it does: its first mistake.
+pub(crate) fn refused(html: &str, label: &str) -> Option<Note> {
+    /// How deep the elements of a template may be nested here: each takes room on the stack of who reads it.
+    const MAX_DEPTH: usize = 400;
+    match markup::depth(html) {
+        Ok(depth) if depth <= MAX_DEPTH => {}
+        Ok(_) => {
+            return Some(start(format!(
+                "more than {MAX_DEPTH} elements are open inside each other"
+            )));
+        }
+        Err(note) => return Some(note),
+    }
+    template::read(html, label).err().map(|e| {
+        let (line, column) = html::line_column(html, e.offset);
+        Note {
+            line,
+            column,
+            message: e.message,
+        }
+    })
 }
 
 impl Templates {

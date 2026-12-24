@@ -11,16 +11,17 @@ behind one address while the pages move.
 2. [Make the crate](#2-make-the-crate)
 3. [Convert the templates](#3-convert-the-templates)
 4. [Convert the texts](#4-convert-the-texts)
-5. [Bring the services](#5-bring-the-services)
-6. [The layout](#6-the-layout)
-7. [A page that shows data](#7-a-page-that-shows-data)
-8. [A page with a form](#8-a-page-with-a-form)
-9. [The application class](#9-the-application-class)
-10. [The tests](#10-the-tests)
-11. [Checklist for each page](#checklist-for-each-page)
+5. [Write the skeletons of the pages](#5-write-the-skeletons-of-the-pages)
+6. [Bring the services](#6-bring-the-services)
+7. [The layout](#7-the-layout)
+8. [A page that shows data](#8-a-page-that-shows-data)
+9. [A page with a form](#9-a-page-with-a-form)
+10. [The application class](#10-the-application-class)
+11. [The tests](#11-the-tests)
+12. [Checklist for each page](#checklist-for-each-page)
 
-What Bails has a tool for today is steps 3 and 4. A tool for the skeleton of each page is part of
-[#35](https://github.com/reiern70/bails/issues/35).
+What Bails has a tool for is steps 3 to 5: the templates, the texts and a skeleton of each page. The rest, from step 6
+on, is what you write into the skeletons.
 
 The Rust of this page is one program, which CI compiles and runs as doc tests (`examples/guide`), and CI runs the
 converter on the Wicket templates and texts shown and compares what it writes.
@@ -36,9 +37,10 @@ grep -rlE "extends (Panel|Border|FormComponentPanel)" src/main/java
 grep -rhoE "extends [A-Z][A-Za-z]*(Behavior|Validator|Converter|Model)\b" src/main/java | sort | uniq -c
 cargo bails-convert templates src/main/java src/main/resources     # what the templates leave to do; writes nothing
 cargo bails-convert texts src/main/java src/main/resources         # and the texts
+cargo bails-convert pages src/main/java src/main/resources         # and the pages, with what has no skeleton
 ```
 
-The last two are the commands of steps 3 and 4. Look up each thing found in the table
+The last three are the commands of steps 3 to 5. Look up each thing found in the table
 [At a glance](for-wicket-developers.md#at-a-glance), and first of all in
 [What has no equivalent](for-wicket-developers.md#what-has-no-equivalent-and-why). Then start with the layout and the
 panels the most pages use, go on with a simple page, and leave the sign-in for last.
@@ -272,7 +274,86 @@ It lists what it leaves to you as it does for the templates. Most often:
 
 The whole table of what becomes what is in [Texts](migrating-from-wicket.md#texts).
 
-## 5. Bring the services
+## 5. Write the skeletons of the pages
+
+The third command reads the Java classes too, and writes a file of Rust beside each template: the struct of
+`#[template]`, the page with its parameters and its state, and a component for each id, of the type the Java class
+creates. It reads the templates where step 3 wrote them, with what you changed in them since:
+
+```sh
+cargo bails-convert pages ../helpdesk-wicket/src/main/java --out src
+```
+
+```text
+../helpdesk-wicket/src/main/java/com/acme/helpdesk/TicketPage.java:9:59: `add(StringValidator.maximumLength(80))`
+Wrote 3 skeletons into src, with 7 todo!() to write in the place of the Java.
+Declare their modules, in main.rs or lib.rs when that is the folder:
+pub mod base;
+pub mod ticket;
+pub mod tickets;
+```
+
+This is the page of `src/ticket.rs`, whose Java class is in [step 9](#9-a-page-with-a-form):
+
+```rust,ignore
+impl Page for TicketPage {
+    type Params = TicketParams;
+    type State = TicketState;
+
+    async fn init(_params: TicketParams, _cx: &PageContext<'_>) -> Result<TicketState> {
+        todo!("TicketPage.java:3: what the constructor of `TicketPage` does before the page is shown")
+    }
+
+    fn build(_state: &TicketState) -> Box<dyn Component<TicketState>> {
+        Box::new(TicketView {
+            layout: super::base::base_page(),
+            messages: FeedbackPanel::new(),
+            form: Form::new(ticket_view::Form {
+                // TODO TicketPage.java:9: `add(StringValidator.maximumLength(80))`
+                subject: TextField::new(lens!(TicketState => subject)).required(),
+                details: TextArea::new(lens!(TicketState => details)),
+                save: Button::new(|_: &mut TicketState, _: &mut EventContext<'_>| {
+                    todo!("TicketPage.java:13: onSubmit of the Button `save`")
+                }),
+            }),
+        })
+    }
+}
+```
+
+It compiles as it is. Each `todo!()` stands for logic, which is not converted: it names the line and the method of the
+Java class to read, and it panics when it is reached, so nothing left to do is passed over in silence. To finish a page:
+
+1. Declare the modules the command prints and run `cargo fmt`, then `cargo check`.
+2. Write the state first: the fields it needs besides those of the form, and what `init` reads. A `DataPage`, which the
+   command writes for a class that loads its models, has its data to write too.
+3. Go through the `todo!()` and the `// TODO` of the file, with the Java class beside it. The next steps do so for the
+   help desk; they write its three pages in one file, with shorter names.
+4. When none is left, go through the [checklist](#checklist-for-each-page).
+
+A coding agent can do the same work: give it the skeleton, the Java class and this page.
+
+What the command cannot tell, it says, with the file, line and column, and never guesses:
+
+| It says | Do |
+|---|---|
+| nothing creates `total`, with its id written as a string | Find where Java creates it: the id is in a constant, or a method of another class adds it |
+| the `DataTable` `orders` has no skeleton | Write the component it names. Until then the id is a `Container` that panics when the page is shown |
+| the `TextField` `price` holds a `BigDecimal`, and here a text | Give the field of the state its type |
+| the `CheckBox` `chosen` is a field of a row | Write its [lens](reusing-components.md), by the key of the row |
+| `add(StringValidator.maximumLength(80))` | Add the [validator](forms.md) of Bails |
+| renderHead of `MainPage` | See [Header contributions](for-wicket-developers.md#header-contributions) |
+| no skeleton: it extends `Border`, which is neither a page nor a panel | Write it by hand, as in [Reusing components](reusing-components.md) |
+
+- A page with `@AuthorizeInstantiation` gets an `access` that is a `todo!()`: nobody opens it until you have written who
+  may. Rights the application gives elsewhere, as in its `init()` or its authorization strategy, are not seen: look for
+  them yourself.
+- A base class with `<wicket:child/>` and a panel each become a function that makes their components, for any page's
+  state.
+- The command never writes over a file. If one of its files is there it writes none, so to write a skeleton anew, remove
+  the old one or give another folder.
+
+## 6. Bring the services
 
 What Wicket's pages call through Spring or a static getter goes into the application as an extension, which pages and
 handlers find with `cx.extension`. This one keeps the tickets in memory in the place of a database; with one, its
@@ -314,7 +395,7 @@ fn tickets(found: Option<&Tickets>) -> Result<Tickets> {
 }
 ```
 
-## 6. The layout
+## 7. The layout
 
 ```java
 public abstract class BasePage extends WebPage {
@@ -341,7 +422,7 @@ fn layout<S: Send + Sync + 'static>() -> BaseView<impl Component<S>> {
 A template without a `bails:id` makes no such field. For a base class with more in it, as protected methods a page
 overrides, see [Reusing components](reusing-components.md).
 
-## 7. A page that shows data
+## 8. A page that shows data
 
 ```java
 public class TicketsPage extends BasePage {
@@ -439,7 +520,7 @@ impl DataPage for TicketsPage {
 | `AjaxLink` with `onClick(target)` | `Link` with a closure; without JavaScript it works as a plain link, as an `AjaxFallbackLink` |
 | `setOutputMarkupId(true)`, `target.add(list)` | A `Handle`, `cx.add(&LIST)` |
 
-## 8. A page with a form
+## 9. A page with a form
 
 ```java
 public class TicketPage extends BasePage {
@@ -528,7 +609,7 @@ fn save(ticket: &Ticket, cx: &mut EventContext<'_>) -> Result<()> {
 [Forms, validators and feedback](for-wicket-developers.md#forms-validators-and-feedback) has the other fields,
 validators and converters.
 
-## 9. The application class
+## 10. The application class
 
 `HelpDeskApplication.init()` becomes the function that builds the `App`, with each page at the URL it had, so bookmarks
 and links from elsewhere stay right:
@@ -574,7 +655,7 @@ async fn main() -> std::io::Result<()> {
 `cargo run`, and open <http://127.0.0.1:3000/>. For production, with `Mode::Production`, a secret and a store of states,
 see [Hosting](hosting.md).
 
-## 10. The tests
+## 11. The tests
 
 The `WicketTester` tests of a page say what it has to go on doing, so convert them with it, or write them first if there
 are none. A path of ids is the same but for a `ListView`, whose rows are named by their key and not by their index:
