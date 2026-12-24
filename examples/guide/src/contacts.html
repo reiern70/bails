@@ -1,0 +1,16 @@
+<bails:extend layout="layout.html">
+<h1>Contacts</h1>
+<ul bails:id="messages"></ul>
+<p><label>Search <input type="search" bails:id="search"></label> <a bails:id="new">New contact</a></p>
+<div bails:id="list">
+<p bails:id="none">No contact was found.</p>
+<table>
+<tr bails:id="rows">
+<td><a bails:id="name"><span bails:id="text">Ana</span></a></td>
+<td bails:id="email">ana@example.com</td>
+<td><a href="#" bails:id="delete">Delete</a>
+<span bails:id="confirm">Delete it? <a href="#" bails:id="yes">Yes</a> <a href="#" bails:id="no">No</a></span></td>
+</tr>
+</table>
+</div>
+</bails:extend>

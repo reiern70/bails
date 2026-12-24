@@ -2404,9 +2404,12 @@ dependencies = [
 name = "guide"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "bails",
+ "bails-axum",
  "bails-test",
  "serde",
+ "sqlx",
  "tokio",
 ]
 
