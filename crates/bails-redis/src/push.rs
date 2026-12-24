@@ -97,7 +97,7 @@ impl RedisPushBus {
     /// When `channel` is empty, or when this does not run on Tokio.
     pub async fn connect_to(url: impl IntoConnectionInfo, channel: &str) -> bails::Result<Self> {
         assert!(!channel.is_empty(), "the channel of the pushes has a name");
-        let client = redis::Client::open(url).map_err(cannot_connect)?;
+        let client = crate::tls::client(url).map_err(cannot_connect)?;
         let publisher = ConnectionManager::new(client.clone()).await.map_err(cannot_connect)?;
         let stream = subscribe(&client, channel).await.map_err(cannot_connect)?;
         let runtime = Handle::current();

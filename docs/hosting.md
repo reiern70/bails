@@ -30,6 +30,28 @@ before this page.
   lags by more than the span of a page's last 64 renders has its renders of that page refused, and the page reloads,
   never runs an event twice.
 
+## Encrypting what goes to the stores
+
+The sessions and the pages' states hold the users' data, and the connections to the stores are **not encrypted by
+default** (#1671). When a store is on another machine:
+
+- **PostgreSQL, MySQL and MariaDB**: turn on the feature `tls` of `bails-sqlx`, and require TLS in the URL. Without a
+  mode, the connection goes on in the clear, without an error, when the server offers no TLS.
+
+  ```text
+  postgres://user:password@db.example.com/shop?sslmode=verify-full
+  mysql://user:password@db.example.com/shop?ssl-mode=VERIFY_IDENTITY
+  ```
+
+  `sslmode=require` encrypts too, but does not check which server answers. The store warns in the log when no mode was
+  chosen; `sslmode=disable` or `ssl-mode=DISABLED` accepts a connection in the clear, on a network you trust.
+- **Redis**: turn on the feature `tls` of `bails-redis`, and write the URL with `rediss://`:
+  `rediss://user:password@redis.example.com:6380`. It checks the server's certificate and never falls back. A `redis://`
+  URL is never encrypted.
+
+[`bails-sqlx`](../crates/bails-sqlx/src/lib.rs) and [`bails-redis`](../crates/bails-redis/src/lib.rs) say how to trust
+an authority of your own.
+
 ## Rolling deploys
 
 While a deploy replaces the servers, a page rendered by a server of the new version sends its next request to one of

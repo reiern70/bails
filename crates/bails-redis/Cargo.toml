@@ -11,6 +11,8 @@ keywords = ["bails", "redis", "session", "web", "push"]
 categories = ["web-programming", "database"]
 
 [features]
+# TLS to Redis, for `rediss://` URLs, through rustls, trusting the certificates the system does (#1671).
+tls = ["dep:rustls", "redis/tokio-rustls-comp"]
 # The tests against Redis in Docker, through testcontainers; without it they need `BAILS_REDIS_URL`.
 containers = ["dep:testcontainers-modules"]
 
@@ -19,6 +21,7 @@ bails.workspace = true
 bytes.workspace = true
 futures-util.workspace = true
 redis.workspace = true
+rustls = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
@@ -27,7 +30,11 @@ testcontainers-modules = { workspace = true, optional = true, features = ["redis
 
 [dev-dependencies]
 bails-test.workspace = true
-tokio = { workspace = true, features = ["macros", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "time"] }
+
+# docs.rs documents every feature.
+[package.metadata.docs.rs]
+features = ["tls"]
 
 [lints]
 workspace = true

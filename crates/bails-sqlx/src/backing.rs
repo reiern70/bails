@@ -78,6 +78,7 @@ impl<D: Dialect> DatabaseBacking<D> {
     /// A backing on the application's pool, in the table `bails_backing`, with the
     /// [default limits](BackingLimits::default).
     pub fn new(pool: Pool<D::Database>) -> Self {
+        crate::tls::warn_if_undecided::<D>(&pool);
         Self {
             pool,
             table: Arc::from(DEFAULT_BACKING_TABLE),
@@ -88,7 +89,8 @@ impl<D: Dialect> DatabaseBacking<D> {
         }
     }
 
-    /// A backing on a pool of its own, opened with `sqlx`'s defaults for `url`.
+    /// A backing on a pool of its own, opened with `sqlx`'s defaults for `url`. Without a mode that
+    /// requires TLS the connection may not be encrypted: see [the crate](crate#encrypted-connections).
     pub async fn connect(url: &str) -> bails::Result<Self> {
         let pool = Pool::connect(url)
             .await

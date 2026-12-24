@@ -1301,9 +1301,13 @@ fn crudifier_features(engine: Engine) -> String {
     }
 }
 
-/// `dependencies`, written for PostgreSQL, with the driver of `engine`.
+/// `dependencies`, written for PostgreSQL, with the driver of `engine`, and TLS (#1671) but for SQLite, a file.
 fn engine_features(engine: Engine, dependencies: &str) -> String {
-    dependencies.replace("\"postgres\"", &format!("\"{}\"", engine.module()))
+    let dependencies = dependencies.replace("\"postgres\"", &format!("\"{}\"", engine.module()));
+    match engine {
+        Engine::Postgres | Engine::MySql => dependencies,
+        Engine::Sqlite => dependencies.replace("\"tls-rustls-ring-native-roots\", ", ""),
+    }
 }
 
 fn cargo_toml(engine: Engine, options: &WriteOptions) -> String {
@@ -1328,7 +1332,7 @@ chrono-tz = { version = \"0.10\", default-features = false, features = [\"std\"]
 rust_decimal = { version = \"1\", features = [\"serde-with-str\"] }
 serde = { version = \"1\", features = [\"derive\"] }
 serde_json = \"1\"
-sqlx = { version = \"0.8\", default-features = false, features = [\"chrono\", \"derive\", \"json\", \"postgres\", \"runtime-tokio\", \"rust_decimal\", \"uuid\"] }
+sqlx = { version = \"0.8\", default-features = false, features = [\"chrono\", \"derive\", \"json\", \"postgres\", \"runtime-tokio\", \"rust_decimal\", \"tls-rustls-ring-native-roots\", \"uuid\"] }
 tokio = { version = \"1\", features = [\"macros\", \"net\", \"rt-multi-thread\"] }
 toml = \"0.8\"
 uuid = { version = \"1\", features = [\"serde\"] }
