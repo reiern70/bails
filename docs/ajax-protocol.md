@@ -41,6 +41,9 @@ the browser download without leaving the page (#179). The names are constants in
   - The event comes from the browser, or from a script's `dispatchEvent`, and its name counts with its case. One that
     bubbles goes from the closest element, from the event's target up, that names it; one that does not, from the
     target alone.
+  - Its name is of ASCII letters, digits, `-`, `_`, `.` and `:`, so a component hears a library's `shown.bs.modal` or
+    `item:moved` (#1632). The attribute and the URL hold it as it is, `data-bails-on-shown.bs.modal` and
+    `?e=box.shown.bs.modal`: the event is what follows the first dot, as a component's path has none.
   - It is sent also when a script prevented its default action, as a script that accepts a `drop` must. The events the
     client always listens for are not.
   - The client follows the names as answers change the page: it listens for an event while an element names it.
@@ -163,8 +166,8 @@ the browser download without leaving the page (#179). The names are constants in
   controls, off sight and out of the Tab order, with the name, value, `form…` and `data-bails-…` attributes of the
   named button: it is the form's first button, so Enter presses it, and the server sees a press of the named one.
 - An event the browser does not have, such as a data table's row action (#62), is fired by a script with
-  `Bails.fire(element, event, fields)` (see [The client](#the-client)): its name is any of ASCII letters, digits and
-  `-`, and the element, or the closest one around it, has its attribute, `data-bails-on-action`.
+  `Bails.fire(element, event, fields)` (see [The client](#the-client)): its name is any of ASCII letters, digits,
+  `-`, `_`, `.` and `:`, and the element, or the closest one around it, has its attribute, `data-bails-on-action`.
 - The page's `<head>` holds `<meta name="bails-state" content="<state token>">`, the token of the page's state with
   the id of its render (see [Each render's events count once](#each-renders-events-count-once)), and
   `<meta name="bails-token" content="<request token>">`, the session's token against cross-site requests, masked
