@@ -108,7 +108,7 @@ impl fmt::Debug for Bundle {
 }
 
 /// The main type of `content_type`, lowercase, without its parameters.
-fn main_type(content_type: &str) -> String {
+pub(super) fn main_type(content_type: &str) -> String {
     content_type
         .split(';')
         .next()
@@ -146,6 +146,8 @@ struct Built {
     /// What it is made of, to make it again of its parts' minified forms when the application minifies (#323).
     made: Made,
     parts: Vec<&'static Asset>,
+    /// The assets its parts need that are not among them (#1578).
+    needs: Vec<&'static Asset>,
 }
 
 /// The application's bundles, the minified forms of its assets when it minifies (#323), and the `integrity` of its
@@ -196,6 +198,22 @@ impl Bundles {
                             part.content_type()
                         ),
                     );
+                }
+                for (index, part) in bundle.parts.iter().enumerate() {
+                    let later = &bundle.parts[index + 1..];
+                    if let Some(needed) = later
+                        .iter()
+                        .find(|later| part.needed().iter().any(|needed| std::ptr::eq(*needed, **later)))
+                    {
+                        fail(
+                            &name,
+                            format!(
+                                "its part `{}` needs `{}`, which comes after it",
+                                part.name(),
+                                needed.name()
+                            ),
+                        );
+                    }
                 }
                 let sheets: Vec<(&str, &[u8])> = bundle.parts.iter().map(|part| (part.name(), part.bytes())).collect();
                 let bytes = css::join(&name, &sheets).unwrap_or_else(|problem| fail(&name, problem));
@@ -268,7 +286,34 @@ impl Bundles {
             shape,
             made: bundle.made,
             parts: bundle.parts,
+            needs: Vec::new(),
         });
+    }
+
+    /// The parts of each bundle, with the bundle's own file when it has one (#1578).
+    pub(super) fn parts(&self) -> impl Iterator<Item = Vec<&'static Asset>> {
+        self.built.iter().map(|built| {
+            let mut parts = built.parts.clone();
+            if let Made::Covering(asset) = built.made {
+                parts.push(asset);
+            }
+            parts
+        })
+    }
+
+    /// Sets the assets each bundle needs, in the order of [`parts`](Self::parts) (#1578).
+    pub(super) fn set_needs(&mut self, needs: Vec<Vec<&'static Asset>>) {
+        for (built, needs) in self.built.iter_mut().zip(needs) {
+            built.needs = needs;
+        }
+    }
+
+    /// The assets the bundle at `url` needs, as a page that writes it has it (#1578); none for another URL.
+    pub(crate) fn needed(&self, url: &str) -> &[&'static Asset] {
+        self.built
+            .iter()
+            .find(|built| !built.needs.is_empty() && built.url == url)
+            .map_or(&[], |built| &built.needs)
     }
 
     /// Makes each bundle of style sheets again of its parts' minified forms, when a part has one (#323), and serves it,

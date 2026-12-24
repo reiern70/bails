@@ -976,6 +976,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 listener.render_started(info, Rendered::Ajax);
             });
             let answer = wanted.answer(root.as_ref(), &page, &rendering)?;
+            let forms = app.head.forms(&rendering.page);
             tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
                 listener.render_finished(info, Rendered::Ajax);
             });
@@ -985,7 +986,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 return app.redirect(exchange, &url);
             };
             // The application's head items and decorators, as on the page, so the page and its updates agree (#182).
-            answer.head = app.head.ajax(std::mem::take(&mut answer.head), route, app.mode)?;
+            answer.head = app
+                .head
+                .ajax(std::mem::take(&mut answer.head), route, app.mode, &forms)?;
             // The page stays, so it makes the calls kept for the next page it shows, before the handler's (#63).
             let mut calls = exchange.session.lock().take_calls();
             calls.append(&mut answer.append);
@@ -1009,12 +1012,15 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 answer.rendered = recording.map(Recording::into_render);
             }
             if !app.ajax_listeners.is_empty() {
+                let settled = answer.head.clone();
                 for listener in &app.ajax_listeners {
                     listener.on_after_respond(&listened, &mut answer);
                 }
                 // What the listeners added is checked as the rest (#182), and where they send the browser as any
                 // redirect (#374).
-                answer.head = app.head.check(std::mem::take(&mut answer.head), app.mode)?;
+                answer.head = app
+                    .head
+                    .check(std::mem::take(&mut answer.head), &settled, app.mode, &forms)?;
                 if let Some(url) = answer.redirect.take() {
                     answer.redirect = Some(app.routes.sites().fit(&url)?);
                 }
@@ -1097,6 +1103,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 listener.render_started(info, Rendered::Ajax);
             });
             let answer = wanted.answer(root.as_ref(), &page, &rendering)?;
+            let forms = app.head.forms(&rendering.page);
             tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
                 listener.render_finished(info, Rendered::Ajax);
             });
@@ -1107,7 +1114,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 ));
             };
             answer.rendered = recording.map(Recording::into_render);
-            answer.head = app.head.ajax(std::mem::take(&mut answer.head), route, app.mode)?;
+            answer.head = app
+                .head
+                .ajax(std::mem::take(&mut answer.head), route, app.mode, &forms)?;
             let compression = app
                 .page_compression
                 .get(&TypeId::of::<P>())
@@ -2649,7 +2658,8 @@ fn draw<P: DataPage>(
         return Err(broken);
     }
     warn_unshown(feedback.messages());
-    let head = app.head.page(cx.take_head(), route, app.mode, exchange.nonce())?;
+    let asked = cx.take_head();
+    let head = app.head.page(asked, cx.written(), route, app.mode, exchange.nonce())?;
     let mut html_attributes = cx.take_html_attributes();
     let veil = cx.take_veil().or(app.veil).map(Veil::content);
     // In development, the page subscribes to the application's own topic, to reload when a file changes (#255).
@@ -2935,7 +2945,7 @@ fn with_head_markup(mut html: String, markup: &str) -> String {
 }
 
 /// Where the head of `html` ends, or its doctype without one.
-fn head_end(html: &str) -> usize {
+pub(crate) fn head_end(html: &str) -> usize {
     find_ignoring_case(html, "</head>").unwrap_or_else(|| {
         let start = html.len() - html.trim_start().len();
         if starts_with_ignoring_case(&html[start..], "<!doctype") {
@@ -3541,7 +3551,7 @@ mod tests {
     fn written(head: crate::Head<'_>) -> WrittenHead {
         let route = super::super::routes::Route::for_test::<()>("/");
         crate::head::PageHead::default()
-            .page(head, &route, crate::Mode::Production, None)
+            .page(head, "", &route, crate::Mode::Production, None)
             .unwrap()
     }
 

@@ -8,12 +8,13 @@ use std::sync::Mutex;
 
 #[cfg(test)]
 use super::CrossOrigin;
+use super::needs::{Asked, Forms};
 use super::place::{fill, place_shown};
 use super::{Head, HeadItem, HeadKind, HeadMarkup};
 use crate::app::base::BasePath;
 use crate::app::routes::{Route, is_bails_path, parse_prefix};
-use crate::asset::Bundles;
-use crate::{DataPage, Error, ErrorKind, HtmlWriter, Mode, Result};
+use crate::asset::{AssetNeeds, Bundles};
+use crate::{DataPage, Error, ErrorKind, HtmlWriter, Mode, PageContext, Result};
 
 /// A head item the application adds to every page, or to some, and to their Ajax answers
 /// ([`AppBuilder::head`](crate::AppBuilder::head)): a style sheet, a script, an icon or a `<meta>` that no page then
@@ -191,17 +192,22 @@ impl<'r> HeadContext<'r> {
 /// integrity takes the place of one with it.
 #[derive(Default)]
 pub struct HeadItems {
-    entries: Vec<Entry>,
+    pub(super) entries: Vec<Entry>,
+    /// The id of the next entry.
+    pub(super) next: usize,
+    /// The entry each item was asked for as before the decorators changed it (#1578).
+    pub(super) known: Vec<(HeadItem, usize)>,
 }
 
-enum Entry {
-    Item(HeadItem, Origin),
+#[allow(clippy::large_enum_variant, reason = "nearly every entry is an item")]
+pub(super) enum Entry {
+    Item(Asked),
     Markup(HeadMarkup),
 }
 
 /// Who asked for an item.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Origin {
+pub(super) enum Origin {
     Application,
     Components,
 }
@@ -210,7 +216,7 @@ impl HeadItems {
     /// The items, in order.
     pub fn iter(&self) -> impl Iterator<Item = &HeadItem> {
         self.entries.iter().filter_map(|entry| match entry {
-            Entry::Item(item, _) => Some(item),
+            Entry::Item(asked) => Some(&asked.item),
             Entry::Markup(_) => None,
         })
     }
@@ -218,7 +224,7 @@ impl HeadItems {
     /// The items, in order, to change.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut HeadItem> {
         self.entries.iter_mut().filter_map(|entry| match entry {
-            Entry::Item(item, _) => Some(item),
+            Entry::Item(asked) => Some(&mut asked.item),
             Entry::Markup(_) => None,
         })
     }
@@ -246,7 +252,7 @@ impl HeadItems {
     /// Keeps the items for which `keep` is true; the markup stays.
     pub fn retain(&mut self, mut keep: impl FnMut(&HeadItem) -> bool) {
         self.entries.retain(|entry| match entry {
-            Entry::Item(item, _) => keep(item),
+            Entry::Item(asked) => keep(&asked.item),
             Entry::Markup(_) => true,
         });
     }
@@ -254,7 +260,7 @@ impl HeadItems {
     /// Takes away the items with `key`; gives the first.
     pub fn remove(&mut self, key: &str) -> Option<HeadItem> {
         let at = self.position(key)?;
-        let Entry::Item(item, _) = self.entries.remove(at) else {
+        let Entry::Item(Asked { item, .. }) = self.entries.remove(at) else {
             unreachable!("the position of an item")
         };
         self.retain(|other| other.key() != key);
@@ -265,20 +271,23 @@ impl HeadItems {
     /// item has `key`.
     pub fn replace(&mut self, key: &str, item: HeadItem) -> Option<HeadItem> {
         let at = self.position(key)?;
-        let Entry::Item(old, _) = &mut self.entries[at] else {
+        let Entry::Item(old) = &mut self.entries[at] else {
             unreachable!("the position of an item")
         };
-        Some(std::mem::replace(old, item))
+        old.expanded = false;
+        Some(std::mem::replace(&mut old.item, item))
     }
 
     /// Adds `item` before all the others, and before the markup.
     pub fn insert_first(&mut self, item: HeadItem) {
-        self.entries.insert(0, Entry::Item(item, Origin::Components));
+        let entry = self.entry(item, Origin::Components);
+        self.entries.insert(0, entry);
     }
 
     /// Adds `item` after all the others, and after the markup.
     pub fn push(&mut self, item: HeadItem) {
-        self.entries.push(Entry::Item(item, Origin::Components));
+        let entry = self.entry(item, Origin::Components);
+        self.entries.push(entry);
     }
 
     /// Adds `item` just before the first item with `key`; `false`, and nothing changes, when no item has `key`.
@@ -295,58 +304,78 @@ impl HeadItems {
         let Some(at) = self.position(key) else {
             return false;
         };
-        self.entries.insert(at + offset, Entry::Item(item, Origin::Components));
+        let entry = self.entry(item, Origin::Components);
+        self.entries.insert(at + offset, entry);
         true
     }
 
     /// Sorts the items, stably, by `key`: the items move among the places the items hold, and the markup stays where
     /// it is.
     pub fn sort_by_key<K: Ord>(&mut self, mut key: impl FnMut(&HeadItem) -> K) {
-        let mut items: Vec<(HeadItem, Origin)> = Vec::new();
-        for entry in &mut self.entries {
-            if let Entry::Item(item, origin) = entry {
-                items.push((std::mem::replace(item, HeadItem::meta("", "")), *origin));
-            }
-        }
-        items.sort_by_key(|(item, _)| key(item));
+        let mut items: Vec<Asked> = Vec::new();
+        let slots: Vec<Option<Entry>> = std::mem::take(&mut self.entries)
+            .into_iter()
+            .map(|entry| match entry {
+                Entry::Item(asked) => {
+                    items.push(asked);
+                    None
+                }
+                markup @ Entry::Markup(_) => Some(markup),
+            })
+            .collect();
+        items.sort_by_key(|asked| key(&asked.item));
         let mut items = items.into_iter();
-        for entry in &mut self.entries {
-            if let Entry::Item(item, origin) = entry {
-                (*item, *origin) = items.next().expect("as many items as places");
-            }
-        }
+        self.entries = slots
+            .into_iter()
+            .map(|slot| slot.unwrap_or_else(|| Entry::Item(items.next().expect("as many items as places"))))
+            .collect();
+    }
+
+    /// `item`, asked for by `origin`, as an entry of its own.
+    pub(super) fn entry(&mut self, item: HeadItem, origin: Origin) -> Entry {
+        let id = self.next;
+        self.next += 1;
+        Entry::Item(Asked::new(item, origin, id))
     }
 
     fn position(&self, key: &str) -> Option<usize> {
         self.entries
             .iter()
-            .position(|entry| matches!(entry, Entry::Item(item, _) if item.key() == key))
+            .position(|entry| matches!(entry, Entry::Item(asked) if asked.item.key() == key))
     }
 
     /// Keeps one item of each key, the first, or the application's when they conflict; then checks each, so that none
-    /// is written that is not a web URL or a typed value. See [`HeadItems`].
-    fn settle(
-        &mut self,
-        mode: Mode,
-        warned: &Mutex<HashSet<String>>,
-        bundles: &Bundles,
-        base: Option<&BasePath>,
-    ) -> Result<()> {
+    /// is written that is not a web URL or a typed value; what each needs before it. See [`HeadItems`].
+    fn settle(&mut self, app: &PageHead, mode: Mode, forms: &Forms) -> Result<()> {
+        let (warned, bundles, base) = (&app.warned, &app.bundles, app.base.as_ref());
+        self.expand(&app.needs, forms);
+        self.arrange(mode, warned)?;
         if !bundles.is_empty() {
-            for entry in &mut self.entries {
-                if let Entry::Item(item, _) = entry
-                    && let Some(problem) = bundles.apply(item)
-                    && mode == Mode::Development
-                    && first_warning(warned, &item.html())
-                {
-                    tracing::warn!("{problem}");
+            // By index: a bundle brings what its other parts need, after the items there are.
+            let mut at = 0;
+            while at < self.entries.len() {
+                if let Entry::Item(asked) = &mut self.entries[at] {
+                    let problem = bundles.apply(&mut asked.item);
+                    if let Some(problem) = problem
+                        && mode == Mode::Development
+                        && first_warning(warned, &asked.item.html())
+                    {
+                        tracing::warn!("{problem}");
+                    }
+                    let needed = bundles.needed(&asked.item.url);
+                    if !needed.is_empty() {
+                        self.bring(at, needed, &app.needs, forms);
+                    }
                 }
+                at += 1;
             }
         }
         // Bails' own URLs, of the assets and the bundles, are below the application's base path (#199); a URL already
         // below it is not under `/_bails/`, so an item settled twice keeps it.
         for entry in &mut self.entries {
-            let Entry::Item(item, _) = entry else { continue };
+            let Entry::Item(Asked { item, .. }) = entry else {
+                continue;
+            };
             if let Some(base) = base
                 && is_bails_path(&item.url)
                 && !item.is_in_app()
@@ -358,19 +387,33 @@ impl HeadItems {
                 .map_err(|problem| Error::new(ErrorKind::Internal, format!("a head item: {problem}")))?;
         }
         let mut kept: Vec<Entry> = Vec::with_capacity(self.entries.len());
+        let mut merged: Vec<(usize, usize)> = Vec::new();
         for entry in std::mem::take(&mut self.entries) {
-            let Entry::Item(item, origin) = entry else {
+            let Entry::Item(mut asked) = entry else {
                 kept.push(entry);
                 continue;
             };
             let found = kept.iter_mut().find_map(|entry| match entry {
-                Entry::Item(other, other_origin) if other.same_key(&item) => Some((other, other_origin)),
+                Entry::Item(other) if other.item.same_key(&asked.item) => Some(other),
                 _ => None,
             });
-            let Some((other, other_origin)) = found else {
-                kept.push(Entry::Item(item, origin));
+            let Some(found) = found else {
+                kept.push(Entry::Item(asked));
                 continue;
             };
+            merged.push((asked.id, found.id));
+            found.needs.append(&mut asked.needs);
+            if found.implied != asked.implied {
+                // The item asked for as it is, not the one an asset's need made.
+                if found.implied {
+                    found.item = asked.item;
+                    found.origin = asked.origin;
+                    found.implied = false;
+                }
+                continue;
+            }
+            let (item, origin) = (asked.item, asked.origin);
+            let (other, other_origin) = (&mut found.item, &mut found.origin);
             if !other.conflicts(&item) {
                 continue;
             }
@@ -392,14 +435,16 @@ impl HeadItems {
                 *other_origin = origin;
             }
         }
-        for entry in &kept {
-            if let Entry::Item(item, _) = entry {
+        for entry in &mut kept {
+            if let Entry::Item(Asked { item, .. }) = entry {
                 item.check()
                     .map_err(|problem| Error::new(ErrorKind::Internal, format!("a head item: {problem}")))?;
+                item.needs = Vec::new();
             }
         }
         self.entries = kept;
-        Ok(())
+        self.merge(&merged);
+        self.arrange(mode, warned)
     }
 }
 
@@ -409,7 +454,7 @@ const MAX_WARNED: usize = 256;
 
 /// Whether a conflict of `key` is to be logged: the first time for each key, while fewer than [`MAX_WARNED`] are
 /// remembered. Filling the set is logged once.
-fn first_warning(warned: &Mutex<HashSet<String>>, key: &str) -> bool {
+pub(super) fn first_warning(warned: &Mutex<HashSet<String>>, key: &str) -> bool {
     let mut warned = warned.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if warned.len() >= MAX_WARNED || warned.contains(key) {
         return false;
@@ -438,6 +483,8 @@ pub(crate) struct PageHead {
     pub(crate) bundles: Bundles,
     /// The base path the application is served under (#199), which the items' URLs under `/_bails/` are written below.
     pub(crate) base: Option<BasePath>,
+    /// What the application's assets need (#1578).
+    pub(crate) needs: AssetNeeds,
 }
 
 /// A [`GlobalHeadItem`], checked, with its paths read.
@@ -503,48 +550,76 @@ impl PageHead {
         self.decorators.push(decorator);
     }
 
+    /// Checks that the application's items need none in a circle (#1578), once it has all its assets.
+    ///
+    /// # Panics
+    ///
+    /// When they do: a mistake of the code, found at startup.
+    pub(crate) fn check_needs(&self) {
+        let mut items = HeadItems::default();
+        for global in &self.globals {
+            let entry = items.entry(global.item.clone(), Origin::Application);
+            items.entries.push(entry);
+        }
+        items.expand(&self.needs, &Forms::default());
+        if let Err(error) = items.arrange(Mode::Development, &self.warned) {
+            panic!("the application's head items cannot be written: {}", error.message());
+        }
+    }
+
     /// The items of the page of `route`, from what its components and templates asked for, `head`, decorated and
     /// settled.
     fn items(&self, head: Head<'_>, route: &Route, ajax: bool, mode: Mode) -> Result<HeadItems> {
+        let forms = Forms {
+            locale: head.locale,
+            style: head.style,
+        };
+        let mut items = HeadItems::default();
         let globals = self.globals.iter().filter(|global| global.applies(route));
         let mut entries = Vec::with_capacity(head.items.len() + head.markup.len() + self.globals.len());
         entries.extend(
             globals
                 .clone()
                 .filter(|global| !global.after)
-                .map(|global| Entry::Item(global.item.clone(), Origin::Application)),
+                .map(|global| items.entry(global.item.clone(), Origin::Application)),
         );
         let mut markup = head.markup.into_iter().peekable();
         for (index, item) in head.items.into_iter().enumerate() {
             while let Some(part) = markup.next_if(|part| part.after == index) {
                 entries.push(Entry::Markup(part));
             }
-            entries.push(Entry::Item(item, Origin::Components));
+            entries.push(items.entry(item, Origin::Components));
         }
         entries.extend(markup.map(Entry::Markup));
         entries.extend(
             globals
                 .filter(|global| global.after)
-                .map(|global| Entry::Item(global.item.clone(), Origin::Application)),
+                .map(|global| items.entry(global.item.clone(), Origin::Application)),
         );
-        let mut items = HeadItems { entries };
+        items.entries = entries;
         let cx = HeadContext { route, ajax, mode };
         for decorator in &self.decorators {
+            // Each sees what the items need, those the one before it added included.
+            items.expand(&self.needs, &forms);
+            items.arrange(mode, &self.warned)?;
+            items.remember();
             decorator.decorate(&cx, &mut items);
         }
-        items.settle(mode, &self.warned, &self.bundles, self.base.as_ref())?;
+        items.settle(self, mode, &forms)?;
         Ok(items)
     }
 
     /// Writes the items of the page of `route`, from `head`, what its components and templates asked for: into its
     /// `<head>`, and before its `</body>`; the scripts, style sheets and preload links with `nonce`, the answer's
-    /// (#183).
+    /// (#183). `html` is the page as its components wrote it, with the marks of its places.
     ///
     /// An error of kind [`Internal`](ErrorKind::Internal) when an item is not a web URL or a typed value, and in
-    /// development when two items conflict, or when one goes to a place the page has not (#1579).
+    /// development when two items conflict, when one goes to a place the page has not (#1579), or when items need each
+    /// other in a circle (#1578).
     pub(crate) fn page(
         &self,
         mut head: Head<'_>,
+        html: &str,
         route: &Route,
         mode: Mode,
         nonce: Option<&str>,
@@ -562,12 +637,13 @@ impl PageHead {
             .flatten()
             .map(|name| (name, HtmlWriter::new()))
             .collect();
-        let items = self.items(head, route, false, mode)?;
+        let mut items = self.items(head, route, false, mode)?;
+        items.place_needs(Some(html));
         let mut written = HtmlWriter::new();
         let mut body = HtmlWriter::new();
         let mut import_map = HtmlWriter::new();
         for entry in &items.entries {
-            if let Entry::Item(item, _) = entry
+            if let Entry::Item(Asked { item, .. }) = entry
                 && item.kind != HeadKind::ImportMap
                 && let Some(name) = item.place()
             {
@@ -591,9 +667,11 @@ impl PageHead {
                 }
             }
             match entry {
-                Entry::Item(item, _) if item.kind == HeadKind::ImportMap => item.write(&mut import_map, nonce),
-                Entry::Item(item, _) if item.is_at_body_end() => item.write(&mut body, nonce),
-                Entry::Item(item, _) => item.write(&mut written, nonce),
+                Entry::Item(Asked { item, .. }) if item.kind == HeadKind::ImportMap => {
+                    item.write(&mut import_map, nonce)
+                }
+                Entry::Item(Asked { item, .. }) if item.is_at_body_end() => item.write(&mut body, nonce),
+                Entry::Item(Asked { item, .. }) => item.write(&mut written, nonce),
                 Entry::Markup(part) => written.push_raw(&part.html),
             }
         }
@@ -612,48 +690,69 @@ impl PageHead {
     /// The items of an Ajax answer that updates the page of `route`, from `items`, what its components asked for.
     ///
     /// An error as for [`page`](Self::page).
-    pub(crate) fn ajax(&self, items: Vec<crate::HeadItem>, route: &Route, mode: Mode) -> Result<Vec<HeadItem>> {
+    pub(crate) fn ajax(&self, items: Vec<HeadItem>, route: &Route, mode: Mode, forms: &Forms) -> Result<Vec<HeadItem>> {
         if self.globals.is_empty() && self.decorators.is_empty() {
-            return settled(items, mode, &self.warned, &self.bundles, self.base.as_ref());
+            return self.settled(items, &[], mode, forms);
         }
-        let head = Head { items, ..Head::new() };
+        let head = Head {
+            items,
+            locale: forms.locale.clone(),
+            style: forms.style.clone(),
+            ..Head::new()
+        };
         let items = self.items(head, route, true, mode)?;
         Ok(into_items(items))
     }
 
-    /// Checks `items`, which the application's Ajax listeners (#152) may have changed, as [`page`](Self::page) does.
-    pub(crate) fn check(&self, items: Vec<HeadItem>, mode: Mode) -> Result<Vec<HeadItem>> {
-        settled(items, mode, &self.warned, &self.bundles, self.base.as_ref())
+    /// Checks `items`, which the application's Ajax listeners (#152) may have changed, as [`page`](Self::page) does:
+    /// `before` are those they were given, settled.
+    pub(crate) fn check(
+        &self,
+        items: Vec<HeadItem>,
+        before: &[HeadItem],
+        mode: Mode,
+        forms: &Forms,
+    ) -> Result<Vec<HeadItem>> {
+        self.settled(items, before, mode, forms)
+    }
+
+    /// `items`, settled: see [`HeadItems`]. Those of `before` were already, and bring nothing more.
+    fn settled(&self, items: Vec<HeadItem>, before: &[HeadItem], mode: Mode, forms: &Forms) -> Result<Vec<HeadItem>> {
+        if items.is_empty() {
+            return Ok(items);
+        }
+        let mut asked = HeadItems::default();
+        for item in items {
+            let expanded = before.contains(&item);
+            let mut entry = asked.entry(item, Origin::Components);
+            if let Entry::Item(asked) = &mut entry {
+                asked.expanded = expanded;
+            }
+            asked.entries.push(entry);
+        }
+        asked.settle(self, mode, forms)?;
+        Ok(into_items(asked))
+    }
+
+    /// The forms the assets that the items of `page`'s Ajax answer need are taken in (#1578).
+    pub(crate) fn forms(&self, page: &PageContext<'_>) -> Forms {
+        match self.needs.is_empty() {
+            true => Forms::default(),
+            false => Forms {
+                locale: Some(page.locale().clone()),
+                style: page.style(),
+            },
+        }
     }
 }
 
-/// `items`, settled: see [`HeadItems`].
-fn settled(
-    items: Vec<HeadItem>,
-    mode: Mode,
-    warned: &Mutex<HashSet<String>>,
-    bundles: &Bundles,
-    base: Option<&BasePath>,
-) -> Result<Vec<HeadItem>> {
-    if items.is_empty() {
-        return Ok(items);
-    }
-    let mut items = HeadItems {
-        entries: items
-            .into_iter()
-            .map(|item| Entry::Item(item, Origin::Components))
-            .collect(),
-    };
-    items.settle(mode, warned, bundles, base)?;
-    Ok(into_items(items))
-}
-
-fn into_items(items: HeadItems) -> Vec<HeadItem> {
+fn into_items(mut items: HeadItems) -> Vec<HeadItem> {
+    items.place_needs(None);
     items
         .entries
         .into_iter()
         .filter_map(|entry| match entry {
-            Entry::Item(item, _) => Some(item),
+            Entry::Item(asked) => Some(asked.item),
             Entry::Markup(_) => None,
         })
         .collect()
@@ -699,7 +798,7 @@ mod tests {
     }
 
     fn written(app: &PageHead, head: Head<'_>, mode: Mode) -> Result<WrittenHead> {
-        app.page(head, &route(), mode, Some("n"))
+        app.page(head, "", &route(), mode, Some("n"))
     }
 
     fn keys(items: &[HeadItem]) -> Vec<String> {
@@ -798,7 +897,9 @@ mod tests {
         app.add(GlobalHeadItem::new(HeadItem::style("/under-shops.css")).under("/shops"));
         app.add(GlobalHeadItem::new(HeadItem::style("/all.css")).under("/"));
 
-        let items = app.ajax(Vec::new(), &route(), Mode::Production).unwrap();
+        let items = app
+            .ajax(Vec::new(), &route(), Mode::Production, &Forms::default())
+            .unwrap();
 
         assert_eq!(keys(&items), ["/shop.css", "/under-shop.css", "/all.css"]);
     }
@@ -815,20 +916,25 @@ mod tests {
             ]
         };
 
-        let error = app.ajax(components(), &route(), Mode::Development).unwrap_err();
+        let error = app
+            .ajax(components(), &route(), Mode::Development, &Forms::default())
+            .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Internal);
         assert!(
             error.to_string().contains("two head items have the key `/b.css`"),
             "{error}"
         );
 
-        let items = app.ajax(components(), &route(), Mode::Production).unwrap();
+        let items = app
+            .ajax(components(), &route(), Mode::Production, &Forms::default())
+            .unwrap();
         assert_eq!(
             items,
             [HeadItem::script("/a.js").integrity(SRI), HeadItem::style("/b.css")]
         );
         assert_eq!(app.warned.lock().unwrap().len(), 2, "a warning for each key");
-        app.ajax(components(), &route(), Mode::Production).unwrap();
+        app.ajax(components(), &route(), Mode::Production, &Forms::default())
+            .unwrap();
         assert_eq!(app.warned.lock().unwrap().len(), 2, "once");
     }
 
@@ -845,13 +951,17 @@ mod tests {
         app.bundles.finish(true, std::collections::HashMap::new(), None);
         let asked = || vec![HeadItem::style(LOOK.url()).media("print"), HeadItem::style(MORE.url())];
 
-        let items = app.ajax(asked(), &route(), Mode::Production).unwrap();
+        let items = app
+            .ajax(asked(), &route(), Mode::Production, &Forms::default())
+            .unwrap();
         assert_eq!(items[0], HeadItem::style(LOOK.url()).media("print"));
         assert!(items[1].url.starts_with("/_bails/shop/all-"), "{items:?}");
         assert!(app.warned.lock().unwrap().is_empty(), "production does not warn");
 
-        app.ajax(asked(), &route(), Mode::Development).unwrap();
-        app.ajax(asked(), &route(), Mode::Development).unwrap();
+        app.ajax(asked(), &route(), Mode::Development, &Forms::default())
+            .unwrap();
+        app.ajax(asked(), &route(), Mode::Development, &Forms::default())
+            .unwrap();
         assert_eq!(app.warned.lock().unwrap().len(), 1, "once");
     }
 
@@ -879,14 +989,18 @@ mod tests {
                 HeadItem::style(MORE.url()),
             ]
         };
-        let items = app.ajax(asked(), &route(), Mode::Production).unwrap();
+        let items = app
+            .ajax(asked(), &route(), Mode::Production, &Forms::default())
+            .unwrap();
         let urls: Vec<&str> = items.iter().map(|item| item.url.as_str()).collect();
         assert_eq!(urls.len(), 4, "the bundle once: {urls:?}");
         assert!(urls[0].starts_with("/shop/_bails/shop/all-"), "{urls:?}");
         assert_eq!(urls[1], format!("/shop{}", CART.url()));
         assert_eq!(urls[2..], ["/site.css", "https://cdn.example/x.js"]);
         // An item settled again keeps its URL: it is no longer under `/_bails/`.
-        let again = app.ajax(items.clone(), &route(), Mode::Production).unwrap();
+        let again = app
+            .ajax(items.clone(), &route(), Mode::Production, &Forms::default())
+            .unwrap();
         assert_eq!(again, items);
     }
 
@@ -902,12 +1016,20 @@ mod tests {
             base: Some(BasePath::new("/shop").unwrap()),
             ..PageHead::default()
         };
-        let items = shop.ajax(asked(), &route(), Mode::Production).unwrap();
+        let items = shop
+            .ajax(asked(), &route(), Mode::Production, &Forms::default())
+            .unwrap();
         assert_eq!(items, [HeadItem::style("/shop/site.css"), HeadItem::style("/site.css")]);
-        assert_eq!(shop.check(items.clone(), Mode::Production).unwrap(), items);
+        assert_eq!(
+            shop.check(items.clone(), &[], Mode::Production, &Forms::default())
+                .unwrap(),
+            items
+        );
 
         let root = PageHead::default();
-        let items = root.ajax(asked(), &route(), Mode::Production).unwrap();
+        let items = root
+            .ajax(asked(), &route(), Mode::Production, &Forms::default())
+            .unwrap();
         assert_eq!(items, [HeadItem::style("/site.css")]);
 
         for bad in [
@@ -917,8 +1039,15 @@ mod tests {
             "https://example.com/",
         ] {
             let items = vec![HeadItem::style(bad).in_app()];
-            assert!(shop.ajax(items.clone(), &route(), Mode::Production).is_err(), "{bad}");
-            assert!(root.ajax(items, &route(), Mode::Production).is_err(), "{bad}");
+            assert!(
+                shop.ajax(items.clone(), &route(), Mode::Production, &Forms::default())
+                    .is_err(),
+                "{bad}"
+            );
+            assert!(
+                root.ajax(items, &route(), Mode::Production, &Forms::default()).is_err(),
+                "{bad}"
+            );
         }
     }
 
@@ -943,12 +1072,22 @@ mod tests {
 
         assert_eq!(error.kind(), ErrorKind::Internal);
         assert!(
-            app.ajax(vec![HeadItem::style("data:text/css,x")], &route(), Mode::Production)
-                .is_err()
+            app.ajax(
+                vec![HeadItem::style("data:text/css,x")],
+                &route(),
+                Mode::Production,
+                &Forms::default()
+            )
+            .is_err()
         );
         assert!(
-            app.check(vec![HeadItem::style("https://a@b/c.css")], Mode::Production)
-                .is_err()
+            app.check(
+                vec![HeadItem::style("https://a@b/c.css")],
+                &[],
+                Mode::Production,
+                &Forms::default()
+            )
+            .is_err()
         );
     }
 

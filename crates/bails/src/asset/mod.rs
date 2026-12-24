@@ -98,6 +98,7 @@ mod bundle;
 mod css;
 mod development;
 mod minify;
+mod needs;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -116,6 +117,7 @@ pub use bundle::Bundle;
 pub(crate) use bundle::Bundles;
 pub(crate) use development::{look_again, watched};
 pub use minify::Minifier;
+pub(crate) use needs::AssetNeeds;
 
 use crate::ajax::RESOURCES_PATH;
 use crate::app::resources::{allow, takes};
@@ -149,6 +151,8 @@ pub struct Asset {
     integrity: OnceLock<String>,
     /// Its forms in styles and languages (#245): the style and the tag, `""` for none, and the form.
     forms: &'static [(&'static str, &'static str, &'static Asset)],
+    /// The assets it needs (#1578).
+    needs: &'static [&'static Asset],
 }
 
 impl Asset {
@@ -173,6 +177,7 @@ impl Asset {
             url: OnceLock::new(),
             integrity: OnceLock::new(),
             forms: &[],
+            needs: &[],
         }
     }
 
@@ -195,6 +200,7 @@ impl Asset {
             url: OnceLock::new(),
             integrity: OnceLock::new(),
             forms: &[],
+            needs: &[],
         }
     }
 
@@ -222,6 +228,7 @@ impl Asset {
             url: OnceLock::new(),
             integrity: OnceLock::new(),
             forms: &[],
+            needs: &[],
         }
     }
 
@@ -265,6 +272,39 @@ impl Asset {
     pub const fn with_forms(mut self, forms: &'static [(&'static str, &'static str, &'static Asset)]) -> Self {
         self.forms = forms;
         self
+    }
+
+    /// The asset needs `assets`, style sheets and scripts, as a widget's style sheet the one it overrides, or a classic
+    /// script the library it calls (#1578): a head item that asks for it brings them, and what they need, each once and
+    /// before what needs it, on pages and in Ajax answers. An application that serves it serves them too, and its forms
+    /// in styles and languages need them as well.
+    ///
+    /// A script is brought as the script that needs it is written, an ES module or a classic one, `defer` and where it
+    /// goes included, but never `async`; a script that a style sheet needs is a module. The page writes it as the head
+    /// item that asks for it says, when another does. An ES module needs no mention of those it imports: the browser
+    /// fetches them.
+    ///
+    /// [`AppBuilder::build`](crate::AppBuilder::build) panics when assets need each other in a circle, also as their
+    /// [bundles](Bundle) join them.
+    ///
+    /// ```
+    /// use bails::asset::Asset;
+    ///
+    /// static BASE: Asset = Asset::new("shop/base.css", "text/css; charset=utf-8", b".box { padding: 1em }");
+    /// static CART: Asset = Asset::new("shop/cart.css", "text/css; charset=utf-8", b".box.cart { padding: 0 }")
+    ///     .needs(&[&BASE]);
+    ///
+    /// // A component asks for `CART.url()` alone, and the page writes `BASE` before it.
+    /// let app = bails::App::builder().asset(&CART).build();
+    /// ```
+    pub const fn needs(mut self, assets: &'static [&'static Asset]) -> Self {
+        self.needs = assets;
+        self
+    }
+
+    /// The assets it [needs](Self::needs).
+    pub fn needed(&self) -> &'static [&'static Asset] {
+        self.needs
     }
 
     /// Its forms in styles and languages (#245): the style and the tag, `""` for none, and the form.
@@ -529,6 +569,16 @@ impl Assets {
             if let Some(minified) = asset.minified {
                 self.add_minified(asset, Bytes::from_static(minified));
             }
+            for needed in asset.needs {
+                if !needed.is_style() && !needed.is_script() {
+                    panic!(
+                        "the asset `{name}` needs `{}`, which is `{}`, neither a style sheet nor a script",
+                        needed.name(),
+                        needed.content_type
+                    );
+                }
+                self.add(needed);
+            }
         }
     }
 
@@ -706,14 +756,17 @@ impl Assets {
 
     /// The asset that knows its file whose URL, with any hash, is `path`, and the hash of that URL.
     fn sourced<'p>(&self, path: &'p str) -> Option<(&'static Asset, &'p str)> {
-        let (rest, extension) = path.strip_prefix(RESOURCES_PATH)?.rsplit_once('.')?;
-        let (stem, hash) = rest.rsplit_once('-')?;
-        if hash.len() != 16 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return None;
-        }
-        let asset = self.sourced.get(&(stem.to_owned(), extension.to_owned())).copied()?;
-        Some((asset, hash))
+        let (name, hash) = name_and_hash(path)?;
+        Some((self.sourced.get(&name).copied()?, hash))
     }
+}
+
+/// The name, without its extension, and the extension of the asset whose URL is `path`, and the hash between them.
+fn name_and_hash(path: &str) -> Option<((String, String), &str)> {
+    let (rest, extension) = path.strip_prefix(RESOURCES_PATH)?.rsplit_once('.')?;
+    let (stem, hash) = rest.rsplit_once('-')?;
+    let hashed = hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
+    hashed.then(|| ((stem.to_owned(), extension.to_owned()), hash))
 }
 
 /// The answer to a `GET` of an asset, or the refusal of another method.
