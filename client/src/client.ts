@@ -54,6 +54,7 @@ import {
 	MARK_META,
 	PAGE_META,
 	PARAM_VALUE_LIMIT,
+	PLACEHOLDER_ATTRIBUTE,
 	PROTOCOL_VERSION,
 	PUSH_ATTRIBUTE,
 	PUSH_EVENT,
@@ -1409,6 +1410,11 @@ export class Client {
 			this.#drop([request], 'leave');
 			return;
 		}
+		// Its throttle held it while its element left the page (#1607): it aborts no upload and goes beside none.
+		if (this.#left(request)) {
+			this.#drop([request], 'gone');
+			return;
+		}
 		// Beside a form's upload on its way, a call may abort it and go first, or go at once out of the queue (#804).
 		if (request.attrs.cu === true && this.#cancelUpload()) {
 			first = true;
@@ -1554,6 +1560,27 @@ export class Client {
 	}
 
 	/**
+	 * Whether the element of `request`, or its form, left the page or is now a placeholder, or its element no longer
+	 * sends its event, as its component is disabled (#1607). One with the same id that took its place counts as it.
+	 */
+	#left(request: Request): boolean {
+		const source = this.#shown(request.source);
+		const sends = source !== null && eventUrlOf(source, EVENT_ATTRIBUTE_PREFIX + request.event) !== null;
+		const left = !sends || (request.form !== null && this.#shown(request.form) === null);
+		if (left && request.event === CLIENT_INFO_EVENT) {
+			// It was not told, so it is once its element shows again.
+			this.#informed.delete(request.source.id || request.source);
+		}
+		return left;
+	}
+
+	/** `element`, or the one with its id that took its place; `null` once it left the page or is a placeholder. */
+	#shown(element: Element): Element | null {
+		const now = element.isConnected ? element : element.id ? this.#document.getElementById(element.id) : null;
+		return now?.hasAttribute(PLACEHOLDER_ATTRIBUTE) ? null : now;
+	}
+
+	/**
 	 * The elements `request` veils in place of the page (#601, #784): those its script gave, else those of the ids its
 	 * attributes name in `v` that the page has, else the one around its source.
 	 */
@@ -1674,8 +1701,8 @@ export class Client {
 			this.#next();
 			return;
 		}
-		// The answer to the submit before it took the form away (#1043).
-		if (request.twice && !this.#document.contains(request.source) && !this.#document.getElementById(request.source.id)) {
+		// An answer or a push took its element away while it waited (#1607).
+		if (this.#left(request)) {
 			this.#drop([request], 'gone');
 			this.#current = null;
 			this.#next();

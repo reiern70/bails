@@ -415,6 +415,9 @@ export const FAILURE_TEXT_LIMIT = 1024;
 /** The path of the connection a page receives its pushes through, as server-sent events (#13), below the base path. */
 export const PUSH_PATH = '/_bails/push';
 
+/** The attribute of the placeholder of a hidden component, which sends nothing (#1607). */
+export const PLACEHOLDER_ATTRIBUTE = 'data-bails-placeholder';
+
 /** The attribute of an element subscribed to topics: `data-bails-push="<token> <token>"`, a token per topic. */
 export const PUSH_ATTRIBUTE = 'data-bails-push';
 
