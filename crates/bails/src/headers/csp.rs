@@ -1,4 +1,4 @@
-//! The `Content-Security-Policy` of HTML answers (#183), with a nonce per answer; see
+//! The `Content-Security-Policy` of HTML and XML answers (#183), with a nonce per answer; see
 //! [Content Security Policy](super#content-security-policy).
 
 use std::fmt;
@@ -27,7 +27,7 @@ const GROUP_LIMIT: usize = 64;
 /// How many random bytes a nonce holds: 128 bits.
 const NONCE_BYTES: usize = 16;
 
-/// The `Content-Security-Policy` Bails sends on HTML answers (#183), set with
+/// The `Content-Security-Policy` Bails sends on HTML and XML answers (#183), set with
 /// [`SecurityHeaders::csp`](super::SecurityHeaders::csp): which scripts, style sheets, images and the like a page may
 /// load, and from where. See [Content Security Policy](super#content-security-policy).
 ///
@@ -340,9 +340,17 @@ impl Csp {
     ///
     /// A policy without `script-src` or `style-src`, but with `default-src`, gets them as copies of `default-src` with
     /// the nonce: what `default-src` meant for them, and the nonce too. A directive that is `'none'` gets no nonce.
-    fn write(&self, out: &mut impl fmt::Write, nonce: &str, ancestors: Option<&str>, over_https: bool) -> fmt::Result {
+    ///
+    /// Without a nonce, for an answer of XML, `style-src` gets `'unsafe-inline'` in its place, unless it is `'none'`.
+    fn write(
+        &self,
+        out: &mut impl fmt::Write,
+        nonce: Option<&str>,
+        ancestors: Option<&str>,
+        over_https: bool,
+    ) -> fmt::Result {
         let mut first = true;
-        let mut directive = |out: &mut dyn fmt::Write, name: &str, sources: &[String], with_nonce: bool| {
+        let mut directive = |out: &mut dyn fmt::Write, name: &str, sources: &[String], own: Option<Directive>| {
             if !first {
                 out.write_str("; ")?;
             }
@@ -352,23 +360,25 @@ impl Csp {
                 write!(out, " {source}")?;
             }
             let none = sources.len() == 1 && sources[0].eq_ignore_ascii_case("'none'");
-            if with_nonce && !none {
-                write!(out, " 'nonce-{nonce}'")?;
+            match (own.filter(|own| own.takes_nonce() && !none), nonce) {
+                (Some(_), Some(nonce)) => write!(out, " 'nonce-{nonce}'")?,
+                (Some(Directive::StyleSrc | Directive::StyleSrcElem), None) => out.write_str(" 'unsafe-inline'")?,
+                _ => {}
             }
             Ok(())
         };
         for (name, sources) in &self.directives {
-            directive(out, name.as_str(), sources, name.takes_nonce())?;
+            directive(out, name.as_str(), sources, Some(*name))?;
             if *name == Directive::DefaultSrc {
                 for implied in [Directive::ScriptSrc, Directive::StyleSrc] {
                     if self.sources(implied).is_none() {
-                        directive(out, implied.as_str(), sources, true)?;
+                        directive(out, implied.as_str(), sources, Some(implied))?;
                     }
                 }
             }
         }
         if let Some(ancestors) = ancestors {
-            directive(out, "frame-ancestors", &[ancestors.to_owned()], false)?;
+            directive(out, "frame-ancestors", &[ancestors.to_owned()], None)?;
         }
         let mut uris: Vec<&str> = self.report_uris.iter().map(String::as_str).collect();
         if self.log_reports {
@@ -376,10 +386,10 @@ impl Csp {
         }
         if !uris.is_empty() {
             let uris: Vec<String> = uris.into_iter().map(str::to_owned).collect();
-            directive(out, "report-uri", &uris, false)?;
+            directive(out, "report-uri", &uris, None)?;
         }
         if over_https && let Some((group, _)) = self.endpoint() {
-            directive(out, "report-to", &[group.to_owned()], false)?;
+            directive(out, "report-to", &[group.to_owned()], None)?;
         }
         Ok(())
     }
@@ -389,9 +399,9 @@ impl Csp {
         self.own_report = Some(base.join(REPORT_PATH));
     }
 
-    /// The policy's value for an answer whose nonce is `nonce`, with `frame-ancestors` from `ancestors`, and
-    /// `report-to` when the answer goes `over_https`.
-    pub(crate) fn value(&self, nonce: &str, ancestors: Option<&str>, over_https: bool) -> String {
+    /// The policy's value for an answer whose nonce is `nonce`, `None` for one of XML, with `frame-ancestors` from
+    /// `ancestors`, and `report-to` when the answer goes `over_https`.
+    pub(crate) fn value(&self, nonce: Option<&str>, ancestors: Option<&str>, over_https: bool) -> String {
         let mut value = String::with_capacity(256);
         self.write(&mut value, nonce, ancestors, over_https)
             .expect("a String takes what is written");
@@ -403,7 +413,7 @@ impl fmt::Display for Csp {
     /// The policy as an answer over HTTPS gets it, with `…` for its nonce and without `frame-ancestors`, which comes
     /// from [`Framing`](super::Framing).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.write(f, "…", None, true)
+        self.write(f, Some("…"), None, true)
     }
 }
 
@@ -596,7 +606,7 @@ mod tests {
     #[test]
     fn the_strict_policy_puts_the_nonce_into_script_and_style_src() {
         assert_eq!(
-            Csp::strict().value("abc", Some("'self'"), false),
+            Csp::strict().value(Some("abc"), Some("'self'"), false),
             "default-src 'self'; script-src 'self' 'nonce-abc'; style-src 'self' 'nonce-abc'; \
              img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
         );
@@ -642,7 +652,7 @@ mod tests {
             .remove(Directive::BaseUri);
 
         assert_eq!(
-            csp.value("n", None, false),
+            csp.value(Some("n"), None, false),
             "default-src 'self'; script-src 'self' https://cdn.example 'nonce-n'; style-src 'self' 'nonce-n'; \
              img-src 'self' https:; object-src 'none'; font-src 'self' https://fonts.example; upgrade-insecure-requests"
         );
@@ -671,11 +681,11 @@ mod tests {
         let more = Csp::strict().allow(Directive::TrustedTypes, "dompurify");
 
         assert!(
-            csp.value("n", None, false)
+            csp.value(Some("n"), None, false)
                 .ends_with("; base-uri 'self'; require-trusted-types-for 'script'; trusted-types bails")
         );
         assert!(
-            more.value("n", None, false)
+            more.value(Some("n"), None, false)
                 .ends_with("; base-uri 'self'; trusted-types bails dompurify")
         );
     }
@@ -687,21 +697,21 @@ mod tests {
             .remove(Directive::StyleSrc)
             .set(Directive::ScriptSrcElem, ["'self'"]);
         assert_eq!(
-            csp.value("n", None, false),
+            csp.value(Some("n"), None, false),
             "default-src 'self'; script-src 'self' 'nonce-n'; style-src 'self' 'nonce-n'; img-src 'self' data:; \
              object-src 'none'; base-uri 'self'; script-src-elem 'self' 'nonce-n'"
         );
 
         let open = Csp::strict().remove(Directive::DefaultSrc).remove(Directive::StyleSrc);
         assert_eq!(
-            open.value("n", None, false),
+            open.value(Some("n"), None, false),
             "script-src 'self' 'nonce-n'; img-src 'self' data:; object-src 'none'; base-uri 'self'",
             "without default-src, styles are free"
         );
 
         let none = Csp::strict().set(Directive::ScriptSrc, ["'none'"]);
         assert!(
-            none.value("n", None, false).contains("script-src 'none';"),
+            none.value(Some("n"), None, false).contains("script-src 'none';"),
             "'none' takes no nonce"
         );
     }
@@ -714,7 +724,7 @@ mod tests {
             .report_only();
         assert!(csp.is_report_only());
         assert!(
-            csp.value("n", None, false)
+            csp.value(Some("n"), None, false)
                 .ends_with("; report-uri /_bails/csp-report https://collector.example/csp")
         );
         assert!(!Csp::strict().to_string().contains("report-uri"));
@@ -725,13 +735,13 @@ mod tests {
         let logged = Csp::strict().log_reports();
         assert!(
             logged
-                .value("n", None, false)
+                .value(Some("n"), None, false)
                 .ends_with("; base-uri 'self'; report-uri /_bails/csp-report"),
             "plain HTTP keeps report-uri alone"
         );
         assert!(
             logged
-                .value("n", None, true)
+                .value(Some("n"), None, true)
                 .ends_with("; report-uri /_bails/csp-report; report-to bails-csp")
         );
         assert_eq!(logged.endpoint(), Some(("bails-csp", "/_bails/csp-report")));
@@ -742,7 +752,7 @@ mod tests {
             .report_to("csp-1.a_b", "https://collector.example/reports?app=1");
         assert!(
             collected
-                .value("n", None, true)
+                .value(Some("n"), None, true)
                 .ends_with("; report-uri /_bails/csp-report; report-to csp-1.a_b"),
             "the application's group takes the place of Bails' own, report-uri keeps both"
         );
@@ -750,15 +760,15 @@ mod tests {
             collected.endpoint(),
             Some(("csp-1.a_b", "https://collector.example/reports?app=1"))
         );
-        assert!(!collected.value("n", None, false).contains("report-to"));
+        assert!(!collected.value(Some("n"), None, false).contains("report-to"));
 
         let alone = Csp::strict().report_to("csp", "/csp-reports");
         assert!(
             alone
-                .value("n", None, true)
+                .value(Some("n"), None, true)
                 .ends_with("; base-uri 'self'; report-to csp")
         );
-        assert!(alone.value("n", None, false).ends_with("; base-uri 'self'"));
+        assert!(alone.value(Some("n"), None, false).ends_with("; base-uri 'self'"));
         assert_eq!(Csp::strict().endpoint(), None);
     }
 

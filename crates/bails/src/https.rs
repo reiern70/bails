@@ -289,7 +289,8 @@ fn forwarded_https(headers: &HeaderMap) -> bool {
 /// The address of the client `request` came from (#1130): its peer's, or, when `https` trusts the peer as a proxy, the
 /// first one from the right of `X-Forwarded-For` or `Forwarded: for=` that is no trusted proxy's. An entry that is no
 /// address ends the search at the proxy that wrote it. When both headers name clients and differ, one may be the
-/// browser's own, passed on, so it is the peer's, as when one cannot be read.
+/// browser's own, passed on, so the client is not known, as when one cannot be read: `None`, never the proxy's address,
+/// which the browser would so take for its own (#1669).
 pub(crate) fn client_address<B>(request: &Request<B>, https: Option<&Https>) -> Option<IpAddr> {
     let PeerAddress(peer) = request.extensions().get::<PeerAddress>()?;
     let peer = peer.ip().to_canonical();
@@ -298,7 +299,7 @@ pub(crate) fn client_address<B>(request: &Request<B>, https: Option<&Https>) -> 
     };
     let headers = request.headers();
     let (Some(plain), Some(forwarded)) = (elements(headers, &X_FORWARDED_FOR), elements(headers, &FORWARDED)) else {
-        return Some(peer);
+        return None;
     };
     let past = |named: &mut dyn Iterator<Item = Option<&str>>| {
         let mut client = peer;
@@ -320,10 +321,10 @@ pub(crate) fn client_address<B>(request: &Request<B>, https: Option<&Https>) -> 
                 .map(|element| element.split(';').find_map(|pair| pair_value(pair, "for"))),
         )
     });
-    Some(match (plain, forwarded) {
-        (Some(plain), Some(forwarded)) if plain != forwarded => peer,
-        (plain, forwarded) => plain.or(forwarded).unwrap_or(peer),
-    })
+    match (plain, forwarded) {
+        (Some(plain), Some(forwarded)) if plain != forwarded => None,
+        (plain, forwarded) => Some(plain.or(forwarded).unwrap_or(peer)),
+    }
 }
 
 /// The value of `pair`, one of an element of `Forwarded`, when its key is `key`.
@@ -528,7 +529,15 @@ mod tests {
         }
         // Two headers that differ: one may be the browser's own.
         let both = [("x-forwarded-for", "203.0.113.9"), ("forwarded", "for=6.6.6.6")];
-        assert_eq!(client(local, &both).as_deref(), Some("127.0.0.1"));
+        assert_eq!(client(local, &both), None);
+        for forged in ["for=127.0.0.1", "for=10.0.0.2", "for=unknown", "for=\"\""] {
+            let both = [("x-forwarded-for", "203.0.113.9"), ("forwarded", forged)];
+            assert_eq!(client(local, &both), None, "{forged}");
+        }
+        for forged in ["127.0.0.1", "10.0.0.2", "unknown", ""] {
+            let both = [("x-forwarded-for", forged), ("forwarded", "for=203.0.113.9")];
+            assert_eq!(client(local, &both), None, "{forged}");
+        }
         let both = [("x-forwarded-for", "203.0.113.9"), ("forwarded", "for=203.0.113.9")];
         assert_eq!(client(local, &both).as_deref(), Some("203.0.113.9"));
         // Several lines of a header are one list.
@@ -547,12 +556,7 @@ mod tests {
         unread
             .headers_mut()
             .insert(X_FORWARDED_FOR, HeaderValue::from_bytes(b"\xff").unwrap());
-        assert_eq!(
-            client_address(&unread, Some(&https))
-                .map(|client| client.to_string())
-                .as_deref(),
-            Some("127.0.0.1")
-        );
+        assert_eq!(client_address(&unread, Some(&https)), None);
     }
 
     #[test]

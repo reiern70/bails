@@ -7,18 +7,21 @@
 //!   file it guessed is a script or a page.
 //! - `Referrer-Policy: strict-origin-when-cross-origin`, on every answer: another site's requests carry only the
 //!   origin, never the path or the query.
-//! - `X-Frame-Options: SAMEORIGIN`, on HTML answers: only the application's own pages may show its pages in a frame,
-//!   so another site cannot lay them under its own to steal clicks.
-//! - `Cross-Origin-Opener-Policy: same-origin`, on HTML answers: a page of another site that opened the application's,
-//!   or that it opened, gets no hold on its window.
+//! - `X-Frame-Options: SAMEORIGIN`, on HTML and XML answers: only the application's own pages may show its pages in a
+//!   frame, so another site cannot lay them under its own to steal clicks.
+//! - `Cross-Origin-Opener-Policy: same-origin`, on HTML and XML answers: a page of another site that opened the
+//!   application's, or that it opened, gets no hold on its window.
 //! - `Content-Security-Policy`, strict, with a nonce of its own, on HTML answers (#183): only the application's own
-//!   scripts and style sheets run, and those Bails gave the answer's nonce. See
+//!   scripts and style sheets run, and those Bails gave the answer's nonce. XML answers get it without the nonce. See
 //!   [Content Security Policy](self#content-security-policy).
 //! - `Strict-Transport-Security`: none, but when asked, with [`Hsts`].
 //!
 //! HTML answers are those whose `Content-Type` is `text/html` or `application/xhtml+xml`: pages, error pages and
-//! resources that answer HTML. Framing, the opener and the policy act on documents only. Other answers keep without
-//! them, so a PDF or an image a resource serves can still be shown inside another site's page.
+//! resources that answer HTML. XML answers are those of `text/xml`, `application/xml`, `text/xsl` or a type that ends
+//! in `+xml`, such as an SVG image, `image/svg+xml`: opened by itself or in a frame, it is a document that runs
+//! scripts, as HTML does (#1667). Framing, the opener and the policy act on documents only. Other answers keep without
+//! them, so a PDF or a PNG image a resource serves can still be shown inside another site's page, and so can an SVG
+//! image in an `<img>`.
 //!
 //! The headers go on every answer, whatever made it: pages, their Ajax answers, the `303` after an event, error pages
 //! and the answers to panics, mounted resources and components' resources, the assets under `/_bails/`, the stream of
@@ -89,13 +92,17 @@
 //! [`RenderContext::nonce`](crate::RenderContext::nonce); an error page of the application's, with
 //! [`ErrorPage::nonce`](crate::ErrorPage::nonce).
 //!
-//! The policy goes on HTML answers only. It governs a document, the page the browser shows; a script, a style sheet,
-//! an image or the JSON of an Ajax answer is no document, and the policy on it would govern nothing. An Ajax answer so
-//! carries no policy and no nonce: the page keeps the policy it loaded with, and the client gives the scripts and style
-//! sheets an answer brings the page's nonce, which it read from its own `<script>`. Browsers hide a page's nonces once
-//! it has loaded: its elements show `nonce=""`, so a script of the page cannot read the nonce out of its markup. The
-//! client's `Bails.nonce` gives it (`docs/ajax-protocol.md`, "Content Security Policy"), for a script that adds
-//! elements whose URLs the application controls; never for elements made from data read out of the page or the
+//! An XML answer, such as an SVG image, gets the policy without a nonce, as it can hold none, and with
+//! `'unsafe-inline'` in `style-src`, as SVG images carry styles of their own: under the strict policy no script written
+//! in it runs.
+//!
+//! The policy goes on HTML and XML answers only. It governs a document, the page the browser shows; a script, a style
+//! sheet, a PNG image or the JSON of an Ajax answer is no document, and the policy on it would govern nothing. An Ajax
+//! answer so carries no policy and no nonce: the page keeps the policy it loaded with, and the client gives the scripts
+//! and style sheets an answer brings the page's nonce, which it read from its own `<script>`. Browsers hide a page's
+//! nonces once it has loaded: its elements show `nonce=""`, so a script of the page cannot read the nonce out of its
+//! markup. The client's `Bails.nonce` gives it (`docs/ajax-protocol.md`, "Content Security Policy"), for a script that
+//! adds elements whose URLs the application controls; never for elements made from data read out of the page or the
 //! request, as that runs whatever an attacker put there.
 //!
 //! What the strict policy refuses, and what to do instead:
@@ -316,7 +323,7 @@ pub struct SecurityHeaders {
 impl Default for SecurityHeaders {
     /// `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin` on every answer, and
     /// `X-Frame-Options: SAMEORIGIN`, `Cross-Origin-Opener-Policy: same-origin` and the strict
-    /// `Content-Security-Policy` ([`Csp::strict`]) on HTML answers; no HSTS.
+    /// `Content-Security-Policy` ([`Csp::strict`]) on HTML and XML answers; no HSTS.
     fn default() -> Self {
         Self {
             nosniff: true,
@@ -377,7 +384,8 @@ impl SecurityHeaders {
         self
     }
 
-    /// The `Cross-Origin-Opener-Policy` of HTML answers, or none with `None`; [`OpenerPolicy::SameOrigin`] by default.
+    /// The `Cross-Origin-Opener-Policy` of HTML and XML answers, or none with `None`; [`OpenerPolicy::SameOrigin`] by
+    /// default.
     pub fn opener_policy(mut self, policy: impl Into<Option<OpenerPolicy>>) -> Self {
         self.opener_policy = policy.into();
         self
@@ -419,14 +427,14 @@ impl SecurityHeaders {
         self
     }
 
-    /// The `Content-Security-Policy` of HTML answers, or none with `None`; [`Csp::strict`] by default. See
+    /// The `Content-Security-Policy` of HTML and XML answers, or none with `None`; [`Csp::strict`] by default. See
     /// [Content Security Policy](self#content-security-policy).
     pub fn csp(mut self, csp: impl Into<Option<Csp>>) -> Self {
         self.csp = csp.into();
         self
     }
 
-    /// A second policy for the HTML answers, sent as `Content-Security-Policy-Report-Only` beside
+    /// A second policy for the HTML and XML answers, sent as `Content-Security-Policy-Report-Only` beside
     /// [`csp`](Self::csp) (#1132), or none with `None`, the default: a stricter policy is tried while the current one
     /// protects the pages. It only reports, as with [`Csp::report_only`], has the answer's nonce, and its own report
     /// URLs. A group of `report-to` that both policies name has the URL the enforced one gives it.
@@ -472,7 +480,7 @@ impl SecurityHeaders {
         self
     }
 
-    /// The policies of HTML answers, the one that only reports beside the other last.
+    /// The policies of HTML and XML answers, the one that only reports beside the other last.
     pub(crate) fn policies(&self) -> impl Iterator<Item = &Csp> {
         self.csp.iter().chain(&self.csp_trial)
     }
@@ -519,9 +527,11 @@ impl SecurityHeaders {
         if let Some(transport) = transport {
             add(headers, STRICT_TRANSPORT_SECURITY, transport);
         }
-        if !is_html(headers) {
-            return;
-        }
+        let nonce = match document(headers) {
+            Some(Markup::Html) => nonce.map(|nonce| Some(nonce.value())),
+            Some(Markup::Xml) => Some(None),
+            None => return,
+        };
         // The `frame-ancestors` of the Content-Security-Policy is written from the same setting (#183); this header
         // stays for the browsers that do not know it.
         if let Some(framing) = &self.framing {
@@ -541,12 +551,13 @@ impl SecurityHeaders {
         self.apply_csp(headers, nonce, over_https);
     }
 
-    /// Adds the `Content-Security-Policy` to an HTML answer, with `nonce` and `frame-ancestors`; or, report-only, its
+    /// Adds the `Content-Security-Policy` to an HTML or XML answer, with `frame-ancestors` and `nonce`, which holds
+    /// `None` for one of XML, and is `None` for an HTML answer without any; or, report-only, its
     /// `Content-Security-Policy-Report-Only`. The framing stays enforced: when no enforced policy carries
     /// `frame-ancestors` and the pages may be framed by other [sites](Framing::Sites), which `X-Frame-Options` cannot
     /// name, an enforced policy holds `frame-ancestors` alone. Over HTTPS, a policy Bails wrote with a group of
     /// `report-to` gets the group's `Reporting-Endpoints` too.
-    fn apply_csp(&self, headers: &mut HeaderMap, nonce: Option<&CspNonce>, over_https: bool) {
+    fn apply_csp(&self, headers: &mut HeaderMap, nonce: Option<Option<&str>>, over_https: bool) {
         let ancestors = self.framing.as_ref().map(Framing::ancestors);
         let enforced = self.csp.as_ref().filter(|csp| !csp.is_report_only());
         let mut written = Vec::new();
@@ -554,7 +565,7 @@ impl SecurityHeaders {
             let value = match (enforced, nonce) {
                 (Some(csp), Some(nonce)) => {
                     written.push(csp);
-                    Some(csp.value(nonce.value(), ancestors.as_deref(), over_https))
+                    Some(csp.value(nonce, ancestors.as_deref(), over_https))
                 }
                 _ => match (&self.framing, ancestors) {
                     (Some(Framing::Sites(_)), Some(ancestors)) => Some(format!("frame-ancestors {ancestors}")),
@@ -571,7 +582,7 @@ impl SecurityHeaders {
             for csp in self.policies().filter(|csp| csp.is_report_only()) {
                 headers.append(
                     CONTENT_SECURITY_POLICY_REPORT_ONLY,
-                    policy_value(csp.value(nonce.value(), None, over_https)),
+                    policy_value(csp.value(nonce, None, over_https)),
                 );
                 written.push(csp);
             }
@@ -892,16 +903,21 @@ impl fmt::Display for Hsts {
     }
 }
 
-/// Whether the answer of `headers` is HTML: its `Content-Type` is `text/html` or `application/xhtml+xml`.
-fn is_html(headers: &HeaderMap) -> bool {
-    headers
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(';').next())
-        .map(str::trim)
-        .is_some_and(|kind| {
-            kind.eq_ignore_ascii_case("text/html") || kind.eq_ignore_ascii_case("application/xhtml+xml")
-        })
+/// What a document that can run scripts is written in.
+enum Markup {
+    Html,
+    Xml,
+}
+
+/// The markup of the answer of `headers`, by its `Content-Type`; `None` when a browser runs no script of it.
+fn document(headers: &HeaderMap) -> Option<Markup> {
+    let kind = headers.get(CONTENT_TYPE)?.to_str().ok()?.split(';').next()?.trim();
+    match kind.to_ascii_lowercase().as_str() {
+        "text/html" | "application/xhtml+xml" => Some(Markup::Html),
+        "text/xml" | "application/xml" | "text/xsl" => Some(Markup::Xml),
+        kind if kind.ends_with("+xml") => Some(Markup::Xml),
+        _ => None,
+    }
 }
 
 /// The host the browser asked for, when `request` came over HTTPS: `Some(None)` when it is not known, and `None` when
@@ -1183,6 +1199,37 @@ mod tests {
                 .contains("frame-ancestors")
         );
         assert!(!anyone.contains_key(X_FRAME_OPTIONS));
+    }
+
+    #[test]
+    fn xml_answers_get_the_policy_without_a_nonce_and_the_framing() {
+        let nonce = CspNonce::default();
+        for kind in [
+            "image/svg+xml",
+            "Image/SVG+XML; charset=utf-8",
+            "application/xml",
+            "text/xml",
+            "text/xsl",
+            "application/rss+xml",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static(kind));
+            SecurityHeaders::default().apply(&mut headers, None, Some(&nonce), false);
+            assert_eq!(headers[X_FRAME_OPTIONS], "SAMEORIGIN", "{kind}");
+            assert_eq!(headers[CROSS_ORIGIN_OPENER_POLICY], "same-origin", "{kind}");
+            assert_eq!(
+                headers[CONTENT_SECURITY_POLICY],
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+                 object-src 'none'; base-uri 'self'; frame-ancestors 'self'",
+                "{kind}"
+            );
+        }
+
+        let mut own = HeaderMap::new();
+        own.insert(CONTENT_TYPE, HeaderValue::from_static("image/svg+xml"));
+        own.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"));
+        SecurityHeaders::default().apply(&mut own, None, Some(&nonce), false);
+        assert_eq!(own[CONTENT_SECURITY_POLICY], "sandbox");
     }
 
     #[test]

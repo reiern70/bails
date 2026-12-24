@@ -2175,8 +2175,8 @@ impl AppBuilder {
     }
 
     /// Sends `headers` on the answers (#188): by default, [`SecurityHeaders::default`], `X-Content-Type-Options`
-    /// and `Referrer-Policy` on every answer, `X-Frame-Options` and `Cross-Origin-Opener-Policy` on HTML answers, and
-    /// no HSTS. A header the answer has already, the application's own, is left as it is. See
+    /// and `Referrer-Policy` on every answer, `X-Frame-Options` and `Cross-Origin-Opener-Policy` on HTML and XML
+    /// answers, and no HSTS. A header the answer has already, the application's own, is left as it is. See
     /// [`headers`](crate::headers).
     pub fn security_headers(mut self, headers: SecurityHeaders) -> Self {
         self.security_headers = headers;

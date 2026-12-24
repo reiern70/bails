@@ -2198,8 +2198,9 @@ A Wicket application's security headers usually come from outside Wicket. The se
 Tomcat's `HttpHeaderSecurityFilter` does, or a filter of the application's, or the proxy in front. Bails sends them
 itself ([`bails::headers`](../crates/bails/src/headers.rs), #188). `X-Content-Type-Options: nosniff` and
 `Referrer-Policy: strict-origin-when-cross-origin` go on every answer. `X-Frame-Options: SAMEORIGIN` and
-`Cross-Origin-Opener-Policy: same-origin` go on HTML answers. `Strict-Transport-Security` goes over HTTPS when the
-application asks for it, over HTTPS as `AppBuilder::https` judges it when the application has one (#184):
+`Cross-Origin-Opener-Policy: same-origin` go on HTML and XML answers, SVG images too. `Strict-Transport-Security` goes
+over HTTPS when the application asks for it, over HTTPS as `AppBuilder::https` judges it when the application has one
+(#184):
 
 ```rust
 let app = App::builder()
