@@ -152,8 +152,8 @@ Bootstrap's and daisyUI's own files, each under its MIT license, which sits next
 their npm tarballs, whose integrity it pins, and `--check`, which CI runs, fails unless the committed files are those.
 
 [`guide`](guide/) is not an example either: it compiles and runs the code of the
-[tutorial](../docs/tutorial.md) and of [Reusing components](../docs/reusing-components.md) as doc tests, and
-holds their templates.
+[tutorial](../docs/tutorial.md), of [Reusing components](../docs/reusing-components.md) and of
+[Moving a Wicket application to Bails](../docs/migrating-from-wicket.md) as doc tests, and holds their templates.
 
 [`site-bar`](site-bar/) is not an example either: it is the bar on top of every example (#222), `SiteBar`, one
 `<div bails:id="site_bar">` in a template and one field in `build()`, with `.site_bar()` on the builder. It chooses the

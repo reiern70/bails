@@ -2408,9 +2408,13 @@ dependencies = [
  "bails",
  "bails-axum",
  "bails-test",
+ "base64 0.23.1",
+ "hmac 0.13.0",
  "serde",
+ "sha2 0.11.3",
  "sqlx",
  "tokio",
+ "tower",
 ]
 
 [[package]]

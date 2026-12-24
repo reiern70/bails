@@ -233,6 +233,7 @@
 //! | `not-a-time` | `$example` | Name must be a time, such as 14:30. |
 //! | `not-a-date-time` | `$example` | Name must be a date and a time, such as 2026-12-31T14:30. |
 //! | `not-a-uuid` | `$example` | Name must be a UUID, such as 67e55044-10b1-426f-9247-bb680e5fe0c8. |
+//! | `not-in-mask` | `$example` | Name must be written as (###) ###-####. |
 //! | `not-json` | `$line`, `$column` | Name must be JSON, which it stops being at line 2, column 8. |
 //! | `not-a-choice` | | Name must be one of the choices. |
 //! | `empty-choice` | | Choose one: no message, but the label of an [`OptionalChoice`]'s empty option. |
@@ -309,6 +310,7 @@ mod file_type;
 mod files;
 mod groups;
 mod lists;
+mod mask;
 mod option_groups;
 mod optional_choice;
 mod outside;
@@ -359,6 +361,7 @@ pub use file_type::FileType;
 pub use files::{FilePart, FileParts, FileSink};
 pub use groups::{Check, CheckGroup, CheckGroupSelector, Radio, RadioGroup};
 pub use lists::{ListChoice, ListMultipleChoice};
+pub use mask::{Mask, MaskError};
 pub use option_groups::{ChoiceGroup, ChoiceGroups, Ungrouped};
 pub(crate) use optional_choice::EmptyText;
 pub use optional_choice::OptionalChoice;

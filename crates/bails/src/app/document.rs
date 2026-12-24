@@ -5,9 +5,11 @@ use std::sync::{Arc, OnceLock};
 
 use super::base::BasePath;
 use super::prefix::UrlPrefix;
+use super::routes::Routes;
 use super::{App, Inner};
 use crate::component::EventUrls;
-use crate::{Component, ComponentPath, Error, ErrorKind, Language, Mode, RenderContext, Result, Style};
+use crate::html_attributes::HtmlAttributes;
+use crate::{Component, ComponentPath, Error, ErrorKind, Language, Mode, RenderContext, Result, Style, Texts};
 
 /// Renders components to HTML outside a page, in one language; [`App::document`] makes one.
 pub struct Document<'a> {
@@ -62,37 +64,62 @@ impl Document<'_> {
     /// page is there to answer it.
     pub fn render<S>(&self, component: &dyn Component<S>, state: &S) -> Result<String> {
         let texts = self.inner.texts.texts();
-        let language = texts
+        let language = self.language(&texts);
+        let (html, attributes) = self.outside(&language).render(
+            component,
+            state,
+            (&texts, &language),
+            &self.inner.routes,
+            self.style.clone(),
+            false,
+        )?;
+        let html = super::pages::with_html_attributes(html, &attributes);
+        Ok(match texts.default_language() {
+            Some(_) => super::pages::with_language(html, &language),
+            None => html,
+        })
+    }
+
+    /// The XML of `component` over `state` (#1591), such as a site map a background job writes: from templates of XML
+    /// alone, `#[template("sitemap.xml")]`, whose components, lists and texts are those of a page. A resource answers
+    /// with it by [`ResourceContext::xml`](crate::ResourceContext::xml).
+    ///
+    /// What the components write is escaped, with U+FFFD in the place of a character XML cannot hold. They write no
+    /// markup ids, and a hidden one writes nothing.
+    ///
+    /// An error as [`render`](Self::render) gives, and one of kind [`Internal`](ErrorKind::Internal) when a component
+    /// writes elements that are not its template's, as a [`TrustedLabel`](crate::TrustedLabel) does, or renders a
+    /// template of HTML.
+    pub fn render_xml<S>(&self, component: &dyn Component<S>, state: &S) -> Result<String> {
+        let texts = self.inner.texts.texts();
+        let language = self.language(&texts);
+        self.outside(&language)
+            .render(
+                component,
+                state,
+                (&texts, &language),
+                &self.inner.routes,
+                self.style.clone(),
+                true,
+            )
+            .map(|(xml, _)| xml)
+    }
+
+    /// The language of `texts` it writes in.
+    fn language(&self, texts: &Texts) -> Language {
+        texts
             .speaks(&self.locale)
             .or_else(|| texts.default_language().cloned())
-            .unwrap_or_else(|| self.locale.clone());
-        let outside = Outside {
-            origin: self.inner.public_origin.as_deref(),
-            base: self.inner.base.as_ref(),
-            prefix: self.inner.language_prefix.then(|| UrlPrefix::new(language.clone())),
-            locale: self.locale.clone(),
-        };
-        let urls = NoEvents::default();
-        let html = crate::current::outside(|| {
-            let mut cx = RenderContext::new(ComponentPath::root(), Mode::Production, &urls)
-                .with_texts(&texts, language.clone())
-                .with_routes(&self.inner.routes)
-                .with_outside(&outside, self.style.clone())
-                .whole_page();
-            cx.render_root(component, state)?;
-            let attributes = cx.take_html_attributes();
-            Ok(super::pages::with_html_attributes(cx.finish(), &attributes))
-        });
-        if let Some(asked) = urls.0.into_inner() {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!("{asked}, but a document outside a page has nothing to answer it"),
-            ));
-        }
-        Ok(match texts.default_language() {
-            Some(_) => super::pages::with_language(html?, &language),
-            None => html?,
-        })
+            .unwrap_or_else(|| self.locale.clone())
+    }
+
+    fn outside(&self, language: &Language) -> Outside<'_> {
+        Outside::new(
+            self.inner.public_origin.as_deref(),
+            self.inner.base.as_ref(),
+            self.inner.language_prefix.then_some(language),
+            self.locale.clone(),
+        )
     }
 }
 
@@ -113,7 +140,56 @@ pub(crate) struct Outside<'a> {
     pub(crate) locale: Language,
 }
 
-impl Outside<'_> {
+impl<'a> Outside<'a> {
+    /// URLs with `origin` in front, below `base`, those of pages and resources beginning with the language `prefix`.
+    pub(crate) fn new(
+        origin: Option<&'a str>,
+        base: Option<&'a BasePath>,
+        prefix: Option<&Language>,
+        locale: Language,
+    ) -> Self {
+        Self {
+            origin,
+            base,
+            prefix: prefix.map(|language| UrlPrefix::new(language.clone())),
+            locale,
+        }
+    }
+
+    /// Renders `component` over `state`, as HTML or as XML, out of reach of the current request: what it wrote, and the
+    /// attributes it gives the `<html>`.
+    pub(crate) fn render<S>(
+        &self,
+        component: &dyn Component<S>,
+        state: &S,
+        (texts, language): (&Texts, &Language),
+        routes: &Routes,
+        style: Option<Style>,
+        xml: bool,
+    ) -> Result<(String, HtmlAttributes)> {
+        let urls = NoEvents::default();
+        let rendered = crate::current::outside(|| {
+            let mut cx = RenderContext::new(ComponentPath::root(), Mode::Production, &urls)
+                .with_texts(texts, language.clone())
+                .with_routes(routes)
+                .with_outside(self, style)
+                .whole_page();
+            if xml {
+                cx = cx.in_xml();
+            }
+            cx.render_root(component, state)?;
+            let attributes = cx.take_html_attributes();
+            Ok((cx.finish(), attributes))
+        });
+        if let Some(asked) = urls.0.into_inner() {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("{asked}, but a document outside a page has nothing to answer it"),
+            ));
+        }
+        rendered
+    }
+
     /// `url`, a path below the base path, with the origin in front; another site's as it is.
     pub(crate) fn full(&self, url: String) -> String {
         match self.origin {

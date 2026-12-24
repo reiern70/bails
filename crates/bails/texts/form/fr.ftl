@@ -10,6 +10,7 @@ not-a-date = « { $label } » doit être une date, comme 2026-12-31.
 not-a-time = « { $label } » doit être une heure, comme 14:30.
 not-a-date-time = « { $label } » doit être une date et une heure, comme 2026-12-31T14:30.
 not-a-uuid = « { $label } » doit être un UUID, comme 67e55044-10b1-426f-9247-bb680e5fe0c8.
+not-in-mask = « { $label } » doit s’écrire comme { $example }.
 not-json = « { $label } » doit être du JSON, et cesse de l’être à la ligne { $line }, colonne { $column }.
 not-a-choice = « { $label } » doit être l’un des choix proposés.
 empty-choice = Choisissez

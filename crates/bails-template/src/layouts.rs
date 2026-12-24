@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::html;
+use crate::html::{self, Syntax};
 use crate::template::{self, Fragment, HeadPiece, Piece, Settings, Slot, Template};
 
 /// A template file, read.
@@ -103,6 +103,12 @@ pub fn chain_with(
                 )
             };
             return Err(current.error(*offset, message));
+        }
+        if Syntax::of(&label) != Syntax::of(&current.label) {
+            return Err(current.error(
+                *offset,
+                format_args!("a template of XML and one of HTML cannot extend each other: the layout is `{label}`"),
+            ));
         }
         let source = read(&file, &label)?;
         let read = Read::new(file, label, source, first_settings)?;
