@@ -15,7 +15,8 @@
 //! which keeps `BENCH_PAGES` pages (10000, Bails' default), `memory-sharded` (64 memory stores, a session's pages in the one its id picks, to measure what the memory store's one
 //! lock costs, #821), `sealed` (signed), `sealed-encrypted`, `redis` (the states and the sessions in the Redis at
 //! `BENCH_REDIS`, so several servers share them), `sealed-redis` (the state signed in the page and the session in the
-//! cookie, with the spent renders alone in that Redis), or `file`, which writes each version of the state into a
+//! cookie, with the spent renders alone in that Redis), `backed` (`BENCH_PAGES` pages in memory, and all of them in files
+//! under `BENCH_FILE_DIR`, written after the answer by a thread of their own, as Wicket keeps its pages), or `file`, which writes each version of the state into a
 //! file of its own under `BENCH_FILE_DIR`, as Wicket's `DiskPageStore` writes its pages. `BENCH_MODE` is the
 //! application's mode: `production` (the default) or `development`.
 //!
@@ -41,7 +42,7 @@ use antilia_widgets::{Look, LookExt};
 use axum::Router;
 use axum::routing::{get, post};
 use bails::lifecycle::{ComponentInfo, ComponentListener, ComponentTag};
-use bails::state::MemoryStoreLimits;
+use bails::state::{BackedStore, FileBacking, MemoryStoreLimits, Queued};
 use bails::{
     App, Component, ComponentExt, Constant, Container, DataPage, Label, Link, ListView, Loaded, MemoryStore, Mode,
     PageContext, Result, SealedSessionStore, SealedStore, SealingKey, template,
@@ -252,6 +253,20 @@ async fn main() -> std::io::Result<()> {
             .session_store(SealedSessionStore::signed(key()))
             .spent_set(connect_redis().await.spent_set())
             .store(Counting::new(SealedStore::signed(key()), Arc::clone(&stats))),
+        "backed" => {
+            let pages = Queued::new(FileBacking::open(env("BENCH_FILE_DIR", "target/bench-pages"))?, 1024);
+            let writer = pages.writer().expect("a new queue gives its writer");
+            let runtime = tokio::runtime::Handle::current();
+            std::thread::spawn(move || runtime.block_on(writer));
+            let limits = MemoryStoreLimits {
+                pages: env("BENCH_PAGES", "10000").parse().expect("BENCH_PAGES is a number"),
+                ..MemoryStoreLimits::default()
+            };
+            builder.store(Counting::new(
+                BackedStore::new(pages).limits(limits),
+                Arc::clone(&stats),
+            ))
+        }
         "file" => {
             let dir = env("BENCH_FILE_DIR", "target/bench-file-store");
             builder.store(Counting::new(

@@ -11,13 +11,13 @@
 #   images      the size of each application's container image, and the time from the start to the first answer
 #   flames      flame graphs of the table's first GET and of the form
 #
-# A server is bails-<store>, wicket, on Jetty, or wicket-spring; with -nodb after it, its customers are in memory.
+# A server is bails-<store> (bails-backed keeps its pages in memory and in files, as Wicket does), wicket, on Jetty, or wicket-spring; with -nodb after it, its customers are in memory.
 # Wicket's collector is G1, or ZGC with -zgc after its name, and its heap HEAP, or 512 MB with -512m.
 # PostgreSQL runs in Docker on the host's network, on DB_CPUS, and is seeded anew (schema.sql) for each server.
 
-SHOWCASE_SERVERS=${SHOWCASE_SERVERS:-bails-memory bails-sealed wicket wicket-spring bails-memory-nodb wicket-nodb}
+SHOWCASE_SERVERS=${SHOWCASE_SERVERS:-bails-memory bails-backed bails-sealed wicket wicket-spring bails-memory-nodb wicket-nodb}
 # Those of the steps `rates` and `limits`.
-RATE_SERVERS=${RATE_SERVERS:-bails-memory bails-sealed wicket wicket-spring}
+RATE_SERVERS=${RATE_SERVERS:-bails-memory bails-backed bails-sealed wicket wicket-spring}
 FLOWS=${FLOWS:-table page sort search edit save refused button fifty}
 LIMIT_FLOWS=${LIMIT_FLOWS:-table page save button journey}
 RATE=${RATE:-200}
@@ -67,7 +67,8 @@ start_showcase() {
     fi
     case $name in
         bails-*)
-            BENCH_ADDR=127.0.0.1:$BAILS_PORT BENCH_STORE=${name#bails-} taskset -c "$SERVER_CPUS" \
+            rm -rf "$WORK/bails-files"
+            BENCH_ADDR=127.0.0.1:$BAILS_PORT BENCH_STORE=${name#bails-} BENCH_FILE_DIR=$WORK/bails-files taskset -c "$SERVER_CPUS" \
                 "$CARGO_TARGET_DIR/release/bench-bails${3:-}" >"$WORK/server.log" 2>&1 &
             ;;
         wicket*)
@@ -241,16 +242,27 @@ pauses() {
 sessions() {
     start_db
     mkdir -p "$OUT/sessions"
-    local server count opened
-    for server in ${SESSION_SERVERS:-bails-memory bails-sealed wicket wicket-512m wicket-spring}; do
+    local server count opened pages
+    for server in ${SESSION_SERVERS:-bails-memory bails-backed bails-sealed wicket wicket-512m wicket-spring}; do
         cool
-        BENCH_PAGES=100000 start_showcase "$server" >"$OUT/sessions/$server-rest.json"
+        # The memory store needs room for them all; with files behind it, its default holds the pages used last.
+        pages=100000
+        [[ $server != bails-backed ]] || pages=10000
+        BENCH_PAGES=$pages start_showcase "$server" >"$OUT/sessions/$server-rest.json"
         opened=0
         for count in 1000 10000; do
             log "$server, $count sessions of 3 pages"
             driver sessions "${server%%-*}" $((count - opened)) --pages 3 --pid "$SERVER_PID" \
                 >"$OUT/sessions/$server-$count.json"
             opened=$count
+            if [[ $server == bails-backed ]]; then
+                sleep 5 # What waits for the disk is written.
+                {
+                    du -sk --apparent-size "$WORK/bails-files"
+                    du -sk "$WORK/bails-files"
+                    find "$WORK/bails-files" -type f | wc -l
+                } >"$OUT/sessions/$server-$count-files.txt"
+            fi
             if [[ $server == wicket* ]]; then
                 {
                     "${JAVA%java}jcmd" "$SERVER_PID" GC.run >/dev/null

@@ -145,6 +145,10 @@ for path in sorted(glob.glob(os.path.join(OUT, "sessions", "*-rest.json"))):
             used = int(re.search(r"used (\d+)K", text)[1]) / 1024
             disk = int(re.search(r"^(\d+)\t", text, re.M)[1]) / 1024
             row += [f"{used:,.0f}", f"{disk:,.0f}"]
+        elif os.path.exists(heap.replace("-heap", "-files")):
+            with open(heap.replace("-heap", "-files")) as f:
+                disk = int(f.read().split("\n")[1].split("\t")[0]) / 1024
+            row += ["–", f"{disk:,.0f}"]
         else:
             row += ["–", "–"]
     rows.append(row)
