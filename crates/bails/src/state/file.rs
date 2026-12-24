@@ -446,6 +446,8 @@ impl Session {
             }
         };
         let place = kept.partition_point(|other| other.order() <= entry.order());
+        // Exactly: there is an index for each page on disk.
+        kept.reserve_exact(1);
         kept.insert(place, entry);
         self.pages.insert(
             instance,
