@@ -6,6 +6,16 @@
 #[doc = include_str!(concat!(env!("OUT_DIR"), "/converting-an-application.md"))]
 pub mod converting_an_application {}
 
+/// `docs/deploying.md`.
+#[cfg(doctest)]
+#[doc = include_str!(concat!(env!("OUT_DIR"), "/deploying.md"))]
+pub mod deploying {}
+
+/// `docs/forms.md`.
+#[cfg(doctest)]
+#[doc = include_str!(concat!(env!("OUT_DIR"), "/forms.md"))]
+pub mod forms {}
+
 /// `docs/migrating-from-wicket.md`.
 #[cfg(doctest)]
 #[doc = include_str!(concat!(env!("OUT_DIR"), "/migrating-from-wicket.md"))]
@@ -15,6 +25,11 @@ pub mod migrating_from_wicket {}
 #[cfg(doctest)]
 #[doc = include_str!(concat!(env!("OUT_DIR"), "/reusing-components.md"))]
 pub mod reusing_components {}
+
+/// `docs/signing-in.md`.
+#[cfg(doctest)]
+#[doc = include_str!(concat!(env!("OUT_DIR"), "/signing-in.md"))]
+pub mod signing_in {}
 
 /// `docs/tutorial.md`.
 #[cfg(doctest)]

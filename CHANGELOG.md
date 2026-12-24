@@ -21,6 +21,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   long as something waited for it, the access rule was not asked again, so it kept getting pushes after its right was
   taken away or its session ended. While a check is on its way, what waits stays; a session that is gone gets nothing of
   it.
+- The guide reads as one site, with a search: `docs/` is an mdBook, with a start page by where the reader comes from
+  (#33). New pages: forms and validation, sessions and signing in, and deploying a first application.
 - **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and
   `TableRows::load_for_event` answers it for a data table, so a sort or a search reads the rows once. Components that
   load nothing are no longer walked for loaders.
