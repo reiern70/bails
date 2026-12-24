@@ -2607,7 +2607,7 @@ pub(crate) struct Inner {
     detached_events: usize,
     /// How many run so.
     detached: Arc<AtomicUsize>,
-    /// The events that run as their page is left (#1219).
+    /// The events sent as their page is left (#1219), which run or wait for their turn.
     leavings: leaving::Leavings,
     /// What such events saved under other tokens (#1289).
     left_versions: leaving::LeftVersions,
@@ -4066,14 +4066,14 @@ impl Inner {
             if !field(TOKEN_FIELD).is_some_and(|token| security::is_request_token(&self.secret, &session, token)) {
                 return Err(Error::new(ErrorKind::Forbidden, "the request token is missing or wrong").into());
             }
-            let _leaving = brought
-                .as_deref()
-                .filter(|_| exchange.ajax && field(LEAVING_FIELD) == Some("1"))
-                .map(|token| {
+            // Until the event is answered, the others of its page wait, and so does the page asked for again.
+            let _leaving = match brought.as_deref() {
+                Some(token) if exchange.ajax && field(LEAVING_FIELD) == Some("1") => {
                     let token = StateToken::new(security::without_render(token));
-                    let token = self.left_versions.now(&session, &token);
-                    self.leavings.start(session.clone(), token)
-                });
+                    Some(self.leave(exchange, &token).await)
+                }
+                _ => None,
+            };
             if exchange.ajax && field(crate::slowdown::EXEMPT_PARAM).is_none() {
                 self.slow_down(exchange).await;
             }

@@ -638,12 +638,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let version = match render {
                 EventRender::Spent(Spent::First(version), _) => version,
                 EventRender::Spent(Spent::Again(_) | Spent::Clashed, _) => unreachable!("answered above"),
-                EventRender::Beside(_) => stored.key.version,
-                EventRender::Leaving(_) => {
-                    // The browser may drop the connection as the page goes.
-                    app.detach(exchange);
-                    stored.key.version
-                }
+                EventRender::Beside(_) | EventRender::Leaving(_) => stored.key.version,
                 EventRender::Next(version, _) => version,
                 EventRender::Stateless(id, calls, _) => {
                     made_calls = calls;

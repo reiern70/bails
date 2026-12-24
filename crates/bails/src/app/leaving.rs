@@ -1,11 +1,14 @@
 //! The events sent as a page is left (#1219), which the same page, asked for again right after, waits for.
 //!
+//! A page may send several at once, one for each of its widgets, and all save over the same version: they run one after
+//! the other (#1704), each from what the one before saved, or the last to save would undo the others.
+//!
 //! Such an event saves over the version the page's URL names. A store that keeps the state in the token, as a
 //! [`SealedStore`](crate::SealedStore), gives what it saved another token, which no page hears of (#1289): this server
 //! remembers it, bounded, and finds it under the token of the version left.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
@@ -29,43 +32,78 @@ const LEFT_BYTES: usize = 16 * 1024 * 1024;
 /// What an entry takes besides its token, about.
 const LEFT_ENTRY: usize = 256;
 
-/// The versions whose last event runs, with how many of them do.
+/// The versions left whose events run or wait, each with its events in the order they came.
 #[derive(Clone, Default)]
-pub(crate) struct Leavings(Arc<Mutex<HashMap<(SessionId, StateToken), usize>>>);
+pub(crate) struct Leavings(Arc<Mutex<Queues>>);
 
-/// One event that runs as its page is left, until dropped.
+#[derive(Default)]
+struct Queues {
+    of: HashMap<(SessionId, StateToken), VecDeque<u64>>,
+    last: u64,
+}
+
+impl Queues {
+    fn leave(&mut self, key: &(SessionId, StateToken), id: u64) {
+        if let Some(events) = self.of.get_mut(key) {
+            events.retain(|event| *event != id);
+            if events.is_empty() {
+                self.of.remove(key);
+            }
+        }
+    }
+}
+
+/// One event sent as its page was left, which runs or waits for its turn, until dropped.
 pub(crate) struct Leaving {
     of: Leavings,
     key: (SessionId, StateToken),
+    id: u64,
 }
 
 impl Leavings {
-    /// Notes an event of the version `token` finds.
-    pub(crate) fn start(&self, session: SessionId, token: StateToken) -> Leaving {
+    fn queues(&self) -> MutexGuard<'_, Queues> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes an event of the version `token` finds, after those that came before it.
+    fn start(&self, session: SessionId, token: StateToken) -> Leaving {
         let key = (session, token);
-        *self
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(key.clone())
-            .or_default() += 1;
-        Leaving { of: self.clone(), key }
+        let mut queues = self.queues();
+        queues.last += 1;
+        let id = queues.last;
+        queues.of.entry(key.clone()).or_default().push_back(id);
+        drop(queues);
+        Leaving {
+            of: self.clone(),
+            key,
+            id,
+        }
     }
 
     fn has(&self, key: &(SessionId, StateToken)) -> bool {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).contains_key(key)
+        self.queues().of.contains_key(key)
+    }
+}
+
+impl Leaving {
+    fn is_first(&self) -> bool {
+        self.of.queues().of.get(&self.key).and_then(VecDeque::front) == Some(&self.id)
+    }
+
+    /// Waits among the events of the version `token` finds instead, never seen under neither.
+    fn follow(&mut self, token: StateToken) {
+        let key = (self.key.0.clone(), token);
+        let mut queues = self.of.queues();
+        queues.of.entry(key.clone()).or_default().push_back(self.id);
+        queues.leave(&self.key, self.id);
+        drop(queues);
+        self.key = key;
     }
 }
 
 impl Drop for Leaving {
     fn drop(&mut self) {
-        let mut running = self.of.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(count) = running.get_mut(&self.key) {
-            *count -= 1;
-            if *count == 0 {
-                running.remove(&self.key);
-            }
-        }
+        self.of.queues().leave(&self.key, self.id);
     }
 }
 
@@ -168,6 +206,38 @@ impl Inner {
         }
     }
 
+    /// Notes an event sent as its page, the version `token` finds, was left, and waits for its turn (#1704): until those
+    /// of the version that came before it ended, for up to the [stale wait](crate::AppBuilder::stale_wait), with the
+    /// runtime's [`Timer`]; without one, not at all. The turn lasts until what it gives is dropped.
+    pub(crate) async fn leave(&self, exchange: &Exchange, token: &StateToken) -> Leaving {
+        // The browser may drop the connection as the page goes.
+        self.detach(exchange);
+        let session = exchange.session_id();
+        let mut leaving = self
+            .leavings
+            .start(session.clone(), self.left_versions.now(&session, token));
+        let timer = exchange.parts.extensions.get::<Timer>();
+        let deadline = Instant::now() + self.stale_wait;
+        let mut pause = FIRST_PAUSE;
+        loop {
+            if leaving.is_first() {
+                // The one before may have saved it under another token (#1289), whose events may run already.
+                let now = self.left_versions.now(&session, &leaving.key.1);
+                if now == leaving.key.1 {
+                    return leaving;
+                }
+                leaving.follow(now);
+                continue;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            let Some(timer) = timer.filter(|_| !left.is_zero()) else {
+                return leaving;
+            };
+            timer.sleep(pause.min(left)).await;
+            pause = (pause * 2).min(LONGEST_PAUSE);
+        }
+    }
+
     /// Waits for the events of the version `token` finds that were sent as its page was left, for up to the
     /// [stale wait](crate::AppBuilder::stale_wait), with the runtime's [`Timer`]; without one, not at all.
     /// Gives the token of what the version is then (#1289).
@@ -224,6 +294,30 @@ mod tests {
         left.note(&other, &token("x"), &token("y"), Duration::ZERO);
         left.note(&ours, &token("d"), &token("e"), TTL);
         assert_eq!(left.now(&other, &token("x")), token("x"));
+    }
+
+    #[test]
+    fn the_events_of_a_version_left_take_their_turns_in_the_order_they_came() {
+        let (leavings, session) = (Leavings::default(), SessionId::generate());
+        let key = |name: &str| (session.clone(), token(name));
+        let first = leavings.start(session.clone(), token("a"));
+        let mut second = leavings.start(session.clone(), token("a"));
+        let third = leavings.start(session.clone(), token("a"));
+        let other = leavings.start(SessionId::generate(), token("a"));
+        assert!(first.is_first() && !second.is_first() && !third.is_first() && other.is_first());
+
+        // One that gives up its place holds nobody.
+        drop(third);
+        drop(first);
+        assert!(second.is_first());
+
+        let newer = leavings.start(session.clone(), token("b"));
+        second.follow(token("b"));
+        assert!(!leavings.has(&key("a")) && newer.is_first() && !second.is_first());
+        drop(newer);
+        assert!(second.is_first());
+        drop((second, other));
+        assert!(leavings.queues().of.is_empty());
     }
 
     #[test]
