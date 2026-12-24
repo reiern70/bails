@@ -502,32 +502,221 @@ async fn a_tab_that_opens_many_pages_pushes_out_its_own_even_after_a_restart() {
     assert!(backing.read(&key(&session, 5, 1)).await.unwrap().version.is_some());
 }
 
+/// The only entry of `folder`.
+fn only(folder: &Path) -> PathBuf {
+    let mut entries = std::fs::read_dir(folder).unwrap();
+    let entry = entries.next().unwrap().unwrap().path();
+    assert!(entries.next().is_none(), "more than one entry in {}", folder.display());
+    entry
+}
+
+/// The bytes of a version's file as Bails wrote them before #1679: of format 2, with `stamp`, or of format 1.
+fn old_version(expires: u64, stamp: Option<u64>, state: &str) -> Vec<u8> {
+    let mut bytes = vec![if stamp.is_some() { 2 } else { 1 }];
+    bytes.extend_from_slice(&expires.to_le_bytes());
+    bytes.extend(stamp.into_iter().flat_map(u64::to_le_bytes));
+    bytes.extend_from_slice(state.as_bytes());
+    bytes
+}
+
 #[tokio::test]
-async fn a_version_written_before_the_stamps_is_still_read() {
+async fn the_pages_in_a_file_for_each_version_are_still_read() {
     let folder = Folder::new();
     let session = SessionId::generate();
     {
         let backing = FileBacking::open(folder.path()).unwrap();
-        backing.write(record(&session, 1, 1, "old")).await.unwrap();
+        backing.write(record(&session, 9, 1, "new")).await.unwrap();
     }
-    let only = |folder: &Path| std::fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
-    let page = only(&only(folder.path()));
-    let mut first = vec![1];
-    first.extend_from_slice(&(bails_now() + 3_600_000).to_le_bytes());
-    first.extend_from_slice(b"old");
-    std::fs::write(page.join("v1"), first).unwrap();
+    let later = bails_now() + 3_600_000;
+    let page = |instance: u64| {
+        let page = only_folder(folder.path()).join(format!("{instance:016x}"));
+        std::fs::create_dir(&page).unwrap();
+        page
+    };
+    let stamped = page(1);
+    std::fs::write(stamped.join("v1"), old_version(later, Some(1), "one")).unwrap();
+    std::fs::write(stamped.join("v2"), old_version(bails_now() - 1, Some(2), "expired")).unwrap();
+    std::fs::write(stamped.join("v3"), old_version(later, Some(3), "three")).unwrap();
+    std::fs::write(stamped.join("tcrash"), b"half").unwrap();
+    std::fs::write(stamped.join("browser-tab"), b"a").unwrap();
+    let spending = Spending {
+        stamp: 4,
+        next: 7,
+        ..Spending::default()
+    };
+    std::fs::write(stamped.join("spent"), spending.to_bytes()).unwrap();
+    let first = page(2);
+    std::fs::write(first.join("v1"), old_version(later, None, "first")).unwrap();
+
+    for opened in ["at once", "again"] {
+        let backing = FileBacking::open(folder.path()).unwrap();
+        for (instance, version, state) in [
+            (1, 1, Some("one")),
+            (1, 2, None),
+            (1, 3, Some("three")),
+            (2, 1, Some("first")),
+            (9, 1, Some("new")),
+        ] {
+            let found = backing.read(&key(&session, instance, version)).await.unwrap();
+            assert_eq!(
+                found.version.map(|version| version.state),
+                state.map(|state| Bytes::from_static(state.as_bytes())),
+                "version {version} of page {instance}, opened {opened}"
+            );
+            if instance == 1 {
+                assert_eq!(found.spending.as_ref(), Some(&spending));
+            }
+        }
+        let tabs: Vec<_> = backing.pages(&session).await.unwrap();
+        assert!(
+            tabs.iter()
+                .filter(|record| record.key.instance == InstanceId(1))
+                .all(|record| record.key.tab == TabId::parse("a"))
+        );
+        let entries = std::fs::read_dir(only_folder(folder.path())).unwrap();
+        assert!(entries.flatten().all(|entry| entry.path().is_file()));
+    }
+}
+
+/// The only session's folder in `folder`.
+fn only_folder(folder: &Path) -> PathBuf {
+    let session = only(folder);
+    assert!(session.is_dir());
+    session
+}
+
+#[tokio::test]
+async fn a_page_is_one_file_that_stays_small_however_often_it_is_written() {
+    let folder = Folder::new();
+    let backing = FileBacking::open(folder.path()).unwrap();
+    let session = SessionId::generate();
+    let written = |version: u32| Record {
+        state: Bytes::from(vec![b'x'; 1000]),
+        spending: Spending {
+            stamp: u64::from(version),
+            next: version,
+            ..Spending::default()
+        },
+        ..record(&session, 1, version, "")
+    };
+
+    backing.write(written(1)).await.unwrap();
+    for version in 2..=500 {
+        backing.write(written(version)).await.unwrap();
+        if version > 2 {
+            backing.forget(&key(&session, 1, version - 1)).await.unwrap();
+        }
+        let file = std::fs::metadata(only(&only(folder.path()))).unwrap().len();
+        assert!(file < 20 * 1024, "{file} bytes after version {version}");
+    }
+    let kept = backing.bytes();
+    assert!(kept < 2300, "{kept} bytes");
+    drop(backing);
 
     let backing = FileBacking::open(folder.path()).unwrap();
-
+    for version in [1, 500] {
+        assert!(
+            backing
+                .read(&key(&session, 1, version))
+                .await
+                .unwrap()
+                .version
+                .is_some()
+        );
+    }
+    assert!(backing.read(&key(&session, 1, 498)).await.unwrap().version.is_none());
     assert_eq!(
         backing
             .read(&key(&session, 1, 1))
             .await
             .unwrap()
-            .version
-            .map(|version| version.state),
-        Some(Bytes::from_static(b"old"))
+            .spending
+            .map(|spending| spending.next),
+        Some(500)
     );
+}
+
+#[tokio::test]
+async fn a_record_a_crash_left_half_written_is_dropped_and_the_page_goes_on() {
+    let folder = Folder::new();
+    let session = SessionId::generate();
+    {
+        let backing = FileBacking::open(folder.path()).unwrap();
+        backing.write(record(&session, 1, 1, "one")).await.unwrap();
+        backing.write(record(&session, 1, 2, "two")).await.unwrap();
+        backing.write(record(&session, 2, 1, "gone")).await.unwrap();
+    }
+    let page = |instance: u64| only_folder(folder.path()).join(format!("{instance:016x}.page"));
+    let whole = std::fs::read(page(1)).unwrap();
+    std::fs::write(page(1), &whole[..whole.len() - 1]).unwrap();
+    std::fs::write(page(2), b"BPF1half").unwrap();
+    std::fs::write(only_folder(folder.path()).join("tcrash"), b"half").unwrap();
+
+    let state = async |backing: &FileBacking, instance, version| {
+        let found = backing.read(&key(&session, instance, version)).await.unwrap();
+        found.version.map(|version| version.state)
+    };
+    {
+        let backing = FileBacking::open(folder.path()).unwrap();
+        assert_eq!(state(&backing, 1, 1).await, Some(Bytes::from_static(b"one")));
+        assert_eq!(state(&backing, 1, 2).await, None);
+        assert_eq!(state(&backing, 2, 1).await, None);
+        assert_eq!(only(&only_folder(folder.path())), page(1));
+        backing.write(record(&session, 1, 3, "three")).await.unwrap();
+    }
+    let backing = FileBacking::open(folder.path()).unwrap();
+    assert_eq!(state(&backing, 1, 1).await, Some(Bytes::from_static(b"one")));
+    assert_eq!(state(&backing, 1, 3).await, Some(Bytes::from_static(b"three")));
+}
+
+#[tokio::test]
+async fn a_backing_whose_files_went_writes_them_again_but_never_its_own_folder() {
+    let folder = Folder::new();
+    let backing = FileBacking::open(folder.path()).unwrap();
+    let session = SessionId::generate();
+    backing.write(record(&session, 1, 1, "one")).await.unwrap();
+
+    std::fs::remove_dir_all(only_folder(folder.path())).unwrap();
+    assert!(backing.read(&key(&session, 1, 1)).await.unwrap().version.is_none());
+    backing.write(record(&session, 1, 2, "two")).await.unwrap();
+    assert!(backing.read(&key(&session, 1, 2)).await.unwrap().version.is_some());
+    assert!(backing.read(&key(&session, 1, 1)).await.unwrap().version.is_none());
+
+    std::fs::remove_dir_all(folder.path()).unwrap();
+    assert!(backing.write(record(&session, 1, 3, "three")).await.is_err());
+    assert!(!folder.path().exists());
+}
+
+#[tokio::test]
+async fn a_version_forgotten_while_queued_is_never_written_when_a_later_one_is() {
+    let folder = Folder::new();
+    let queued = Queued::new(FileBacking::open(folder.path()).unwrap(), 8);
+    let session = SessionId::generate();
+    let tabbed = |version| {
+        let mut record = big(&session, 1, version, Some("a"));
+        record.spending.next = version;
+        record
+    };
+
+    queued.write(tabbed(1)).await.unwrap();
+    queued.write(tabbed(2)).await.unwrap();
+    queued.forget(&key(&session, 1, 1)).await.unwrap();
+    assert_eq!(queued.pending(), 2, "the first write stayed");
+    queued.forget(&key(&session, 1, 2)).await.unwrap();
+    assert_eq!(queued.pending(), 3, "the write that holds the page's spending went");
+    assert!(queued.read(&key(&session, 1, 1)).await.unwrap().version.is_none());
+
+    // A write that brings no tab cannot stand for one that does.
+    queued.write(big(&session, 1, 3, None)).await.unwrap();
+    queued.forget(&key(&session, 1, 2)).await.unwrap();
+    assert_eq!(queued.pending(), 5);
+
+    queued.flush().await;
+    let found = queued.backing().read(&key(&session, 1, 3)).await.unwrap();
+    assert!(found.version.is_some());
+    let pages = queued.backing().pages(&session).await.unwrap();
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0].key.tab, TabId::parse("a"));
 }
 
 #[tokio::test]

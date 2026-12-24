@@ -520,7 +520,7 @@ async fn the_folders_and_the_files_are_their_owners_alone() {
             seen += 1;
         }
     }
-    assert!(seen >= 4, "{seen} files and folders");
+    assert_eq!(seen, 2, "the session's folder and the page's file");
 }
 
 #[tokio::test]
