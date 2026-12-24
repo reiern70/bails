@@ -532,7 +532,7 @@ async fn a_film_s_language_is_chosen_by_its_name_filtered_by_and_a_link_to_it() 
     tester.assert_contains("value=\"Spanish");
 }
 
-/// The rentals of two films, and the page that lists them, whose facet of a film has a picker.
+/// The rentals of two films, and the page that lists them.
 async fn rentals(tester: &mut Tester, pool: &PgPool) {
     sqlx::raw_sql(
         "insert into film (title, language_id, rental_rate) values ('Coco', 1, 3.50);
@@ -544,10 +544,7 @@ async fn rentals(tester: &mut Tester, pool: &PgPool) {
     tester
         .start::<sales::rental::Page>(sales::rental::Opened::default())
         .await;
-    tester
-        .assert_status(StatusCode::OK)
-        .assert_contains(">Alien</a>")
-        .assert_contains(">Coco</a>");
+    tester.assert_status(StatusCode::OK);
 }
 
 #[tokio::test]
@@ -555,6 +552,7 @@ async fn rentals(tester: &mut Tester, pool: &PgPool) {
 async fn the_rentals_are_narrowed_to_films_picked_in_a_dialog_with_its_own_facets() {
     let (mut tester, pool) = shop("crudifier_shop_picker").await;
     rentals(&mut tester, &pool).await;
+    tester.assert_contains(">Alien</a>").assert_contains(">Coco</a>");
 
     tester
         .form("crud:facets:form")
@@ -586,20 +584,52 @@ async fn the_rentals_are_narrowed_to_films_picked_in_a_dialog_with_its_own_facet
 
 #[tokio::test]
 #[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
-async fn a_user_who_may_not_read_films_ticks_them_without_the_picker() {
-    let roles = "[roles.desk]\n\"sales.rental\" = [\"read\"]";
+async fn a_user_who_may_not_read_films_sees_their_keys_and_no_title_anywhere() {
+    let roles = "[roles.desk]\n\"sales.rental\" = [\"read\", \"edit\"]";
     let (_, pool) = anonymous_shop("crudifier_shop_no_picker").await;
     let rights = Rights::new(roles, "dan:desk:secret").unwrap();
     let mut tester = Tester::new(builder(&pool, rights, &[], Mode::Development).build());
     sign_in_as(&mut tester, "dan", "secret").await;
     rentals(&mut tester, &pool).await;
+    let no_titles = |tester: &mut Tester| {
+        tester.assert_not_contains("Alien").assert_not_contains("Coco");
+    };
+    tester.assert_contains(">1</a>").assert_contains(">2</a>");
+    no_titles(&mut tester);
     assert!(tester.element("picker0").is_none(), "no picker");
     tester
         .form("crud:facets:form")
         .select_many("groups:film_id:values", &["2"])
         .submit_with("apply")
         .await;
-    tester.assert_contains(">Coco<").assert_not_contains(">Alien</a>");
+    tester.assert_contains(">2</a>").assert_not_contains(">1</a>");
+    no_titles(&mut tester);
+
+    // The form shows the key, finds a film by it alone, and saves it.
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", "2")])
+        .await;
+    tester.assert_status(StatusCode::OK);
+    no_titles(&mut tester);
+    let film = "crud:edit:form:fields:film_id";
+    assert_eq!(choices(&mut tester, film, "ali").await, "[]");
+    assert_eq!(choices(&mut tester, film, "1").await, r#"[{"id":"1","label":"1"}]"#);
+    tester
+        .form("crud:edit:form")
+        .fill("fields:film_id", "1")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, "select film_id::text from sales.rental order by rental_id").await,
+        ["1", "1"]
+    );
+
+    // The page of a film's rentals is headed by its key.
+    tester
+        .start::<sales::rental::by_film_id::Page>(sales::rental::by_film_id::Opened::of(&1))
+        .await;
+    tester.assert_status(StatusCode::OK).assert_text("master", "1");
+    no_titles(&mut tester);
 }
 
 #[tokio::test]

@@ -1025,6 +1025,19 @@ fn route(module: &str) -> String {
     module.replacen("crate", "", 1).replace("::", "/")
 }
 
+/// The lookup over the rows `refers` refers to, for a widget of `page`, its calls indented by `indent`: a user who may
+/// not read their table finds none of them.
+fn lookup(page: &Page<'_>, refers: &Refers, indent: usize) -> String {
+    format!(
+        "antilia_widgets::crud::Lookup::new({0}::RECORDS, {0}::label)\n{1:2$}.read_when(|_| {3}::access::reads({4}))",
+        page.at(&refers.module),
+        "",
+        indent + 4,
+        page.shared,
+        lit(&route(&refers.module))
+    )
+}
+
 /// The names of the columns that most often label a row, best first.
 const LABELS: [&str; 6] = ["name", "title", "label", "code", "description", "email"];
 
@@ -1542,10 +1555,13 @@ const KEYS: &str = "
 /// The longest key as text that a page's address opens a record by.
 pub const MAX_KEY: usize = 256;
 
-/// The reference of a column to the row whose key it holds, labelled as that row's label reads; none when the column
-/// is empty.
-pub fn reference<K>(key: Option<K>, label: Option<String>) -> Option<bails::data::Reference<K>> {
-    key.map(|key| bails::data::Reference::new(key, label.as_deref().unwrap_or_default().trim()))
+/// The reference of a column to the row whose key it holds, labelled as that row's label reads, or by the key when it
+/// has none or the user may not read that row's table; none when the column is empty.
+pub fn reference<K: std::fmt::Display>(key: Option<K>, label: Option<String>) -> Option<bails::data::Reference<K>> {
+    key.map(|key| {
+        let label = label.map_or_else(|| key.to_string(), |label| label.trim().to_owned());
+        bails::data::Reference::new(key, label)
+    })
 }
 ";
 
@@ -2355,12 +2371,13 @@ pub fn records(pool: {pool}) -> Records {{
         if let Some(refers) = &f.refers {
             let _ = writeln!(
                 rs,
-                "        .join(bails_sqlx::records::Join::new({}, {}, {}).key({}).read_as({}))",
+                "        .join(\n            bails_sqlx::records::Join::new({}, {}, {})\n                .key({})\n                .read_as({})\n                .read_when(|_| crate::access::reads({})),\n        )",
                 lit(&f.sql()),
                 lit(&refers.table),
                 lit(&refers.label),
                 lit(&refers.key),
-                lit(&refers.read_as)
+                lit(&refers.read_as),
+                lit(&route(&refers.module))
             );
         }
     }
@@ -2658,8 +2675,8 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
         let lens = format!("lens!({record} => {})", f.ident);
         let widget = if let Some(refers) = &f.refers {
             format!(
-                "antilia_widgets::Autocomplete::new(\n                        {lens},\n                        antilia_widgets::crud::Lookup::new({0}::RECORDS, {0}::label),\n                    )",
-                page.at(&refers.module)
+                "antilia_widgets::Autocomplete::new(\n                        {lens},\n                        {},\n                    )",
+                lookup(page, refers, 24)
             )
         } else {
             match f.edit {
@@ -2811,7 +2828,9 @@ impl DataPage for Page {{
             && let Ok(key) = of.parse::<{id_type}>()
             && let Some(row) = {master}::RECORDS.row(&key, cx).await?
         {{
-            state.master = Some(Reference::new(of, {master}::label(&row)));
+            // Who may not read the row sees its key.
+            let label = if {shared}::access::reads({route}) {{ {master}::label(&row) }} else {{ of.clone() }};
+            state.master = Some(Reference::new(of, label));
         }}
         Ok(state)
     }}
@@ -2839,6 +2858,7 @@ impl DataPage for Page {{
         table = lit(&page.relation.name),
         column_lit = lit(column),
         referred = lit(&refers.table),
+        route = lit(&route(&refers.module)),
         path = page.path(),
         template = lit(&format!("{}-{ident}.html", page.template_name())),
         panel = panel(page, Some(f)),
@@ -2938,8 +2958,8 @@ fn narrowing(page: &Page<'_>, scoped: Option<&Field<'_>>, key: &dyn Fn(&str) -> 
         if let Some(refers) = &f.refers {
             let _ = writeln!(
                 rs,
-                "            .filter(ColumnFilter::refers(\n                {name},\n                {caption},\n                antilia_widgets::crud::Lookup::new({0}::RECORDS, {0}::label),\n            ))",
-                page.at(&refers.module)
+                "            .filter(ColumnFilter::refers(\n                {name},\n                {caption},\n                {},\n            ))",
+                lookup(page, refers, 16)
             );
         } else if filter == "values" {
             let _ = writeln!(
@@ -3446,11 +3466,14 @@ mod tests {
             "pub counter_id: Option<i32>,",
             "item_id: crate::reference(row.try_get(\"item_id\")?, row.try_get(\"bails_label_1\")?),",
             ".add(self.item_id.as_ref().map(|item_id| item_id.id))",
-            ".join(bails_sqlx::records::Join::new(\"item_id\", \"item\", \"title\").key(\"item_id\").read_as(\"bails_label_1\"))",
+            "bails_sqlx::records::Join::new(\"item_id\", \"item\", \"title\")",
+            ".read_as(\"bails_label_1\")",
+            ".read_when(|_| crate::access::reads(\"/public/item\")),",
             ".sort(\"item_id\", \"bails_label_1\")",
             ".filter(\"item_id\", \"item_id\", Filtered::Reference)",
             ".filter(\"counter_id\", \"counter_id\", Filtered::Number)",
-            "antilia_widgets::crud::Lookup::new(crate::public::item::RECORDS, crate::public::item::label),",
+            "antilia_widgets::crud::Lookup::new(crate::public::item::RECORDS, crate::public::item::label)\n",
+            ".read_when(|_| crate::access::reads(\"/public/item\")),",
             ".link_to::<crate::public::item::Page, _, _, _>(",
             "crate::public::item::Opened::of,",
             "antilia_widgets::Autocomplete::new(",

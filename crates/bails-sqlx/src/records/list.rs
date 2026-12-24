@@ -96,7 +96,7 @@ impl<D: Dialect, R> SqlList<D, R> {
 
 impl<D: RecordsDialect, R> SqlList<D, R> {
     /// The rows of the table, each with its place, to read from as [`PLACED`].
-    fn placed(&self) -> String {
+    fn placed(&self, cx: &PageContext<'_>) -> String {
         let order = if self.placed_by.is_empty() {
             String::new()
         } else {
@@ -106,7 +106,7 @@ impl<D: RecordsDialect, R> SqlList<D, R> {
             "*".to_owned(),
             format!("{} AS {PLACE}", D::whole(&format!("ROW_NUMBER() OVER ({order})"))),
         ];
-        selected.extend(self.table.labels());
+        selected.extend(self.table.labels::<D>(cx));
         format!("(SELECT {} FROM {}) AS {PLACED}", selected.join(", "), self.table.name)
     }
 }
@@ -142,7 +142,7 @@ where
         Ok(u64::try_from(count).unwrap_or(0))
     }
 
-    async fn rows(&self, query: &Query<'_, Filters>, _cx: &PageContext<'_>) -> Result<Vec<R>> {
+    async fn rows(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Result<Vec<R>> {
         let mut values = Values::new();
         let conditions = filtered::<D>(&self.table, query.filter, &mut values)?;
         let order = match query
@@ -156,7 +156,7 @@ where
         values.add(bigint(query.count)).add(bigint(query.first));
         let sql = statement::<D>(&format!(
             "SELECT * FROM {}{} ORDER BY {order} LIMIT ? OFFSET ?",
-            self.placed(),
+            self.placed(cx),
             where_clause(&conditions)
         ));
         let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
@@ -165,10 +165,10 @@ where
         rows.iter().map(|row| R::from_row(row).map_err(failed)).collect()
     }
 
-    async fn row(&self, place: &i64, _cx: &PageContext<'_>) -> Result<Option<R>> {
+    async fn row(&self, place: &i64, cx: &PageContext<'_>) -> Result<Option<R>> {
         let mut values = Values::new();
         values.add(*place);
-        let sql = statement::<D>(&format!("SELECT * FROM {} WHERE {PLACE} = ?", self.placed()));
+        let sql = statement::<D>(&format!("SELECT * FROM {} WHERE {PLACE} = ?", self.placed(cx)));
         let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;
@@ -194,11 +194,11 @@ where
         filter: &Filters,
         max: usize,
         rows: usize,
-        _cx: &PageContext<'_>,
+        cx: &PageContext<'_>,
     ) -> Result<Vec<FacetCount>> {
         let mut values = Values::new();
         let conditions = filtered::<D>(&self.table, filter, &mut values)?;
-        counted::<D>(&self.pool, &self.table, key, conditions, values, "", max, rows).await
+        counted::<D>(&self.pool, &self.table, key, conditions, values, "", max, rows, cx).await
     }
 
     /// The same query, which keeps the values whose text, or the label of their reference, holds `term`.
@@ -209,10 +209,10 @@ where
         term: &str,
         max: usize,
         rows: usize,
-        _cx: &PageContext<'_>,
+        cx: &PageContext<'_>,
     ) -> Result<Vec<FacetCount>> {
         let mut values = Values::new();
         let conditions = filtered::<D>(&self.table, filter, &mut values)?;
-        counted::<D>(&self.pool, &self.table, key, conditions, values, term, max, rows).await
+        counted::<D>(&self.pool, &self.table, key, conditions, values, term, max, rows, cx).await
     }
 }
