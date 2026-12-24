@@ -290,11 +290,12 @@ pub trait SessionStore: Send + Sync {
     /// Whether the session is kept and its replacement are one step: a store that looks first and saves after leaves a
     /// moment in which a logout is undone. The suite in `bails_test::stores` checks it.
     ///
-    /// By default, [`save`](Self::save): right for a store in the browser, which cannot take a session back. **A store on
-    /// the server must write its own**, or its sessions can outlive a logout.
-    fn replace<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Replaced>> {
-        Box::pin(async move { self.save(id, session, ttl).await.map(Replaced::Kept) })
-    }
+    /// It has no default, as a store on the server that only [saves](Self::save) lets a session outlive its logout. Write
+    /// it with the conditional write of what is behind the store: in SQL, an `UPDATE` of the record of `id` that has not
+    /// expired, which says `Gone` when it changed no row; in Redis, `SET` with `XX`; in memory, a look and a write under
+    /// one lock. A store that wraps another calls its `replace`. A store in the browser, which cannot take a session
+    /// back, seals it anew: `self.save(id, session, ttl).await.map(Replaced::Kept)`, as [`SealedSessionStore`] does.
+    fn replace<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Replaced>>;
 
     /// The session of `id`, as [`save`](Self::save) got it. `carried` is the value of the session's cookie the
     /// request brings, which a store in the browser opens and one on the server ignores.
@@ -818,6 +819,12 @@ impl SessionStore for SealedSessionStore {
             Ok(Some(cookie.as_str().to_owned()))
         };
         Box::pin(ready(saved))
+    }
+
+    /// Seals the session, as [`save`](Self::save) does, and never says [`Gone`](Replaced::Gone): the browser keeps the
+    /// session, so the server does not know whether it was closed.
+    fn replace<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Replaced>> {
+        Box::pin(async move { self.save(id, session, ttl).await.map(Replaced::Kept) })
     }
 
     fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {

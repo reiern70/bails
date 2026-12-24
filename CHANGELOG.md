@@ -13,8 +13,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **Security**: a logout ends the session though another of its requests is still answered (#1660). That request wrote
   the session back as it ended, or renewed it under a new id, so whoever had the cookie stayed signed in. Now it keeps
   nothing of what it did to the session, on any server that shares the store. The same holds for a session whose time
-  runs out during a request. A `SessionStore` of your own that keeps the sessions on the server must write the new
-  `SessionStore::replace`, which by default saves as before; `SessionStoreSuite` checks it.
+  runs out during a request. To do: a `SessionStore` of your own must write the new `SessionStore::replace`, which has no
+  default, so it does not compile without it. One that keeps the sessions on the server writes only while it still has
+  the session, in one step; one that wraps another calls its `replace`; one in the browser saves. Its documentation says
+  how, and `SessionStoreSuite` checks it.
 - `bails-convert`: the command `cargo bails-convert templates` converts the HTML templates of a Wicket application, and
   lists what is left to do by hand (#35). `docs/converting-an-application.md` converts a small application with it, step
   by step.

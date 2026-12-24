@@ -2494,7 +2494,7 @@ mod tests {
         StoreSuite::new(&store).sessions_and_keys().await;
     }
 
-    /// A session store on the server that has no `replace` of its own.
+    /// A session store on the server whose `replace` only saves.
     struct Resurrecting(bails::MemorySessionStore);
 
     impl SessionStore for Resurrecting {
@@ -2505,6 +2505,15 @@ mod tests {
             ttl: Duration,
         ) -> BoxFuture<'a, bails::Result<Option<String>>> {
             self.0.save(id, session, ttl)
+        }
+
+        fn replace<'a>(
+            &'a self,
+            id: &'a SessionId,
+            session: Bytes,
+            ttl: Duration,
+        ) -> BoxFuture<'a, bails::Result<Replaced>> {
+            Box::pin(async move { self.0.save(id, session, ttl).await.map(Replaced::Kept) })
         }
 
         fn load<'a>(
