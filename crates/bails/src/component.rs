@@ -25,7 +25,10 @@ use std::sync::{Mutex, PoisonError};
 use bails_template::html::Syntax;
 use bails_template::template::CAPTION_TYPES;
 
-use crate::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
+use crate::ajax::{
+    AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX, FREQUENT_THROTTLE, LISTENS_ATTRIBUTE, Throttle,
+    is_frequent, is_heard_by_name,
+};
 use crate::app::document::Outside;
 use crate::app::panics;
 use crate::app::routes::{Route, Routes};
@@ -1352,6 +1355,8 @@ pub struct RenderContext<'r> {
     nonce: Option<&'r str>,
     /// The Ajax attributes of the events of the next element opened (#186), each event's in the order they came.
     ajax: Vec<(Cow<'static, str>, AjaxAttributes)>,
+    /// The events of the next element opened that the client listens for by their names (#1605).
+    listens: Vec<Cow<'static, str>>,
     /// The application's listeners, which change the Ajax attributes of every event (#186).
     listeners: &'r [Box<dyn AjaxRequestListener>],
     /// The application's listeners of its components' rendering (#181).
@@ -1560,6 +1565,7 @@ impl<'r> RenderContext<'r> {
             style: None,
             nonce: None,
             ajax: Vec::new(),
+            listens: Vec::new(),
             listeners: &[],
             components: &[],
             forward_panics: false,
@@ -3811,6 +3817,14 @@ impl<'r> RenderContext<'r> {
         self.ajax.insert(0, (event.into(), attributes));
     }
 
+    /// The client listens for the browser's `event` at the next element opened (#1605), unless the component writes the
+    /// event's attribute itself: its script fires it.
+    pub(crate) fn listen(&mut self, event: Cow<'static, str>) {
+        if is_heard_by_name(&event) {
+            self.listens.push(event);
+        }
+    }
+
     /// The component being rendered carries `handles`: its element says so in [`Mode::Development`], for the tester to
     /// find it by them (#1376).
     pub(crate) fn carry(&mut self, handles: &[Handle]) {
@@ -3895,6 +3909,14 @@ impl<'r> RenderContext<'r> {
         let lead = std::mem::take(&mut self.lead);
         changes.sort_by_key(|change| change.behavior);
         let ajax = std::mem::take(&mut self.ajax);
+        let mut listens = std::mem::take(&mut self.listens);
+        if !listens.is_empty() {
+            listens.retain(|event| {
+                !changes.iter().any(|change| {
+                    !change.behavior && !change.bails && event_of(&change.name).is_some_and(|own| own == event.as_ref())
+                })
+            });
+        }
         let shape = self.shape.take();
         let element = markup.element().filter(|_| markup.has_tag());
         if let Some(shape) = shape {
@@ -4007,8 +4029,8 @@ impl<'r> RenderContext<'r> {
                 apply_change(&mut attributes, Cow::Borrowed("class"), class);
             }
         }
-        if !(ajax.is_empty() && self.listeners.is_empty())
-            && let Err(error) = self.write_ajax_attributes(&mut attributes, &ajax)
+        if !(ajax.is_empty() && listens.is_empty() && self.listeners.is_empty())
+            && let Err(error) = self.write_ajax_attributes(&mut attributes, &ajax, &listens)
         {
             self.refused.get_or_insert(error);
         }
@@ -4154,25 +4176,27 @@ impl<'r> RenderContext<'r> {
     }
 
     /// Writes the element's [`AJAX_ATTRIBUTE`] (#186): for each event it sends, the attributes of its calls, `ajax`'s
-    /// then the listeners', when they are not the client's default. An error when they name an element by a handle the
-    /// page has no component for.
+    /// then the listeners', when they are not the client's default; and its [`LISTENS_ATTRIBUTE`] (#1605), those of
+    /// `listens` no script fires. An error when they name an element by a handle the page has no component for.
     fn write_ajax_attributes(
         &self,
         attributes: &mut Vec<(Cow<'static, str>, Option<Cow<'static, str>>)>,
         ajax: &[(Cow<'static, str>, AjaxAttributes)],
+        listens: &[Cow<'static, str>],
     ) -> Result<()> {
         let mut json = String::new();
+        let mut heard = String::new();
         for (name, _) in attributes.iter() {
-            let Some(event) = name
-                .get(..EVENT_ATTRIBUTE_PREFIX.len())
-                .filter(|prefix| prefix.eq_ignore_ascii_case(EVENT_ATTRIBUTE_PREFIX))
-                .map(|_| &name[EVENT_ATTRIBUTE_PREFIX.len()..])
-            else {
+            let Some(event) = event_of(name) else {
                 continue;
             };
             let mut call = AjaxAttributes::default();
             for (_, own) in ajax.iter().filter(|(own, _)| own == event) {
                 call.merge(own);
+            }
+            let listened = listens.iter().any(|own| own == event);
+            if listened && !call.fired_by_script && call.throttle.is_none() && is_frequent(event) {
+                call.throttle = Some(Throttle::new(FREQUENT_THROTTLE));
             }
             let cx = AjaxAttributesContext {
                 path: &self.path,
@@ -4183,6 +4207,13 @@ impl<'r> RenderContext<'r> {
                 listener.update_ajax_attributes(&cx, &mut call);
             }
             call.find(self)?;
+            // For the server alone.
+            if !std::mem::take(&mut call.fired_by_script) && listened {
+                if !heard.is_empty() {
+                    heard.push(' ');
+                }
+                heard.push_str(event);
+            }
             if call.is_default() {
                 continue;
             }
@@ -4195,6 +4226,9 @@ impl<'r> RenderContext<'r> {
         if !json.is_empty() {
             json.push('}');
             attributes.push((Cow::Borrowed(AJAX_ATTRIBUTE), Some(Cow::Owned(escape_owned(json)))));
+        }
+        if !heard.is_empty() {
+            attributes.push((Cow::Borrowed(LISTENS_ATTRIBUTE), Some(Cow::Owned(escape_owned(heard)))));
         }
         Ok(())
     }
@@ -4248,6 +4282,13 @@ impl<'r> RenderContext<'r> {
         }
         self.out.push_raw("></template>");
     }
+}
+
+/// The event whose URL the attribute `name` holds; `None` for any other attribute.
+fn event_of(name: &str) -> Option<&str> {
+    name.get(..EVENT_ATTRIBUTE_PREFIX.len())
+        .filter(|prefix| prefix.eq_ignore_ascii_case(EVENT_ATTRIBUTE_PREFIX))
+        .map(|_| &name[EVENT_ATTRIBUTE_PREFIX.len()..])
 }
 
 /// The classes `written`, escaped, with `names` among them, or without them; `None` when none are left.

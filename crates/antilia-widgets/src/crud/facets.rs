@@ -866,7 +866,7 @@ where
                 Some(if expanded_too(shown) { "true" } else { "false" })
             })
             .on(TOGGLE_EVENT, toggled)
-            .ajax_attributes(TOGGLE_EVENT, AjaxAttributes::new().no_veil()),
+            .ajax_attributes(TOGGLE_EVENT, AjaxAttributes::new().no_veil().fired_by_script()),
         )
     }
 

@@ -154,6 +154,96 @@ describe('the events the client hears', () => {
 	});
 });
 
+describe('the events an element names', () => {
+	const listens = (name: string, more = '') =>
+		`<div id="${name}" data-bails-listens="${name}" data-bails-on-${name}="/p?e=${name}" ${more}><b id="in-${name}">x</b></div>`;
+
+	/** Shows `body`, and has the client listen anew. */
+	function shows(body: string): void {
+		stop();
+		page(body);
+		stop = client.listen();
+	}
+
+	test('come from the element, and from those inside it when they bubble', async () => {
+		shows(listens('toggle') + listens('moved'));
+
+		dispatch('#in-toggle', 'toggle', { bubbles: false });
+		expect(server.urls).toEqual([]);
+		dispatch('#toggle', 'toggle', { bubbles: false });
+		expect(server.urls).toEqual(['/p?e=toggle']);
+		await server.answer();
+		dispatch('#in-moved', 'moved');
+		expect(server.urls).toEqual(['/p?e=toggle', '/p?e=moved']);
+	});
+
+	test('keep the case of their names', () => {
+		shows(listens('itemMoved'));
+
+		dispatch('#itemMoved', 'itemmoved');
+		expect(server.urls).toEqual([]);
+		dispatch('#itemMoved', 'itemMoved');
+		expect(server.urls).toEqual(['/p?e=itemMoved']);
+	});
+
+	test('leave alone an element whose script fires an event of the name', () => {
+		shows(`<div data-bails-on-select="/p?e=tabs.select"><input id="field"></div>${listens('select')}`);
+
+		dispatch('#field', 'select');
+		expect(server.urls).toEqual([]);
+		client.fire(document.querySelector('#field')!, 'select');
+		expect(server.urls).toEqual(['/p?e=tabs.select']);
+	});
+
+	test('are sent also when a script prevented their default action', () => {
+		shows(listens('drop'));
+		const zone = document.querySelector('#drop')!;
+		zone.addEventListener('drop', (event) => event.preventDefault());
+
+		dispatch('#in-drop', 'drop');
+		expect(server.urls).toEqual(['/p?e=drop']);
+	});
+
+	test('take the attributes of their calls', async () => {
+		shows(
+			listens('scroll', ajax({ scroll: { tr: { d: 200 } } })) +
+				`<div data-bails-listens="wheel" data-bails-on-wheel="/p?e=around">${listens('wheel', ajax({ wheel: { pd: true, sp: 'bubble' } }))}</div>`
+		);
+
+		dispatch('#scroll', 'scroll', { bubbles: false });
+		dispatch('#scroll', 'scroll', { bubbles: false });
+		expect(server.urls).toEqual([]);
+		await vi.advanceTimersByTimeAsync(200);
+		expect(server.urls).toEqual(['/p?e=scroll']);
+		await server.answer();
+
+		expect(dispatch('#wheel', 'wheel').defaultPrevented).toBe(true);
+		await server.answer();
+		expect(server.urls).toEqual(['/p?e=scroll', '/p?e=wheel', '/p?e=around']);
+	});
+
+	test('are listened for once an answer brings them, and no longer once none names them', async () => {
+		const added = vi.spyOn(document, 'addEventListener');
+		const removed = vi.spyOn(document, 'removeEventListener');
+		shows('<a id="more" href="#" data-bails-on-click="/p?e=more">More</a><p id="box"></p>');
+		expect(added.mock.calls.some(([type]) => type === 'ended')).toBe(false);
+
+		const update = async (html: string): Promise<void> => {
+			click('#more');
+			server.requests[server.requests.length - 1].answer(json({ v: 1, updates: [{ id: 'box', html }] }));
+			await settle();
+		};
+		await update('<p id="box" data-bails-listens="ended" data-bails-on-ended="/p?e=box"></p>');
+		dispatch('#box', 'ended', { bubbles: false });
+		expect(server.urls).toEqual(['/p?e=more', '/p?e=box']);
+		await server.answer();
+		expect(added.mock.calls.filter(([type]) => type === 'ended')).toHaveLength(2);
+
+		await update('<p id="box"></p>');
+		expect(removed.mock.calls.filter(([type]) => type === 'ended')).toHaveLength(2);
+	});
+});
+
 describe('channels', () => {
 	test('a call of a drop channel takes the place of the one of its channel that waits, which is done unsent', async () => {
 		const told = moments();

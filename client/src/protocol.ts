@@ -80,6 +80,12 @@ export const AJAX_ATTRIBUTE = 'data-bails-ajax';
 /** The field of a call that holds the id of the child an element's child selector matched (#186). */
 export const CHILD_FIELD = 'bails-child';
 
+/**
+ * The attribute of an element that names the events the client listens for besides those it always does (#1605),
+ * separated by spaces: `data-bails-listens="toggle scroll"`. Without it a script fires the event.
+ */
+export const LISTENS_ATTRIBUTE = 'data-bails-listens';
+
 /** The event a component's first timer sends (#186), from an element with its attribute and {@link TIMER_ATTRIBUTE}. */
 export const TIMER_EVENT = 'timer';
 
