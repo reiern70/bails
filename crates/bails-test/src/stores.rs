@@ -1436,11 +1436,23 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
         self.save(CHECK, &late, state("late"), Duration::from_secs(1)).await;
         self.save(CHECK, &lives, state("lives"), HOUR).await;
         self.save(CHECK, &taken, state("taken"), HOUR).await;
+        // Replaced, a session lives as long as its replacement says (#1660).
+        let renewed = SessionId::generate();
+        self.save(CHECK, &renewed, state("brief"), Duration::from_secs(1)).await;
+        assert!(
+            self.replace(CHECK, &renewed, state("renewed"), HOUR).await,
+            "{CHECK}: a session kept was not replaced"
+        );
         tokio::time::sleep_until((saved + Duration::from_secs(2)).into()).await;
         assert_eq!(
             self.load(CHECK, &short).await,
             None,
             "{CHECK}: a session saved for a second is there two seconds later"
+        );
+        assert_eq!(
+            self.load(CHECK, &renewed).await.as_deref(),
+            Some(&b"renewed"[..]),
+            "{CHECK}: a session replaced for an hour is gone two seconds later"
         );
         // The browser comes back with the id of a session that expired: a new one takes its place.
         self.save(CHECK, &revived, state("second"), HOUR).await;
@@ -1466,7 +1478,7 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
         );
 
         // The store may hold the sessions of others, which it may tell of too.
-        let ours = [&at_once, &short, &revived, &late, &taken, &lives];
+        let ours = [&at_once, &short, &revived, &late, &taken, &lives, &renewed];
         let mut told: Vec<(SessionId, Forgotten)> = Vec::new();
         let first = self.take_expired(CHECK, 1).await;
         assert!(
@@ -1519,6 +1531,11 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
             times(&lives),
             0,
             "{CHECK}: a session that lives was told of as forgotten"
+        );
+        assert_eq!(
+            times(&renewed),
+            0,
+            "{CHECK}: a session replaced for an hour was told of as forgotten"
         );
         assert!(times(&at_once) <= 1, "{CHECK}: a session was told of twice");
         assert!(

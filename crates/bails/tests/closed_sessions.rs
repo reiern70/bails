@@ -2,21 +2,26 @@
 //! it, on the server that closed it or on another that shares the store; and the logins that renew it go on.
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bails::lifecycle::{SessionEnd, SessionEvent, SessionListener};
-use bails::session::{SESSION_DATA_COOKIE, SIGN_IN_COOKIE};
+use bails::session::{Replaced, SESSION_DATA_COOKIE, SESSION_PATH, SIGN_IN_COOKIE};
 use bails::state::SESSION_COOKIE;
 use bails::{
-    Answer, App, AppBuilder, BoxFuture, Component, Container, Link, MemorySessionStore, Mode, Page, PageContext,
-    Resource, ResourceContext, Result, SealedSessionStore, SealingKey, SessionKey, SignInStore, SignedIn, TokenHash,
-    template,
+    Answer, App, AppBuilder, Body, BoxFuture, Component, Container, Link, MemorySessionStore, Mode, Page, PageContext,
+    Resource, ResourceContext, Result, SealedSessionStore, SealingKey, SessionId, SessionKey, SessionRenewal,
+    SessionStore, SignInStore, SignedIn, TokenHash, template,
 };
 use bails_test::Tester;
+use bytes::Bytes;
+use http::Request;
+use http::header::{COOKIE, HOST, ORIGIN, SET_COOKIE};
+use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
+use tower_service::Service;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Visit {
@@ -397,4 +402,75 @@ async fn a_session_kept_in_the_browser_is_written_and_renewed_as_before() {
     assert_eq!(who(&mut ana).await, "ana");
     ana.fetch_url("/logout").await;
     assert_eq!(who(&mut ana).await, "nobody");
+}
+
+/// A store whose session is closed as soon as a request loaded it, once the test says so, as by a logout beside it.
+#[derive(Default)]
+struct ClosedOnceRead {
+    store: MemorySessionStore,
+    closes: AtomicBool,
+}
+
+impl SessionStore for ClosedOnceRead {
+    fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
+        self.store.save(id, session, ttl)
+    }
+
+    fn replace<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Replaced>> {
+        self.store.replace(id, session, ttl)
+    }
+
+    fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {
+        Box::pin(async move {
+            let loaded = self.store.load(id, carried).await?;
+            if self.closes.load(Ordering::Relaxed) {
+                self.store.take(id).await?;
+            }
+            Ok(loaded)
+        })
+    }
+
+    fn remove<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<()>> {
+        self.store.remove(id)
+    }
+}
+
+#[tokio::test]
+async fn neither_a_read_beside_the_application_nor_the_guards_keep_alive_brings_a_closed_session_back() {
+    for keeps_alive in [false, true] {
+        let store = Arc::new(ClosedOnceRead::default());
+        let app = builder()
+            .session_store(Arc::clone(&store))
+            // A read renews a session a quarter of its timeout after it was written.
+            .session_idle_timeout(Duration::from_secs(1))
+            .session_end_page("/desk")
+            .build();
+        let mut ana = browser(&app, &Gate::new()).await;
+        ana.fetch_url("/login").await;
+        let cookie = format!("{SESSION_COOKIE}={}", ana.cookie(SESSION_COOKIE).unwrap());
+        std::thread::sleep(Duration::from_millis(300));
+        store.closes.store(true, Ordering::Relaxed);
+
+        let request = Request::post(SESSION_PATH)
+            .header(HOST, "bails.test")
+            .header(ORIGIN, "http://bails.test")
+            .header(COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap();
+        if keeps_alive {
+            let answer = app.clone().call(request).await.unwrap();
+            assert!(!answer.headers().contains_key(SET_COOKIE));
+            let body = answer.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(
+                body, r#"{"redirect":"/desk"}"#,
+                "the page goes where an ended session's do"
+            );
+        } else {
+            let read = app
+                .read_session::<Visit>(request.headers(), SessionRenewal::Renew)
+                .await;
+            assert!(read.unwrap().is_none(), "it ended as it was read");
+        }
+        assert!(store.store.is_empty(), "keeps alive: {keeps_alive}");
+    }
 }
