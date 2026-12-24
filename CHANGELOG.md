@@ -17,6 +17,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   default, so it does not compile without it. One that keeps the sessions on the server writes only while it still has
   the session, in one step; one that wraps another calls its `replace`; one in the browser saves. Its documentation says
   how, and `SessionStoreSuite` checks it.
+- **Security**: a page that reads its pushes slower than they come is checked at each heartbeat interval too (#1666). As
+  long as something waited for it, the access rule was not asked again, so it kept getting pushes after its right was
+  taken away or its session ended. While a check is on its way, what waits stays; a session that is gone gets nothing of
+  it.
 - **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and
   `TableRows::load_for_event` answers it for a data table, so a sort or a search reads the rows once. Components that
   load nothing are no longer walked for loaders.
