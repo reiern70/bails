@@ -1349,7 +1349,7 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   server never sends code, so pages keep a strict Content Security Policy. `cx.call("name", args)` calls a function
   the page's own script registered with `Bails.register(name, fn)` ([the client](ajax-protocol.md#the-client)) once
   the answer is applied, and `cx.prepend_call("name", args)` before its updates, while the elements they replace are
-  still in the page (#186).
+  still in the page (#186). `suspendCall()` is a promise the function returns, which the updates wait for (#1604).
 - `AjaxClientInfoBehavior` is `.on_client_info(|state, cx| …)` (#186): the page sends what the browser tells of
   itself once it shows the element, and the session keeps it, a `ClientInfo`, which `cx.client_info()` reads in any
   handler and `PageContext::client_info()` as a page starts or renders: the time zone, the languages, the screen and

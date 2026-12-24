@@ -339,7 +339,7 @@ the client of Wicket 12 without jQuery):
 
 1. The scripts and style sheets of `head` that the page lacks are added as elements with a URL, and the client waits for
    them. A URL that is not `http:` or `https:` is skipped, so no `data:` or `javascript:` URL is ever code.
-2. `prepend` is called.
+2. `prepend` is called, and the promises its functions return are waited for.
 3. Each update's HTML is parsed in a `<template>`, where scripts are inert, and the page's element is morphed into it:
    the nodes that stay are kept, with the focus, the caret and what the user typed
    ([How an Ajax answer updates the page](updates.md)). A `<script>` in the HTML never runs.

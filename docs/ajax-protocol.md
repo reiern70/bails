@@ -339,7 +339,8 @@ the browser download without leaving the page (#179). The names are constants in
   of a kind it does not know, and one whose URL is not `http` or `https` as the page's address resolves it.
 - `prepend` (array of `{ "name", "args" }`): before the updates are applied, once the `head` items have loaded, call
   these functions in order, as `prepend` (#186, `EventContext::prepend_call`), while the elements the updates replace
-  are still in the page: what a list was scrolled to, an animation that starts before an element goes.
+  are still in the page: what a list was scrolled to, an animation that ends before an element goes. The updates wait
+  for the promises the functions return ([Calls that take time](#calls-that-take-time)).
 - `updates` (array of `{ "id", "html" }`): in order, the element with markup id `id` becomes `html`, its new outer
   HTML with the same id. The client morphs the element into it, keeping the focus, the caret and typed input where the
   element stays. An id that is not in the page is skipped. Elements are matched by their `id`, and otherwise by their
@@ -348,7 +349,8 @@ the browser download without leaving the page (#179). The names are constants in
 - `focus` (string): the markup id of the element to focus once the updates are applied.
 - `append` (array of `{ "name", "args" }`): once the updates are applied, in order, call the functions the application
   registered with the client under these names, with these arguments (`args` may be missing: no arguments). The server
-  never sends JavaScript to run, which a strict Content Security Policy would block.
+  never sends JavaScript to run, which a strict Content Security Policy would block. The page's next request waits for
+  the promises they return.
 - `download` (object `{ "url", "mode", "id", "key" }`): once the calls are made, download the file at `url`, a one-time
   URL, without leaving the page (#179); see [Downloads](#downloads).
 - `debug` (object `{ "state", "session", "version" }`): what the debug bar shows of the page after the event (#184,
@@ -388,6 +390,27 @@ A handler, a page's `init`, `load` or `build`, a listener or a resource that pan
 page's state is not stored, so the page goes on from the version it had; the session the request changed is not kept,
 and what the handler pushed is not sent. A program built with `panic = "abort"` cannot catch a panic: its connection
 drops, which the client takes as no answer.
+
+### Calls that take time
+
+A function that `prepend` or `append` calls may return a promise, and the client waits for it (#1604), as Wicket's
+`suspendCall` has it wait. An element so fades out before the update that replaces it:
+
+```js
+Bails.register('fade-out', (id) =>
+    document.getElementById(id)?.animate({ opacity: 0 }, 300).finished);
+```
+
+- The next call of the list waits for the promise. After `prepend` the updates wait too, and after `append` the page's
+  next request.
+- The calls of one list wait together for at most the request's timeout, its `rt` or else the client's `timeout`; `0` is
+  no limit. Past it, the client logs the name of the function that did not end, and makes the calls left without
+  waiting for any.
+- A promise that is rejected is logged, as a function that throws is, and the rest of the answer is applied.
+- The same holds for a push and a lazy panel's answer, with the client's `timeout`. The calls a page makes once it has
+  loaded (`bails-calls`) wait for one another, and nothing else waits for them.
+
+The function must not wait for a request of the page itself: that request waits for the function, until the timeout.
 
 ## Each render's events count once
 
@@ -551,6 +574,7 @@ The page's own scripts reach the client as `window.Bails`:
   disabled, or when the page is going away. An event it took goes as the element's Ajax attributes say (#186): its
   throttle may hold it, and its channel drop it. A widget sends its events so (#23), as a data table its row actions (#62).
 - `Bails.register(name, fn)`: the function an answer's `append`, or the page's, name `name`; it gets the call's `args`.
+  The client waits for a promise it returns ([Calls that take time](#calls-that-take-time)).
 - `Bails.parameters(name, fn)`: the function whose parameters the calls of the elements that name `name` in their
   `dep` send (#186, see [Markup](#markup)), in place of the one registered under the name before: `fn(attrs)` returns
   an object of names and values, each a string or a list of strings. The name is of ASCII letters, digits, `-`, `_`
@@ -841,6 +865,7 @@ call whose element names a listener that no script registered logs it, and goes 
 | `setSerializeForm`, a call that sends its form; `attrs.f` | `AjaxAttributes::form_fields()`; `attrs.f`, the form's id for the listeners, as a submit's. The form's files stay out: a submit alone sends them |
 | `AjaxFormChoiceComponentUpdatingBehavior` | `on_update` or `on_change` on a `RadioChoice` or a `CheckBoxMultipleChoice`: the client sends every box of the group that is checked |
 | `RadioChoice`, `CheckBoxMultipleChoice` | the same names, with a `ChoiceRenderer`, as `DropDownChoice`; each box has its `<label for>` |
+| `suspendCall()` in a script of `prependJavaScript` | the registered function returns a promise ([Calls that take time](#calls-that-take-time)) |
 | `target.prependJavaScript("…")` | `EventContext::prepend_call(name, args)`, `AjaxAnswerContext::prepend_call`, `Push::prepend_call`: the answer's `prepend`, calls of functions the page's scripts registered, made before the updates; never a string of script |
 | `target.appendJavaScript("…")`, `target.getHeaderResponse().render(OnDomReadyHeaderItem…)` | `EventContext::call(name, args)`, `AjaxAnswerContext::call`, `Push::call`: the answer's `append`, made after the updates and the focus |
 | `AjaxClientInfoBehavior`, its `onClientInfo(target, clientInfo)` | `ComponentExt::on_client_info(handler)`, with `EventContext::client_info()`: the client sends the event `client-info` once the page shows the element, without the veil |
@@ -1000,8 +1025,8 @@ besides; all but `v` may be missing:
 - `end` (boolean): when `true`, the connection ends and the page does not open it again.
 
 The page applies a push in order with the answers to its requests, once the request on its way, and those that wait
-before the push came, are done: `redirect` or `reload`; then `head`, waiting for its items; then `updates`, `focus`
-and `append`; then `messages`; then `fire`. A push shows no veil, nor do the events of the topics it fires, and one that cannot be applied is logged and dropped.
+before the push came, are done: `redirect` or `reload`; then `head`, waiting for its items; then `prepend`,
+`updates`, `focus` and `append`; then `messages`; then `fire`. A push shows no veil, nor do the events of the topics it fires, and one that cannot be applied is logged and dropped.
 A push of another `v` ends the connection.
 
 A push to a topic goes to every page of every session subscribed to it, the same push to all: its updates and calls are
