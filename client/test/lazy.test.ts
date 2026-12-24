@@ -80,6 +80,23 @@ afterEach(() => {
 });
 
 describe('lazy panels', () => {
+	test('wait for the promise a call before the updates returns, and load once meanwhile (#1604)', async () => {
+		page(`${placeholder('a')}<a id="go" href="#" data-bails-on-click="/p?e=go.click">Go</a>`);
+		client.register('fade', () => new Promise<void>((resolve) => setTimeout(resolve, 200)));
+		await start();
+		await server.answer(0, json({ v: 1, prepend: [{ name: 'fade' }], updates: [{ id: 'a', html: '<p id="a">A</p>' }] }));
+
+		// The answer of an event looks for placeholders, and this one's content is there already.
+		document.getElementById('go')!.click();
+		await server.answer(1, json({ v: 1 }));
+		expect(server.requests).toHaveLength(2);
+		expect(document.getElementById('a')!.textContent).toContain('Loading');
+
+		await vi.advanceTimersByTimeAsync(200);
+		expect(document.getElementById('a')!.textContent).toBe('A');
+		expect(server.requests).toHaveLength(2);
+	});
+
 	test('load at once, by GET with the version of the page, and take the placeholders’ place', async () => {
 		page(placeholder('a') + placeholder('b'));
 		await start();

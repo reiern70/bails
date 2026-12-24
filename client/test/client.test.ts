@@ -654,6 +654,101 @@ describe('answers', () => {
 		expect(made).toEqual(['first: 4', 'second: 4', 'after: 5']);
 	});
 
+	describe('a function that returns a promise (#1604)', () => {
+		const count = () => document.getElementById('bails-count')!.textContent;
+		const answer = (more: object) =>
+			json({ v: 1, updates: [{ id: 'bails-count', html: '<span id="bails-count">5</span>' }], ...more });
+		let made: string[];
+
+		/** Registers `name`, which notes that it was called and ends after `milliseconds`. */
+		const slow = (name: string, milliseconds: number) =>
+			client.register(name, () => {
+				made.push(`${name}: ${count()}`);
+				return new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
+			});
+
+		beforeEach(() => {
+			made = [];
+			page(COUNTER);
+		});
+
+		test('before the updates holds the next call and the updates', async () => {
+			slow('fade', 200);
+			slow('slide', 100);
+			click('#bails-increment');
+			server.requests[0].answer(answer({ prepend: [{ name: 'fade' }, { name: 'slide' }] }));
+
+			await vi.advanceTimersByTimeAsync(199);
+			expect(made).toEqual(['fade: 4']);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(made).toEqual(['fade: 4', 'slide: 4']);
+			await vi.advanceTimersByTimeAsync(99);
+			expect(count()).toBe('4');
+			await vi.advanceTimersByTimeAsync(1);
+			expect(count()).toBe('5');
+		});
+
+		test('after the updates holds the next request', async () => {
+			slow('fade', 200);
+			click('#bails-increment');
+			click('#bails-increment');
+			server.requests[0].answer(answer({ append: [{ name: 'fade' }] }));
+
+			await vi.advanceTimersByTimeAsync(199);
+			expect(made).toEqual(['fade: 5']);
+			expect(server.requests).toHaveLength(1);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(server.requests).toHaveLength(2);
+		});
+
+		test('that is rejected is logged, and the updates follow', async () => {
+			const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+			const cause = new Error('no');
+			client.register('broken', () => Promise.reject(cause));
+			click('#bails-increment');
+			server.requests[0].answer(answer({ prepend: [{ name: 'broken' }] }));
+			await settle();
+
+			expect(error).toHaveBeenCalledExactlyOnceWith('Bails: the function "broken" failed', cause);
+			expect(count()).toBe('5');
+		});
+
+		test('that never settles is given up after the request\'s own timeout, for all the calls together', async () => {
+			const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+			document.getElementById('bails-increment')!.setAttribute('data-bails-ajax', '{"click":{"rt":500}}');
+			slow('fade', 100);
+			client.register('stuck', () => {
+				made.push(`stuck: ${count()}`);
+				return new Promise(() => undefined);
+			});
+			click('#bails-increment');
+			server.requests[0].answer(answer({ prepend: [{ name: 'fade' }, { name: 'stuck' }, { name: 'stuck' }] }));
+
+			await vi.advanceTimersByTimeAsync(499);
+			expect(made).toEqual(['fade: 4', 'stuck: 4']);
+			expect(count()).toBe('4');
+			await vi.advanceTimersByTimeAsync(1);
+			expect(made).toEqual(['fade: 4', 'stuck: 4', 'stuck: 4']);
+			expect(count()).toBe('5');
+			expect(error).toHaveBeenCalledExactlyOnceWith('Bails: the function "stuck" did not end in time');
+		});
+
+		test('applies nothing more once the client stopped, and leaves no timer', async () => {
+			client.register('stuck', () => new Promise(() => undefined));
+			slow('after', 0);
+			click('#bails-increment');
+			server.requests[0].answer(answer({ prepend: [{ name: 'stuck' }], append: [{ name: 'after' }] }));
+			await settle();
+
+			stop();
+			expect(vi.getTimerCount()).toBe(0);
+			await settle();
+
+			expect(count()).toBe('4');
+			expect(made).toEqual([]);
+		});
+	});
+
 	test('in development, a field matched by its place whose name changed is warned of once per update (#857)', async () => {
 		const rows = (names: string[], path: boolean) =>
 			`<ul id="bails-rows"${path ? ' bails:path="rows"' : ''}>${names.map((name) => `<li><input name="${name}"></li>`).join('')}</ul>`;

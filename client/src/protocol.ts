@@ -372,7 +372,7 @@ export interface Answer {
 	/** The page's push mark (#139), which a page without one takes. */
 	mark?: string;
 	head?: HeadItem[];
-	/** The functions to call before the updates are applied (#186). */
+	/** The functions to call before the updates are applied (#186), which wait for the promises they return (#1604). */
 	prepend?: Call[];
 	updates?: Update[];
 	/** The markup ids of the elements to take out of the page after the updates (#1393). */

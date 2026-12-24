@@ -114,6 +114,7 @@ mod session_end;
 mod showcase;
 mod socket;
 mod submit;
+mod suspend_calls;
 mod table;
 mod tabs;
 mod theme_editor;

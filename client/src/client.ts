@@ -222,6 +222,11 @@ export interface Api {
 	fire(element: Element, event: string, fields?: Fields, veil?: Element): boolean;
 	/** Sends the event as the page is left (#1219), in `beforeunload` or `pagehide`: nothing hears its answer. */
 	leave(element: Element, event: string, fields?: Fields): boolean;
+	/**
+	 * Registers the function the answers' calls name `name`. When it returns a promise, the client waits for it, at
+	 * most the request's timeout, before the next call, the updates that follow it and the next request (#1604): so it
+	 * must not wait for a request of the page itself.
+	 */
 	register(name: string, fn: (...args: never[]) => unknown): void;
 	ajaxCallListener(name: string, listener: AjaxCallListener): void;
 	parameters(name: string, fn: Parameters): void;
@@ -468,6 +473,8 @@ export class Client {
 	#current: Request | Pushed | null = null;
 	/** Aborts the request on its way, its timer and the wait for its answer's head items. */
 	#controller: AbortController | null = null;
+	/** Aborted once the client stops, which ends every wait for the functions of an answer's calls (#1604). */
+	#life = new AbortController();
 	/** Whether the page is going away, after a redirect or a reload. */
 	#leaving = false;
 	/** Whether the function `listen` returned stopped the client: it sends nothing more (#72). */
@@ -556,6 +563,7 @@ export class Client {
 	 */
 	listen(): () => void {
 		this.#stopped = false;
+		this.#life = new AbortController();
 		const window = this.#environment.window;
 		this.#guardTabs();
 		const edited = (event: Event): void => {
@@ -1018,7 +1026,7 @@ export class Client {
 		return true;
 	}
 
-	/** Registers the function the answers' calls name `name`. */
+	/** Registers the function the answers' calls name `name`; the client waits for the promise it returns, if any (#1604). */
 	register(name: string, fn: (...args: never[]) => unknown): void {
 		if (typeof name !== 'string' || typeof fn !== 'function') {
 			throw new TypeError('Bails: register a function under a name');
@@ -1940,7 +1948,7 @@ export class Client {
 			return;
 		}
 		try {
-			await this.#apply(answer, since, controller.signal, request.event === 'submit', sent);
+			await this.#apply(answer, since, controller.signal, this.#timeout(request), request.event === 'submit', sent);
 		} catch (error) {
 			if (this.#current === request) {
 				this.#fail(request, status, error);
@@ -2247,6 +2255,7 @@ export class Client {
 	/** Stops the client: what waits is dropped, what is on its way aborted, and the page is no longer busy. */
 	#halt(): void {
 		this.#stopped = true;
+		this.#life.abort();
 		this.#release();
 		this.#push?.close();
 		this.#session.stop();
@@ -2335,10 +2344,15 @@ export class Client {
 				throw new Error(`the answer is ${status}, not JSON`);
 			}
 			answer = await response.json();
+			// The answer came in time: what it waits for has a timeout of its own.
+			clearTimeout(timer);
 			if (this.#stopped || this.#leaving) {
 				return;
 			}
-			await this.#apply(answer, since, controller.signal);
+			await this.#apply(answer, since, controller.signal, timeout);
+			if (this.#stopped) {
+				return;
+			}
 		} catch (error) {
 			console.error(`Bails: the request beside the upload failed (${status})`, error);
 			this.#moment('failure', request, error, status);
@@ -2407,10 +2421,12 @@ export class Client {
 		return typeof url === 'string' && base !== null && url.startsWith(`${base}${ERROR_PATH}?`) ? url : null;
 	}
 
+	/** Applies `answer`; `timeout` is how long the calls before its updates, and those after them, may take (#1604). */
 	async #apply(
 		answer: unknown,
 		since: number,
 		signal: AbortSignal,
+		timeout = this.options.timeout,
 		submitted = false,
 		sent: Sent | null = null
 	): Promise<void> {
@@ -2479,8 +2495,9 @@ export class Client {
 			return;
 		}
 		// What the answer calls first sees the page as it was, the elements the updates replace still in it (#186).
-		for (const call of list<Call>(answer.prepend)) {
-			this.#call(call);
+		// An animation one of them starts ends before the updates, which wait for the promise it returned (#1604).
+		if (!(await this.#calls(answer.prepend, timeout)) || signal.aborted) {
+			return;
 		}
 		const focus = saveFocus(this.#document);
 		for (const update of list<Update>(answer.updates)) {
@@ -2492,9 +2509,7 @@ export class Client {
 		if (typeof answer.focus === 'string') {
 			(this.#document.getElementById(answer.focus) as HTMLElement | null)?.focus();
 		}
-		for (const call of list<Call>(answer.append)) {
-			this.#call(call);
-		}
+		await this.#calls(answer.append, timeout);
 	}
 
 	/**
@@ -2513,8 +2528,8 @@ export class Client {
 		if (signal.aborted || this.#leaving) {
 			return;
 		}
-		for (const call of list<Call>(answer.prepend)) {
-			this.#call(call);
+		if (!(await this.#calls(answer.prepend, this.options.timeout)) || signal.aborted || this.#leaving) {
+			return;
 		}
 		const focus = saveFocus(this.#document);
 		for (const update of list<Update>(answer.updates)) {
@@ -2523,8 +2538,8 @@ export class Client {
 		syncLabels(this.#document, answer.labels);
 		restoreFocus(this.#document, focus);
 		this.#remove(answer);
-		for (const call of list<Call>(answer.append)) {
-			this.#call(call);
+		if (!(await this.#calls(answer.append, this.options.timeout))) {
+			return;
 		}
 		this.#subscribe();
 		this.#syncTimers();
@@ -2702,23 +2717,70 @@ export class Client {
 			console.error('Bails: the calls of the page are not JSON', error);
 			return;
 		}
-		for (const call of list<Call>(calls)) {
-			this.#call(call);
-		}
+		void this.#calls(calls, this.options.timeout);
 	}
 
-	#call(call: Call): void {
+	/**
+	 * Makes `calls` in order, each once the promise the one before returned is settled (#1604). Together they wait at
+	 * most `timeout` milliseconds, zero for no limit: those left are then made without a wait.
+	 *
+	 * @returns whether the client still runs
+	 */
+	async #calls(calls: unknown, timeout: number): Promise<boolean> {
+		const life = this.#life.signal;
+		const ended = new AbortController();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let late: Promise<void> | undefined;
+		let over = false;
+		let waited = '';
+		for (const call of list<Call>(calls)) {
+			const done = this.#call(call);
+			if (!done || over) {
+				continue;
+			}
+			waited = call.name;
+			late ??= new Promise((resolve) => {
+				const stopped = (): void => {
+					clearTimeout(timer);
+					resolve();
+				};
+				life.addEventListener('abort', stopped, { once: true, signal: ended.signal });
+				if (timeout > 0) {
+					timer = setTimeout(() => {
+						over = true;
+						console.error(`Bails: the function "${waited}" did not end in time`);
+						resolve();
+					}, timeout);
+				}
+			});
+			await Promise.race([done, late]);
+			if (life.aborted) {
+				return false;
+			}
+		}
+		clearTimeout(timer);
+		ended.abort();
+		return !life.aborted;
+	}
+
+	/** Makes `call`; the promise its function returned, if it did, settles with it and never rejects. */
+	#call(call: Call): Promise<void> | undefined {
 		const name = call?.name;
 		const fn = typeof name === 'string' ? this.#functions.get(name) : undefined;
 		if (!fn) {
 			console.error(`Bails: no function is registered as "${String(name)}"`);
-			return;
+			return undefined;
 		}
+		const failed = (error: unknown): void => console.error(`Bails: the function "${name}" failed`, error);
 		try {
-			fn(...list<unknown>(call.args));
+			const result = fn(...list<unknown>(call.args)) as PromiseLike<unknown> | null | undefined;
+			if (typeof result?.then === 'function') {
+				return Promise.resolve(result).then(() => undefined, failed);
+			}
 		} catch (error) {
-			console.error(`Bails: the function "${name}" failed`, error);
+			failed(error);
 		}
+		return undefined;
 	}
 }
 

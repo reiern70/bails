@@ -139,8 +139,14 @@ export class LazyPanels {
 			await this.#load(element, load, tries + 1);
 			return;
 		}
-		this.#loads.delete(element);
-		await host.apply(answer, since, signal);
+		// The load stays noted while the answer waits for its calls (#1604), so that no scan starts another.
+		try {
+			await host.apply(answer, since, signal);
+		} finally {
+			if (this.#loads.get(element) === load) {
+				this.#loads.delete(element);
+			}
+		}
 		this.scan();
 	}
 

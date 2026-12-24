@@ -1435,8 +1435,9 @@ impl<'r> EventContext<'r> {
 
     /// Calls the function the application registered with the JavaScript client under `name`
     /// (`Bails.register(name, fn)`), with `args`, once an Ajax answer is applied, and
-    /// [keeps the page](Self::keep_page) (#10, #18). The calls go in the order they were asked for. The server never
-    /// sends JavaScript to run, which a strict Content Security Policy would block.
+    /// [keeps the page](Self::keep_page) (#10, #18). The calls go in the order they were asked for, and the page's next
+    /// request once the promises they return, if any, are settled (#1604). The server never sends JavaScript to run,
+    /// which a strict Content Security Policy would block.
     pub fn call(&mut self, name: impl Into<String>, args: Vec<serde_json::Value>) {
         self.keep = true;
         let call = Call {
@@ -1511,7 +1512,9 @@ impl<'r> EventContext<'r> {
     /// Ajax answer's updates are applied, once the scripts they need have loaded, and [keeps the page](Self::keep_page)
     /// (#186), as Wicket's `prependJavaScript`: the elements the updates replace are still in the page, so the function
     /// can read them, as where a list was scrolled to, or let them go, as with an animation that has to start before
-    /// they leave. The calls go in the order they were asked for, before those of [`call`](Self::call). They never
+    /// they leave. When the function returns a promise, as `element.animate(…).finished`, the client waits for it, at
+    /// most the request's timeout, before the next call and the updates (#1604), as Wicket's `suspendCall` has it wait.
+    /// The calls go in the order they were asked for, before those of [`call`](Self::call). They never
     /// follow the browser to another page: a handler that sends it elsewhere makes none.
     pub fn prepend_call(&mut self, name: impl Into<String>, args: Vec<serde_json::Value>) {
         self.keep = true;
