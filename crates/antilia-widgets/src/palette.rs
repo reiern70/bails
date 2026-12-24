@@ -38,7 +38,7 @@ use std::future::ready;
 use std::marker::PhantomData;
 
 use bails::asset::Asset;
-use bails::form::{ChoiceRenderer, DisplayChoices, Field, FormPart, ValidationError};
+use bails::form::{ChoiceRenderer, DisplayChoices, Field, FormPart, TagAttributes, ValidationError};
 use bails::markup::{Element, ElementKind};
 use bails::{
     Binding, BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Markup, Model, PageContext, Place,
@@ -291,7 +291,8 @@ impl<L, M, K> Palette<L, M, DisplayChoices, NoneDisabled, K> {
 }
 
 impl<L, M, R, D, K> Palette<L, M, R, D, K> {
-    /// The same palette, its choices shown by `renderer`: their options' values and labels.
+    /// The same palette, its choices shown by `renderer`: their options' values, labels and attributes, whose classes,
+    /// `title`, `lang` and `dir` the rows of the lists have too.
     pub fn renderer<R2>(self, renderer: R2) -> Palette<L, M, R2, D, K> {
         Palette {
             lens: self.lens,
@@ -363,10 +364,11 @@ impl<L, M, R, D, K> Palette<L, M, R, D, K> {
     }
 }
 
-/// A choice as the palette writes it: its option's value, its label, and whether it is disabled.
+/// A choice as the palette writes it: its option's value, its label, its attributes, and whether it is disabled.
 struct Entry {
     value: String,
     label: String,
+    attributes: TagAttributes,
     disabled: bool,
 }
 
@@ -404,6 +406,7 @@ where
             .map(|choice| Entry {
                 value: self.renderer.value(choice),
                 label: self.renderer.label(choice, cx),
+                attributes: self.renderer.attributes(choice, cx),
                 disabled: self.disabled.is_disabled(choice),
             })
             .collect();
@@ -477,6 +480,7 @@ where
             if entry.disabled {
                 content.markup(" disabled");
             }
+            entry.attributes.write_option(&mut content)?;
             content.markup(">");
             content.text(&entry.label);
             content.markup("</option>");
@@ -635,7 +639,11 @@ impl Drawn<'_> {
     /// A row of a list, the `index`th of the list `list`, of a choice; the template's without one.
     fn item(&self, out: &mut HtmlWriter, row: Option<(&str, usize, &Entry)>) {
         out.markup("<li");
-        out.attribute("class", &self.classes(&[Part::PALETTE_ITEM]));
+        let class = self.classes(&[Part::PALETTE_ITEM]);
+        match row {
+            Some((_, _, entry)) => entry.attributes.write_shown(&class, out),
+            None => out.attribute("class", &class),
+        }
         if let Some((list, index, _)) = row {
             out.attribute("id", &format!("{list}-{index}"));
         }

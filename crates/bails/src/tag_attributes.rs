@@ -87,17 +87,30 @@ impl TagAttributes {
     /// Writes them into a start tag, their classes after `class`.
     pub(crate) fn write(&self, tag: &Tag, class: Option<&str>, out: &mut HtmlWriter) -> Result<()> {
         self.check(tag)?;
-        let classes: Vec<&str> = class
-            .into_iter()
-            .chain(self.classes.iter().map(AsRef::as_ref))
-            .collect();
-        if !classes.is_empty() {
-            out.attribute("class", &classes.join(" "));
+        if class.is_some() || !self.classes.is_empty() {
+            out.attribute("class", &self.classes_after(class));
         }
         for (name, value) in &self.attributes {
             out.attribute(name, value);
         }
         Ok(())
+    }
+
+    /// Their classes, after `class`.
+    pub(crate) fn classes_after(&self, class: Option<&str>) -> String {
+        let classes: Vec<&str> = class
+            .into_iter()
+            .chain(self.classes.iter().map(AsRef::as_ref))
+            .collect();
+        classes.join(" ")
+    }
+
+    /// The attributes whose names are among `names`, with their values.
+    pub(crate) fn named<'a>(&'a self, names: &'a [&str]) -> impl Iterator<Item = (&'a str, &'a str)> {
+        self.attributes
+            .iter()
+            .map(|(name, value)| (name.as_ref(), value.as_str()))
+            .filter(|(name, _)| names.contains(name))
     }
 
     /// Refuses the names an application may not write on `tag`, and the URLs that may be code.
