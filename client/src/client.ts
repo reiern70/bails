@@ -2559,13 +2559,15 @@ export class Client {
 	}
 
 	/**
-	 * Adds the scripts and style sheets the page lacks to its head, as the page writes them, and waits until each has
-	 * loaded or failed to; at most the request's timeout, and no longer once the client stops.
+	 * Adds the scripts and style sheets the page lacks to its head, as the page writes them, changes the content of its
+	 * `<meta>` elements and swaps its named style sheets (#1606), and waits until each has loaded or failed to; at most
+	 * the request's timeout, and no longer once the client stops.
 	 */
 	async #head(items: HeadItem[], signal: AbortSignal): Promise<void> {
-		const has = new Set<string>();
+		// The last of each key: while a named style sheet loads, the one it takes the place of is before it.
+		const has = new Map<string, Element>();
 		for (const element of this.#document.querySelectorAll(`[${HEAD_ATTRIBUTE}]`)) {
-			has.add(element.getAttribute(HEAD_ATTRIBUTE) ?? '');
+			has.set(element.getAttribute(HEAD_ATTRIBUTE) ?? '', element);
 		}
 		const loading: Array<Promise<void>> = [];
 		for (const item of items) {
@@ -2577,15 +2579,27 @@ export class Client {
 				}
 				continue;
 			}
-			// An element the page has stays as it is: an answer never changes its attributes, as its integrity (#182).
-			if (key === null || has.has(key)) {
+			if (key === null) {
+				continue;
+			}
+			// An element the page has keeps its attributes, as its integrity (#182), but for a <meta>'s content (#1606).
+			const old = has.get(key);
+			if (old && !changes(item, old)) {
+				continue;
+			}
+			if (old && item.kind === 'meta') {
+				old.setAttribute('content', item.content ?? '');
 				continue;
 			}
 			const element = headElement(this.#document, item, key, this.#nonce);
 			if (!element) {
 				continue;
 			}
-			has.add(key);
+			has.set(key, element);
+			if (old) {
+				loading.push(swapped(old, element, key, item.url ?? ''));
+				continue;
+			}
 			if (item.kind === 'script' || item.kind === 'style') {
 				loading.push(loaded(element, item.url ?? '', signal));
 			}
@@ -3284,8 +3298,12 @@ const JSON_TYPE = /^((application|text)\/json|[a-z0-9+._-]+\/[a-z0-9+._-]*\+json
 function headKey(item: HeadItem): string | null {
 	const text = (value: unknown): value is string => typeof value === 'string' && value !== '';
 	switch (item?.kind) {
-		case 'script':
 		case 'style':
+			if (text(item.url) && text(item.name)) {
+				return `style ${item.name}`;
+			}
+			return text(item.url) ? item.url : null;
+		case 'script':
 			return text(item.url) ? item.url : null;
 		case 'link':
 			if (!text(item.url) || !text(item.rel)) {
@@ -3381,8 +3399,54 @@ function headElement(document: Document, item: HeadItem, key: string, nonce: str
 	return element;
 }
 
+/**
+ * Whether `item` changes `old`, the page's element of its key (#1606): another content of a `<meta>` that is not Bails'
+ * own, or another URL of a named style sheet; never one that is only for a page that lacks it.
+ */
+function changes(item: HeadItem, old: Element): boolean {
+	if (item.keep === true) {
+		return false;
+	}
+	if (item.kind === 'meta') {
+		return !/^bails-/i.test(item.name ?? '') && old.localName === 'meta' && old.getAttribute('content') !== (item.content ?? '');
+	}
+	return item.kind === 'style' && typeof item.name === 'string' && item.name !== '' && old.getAttribute('href') !== item.url;
+}
+
+/**
+ * Puts the style sheet `element` after `old`, the page's of its `key`, and takes those before it away once it has
+ * loaded, so the page is never without style; one that fails to load goes instead (#1606). It settles with it. No
+ * signal takes its listeners away: a page left with both would keep the old style.
+ */
+function swapped(old: Element, element: HTMLElement, key: string, url: string): Promise<void> {
+	const done = loaded(element, url);
+	element.addEventListener(
+		'load',
+		() => {
+			// Another one took its place before it loaded.
+			if (!element.isConnected) {
+				return;
+			}
+			for (const other of element.ownerDocument.querySelectorAll(`link[${HEAD_ATTRIBUTE}]`)) {
+				if (other === element) {
+					break;
+				}
+				if (other.getAttribute(HEAD_ATTRIBUTE) === key) {
+					other.remove();
+					// One still loading has nothing to wait for.
+					other.dispatchEvent(new Event('load'));
+				}
+			}
+		},
+		{ once: true }
+	);
+	element.addEventListener('error', () => element.remove(), { once: true });
+	old.after(element);
+	return done;
+}
+
 /** Settles once `element` has loaded, or failed to, which is logged; `signal` takes the listeners away. */
-function loaded(element: HTMLElement, url: string, signal: AbortSignal): Promise<void> {
+function loaded(element: HTMLElement, url: string, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve) => {
 		element.addEventListener('load', () => resolve(), { once: true, signal });
 		element.addEventListener(

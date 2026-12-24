@@ -1267,6 +1267,155 @@ describe('head items', () => {
 		]);
 	});
 
+	describe('that change what the page has (#1606)', () => {
+		const LIGHT = '/assets/light.css';
+		const DARK = '/assets/dark.css';
+		const KEY = 'style theme';
+
+		/** The URLs of the page's sheets named `theme`, in order. */
+		function themes(): (string | null)[] {
+			return Array.from(document.head.querySelectorAll(`[data-bails-head="${KEY}"]`), (link) => link.getAttribute('href'));
+		}
+
+		function theme(url: string): HTMLLinkElement {
+			return document.head.querySelector(`link[href="${url}"]`)!;
+		}
+
+		async function answered(index: number, ...head: object[]): Promise<void> {
+			click('#bails-increment');
+			server.requests[index].answer(
+				json({
+					v: 1,
+					state: `7f3a.${index + 4}`,
+					head,
+					updates: [{ id: 'bails-count', html: `<span id="bails-count">${index + 5}</span>` }]
+				})
+			);
+			await settle();
+		}
+
+		function count(): string | null {
+			return document.getElementById('bails-count')!.textContent;
+		}
+
+		beforeEach(() => {
+			page(COUNTER);
+			document.head.insertAdjacentHTML(
+				'beforeend',
+				'<meta name="description" content="Orders" lang="en" data-bails-head="name description">' +
+					'<meta property="og:title" content="Orders" data-bails-head="property og:title">' +
+					`<link rel="stylesheet" href="${LIGHT}" data-bails-head="${KEY}">` +
+					'<link rel="stylesheet" href="/last.css" data-bails-head="/last.css">'
+			);
+		});
+
+		test('a <meta> gets the content of the answer, in place, and keeps its other attributes', async () => {
+			const description = element('name description');
+
+			await answered(
+				0,
+				{ kind: 'meta', name: 'description', content: 'Order 5' },
+				{ kind: 'meta', property: 'og:title', content: 'Order 5' }
+			);
+
+			expect(element('name description')).toBe(description);
+			expect([description.getAttribute('content'), description.getAttribute('lang')]).toEqual(['Order 5', 'en']);
+			expect(element('property og:title').getAttribute('content')).toBe('Order 5');
+			expect(document.querySelectorAll('meta[name="description"]')).toHaveLength(1);
+		});
+
+		test('an item only for a page that lacks it changes nothing, and is added to one', async () => {
+			await answered(
+				0,
+				{ kind: 'meta', name: 'description', content: 'Shop', keep: true },
+				{ kind: 'style', name: 'theme', url: DARK, keep: true },
+				{ kind: 'meta', name: 'robots', content: 'noindex', keep: true }
+			);
+
+			expect(element('name description').getAttribute('content')).toBe('Orders');
+			expect(themes()).toEqual([LIGHT]);
+			expect(element('name robots').getAttribute('content')).toBe('noindex');
+		});
+
+		test("a <meta> of Bails' own is never changed", async () => {
+			document.head.insertAdjacentHTML(
+				'beforeend',
+				'<meta name="bails-veil" content="none" data-bails-head="name bails-veil">'
+			);
+
+			await answered(
+				0,
+				{ kind: 'meta', name: 'bails-veil', content: '5' },
+				{ kind: 'meta', name: 'bails-token', content: 'other' }
+			);
+
+			expect(element('name bails-veil').getAttribute('content')).toBe('none');
+			expect(document.querySelector('meta[name="bails-token"]')!.getAttribute('content')).toBe('tok');
+		});
+
+		test('a named style sheet takes the place of the one the page has once it has loaded', async () => {
+			await answered(0, { kind: 'style', name: 'theme', url: DARK, integrity: 'sha384-AAAA' });
+
+			expect(themes()).toEqual([LIGHT, DARK]);
+			expect(count()).not.toBe('5');
+
+			theme(DARK).dispatchEvent(new Event('load'));
+			await settle();
+
+			expect(themes()).toEqual([DARK]);
+			expect(theme(DARK).getAttribute('integrity')).toBe('sha384-AAAA');
+			expect(theme(DARK).nextElementSibling!.getAttribute('href')).toBe('/last.css');
+			expect(count()).toBe('5');
+		});
+
+		test('one of the same URL changes nothing', async () => {
+			const light = theme(LIGHT);
+
+			await answered(0, { kind: 'style', name: 'theme', url: LIGHT, integrity: 'sha384-AAAA' });
+
+			expect(themes()).toEqual([LIGHT]);
+			expect(theme(LIGHT)).toBe(light);
+			expect(light.hasAttribute('integrity')).toBe(false);
+			expect(count()).toBe('5');
+		});
+
+		test('one that fails to load, or is not of the web, leaves the one the page has', async () => {
+			const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+			await answered(0, { kind: 'style', name: 'theme', url: DARK });
+			theme(DARK).dispatchEvent(new Event('error'));
+			await settle();
+
+			expect(themes()).toEqual([LIGHT]);
+			expect(count()).toBe('5');
+			expect(error).toHaveBeenCalledWith(`Bails: ${DARK} did not load`);
+
+			await answered(1, { kind: 'style', name: 'theme', url: 'data:text/css,a{}' });
+
+			expect(themes()).toEqual([LIGHT]);
+			expect(count()).toBe('6');
+		});
+
+		test('of two on their way, the last asked for stays, whichever loads first', async () => {
+			await answered(
+				0,
+				{ kind: 'style', name: 'theme', url: DARK },
+				{ kind: 'style', name: 'theme', url: '/assets/blue.css' }
+			);
+			expect(themes()).toEqual([LIGHT, DARK, '/assets/blue.css']);
+			const dark = theme(DARK);
+
+			theme('/assets/blue.css').dispatchEvent(new Event('load'));
+			await settle();
+
+			expect(themes()).toEqual(['/assets/blue.css']);
+			expect(count(), 'the one taken away is not waited for').toBe('5');
+
+			dark.dispatchEvent(new Event('load'));
+			expect(themes()).toEqual(['/assets/blue.css']);
+		});
+	});
+
 	test('data blocks are added as text, with the nonce where the policy governs them, and never as code (#1386)', async () => {
 		stop();
 		client = new Client({ ...environment, nonce: 'n0' });

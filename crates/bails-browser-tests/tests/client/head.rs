@@ -9,6 +9,9 @@
 //! The application's items (#182), a style sheet, a `<meta>`, an icon and a classic script with its hash at the end of
 //! the body, load on the page and come with Ajax answers once, under a policy of nonces alone, and a decorator's
 //! changes hold in the browser.
+//!
+//! An answer changes a `<meta>` and swaps a named style sheet (#1606), and the page has the old style until the new one
+//! has loaded.
 
 use std::time::Duration;
 
@@ -59,6 +62,8 @@ impl Resource for Asset {
                 });",
             ),
             "map.css" => ("text/css", ".map { width: 321px; }"),
+            "light.css" => ("text/css", "body { padding-left: 11px; }"),
+            "map-dark.css" => ("text/css", "body { padding-left: 22px; }"),
             "site.css" => ("text/css", "body { margin-left: 17px; }"),
             "site.js" => ("text/javascript", SITE_JS),
             "lib.js" => ("text/javascript", "export const name = 'lib';"),
@@ -361,6 +366,97 @@ async fn the_import_map_works_and_an_answer_adds_data_under_nonces_and_trusted_t
             "document.querySelector('script[type=speculationrules]') !== null && window.broken === undefined"
         )
         .await
+    );
+    browser.close().await;
+}
+
+/// Asks for the page's theme and its `theme-color`, which showing the map changes.
+struct Themed<C>(C);
+
+impl<C: Component<Board>> Component<Board> for Themed<C> {
+    fn render(&self, markup: &Markup, board: &Board, cx: &mut RenderContext<'_>) -> Result<()> {
+        self.0.render(markup, board, cx)
+    }
+
+    fn head(&self, board: &Board, head: &mut Head<'_>) -> Result<()> {
+        let (color, file) = match board.map {
+            true => ("#000000", "map-dark.css"),
+            false => ("#ffffff", "light.css"),
+        };
+        let url = head.url_of_resource::<Asset>(&File { file: file.into() })?;
+        head.add(HeadItem::meta("theme-color", color))
+            .add(HeadItem::style(url).named("theme"));
+        self.0.head(board, head)
+    }
+}
+
+/// The board with a theme.
+struct ThemedPage;
+
+impl Page for ThemedPage {
+    type Params = ();
+    type State = Board;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Board> {
+        Ok(Board::default())
+    }
+
+    fn build(_board: &Board) -> Box<dyn Component<Board>> {
+        Box::new(HeadView {
+            first: Themed(Drawn("chart")).with_markup_id(),
+            second: Drawn("chart"),
+            show: Link::new(|board: &mut Board, cx| {
+                board.map = true;
+                cx.add("first");
+            })
+            .with_markup_id(),
+            map: Drawn("map").visible_when(|_: &Board| false).with_placeholder(),
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_answer_changes_a_meta_and_swaps_the_theme_without_a_moment_without_style() {
+    const NONCE_ALONE: [&str; 0] = [];
+    let policy = Csp::strict().set(Directive::StyleSrc, NONCE_ALONE);
+    let (server, browser, _) = open_app(policy, |builder| builder.mount::<ThemedPage>("/themed")).await;
+    let tab = browser.open(&server.url("/themed")).await;
+    tab.wait_for("window.Bails !== undefined && window.charts !== undefined")
+        .await;
+    const PADDING: &str = "getComputedStyle(document.body).paddingLeft";
+    assert_eq!(tab.eval::<String>(PADDING).await, "11px");
+    // Every padding the page has while the sheet, which comes late, loads.
+    tab.eval::<bool>(
+        "(() => { window.paddings = new Set(); \
+         const look = () => { window.paddings.add(getComputedStyle(document.body).paddingLeft); \
+         requestAnimationFrame(look); }; look(); return true; })()",
+    )
+    .await;
+
+    tab.click(&bails_browser_tests::by_id("bails-show")).await;
+
+    tab.wait_for(
+        "window.paddings.has('22px') && document.querySelectorAll('[data-bails-head=\"style theme\"]').length === 1",
+    )
+    .await;
+    assert_eq!(
+        tab.eval::<Vec<String>>("Array.from(window.paddings)").await,
+        ["11px", "22px"]
+    );
+    assert_eq!(
+        items(&tab).await,
+        [
+            "name theme-color",
+            "style theme",
+            "/assets/chart.css",
+            "/assets/chart.js"
+        ]
+    );
+    assert_eq!(
+        tab.eval::<String>("document.querySelector('meta[name=theme-color]').content")
+            .await,
+        "#000000"
     );
     browser.close().await;
 }
