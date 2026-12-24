@@ -33,6 +33,9 @@ export const EVENT_PARAM = 'e';
 /** What parts the event of a link's URL from its key (#131). */
 export const LINK_KEY_SEPARATOR = '~';
 
+/** The query parameter of the URL of an event in a form with limits of its own (#1584): the grant of what it may bring. */
+export const LIMITS_PARAM = 'bails-limits';
+
 /**
  * The URL of the event of a link with a key (#140): its `href`, `/counter?s=7f3a.4~<render>&e=more.click~<key>`,
  * without its `s` and with its `e` cut at the key's `~`, `/counter?e=more.click`, byte for byte the URL the server gives
@@ -296,8 +299,8 @@ export const HEAD_ATTRIBUTE = 'data-bails-head';
 
 /**
  * A head item of an answer (#60, #182): a script, an ES module unless `classic`, a style sheet, a `<link>` or a
- * `<meta>`. Its key is the URL of a script or a style sheet, `<rel> <url>` for a link, with ` <hreflang>` after it when it
- * has one, `name <name>` or `property <property>` for a `<meta>`.
+ * `<meta>`. Its key is the URL of a script or a style sheet, `style <name>` for a named one, `<rel> <url>` for a link,
+ * with ` <hreflang>` after it when it has one, `name <name>` or `property <property>` for a `<meta>`.
  */
 export interface HeadItem {
 	kind: 'script' | 'style' | 'link' | 'meta' | 'json' | 'importmap' | 'speculationrules';
@@ -320,6 +323,8 @@ export interface HeadItem {
 	crossorigin?: 'anonymous' | 'use-credentials';
 	/** Added at the end of the `<body>`, not to the `<head>`. */
 	body?: boolean;
+	/** Only for a page that lacks its key: it changes none the page has (#1606). */
+	keep?: boolean;
 }
 
 /** A component's new HTML. */

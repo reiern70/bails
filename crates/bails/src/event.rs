@@ -18,7 +18,7 @@ use crate::app::{Exchange, accept_language};
 use crate::client_info::ClientInfo;
 use crate::cookie::Cookie;
 use crate::download::{Download, Ordered};
-use crate::form::{EventMessages, MessagesOf};
+use crate::form::{Brought, EventMessages, MessagesOf};
 use crate::form::{Feedback, Level, Message, MessageText, UploadedFiles, ValidationError};
 use crate::given::{self, Gifts};
 use crate::handle::{Address, Handle, Named};
@@ -40,6 +40,7 @@ pub struct Event {
     form: Params,
     refused: RefusedFiles,
     files: UploadedFiles,
+    brought: Brought,
     sent_twice: bool,
 }
 
@@ -59,6 +60,7 @@ impl Event {
             form: Params::new(),
             refused: RefusedFiles::default(),
             files: UploadedFiles::default(),
+            brought: Brought::default(),
             sent_twice: false,
         }
     }
@@ -79,6 +81,17 @@ impl Event {
     pub(crate) fn with_files(mut self, files: UploadedFiles) -> Self {
         self.files = files;
         self
+    }
+
+    /// The same event, whose request `brought` as much (#1584).
+    pub(crate) fn with_brought(mut self, brought: Brought) -> Self {
+        self.brought = brought;
+        self
+    }
+
+    /// How much the request brought (#1584).
+    pub(crate) fn brought(&self) -> &Brought {
+        &self.brought
     }
 
     /// The same event, a submit of a form that was sent already (#1043).

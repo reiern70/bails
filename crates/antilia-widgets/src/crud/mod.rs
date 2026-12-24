@@ -236,7 +236,7 @@ use bails::data::{
     DataProvider, Faceted, Filters, Identifiable, Master, Reference, Saved, Searched, Versioned, Written,
 };
 use bails::form::{
-    FeedbackPanel, Field, FormHandler, FormPart, FormRules, FormSubmitter, Level, SentTwice, Submitter,
+    FeedbackPanel, Field, FormHandler, FormLimits, FormPart, FormRules, FormSubmitter, Level, SentTwice, Submitter,
     TEXT_FIELD_MAX_LENGTH, ValidationError, Validator, validate_within,
 };
 use bails::hooks::{EachRow, HookContext, KeptRow, Presence, RowPresence, Stage};
@@ -3284,6 +3284,13 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for On
         match self.inner().form_part() {
             Some(FormPart::Form(form)) => form.sent_twice(),
             _ => SentTwice::default(),
+        }
+    }
+
+    fn limits(&self) -> FormLimits {
+        match self.inner().form_part() {
+            Some(FormPart::Form(form)) => form.limits(),
+            _ => FormLimits::default(),
         }
     }
 

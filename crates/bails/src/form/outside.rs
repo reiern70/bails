@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use super::{FormPart, Submitter};
+use super::{FormLimits, FormPart, Submitter};
 use crate::ajax::{AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
 use crate::component::shown;
 use crate::given::{Gifts, Given};
@@ -21,6 +21,8 @@ pub(crate) struct FormPlace {
     pub(crate) id: String,
     /// Whether the form is inside that one.
     pub(crate) inner: bool,
+    /// What the events of the form may bring, when it or a form around it has limits of its own (#1584).
+    pub(crate) limits: FormLimits,
 }
 
 /// The path of the form that `form` names, which the component being rendered submits, and where it is.
@@ -43,6 +45,7 @@ fn place_of(form: &Address, markup: &Markup, cx: &RenderContext<'_>) -> Result<(
         None => FormPlace {
             id: path.markup_id(),
             inner: false,
+            limits: FormLimits::default(),
         },
     };
     Ok((path, place))
@@ -74,7 +77,7 @@ pub(crate) fn write_submits(
         },
     };
     let (path, place) = place_of(&around, markup, cx)?;
-    let url = cx.event_url_at(&path, "submit");
+    let url = cx.submit_url_of(&path, place.limits);
     let name = format!("{PREFIX}{}", cx.path());
     for event in events {
         let mut attributes = AjaxAttributes::new();
@@ -94,7 +97,7 @@ pub(super) fn write(form: &Address, markup: &Markup, cx: &mut RenderContext<'_>)
     cx.set_bails_attribute("name", &name);
     cx.set_bails_attribute("form", &place.id);
     if place.inner {
-        let action = cx.event_url_at(&path, "submit");
+        let action = cx.submit_url_of(&path, place.limits);
         cx.set_bails_attribute("formaction", &action);
     } else {
         cx.remove_bails_attribute("formaction");

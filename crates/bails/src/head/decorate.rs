@@ -210,6 +210,7 @@ pub(super) enum Entry {
 pub(super) enum Origin {
     Application,
     Components,
+    Decorators,
 }
 
 impl HeadItems {
@@ -280,13 +281,13 @@ impl HeadItems {
 
     /// Adds `item` before all the others, and before the markup.
     pub fn insert_first(&mut self, item: HeadItem) {
-        let entry = self.entry(item, Origin::Components);
+        let entry = self.entry(item, Origin::Decorators);
         self.entries.insert(0, entry);
     }
 
     /// Adds `item` after all the others, and after the markup.
     pub fn push(&mut self, item: HeadItem) {
-        let entry = self.entry(item, Origin::Components);
+        let entry = self.entry(item, Origin::Decorators);
         self.entries.push(entry);
     }
 
@@ -304,7 +305,7 @@ impl HeadItems {
         let Some(at) = self.position(key) else {
             return false;
         };
-        let entry = self.entry(item, Origin::Components);
+        let entry = self.entry(item, Origin::Decorators);
         self.entries.insert(at + offset, entry);
         true
     }
@@ -419,7 +420,7 @@ impl HeadItems {
             }
             let problem = format!(
                 "two head items have the key `{}` but differ in their kind, integrity, crossorigin, module against \
-                 classic, or data: {} and {}",
+                 classic, a named style sheet's URL, or data: {} and {}",
                 item.key(),
                 other.shown(),
                 item.shown()
@@ -694,13 +695,22 @@ impl PageHead {
         if self.globals.is_empty() && self.decorators.is_empty() {
             return self.settled(items, &[], mode, forms);
         }
+        let mut asked = HashSet::new();
+        changeable_keys(&items, &mut asked);
         let head = Head {
             items,
             locale: forms.locale.clone(),
             style: forms.style.clone(),
             ..Head::new()
         };
-        let items = self.items(head, route, true, mode)?;
+        let mut items = self.items(head, route, true, mode)?;
+        for entry in &mut items.entries {
+            // What every answer brings, whatever it updates, would undo what a component asked for before (#1606).
+            if let Entry::Item(Asked { item, origin, .. }) = entry {
+                item.kept =
+                    item.is_changeable() && *origin != Origin::Components && !asked.contains(item.key().as_ref());
+            }
+        }
         Ok(into_items(items))
     }
 
@@ -743,6 +753,16 @@ impl PageHead {
                 style: page.style(),
             },
         }
+    }
+}
+
+/// Adds to `keys` those of the `items`, and of what they need, that may change what the page has (#1606).
+fn changeable_keys(items: &[HeadItem], keys: &mut HashSet<String>) {
+    for item in items {
+        if item.is_changeable() {
+            keys.insert(item.key().into_owned());
+        }
+        changeable_keys(&item.needs, keys);
     }
 }
 

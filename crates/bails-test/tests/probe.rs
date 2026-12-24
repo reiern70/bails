@@ -4,7 +4,9 @@
 use std::future::ready;
 
 use bails::configure::Configure;
-use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError};
+use bails::form::{
+    FeedbackPanel, Field, FormHandler, FormLimits, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError,
+};
 use bails::hooks::RowPresence;
 use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, RenderContext, ResourceBody, Result};
 use bails_test::Probe;
@@ -141,6 +143,13 @@ impl FormHandler<()> for Wrapper {
         match self.part() {
             FormPart::Form(form) if self.forwards => form.sent_twice(),
             _ => SentTwice::default(),
+        }
+    }
+
+    fn limits(&self) -> FormLimits {
+        match self.part() {
+            FormPart::Form(form) if self.forwards => form.limits(),
+            _ => FormLimits::default(),
         }
     }
 

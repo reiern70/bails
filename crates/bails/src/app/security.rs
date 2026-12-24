@@ -19,7 +19,7 @@ use super::sealed_urls::UrlSeal;
 use crate::push::{PageKey, Topic};
 use crate::session::SessionCookies;
 use crate::state::{cookie, random_bytes};
-use crate::{InstanceId, SessionId, SessionKey};
+use crate::{ComponentPath, InstanceId, SessionId, SessionKey};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -516,6 +516,53 @@ pub(crate) fn open_file_grant<'g>(
             .verify_truncated_left(&tag)
             .is_ok();
     valid.then_some((instance, limits))
+}
+
+/// The MAC of a form's grant (#1584): over the session's key, the page's mount, the form's path and its limits, each
+/// framed with its length.
+fn form_grant_mac(secret: &[u8; 32], session: &SessionKey, mount: MountId, form: &str, limits: &str) -> HmacSha256 {
+    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+    mac.update(b"bails form grant\0");
+    let mount = format!("{:016x}", mount.0);
+    for part in [session.as_str(), &mount, form, limits] {
+        mac.update(&(part.len() as u64).to_be_bytes());
+        mac.update(part.as_bytes());
+    }
+    mac
+}
+
+/// The grant of the events of the form at `form`, of the page mounted at `mount`, for the session of key `session`
+/// (#1584): `<depth>.<limits>.<mac>`, the depth of the form's path, the limits as the form writes them, and 16 bytes of
+/// an HMAC as 22 characters of URL-safe base64.
+pub(crate) fn form_grant(secret: &[u8; 32], session: &SessionKey, mount: MountId, form: &str, limits: &str) -> String {
+    let tag = form_grant_mac(secret, session, mount, form, limits)
+        .finalize()
+        .into_bytes();
+    let depth = form.split(ComponentPath::SEPARATOR).count();
+    format!("{depth}.{limits}.{}", URL_SAFE_NO_PAD.encode(&tag[..16]))
+}
+
+/// The limits `grant` names, when it is the [`form_grant`] of the form at or around `target` in the page mounted at
+/// `mount`, for the session of key `session`, compared in constant time; `None` otherwise.
+pub(crate) fn open_form_grant<'g>(
+    secret: &[u8; 32],
+    session: &SessionKey,
+    mount: MountId,
+    target: &ComponentPath,
+    grant: &'g str,
+) -> Option<&'g str> {
+    let mut parts = grant.splitn(3, '.');
+    let (depth, limits, tag) = (parts.next()?, parts.next()?, parts.next()?);
+    let depth = depth
+        .parse()
+        .ok()
+        .filter(|depth| (1..=target.depth()).contains(depth))?;
+    let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
+    let valid = tag.len() == 16
+        && form_grant_mac(secret, session, mount, target.prefix(depth), limits)
+            .verify_truncated_left(&tag)
+            .is_ok();
+    valid.then_some(limits)
 }
 
 /// The key a download's ticket is sealed with (#179): the application's secret's, for this purpose alone.
@@ -1117,6 +1164,44 @@ mod tests {
         );
         assert_eq!(session_key(&secret, &session), session_key(&secret, &session));
         assert_ne!(session_key(&secret, &session), session_key(&[2; 32], &session));
+    }
+
+    #[test]
+    fn a_forms_grant_holds_for_what_is_in_the_form_of_its_page_and_session_alone() {
+        let secret = [1; 32];
+        let session = SessionKey::new(session_key(&secret, &SessionId::generate()));
+        let other = SessionKey::new(session_key(&secret, &SessionId::generate()));
+        let path = |path: &str| ComponentPath::parse(path).unwrap();
+        let open = |session: &SessionKey, mount, target: &str, grant: &str| {
+            open_form_grant(&secret, session, MountId(mount), &path(target), grant).map(str::to_owned)
+        };
+        let grant = form_grant(&secret, &session, MountId(7), "panel:form", "v1-10-0-3");
+
+        for target in ["panel:form", "panel:form:save", "panel:form:rows:1:save"] {
+            assert_eq!(
+                open(&session, 7, target, &grant).as_deref(),
+                Some("v1-10-0-3"),
+                "{target}"
+            );
+        }
+        for target in ["panel", "panel:other", "panel:other:save", "form"] {
+            assert_eq!(open(&session, 7, target, &grant), None, "{target}");
+        }
+        assert_eq!(open(&other, 7, "panel:form", &grant), None, "another session's");
+        assert_eq!(open(&session, 8, "panel:form", &grant), None, "another page's");
+        let of_file = file_grant(&secret, &session, InstanceId(7), "panel:form", "v1-10-0-3");
+        for forged in [
+            grant.replace("v1-10", "v1-99"),
+            grant.replacen('2', "1", 1),
+            grant.replacen('2', "0", 1),
+            grant.replacen('2', "9", 1),
+            grant[..grant.len() - 2].to_owned(),
+            format!("2.v1-10-0-3.{}", of_file.rsplit('.').next().unwrap()),
+            "2.v1-10-0-3.".to_owned(),
+            String::new(),
+        ] {
+            assert_eq!(open(&session, 7, "panel:form:save", &forged), None, "{forged}");
+        }
     }
 
     #[test]

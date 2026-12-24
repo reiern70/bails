@@ -282,6 +282,15 @@ describe('the socket', () => {
 		expect(socket().sent).toHaveLength(0);
 	});
 
+	test('takes no event of a form with limits of its own, which may be larger than a frame (#1584)', async () => {
+		page(BOARD.replace('post.click', 'post.click&amp;bails-limits=1.v1-9-0-0.mac'));
+		await settle();
+		socket().greet();
+		post();
+		expect(server.requests).toHaveLength(1);
+		expect(socket().sent).toHaveLength(0);
+	});
+
 	test('is told to the server with the events sent by Ajax while it is open (#1118)', async () => {
 		page();
 		await settle();

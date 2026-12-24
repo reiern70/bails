@@ -1977,14 +1977,16 @@ mod tests {
                         "not-equal" => args.with("other", "Email"),
                         "off-step" => args.with("step", bound).with("min", bound),
                         "file-too-large" => args.with("file", "a.png").with("size", "2 MB"),
-                        "files-too-large" => args.with("size", "2 MB"),
-                        "too-many-files" => args.with("count", bound),
+                        "files-too-large" | "form-too-large" | "form-files-too-large" => args.with("size", "2 MB"),
+                        "too-many-files" | "form-too-many-files" => args.with("count", bound),
                         "file-wrong-type" => args.with("file", "a.png"),
                         _ => args,
                     };
                     let text = text(&texts, language, key, &args);
                     assert!(
-                        text.contains("X1") || matches!(key, "already-sent" | "empty-choice"),
+                        text.contains("X1")
+                            || matches!(key, "already-sent" | "empty-choice")
+                            || key.starts_with("form-"),
                         "{language}: {key}"
                     );
                 }
@@ -2072,7 +2074,7 @@ mod tests {
             let text = default_message(key, &args).unwrap().unwrap();
             // The one message of a form, which names no field, and the one that is no message.
             let start = match key {
-                "already-sent" => "This form ",
+                "already-sent" | "form-too-large" | "form-files-too-large" | "form-too-many-files" => "This form ",
                 "empty-choice" => "Choose one",
                 _ => "Name ",
             };

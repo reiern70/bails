@@ -17,7 +17,7 @@ use std::sync::Mutex;
 
 use crate::ajax::{AjaxResponse, Call, Place, Update};
 use crate::app::routes::Routes;
-use crate::component::{Beside, OwnId, shows, unescape, warn_once};
+use crate::component::{Beside, LimitsAround, OwnId, limits_within, shows, unescape, warn_once};
 use crate::event::{Placed, Removal, Requested, Spot};
 use crate::form::{Feedback, FormPart, PagePanels, Panels};
 use crate::given::{Gifts, Given};
@@ -504,6 +504,7 @@ fn render<S>(
             let cx = base(path.parent().unwrap_or_default())
                 .at_parent(leaf.scope, leaf.parent, leaf.enabled)
                 .in_form(leaf.form, leaf.inner_form)
+                .in_limits(leaf.limits)
                 .with_given(leaf.given);
             let (html, id, beside) =
                 cx.render_update(leaf.id, leaf.component, leaf.markup, (leaf.holder, leaf.parent), state)?;
@@ -527,6 +528,7 @@ fn render<S>(
             let cx = base(ancestor(path, leaf.at))
                 .at_parent(leaf.scope, leaf.markup, leaf.enabled)
                 .in_form(leaf.form, leaf.inner_form)
+                .in_limits(leaf.limits)
                 .with_given(leaf.given);
             let (html, id, beside) = cx.render_enclosure_update(leaf.enclosure, leaf.holder, leaf.markup, state)?;
             End::Updated(Updated::Shown(Update { id, html, place: None }, beside))
@@ -669,6 +671,8 @@ struct EnclosureLeaf<'a, S> {
     form: Option<usize>,
     /// The depth of the innermost form around them.
     inner_form: Option<usize>,
+    /// The limits of the forms around (#1584).
+    limits: LimitsAround,
     /// The values the components on the way give them (#287), the holder's included.
     given: Gifts,
 }
@@ -690,6 +694,8 @@ struct Leaf<'a, S> {
     form: Option<usize>,
     /// The depth of the innermost form around it.
     inner_form: Option<usize>,
+    /// The limits of the forms around (#1584).
+    limits: LimitsAround,
     /// The values the components around it give it (#287).
     given: Gifts,
 }
@@ -742,6 +748,7 @@ fn walk<S>(
         enabled: true,
         form: None,
         inner_form: None,
+        limits: None,
         given: giving.then(Gifts::new),
     };
     way.down(root, Markup::empty(), &goals.iter().collect::<Vec<_>>(), found);
@@ -788,6 +795,8 @@ struct Way<'p, S> {
     enabled: bool,
     form: Option<usize>,
     inner_form: Option<usize>,
+    /// The limits of the forms around (#1584).
+    limits: LimitsAround,
     /// The values the components on the way give (#287), when the walk asks for them.
     given: Option<Gifts>,
 }
@@ -816,7 +825,8 @@ impl<S> Way<'_, S> {
         if let Some(given) = &mut self.given {
             component.provide(self.state, &mut Given::new(given, depth));
         }
-        if let Some(FormPart::Form(_)) = component.form_part() {
+        if let Some(FormPart::Form(form)) = component.form_part() {
+            self.limits = limits_within(self.limits, form.limits(), depth);
             self.form.get_or_insert(depth);
             self.inner_form = Some(depth);
         }
@@ -876,6 +886,7 @@ impl<S> Way<'_, S> {
                             scope: way.scope,
                             form: way.form,
                             inner_form: way.inner_form,
+                            limits: way.limits,
                             given: way.given.unwrap_or_default(),
                         })
                     };
@@ -907,6 +918,7 @@ impl<S> Way<'_, S> {
                     scope: way.scope,
                     form: way.form,
                     inner_form: way.inner_form,
+                    limits: way.limits,
                     given: way.given.unwrap_or_default(),
                 })),
             );

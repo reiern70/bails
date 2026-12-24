@@ -122,7 +122,24 @@ pub(crate) fn body_end(html: &str) -> usize {
 
 /// Whether `html` holds an element whose attribute `name` has `value`.
 pub(crate) fn has_attribute(html: &str, name: &str, value: &str) -> bool {
-    Tags::new(html).any(|tag| !tag.end && tag.attribute(name).is_some_and(|found| unescape(found) == value))
+    with_attribute(html, name, value, name).is_some()
+}
+
+/// Where the start tag of the element whose attribute `name` has `value` is in `html`, and its attribute `other`'s value,
+/// as written.
+pub(crate) fn with_attribute(html: &str, name: &str, value: &str, other: &str) -> Option<(Range<usize>, Range<usize>)> {
+    Tags::new(html)
+        .find(|tag| !tag.end && tag.attribute(name).is_some_and(|found| unescape(found) == value))
+        .map(|tag| {
+            let inner = tag.attribute(other).map_or(0..0, |value| within(html, value));
+            (tag.range, inner)
+        })
+}
+
+/// Where `part`, a slice of `html`, is in it.
+fn within(html: &str, part: &str) -> Range<usize> {
+    let start = part.as_ptr() as usize - html.as_ptr() as usize;
+    start..start + part.len()
 }
 
 /// An attribute that holds the page's version, which the client keeps at the version of each Ajax answer (#131).
@@ -136,10 +153,7 @@ pub(crate) enum Versioned {
 /// Where the values of the attributes that hold the page's version are in `html`, as written, in order: those the
 /// client keeps at the version of each Ajax answer (#131).
 pub(crate) fn versioned(html: &str) -> Vec<(Range<usize>, Versioned)> {
-    let at = |value: &str| {
-        let start = value.as_ptr() as usize - html.as_ptr() as usize;
-        start..start + value.len()
-    };
+    let at = |value: &str| within(html, value);
     Tags::new(html)
         .filter(|tag| !tag.end)
         .filter_map(|tag| match tag.name.as_str() {
@@ -267,7 +281,7 @@ impl<'h> Tags<'h> {
             while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
                 at += 1;
             }
-            let mut value = "";
+            let mut value = &self.html[at..at];
             if bytes.get(at) == Some(&b'=') {
                 at += 1;
                 while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
@@ -405,6 +419,8 @@ mod tests {
         assert!(has_attribute(PAGE, "title", "a & b"));
         assert!(has_attribute(PAGE, "data-bails-placeholder", ""));
         assert!(!has_attribute(PAGE, "title", "a &amp; b"));
+        let (_, title) = with_attribute(PAGE, "title", "a & b", "title").unwrap();
+        assert_eq!(&PAGE[title], "a &amp; b");
         assert_eq!(escape("a&b\"<'>"), "a&amp;b&quot;&lt;&#39;&gt;");
     }
 }

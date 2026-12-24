@@ -5,7 +5,9 @@ use std::future::ready;
 use std::sync::LazyLock;
 
 use bails::configure::Configure;
-use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError};
+use bails::form::{
+    FeedbackPanel, Field, FormHandler, FormLimits, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError,
+};
 use bails::hooks::{EachRow, HookContext, KeptRow, Presence, RowPresence};
 use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, RenderContext, ResourceBody, Result};
 
@@ -31,7 +33,8 @@ use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, Ren
 ///
 /// - [`Probe::Form`]: `true` for [`independent`](FormHandler::independent),
 ///   [`takes_inner_submits`](FormHandler::takes_inner_submits) and
-///   [`validates_as_typed`](FormHandler::validates_as_typed), and [`SentTwice::Runs`] for
+///   [`validates_as_typed`](FormHandler::validates_as_typed), [`LIMITS`](Self::LIMITS) for
+///   [`limits`](FormHandler::limits), and [`SentTwice::Runs`] for
 ///   [`sent_twice`](FormHandler::sent_twice);
 /// - [`Probe::Field`]: `true` for [`takes_files`](Field::takes_files) and [`always_required`](Field::always_required),
 ///   [`Probe::MAX_LENGTH`] for
@@ -95,6 +98,13 @@ impl Probe {
     /// The timers of every probe.
     pub const TIMERS: usize = 2;
 
+    /// The limits of a probe that is a form.
+    pub const LIMITS: FormLimits = FormLimits {
+        body: Some(11),
+        files: Some(12),
+        file_count: Some(13),
+    };
+
     /// How a probe takes the body of each of its resources.
     pub const BODY: ResourceBody = ResourceBody::streamed().limit(7 * 1024);
 
@@ -112,6 +122,7 @@ impl Probe {
                 self.check("FormHandler::independent", form.independent(), true);
                 self.check("FormHandler::takes_inner_submits", form.takes_inner_submits(), true);
                 self.check("FormHandler::sent_twice", form.sent_twice(), SentTwice::Runs);
+                self.check("FormHandler::limits", form.limits(), Self::LIMITS);
                 self.check("FormHandler::validates_as_typed", form.validates_as_typed(), true);
             }
             (Probe::Field, Some(FormPart::Field(field))) => {
@@ -314,6 +325,10 @@ impl<S> FormHandler<S> for Probe {
 
     fn sent_twice(&self) -> SentTwice {
         SentTwice::Runs
+    }
+
+    fn limits(&self) -> FormLimits {
+        Self::LIMITS
     }
 
     fn validates_as_typed(&self) -> bool {

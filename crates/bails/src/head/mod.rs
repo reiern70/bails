@@ -8,8 +8,10 @@
 //! first asked, wherever the component is and however many times it appears, before `</head>` and after the JavaScript
 //! client, with the attribute `data-bails-head="<key>"` ([`HEAD_ATTRIBUTE`]) so the client knows what the page has. An
 //! Ajax answer brings the items of the components it updates ([`AjaxResponse::head`](crate::AjaxResponse::head)); the
-//! client adds those the page lacks, and never changes an element the page has, and waits for the scripts and style
-//! sheets to load before it applies the updates and the calls.
+//! client adds those the page lacks, and waits for the scripts and style sheets to load before it applies the updates
+//! and the calls. Of what the page has it changes two things alone (#1606): the content of a `<meta>`, and the style
+//! sheet of a name ([`HeadItem::named`]), for another one of that name. What the application and the decorators bring
+//! to every answer changes neither ([`HeadItem::is_kept`]).
 //!
 //! The application adds items to every page, or to the pages of a type or mounted under a path, with
 //! [`AppBuilder::head`](crate::AppBuilder::head) ([`GlobalHeadItem`]): a style sheet, an analytics script, an icon,
@@ -31,10 +33,10 @@
 //! Data is an item too, never code: JSON such as a product's JSON-LD ([`HeadItem::json`]), the page's import map
 //! ([`HeadItem::import_map`]) and speculation rules ([`HeadItem::speculation_rules`]).
 //!
-//! Two items with one key whose kind, integrity, `crossorigin`, module against classic, or data differ are never written
-//! both, nor the weaker in silence: the page fails in development, and production writes the application's item, or
-//! else the first, and logs a warning once for the key (for the first 256 keys: a URL can come from a component's
-//! state, so the keys remembered are capped).
+//! Two items with one key whose kind, integrity, `crossorigin`, module against classic, data, or, for a named style
+//! sheet, URL differ are never written both, nor the weaker in silence: the page fails in development, and production
+//! writes the application's item, or else the first, and logs a warning once for the key (for the first 256 keys: a URL
+//! can come from a component's state, so the keys remembered are capped).
 //!
 //! After the decorators, so that they see the same items in development and in production, the item of an asset that
 //! is a part of a [`Bundle`](crate::asset::Bundle) becomes the bundle's, with its `integrity`, when the application
