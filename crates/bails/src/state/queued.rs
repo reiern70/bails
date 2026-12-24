@@ -12,7 +12,8 @@ use crate::{App, BoxFuture, Result};
 /// A [`Backing`] that queues its writes, which a background task writes to `B` in order (#568): for a slow backing,
 /// on disk, in a database or in Redis.
 ///
-/// Reads find the versions whose write is pending; removing a session drops its pending writes, and its removal is
+/// Reads find the versions whose write is pending; forgetting a version drops its pending write, when a later one of its
+/// page is pending too (#1679), so under load only the versions kept are written; removing a session drops its pending writes, and its removal is
 /// queued after the write in flight. A full queue takes its oldest write in the request that would add one. The
 /// application runs the [`writer`](Self::writer) where `B` can do its work, and closes the queue when it stops, which
 /// writes what is pending: the queue is an [`ApplicationListener`] that does it, or [`close`](Self::close) does. What
@@ -236,6 +237,36 @@ impl<B> Drop for Writing<'_, B> {
 }
 
 impl Queue {
+    /// Drops the pending write of `key`, unless it is being written, or none after it writes its page's spending and
+    /// browser tab.
+    fn drop_write(&mut self, key: &StateKey) {
+        let first = usize::from(self.writing);
+        let mut later: Option<&Record> = None;
+        let mut found = None;
+        for (at, op) in self.ops.iter().enumerate().skip(first).rev() {
+            let Op::Write(record) = op else {
+                continue;
+            };
+            if record.key.instance != key.instance || record.key.session != key.session {
+                continue;
+            }
+            if record.key.version == key.version {
+                found = later
+                    .filter(|later| {
+                        later.spending.stamp >= record.spending.stamp
+                            && (later.key.tab.is_some() || record.key.tab.is_none())
+                    })
+                    .map(|_| at);
+                break;
+            }
+            later = later.or(Some(record));
+        }
+        if let Some(at) = found {
+            self.ops.remove(at);
+            self.wake();
+        }
+    }
+
     fn wake(&mut self) {
         self.wakers.drain(..).for_each(Waker::wake);
     }
@@ -303,6 +334,7 @@ impl<B: Backing + 'static> Backing for Queued<B> {
     }
 
     fn forget<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, Result<()>> {
+        self.shared.queue().drop_write(key);
         Box::pin(self.shared.push(Op::Forget(key.clone())))
     }
 

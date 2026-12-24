@@ -157,15 +157,15 @@ async fn an_ajax_answer_lets_the_backing_go_of_the_version_it_replaced_in_the_ad
     assert!(found(last).await, "the version in the address bar is gone");
 }
 
-/// The page whose folder is the only one of the only session's in `folder`.
+/// The page whose file is the only one of the only session's in `folder`.
 fn only_page(folder: &Folder) -> InstanceId {
     let only = |path: &Path| {
         let mut entries = std::fs::read_dir(path).unwrap().flatten();
-        let entry = entries.next().expect("one folder");
-        assert!(entries.next().is_none(), "more than one folder in {}", path.display());
+        let entry = entries.next().expect("one entry");
+        assert!(entries.next().is_none(), "more than one entry in {}", path.display());
         entry.path()
     };
     let page = only(&only(&folder.0));
-    let name = page.file_name().and_then(|name| name.to_str()).unwrap();
+    let name = page.file_stem().and_then(|name| name.to_str()).unwrap();
     InstanceId(u64::from_str_radix(name, 16).unwrap())
 }
