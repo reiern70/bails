@@ -364,6 +364,14 @@ where
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         expect_element(markup, &["input"], "a TextField")?;
         if self.input.localized {
@@ -497,6 +505,14 @@ where
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         expect_element(markup, &["textarea"], "a TextArea")?;
         let name = control_name(cx, markup)?;
@@ -607,6 +623,14 @@ where
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 
@@ -721,6 +745,14 @@ where
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 
@@ -1045,6 +1077,14 @@ where
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 

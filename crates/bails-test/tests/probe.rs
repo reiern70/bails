@@ -286,13 +286,16 @@ fn a_wrapper_that_is_no_form_part_fails() {
 }
 
 /// The methods of `Component` the probe does not check: those that need a request's context, which a test of the
-/// wrapper in a page checks, those about its children, of which it has none, and `deaf` and `is_deaf`, which a
-/// component that hears its presence answers as the default does.
-const NOT_PROBED: [&str; 15] = [
+/// wrapper in a page checks, those about its children, of which it has none, and `deaf` and `is_deaf`,
+/// which a component that hears its presence answers as the default does, and `loadless` and `is_loadless`, which one
+/// that loads does.
+const NOT_PROBED: [&str; 17] = [
     "render",
     "loaders",
     "deaf",
     "is_deaf",
+    "loadless",
+    "is_loadless",
     "presence",
     "rendering",
     "child",

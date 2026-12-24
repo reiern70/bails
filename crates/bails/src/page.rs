@@ -31,8 +31,9 @@ use crate::given::Gift;
 use crate::headers::PagePolicy;
 use crate::session::SessionCell;
 use crate::{
-    Announcement, Answer, Binding, BoxFuture, Child, Component, Computed, Event, EventContext, Head, Language, Lens,
-    Markup, Model, Params, RenderContext, ResourceContext, Result, SessionData, SessionGuard, WithChildren,
+    Announcement, Answer, Binding, BoxFuture, Child, Component, ComponentPath, Computed, Event, EventContext, Head,
+    Language, Lens, Markup, Model, Params, RenderContext, ResourceContext, Result, SessionData, SessionGuard,
+    WithChildren,
 };
 
 /// Whether a page takes events without a session and without a stored state (#1611), as [`Page::stateless_events`] says:
@@ -260,6 +261,71 @@ pub trait DataPage: Send + Sync + 'static {
     /// to another page instead, with [`PageContext::redirect`] (#296).
     fn load(state: &Self::State, cx: &PageContext<'_>) -> impl Future<Output = Result<Self::Data>> + Send;
 
+    /// The data an event needs before its handler runs, when that is less than [`load`](Self::load) reads (#1655): for
+    /// an event sent to the component at `target`, `None`, the default, has `load` read all of it. What the handler
+    /// left is always read by `load`, for the answer and for the listeners of what it
+    /// [announced](crate::announce); so a page that gives `Some` here saves the first of an Ajax event's two loads.
+    ///
+    /// The tree is then built with the data given, to find the component and run its handler: it is to show the
+    /// component, enabled or not as with all the data, and nothing the handler reads may be missing.
+    /// [`TableRows::load_for_event`](crate::table::TableRows::load_for_event) knows what the links of a
+    /// [`DataTable`](crate::table::DataTable) need:
+    ///
+    /// ```
+    /// # use bails::data::{DataProvider, Query};
+    /// # use bails::table::{TableRows, TableState};
+    /// # use bails::{Component, ComponentPath, DataPage, Keyed, Loaded, PageContext, Result};
+    /// # use serde::{Deserialize, Serialize};
+    /// # #[derive(Clone)] struct Order { id: u32 }
+    /// # impl Keyed for Order { type Key = u32; fn key(&self) -> u32 { self.id } }
+    /// # struct Orders;
+    /// # impl DataProvider for Orders {
+    /// #     type Row = Order;
+    /// #     type Filter = String;
+    /// #     async fn count(&self, _: &String, _: &PageContext<'_>) -> Result<u64> { Ok(0) }
+    /// #     async fn rows(&self, _: &Query<'_, String>, _: &PageContext<'_>) -> Result<Vec<Order>> { Ok(vec![]) }
+    /// #     async fn row(&self, _: &u32, _: &PageContext<'_>) -> Result<Option<Order>> { Ok(None) }
+    /// # }
+    /// # #[derive(Default, Serialize, Deserialize)]
+    /// # struct Shown { orders: TableState<String>, search: String }
+    /// # struct OrdersPage;
+    /// impl DataPage for OrdersPage {
+    /// #   type Params = ();
+    /// #   type State = Shown;
+    ///     type Data = TableRows<Order>;
+    ///
+    ///     async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<TableRows<Order>> {
+    ///         TableRows::load(&Orders, &shown.orders, 20, cx).await
+    ///     }
+    ///
+    ///     async fn load_for_event(
+    ///         shown: &Shown,
+    ///         target: &ComponentPath,
+    ///         cx: &PageContext<'_>,
+    ///     ) -> Result<Option<TableRows<Order>>> {
+    ///         // The search form, beside the table, sets its filter and reads no rows.
+    ///         if target.segments().next() == Some("search") {
+    ///             return Ok(Some(TableRows::default()));
+    ///         }
+    ///         TableRows::load_for_event(&Orders, &shown.orders, 20, "orders", target, cx).await
+    ///     }
+    /// #   async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> { Ok(Shown::default()) }
+    /// #   fn build(_: &Loaded<Shown, Self::Data>) -> Box<dyn Component<Loaded<Shown, Self::Data>>> { unimplemented!() }
+    /// }
+    /// ```
+    ///
+    /// A page whose `load` refuses what the user may not see, with an error of kind
+    /// [`Forbidden`](crate::ErrorKind::Forbidden), makes the same check here before it gives `Some`: nothing else makes
+    /// it before the handler runs. An event sent by a button outside its form has `load` read everything.
+    fn load_for_event(
+        state: &Self::State,
+        target: &ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> impl Future<Output = Result<Option<Self::Data>>> + Send {
+        let _ = (state, target, cx);
+        ready(Ok(None))
+    }
+
     /// The component tree for the state and its data, as [`Page::build`]: it lives for one request and must not keep
     /// references into them; models read them when the tree renders.
     fn build(page: &Loaded<Self::State, Self::Data>) -> Box<dyn Component<Loaded<Self::State, Self::Data>>>;
@@ -286,7 +352,7 @@ pub trait DataPage: Send + Sync + 'static {
     /// [`params`](Self::params) gives for the stored state, before [`load`](Self::load), and `None` when it gives none.
     /// Never the URL's there, which the browser can change while it keeps the state token: a page that does not give
     /// its parameters checks its object in `load`, which runs on every request for it, with an error of kind
-    /// [`Forbidden`](crate::ErrorKind::Forbidden).
+    /// [`Forbidden`](crate::ErrorKind::Forbidden), and in [`load_for_event`](Self::load_for_event) when it has one.
     ///
     /// ```
     /// # use bails::access::{Access, AccessContext};
@@ -571,6 +637,14 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
 
     fn is_deaf(&self) -> bool {
         self.0.is_deaf()
+    }
+
+    fn loadless() -> bool {
+        C::loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        self.0.is_loadless()
     }
 
     fn presence(&self, page: &Loaded<S, D>, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
@@ -987,6 +1061,10 @@ impl<S> Component<S> for Held<'_, S> {
 
     fn is_deaf(&self) -> bool {
         self.child.component().is_deaf()
+    }
+
+    fn is_loadless(&self) -> bool {
+        self.child.component().is_loadless()
     }
 
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
