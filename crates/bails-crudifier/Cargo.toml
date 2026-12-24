@@ -13,11 +13,13 @@ categories = ["web-programming", "database", "development-tools"]
 name = "cargo-bails"
 
 [features]
-default = ["mysql", "sqlite"]
+default = ["mysql", "sqlite", "tls"]
 # The databases of MySQL and MariaDB, besides PostgreSQL's.
 mysql = ["sqlx/mysql"]
 # The databases of SQLite.
 sqlite = ["sqlx/sqlite"]
+# TLS to PostgreSQL, MySQL and MariaDB, for the URLs that require it (#1671).
+tls = ["sqlx/tls-rustls-ring-native-roots"]
 # The tests against the databases in Docker, through testcontainers; without it they need `BAILS_CRUDIFIER_PG_URL` and
 # `BAILS_CRUDIFIER_MYSQL_URL`.
 containers = ["dep:testcontainers-modules"]

@@ -55,6 +55,13 @@ pub trait Dialect: Send + Sync + 'static {
     /// The statements of the marks of the renders a [`SpentSet`](bails::SpentSet) spent (#198), in the table `table`:
     /// see [`SpentStatements`].
     fn spent_table(table: &str) -> SpentStatements;
+
+    /// The host that `pool` may talk to in the clear, over a network, because nobody chose a mode of TLS (#1671).
+    #[doc(hidden)]
+    fn undecided_tls(pool: &sqlx::Pool<Self::Database>) -> Option<String> {
+        let _ = pool;
+        None
+    }
 }
 
 /// The statements of the marks of the renders a [`SpentSet`](bails::SpentSet) spent (#198), for a store on a table
@@ -192,6 +199,10 @@ pub struct Postgres;
 #[cfg(feature = "postgres")]
 impl Dialect for Postgres {
     type Database = sqlx::Postgres;
+
+    fn undecided_tls(pool: &sqlx::Pool<Self::Database>) -> Option<String> {
+        crate::tls::postgres(&pool.connect_options())
+    }
 
     fn parameter(n: usize) -> String {
         format!("${n}")
@@ -331,6 +342,10 @@ pub struct MySql;
 #[cfg(feature = "mysql")]
 impl Dialect for MySql {
     type Database = sqlx::MySql;
+
+    fn undecided_tls(pool: &sqlx::Pool<Self::Database>) -> Option<String> {
+        crate::tls::mysql(&pool.connect_options())
+    }
 
     fn create_table(table: &str) -> Vec<String> {
         // MySQL has no `CREATE INDEX IF NOT EXISTS`: the index comes with the table.

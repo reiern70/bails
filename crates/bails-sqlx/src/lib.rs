@@ -37,6 +37,42 @@
 //! The store uses the application's own connection pool ([`DatabaseStore::new`]), or opens one
 //! ([`DatabaseStore::connect`]). `sqlx` comes re-exported, so the pool is of the same version.
 //!
+//! # Encrypted connections
+//!
+//! **By default the connection to PostgreSQL, MySQL or MariaDB is not encrypted** (#1671): the password's exchange, the
+//! sessions and the pages' states cross the network as they are. TLS takes two things:
+//!
+//! - the feature `tls` of this crate, or another of `sqlx`'s own TLS features. Without one, a URL that requires TLS
+//!   does not connect, and any other connects in the clear;
+//! - a mode in the URL that requires it. The default, `prefer` on PostgreSQL and `PREFERRED` on MySQL, goes on
+//!   **in the clear, without an error**, when the server offers no TLS, or when someone on the network says so for it.
+//!
+//! | Mode on PostgreSQL | On MySQL and MariaDB | Encrypted | The server is checked |
+//! |---|---|---|---|
+//! | `sslmode=disable`, `allow` | `ssl-mode=DISABLED` | never | no |
+//! | `sslmode=prefer`, the default | `ssl-mode=PREFERRED`, the default | if the server offers it | no |
+//! | `sslmode=require` | `ssl-mode=REQUIRED` | always | no |
+//! | `sslmode=verify-ca` | `ssl-mode=VERIFY_CA` | always | its certificate |
+//! | `sslmode=verify-full` | `ssl-mode=VERIFY_IDENTITY` | always | its certificate and its name |
+//!
+//! Over a network, use the last: the ones above it let whoever can answer in the server's place read everything.
+//!
+//! ```toml
+//! bails-sqlx = { version = "0.1", features = ["postgres", "tls"] }
+//! ```
+//!
+//! ```text
+//! postgres://user:password@db.example.com/shop?sslmode=verify-full
+//! postgres://user:password@db.example.com/shop?sslmode=verify-full&sslrootcert=/etc/ssl/db-ca.pem
+//! mysql://user:password@db.example.com/shop?ssl-mode=VERIFY_IDENTITY&ssl-ca=/etc/ssl/db-ca.pem
+//! ```
+//!
+//! The certificate is checked against those the system trusts, and that of `sslrootcert` or `ssl-ca` when the server's
+//! is signed by an authority of your own.
+//!
+//! A store or a backing logs a warning when its pool may go on in the clear to another machine because no mode was
+//! chosen. Where the network is trusted, `sslmode=disable` or `ssl-mode=DISABLED` says so, and there is no warning.
+//!
 //! # The tables
 //!
 //! The states are kept in one table, `bails_state` unless the application names another ([`DatabaseStore::table`]):
@@ -251,6 +287,7 @@ pub mod records;
 mod sql;
 #[cfg(feature = "mysql")]
 mod time_span;
+mod tls;
 pub mod views;
 #[cfg(feature = "mysql")]
 mod zero_dates;
@@ -421,6 +458,7 @@ impl<D: Dialect> DatabaseStore<D> {
     /// A store on the application's pool, in the tables `bails_state`, `bails_session`, `bails_render` and
     /// `bails_spent`, with the [default limits](DatabaseStoreLimits::default).
     pub fn new(pool: Pool<D::Database>) -> Self {
+        tls::warn_if_undecided::<D>(&pool);
         Self {
             pool,
             table: Arc::from(DEFAULT_TABLE),
@@ -442,7 +480,8 @@ impl<D: Dialect> DatabaseStore<D> {
     }
 
     /// A store on a pool of its own, opened with `sqlx`'s defaults for `url`, such as
-    /// `postgres://user:password@host/database`.
+    /// `postgres://user:password@host/database?sslmode=verify-full`. Without a mode that requires TLS the connection
+    /// may not be encrypted: see [the crate](crate#encrypted-connections).
     pub async fn connect(url: &str) -> bails::Result<Self> {
         let pool = Pool::connect(url)
             .await

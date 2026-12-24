@@ -10,6 +10,12 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Unreleased
 
+- **Security**: the connections to the stores can be encrypted (#1671). `bails-sqlx` and `bails-redis` were built without
+  TLS, so PostgreSQL and MySQL were reached in the clear, and a `rediss://` URL, which the documentation named, did not
+  connect. Both have a feature `tls` now, off by default. To do, when a store is on another machine: turn it on, and use
+  `?sslmode=verify-full`, `?ssl-mode=VERIFY_IDENTITY` or `rediss://`. No default changed, but a SQL store logs a warning
+  when its URL chooses no mode of TLS and its host is another machine. Crudifier and the applications it writes for
+  PostgreSQL and MySQL have TLS built in, and so use it when the server offers it.
 - **Security**: a logout ends the session though another of its requests is still answered (#1660). That request wrote
   the session back as it ended, or renewed it under a new id, so whoever had the cookie stayed signed in. Now it keeps
   nothing of what it did to the session, on any server that shares the store. The same holds for a session whose time

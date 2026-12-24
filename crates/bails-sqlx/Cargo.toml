@@ -15,6 +15,9 @@ categories = ["web-programming", "database"]
 sqlite = ["sqlx/sqlite"]
 postgres = ["sqlx/postgres"]
 mysql = ["sqlx/mysql"]
+# TLS to PostgreSQL, MySQL and MariaDB, through rustls, trusting the certificates the system does (#1671). Without it, or
+# another of sqlx's own TLS features, the connections are not encrypted, and a URL that asks for TLS does not connect.
+tls = ["sqlx/tls-rustls-ring-native-roots"]
 # The tests against PostgreSQL, MySQL and MariaDB in Docker, through testcontainers: not run in CI.
 containers = ["postgres", "mysql", "uuid", "dep:testcontainers-modules"]
 # Records keyed by a `uuid::Uuid` column (#911).
@@ -51,4 +54,4 @@ workspace = true
 
 # docs.rs documents every driver.
 [package.metadata.docs.rs]
-features = ["sqlite", "postgres", "mysql", "uuid", "chrono"]
+features = ["sqlite", "postgres", "mysql", "tls", "uuid", "chrono"]
