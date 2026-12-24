@@ -7,7 +7,7 @@ import { CaughtClicks } from './caught.ts';
 import { fetchDownload, type Outcome } from './download.ts';
 import { SessionWatch } from './expiry.ts';
 import { readWarning } from './warning.ts';
-import { LazyPanels } from './lazy.ts';
+import { CONTENT_LOADED_EVENT, LazyPanels } from './lazy.ts';
 import { morph, parse, remember, replaces } from './morph.ts';
 import { isWebUrl, trustedData, trustedScriptUrl } from './trusted.ts';
 import {
@@ -534,7 +534,8 @@ export class Client {
 			state: () => meta(this.#document, STATE_FIELD),
 			timeout: () => this.options.timeout,
 			edits: () => this.#editCount,
-			apply: (answer, since, signal) => this.#applyLazy(answer, since, signal)
+			apply: (answer, since, signal) => this.#applyLazy(answer, since, signal),
+			loaded: (element) => this.#contentLoaded(element)
 		});
 		this.#selectors = new Selectors(this.#document, (box) => this.#edits.set(box, ++this.#editCount));
 		this.#session = new SessionWatch(
@@ -607,6 +608,7 @@ export class Client {
 					this.#arm(element, ticking);
 				}
 			}
+			this.#lazy.arm();
 		};
 		// A veil takes the keys that press what it covers too, before any other listener (#736).
 		const keys = (event: Event): void => {
@@ -2544,6 +2546,14 @@ export class Client {
 		this.#subscribe();
 		this.#syncTimers();
 		this.topics.publish(Topic.LAZY_SUCCESS, answer);
+	}
+
+	/** Sends the event of a lazy panel whose content came (#1588), when a handler hears it, without the veil. */
+	#contentLoaded(element: Element): void {
+		const url = eventUrlOf(element, EVENT_ATTRIBUTE_PREFIX + CONTENT_LOADED_EVENT);
+		if (url && !this.#stopped && !this.#leaving) {
+			this.#take(requestOf(url, element, CONTENT_LOADED_EVENT, [], { quiet: true }));
+		}
 	}
 
 	/**

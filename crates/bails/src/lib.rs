@@ -211,6 +211,7 @@ pub mod stats;
 pub mod style;
 pub mod table;
 pub mod text;
+mod transformed;
 mod url_of;
 pub mod visit;
 
@@ -255,7 +256,7 @@ pub use handle::{Handle, Named, NamedRef};
 pub use head::{Head, HeadItem, HeadKind};
 pub use headers::SecurityHeaders;
 pub use html::{HtmlWriter, TrustedHtml};
-pub use lazy::{LazyPanel, Spinner};
+pub use lazy::{AlwaysReady, ContentReady, LazyPanel, Spinner};
 pub use listener::{AjaxAnswerContext, AjaxAttributesContext, AjaxRequestListener};
 pub use model::{Binding, Computed, Constant, FnBinding, FnLens, Keyed, Lens, Model, Place, Whole, binding, keys};
 pub use multipart::{Files, Multipart, MultipartLimits};
@@ -273,6 +274,7 @@ pub use state::{
 };
 pub use style::{InvalidName, Style, Variation};
 pub use text::{Arg, Args, Language, Text, TextSource, Texts, TextsBuilder};
+pub use transformed::Transformed;
 pub use url_of::{SrcSet, UrlOf};
 pub use visit::{AnswerVisit, Visit, Visited, visit_children};
 

@@ -1321,9 +1321,10 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   user typed, the scroll positions and the listeners of the page's scripts survive, and the update's scripts never run.
   [How an Ajax answer updates the page](updates.md) says what an update keeps and what it does not, and compares it
   with Wicket's replacement.
-- `AjaxEventBehavior("change")` is `.on("change", |state, cx| …)` on any component: `click`, `change`, `input`,
-  `submit`, keys, focus, the mouse's buttons and moves over an element, the context menu and the clipboard. Several
-  events, `AjaxEventBehavior("click keyup")`, are `.on("click keyup", …)`, and `cx.event()` tells which came.
+- `AjaxEventBehavior("change")` is `.on("change", |state, cx| …)` on any component, for any event the browser or a
+  script sends to its element, as `click`, `toggle` or `drop` (#1605). Frequent ones, as `scroll`, come at most once
+  each 200 ms, unless the component gives them a throttle of its own. Several events,
+  `AjaxEventBehavior("click keyup")`, are `.on("click keyup", …)`, and `cx.event()` tells which came.
 - A behavior's `updateAjaxAttributes(attributes)` is `.ajax_attributes("input", AjaxAttributes::new()…)` on the
   component, for its own events or a behavior's (#186): a channel (`Channel::drop("search")`), a throttle or a debounce
   (`.debounce(Duration::from_millis(300))`), `prevent_default()`, the event's propagation, a request timeout and a

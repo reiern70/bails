@@ -7,11 +7,12 @@ use crate::{Language, PageContext, RenderContext};
 
 /// A type a field can hold: read from the text the browser sends, and written back as the text the field shows.
 ///
-/// Bails converts `String`, the integer types, `f32` and `f64`, `rust_decimal::Decimal` (feature `decimal`),
-/// `chrono`'s `NaiveDate`, `NaiveTime`, `NaiveDateTime` and `DateTime<Utc>` (feature `chrono`), `uuid::Uuid` (feature
-/// `uuid`), `serde_json::Value` (feature `json`), and an `Option` of any of them. The texts are those of HTML's
-/// inputs, whatever the page's language: `1234.5`, `2026-12-31`, `14:30`, `2026-12-31T14:30`; a moment's is RFC
-/// 3339's, `2026-12-31T14:30:00Z`. An application implements it for its own types, such as a phone number.
+/// Bails converts `String`, `bool`, `char`, the integer types, `f32` and `f64`, `rust_decimal::Decimal` (feature
+/// `decimal`), `chrono`'s `NaiveDate`, `NaiveTime`, `NaiveDateTime` and `DateTime<Utc>` (feature `chrono`),
+/// `uuid::Uuid` (feature `uuid`), `serde_json::Value` (feature `json`), and an `Option` of any of them. The texts are
+/// those of HTML's inputs, whatever the page's language: `1234.5`, `2026-12-31`, `14:30`, `2026-12-31T14:30`; a
+/// moment's is RFC 3339's, `2026-12-31T14:30:00Z`. An application implements it for its own types, such as a phone
+/// number.
 ///
 /// A [localized](crate::TextField::localized) field reads and writes the text as people type it in the request's
 /// locale (#244), with [`from_text`](Self::from_text) and [`to_text`](Self::to_text): `1234,5` in Spain,
@@ -156,6 +157,33 @@ impl Convert for String {
 
     fn empty() -> Option<Self> {
         Some(String::new())
+    }
+}
+
+/// `true` or `false`, in lower case and in every locale: `not-a-boolean` when it is neither.
+impl Convert for bool {
+    fn from_input(input: &str) -> Result<Self, ValidationError> {
+        input
+            .parse()
+            .map_err(|_| ValidationError::new("not-a-boolean").with("example", "true"))
+    }
+
+    fn to_input(&self) -> String {
+        self.to_string()
+    }
+}
+
+/// One character, a single Unicode scalar value: `not-a-character` when there are more. A field that
+/// [trims](crate::TextField::trim) its input takes no space.
+impl Convert for char {
+    fn from_input(input: &str) -> Result<Self, ValidationError> {
+        input
+            .parse()
+            .map_err(|_| ValidationError::new("not-a-character").with("example", "a"))
+    }
+
+    fn to_input(&self) -> String {
+        self.to_string()
     }
 }
 
@@ -531,6 +559,30 @@ mod tests {
         assert_eq!(Option::<u32>::from_input("5"), Ok(Some(5)));
         assert_eq!(Some(5_u32).to_input(), "5");
         assert_eq!(None::<u32>.to_input(), "");
+    }
+
+    #[test]
+    fn booleans_are_true_and_false() {
+        for value in [true, false] {
+            assert_eq!(bool::from_input(&value.to_input()), Ok(value));
+        }
+        assert_eq!((true.to_input(), false.to_input()), ("true".into(), "false".into()));
+        for refused in ["yes", "1", "on", "True", "TRUE", " true"] {
+            assert_eq!(key::<bool>(refused), "not-a-boolean", "{refused}");
+        }
+        assert_eq!(bool::empty(), None);
+        assert_eq!(Option::<bool>::from_input("false"), Ok(Some(false)));
+    }
+
+    #[test]
+    fn a_character_is_exactly_one() {
+        for value in ['a', 'ñ', '€', '🦀', ' ', '<'] {
+            assert_eq!(char::from_input(&value.to_input()), Ok(value));
+        }
+        for refused in ["", "ab", "a ", "e\u{301}"] {
+            assert_eq!(key::<char>(refused), "not-a-character", "{refused}");
+        }
+        assert_eq!(char::empty(), None);
     }
 
     #[cfg(feature = "decimal")]
