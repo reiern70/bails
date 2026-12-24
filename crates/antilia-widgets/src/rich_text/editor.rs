@@ -21,7 +21,7 @@ use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use super::extension::ToolKind;
-use super::files::{Addresses, Grant, HEAD_BYTES, head_of};
+use super::files::{Addresses, GoneFile, Grant, HEAD_BYTES, head_of};
 use super::writing::{SentIssue, SentSuggestion};
 use super::{
     CleaningReport, HtmlSanitizer, JsonSanitizer, MOST_PROOFREAD_CHARACTERS, MOST_PROOFREAD_TEXTS, MOST_SUGGEST_QUERY,
@@ -506,7 +506,8 @@ pub struct RichTextEditorOptions {
     pub sends: EditorSends,
 }
 
-/// When the images and the files the user took out of a text are deleted.
+/// When the images and the files the user took out of a text are deleted: those they uploaded, and those of the text
+/// saved before the store says they [may delete](super::RichTextImageStore::may_delete).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RichTextDeletion {
     /// As soon as the server hears of the text without them.
@@ -947,8 +948,8 @@ type Proofreader<S> = Arc<dyn Fn(&S) -> Option<Arc<dyn RichTextProofreader>> + S
 /// The images and the files a change took out of a text, and whether each kind was deleted at once.
 #[derive(Debug, Default)]
 struct Gone {
-    images: Vec<String>,
-    attachments: Vec<String>,
+    images: Vec<GoneFile>,
+    attachments: Vec<GoneFile>,
     images_deleted: bool,
     attachments_deleted: bool,
 }
@@ -1559,16 +1560,16 @@ where
 
     /// Tells the application of what the user took out.
     fn removed(&self, state: &mut S, cx: &mut EventContext<'_>, gone: Gone) {
-        for (urls, attachments, deleted) in [
+        for (files, attachments, deleted) in [
             (gone.images, false, gone.images_deleted),
             (gone.attachments, true, gone.attachments_deleted),
         ] {
-            if urls.is_empty() {
+            if files.is_empty() {
                 continue;
             }
             let removed = RichTextFilesRemoved {
                 editor: cx.path().clone(),
-                urls,
+                urls: files.into_iter().map(|file| file.url).collect(),
                 attachments,
                 deleted,
             };
@@ -1637,7 +1638,10 @@ where
                 } else {
                     &mut images
                 }
-                .push(grant.url.clone());
+                .push(GoneFile {
+                    url: grant.url.clone(),
+                    uploaded: true,
+                });
                 continue;
             }
             known.uploaded(&grant.url);

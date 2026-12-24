@@ -165,6 +165,10 @@ impl RichTextImageStore for Images {
         Ok(())
     }
 
+    fn may_delete(&self, url: &str) -> io::Result<bool> {
+        Ok(with_own(url, true, |_, _| ()).is_some())
+    }
+
     fn store_permanently(&self, url: &str, name: &str) -> io::Result<()> {
         with_own(url, true, |kept, at| {
             kept[at].permanent = true;
@@ -214,6 +218,10 @@ impl RichTextAttachmentStore for Attachments {
     fn delete(&self, url: &str) -> io::Result<()> {
         with_own(url, false, |kept, at| kept.remove(at));
         Ok(())
+    }
+
+    fn may_delete(&self, url: &str) -> io::Result<bool> {
+        Ok(with_own(url, false, |_, _| ()).is_some())
     }
 
     fn open(&self, name: &str) -> io::Result<Option<RichTextServedFile>> {
