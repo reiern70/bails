@@ -205,6 +205,33 @@ pub enum Node {
     /// The `<bails:body/>` of a border (#943), where [`Border`](crate::Border) renders the markup written inside its
     /// element.
     Body,
+    /// A `<bails:head-items/>` (#1579), where the page writes its head items, or those of a named place.
+    HeadItems(HeadPlace),
+}
+
+/// A `<bails:head-items/>` of a page's template or of its layout (#1579): where the page writes its head items, or,
+/// with a name, those sent to that place ([`HeadItem::at_place`](crate::HeadItem::at_place)).
+#[derive(Debug)]
+pub struct HeadPlace {
+    name: Option<&'static str>,
+    location: &'static str,
+}
+
+impl HeadPlace {
+    /// The place `name`, or that of all the items without one, written at `location`, `layout.html:4:1`.
+    pub const fn new(name: Option<&'static str>, location: &'static str) -> Self {
+        Self { name, location }
+    }
+
+    /// The name of the place; `None` for where all the items without a place go.
+    pub fn name(&self) -> Option<&'static str> {
+        self.name
+    }
+
+    /// Where the template wrote it.
+    pub fn location(&self) -> &'static str {
+        self.location
+    }
 }
 
 impl Node {
@@ -628,6 +655,7 @@ impl Markup {
             | Node::LabelText(_)
             | Node::Nonce
             | Node::Body
+            | Node::HeadItems(_)
             | Node::Enclosure(_) => None,
         }))
     }
@@ -710,7 +738,8 @@ impl Markup {
                 | Node::MessageAttribute(_)
                 | Node::PathAttribute(_)
                 | Node::LabelFor(_)
-                | Node::Nonce => start.push(' '),
+                | Node::Nonce
+                | Node::HeadItems(_) => start.push(' '),
                 Node::PageAttribute(link) => {
                     if let Some(class) = link.class {
                         start.push_str(" class=\"");

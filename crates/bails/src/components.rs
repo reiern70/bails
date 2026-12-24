@@ -1699,8 +1699,9 @@ pub trait ComponentExt<S>: Component<S> + Sized {
 
     /// Names the Ajax call listener `name` for the Ajax calls of the component's element (#152), as Wicket's
     /// `AjaxCallListener`: the client runs the handlers a page's script registered under `name` around each of them,
-    /// `init`, `before`, `precondition`, which cancels the call by returning `false`, `beforeSend`, `after`, `success`,
-    /// `failure`, `complete` and `done` (`docs/ajax-protocol.md`). The page has no inline JavaScript: the element gets
+    /// `init`, `queued` when it waits its turn, `dropped` when it will never go (#1608), `before`, `precondition`, which
+    /// cancels the call by returning `false`, `beforeSend`, `after`, `success`, `failure`, `complete` and `done`
+    /// (`docs/ajax-protocol.md`). The page has no inline JavaScript: the element gets
     /// the name in [`CALL_LISTENERS_ATTRIBUTE`], after those named before.
     ///
     /// ```no_run

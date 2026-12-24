@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 #[cfg(test)]
 use super::CrossOrigin;
+use super::place::{fill, place_shown};
 use super::{Head, HeadItem, HeadKind, HeadMarkup};
 use crate::app::base::BasePath;
 use crate::app::routes::{Route, is_bails_path, parse_prefix};
@@ -99,7 +100,7 @@ impl From<HeadItem> for GlobalHeadItem {
 /// Sees, and changes, the head items of every page and of every Ajax answer, before they are written (#182): the
 /// application's ([`GlobalHeadItem`]), the components' and the templates' `<bails:head>` markup, in the order the page
 /// writes them. It may reorder them, drop, replace or add items, give scripts `defer` or `async`, or move them to the
-/// end of the `<body>`. Set with [`AppBuilder::head_decorator`](crate::AppBuilder::head_decorator); several run in the
+/// end of the `<body>` or to a place the page's template names ([`HeadItem::set_place`]). Set with [`AppBuilder::head_decorator`](crate::AppBuilder::head_decorator); several run in the
 /// order they were added.
 ///
 /// Every Ajax answer goes through the decorators too, with its components' items, so the page and its updates agree.
@@ -463,6 +464,20 @@ pub(crate) struct WrittenHead {
     pub(crate) import_map: String,
     pub(crate) head: String,
     pub(crate) body: String,
+    /// The items of the places the page's templates name (#1579).
+    places: Vec<(&'static str, String)>,
+    /// Whether the page's HTML holds marks of places.
+    marked: bool,
+}
+
+impl WrittenHead {
+    /// `html` with the items of the places its marks name (#1579), and where the others go when a mark says so.
+    pub(crate) fn fill_places(&self, html: String) -> (String, Option<usize>) {
+        match self.marked {
+            true => fill(&html, &self.places),
+            false => (html, None),
+        }
+    }
 }
 
 impl PageHead {
@@ -526,16 +541,55 @@ impl PageHead {
     /// (#183).
     ///
     /// An error of kind [`Internal`](ErrorKind::Internal) when an item is not a web URL or a typed value, and in
-    /// development when two items conflict.
-    pub(crate) fn page(&self, head: Head<'_>, route: &Route, mode: Mode, nonce: Option<&str>) -> Result<WrittenHead> {
+    /// development when two items conflict, or when one goes to a place the page has not (#1579).
+    pub(crate) fn page(
+        &self,
+        mut head: Head<'_>,
+        route: &Route,
+        mode: Mode,
+        nonce: Option<&str>,
+    ) -> Result<WrittenHead> {
         if self.globals.is_empty() && self.decorators.is_empty() && head.items.is_empty() && head.markup.is_empty() {
-            return Ok(WrittenHead::default());
+            return Ok(WrittenHead {
+                marked: !head.places.is_empty(),
+                ..WrittenHead::default()
+            });
         }
+        let named = std::mem::take(&mut head.places);
+        let marked = !named.is_empty();
+        let mut places: Vec<(&'static str, HtmlWriter)> = named
+            .into_iter()
+            .flatten()
+            .map(|name| (name, HtmlWriter::new()))
+            .collect();
         let items = self.items(head, route, false, mode)?;
         let mut written = HtmlWriter::new();
         let mut body = HtmlWriter::new();
         let mut import_map = HtmlWriter::new();
         for entry in &items.entries {
+            if let Entry::Item(item, _) = entry
+                && item.kind != HeadKind::ImportMap
+                && let Some(name) = item.place()
+            {
+                if let Some((_, out)) = places.iter_mut().find(|(place, _)| *place == name) {
+                    item.write(out, nonce);
+                    continue;
+                }
+                let problem = format!(
+                    "the head item {} goes to the place `{}`, which the page {} has not: neither its template nor its \
+                     layouts hold a {}",
+                    item.shown(),
+                    name,
+                    route.name(),
+                    place_shown(Some(name))
+                );
+                if mode == Mode::Development {
+                    return Err(Error::new(ErrorKind::Internal, problem));
+                }
+                if first_warning(&self.warned, &format!("place {name}")) {
+                    tracing::warn!("{problem}: it is written where it goes without a place");
+                }
+            }
             match entry {
                 Entry::Item(item, _) if item.kind == HeadKind::ImportMap => item.write(&mut import_map, nonce),
                 Entry::Item(item, _) if item.is_at_body_end() => item.write(&mut body, nonce),
@@ -547,6 +601,11 @@ impl PageHead {
             import_map: import_map.into_string(),
             head: written.into_string(),
             body: body.into_string(),
+            places: places
+                .into_iter()
+                .map(|(name, out)| (name, out.into_string()))
+                .collect(),
+            marked,
         })
     }
 

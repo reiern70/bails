@@ -157,6 +157,31 @@ pub enum Piece {
     Nonce,
     /// The `<bails:body/>` of a border (#943), where the markup written inside the component's element goes.
     Body,
+    /// A `<bails:head-items/>` (#1579): where the page writes its head items, or those of a named place.
+    HeadItems(HeadPlace),
+}
+
+/// A `<bails:head-items/>` (#1579).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeadPlace {
+    /// The name of the place, its `place`; `None` for where all the items without a place go.
+    pub name: Option<String>,
+    /// The template it is in.
+    pub label: Rc<str>,
+    /// The line it starts at.
+    pub line: usize,
+    /// The column it starts at.
+    pub column: usize,
+}
+
+impl HeadPlace {
+    /// The element, as an error names it.
+    pub fn shown(&self) -> String {
+        match &self.name {
+            Some(name) => format!("<bails:head-items place=\"{name}\"/>"),
+            None => "<bails:head-items/>".to_owned(),
+        }
+    }
 }
 
 /// A child of a `<bails:message>` (#263): an element with a `bails:id`, or plain markup with an `id`, which the text
@@ -307,7 +332,8 @@ pub fn has_messages(body: &[Piece]) -> bool {
         | Piece::LabelText(_)
         | Piece::Child
         | Piece::Nonce
-        | Piece::Body => false,
+        | Piece::Body
+        | Piece::HeadItems(_) => false,
     })
 }
 
@@ -336,7 +362,31 @@ fn add_slots<'p>(body: &'p [Piece], found: &mut Vec<&'p Slot>) {
             | Piece::LabelText(_)
             | Piece::Child
             | Piece::Nonce
-            | Piece::Body => {}
+            | Piece::Body
+            | Piece::HeadItems(_) => {}
+        }
+    }
+}
+
+/// The `<bails:head-items/>`s of `body`, in order, those inside its slots and enclosures too (#1579).
+pub fn head_places(body: &[Piece]) -> Vec<&HeadPlace> {
+    let mut found = Vec::new();
+    add_head_places(body, &mut found);
+    found
+}
+
+fn add_head_places<'p>(body: &'p [Piece], found: &mut Vec<&'p HeadPlace>) {
+    for piece in body {
+        match piece {
+            Piece::HeadItems(place) => found.push(place),
+            Piece::Slot(slot) => add_head_places(&slot.body, found),
+            Piece::Enclosure(enclosure) => add_head_places(&enclosure.body, found),
+            Piece::Message { parts, .. } => {
+                for part in parts {
+                    add_head_places(&part.body, found);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -373,7 +423,8 @@ fn add_labels(body: &[Piece], found: &mut Vec<LabelFor>) {
             | Piece::LabelText(_)
             | Piece::Child
             | Piece::Nonce
-            | Piece::Body => {}
+            | Piece::Body
+            | Piece::HeadItems(_) => {}
         }
     }
 }
@@ -436,6 +487,7 @@ const CHILD: &str = "bails:child";
 const BORDER: &str = "bails:border";
 const BODY: &str = "bails:body";
 const HEAD: &str = "bails:head";
+const HEAD_ITEMS: &str = "bails:head-items";
 const FRAGMENT: &str = "bails:fragment";
 const ENCLOSURE: &str = "bails:enclosure";
 const REMOVE: &str = "bails:remove";
@@ -829,6 +881,10 @@ pub fn read_with(source: &str, label: &str, settings: Settings) -> Result<Templa
         depth: 0,
         child: None,
         in_border: border.is_some(),
+        in_panel: !found.panels.is_empty(),
+        in_head: 0,
+        components: 0,
+        head_places: Vec::new(),
         body: None,
         in_fragment: false,
         enclosures: 0,
@@ -1081,6 +1137,14 @@ struct Reader<'s> {
     child: Option<usize>,
     /// Whether the template is a border (#943).
     in_border: bool,
+    /// Whether the template is what a `<bails:panel>` holds.
+    in_panel: bool,
+    /// How many `<head>`s are around the nodes being read (#1579).
+    in_head: usize,
+    /// How many elements with a `bails:id` are around the nodes being read, but `<html>`, `<head>` and `<body>`.
+    components: usize,
+    /// The names of the `<bails:head-items/>`s read so far, with their offsets (#1579).
+    head_places: Vec<(Option<String>, usize)>,
     /// Where the `<bails:body/>` is, once read.
     body: Option<usize>,
     /// Whether the nodes being read are inside a `<bails:fragment>` (#157).
@@ -1116,12 +1180,21 @@ impl Reader<'_> {
     }
 
     /// Runs `read` on the nodes of `element`, counted among the elements around them that keep their white space or
-    /// their comments (#184, #322).
+    /// their comments (#184, #322), are a `<head>`, or are a component's (#1579).
     fn around<T>(&mut self, element: &Element, read: impl FnOnce(&mut Self) -> T) -> T {
         let (whitespace, comments) = (keeps_whitespace(element), keeps_comments(element));
         self.kept += usize::from(whitespace);
         self.comments_kept += usize::from(comments);
+        let head = element.is("head");
+        let component = !head
+            && !element.is("html")
+            && !element.is("body")
+            && element.attributes.iter().any(|a| a.name.eq_ignore_ascii_case(ID));
+        self.in_head += usize::from(head);
+        self.components += usize::from(component);
         let read = read(self);
+        self.in_head -= usize::from(head);
+        self.components -= usize::from(component);
         self.kept -= usize::from(whitespace);
         self.comments_kept -= usize::from(comments);
         read
@@ -1169,6 +1242,9 @@ impl Reader<'_> {
         }
         if element.is(BODY) {
             return self.body(element, out);
+        }
+        if element.is(HEAD_ITEMS) {
+            return self.head_items(element, out);
         }
         if element.is(ENCLOSURE) {
             return self.enclosure(element, None, out, siblings);
@@ -1238,8 +1314,8 @@ impl Reader<'_> {
             } else {
                 format!(
                     "unknown element <{}>: Bails knows <bails:container>, <bails:message>, <bails:panel>, \
-                     <bails:extend>, <bails:child>, <bails:border>, <bails:body>, <bails:head>, <bails:fragment>, \
-                     <bails:enclosure> and <bails:remove>",
+                     <bails:extend>, <bails:child>, <bails:border>, <bails:body>, <bails:head>, \
+                     <bails:head-items>, <bails:fragment>, <bails:enclosure> and <bails:remove>",
                     element.name
                 )
             };
@@ -1926,6 +2002,86 @@ impl Reader<'_> {
         })
     }
 
+    /// Reads a `<bails:head-items/>` (#1579), where the page writes its head items, or those of the place its `place`
+    /// names: one of each at most, holding nothing, in the markup of a page or of a layout, not of a component it
+    /// holds, whose updates would take the items away; the one without a name in the `<head>`.
+    fn head_items(&mut self, element: &Element, out: &mut Vec<Piece>) -> Result<(), Error> {
+        let refuse = |offset: usize, message: String| Err(Error { offset, message });
+        let around = if self.in_fragment {
+            Some("a <bails:fragment>")
+        } else if self.in_border {
+            Some("a <bails:border>")
+        } else if self.in_panel {
+            Some("a <bails:panel>")
+        } else if self.components > 0 {
+            Some("an element with a bails:id, but <html>, <head> and <body>")
+        } else if self.enclosures > 0 {
+            Some("an enclosure")
+        } else {
+            None
+        };
+        if let Some(around) = around {
+            return refuse(
+                element.start,
+                format!(
+                    "<bails:head-items/> cannot be inside {around}: it is a place of the page, in its template or in a \
+                     layout, which no component's update takes away"
+                ),
+            );
+        }
+        let mut name = None;
+        for attribute in &element.attributes {
+            if !attribute.name.eq_ignore_ascii_case("place") {
+                return refuse(
+                    attribute.offset,
+                    format!("<bails:head-items/> takes only `place`, not `{}`", attribute.name),
+                );
+            }
+            let value = attribute.value.as_deref().unwrap_or("");
+            if !is_valid_id(value) {
+                return refuse(
+                    attribute.offset,
+                    format!(
+                        "the place `{value}` must start with a letter and hold only ASCII letters, digits, `_` and `-`"
+                    ),
+                );
+            }
+            name = Some(value.to_owned());
+        }
+        if !element.children.is_empty() {
+            return refuse(
+                element.start,
+                "<bails:head-items/> holds nothing: the page writes its head items there".into(),
+            );
+        }
+        if name.is_none() && self.in_head == 0 {
+            return refuse(
+                element.start,
+                "<bails:head-items/> goes inside the <head>; a `place` names one anywhere in the page".into(),
+            );
+        }
+        let (line, column) = html::line_column(self.source, element.start);
+        let place = HeadPlace {
+            name,
+            label: self.label.clone(),
+            line,
+            column,
+        };
+        if let Some((_, first)) = self.head_places.iter().find(|(name, _)| *name == place.name) {
+            let (line, column) = html::line_column(self.source, *first);
+            return refuse(
+                element.start,
+                format!(
+                    "a page holds at most one {}; the first is at line {line}, column {column}",
+                    place.shown()
+                ),
+            );
+        }
+        self.head_places.push((place.name.clone(), element.start));
+        out.push(Piece::HeadItems(place));
+        Ok(())
+    }
+
     /// Reads a `<bails:head>` into `out`: its plain style sheets and modules as such, and the rest as markup, which
     /// holds plain HTML and `<bails:message>`s.
     fn head(&mut self, element: &Element, out: &mut Vec<HeadPiece>) -> Result<(), Error> {
@@ -2550,6 +2706,7 @@ mod tests {
                 Piece::Child => "<child>".to_owned(),
                 Piece::Nonce => "{nonce}".to_owned(),
                 Piece::Body => "<body>".to_owned(),
+                Piece::HeadItems(place) => place.shown(),
                 Piece::Enclosure(enclosure) => format!(
                     "<{} {} at {}:{}>{}</>",
                     enclosure
@@ -2946,6 +3103,75 @@ mod tests {
     }
 
     #[test]
+    fn head_items_mark_where_the_page_writes_them() {
+        let page = "<html><head><bails:head-items/><style></style></head><body bails:id=\"page\">\
+                    <bails:head-items place=\"scripts\"></bails:head-items></body></html>";
+        let template = template(page).unwrap();
+        let places: Vec<String> = head_places(&template.root.body)
+            .into_iter()
+            .map(|place| format!("{} {}:{}", place.shown(), place.line, place.column))
+            .collect();
+        assert_eq!(
+            places,
+            ["<bails:head-items/> 1:13", "<bails:head-items place=\"scripts\"/> 1:76"]
+        );
+    }
+
+    #[test]
+    fn bad_head_items_are_refused() {
+        for (source, message) in [
+            (
+                "<head><bails:head-items/> <bails:head-items/></head>",
+                "a page holds at most one <bails:head-items/>; the first is at line 1, column 7",
+            ),
+            (
+                "<bails:head-items place=\"a\"/><p><bails:head-items place=\"a\"/></p>",
+                "a page holds at most one <bails:head-items place=\"a\"/>; the first is at line 1, column 1",
+            ),
+            (
+                "<body><bails:head-items/></body>",
+                "<bails:head-items/> goes inside the <head>",
+            ),
+            (
+                "<head><bails:head-items>x</bails:head-items></head>",
+                "<bails:head-items/> holds nothing",
+            ),
+            (
+                "<bails:head-items place=\"1\"/>",
+                "the place `1` must start with a letter",
+            ),
+            ("<bails:head-items place/>", "the place `` must start with a letter"),
+            (
+                "<bails:head-items name=\"a\"/>",
+                "<bails:head-items/> takes only `place`, not `name`",
+            ),
+            (
+                "<div bails:id=\"x\"><bails:head-items place=\"a\"/></div>",
+                "<bails:head-items/> cannot be inside an element with a bails:id",
+            ),
+            (
+                "<bails:panel><bails:head-items place=\"a\"/></bails:panel>",
+                "<bails:head-items/> cannot be inside a <bails:panel>",
+            ),
+            (
+                "<bails:border><bails:head-items place=\"a\"/><bails:body/></bails:border>",
+                "<bails:head-items/> cannot be inside a <bails:border>",
+            ),
+            (
+                "<bails:fragment name=\"f\"><bails:head-items place=\"a\"/></bails:fragment>",
+                "<bails:head-items/> cannot be inside a <bails:fragment>",
+            ),
+            (
+                "<bails:enclosure><bails:head-items place=\"a\"/><i bails:id=\"x\"></i></bails:enclosure>",
+                "<bails:head-items/> cannot be inside an enclosure",
+            ),
+        ] {
+            let refused = refused(source);
+            assert!(refused.starts_with(message), "{source}: {refused}");
+        }
+    }
+
+    #[test]
     fn bad_bails_markup_is_refused() {
         assert!(refused(r#"<b bails:id="9a"></b>"#).starts_with("bails:id `9a` must start with a letter"));
         assert!(refused(r#"<b bails:id="a:b"></b>"#).starts_with("bails:id `a:b` must start"));
@@ -2954,8 +3180,8 @@ mod tests {
         assert_eq!(
             refused(r#"<bails:thing></bails:thing>"#),
             "unknown element <bails:thing>: Bails knows <bails:container>, <bails:message>, <bails:panel>, \
-             <bails:extend>, <bails:child>, <bails:border>, <bails:body>, <bails:head>, <bails:fragment>, \
-             <bails:enclosure> and <bails:remove>"
+             <bails:extend>, <bails:child>, <bails:border>, <bails:body>, <bails:head>, \
+             <bails:head-items>, <bails:fragment>, <bails:enclosure> and <bails:remove>"
         );
         assert_eq!(
             refused(r#"<bails:container>x</bails:container>"#),
