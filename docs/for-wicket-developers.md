@@ -2009,8 +2009,7 @@ page shows it in its own. Fluent's plurals and selectors, in the texts themselve
 development when a file changes, and in any mode with `App::reload_texts` ([above](#development-mode)). Where a Wicket
 page writes `<html lang>` itself, from `getLocale()`, Bails writes it on a page whose `<html>` has none: the request's
 language, and `dir="rtl"` for one written right to left (#252). How a `.properties` file becomes a `.ftl` one is in
-[Moving a Wicket application to Bails](migrating-from-wicket.md#texts); a tool that does it is part of
-[#35](https://github.com/reiern70/bails/issues/35), and not written yet.
+[Moving a Wicket application to Bails](migrating-from-wicket.md#texts), and `cargo bails-convert texts` does it (#35).
 
 ### Numbers, amounts and dates in the locale
 
@@ -2497,7 +2496,7 @@ Wicket Extensions' rating panel, captcha and thumbnail resource have no counterp
 - The session and the request cycle as sinks of events, as their `onEvent`: Bails' announcements reach the components,
   the page's root and the application; the lifecycle hooks of requests, pages, rendering, sessions and the application
   are `RequestListener`, `PageListener`, `ComponentListener`, `SessionListener` and `ApplicationListener` (#181).
-- Tools that convert the texts of a Wicket application, and write the skeleton of a page,
-  [#35](https://github.com/reiern70/bails/issues/35); `cargo bails-convert` converts the templates. [Moving a Wicket
-  application to Bails](migrating-from-wicket.md) does the rest by hand, page by page, with both applications side by
-  side.
+- A tool that writes the skeleton of a page from its Java class,
+  [#35](https://github.com/reiern70/bails/issues/35); `cargo bails-convert` converts the templates and the texts.
+  [Moving a Wicket application to Bails](migrating-from-wicket.md) does the rest by hand, page by page, with both
+  applications side by side.

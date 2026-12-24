@@ -2,16 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use bails_template::{html, template};
 
+use crate::files::{self, cannot, split, start, walk};
 use crate::java::Classes;
 use crate::{Note, markup, names};
-
-/// The folders that hold no sources.
-const SKIPPED: &[&str] = &["build", "node_modules", "target"];
 
 /// The templates of an application, converted.
 #[derive(Debug, Default)]
@@ -45,45 +42,72 @@ struct Found {
     source: Result<String, String>,
 }
 
+/// The Java classes and the templates of an application, as they are.
+pub(crate) struct Sources {
+    /// The classes.
+    pub classes: Classes,
+    /// The templates, by their paths without the extension.
+    pages: BTreeMap<String, Found>,
+    /// How many other `.html` files there are.
+    others: usize,
+}
+
+impl Sources {
+    /// Reads those in `folders`, and gives `other` each file that is neither, with its path in its folder.
+    pub fn read(
+        folders: &[PathBuf],
+        other: &mut impl FnMut(&Path, &str) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        let mut classes = Classes::default();
+        let mut pages = BTreeMap::new();
+        for folder in folders {
+            walk(folder, "", &mut |file, path| {
+                if let Some(path) = path.strip_suffix(".java") {
+                    // One that is no UTF-8 still says which class it extends.
+                    let source = fs::read(file).map_err(|e| cannot("read", file, &e))?;
+                    classes.add(path.to_owned(), &String::from_utf8_lossy(&source));
+                } else if let Some(path) = path.strip_suffix(".html") {
+                    let source = fs::read(file).map_err(|e| cannot("read", file, &e))?;
+                    let source = String::from_utf8(source).map_err(|_| "it is not UTF-8: convert it first".to_owned());
+                    let found = Found {
+                        file: file.to_owned(),
+                        source,
+                    };
+                    if let Some(first) = pages.insert(path.to_owned(), found) {
+                        return Err(format!(
+                            "{} and {} are one template",
+                            first.file.display(),
+                            file.display()
+                        ));
+                    }
+                } else {
+                    other(file, path)?;
+                }
+                Ok(())
+            })?;
+        }
+        let found = pages.len();
+        pages.retain(|path, page: &mut Found| {
+            has_class(&classes, path) || page.source.as_ref().map_or(true, |source| markup::has_wicket(source))
+        });
+        let others = found - pages.len();
+        Ok(Self { classes, pages, others })
+    }
+
+    /// The files of the templates, by the paths of their classes.
+    pub fn files(&self) -> Result<BTreeMap<String, String>, String> {
+        names_of(self.pages.keys())
+    }
+}
+
 /// Converts the templates in `folders`, whose Java classes are in any of them, beside the templates or not.
 ///
 /// # Errors
 ///
 /// When a folder cannot be read, or two templates have one name.
 pub fn convert(folders: &[PathBuf]) -> Result<Templates, String> {
-    let mut classes = Classes::default();
-    let mut pages = BTreeMap::new();
-    for folder in folders {
-        walk(folder, "", &mut |file, path| {
-            if let Some(path) = path.strip_suffix(".java") {
-                // One that is no UTF-8 still says which class it extends.
-                let source = fs::read(file).map_err(|e| cannot("read", file, &e))?;
-                classes.add(path.to_owned(), &String::from_utf8_lossy(&source));
-            } else if let Some(path) = path.strip_suffix(".html") {
-                let source = fs::read(file).map_err(|e| cannot("read", file, &e))?;
-                let source = String::from_utf8(source).map_err(|_| "it is not UTF-8: convert it first".to_owned());
-                let found = Found {
-                    file: file.to_owned(),
-                    source,
-                };
-                if let Some(first) = pages.insert(path.to_owned(), found) {
-                    return Err(format!(
-                        "{} and {} are one template",
-                        first.file.display(),
-                        file.display()
-                    ));
-                }
-            }
-            Ok(())
-        })?;
-    }
-
-    let found = pages.len();
-    pages.retain(|path, page| {
-        has_class(&classes, path) || page.source.as_ref().map_or(true, |source| markup::has_wicket(source))
-    });
-    let others = found - pages.len();
-    let files = files(pages.keys())?;
+    let Sources { classes, pages, others } = Sources::read(folders, &mut |_, _| Ok(()))?;
+    let files = names_of(pages.keys())?;
     let mut templates = Templates {
         others,
         ..Templates::default()
@@ -141,78 +165,23 @@ impl Templates {
     ///
     /// When a file is there, or cannot be written.
     pub fn save(&self, out: &Path) -> Result<(), String> {
-        let there = self.templates.iter().map(|template| out.join(&template.to));
-        if let Some(file) = there.into_iter().find(|file| file.symlink_metadata().is_ok()) {
-            return Err(format!("{} is already there: nothing was written", file.display()));
-        }
-        for template in &self.templates {
-            let file = out.join(&template.to);
-            if let Some(folder) = file.parent() {
-                fs::create_dir_all(folder).map_err(|e| cannot("write", folder, &e))?;
-            }
-            fs::File::create_new(&file)
-                .and_then(|mut new| new.write_all(template.html.as_bytes()))
-                .map_err(|e| cannot("write", &file, &e))?;
-        }
-        Ok(())
+        let files = self.templates.iter();
+        files::save(
+            out,
+            files.map(|template| (template.to.as_str(), template.html.as_str())),
+        )
     }
-}
-
-fn cannot(what: &str, file: &Path, e: &std::io::Error) -> String {
-    format!("cannot {what} {}: {e}", file.display())
-}
-
-fn start(message: String) -> Note {
-    Note {
-        line: 1,
-        column: 1,
-        message,
-    }
-}
-
-/// Gives `each` the files in `folder`, which is `path` in the folder the walk started from, and in the folders in it,
-/// but for hidden ones, those of [`SKIPPED`] and links.
-fn walk(folder: &Path, path: &str, each: &mut impl FnMut(&Path, &str) -> Result<(), String>) -> Result<(), String> {
-    let failed = |e: std::io::Error| cannot("read", folder, &e);
-    let mut entries = fs::read_dir(folder)
-        .map_err(failed)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(failed)?;
-    entries.sort_by_key(fs::DirEntry::file_name);
-    for entry in entries {
-        let name = entry.file_name();
-        let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else {
-            continue;
-        };
-        let path = if path.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{path}/{name}")
-        };
-        let kind = entry.file_type().map_err(failed)?;
-        if kind.is_file() {
-            each(&entry.path(), &path)?;
-        } else if kind.is_dir() && !SKIPPED.contains(&name) {
-            walk(&entry.path(), &path, each)?;
-        }
-    }
-    Ok(())
 }
 
 /// Whether the template at `path` has its class: its own file, or that of the class around it.
-fn has_class(classes: &Classes, path: &str) -> bool {
+pub(crate) fn has_class(classes: &Classes, path: &str) -> bool {
     let (folder, class) = split(path);
     let outer = class.split('$').next().unwrap_or(class);
     classes.has(path) || classes.has(&format!("{folder}{outer}"))
 }
 
-/// The folder of `path`, with its `/`, and its last part.
-fn split(path: &str) -> (&str, &str) {
-    path.split_at(path.rfind('/').map_or(0, |at| at + 1))
-}
-
 /// The template that the one at `path` is for a language, a style or a variation, as `Home` is of `Home_es`.
-fn base(path: &str, is_template: impl Fn(&str) -> bool) -> Option<&str> {
+pub(crate) fn base(path: &str, is_template: impl Fn(&str) -> bool) -> Option<&str> {
     let name = split(path).0.len();
     let ends = path[name..].rmatch_indices('_').map(|(at, _)| &path[..name + at]);
     ends.into_iter().find(|base| is_template(base))
@@ -220,7 +189,7 @@ fn base(path: &str, is_template: impl Fn(&str) -> bool) -> Option<&str> {
 
 /// The files of the templates at `paths`: in snake case, a page's without its `_page`, and without the folders they
 /// all share.
-fn files<'p>(paths: impl Iterator<Item = &'p String> + Clone) -> Result<BTreeMap<String, String>, String> {
+fn names_of<'p>(paths: impl Iterator<Item = &'p String> + Clone) -> Result<BTreeMap<String, String>, String> {
     let shared = paths.clone().map(|path| split(path).0).reduce(|shared, folder| {
         let same = shared
             .split_inclusive('/')
@@ -272,7 +241,7 @@ mod tests {
     #[test]
     fn files_lose_their_shared_folders_and_pages_their_suffix() {
         let paths = ["com/a/HomePage", "com/a/orders/OrderPage", "com/a/orders/OrderPanel"].map(str::to_owned);
-        let files = files(paths.iter()).unwrap();
+        let files = names_of(paths.iter()).unwrap();
         let files: Vec<&str> = files.values().map(String::as_str).collect();
         assert_eq!(files, ["home.html", "orders/order.html", "orders/order_panel.html"]);
     }
@@ -280,10 +249,14 @@ mod tests {
     #[test]
     fn a_page_keeps_its_suffix_when_another_template_has_its_name() {
         let paths = ["Order", "OrderPage"].map(str::to_owned);
-        let names: Vec<String> = files(paths.iter()).unwrap().into_values().collect();
+        let names: Vec<String> = names_of(paths.iter()).unwrap().into_values().collect();
         assert_eq!(names, ["order.html", "order_page.html"]);
         let paths = ["FooBar", "Foo_Bar"].map(str::to_owned);
-        assert!(files(paths.iter()).unwrap_err().contains("would both be foo_bar.html"));
+        assert!(
+            names_of(paths.iter())
+                .unwrap_err()
+                .contains("would both be foo_bar.html")
+        );
     }
 
     #[test]

@@ -259,23 +259,59 @@ command's [README](../crates/bails-convert/README.md) says the rest. What it doe
 
 ## Texts
 
+`cargo bails-convert` writes these too, given the same folders:
+
+```sh
+cargo bails-convert texts src/main/java src/main/resources              # says what it would do
+cargo bails-convert texts src/main/java src/main/resources --out texts  # writes the new texts
+```
+
+It reads `.properties` as Java does, `.utf8.properties` and `.properties.xml`, and lists what is left to do by hand,
+with the file, the line and the column, as a `ChoiceFormat` or markup in a text. What it does, by hand:
+
 `CustomerPage.properties` and `CustomerPage_es.properties` become `texts/en/customer.ftl` and
 `texts/es/customer.ftl`, named after the template `customer.html`; the texts of the application class become
-`texts/en.ftl` and `texts/es.ftl`.
+`texts/en.ftl` and `texts/es.ftl`. Bails finds a template's texts by its file's name alone, so two templates of one name
+in two folders, `orders/home.html` and `returns/home.html`, need another name for one of them.
 
 | In `.properties` | In Fluent |
 |---|---|
-| `form.name.Required=…` | `form-name-required = …`: a key has letters, digits, `-` and `_` |
+| `form.title=…` | `form-title = …`: a key has letters, digits, `-` and `_` |
+| `form.name.Required=…` | `form-name-required = …`: the messages of validators have [the names of Bails](#the-messages-of-validators) |
 | `Hello, ${name}` | `Hello, { $name }` |
+| `${address.city}` | `{ $address-city }`: the code gives the text an argument of that name |
 | `{0} of {1}` | `{ $shown } of { $total }`: every argument has a name |
 | `''` in a text with `{0}` | `'` |
 | `\u00f1` | `ñ`: the files are UTF-8 |
-| A line that ends in `\` | A new line, indented |
+| `\n` | A new line, indented |
+| A line that ends in `\` | One text with the next line, as Java reads it |
 | `{` as a character | `{"{"}` |
 | `ChoiceFormat` | A [selector](for-wicket-developers.md#texts-properties-and-fluent) |
 
 A text never holds markup in Bails: `<b>` in one shows as it is written. A test that calls `Texts::check` finds the keys
 one language has and another lacks.
+
+### The messages of validators
+
+What Wicket looks up by itself has another key in Bails, after the component's path or alone, and other names for its
+arguments: `${minimum}` and `${maximum}` are `$min` and `$max`. The converter writes them in the texts, and in the keys
+the templates name:
+
+| In Wicket | In Bails |
+|---|---|
+| `Required` | `required` |
+| `IConverter.Integer`, `.Long`; `.Double`, `.BigDecimal`; `.Date`, `.LocalDate` | `not-an-integer`; `not-a-number`; `not-a-date` |
+| `StringValidator.minimum`, `.maximum`, `.range` | `too-short`, `too-long`, `length-out-of-range` |
+| `RangeValidator.minimum`, `.maximum`, `.range`, and `DateValidator`'s | `too-small`, `too-large`, `out-of-range` |
+| `PatternValidator` | `no-match` |
+| `EmailAddressValidator`, `UrlValidator`, `CreditCardValidator` | `not-an-email`, `not-a-url`, `not-a-card-number` |
+| `EqualInputValidator`, `EqualPasswordInputValidator` | `not-equal`, with `$other`, the first field's label |
+| `null`, `nullValid` | `empty-choice` |
+| `uploadTooLarge`, `uploadSingleFileTooLarge`, `uploadTooManyFiles` | `form-files-too-large`, `file-too-large`, `form-too-many-files` |
+| `NavigatorLabel`, `datatable.no-records-found`, `PagingNavigator.next` | `table-rows`, `table-no-records`, `table-next` |
+
+`IConverter` alone, `StringValidator.exact` and the classes of a style sheet, as `Folder.CSS.open`, have no such key: the
+converter leaves them and says so.
 
 ## A page
 
