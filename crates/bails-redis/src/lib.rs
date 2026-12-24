@@ -82,7 +82,7 @@ use std::fmt;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bails::session::{Forgotten, SessionStore};
+use bails::session::{Forgotten, Replaced, SessionStore};
 use bails::state::{
     InstanceId, RENDER_SLOTS, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken,
     StoredState,
@@ -295,6 +295,19 @@ if last and tonumber(last) <= now then
     return 1
 end
 return 0
+",
+    )
+});
+
+/// Notes in the sessions' expiries when a session written in place of the one kept now expires (#1660), unless its entry
+/// went meanwhile with a session that was taken. KEYS: the sessions' expiries. ARGV: the session, and its time to live in
+/// milliseconds.
+static RENEW_EXPIRY: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r"
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+return redis.call('ZADD', KEYS[1], 'XX', now + tonumber(ARGV[2]), ARGV[1])
 ",
     )
 });
@@ -815,6 +828,44 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> SessionStore for RedisSe
                 forgotten.push_back(id.clone());
             }
             Ok(None)
+        })
+    }
+
+    fn replace<'a>(
+        &'a self,
+        id: &'a SessionId,
+        session: Bytes,
+        ttl: Duration,
+    ) -> BoxFuture<'a, bails::Result<Replaced>> {
+        Box::pin(async move {
+            let Some(keys) = self.store.session_keys(id) else {
+                return Ok(Replaced::Gone);
+            };
+            let failed = |error| Error::internal("the Redis store cannot save a session", error);
+            let mut connection = self.store.connection.clone();
+            // `XX`: only while the key is there, in one atomic step. No time to live is the shortest one, so the session
+            // is told of as one that expired.
+            let ttl = px(ttl);
+            let written: Option<String> = redis::cmd("SET")
+                .arg(format!("{keys}session"))
+                .arg(session.as_ref())
+                .arg("XX")
+                .arg("PX")
+                .arg(ttl)
+                .query_async(&mut connection)
+                .await
+                .map_err(failed)?;
+            if written.is_none() {
+                return Ok(Replaced::Gone);
+            }
+            let _: i64 = RENEW_EXPIRY
+                .key(self.expiries())
+                .arg(id.as_str())
+                .arg(ttl)
+                .invoke_async(&mut connection)
+                .await
+                .map_err(failed)?;
+            Ok(Replaced::Kept(None))
         })
     }
 

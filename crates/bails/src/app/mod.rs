@@ -3595,10 +3595,7 @@ impl Inner {
             exchange.session.cookies().clear();
             Vec::new()
         };
-        let sign_in = self
-            .sign_ins
-            .as_ref()
-            .and_then(|sign_ins| sign_ins.header(exchange.session.sign_in(), kept));
+        let keeps_sign_in = kept;
         let kept = kept && !(exchange.resource && exchange.new_session() && !signed_in);
         // The session listeners (#181) hear of a record the request found ended and took, whatever its answer.
         if !self.session_listeners.is_empty() {
@@ -3609,13 +3606,25 @@ impl Inner {
         }
         let closing = self.sessions.closing(&exchange.session.lock(), kept);
         let ended = closing.as_ref().ok().and_then(|closing| closing.ended().cloned());
-        let cookies = match closing {
-            Ok(closing) => self.sessions.close(closing, self.store.as_ref()).await.map(|closed| {
-                self.tell_closed(&closed.told, &exchange.parts.extensions);
-                closed.cookies
-            }),
+        let closed = match closing {
+            Ok(closing) => self.sessions.close(closing, self.store.as_ref()).await,
             Err(error) => Err(error),
         };
+        let closed = match (closed, &self.sign_ins) {
+            // A sign-in kept for a session that ended meanwhile would outlast the logout (#1660).
+            (Ok(closed), Some(sign_ins)) if closed.too_late => {
+                sign_ins.take_back(exchange.session.sign_in()).await.map(|()| closed)
+            }
+            (closed, _) => closed,
+        };
+        let sign_in = self
+            .sign_ins
+            .as_ref()
+            .and_then(|sign_ins| sign_ins.header(exchange.session.sign_in(), keeps_sign_in));
+        let cookies = closed.map(|closed| {
+            self.tell_closed(&closed.told, &exchange.parts.extensions);
+            closed.cookies
+        });
         if let (Some(ended), Ok(_)) = (ended, &cookies) {
             // A login or a logout ends the connections of the pages of the session's old id, on every server (#13).
             let key = SessionKey::new(security::session_key(&self.secret, &ended));
