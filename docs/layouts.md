@@ -227,6 +227,8 @@ code chooses one with a plain `if` on the state, in a `Box<dyn Component<S>>`:
 #[template("person.html")]
 pub struct PersonView;
 
+const PERSON: Handle = Handle::new();
+
 fn person(people: &People) -> Box<dyn Component<People>> {
     if people.editing {
         Box::new(person_view::Edit {
@@ -234,7 +236,7 @@ fn person(people: &People) -> Box<dyn Component<People>> {
                 name: TextField::new(lens!(People => name)),
                 save: Button::new(|people: &mut People, cx: &mut EventContext<'_>| {
                     people.editing = false;
-                    cx.add("person");
+                    cx.add(&PERSON);
                 }),
             }),
         })
@@ -243,19 +245,19 @@ fn person(people: &People) -> Box<dyn Component<People>> {
             name: Label::new(|people: &People| people.name.clone()),
             edit: Link::new(|people: &mut People, cx: &mut EventContext<'_>| {
                 people.editing = true;
-                cx.add("person");
+                cx.add(&PERSON);
             }),
         })
     }
 }
 
 fn build(people: &People) -> Box<dyn Component<People>> {
-    Box::new(PersonView { person: person(people) })
+    Box::new(PersonView { person: person(people).handle(PERSON) })
 }
 ```
 
 The tree is built from the state for each request, the answer of an event too, so an Ajax update of the slot,
-`cx.add("person")`, shows the other fragment. The fragment's components are below the slot's id, `person:form:name`,
+`cx.add(&PERSON)`, shows the other fragment. The fragment's components are below the slot's id, `person:form:name`,
 for events, Ajax updates and the tester, as a panel's.
 
 - A fragment is anywhere in the file, but inside an element with a `bails:id` or inside another fragment, outside
@@ -300,7 +302,7 @@ The ids an enclosure holds are not a level of their own: they belong to the leve
 not there, so its components are fields of the template's struct, and their paths do not name it. Enclosures nest, and
 sit inside elements with a `bails:id` and inside fragments.
 
-An Ajax update of the child alone, `cx.add("email")`, shows or hides the enclosure too:
+An Ajax update of the child alone, `cx.add(&email)`, shows or hides the enclosure too:
 
 - The attribute form's element carries an id, the one written in the template or the child's markup id followed by
   `~enclosure` (`bails-page:email~enclosure`), and the update replaces the whole element. A hidden one leaves a

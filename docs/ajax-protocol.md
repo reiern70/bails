@@ -872,7 +872,7 @@ call whose element names a listener that no script registered logs it, and goes 
 | Wicket | Bails |
 |---|---|
 | `AjaxRequestTarget.IListener` | `AjaxRequestListener` |
-| `onBeforeRespond(map, target)` | `on_before_respond(&self, cx)`, with `cx.updates()` and `cx.add(path)` |
+| `onBeforeRespond(map, target)` | `on_before_respond(&self, cx)`, with `cx.updates()` and `cx.add(&handle)` |
 | `onAfterRespond(map, response)` | `on_after_respond(&self, cx, answer)`, with `answer.append` |
 | `updateAjaxAttributes(behavior, attributes)` | `update_ajax_attributes(&self, cx, attributes)`, with `cx.event()` and `cx.path()` |
 | `AjaxRequestAttributes`, a behavior's `updateAjaxAttributes(attributes)` | `bails::ajax::AjaxAttributes`, `ComponentExt::ajax_attributes(events, attributes)`, and `RenderContext::set_ajax_attributes` for a component's own events |
