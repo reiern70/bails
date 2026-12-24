@@ -33,6 +33,7 @@ use crate::app::document::Outside;
 use crate::app::panics;
 use crate::app::routes::{Route, Routes};
 use crate::class_rules::ClassRules;
+use crate::code_urls::runs_code;
 use crate::form::{Feedback, FeedbackPanel, FormLimits, FormPart, FormRules, MessageText, PagePanels, no_panel_shows};
 use crate::given::{self, Gifts, Given};
 use crate::handle::Address;
@@ -3789,6 +3790,17 @@ impl<'r> RenderContext<'r> {
     ///
     /// These changes are the component's own; the behaviors added with [`ComponentExt`](crate::ComponentExt) apply
     /// after them, so they win.
+    ///
+    /// # URLs
+    ///
+    /// Escaping does not make a URL safe, so one that runs code is refused (#1673), also when it is
+    /// [appended](Self::append_attribute) or set by a behavior: `javascript:` and `vbscript:` in an `href`,
+    /// `xlink:href`, `src`, `action`, `formaction` or `data`, and in what an SVG animation writes; `data:` in the `src`
+    /// of a `<script>`, and one of HTML or XML in an `<iframe>`, `<frame>`, `<embed>` or `<object>`. It is an error of
+    /// kind [`Internal`](crate::ErrorKind::Internal) in [`Mode::Development`]; in production it is logged once and the
+    /// attribute left out. Any other URL is written as it is, of another site too: whether a user may link there is the
+    /// application's to check. So are the attributes that hold code and no URL, `on…`, `style` and `srcdoc`: give them
+    /// nothing that comes from outside.
     pub fn set_attribute(&mut self, name: impl Into<Cow<'static, str>>, value: &str) {
         self.change(name.into(), ChangeKind::Set(Some(escape(value))), false);
     }
@@ -4194,6 +4206,7 @@ impl<'r> RenderContext<'r> {
         if element.is("a") && name.is_some_and(|name| !name.eq_ignore_ascii_case("a")) {
             attributes.retain(|(name, _)| !LINK_ATTRIBUTES.iter().any(|link| name.eq_ignore_ascii_case(link)));
         }
+        self.leave_out_code_urls(name.unwrap_or(element.name()), markup, &mut attributes);
         if let Some((_, control)) = self.label.as_ref().filter(|(at, _)| *at == address(markup))
             && !attributes.iter().any(|(name, _)| name.eq_ignore_ascii_case("for"))
         {
@@ -4302,6 +4315,40 @@ impl<'r> RenderContext<'r> {
             self.out.push_raw(&lead);
         }
         Some(OpenTag { end, enctype })
+    }
+
+    /// Leaves out of `attributes`, the start tag of an `element` of `markup`, those the code gave a URL that runs code
+    /// (#1673). It fails the render in [`Mode::Development`], and is logged once in production. What the template alone
+    /// wrote stays, as it holds nothing read at runtime.
+    fn leave_out_code_urls(
+        &mut self,
+        element: &str,
+        markup: &Markup,
+        attributes: &mut Vec<(Cow<'static, str>, Option<Cow<'static, str>>)>,
+    ) {
+        attributes.retain(|(name, value)| {
+            let Some(Cow::Owned(value)) = value else {
+                return true;
+            };
+            if !runs_code(element, name, &unescape(value)) {
+                return true;
+            }
+            let problem = || {
+                format!(
+                    "the component `{}` writes a URL that runs code, as `javascript:`, into the `{name}` of its \
+                     <{element}>, at {}: check a URL that comes from outside, and run code from a listener",
+                    self.path,
+                    markup.location()
+                )
+            };
+            if self.mode == Mode::Development {
+                self.refused
+                    .get_or_insert_with(|| Error::new(ErrorKind::Internal, problem()));
+            } else {
+                warn_once("code URL", markup.location(), problem);
+            }
+            false
+        });
     }
 
     /// Leaves out of `attributes`, the start tag of `element`, the `value` its `bails:message-value`, `attribute`, wrote,

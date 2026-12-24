@@ -96,6 +96,9 @@ impl HtmlWriter {
     }
 
     /// Writes an attribute, ` name="value"`, with the value escaped. The name comes from code, never from input.
+    ///
+    /// It does not check a URL, as [`RenderContext::set_attribute`](crate::RenderContext::set_attribute) does: one
+    /// that comes from outside may be a `javascript:` one, which the caller refuses.
     pub fn attribute(&mut self, name: &str, value: &str) {
         self.html.push(' ');
         self.html.push_str(name);

@@ -2253,7 +2253,10 @@ Rust has no subclasses, so what Wicket does by overriding is done another way:
 - An anonymous subclass with `onClick()` is a closure: `Link::new(|state, cx| …)`.
 - An overridden `isVisible()` or `isEnabled()` is `.visible_when(…)` or `.enabled_when(…)` with a model, as the
   counter's `reset` above.
-- An overridden `onComponentTag` is `.set_attribute(…)`, `.append_attribute(…)` or `.remove_attribute(…)`.
+- An overridden `onComponentTag` is `.set_attribute(…)`, `.append_attribute(…)` or `.remove_attribute(…)`. Unlike
+  Wicket's, they write no URL that runs code (#1673), `javascript:` or `vbscript:` in an `href`, `src`, `action`,
+  `formaction` or `data`, nor a `data:` one of a script or of a frame's page: it fails the render while developing, and is
+  left out with a warning in production. Other URLs stay as given.
 - A factory method (`newLabel(id)`) is a function that returns `impl Component<S>`, or a field of a panel's struct
   filled with another component. `.with_<id>(…)` on the struct replaces one part of a ready-made panel.
 
