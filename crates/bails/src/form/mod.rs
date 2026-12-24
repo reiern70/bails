@@ -229,6 +229,8 @@
 //! | `required` | | Name is required. |
 //! | `not-an-integer` | `$example` | Name must be a whole number. |
 //! | `not-a-number` | `$example` | Name must be a number. |
+//! | `not-a-boolean` | `$example` | Name must be true or false. |
+//! | `not-a-character` | `$example` | Name must be a single character. |
 //! | `not-a-date` | `$example` | Name must be a date, such as 2026-12-31. |
 //! | `not-a-time` | `$example` | Name must be a time, such as 14:30. |
 //! | `not-a-date-time` | `$example` | Name must be a date and a time, such as 2026-12-31T14:30. |
