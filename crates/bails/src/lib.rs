@@ -5,7 +5,7 @@
 //! handler changes the state and names the components an Ajax answer re-renders:
 //!
 //! ```
-//! use bails::{App, Component, Label, Link, Page, PageContext, Result, template};
+//! use bails::{App, Component, ComponentExt, Handle, Label, Link, Page, PageContext, Result, template};
 //! use serde::{Deserialize, Serialize};
 //!
 //! // <p>Clicked <span class="count" bails:id="count">0</span> times.</p>
@@ -29,11 +29,12 @@
 //!     }
 //!
 //!     fn build(_state: &Counter) -> Box<dyn Component<Counter>> {
+//!         let count = Handle::new();
 //!         Box::new(CounterView {
-//!             count: Label::new(|counter: &Counter| counter.count),
-//!             increment: Link::new(|counter: &mut Counter, cx| {
+//!             count: Label::new(|counter: &Counter| counter.count).handle(count),
+//!             increment: Link::new(move |counter: &mut Counter, cx| {
 //!                 counter.count += 1;
-//!                 cx.add("count");
+//!                 cx.add(&count);
 //!             }),
 //!         })
 //!     }

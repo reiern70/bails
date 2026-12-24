@@ -20,9 +20,10 @@ Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `B
   the state, which is stored as the page's next version.
 - Over plain `POST`, the handler does nothing else, and the answer sends the browser to the page's next version, which
   it loads whole (post/redirect/get).
-- Over Ajax, the handler also adds the counter's panel to the answer (`cx.add("ajax")`), which then brings the panel
-  alone, rendered from the changed state, for the client to put in place of the old one. The rest of the page stays as
-  it is, and the browser's address still changes to the new version.
+- Over Ajax, the handler also adds the counter's panel to the answer (`cx.add(&AJAX)`), named by the `Handle` the
+  page gives it (`.handle(AJAX)`), so a rename or a move breaks nothing. The answer then brings the panel alone,
+  rendered from the changed state, for the client to put in place of the old one. The rest of the page stays as it is,
+  and the browser's address still changes to the new version.
 - Either way the page's URL names the version it shows: reloading shows the same numbers, and the back button the ones
   before. Without JavaScript, both counters work as the plain one.
 - A link enabled only while the state allows it (`enabled_when`).
