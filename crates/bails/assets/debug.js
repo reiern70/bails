@@ -37,11 +37,11 @@ return null;}
 const DEBUG_META='bails-debug';const BAR_CLASS='bails-debug-bar';const SHOWN=4;const HIDDEN='•••';const TOKEN=/([?&](?:s|t|k|mark|c)=)([^&#\s"'<>]*)/g;const LINK_KEY=/([?&]e=[^&#\s"'<>~%]*(?:~|%7[Ee]))([^&#\s"'<>]*)/g;function cut(token){return token.length>SHOWN?`${token.slice(0, SHOWN)}…`:token;}
 function cutTokens(text){return text.replace(TOKEN,(_,name,value)=>name+cut(value)).replace(LINK_KEY,(_,event,key)=>event+cut(key));}
 function shownFields(attrs){const document=attrs.element.ownerDocument;const form=attrs.f?document.getElementById(attrs.f):attrs.element.closest('form');return attrs.ep.map(({name,value})=>{if(name.startsWith('bails-')){return{name,value:cut(String(value))};}
-if(isPassword(form,name)){return{name,value:HIDDEN};}
+if(isPassword(form,name)||isPassword(attrs.element,name)){return{name,value:HIDDEN};}
 if(typeof Blob!=='undefined'&&value instanceof Blob){const named=value;return{name,value:`${named.name ?? 'file'} (${formatBytes(value.size)})`};}
 return{name,value};});}
-function isPassword(form,name){if(!form){return false;}
-for(const control of form.querySelectorAll('input')){if(control.type==='password'&&control.name===name){return true;}}
+function isPassword(around,name){if(!around){return false;}
+for(const control of[around,...around.querySelectorAll('input')]){if(control.localName==='input'&&control.type==='password'&&control.name===name){return true;}}
 return false;}
 function shownAnswer(answer){if(!isObject(answer)){return answer;}
 const shown={...answer};for(const key of['state','mark']){if(typeof shown[key]==='string'){shown[key]=cut(shown[key]);}}

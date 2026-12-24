@@ -635,6 +635,86 @@ describe('the fields a call sends', () => {
 		await server.answer();
 	});
 
+	test('with sr, those inside the element, without a form, as a form would send them but its files', async () => {
+		page(
+			'<input name="outside" value="x">' +
+				`<div id="filter" data-bails-on-input="/p?e=filter.input" ${ajax({ input: { sr: true } })}>` +
+				'<input type="hidden" name="bails-state" value="old"><input type="hidden" name="bails-token" value="old">' +
+				'<input id="name" name="name" value="Ana"><input value="unnamed"><input type="hidden" name="kind" value="a">' +
+				'<input type="password" name="secret" value="s3"><textarea name="note">Hi</textarea>' +
+				'<input type="checkbox" name="tag" value="1" checked><input type="checkbox" name="tag" value="2">' +
+				'<input type="checkbox" name="tag" value="3" checked>' +
+				'<input type="radio" name="size" value="S"><input type="radio" name="size" value="M" checked>' +
+				'<select name="city"><option>Rome</option><option selected>Oslo</option></select>' +
+				'<select name="many" multiple><option selected>1</option><option selected disabled>2</option>' +
+				'<optgroup disabled><option selected>3</option></optgroup><option selected>4</option></select>' +
+				'<input name="off" value="x" disabled><fieldset disabled><input name="off" value="x"></fieldset>' +
+				'<datalist><input name="off" value="x"></datalist><input type="file" name="photo">' +
+				'<input type="submit" name="off" value="x"><input type="image" name="off"><button name="off" value="x">Go</button></div>'
+		);
+
+		type('#name', 'Ann');
+
+		const sent = server.fields(0);
+		expect(sent).toEqual([
+			['name', 'Ann'],
+			['kind', 'a'],
+			['secret', 's3'],
+			['note', 'Hi'],
+			['tag', '1'],
+			['tag', '3'],
+			['size', 'M'],
+			['city', 'Oslo'],
+			['many', '1'],
+			['many', '4']
+		]);
+		await server.answer();
+
+		// A form around the same controls sends the same; jsdom's sends the disabled options too, which a browser's does not.
+		document.querySelectorAll('option[disabled], optgroup[disabled]').forEach((disabled) => disabled.remove());
+		const form = document.createElement('form');
+		const filter = document.getElementById('filter')!;
+		filter.replaceWith(form);
+		form.append(filter);
+		const own = [...new FormData(form)].filter(([name, value]) => typeof value === 'string' && !name.startsWith('bails-'));
+		expect(own).toEqual(sent);
+	});
+
+	test('with sr, a click sends them too, with its parameters after them, and a control alone sends itself', async () => {
+		page(
+			`<div id="row" data-bails-on-click="/p?e=row.click" ${ajax({ click: { sr: true, ep: [['row', '7']] } })}>` +
+				'<input name="qty" value="2"><b id="go">Go</b></div>' +
+				`<input id="alone" name="alone" value="1" data-bails-on-click="/p?e=alone.click" ${ajax({ click: { sr: true } })}>`
+		);
+
+		document.getElementById('go')!.click();
+		expect(server.fields(0)).toEqual([
+			['qty', '2'],
+			['row', '7']
+		]);
+		await server.answer();
+
+		document.getElementById('alone')!.click();
+		expect(server.fields(1)).toEqual([['alone', '1']]);
+		await server.answer();
+	});
+
+	test('with f and sr, the fields of the form around the element, and those inside it without a form', async () => {
+		const bar = `<div data-bails-on-input="/p?e=bar.input" ${ajax({ input: { f: true, sr: true } })}><input id="a" name="a" value=""></div>`;
+		page(`<form id="around"><input name="b" value="2">${bar}</form>`);
+		type('#a', '1');
+		expect(server.fields(0)).toEqual([
+			['b', '2'],
+			['a', '1']
+		]);
+		await server.answer();
+
+		page(bar);
+		type('#a', '1');
+		expect(server.fields(1)).toEqual([['a', '1']]);
+		await server.answer();
+	});
+
 	test('a check box of a group sends every box of its name that is checked, and a radio button its group’s', async () => {
 		page(
 			'<form id="order"><div id="toppings" data-bails-on-input="/p?e=toppings.input">' +

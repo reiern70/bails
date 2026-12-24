@@ -1143,7 +1143,7 @@ export class Client {
 			if (this.#leaving) {
 				return;
 			}
-			const request = this.#request(event, source, url, call.f);
+			const request = this.#request(event, source, url, call);
 			if (child) {
 				request.attrs.ep.push({ name: CHILD_FIELD, value: child.id });
 			}
@@ -1427,9 +1427,10 @@ export class Client {
 
 	/**
 	 * The request of `event` from `source` to `url`, with its fields: a submit's form's, or a changed control's; with
-	 * `whole`, the fields of the form `source` is in, or is, but its files, as a validating form's (#186).
+	 * `f`, the fields of the form `source` is in, or is, but its files, as a validating form's (#186); with `sr`, those
+	 * inside `source` when no form's go (#1595).
 	 */
-	#request(event: Event, source: Element, url: string, whole: boolean | string | undefined): Request {
+	#request(event: Event, source: Element, url: string, { f: whole, sr }: CallAttributes): Request {
 		if (event.type === 'submit' && typeof whole !== 'string') {
 			const form = isForm(event.target) ? event.target : source.closest('form');
 			if (form) {
@@ -1447,6 +1448,9 @@ export class Client {
 			const all = formFields(form, null);
 			const fields = named ? all : all.filter(([, value]) => typeof value === 'string');
 			return requestOf(url, source, event.type, fields, { form, control, cause: event });
+		}
+		if (sr) {
+			return requestOf(url, source, event.type, elementFields(source), { control, cause: event });
 		}
 		if (control) {
 			return requestOf(url, source, event.type, controlFields(control), { control, cause: event });
@@ -2933,7 +2937,7 @@ function callOf(element: Element, event: string): CallAttributes {
 		return {};
 	}
 	const call: CallAttributes = {};
-	const { ch, tr, pd, sp, rt, sel, ep, dep, f, i, nv, v, cu, bu } = own;
+	const { ch, tr, pd, sp, rt, sel, ep, dep, f, sr, i, nv, v, cu, bu } = own;
 	if (typeof ch === 'string') {
 		call.ch = ch;
 	}
@@ -2964,6 +2968,9 @@ function callOf(element: Element, event: string): CallAttributes {
 	}
 	if (f === true || (typeof f === 'string' && f !== '')) {
 		call.f = f;
+	}
+	if (sr === true) {
+		call.sr = true;
 	}
 	if (typeof i === 'string') {
 		call.i = i;
@@ -3234,6 +3241,30 @@ function formFields(form: HTMLFormElement, submitter: HTMLElement | null): Array
 	const button = submitter as HTMLButtonElement | null;
 	if (button?.name && !button.disabled) {
 		fields.push([button.name, button.value]);
+	}
+	return fields;
+}
+
+/** The fields of the controls inside `element`, itself among them, as a form would send them, but its files (#1595). */
+function elementFields(element: Element): Array<[string, string]> {
+	const fields: Array<[string, string]> = [];
+	for (const control of [element, ...element.querySelectorAll('input, select, textarea')]) {
+		if (!isNamedControl(control) || control.matches(':disabled') || control.closest('datalist')) {
+			continue;
+		}
+		const { name, type, value, checked } = control as HTMLInputElement;
+		if (name === STATE_FIELD || name === TOKEN_FIELD) {
+			continue;
+		}
+		if (control.localName === 'select') {
+			for (const option of (control as HTMLSelectElement).selectedOptions) {
+				if (!option.matches(':disabled')) {
+					fields.push([name, option.value]);
+				}
+			}
+		} else if (type === 'checkbox' || type === 'radio' ? checked : type !== 'file' && !isLinkOrButton(control)) {
+			fields.push([name, value]);
+		}
 	}
 	return fields;
 }

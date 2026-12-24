@@ -17,8 +17,9 @@ use crate::{RenderContext, Result as BailsResult};
 
 /// The attributes of the Ajax calls of an element's event (#186): its [channel](Channel), its [throttle](Throttle),
 /// whether the client prevents the browser's default action, how far the event goes, the call's timeout, the children
-/// whose events it takes, the parameters it sends besides the event's own, whether it sends the fields of its form, and
-/// the element that shows it is on its way. Each is the client's default while it is not set, and an element whose calls have none set gets no
+/// whose events it takes, the parameters it sends besides the event's own, whether it sends the fields of its form or
+/// of its element, and the element that shows it is on its way. Each is the client's default while it is not set, and
+/// an element whose calls have none set gets no
 /// [`AJAX_ATTRIBUTE`](super::AJAX_ATTRIBUTE).
 ///
 /// ```
@@ -64,6 +65,9 @@ pub struct AjaxAttributes {
     /// Whether the calls send the fields of the form the element is in, or is, as a submit would but without its files.
     /// See [`form_fields`](Self::form_fields).
     pub form_fields: bool,
+    /// Whether the calls send the fields inside the element, without a form. See
+    /// [`element_fields`](Self::element_fields).
+    pub element_fields: bool,
     /// The id of the `<form>` whose fields the calls send, its files too (#1154): they submit it.
     pub(crate) submits: Option<String>,
     /// The id of the element that shows the calls wait or are on their way, in place of the page's veil. See
@@ -242,6 +246,26 @@ impl AjaxAttributes {
         self
     }
 
+    /// The calls send the fields inside the element, or its own when it is a control, as a form around them would but
+    /// without its files (#1595): a filter bar or a row of inputs needs no `<form>`. As a form's, a disabled control, a
+    /// box that is not checked and a button send nothing, and a password goes as any other field. The handler reads
+    /// them as those of [`form_fields`](Self::form_fields), or from
+    /// [`EventContext::params`](crate::EventContext::params), under the controls' names, and they
+    /// count against the same limit of the request's body.
+    ///
+    /// Where a form's fields go, in a submit or with `form_fields` inside a form, they go in place of these.
+    ///
+    /// ```
+    /// use bails::ajax::AjaxAttributes;
+    ///
+    /// // On the element around the controls of a filter, with the handler of its `change`.
+    /// let filter = AjaxAttributes::new().element_fields();
+    /// ```
+    pub fn element_fields(mut self) -> Self {
+        self.element_fields = true;
+        self
+    }
+
     /// The element of the id `id`, rendered with `hidden`, shows the calls wait or are on their way, in place of the
     /// page's veil: the client takes its `hidden` away from the moment a call is queued until it is done, and puts it
     /// back, and marks the call's element `aria-busy="true"` meanwhile. As a spinner next to a button that saves, while
@@ -400,6 +424,7 @@ impl AjaxAttributes {
             }
         }
         self.form_fields |= other.form_fields;
+        self.element_fields |= other.element_fields;
         if other.submits.is_some() {
             self.submits.clone_from(&other.submits);
         }
@@ -426,7 +451,7 @@ impl AjaxAttributes {
 
 impl Serialize for AjaxAttributes {
     /// The short names of the client's `attrs`, after Wicket's: `ch`, `tr`, `pd`, `sp`, `rt`, `sel`, `ep` (a list of
-    /// pairs of a name and a value), `dep`, `f`, `i`, `nv`, `v`, `cu` and `bu`; an attribute at the client's default is left out.
+    /// pairs of a name and a value), `dep`, `f`, `sr`, `i`, `nv`, `v`, `cu` and `bu`; an attribute at the client's default is left out.
     fn serialize<Z: Serializer>(&self, serializer: Z) -> Result<Z::Ok, Z::Error> {
         let mut map = serializer.serialize_map(None)?;
         if let Some(channel) = &self.channel {
@@ -457,6 +482,9 @@ impl Serialize for AjaxAttributes {
             map.serialize_entry("f", form)?;
         } else if self.form_fields {
             map.serialize_entry("f", &true)?;
+        }
+        if self.element_fields {
+            map.serialize_entry("sr", &true)?;
         }
         if let Some(indicator) = &self.indicator {
             map.serialize_entry("i", indicator)?;
@@ -784,6 +812,15 @@ mod tests {
         let mut merged = AjaxAttributes::new().form_fields();
         merged.merge(&AjaxAttributes::new().timeout(Duration::from_secs(1)));
         assert!(merged.form_fields, "a merge does not take it away");
+    }
+
+    #[test]
+    fn writes_that_the_calls_send_the_fields_of_their_element() {
+        assert_eq!(json(&AjaxAttributes::new().element_fields()), r#"{"sr":true}"#);
+        let mut merged = AjaxAttributes::new();
+        merged.merge(&AjaxAttributes::new().element_fields());
+        merged.merge(&AjaxAttributes::new());
+        assert!(merged.element_fields, "a merge sets it and does not take it away");
     }
 
     #[test]
