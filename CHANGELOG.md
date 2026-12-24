@@ -14,6 +14,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   long as something waited for it, the access rule was not asked again, so it kept getting pushes after its right was
   taken away or its session ended. While a check is on its way, what waits stays; a session that is gone gets nothing of
   it.
+- **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and
+  `TableRows::load_for_event` answers it for a data table, so a sort or a search reads the rows once. Components that
+  load nothing are no longer walked for loaders.
 - `bails-convert`: the command `cargo bails-convert templates` converts the HTML templates of a Wicket application, and
   lists what is left to do by hand (#35). `docs/converting-an-application.md` converts a small application with it, step
   by step.

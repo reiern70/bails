@@ -4,7 +4,8 @@
 //! render; an event that updates no row builds them once after it, for the hooks, since its version keeps the paths of
 //! the components that hear (#842), so nothing is walked before it. A list whose rows
 //! are of [deaf](bails::Component::deaf) types is not walked for the hooks: made, it builds its rows twice, and an event
-//! that updates no row builds none. A walk more fails here, before a release shows it in the benchmarks (#844).
+//! that updates no row builds none. Nor is one whose rows are of [loadless](bails::Component::loadless) types walked for
+//! what they load (#1655): made, it builds them for its render alone. A walk more fails here, before a release shows it in the benchmarks (#844).
 
 mod common;
 
@@ -141,19 +142,19 @@ async fn rows_that_hear_their_presence_are_built_as_often_and_initialized_once()
     }
 }
 
-/// The loaders of an event reach its target with `child()` (#851): a click on a row builds that row, not the list's.
+/// An event reaches its target with `child()` (#851): a click on a row builds that row, not the list's.
 #[tokio::test]
 async fn a_click_on_a_row_builds_that_row_alone() {
     let mut tester = list_page::<LINKS>().await;
-    assert_eq!(counted::<LINKS>(), (2 * ROWS, 0), "made");
+    assert_eq!(
+        counted::<LINKS>(),
+        (ROWS, 0),
+        "made: they hear nothing and load nothing"
+    );
 
     tester.click("rows:7:name").await;
     tester.assert_updated("clicks");
-    assert_eq!(
-        counted::<LINKS>(),
-        (3, 0),
-        "an event: to locate the row, load and dispatch"
-    );
+    assert_eq!(counted::<LINKS>(), (2, 0), "an event: to locate the row and dispatch");
 }
 
 /// What types say they hear nothing (#842): Bails' components without hooks, what a template's structs, containers and
@@ -187,6 +188,44 @@ fn a_type_is_deaf_when_it_and_what_it_holds_hear_nothing() {
     assert!(!deaf(&bails::Container::new(walks_view::Rows { name: boxed() })));
     let list = ListView::new(Constant(vec![1, 2]), move |_: usize| walks_view::Rows { name: label() });
     assert!(deaf(&list) && list.is_deaf());
+    assert!(list.is_loadless());
     let list = ListView::new(Constant(vec![1, 2]), move |_: usize| walks_view::Rows { name: boxed() });
     assert!(!deaf(&list) && !list.is_deaf());
+}
+
+/// What types say they load nothing (#1655): Bails' components, and what holds only them; a `Decorated` knows it of
+/// itself alone, and a box does not say, nor a lazy panel, whose content loads in its own request.
+#[test]
+fn a_component_is_loadless_when_it_and_what_it_holds_declare_no_loaders() {
+    #[derive(Clone)]
+    struct Nothing;
+    impl bails::load::Loader<Clicks> for Nothing {
+        type Key = ();
+        type Value = ();
+
+        fn key(&self, _clicks: &Clicks) {}
+
+        async fn load(&self, _key: &(), _cx: &PageContext<'_>) -> Result<()> {
+            Ok(())
+        }
+    }
+    fn loadless<C: Component<Clicks>>(component: &C) -> (bool, bool) {
+        (C::loadless(), component.is_loadless())
+    }
+    let label = || Label::new(Constant(1));
+
+    assert_eq!(loadless(&label()), (true, true));
+    assert_eq!(loadless(&label().with_markup_id()), (false, true));
+    assert_eq!(loadless(&label().loads(Nothing)), (false, false));
+    let boxed: Box<dyn Component<Clicks>> = Box::new(label());
+    assert_eq!(loadless(&boxed), (false, true));
+    let boxed: Box<dyn Component<Clicks>> = Box::new(label().loads(Nothing));
+    assert_eq!(loadless(&boxed), (false, false));
+    assert_eq!(loadless(&bails::LazyPanel::new(label())), (false, false));
+    let rows = bails::Container::new(walks_view::Rows { name: label() });
+    assert_eq!(loadless(&rows), (true, true));
+    let rows = bails::Container::new(walks_view::Rows {
+        name: label().loads(Nothing),
+    });
+    assert_eq!(loadless(&rows), (false, false));
 }

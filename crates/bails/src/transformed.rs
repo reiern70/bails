@@ -65,6 +65,14 @@ where
         <C as Children<S>>::all_deaf()
     }
 
+    fn loadless() -> bool {
+        <C as Children<S>>::all_loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        <C as Children<S>>::all_loadless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a Transformed")?;
         cx.open_tag(markup);
