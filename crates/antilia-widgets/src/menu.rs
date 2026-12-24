@@ -271,8 +271,10 @@ pub struct MenuItem<S> {
     icon: Option<MenuIcon>,
     tooltip: Option<Cow<'static, str>>,
     label: Option<TextModel<S>>,
-    visible: Option<Flag<S>>,
-    enabled: Option<Flag<S>>,
+    /// It shows while all of these say so (#1718).
+    visible: Vec<Flag<S>>,
+    /// The user may choose it while all of these say so (#1718).
+    enabled: Vec<Flag<S>>,
     current: Option<Flag<S>>,
 }
 
@@ -337,8 +339,8 @@ impl<S> MenuItem<S> {
             icon: None,
             tooltip: None,
             label: None,
-            visible: None,
-            enabled: None,
+            visible: Vec::new(),
+            enabled: Vec::new(),
             current: None,
         }
     }
@@ -425,16 +427,16 @@ impl<S> MenuItem<S> {
         self
     }
 
-    /// The same item, shown only while `visible` gives `true`.
+    /// The same item, shown only while `visible` gives `true`. With more than one, it is shown while all of them do.
     pub fn visible_when(mut self, visible: impl Model<S, Value = bool> + 'static) -> Self {
-        self.visible = Some(Box::new(visible));
+        self.visible.push(Box::new(visible));
         self
     }
 
     /// The same item, which the user may choose only while `enabled` gives `true`: else it shows, dimmed, and does
-    /// nothing.
+    /// nothing. With more than one, they may while all of them do.
     pub fn enabled_when(mut self, enabled: impl Model<S, Value = bool> + 'static) -> Self {
-        self.enabled = Some(Box::new(enabled));
+        self.enabled.push(Box::new(enabled));
         self
     }
 
@@ -450,11 +452,11 @@ impl<S> MenuItem<S> {
     }
 
     fn is_visible(&self, state: &S) -> bool {
-        self.visible.as_ref().is_none_or(|visible| visible.get(state))
+        self.visible.iter().all(|visible| visible.get(state))
     }
 
     fn is_enabled(&self, state: &S) -> bool {
-        self.enabled.as_ref().is_none_or(|enabled| enabled.get(state))
+        self.enabled.iter().all(|enabled| enabled.get(state))
     }
 
     /// Adds the item's key, and those of its submenu's items, to `keys`.
@@ -1243,6 +1245,27 @@ mod tests {
             child.component().is_visible(&state),
             child.component().is_enabled(&state),
         ))
+    }
+
+    /// A second rule does not take the place of the first (#1718).
+    #[test]
+    fn an_item_is_shown_and_enabled_while_all_its_rules_say_so() {
+        let menu = Menu::new()
+            .item(
+                MenuItem::event("shown", |_: &mut (bool, bool), _| {})
+                    .visible_when(|state: &(bool, bool)| state.0)
+                    .visible_when(|state: &(bool, bool)| state.1),
+            )
+            .item(
+                MenuItem::event("enabled", |_: &mut (bool, bool), _| {})
+                    .enabled_when(|state: &(bool, bool)| state.0)
+                    .enabled_when(|state: &(bool, bool)| state.1),
+            );
+        for state in [(false, false), (false, true), (true, false), (true, true)] {
+            let all = state.0 && state.1;
+            assert_eq!(child(&menu, "shown", state), Some((all, true)), "{state:?}");
+            assert_eq!(child(&menu, "enabled", state), Some((true, all)), "{state:?}");
+        }
     }
 
     #[test]
