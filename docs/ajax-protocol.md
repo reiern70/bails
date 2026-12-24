@@ -24,14 +24,34 @@ the browser download without leaving the page (#179). The names are constants in
 - A link's `href` and a form's `action` and hidden token fields are for a browser without the client (see
   [Pages without the client](#pages-without-the-client)); the client keeps them at the page's version.
 - The client listens on the document, so the page needs no inline JavaScript and works under a strict Content Security
-  Policy. It listens for `click`, `dblclick`, `change`, `input`, `submit`, `reset`, `keydown`, `keyup`, `focusin`,
+  Policy. It always listens for `click`, `dblclick`, `change`, `input`, `submit`, `reset`, `keydown`, `keyup`, `focusin`,
   `focusout`, `mousedown`, `mouseup`, `mouseover`, `mouseout`, `contextmenu`, `copy`, `cut` and `paste`, which bubble:
   for one of those it takes the closest element, from the event's target up, with that event's attribute; for a
   `submit`, from the button that submitted the form, when the form holds it. It listens, while they are captured, for
   `focus`, `blur`, `mouseenter` and `mouseleave`, which do not bubble: for one of those it takes the event's target, when
   it has the attribute (#186). It prevents the browser's default action for `click` on links and buttons and for
-  `submit` on forms. It does not listen for the browser's `select` and `close`, nor for any other event: scripts fire
-  events of those names, as the widgets' `select` of a tab and `close` of a dialog.
+  `submit` on forms.
+- For any other event the client listens only where an element asks (#1605): the element has `data-bails-listens`, the
+  names of those events with a space between them, beside the attribute of each:
+
+  ```html
+  <details data-bails-listens="toggle" data-bails-on-toggle="/orders?e=more.toggle">
+  ```
+
+  - The event comes from the browser, or from a script's `dispatchEvent`, and its name counts with its case. One that
+    bubbles goes from the closest element, from the event's target up, that names it; one that does not, from the
+    target alone.
+  - It is sent also when a script prevented its default action, as a script that accepts a `drop` must. The events the
+    client always listens for are not.
+  - The client follows the names as answers change the page: it listens for an event while an element names it.
+  - Its listeners of `wheel`, `mousewheel`, `touchstart` and `touchmove` are passive, unless an element's calls have
+    `pd` for that event.
+  - The server gives `drag`, `dragover`, `mousemove`, `pointermove`, `pointerrawupdate`, `progress`, `resize`, `scroll`,
+    `selectionchange`, `timeupdate`, `touchmove` and `wheel`, which a browser sends many times a second, a throttle of
+    200 ms, the `tr` below, unless the component gives them one of its own.
+  - An element that has an event's attribute and does not name the event leaves it to a script, which fires it with
+    `Bails.fire`, as the widgets' `select` of a tab and `close` of a dialog: the browser's event of the same name is
+    not sent. `AjaxAttributes::fired_by_script` asks for that.
 - An element whose calls have attributes (#186) has `data-bails-ajax`: JSON of an object that holds, under each event's
   name, those of the event's calls that are not at the client's default, with the short names of the call's `attrs`
   (see [The page's scripts'](#the-pages-scripts)): data, never code.
@@ -830,13 +850,13 @@ call whose element names a listener that no script registered logs it, and goes 
 | `AjaxLink`, `AjaxFallbackLink` | `Link`: its click goes by Ajax, and without the client the browser follows its `href` |
 | `AjaxButton`, `AjaxFallbackButton`, `AjaxSubmitLink`, `AjaxFormSubmitBehavior` | a `Button` in a `Form`: the form's submit goes by Ajax, with `Form::on_submit` and `Form::on_error`; without the client the browser posts the form |
 | `AjaxFormComponentUpdatingBehavior`, its `onUpdate` and `onError` | `ComponentExt::on_update(event, handler)` and `on_update_error(handler)` |
-| `AbstractDefaultAjaxBehavior`, its `getCallbackUrl()` and `respond(target)` | `ComponentExt::on(event, handler)`: the element's `data-bails-on-<event>` holds the URL, and a script sends an event the browser does not have with `Bails.fire(element, event, fields)` |
+| `AbstractDefaultAjaxBehavior`, its `getCallbackUrl()` and `respond(target)` | `ComponentExt::on(event, handler)`: the element's `data-bails-on-<event>` holds the URL, and a script sends an event of its own with `Bails.fire(element, event, fields)` |
 | `setMultipart(true)`; `attrs.mp` | none needed: a submit whose form has a field that takes files goes as `multipart/form-data`, by itself |
 | `attrs.sc`, the component that submitted | the button's name and value among the fields, as the browser sends them, which the form finds its button by |
 | `setWicketAjaxResponse(false)`; `attrs.wr` | none: every event's answer is the JSON above, and a `Resource` answers anything else, at a URL of its own |
 | `AjaxNewWindowNotifyingBehavior` | none yet: a page opened in a second tab is #180 |
 | `AjaxPreventSubmitBehavior` | none: the page's script stops the Enter key in the field, as the behavior's own script does |
-| `AjaxEventBehavior("click keyup")` | `.on("click keyup", …)`, with `EventContext::event()`; the events the client hears are listed in [Markup](#markup) |
+| `AjaxEventBehavior("click keyup")` | `.on("click keyup", …)`, with `EventContext::event()`; any event's name will do, as [Markup](#markup) says |
 | `setMethod(Method.GET)`; `attrs.m` | none: every event is a `POST`, whose body holds the request token, which never goes into a URL, where logs, the history and the `Referer` would keep it; an event changes the state, which a `GET` must not. A component's resource (#27) answers a `GET` for what only reads |
 | `setAsynchronous(false)`; `attrs.async` | none: a synchronous request freezes the page until its answer, and browsers deprecate it. A call that must come before the next one already does: the queue sends one at a time |
 | `setDataType(type)`; `attrs.dt` | none: every answer is the JSON above |
@@ -1222,7 +1242,7 @@ Only an `<a>` works so: a `Link` on another element has no URL to follow.
 These send events only through the client, and do nothing without it:
 
 - Ajax behaviors (`ComponentExt::on`) on events other than a link's click and a form's submit: `change`, `input`,
-  `dblclick`, keys and focus; and a field's change (`ComponentExt::on_update`).
+  `dblclick`, keys, focus and any other; and a field's change (`ComponentExt::on_update`).
 - Events a script fires with `Bails.fire`, such as a data table's row actions (#62), and the widgets that draw
   themselves in the browser (`data-bails-widget`, #23).
 - Pushes (#13) and the WebSocket (#14): their connections, the `push` events they fire, and the events the client
