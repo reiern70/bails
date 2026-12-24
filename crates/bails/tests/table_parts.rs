@@ -1,5 +1,5 @@
 //! What an application adds to the data table's own markup (#1389): the attributes of its rows and cells, toolbars and
-//! headers of its components, and a caption.
+//! headers of its components, a caption, and the attributes of its columns (#1597).
 
 use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::table::{
@@ -84,17 +84,20 @@ struct Total;
 #[template("templates/invoices_header.html")]
 struct PickHeader;
 
-/// The attribute the page of a test gives its rows.
+/// The attribute the page of a test gives its rows, and the one it gives its last column.
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Start {
     #[serde(default)]
     attribute: String,
+    #[serde(default)]
+    col: String,
 }
 
 #[derive(Default, Serialize, Deserialize)]
 struct Shown {
     invoices: TableState,
     attribute: String,
+    col: String,
     raised: u32,
     picked: String,
 }
@@ -115,6 +118,7 @@ impl DataPage for InvoicesPage {
     async fn init(start: Start, _: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
             attribute: start.attribute,
+            col: start.col,
             ..Shown::default()
         })
     }
@@ -127,6 +131,10 @@ impl DataPage for InvoicesPage {
 
     fn build(page: &View) -> Box<dyn Component<View>> {
         let attribute = page.attribute.clone();
+        let last = match page.col.as_str() {
+            "" => TagAttributes::new(),
+            name => TagAttributes::new().attribute(name.to_owned(), "2"),
+        };
         let table = DataTable::new(InState(lens!(Shown => invoices)), |page: &View| &page.data().invoices)
             .caption(Label::new(|page: &View| {
                 Text::new("caption").with("count", page.data().invoices.count())
@@ -146,6 +154,7 @@ impl DataPage for InvoicesPage {
             .column(
                 PropertyColumn::new("amount", |invoice: &Invoice| invoice.amount)
                     .class("money")
+                    .col_attributes(TagAttributes::new().class("narrow").attribute("title", "\"><b>"))
                     .sortable("amount")
                     .header_component(Label::new(|page: &View| format!("Amount +{}", page.raised)))
                     .cell_attributes(|invoice: &Invoice| {
@@ -155,14 +164,14 @@ impl DataPage for InvoicesPage {
                     }),
             )
             .column(
-                PanelColumn::new("pick", |invoice: &Invoice| Label::new(Constant(invoice.id))).header_component(
-                    PickHeader {
+                PanelColumn::new("pick", |invoice: &Invoice| Label::new(Constant(invoice.id)))
+                    .header_component(PickHeader {
                         all: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
                             page.picked = "all".into();
                             cx.add("picked");
                         }),
-                    },
-                ),
+                    })
+                    .col_attributes(last),
             )
             .top_toolbar_before(
                 Toolbar::Headers,
@@ -223,11 +232,14 @@ async fn a_row_and_its_cells_get_the_attributes_of_its_data() {
 async fn an_attribute_that_is_code_or_bails_own_fails_the_render() {
     for name in ["onclick", "style", "id", "data-bails-on-click", "a b"] {
         let mut tester = tester();
-        let start = Start { attribute: name.into() };
+        let start = Start {
+            attribute: name.into(),
+            ..Start::default()
+        };
         tester.start::<InvoicesPage>(start).await;
         tester
             .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
-            .assert_contains("a row or a cell of a DataTable takes no attribute");
+            .assert_contains("a row, a cell or a column of a DataTable takes no attribute");
     }
 }
 
@@ -244,6 +256,7 @@ async fn the_caption_comes_first_and_the_toolbars_in_the_order_given() {
     let at = |text: &str| html.find(text).unwrap_or_else(|| panic!("no {text}: {html}"));
     let order = [
         at("<caption"),
+        at("<colgroup"),
         at("<thead"),
         at("bails:path=\"invoices:top:toolbar0\""),
         at("bails:path=\"invoices:top:headers\""),
@@ -281,4 +294,33 @@ async fn a_header_made_of_a_component_still_sorts_the_rows() {
         .assert_contains("aria-sort=\"ascending\"")
         .assert_attribute("invoices:rows:3", "class", "odd")
         .assert_attribute("invoices:rows:2", "class", "even large");
+}
+
+#[tokio::test]
+async fn the_colgroup_has_a_col_for_each_column() {
+    let mut tester = tester();
+    tester.start::<InvoicesPage>(Start::default()).await;
+    let colgroup = "<colgroup><col><col class=\"narrow\" title=\"&quot;&gt;&lt;b&gt;\"><col></colgroup>";
+    tester.assert_contains(colgroup);
+
+    tester.click("invoices:bottom:toolbar0:raise").await;
+    tester.assert_updated("invoices").assert_contains(colgroup);
+}
+
+#[tokio::test]
+async fn a_col_takes_no_style_and_no_span() {
+    for (name, why) in [
+        ("style", "a row, a cell or a column of a DataTable takes no attribute"),
+        ("span", "takes no `span`"),
+    ] {
+        let mut tester = tester();
+        let start = Start {
+            col: name.into(),
+            ..Start::default()
+        };
+        tester.start::<InvoicesPage>(start).await;
+        tester
+            .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+            .assert_contains(why);
+    }
 }

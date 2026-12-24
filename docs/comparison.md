@@ -199,7 +199,7 @@ address: address_panel().with_city(Link::new(|order: &mut Order, _| order.choosi
 In Wicket the author offers a part by writing a factory method for it; here every part is offered, as long as the
 function returns the panel's struct and not `impl Component<S>`, which hides its parts. The components inside an element
 with a `bails:id` of its own have a struct with the same methods, and are replaced by giving that element's component
-anew.
+anew. [Reusing components](reusing-components.md) shows each way at length.
 
 ### Texts
 

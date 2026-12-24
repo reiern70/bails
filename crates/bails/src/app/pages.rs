@@ -51,6 +51,7 @@ use crate::handle::{Address, Handle};
 use crate::head::WrittenHead;
 use crate::hooks::{Kept, Seen};
 use crate::html_attributes::{self, HtmlAttributes, Value};
+use crate::inspect::Inspector;
 use crate::lifecycle::{EventInfo, PageInfo, PageListener, PageStart, Rendered, ask_pages, tell_pages};
 use crate::load::Focus;
 use crate::push::{MARK_META, PUSH_ATTRIBUTE, Topic};
@@ -939,7 +940,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             .await?;
             let pushed = PushPage::of::<P>(&app.routes, route, &page.state)?;
             let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance, pushed, false)?;
-            let recording = recording(app);
+            let recording = inspecting(app, exchange);
             let rendering = Rendering {
                 mode: app.mode,
                 urls: &urls,
@@ -984,6 +985,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if let Some(download) = &download {
                 answer.download = Some(app.download_order(exchange, key.instance, download, &base, token.as_str())?);
             }
+            inspect::<P>(exchange, &page.state, recording.as_ref());
             // What the debug bar shows of the page now, in development alone (#184).
             if app.debug.is_some_and(|aids| aids.bar) {
                 answer.debug = Some(debug_sizes(exchange, size, made.1));
@@ -2608,7 +2610,7 @@ fn draw<P: DataPage>(
     let kept = urls.kept();
     let context = PageContext::new(exchange, &app.routes, P::template());
     let panels = Panels::of_page(root.as_ref(), page, (context.locale().clone(), context.style()));
-    let recording = recording(app);
+    let recording = inspecting(app, exchange);
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, urls.events())
         .with_recording(recording.as_ref())
         .with_poll(app.poll_interval)
@@ -2668,6 +2670,7 @@ fn draw<P: DataPage>(
     if app.noscript_notice {
         html = noscript::with_notice(html, &noscript::notice(&exchange.texts, &exchange.language));
     }
+    inspect::<P>(exchange, &page.state, recording.as_ref());
     // The development aids (#184), never in production.
     let debug = app.debug.map(|aids| {
         let figures = match aids.bar {
@@ -2675,7 +2678,7 @@ fn draw<P: DataPage>(
             false => Vec::new(),
         };
         let sizes = debug_sizes(exchange, size, at.1);
-        let rendered = recording.map(Recording::into_render);
+        let rendered = recording.filter(|_| aids.bar).map(Recording::into_render);
         aids.markup(sizes, &figures, rendered.as_ref(), exchange.nonce(), app.base.as_ref())
     });
     let html = with_meta(
@@ -2754,6 +2757,19 @@ fn tab_metas<P: 'static>(
 /// The recording of a render for the debug bar's panel (#1394); `None` without the bar.
 fn recording(app: &Inner) -> Option<Recording> {
     app.debug.is_some_and(|aids| aids.bar).then(Recording::default)
+}
+
+/// The recording of a render for the debug bar's panel, or for a test's [`Inspector`] (#1599); `None` without either.
+fn inspecting(app: &Inner, exchange: &Exchange) -> Option<Recording> {
+    let inspected = exchange.parts.extensions.get::<Inspector>().is_some();
+    recording(app).or_else(|| inspected.then(Recording::default))
+}
+
+/// Tells the request's [`Inspector`], if any, the page's `state` and what was rendered of it (#1599).
+fn inspect<P: DataPage>(exchange: &Exchange, state: &P::State, recording: Option<&Recording>) {
+    if let (Some(inspector), Some(recording)) = (exchange.parts.extensions.get::<Inspector>(), recording) {
+        inspector.put::<P>(state, recording.components());
+    }
 }
 
 /// What the debug bar of an application in development shows of the page (#184): its version `version`, kept in `size`

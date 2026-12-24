@@ -55,6 +55,13 @@ pub trait Column<S, R>: Send + Sync {
         TagAttributes::new()
     }
 
+    /// The classes and attributes of the column's `<col>` (#1597), such as a class that gives it a width; none by
+    /// default. The table writes its `<colgroup>`, with a `<col>` for each column, when one of them has any. A `span`
+    /// fails the render: each `<col>` is of one column.
+    fn col_attributes(&self) -> TagAttributes {
+        TagAttributes::new()
+    }
+
     /// The component that shows `row` in the column's cell: it renders inside the cell's `<td>`, into a `<span>`, as a
     /// label or a panel does, or writes what the cell holds without it, as a link column's cell. It holds what it
     /// shows of the row, as it outlives the borrow of the state the row comes from: an event's handler changes the
@@ -85,6 +92,7 @@ struct Base<S, R> {
     sort: Option<Cow<'static, str>>,
     class: Option<Cow<'static, str>>,
     attributes: Option<Box<CellAttributes<R>>>,
+    col: TagAttributes,
     filter: Option<Stored<S>>,
 }
 
@@ -106,6 +114,7 @@ impl<S, R> Base<S, R> {
             sort: None,
             class: None,
             attributes: None,
+            col: TagAttributes::new(),
             filter: None,
         }
     }
@@ -157,6 +166,12 @@ macro_rules! builders {
             self
         }
 
+        /// The same column, whose `<col>` has the classes and attributes `attributes` ([`Column::col_attributes`]).
+        pub fn col_attributes(mut self, attributes: TagAttributes) -> Self {
+            self.base.col = attributes;
+            self
+        }
+
         /// The same column, whose cell in the table's filter row holds `field`: a component that writes into the
         /// table's filter as a form's field does, such as a [`TextFilter`].
         pub fn filter(mut self, field: impl Component<S> + 'static) -> Self {
@@ -194,6 +209,10 @@ macro_rules! base_column {
                 .as_ref()
                 .map(|of| of(row))
                 .unwrap_or_default()
+        }
+
+        fn col_attributes(&self) -> TagAttributes {
+            self.base.col.clone()
         }
 
         fn sort(&self) -> Option<&str> {

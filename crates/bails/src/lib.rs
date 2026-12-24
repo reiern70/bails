@@ -182,6 +182,8 @@ pub mod hooks;
 pub mod html;
 mod html_attributes;
 pub mod https;
+#[doc(hidden)]
+pub mod inspect;
 pub mod lazy;
 pub mod lifecycle;
 mod links;
