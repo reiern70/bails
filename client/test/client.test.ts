@@ -1126,8 +1126,10 @@ describe('head items', () => {
 			json({ v: 1, head: [{ kind: 'script', url: SCRIPT }], updates: [{ id: 'bails-count', html: '<span id="bails-count">5</span>' }] })
 		);
 		await settle();
-		element(SCRIPT).dispatchEvent(new Event('error'));
-		await settle();
+		for (const wait of [0, 250, 1_000, 3_000, 0]) {
+			element(SCRIPT).dispatchEvent(new Event('error'));
+			await vi.advanceTimersByTimeAsync(wait);
+		}
 
 		expect(document.getElementById('bails-count')!.textContent).toBe('5');
 		expect(error).toHaveBeenCalledWith(`Bails: ${SCRIPT} did not load`);
