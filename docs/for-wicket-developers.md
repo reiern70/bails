@@ -11,7 +11,8 @@ links to its source, where the whole of it is. `// …` marks what was left out.
 
 Bails is early: its first version, 0.1.0, is on crates.io, and its interfaces still change. Where something Wicket has is still
 missing, the guide says so and links its issue. [Who Bails is for](audience.md) and [the comparison](comparison.md)
-say where it stands; [Benchmarks](benchmarks.md) measures one page written in both.
+say where it stands; [Benchmarks](benchmarks.md) measures one page written in both. [Moving a Wicket application to
+Bails](migrating-from-wicket.md) is about the move itself, one page at a time.
 
 Bails is the core, as Wicket is. The components of Advanced Widgets, its `ui-components` for Wicket, are a layer on
 top of it: Antilia Widgets for Rust, the crate `antilia-widgets` (#225), which this guide names where one of them is
@@ -81,7 +82,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `DataView`, `GridView`, `PagingNavigator`, `OrderByLink`, `OrderByBorder` | `DataView`, `GridView`, `PagingNavigator`, `SortLink`, `SortHeader`, of `bails::table` |
 | A `DataTable` with a `ModalDialog` to create, edit and delete, wired by hand | `antilia_widgets::crud::Crud` over a `CrudProvider` |
 | Advanced Widgets' `ThemeEditorPanel` | `antilia_widgets::theme_editor::ThemeEditor`, rendered on the server with no script, the theme in the page state |
-| `TabbedPanel`, `AjaxTabbedPanel` and its `ITab`s | `antilia_widgets::Tabs`, a panel per child of its element, the tab chosen in the state and the URL; `lazy()` for `AjaxTabbedPanel`'s panels rendered when chosen. A handler of the tab chosen, as `onAjaxUpdate`, is #285 |
+| `TabbedPanel`, `AjaxTabbedPanel` and its `ITab`s | `antilia_widgets::Tabs`, a panel per child of its element, the tab chosen in the state and the URL; `lazy()` for `AjaxTabbedPanel`'s panels rendered when chosen. `on_select(\|state, cx, key\| …)` is `onAjaxUpdate` (#285) |
 | `.properties` and `<wicket:message>` | Fluent `.ftl` bundles and `<bails:message>` |
 | `wicket:message="placeholder:search.hint"` on a tag | `bails:message-placeholder="search-hint"`, one per attribute (#242) |
 | `StringResourceModel` in a `Label` or an `AttributeModifier` | `Label::text("count", \|book\| Args::new().with("count", …))`, a model that gives a `Text`, `set_attribute("title", \|row\| Text::new(…))` (#243) |
@@ -128,8 +129,8 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
 Wicket's `getHomePage()` is abstract: every application names its home page. In Bails the home page is the page mounted
 at `/`, or the one `AppBuilder::home::<P>()` names, with its default parameters (#184). The error pages link to it, a
 handler sends the browser there with `cx.redirect_home()`, as a sign-in does with nowhere to go back to, and so does
-a page's `init` (#296), and a component links to it with `cx.home_url()`. An application with neither has no home page, and the error pages no such
-link.
+a page's `init` (#296), and a component links to it with `cx.home_url()`. An application with neither has no home page,
+and the error pages no such link.
 
 `Mode::Development` is Wicket's development mode: the `bails:` attributes stay in the HTML, each component's element
 gets its path, and error pages show details. `Mode::Production`, the default, strips them. See [Development
@@ -172,12 +173,11 @@ the application's and Bails' own, has `Path=/shop`, and `Cookie::path` is a path
 servlet container, a cookie's path is no wall between applications of one host: two that must not trust each other
 belong on hosts of their own.
 
-What Wicket does and Bails does not yet:
-
-- A proxy that removes the base path before it passes the request on, which Wicket's relative URLs allow,
-  [#330](https://github.com/reiern70/bails/issues/330).
-- Paths written by hand in templates and head items, relative to the base path, as Wicket resolves its markup's
-  relative URLs, [#331](https://github.com/reiern70/bails/issues/331).
+A proxy that removes the base path before it passes the request on, which Wicket's relative URLs allow, is told with
+`AppBuilder::base_path_stripped(true)` (#330). A path within the application written by hand in a template is
+`bails:href="/favicon.svg"`, and `bails:src`, `bails:action`, `bails:formaction` and `bails:poster` alike: the base
+path goes in front of it, as Wicket resolves its markup's relative URLs. In code it is `RenderContext::url_of_path`,
+and a head item's is `HeadItem::in_app` (#331).
 
 ## Development mode
 
@@ -255,8 +255,8 @@ The assets of `asset!` are read again the same way, as Wicket serves a changed p
 its URL. Their files are looked at once per poll interval at most, and hashed only when their time or length changed; an
 asset's URL is then that of its file as it is now, `/_bails/shop/cart/cart-<hash>.css`, whose answer is that file, kept
 as any asset's since the URL names its content. The URL of an older version of the asset gets the file as it is now
-too, with `Cache-Control: no-cache`, and any other path under `/_bails/` is still not found. Files are read up to 16 MiB. `Asset::bytes` and the bundles, written in production,
-stay those compiled; an `Asset::new` of bytes knows no file.
+too, with `Cache-Control: no-cache`, and any other path under `/_bails/` is still not found. Files are read up to
+16 MiB. `Asset::bytes` and the bundles, written in production, stay those compiled; an `Asset::new` of bytes knows no file.
 
 The texts of a directory, `TextsBuilder::dir`, are read again too, as Wicket reads a changed `.properties`: a request
 that starts looks at their `.ftl` files once per poll interval at most, and when one was added, removed or changed
@@ -348,22 +348,25 @@ answers with the "page expired" page, `410`, which links to the page's start and
 asks for `AppBuilder::expired_pages(ExpiredPages::Recreate { notice: true })` (#184). Bails keeps the error page as its
 default because a page's `init` may do more than read, as count a visit or reserve a seat, and a page started again
 runs it without the user asking. Recreated, the page starts from its URL's own parameters, in a new instance, guarded
-as any fresh visit, with a warning that says so when `notice`. An event of an expired page never runs, as with
+as any fresh visit, with a warning that says so when `notice`. An event of an expired page does not run, as with
 Wicket's `callListenerAfterExpiry` off, its default: without the client it goes to the page started again, by Ajax it
-reloads the page.
+reloads the page. `AppBuilder::run_expired_events_of::<P>()` runs it on the page started again, for a page whose events
+may run twice, as a search (#1126).
 
 Wicket 1.4's automatic multi-window support gave a page opened in a new window, found by its `window.name`, a page of
 its own. In Bails the client finds a page instance that a second tab shows, a duplicated tab or a `?s=` URL opened in a
 new tab while the tab that has it is open, from an id each tab keeps in its `sessionStorage`, and sends the second tab
 to the home page before it sends any event (#180). `AppBuilder::duplicate_tabs` chooses: `DuplicateTabs::Home`, the
-default, `Recreate`, a fresh visit of the same page, or `Allow`, both tabs on one instance; `duplicate_tabs_of::<P>`
-chooses for one page. A reload and the back button stay, and the topic `/tab/duplicate` lets the page's script show a
-message in place of leaving. The duplicate gets no copy of the page's state, as Wicket's did:
-[#318](https://github.com/reiern70/bails/issues/318).
+default, `Recreate`, a fresh visit of the same page, `Fork`, a copy of the page, or `Allow`, both tabs on one instance;
+`duplicate_tabs_of::<P>` chooses for one page. A reload and the back button stay, and the topic `/tab/duplicate` lets
+the page's script show a message in place of leaving. `Fork` is what Wicket's was: a new instance with the state of the
+version the tab shows, without what was typed and not sent (#318).
 
 `setResponsePage(OrdersPage.class, parameters)` in a handler is `cx.redirect::<OrdersPage>(params)`. A
-`BookmarkablePageLink` to a mounted page by its type is not there yet: today a template writes the URL, or a
-component sets the `href`; [#159](https://github.com/reiern70/bails/issues/159).
+`BookmarkablePageLink` is `PageLink::to::<OrdersPage>(params)`. A page mounted under a name,
+`AppBuilder::mount_named::<OrdersPage>("orders", "/orders")`, is linked to by the template alone, as `<wicket:link>`
+does: `<a bails:page="orders?tab=open">`. The link to the page shown has `aria-current="page"` and the class `current`,
+and `App::check_page_links` finds the names no page has, in a test (#159).
 
 A constructor that throws `RestartResponseException(ReceiptPage.class, parameters)`, as one of an order paid already
 does, is `cx.redirect::<ReceiptPage>(params)?` in `init` (#296): Bails answers with a `303` there, and the page is
@@ -464,8 +467,10 @@ slot, chosen by a plain `if` on the state, where Wicket gives `new Fragment(id, 
 #158): its ids belong to the level around it, as Wicket's, and it renders while its child is visible, asking once. It
 also has an attribute form, `<p bails:enclosure="phone">`, whose element carries an id, so an Ajax update of the child
 alone shows or hides it, where Wicket needs the enclosure's own markup id or a `setOutputMarkupPlaceholderTag` around it.
-A component inside a hidden enclosure takes no request, as one that is not visible. A `Border` is a layout with a slot
-([Layouts](layouts.md)).
+A component inside a hidden enclosure takes no request, as one that is not visible. A `Border` is a `#[template]` of
+`<bails:border>` with `<bails:body/>` where the content goes: `Border::new(view).with_children(…)`, whose
+`body_visible_when` is `getBodyContainer().setVisible` (#943). Markup around a whole page is a
+[layout](layouts.md).
 
 Wicket compresses a template's white space when `MarkupSettings.setCompressWhitespace(true)` asks, off by default, and
 strips its `wicket:` tags in deployment. Bails does both in every build and mode (#184), so a page is the same in
@@ -517,9 +522,8 @@ From the documentation of [`crates/bails/src/model.rs`](../crates/bails/src/mode
 A misspelt field does not compile. A lens through an `Option` that is `None`, or to a list item that is gone, finds
 nothing, where Wicket's `PropertyModel` would throw. There is no `CompoundPropertyModel`: each field names its lens,
 `TextField::new(lens!(Draft => name))`, so the template's ids and the state's fields need not match. A field bound to
-a getter and a setter, as `LambdaModel.of(getter, setter)`, is
-[#69](https://github.com/reiern70/bails/issues/69); a lens of two closures, `FnLens::new(get, get_mut)`, does part of
-it today.
+a getter and a setter, as `LambdaModel.of(getter, setter)`, is `TextField::new(binding(getter, setter))`: an amount
+kept in cents and edited in dollars. A page with loaded data wraps the binding in `InState` (#69).
 
 ## `LoadableDetachableModel`: data for each request
 
@@ -1015,9 +1019,10 @@ A `Deny` answers the same `403` whichever side refused, naming neither the page 
 resource sends the browser's navigation to the sign-in page and refuses a script's `fetch` with `403`; without a sign-in
 page, and on the sign-in page itself, a `SignIn` is a `403` too, so there is never a loop. The answers for the
 components are kept for one request, never in the page's state or the session. Bails' assets are public, as Wicket's
-package resources are unless an application guards them; a push carries what its sender rendered to the pages open at
-the time, without asking the rule, so what depends on the user's rights goes by `Push::fire`, whose event is asked
-([#297](https://github.com/reiern70/bails/issues/297)).
+package resources are unless an application guards them. The page's rule is asked too for the connection that brings a
+page its pushes, as it opens and at each heartbeat, and a refusal ends it, so a right taken away stops what is pushed
+to a page left open (#297); `Pusher::end_session` closes a session's connections at once. A push that arrives in
+between is not asked about, so what depends on the user's rights goes by `Push::fire`, whose event is asked.
 
 The page listeners' guards (#181) stay, and run after the access: for what is no matter of rights, as a page that is
 closed for maintenance.
@@ -1184,8 +1189,8 @@ a `DataPage`'s `Loaded`.
 - `RadioGroup` and `CheckGroup` are for inputs placed freely: their `Radio`s and `Check`s sit anywhere inside the
   group's element, also in the rows of a `ListView` or a data view, beside other fields. A `CheckGroup` takes a
   collection, and drops a value that no check box shows, as one of another page of a table, as Wicket does.
-  `on_update` and `on_change` on the group take its whole value. There is no `CheckGroupSelector` yet
-  ([#1004](https://github.com/reiern70/bails/issues/1004)) (#946).
+  `on_update` and `on_change` on the group take its whole value. `CheckGroupSelector` is the
+  check box that checks them all, `CheckGroupSelector::new()` inside the group, `of("mails")` beside it (#946, #1004).
 - `FormComponentPanel` is `FieldPanel::new(lens, view, split, join)`: the fields of `view` write into parts of their
   own, `split` makes the parts of the value, as `onBeforeRender` fills the inner fields, and `join` makes the value of
   the parts, as `convertInput`, or says why not. `required`, validators, labels, `on_update` and `on_change` are the
@@ -1274,7 +1279,7 @@ add(new AjaxFallbackLink<Void>("more") {
 ```
 
 In Bails there is one `Link`, which is an `AjaxFallbackLink`: its handler changes the state and adds the components to
-update, by path, to the `EventContext`. With the JavaScript client the answer brings those components alone; without
+update, by path or by `Handle`, to the `EventContext`. With the JavaScript client the answer brings those components alone; without
 it, the browser loads the page's new version whole.
 
 ```rust
@@ -1337,7 +1342,8 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   `Timer::when(|state| …)`: the element has the timer while it gives `true`, so the handler that makes it `false` and
   adds the component stops it. Each tick waits for the last one's answer, shows no veil, and waits while the browser
   hides the page; none is shorter than 100 ms.
-- `target.focusComponent(c)` is `cx.focus("path")`.
+- `target.focusComponent(c)` is `cx.focus(&handle)`, or `cx.focus("path")`; `getLastFocusedElementId()` is
+  `cx.focused()` (#1164).
 - `target.appendJavaScript("…")` and `prependJavaScript("…")` have no equivalent that takes a string, on purpose: the
   server never sends code, so pages keep a strict Content Security Policy. `cx.call("name", args)` calls a function
   the page's own script registered with `Bails.register(name, fn)` ([the client](ajax-protocol.md#the-client)) once
@@ -1993,11 +1999,12 @@ URL; a plain string goes into any attribute, as an `AttributeModifier`'s does. A
 missing resource throws in Wicket, and `Texts::check` cannot know the keys the code names: render such pages in each
 language in a test. A handler that keeps a `Text` in the state, rather than the text it read, keeps no language: the
 page shows it in its own. Fluent's plurals and selectors, in the texts themselves, replace `ChoiceFormat`.
-`Texts::check`, in a test, finds the keys one language has and another lacks. The texts of a directory are read again in development when a file changes,
-and in any mode with `App::reload_texts` ([above](#development-mode)). Where a Wicket page writes `<html lang>` itself, from `getLocale()`, Bails
-writes it on a page whose `<html>` has none: the request's language, and `dir="rtl"` for one written right to left
-(#252). A tool that converts `.properties` into `.ftl` is part of
-[#35](https://github.com/reiern70/bails/issues/35).
+`Texts::check`, in a test, finds the keys one language has and another lacks. The texts of a directory are read again in
+development when a file changes, and in any mode with `App::reload_texts` ([above](#development-mode)). Where a Wicket
+page writes `<html lang>` itself, from `getLocale()`, Bails writes it on a page whose `<html>` has none: the request's
+language, and `dir="rtl"` for one written right to left (#252). How a `.properties` file becomes a `.ftl` one is in
+[Moving a Wicket application to Bails](migrating-from-wicket.md#texts); a tool that does it is part of
+[#35](https://github.com/reiern70/bails/issues/35), and not written yet.
 
 ### Numbers, amounts and dates in the locale
 
@@ -2295,14 +2302,14 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
 | `setFeedbackMessageCleanupFilter` | None: feedback messages live for the request that renders them |
 | **Page settings** | |
 | `setRecreateBookmarkablePagesAfterExpiry` | `AppBuilder::expired_pages(ExpiredPages::Recreate { notice })`; off by default, where Wicket's is on (#184) |
-| `setCallListenerAfterExpiry` | None: an event of an expired page is never run (#184) |
+| `setCallListenerAfterExpiry` | Off, as Wicket's default (#184); `AppBuilder::run_expired_events_of::<P>()` turns it on for one page (#1126) |
 | `setVersionPagesByDefault` | Always: each event's state is a new version, kept `AppBuilder::state_ttl`, up to `state_limit` bytes |
 | `addComponentResolver` | None: each `bails:id` is a field of the template's struct, filled by the code |
 | **Markup settings** | |
 | `setCompressWhitespace` | On in every build: `#[template("…", whitespace = "keep")]` or `bails:keep-whitespace` to keep it (#184) |
 | `setStripWicketTags` | Always in production; development keeps `bails:id` and adds `bails:path` and `bails:handle` |
 | `setStripComments` | Off by default, as Wicket's: `#[template("…", comments = "strip")]`, or the `strip-comments` feature of `bails` for every template of the build, which a template's `comments = "keep"` overrides; conditional comments, those in `<script>`, `<style>`, `<pre>` and the like, and those inside an element with `bails:keep-comments` stay (#322) |
-| `setAutomaticLinking` | Not yet, [#159](https://github.com/reiern70/bails/issues/159) |
+| `setAutomaticLinking` | None: a link to a page says so, `<a bails:page="orders">` (#159) |
 | `setDefaultMarkupEncoding` | None: templates are UTF-8, as Rust's sources are |
 | `setMarkupFactory`, the markup cache | None: templates are compiled into the program; development reads a changed one again (#255) |
 | **Debug settings** | |
@@ -2325,7 +2332,7 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
 | `setCachingStrategy` | The content's hash in each asset's URL (#61); `AppBuilder::asset_integrity` |
 | `setUseMinifiedResources` | A file named as minified next to an asset's, `cart.min.js` for `cart.js`, which `asset!` and `bails:asset` compile in (`Asset::minified`), served in its place when `AppBuilder::minifying`: by default in `Mode::Production` (#323) |
 | `setJavaScriptCompressor`, `setCssCompressor` | `AppBuilder::minifier` with a `Minifier` of the application's, one for every content type, run once for each asset without a minified file when the application is built; none by default (#323) |
-| `setLocalizer`, `getStringResourceLoaders`, `setThrowExceptionOnMissingResource` | `Texts` with `TextsBuilder::dir`, `add`, `add_template`; `Texts::check` in a test finds the missing ones |
+| `setLocalizer`, `getStringResourceLoaders`, `setThrowExceptionOnMissingResource` | `Texts` with `TextsBuilder::dir`, `add`, `add_template`; `Texts::check` in a test finds the missing ones, and `TextsBuilder::show_missing_keys` shows a missing one by its key (#1146) |
 | `setPackageResourceGuard` | None: only the files named with `asset!` or `bails:asset` are served, and none outside their folder |
 | **Security settings** | |
 | `setAuthorizationStrategy`, `setUnauthorizedComponentInstantiationListener` | `AppBuilder::access_rule`, `DataPage::access`, `AppBuilder::sign_in_page` (#160) |
@@ -2344,6 +2351,113 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
 | **CSP and WebSocket settings** | |
 | `getCspSettings()` | `AppBuilder::security_headers` with a `Csp` (#183) |
 | `WebSocketSettings` | `AppBuilder::websockets`, `push_heartbeat`, `push_limits` |
+
+## More of Wicket's classes and methods
+
+What the sections above do not name, in short; each name's API documentation has its example.
+
+### Components and markup
+
+| Wicket | Bails |
+|---|---|
+| `MultiLineLabel`, `SmartLinkLabel` | `Label::multi_line`, `Label::links` (#494, #1135) |
+| `AjaxEditableLabel`, `AjaxEditableMultiLineLabel` | `EditableLabel::new(open, text, editor)` with any field as its editor, `on_save` and `on_error` (#1133) |
+| `AjaxLazyLoadPanel` | `LazyPanel::new(inner)`: the panel comes after the page |
+| `Behavior`: `onComponentTag`, `renderHead`, `onEvent` | The trait `Behavior`, added with `ComponentExt::with_behavior` (#1128, #1387) |
+| `renderHead` of one component | `ComponentExt::with_head` |
+| `onConfigure` | `ComponentExt::on_configure` (#765) |
+| `onInitialize`, `onRemove`, `onReAdd`, `onBeforeRender`, `onAfterRender` | `on_initialize`, `on_remove`, `on_readded`, `on_before_render`, `on_after_render` of `ComponentExt` (#766) |
+| `tag.setName(…)`, `setRenderBodyOnly` | `ComponentExt::element_name`, `body_only_when` (#1141) |
+| `ClassAttributeModifier`, a class by a condition | `ComponentExt::class_when` (#1139) |
+| `<wicket:remove>` | `<bails:remove>` (#944) |
+| `getVariation()`, `Session.setStyle` | `card.variation-compact.html` and `page.style-dark.html` next to the template; a `Variation`, and `cx.set_style` (#245, #452) |
+| `PopupSettings`, `PopupCloseLink` | `ComponentExt::opens_popup(Popup::new("name"))`, `PageLink::closes_popup`, `cx.close_popup` (#1143, #1395) |
+| `Link.setAnchor` | `PageLink::with_fragment`, `PageLink::to_component`, `cx.redirect_to_fragment` (#1385) |
+| `DataView`, `GridView`, `PagingNavigator`, `PagingNavigation` | `DataView`, `GridView`, `PagingNavigator`, `PageNavigation` (#498, #1391) |
+| `DataTable`: `newRowItem`, `addTopToolbar`, the caption, `getCssClass` of a column, `ColGroup` | `DataTable::row_attributes`, `top_toolbar`, `caption`; `cell_attributes`, `header_component` and `col_attributes` of a column (#1389, #1597) |
+
+### Forms
+
+| Wicket | Bails |
+|---|---|
+| `PasswordTextField`, `ListChoice`, `ListMultipleChoice` | `PasswordField`, `ListChoice`, `ListMultipleChoice` (#495, #945) |
+| `Palette`, `TimeField`, `ZonedDateTimeField` | `Palette`, `TimeField` and `ZonedDatePicker` of `antilia-widgets` (#370, #371) |
+| `EmailAddressValidator`, `UrlValidator`, `CreditCardValidator`, `EqualInputValidator` | `Email`, `Url`, `CreditCard`, `Equal` (#496, #1166) |
+| `StringValidator`, `PatternValidator`, `RangeValidator`, `NumberTextField.setStep` | `Length`, `Pattern`, `Range`, `StepRange`, whose bounds the field writes into its element, as `maxlength`, `pattern`, `min` and `step` (#1159, #1396) |
+| A validator that asks the database | `Awaiting::new(check)`, awaited once the others passed (#1151) |
+| Bean validation, `PropertyValidator` | `#[derive(Constrained)]` on the state's type, and the `validator` crate's attributes (#1587) |
+| `EnumChoiceRenderer` | `TextChoices` (#264) |
+| `Select` with `SelectOptions` | `DropDownChoice::groups`, `ListChoice::groups` (#1156) |
+| `setNullValid(true)` | `DropDownChoice::optional` (#1157) |
+| `isDisabled(choice, …)`, `setLabelPosition` | `disabled_when` and `label_position` of the choices (#335, #464) |
+| `FormComponent.setLabel`, `wicket:for`, `FormComponentLabel` | `ComponentExt::label`, `bails:for` (#1382, #316) |
+| `setRequired` decided while rendering | `ComponentExt::required_when` (#1155) |
+| `shouldTrimInput` | `trim` of a text field (#1165) |
+| `AjaxButton.onError` | `Button::on_error` (#1152) |
+| `SubmitLink` outside its form | `Button::submits(&form)` (#1153) |
+| `AjaxFormSubmitBehavior` | `ComponentExt::submit_on` (#1154) |
+| `setDefaultFormProcessing(false)` | `Button::keep_input`, or `take_input(path)` for one field; `cx.input` and `cx.clear_input` in its handler (#1383) |
+| `Button` beside an `AjaxButton` | `Button::posts_page` (#471) |
+| `FeedbackPanel.setMaxMessages`, a sorting comparator | `FeedbackPanel::max_messages`, `ordered_by`, `errors_first` (#1161) |
+| `Session.info` shown after a redirect | `cx.message_on_next_page(level, text)`, shown by the next page's `FeedbackPanel` (#278) |
+
+### Ajax
+
+| Wicket | Bails |
+|---|---|
+| Handlers that wait for a service | `Link::new_async`, `on_update_async` and an `_async` form of each other handler (#1150) |
+| `AjaxIndicatorAppender`, `IAjaxIndicatorAware` | The veil: `AppBuilder::veil`, `RenderContext::page_veil`, and `AjaxAttributes::no_veil` to show none (#462, #487) |
+| `target.add` that replaces the element | An update morphs the element; `ComponentExt::replaced_on_update` and `AppBuilder::replace_updates` replace it whole (#852) |
+| An error page shown for a failed Ajax request | `AppBuilder::ajax_errors(AjaxErrors::Page)` (#1138) |
+| An element removed by JavaScript, as by `AjaxListPanel` | `cx.remove`, `cx.remove_inside` (#1393) |
+
+### Pages, URLs and requests
+
+| Wicket | Bails |
+|---|---|
+| Stateless pages, `getStatelessHint` | `Page::stateless`, for a page that takes no events (#1381) |
+| `${id}`, `#{id}` in a mount path, and indexed parameters | `{id}`, `{id?}`, and `{path*}` for the rest of the path (#1120) |
+| A page mounted twice | `AppBuilder::mount_also` (#1121) |
+| `PageParameters.getValues` | A `Vec` in the page's `Params`: `?tag=a&tag=b` (#1384) |
+| `CryptoMapper` | `AppBuilder::seal_urls`, or `seal_urls_of::<P>()` for one page (#1145) |
+| `UrlRenderer.renderFullUrl` | `cx.full_url(url)`, and `AppBuilder::public_origin` (#475) |
+| `setResponsePage(page)`, `PageReference` | `cx.redirect_with_state::<P>(params, state)`, `cx.page_reference()`, `cx.redirect_back_to(&reference)` (#1136) |
+| `setStatus`, `setHeader` of the `WebResponse` | `PageContext::set_status`, `set_header` (#1122) |
+| `setInternalErrorPage`, `setAccessDeniedPage` with a page | `AppBuilder::error_page::<P>(kind, params)` (#1029) |
+| `ComponentRenderer.renderPage`, for a mail | `App::document(&language)` (#1124) |
+| `Localizer` with a locale, outside a request | `App::texts` (#1134), or `App::document` |
+
+### Sessions, sign-in and push
+
+| Wicket | Bails |
+|---|---|
+| `SignInPanel`, `SignOutPage`, "remember me" | `SignInPanel`, `SignOut`, `SignedOutPage`, `SignInLimit`; `stay_signed_in` with `AppBuilder::sign_in_store` (#1127, #1593) |
+| `WicketSessionFilter` | `bails_axum`'s `SessionLayer`, `App::read_session` (#1392) |
+| `DiskDataStore`, `CryptingPageStore` | `BackedStore` over a `FileBacking` or an `EncryptedBacking`; for sessions, `MemorySessionStore::spill` and `spill_encrypted` (#568, #569, #1144) |
+| `WebSocketBehavior.onConnect`, `onClose`, `IWebSocketConnectionRegistry` | `ConnectionListener`, `Pusher::connections` (#1596) |
+
+### Resources, the head and security
+
+| Wicket | Bails |
+|---|---|
+| `FileSystemResource`, files of a folder | `Folder`, and `Answer::file`, `temporary_file` and `stream` in a resource; ranges are answered (#470, #1123, #1129) |
+| `Image` with `srcset` | `SrcSet` and `UrlOf` as an attribute's value (#1125) |
+| `MetaDataHeaderItem.forLinkTag` | The head's links of each `LinkRel`, with `hreflang` (#1137) |
+| `JavaScriptContentHeaderItem` of a data block | `HeadItem::json`, for JSON-LD and the like (#1386) |
+| `IStringResourceLoader` | The trait `TextSource`, read again with `App::reload_texts` (#246) |
+| CSP `blocking()` and `reporting()` together, embedder policy | `SecurityHeaders::csp_report_only`, `embedder_policy` (#1131, #1132) |
+| A CSP of one page | `Page::policy`, a `PagePolicy` (#1592) |
+| `XForwardedRequestWrapperFactory` | `Https::behind_proxy`, and `ClientAddress` for the browser's address (#1130) |
+
+### Development and tests
+
+| Wicket | Bails |
+|---|---|
+| `DebugBar`, `InspectorBug` | `AppBuilder::debug_bar`, its component inspector, and `debug_figure` for a figure of the application's (#1149, #1394) |
+| The log of feedback messages left unrendered | A warning in development (#1160) |
+| `WicketTester.startComponentInPage` | `Tester::start_component`, in `bails-test` (#1140) |
+
+Wicket Extensions' rating panel, captcha and thumbnail resource have no counterpart.
 
 ## What has no equivalent, and why
 
@@ -2366,7 +2480,7 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
   renders for every server; with the sealed store each server keeps its own, unless the servers share a `SpentSet`
   in Redis or a SQL database (`AppBuilder::spent_set`, #198).
 - **Parent pointers and `getParent()`.** The tree lives for one request and is built top-down; components read the
-  state they are given, and handlers reach other components by path, `cx.add("book")`.
+  state they are given, and handlers reach other components by `Handle` or by path, `cx.add("book")`.
 - **Markup that changes its components at runtime.** Templates are read at compile time, so a template's mistake is a
   build error. In development a changed template is read again, but only its markup changes: a change to its
   components, which the code names, is a rebuild.
@@ -2374,34 +2488,9 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
 
 ## What is still missing
 
-- Links to a mounted page by its type and `<wicket:link>`'s automatic links,
-  [#159](https://github.com/reiern70/bails/issues/159).
-- The pushes' connection asked by the access rule, so a right taken away stops what is pushed to an open page,
-  [#297](https://github.com/reiern70/bails/issues/297).
 - The session and the request cycle as sinks of events, as their `onEvent`: Bails' announcements reach the components,
   the page's root and the application; the lifecycle hooks of requests, pages, rendering, sessions and the application
   are `RequestListener`, `PageListener`, `ComponentListener`, `SessionListener` and `ApplicationListener` (#181).
-- Fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
-- A duplicated tab that keeps a copy of the page it shows, as Wicket 1.4's multi-window support gave a new window,
-  [#318](https://github.com/reiern70/bails/issues/318).
-- Messages that follow the browser to the next page and render on the server, as `Session.info` across a redirect:
-  until then `antilia-widgets`' `cx.notify` shows them with JavaScript, after the redirect too, and the page's own
-  feedback messages are shown on the page that renders them,
-  [#278](https://github.com/reiern70/bails/issues/278).
-- An application under a base path behind a proxy that removes it,
-  [#330](https://github.com/reiern70/bails/issues/330), and paths written by hand relative to the base path,
-  [#331](https://github.com/reiern70/bails/issues/331).
-- Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket
-  running side by side, [#35](https://github.com/reiern70/bails/issues/35).
-- More of Advanced Widgets in Bails: the tree, [#114](https://github.com/reiern70/bails/issues/114); the split panel,
-  [#115](https://github.com/reiern70/bails/issues/115); the infinite list,
-  [#116](https://github.com/reiern70/bails/issues/116); the breadcrumb,
-  [#117](https://github.com/reiern70/bails/issues/117).
-
-The [open issues](https://github.com/reiern70/bails/issues) have the rest. If a Wicket idea you rely on is not here,
-an issue saying so is welcome.
-
----
-
-Apache Wicket and Wicket are trademarks of the [Apache Software Foundation](https://www.apache.org). Bails is built on
-the ideas of Apache Wicket; it is not a project of the Apache Software Foundation, nor endorsed by it.
+- Tools that convert the templates and the texts of a Wicket application, and write the skeleton of a page,
+  [#35](https://github.com/reiern70/bails/issues/35). [Moving a Wicket application to
+  Bails](migrating-from-wicket.md) does it by hand, page by page, with both applications side by side.

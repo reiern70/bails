@@ -495,10 +495,9 @@ cover](benchmarks.md#what-this-part-does-not-cover-yet).
 - **Larger pages.** Each link carries the page's state and a random key, so that it works without JavaScript: 58 KB
   gzipped for the benchmarks' page against Wicket's 31 KB, though Wicket writes a script for each link.
 - **No Trusted Types**, as said above.
-- **Missing features.** Links to a mounted page by its type and automatic links
-  ([#159](https://github.com/reiern70/bails/issues/159)), and [the rest of the
-  list](for-wicket-developers.md#what-is-still-missing). No tool converts a Wicket application yet
-  ([#35](https://github.com/reiern70/bails/issues/35)).
+- **Missing features.** [The guide lists them](for-wicket-developers.md#what-is-still-missing). No tool converts a
+  Wicket application yet ([#35](https://github.com/reiern70/bails/issues/35)): it is [moved by
+  hand](migrating-from-wicket.md), page by page.
 
 Both share one limit: every interaction is a round trip to the server, unless a widget's own script handles it.
 
