@@ -1,9 +1,11 @@
-//! A small shop, converted: its layout found through its classes, its files named and written, and what is left told.
+//! A small shop, converted: its layout found through its classes, its templates and texts named and written, and what
+//! is left told.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use bails_convert::{cli, templates};
+use bails_convert::cli::{self, Command};
+use bails_convert::templates;
 
 /// A folder of the test's own, removed at its end.
 struct Folder(PathBuf);
@@ -60,15 +62,36 @@ fn shop(name: &str) -> Folder {
     shop
 }
 
-fn folders(shop: &Folder) -> [PathBuf; 2] {
-    [shop.0.join("java"), shop.0.join("resources")]
+fn templates_of(shop: &Folder, out: Option<&PathBuf>) -> Command {
+    Command::Templates {
+        folders: vec![shop.0.join("java"), shop.0.join("resources")],
+        out: out.cloned(),
+    }
+}
+
+/// Runs the converter of texts on `shop`, and gives the lines of its report, each file without the shop's folder.
+fn texts_of(shop: &Folder, out: Option<&str>) -> Result<Vec<String>, String> {
+    let report = cli::run(&Command::Texts {
+        folders: vec![shop.0.join("java"), shop.0.join("resources")],
+        out: out.map(|out| shop.0.join(out)),
+        language: "en".to_owned(),
+    })?;
+    let folder = format!("{}/", shop.0.display());
+    Ok(report.lines().map(|line| line.replace(&folder, "")).collect())
+}
+
+fn assert_lines(lines: &[String], expected: &[&str]) {
+    assert_eq!(lines.len(), expected.len(), "{lines:#?}");
+    for (line, expected) in lines.iter().zip(expected) {
+        assert!(line.contains(expected), "{line}\n{expected}");
+    }
 }
 
 #[test]
 fn a_page_extends_the_layout_of_its_class_and_bails_reads_both() {
     let shop = shop("layout");
     let out = shop.0.join("templates");
-    let report = cli::run(&folders(&shop), Some(&out)).unwrap();
+    let report = cli::run(&templates_of(&shop, Some(&out))).unwrap();
     assert_eq!(
         report,
         format!(
@@ -83,7 +106,7 @@ fn a_page_extends_the_layout_of_its_class_and_bails_reads_both() {
     );
     assert!(shop.read("templates/base.html").contains("<bails:child/>"));
 
-    let again = cli::run(&folders(&shop), Some(&out)).unwrap_err();
+    let again = cli::run(&templates_of(&shop, Some(&out))).unwrap_err();
     assert!(again.contains("already there: nothing was written"), "{again}");
 }
 
@@ -96,7 +119,7 @@ fn what_is_left_is_told_with_its_file_and_place_and_nothing_is_written_without_o
         "java/com/shop/BasePage_es.html",
         "<body>\n<p wicket:id=\"a\">x\n</body>",
     );
-    let report = cli::run(&folders(&shop), None).unwrap();
+    let report = cli::run(&templates_of(&shop, None)).unwrap();
     let lines: Vec<&str> = report.lines().collect();
     let expected = [
         "Bad.html:1:1: not converted: ",
@@ -128,9 +151,128 @@ fn links_are_neither_followed_nor_written_through() {
     fs::create_dir_all(&out).unwrap();
     std::os::unix::fs::symlink(shop.0.join("nowhere"), out.join("base.html")).unwrap();
     assert!(
-        cli::run(&folders(&shop), Some(&out))
+        cli::run(&templates_of(&shop, Some(&out)))
             .unwrap_err()
             .contains("already there")
     );
     assert!(!shop.0.join("nowhere").exists());
+}
+
+#[test]
+fn texts_are_named_after_their_templates_and_the_application_s_after_their_language() {
+    let shop = shop("texts");
+    shop.write(
+        "java/com/shop/ShopApplication.java",
+        "public class ShopApplication extends WebApplication {}",
+    );
+    shop.write(
+        "java/com/shop/ShopApplication.properties",
+        "Required=${label} is needed.\n",
+    );
+    shop.write(
+        "java/com/shop/ShopApplication_es.properties",
+        b"Required=Falta ${label}, se\xf1or.\n",
+    );
+    shop.write(
+        "java/com/shop/orders/OrderPage.properties",
+        "# Shown first\npage.title=Order\n\nform.name.Required=Your \\\n    name?\n",
+    );
+    shop.write(
+        "resources/com/shop/orders/OrderPage_pt_BR.utf8.properties",
+        "page.title=Pedido é\n",
+    );
+    shop.write(
+        "resources/com/shop/orders/OrderPage_iw.properties.xml",
+        "<properties><entry key=\"page.title\">\u{5d4}</entry></properties>",
+    );
+    shop.write("resources/log4j.properties", "a=b");
+
+    let lines = texts_of(&shop, Some("texts")).unwrap();
+    assert_eq!(
+        lines,
+        [
+            "Wrote 5 files of texts into texts, 5 of them with nothing left to do; 6 texts in all; 1 other .properties files are of no class."
+        ]
+    );
+    for (file, expected) in [
+        ("en.ftl", "required = { $label } is needed.\n"),
+        ("es.ftl", "required = Falta { $label }, señor.\n"),
+        (
+            "en/order.ftl",
+            "# Shown first\npage-title = Order\n\nform-name-required = Your name?\n",
+        ),
+        ("pt-BR/order.ftl", "page-title = Pedido é\n"),
+        ("he/order.ftl", "page-title = \u{5d4}\n"),
+    ] {
+        assert_eq!(shop.read(&format!("texts/{file}")), expected, "{file}");
+    }
+
+    let again = texts_of(&shop, Some("texts")).unwrap_err();
+    assert!(again.contains("already there: nothing was written"), "{again}");
+}
+
+#[test]
+fn texts_left_to_do_are_told_with_their_file_and_place() {
+    let shop = shop("texts-left");
+    let page = "java/com/shop/orders/OrderPage";
+    shop.write(
+        &format!("{page}.properties"),
+        "a.b=One\na-b=Two\na_b=By {0}\na_b=By ${who}\nc=Three\n",
+    );
+    shop.write(&format!("{page}.properties.xml"), "<properties/>");
+    shop.write(&format!("{page}_en.properties"), "c=3\n");
+    shop.write(&format!("{page}_en_CA.properties"), "c=3, eh\n");
+    shop.write(&format!("{page}_mobile_es.properties"), "c=3\n");
+    shop.write("java/com/shop/BasePage.properties", "a=\\u12\n");
+    shop.write(
+        "java/com/shop/orders/SignedIn.properties",
+        "user=Your name\nañejo=Aged\n",
+    );
+    shop.write("java/ValidationMessages.properties", "a=b\n");
+    // Another template of the same name, in another folder.
+    shop.write("java/com/shop/returns/OrderPage.html", "<b wicket:id=\"a\"></b>");
+    shop.write("java/com/shop/returns/OrderPage.properties", "c=Return\n");
+
+    let lines = texts_of(&shop, Some("texts")).unwrap();
+    let expected = [
+        "java/ValidationMessages.properties:1:1: not converted: no Java class nor template of its name",
+        "java/com/shop/BasePage.properties:1:3: not converted: `\\u` without its four digits",
+        "OrderPage.properties.xml:1:1: not converted: Wicket reads ",
+        "OrderPage_mobile_es.properties:1:1: not converted: `_mobile_es` is no language alone",
+        "OrderPage_en_CA.properties:1:1: a text that `en-CA` lacks is looked up in the default language, not in `en`",
+        "OrderPage.properties:2:1: `a-b` is `a-b` in Bails, and so is `a.b` of line 1, another text",
+        "OrderPage.properties:3:1: `a_b` is in line 4 again, which Java takes",
+        "OrderPage.properties:5:1: `c` is another text in ",
+        "returns/OrderPage.properties:1:1: Bails finds texts by the name of the template's file alone",
+        "SignedIn.properties:1:1: its class has no template",
+        "SignedIn.properties:2:1: `añejo` is `a-ejo`: a key has the letters and digits of ASCII alone",
+        "Wrote 4 files of texts into ",
+    ];
+    assert_lines(&lines, &expected);
+    assert_eq!(
+        shop.read("texts/en/order.ftl"),
+        "c = 3\n\na-b = One\na_b = By { $who }\n"
+    );
+    assert_eq!(shop.read("texts/en/returns_order.ftl"), "c = Return\n");
+    assert_eq!(shop.read("texts/en/signed_in.ftl"), "user = Your name\na-ejo = Aged\n");
+    assert_eq!(shop.read("texts/en-CA/order.ftl"), "c = 3, eh\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn texts_are_neither_read_nor_written_through_links() {
+    let shop = shop("texts-links");
+    shop.write("java/com/shop/BasePage.properties", "a=b\n");
+    shop.write("elsewhere/BasePage_es.properties", "a=secret\n");
+    std::os::unix::fs::symlink(
+        shop.0.join("elsewhere/BasePage_es.properties"),
+        shop.0.join("java/com/shop/BasePage_es.properties"),
+    )
+    .unwrap();
+    fs::create_dir_all(shop.0.join("texts")).unwrap();
+    std::os::unix::fs::symlink(shop.0.join("elsewhere"), shop.0.join("texts/en")).unwrap();
+    let error = texts_of(&shop, Some("texts")).unwrap_err();
+    assert!(error.contains("texts/en is a link: nothing was written"), "{error}");
+    assert!(!shop.0.join("elsewhere/base.ftl").exists());
+    assert_eq!(texts_of(&shop, None).unwrap().len(), 1);
 }

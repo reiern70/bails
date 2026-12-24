@@ -1,4 +1,5 @@
-//! The little a template needs from its Java class: which class it extends, whose markup is its layout.
+//! The little a template and its texts need from their Java class: which class it extends, whose markup is its layout,
+//! and whether it is the application's, whose texts every page finds.
 
 use std::collections::BTreeMap;
 
@@ -31,6 +32,28 @@ impl Classes {
                 return Some(current);
             }
             seen.push(current);
+        }
+    }
+
+    /// How many classes of the application's folders the class at `path` extends, one after the other, when it is the
+    /// application's own class, or one that starts a library with it; `None` for any other class.
+    pub fn application(&self, path: &str) -> Option<usize> {
+        let mut seen = vec![path.to_owned()];
+        loop {
+            let current = seen.last()?;
+            if let Some(parent) = self.superclass(current) {
+                if seen.contains(&parent) {
+                    return None;
+                }
+                seen.push(parent);
+                continue;
+            }
+            let source = self.sources.get(current)?;
+            let class = current.rsplit('/').next().unwrap_or(current);
+            let first = extends(source, class);
+            let first = first.as_deref().unwrap_or(class).rsplit('.').next().unwrap_or(class);
+            let starts = header(source, class).any(|word| word.rsplit('.').next() == Some("IInitializer"));
+            return (starts || first.ends_with("Application")).then_some(seen.len() - 1);
         }
     }
 
@@ -92,21 +115,26 @@ fn words(code: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The class that `class` extends in `code`, without its type arguments.
-fn extends(code: &str, class: &str) -> Option<String> {
+/// The words between the name of `class` and its body in `code`.
+fn header<'c>(code: &'c str, class: &str) -> impl Iterator<Item = &'c str> {
     let mut words = words(code);
-    loop {
-        if words.next()? == "class" && words.next()? == class {
+    while let Some(word) = words.next() {
+        if word == "class" && words.next() == Some(class) {
             break;
         }
     }
+    words.take_while(|word| *word != "{")
+}
+
+/// The class that `class` extends in `code`, without its type arguments.
+fn extends(code: &str, class: &str) -> Option<String> {
+    let mut words = header(code, class);
     let mut depth = 0usize;
     loop {
         match words.next()? {
             "<" => depth += 1,
             ">" => depth = depth.saturating_sub(1),
             "extends" if depth == 0 => return words.next().map(str::to_owned),
-            "{" => return None,
             _ => {}
         }
     }
@@ -204,5 +232,29 @@ mod tests {
         assert_eq!(layout("c/Four").as_deref(), Some("a/Base"));
         assert_eq!(layout("c/Five$Row").as_deref(), Some("b/Base"));
         assert_eq!(layout("c/Loop"), None);
+    }
+
+    #[test]
+    fn the_application_s_class_is_known_by_what_it_extends_first() {
+        let classes = classes(&[
+            ("a/Shop", "class Shop extends BaseShop {}"),
+            (
+                "a/BaseShop",
+                "class BaseShop extends org.acme.AuthenticatedWebApplication {}",
+            ),
+            ("a/JobApplication", "class JobApplication extends Panel {}"),
+            ("a/Start", "public class Start implements IInitializer {}"),
+            (
+                "a/Home",
+                "class Home extends WebPage { class Row implements IInitializer {} }",
+            ),
+        ]);
+        let application = |path: &str| classes.application(path);
+        assert_eq!(application("a/Shop"), Some(1));
+        assert_eq!(application("a/BaseShop"), Some(0));
+        assert_eq!(application("a/JobApplication"), None);
+        assert_eq!(application("a/Start"), Some(0));
+        assert_eq!(application("a/Home"), None);
+        assert_eq!(application("a/NoFile"), None);
     }
 }

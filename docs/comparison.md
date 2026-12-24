@@ -501,7 +501,7 @@ they do not cover](benchmarks.md#what-this-part-does-not-cover-yet).
   gzipped for the benchmarks' page against Wicket's 31 KB, though Wicket writes a script for each link.
 - **No Trusted Types**, as said above.
 - **Missing features.** [The guide lists them](for-wicket-developers.md#what-is-still-missing). `cargo bails-convert`
-  converts the templates of a Wicket application, and the rest of it is [moved by hand](migrating-from-wicket.md), page
+  converts the templates and the texts of a Wicket application, and the rest of it is [moved by hand](migrating-from-wicket.md), page
   by page ([#35](https://github.com/reiern70/bails/issues/35)).
 
 Both share one limit: every interaction is a round trip to the server, unless a widget's own script handles it.

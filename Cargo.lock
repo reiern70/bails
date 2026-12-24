@@ -767,6 +767,7 @@ name = "bails-convert"
 version = "0.1.0"
 dependencies = [
  "bails-template",
+ "fluent-syntax",
 ]
 
 [[package]]
