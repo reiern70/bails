@@ -15,7 +15,7 @@ use bails::socket::{Accepted, Outgoing, SOCKET_PATH, Socket, Upgrades};
 use bails::state::SESSION_COOKIE;
 use bails::{
     App, AppBuilder, Body, BoxFuture, Component, ComponentExt, Container, Error, ErrorKind, Label, Link,
-    MemorySessionStore, Replaced, Mode, Page, PageContext, Replaced, Result, SealedSessionStore, SealingKey, SessionId,
+    MemorySessionStore, Mode, Page, PageContext, Replaced, Result, SealedSessionStore, SealingKey, SessionId,
     SessionKey, SessionStore, template,
 };
 use bails_test::Tester;
