@@ -92,12 +92,23 @@ the browser download without leaving the page (#179). The names are constants in
   - `f` (boolean): `true` for calls that send the fields of the form the element is in, or is, as its submit would
     but without its files and button, in place of the event's own fields (`AjaxAttributes::form_fields`): a
     validating form's calls. The call's attributes its listeners get hold the form's id in its place, as a submit's
-    `f`.
+    `f`. Or a string, the id of the form the calls submit, whose files they send too
+    (`ComponentExt::submit_on`, #1154).
+  - `sr` (boolean): `true` for calls that send the fields of the controls inside the element, or its own when it is a
+    control, without a form (#1595, `AjaxAttributes::element_fields`): a filter bar's calls. A form's fields go in
+    place of them, in a submit or with `f` inside a form.
   - `i` (string): the id of an element, rendered with `hidden`, that shows the call waits or is on its way, in place
     of the veil: the client takes away its `hidden` from the moment the call joins the queue until it is done, and puts
     it back once no call of it waits, and marks the call's element `aria-busy="true"` meanwhile. The call shows no
     veil, and the page is not `bails-busy` for it. An indicator an answer renders again comes back with its `hidden`,
     so it sits outside what the calls update.
+  - `nv` (boolean): `true` for calls that neither mark the page busy nor show a veil (#487, `AjaxAttributes::no_veil`).
+  - `v` (array of strings): the ids of at most 16 elements the calls veil in place of the page (#784,
+    `AjaxAttributes::veil`). The page's veil shows when it has none of them.
+  - `cu` (boolean): `true` for calls that abort a form's upload on its way and then go first (#804,
+    `AjaxAttributes::cancels_upload`).
+  - `bu` (boolean): `true` for calls that go beside a form's upload on its way, without waiting for it or showing a veil
+    (#804, `AjaxAttributes::beside_upload`).
 
   A component sets them with `ComponentExt::ajax_attributes(events, attributes)`, and the application's listeners
   change them for every event of every page (see [The application's](#the-applications)).
@@ -257,6 +268,9 @@ the browser download without leaving the page (#179). The names are constants in
     when none is (#211), so the event of a group of check boxes brings the group's whole value.
   - a call whose `f` is `true` (#186): the fields of the form its element is in, or is, as a submit sends them but
     without its files and button, in place of those above.
+  - a call whose `sr` is `true` (#1595), when no form's fields go: the fields of the named controls inside its element,
+    itself among them, in the order of the page, in place of those above. As in a form, a disabled control or option, a
+    box that is not checked, a button and what a `<datalist>` holds send nothing; nor do file inputs.
   - an event a script fires with `Bails.fire`: the fields it gives, in their order.
   - `client-info` (#186): what the browser tells of itself, each field left out when the browser does not tell it:
     `time-zone`, the IANA name of `Intl.DateTimeFormat().resolvedOptions().timeZone`; `utc-offset`, the minutes east of
@@ -786,7 +800,7 @@ The attributes of a call, `attrs`, are one object from its `init` to its `done`:
 - `element`: the element that sends the event.
 - `event`: the browser's event that made the call; absent for one a script fires, or a push.
 - `socket`: whether the call goes over the page's socket, known from `beforeSend` on.
-- `ch`, `tr`, `pd`, `sp`, `rt`, `sel`, `dep` and `i`: the call's attributes (#186), from its element's
+- `ch`, `tr`, `pd`, `sp`, `rt`, `sel`, `dep`, `sr`, `i`, `nv`, `v`, `cu` and `bu`: the call's attributes (#186), from its element's
   `data-bails-ajax`, absent at their defaults (see [Markup](#markup)). An `init` may change `ch`, which chooses what
   the channel drops after it, and a listener `rt` up to `beforeSend`; the others it reads. The parameters of the
   element's `ep` and of the functions of its `dep` are in `ep` by `init`.
@@ -875,6 +889,7 @@ call whose element names a listener that no script registered logs it, and goes 
 | `OnChangeAjaxBehavior`, its `onUpdate(target)` | `ComponentExt::on_change(handler)`: `on_update` of `input`, which the browser fires for every control once its value changed, with a debounce of 300 ms on a control one types into |
 | `AjaxFormValidatingBehavior(event)`, and `addToAllFormComponents(form, event)` | `Form::validating(handler)`: the form's element takes the `input` of all its fields, and sends every field (`f`) once the user stopped typing. The form checks them and takes nothing: no model is written, and the fields keep what was typed. The handler adds what shows the messages; Wicket adds every feedback panel of the page |
 | `setSerializeForm`, a call that sends its form; `attrs.f` | `AjaxAttributes::form_fields()`; `attrs.f`, the form's id for the listeners, as a submit's. The form's files stay out: a submit alone sends them |
+| `setSerializeRecursively(true)`; `attrs.sr` | `AjaxAttributes::element_fields()`; `attrs.sr`: the fields inside the element, but its files |
 | `AjaxFormChoiceComponentUpdatingBehavior` | `on_update` or `on_change` on a `RadioChoice` or a `CheckBoxMultipleChoice`: the client sends every box of the group that is checked |
 | `RadioChoice`, `CheckBoxMultipleChoice` | the same names, with a `ChoiceRenderer`, as `DropDownChoice`; each box has its `<label for>` |
 | `suspendCall()` in a script of `prependJavaScript` | the registered function returns a promise ([Calls that take time](#calls-that-take-time)) |
