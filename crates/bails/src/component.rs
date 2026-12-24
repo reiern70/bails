@@ -42,7 +42,7 @@ use crate::lifecycle::{ComponentInfo, ComponentListener, ComponentTag, Named, te
 pub use crate::markup::Markup;
 use crate::markup::{
     Control, Element, ElementKind, Enclosure, HeadPart, HeadPlace, LabelFor, Message, MessageAttribute, Node,
-    PageAttribute, StaticElement,
+    PageAttribute, StaticElement, TemplateInfo,
 };
 use crate::push::Topic;
 use crate::recording::Recording;
@@ -1021,17 +1021,17 @@ fn control_at<S>(
 }
 
 /// The own [label](Component::field_label) of `child`, or of the component at `rest` below it, `scope` going down to it
-/// (#1382); `None` when one of the components is not there.
-fn own_label<S>(
+/// (#1382), and the template it is written in; `None` when one of the components is not there.
+pub(crate) fn own_label<S>(
     child: Child<'_, S>,
     path: &str,
     rest: &[&str],
     state: &S,
     scope: &mut Scope,
-) -> Option<Option<MessageText>> {
+) -> Option<(Option<MessageText>, Option<&'static TemplateInfo>)> {
     let component = child.component();
     let Some((id, rest)) = rest.split_first() else {
-        return Some(component.field_label(state));
+        return Some((component.field_label(state), child.markup().template()));
     };
     let next = crate::configure::asking(child.markup(), path, || component.child(child.markup(), state, id))?;
     scope.down(child.markup(), next.markup());
@@ -1082,7 +1082,7 @@ fn control_of<S>(
 /// Whether `body` holds a `bails:for`, at its level (#316).
 fn holds_label(body: &[Node]) -> bool {
     body.iter().any(|node| match node {
-        Node::LabelFor(_) | Node::LabelText(_) => true,
+        Node::LabelFor(_) | Node::LabelText(_) | Node::LabelName(_) => true,
         Node::Child(child) => child.element().is_some_and(|element| element.label_for().is_some()),
         Node::Enclosure(inner) => {
             inner.element().is_some_and(|element| element.label_for().is_some()) || holds_label(inner.body())
@@ -1172,6 +1172,7 @@ impl<'a, S> Held<'a, S> {
                 | Node::PageAttribute(_)
                 | Node::LabelFor(_)
                 | Node::LabelText(_)
+                | Node::LabelName(_)
                 | Node::Nonce
                 | Node::Body
                 | Node::HeadItems(_) => {}
@@ -3171,6 +3172,7 @@ impl<'r> RenderContext<'r> {
                             Node::PageAttribute(_)
                             | Node::LabelFor(_)
                             | Node::LabelText(_)
+                            | Node::LabelName(_)
                             | Node::Body
                             | Node::HeadItems(_) => {}
                             Node::Enclosure(enclosure) => {
@@ -3277,10 +3279,14 @@ impl<'r> RenderContext<'r> {
                     label.write(&mut self.out, control.as_ref());
                 }
                 Node::LabelText(label) => {
-                    if let Some(text) = self.label_text(label, markup, children, state)? {
+                    if let Some(text) = self.label_text(label, true, markup, children, state)? {
                         self.out.text(&text);
                     }
                 }
+                Node::LabelName(name) => match self.label_text(name.field(), false, markup, children, state)? {
+                    Some(text) => self.out.text(&text),
+                    None => self.render_nodes(markup, name.body(), children, state)?,
+                },
                 Node::Message(message) if !message.parts().is_empty() => {
                     let end = (index + message.part_nodes()).min(body.len());
                     self.render_placed(message, markup, &body[index..end], children, state)?;
@@ -3522,10 +3528,12 @@ impl<'r> RenderContext<'r> {
     }
 
     /// What names the field `label` names (#1382), a component at the level of `markup`, whose ids are among `children`:
-    /// its own [label](Component::field_label), else its text `label`; `None` when it has neither.
+    /// its own [label](Component::field_label), else its text `label`, else, when `written`, the `<bails:label>` that
+    /// names it (#1583); `None` when it has none.
     fn label_text<S>(
         &self,
         label: &LabelFor,
+        written: bool,
         markup: &Markup,
         children: &dyn Children<S>,
         state: &S,
@@ -3539,7 +3547,7 @@ impl<'r> RenderContext<'r> {
         let mut scope = self.scope.clone();
         scope.down(markup, found);
         let at = below(self.path.as_str(), first);
-        let Some(own) = own_label(Child::borrowed(component, found), &at, rest, state, &mut scope) else {
+        let Some((own, template)) = own_label(Child::borrowed(component, found), &at, rest, state, &mut scope) else {
             return Ok(None);
         };
         let mut path = self.path.clone();
@@ -3554,7 +3562,10 @@ impl<'r> RenderContext<'r> {
                 .texts
                 .find(&language, locale, &scope, &path, text.key(), Some(text.args()))
                 .map(Some),
-            None => self.texts.try_find(&language, locale, &scope, &path, "label", None),
+            None => match self.texts.try_find(&language, locale, &scope, &path, "label", None)? {
+                None if written => self.texts.written_label(&language, locale, &scope, &path, template),
+                found => Ok(found),
+            },
         }
     }
 

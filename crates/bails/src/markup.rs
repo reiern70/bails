@@ -197,6 +197,9 @@ pub enum Node {
     /// The body of a plain element with a `bails:for` and nothing in it (#1382): the
     /// [label](crate::ComponentExt::label) of the field it names, else its text `label`, else nothing.
     LabelText(LabelFor),
+    /// A `<bails:label>` inside a plain element with a `bails:for` (#1583): the [label](crate::ComponentExt::label) of
+    /// the field it names, else its text `label`, else what the template wrote, which names the field in its messages.
+    LabelName(LabelName),
     /// An enclosure (#158): markup around a component, rendered only while the component is visible.
     Enclosure(&'static Enclosure),
     /// The answer's nonce, ` nonce="…"`, in the start tag of a plain `<script>` or `<style>` the template wrote, when
@@ -447,6 +450,30 @@ impl LabelFor {
     }
 }
 
+/// A `<bails:label>` of a template (#1583): the text of a label that names the field its `bails:for` points at.
+#[derive(Debug)]
+pub struct LabelName {
+    field: LabelFor,
+    body: &'static [Node],
+}
+
+impl LabelName {
+    /// The name `body`, text and messages, of the field `field` points at.
+    pub const fn new(field: LabelFor, body: &'static [Node]) -> Self {
+        Self { field, body }
+    }
+
+    /// The `bails:for` around it.
+    pub fn field(&self) -> &LabelFor {
+        &self.field
+    }
+
+    /// What the template wrote in it.
+    pub fn body(&self) -> &'static [Node] {
+        self.body
+    }
+}
+
 /// The control a `bails:for` names, for its label.
 #[derive(Clone, Debug)]
 pub(crate) struct Control {
@@ -653,6 +680,7 @@ impl Markup {
             | Node::PageAttribute(_)
             | Node::LabelFor(_)
             | Node::LabelText(_)
+            | Node::LabelName(_)
             | Node::Nonce
             | Node::Body
             | Node::HeadItems(_)
@@ -748,7 +776,7 @@ impl Markup {
                     }
                     start.push(' ');
                 }
-                Node::Child(_) | Node::Enclosure(_) | Node::LabelText(_) | Node::Body => break,
+                Node::Child(_) | Node::Enclosure(_) | Node::LabelText(_) | Node::LabelName(_) | Node::Body => break,
             }
         }
         let tags = bails_template::html::start_tags(&start).ok()?;

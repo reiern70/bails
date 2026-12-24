@@ -457,6 +457,7 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, forms: FormChains, path: &Lit
             }
         }
     });
+    statics.register_labels(&root, &root_markup);
 
     let layout_field = match layout {
         Some(key) if layouts_have_ids => {
@@ -760,6 +761,7 @@ fn form_module(
         statics.fragment = false;
         statics.template = template;
         statics.fragment_roots.push((markup.clone(), fragment.name.clone()));
+        statics.register_labels(&fragment.root, &markup);
         if fragment.root.has_messages() {
             statics.items.push(quote! {
                 ::bails::text::__private::inventory::submit! {
@@ -785,6 +787,7 @@ fn form_module(
             }
         }
     });
+    statics.register_labels(&merged.root, &root_markup);
     let crate_dir = crate::asset::crate_dir();
     let (keep_whitespace, strip_comments) = (own.keep_whitespace, own.strip_comments);
     let fragment_roots: Vec<&Ident> = statics.fragment_roots.iter().map(|(markup, _)| markup).collect();
@@ -895,6 +898,22 @@ struct Statics {
 }
 
 impl Statics {
+    /// Registers `markup`, the root `root` was written as, when it has labels, so messages find the names of its fields
+    /// (#1583).
+    fn register_labels(&mut self, root: &Slot, markup: &Ident) {
+        if template::has_labels(&root.body) {
+            let name = format!("::{markup}");
+            self.items.push(quote! {
+                ::bails::text::__private::inventory::submit! {
+                    ::bails::text::__private::TemplateLabels::new(
+                        &#markup,
+                        ::core::concat!(::core::module_path!(), #name),
+                    )
+                }
+            });
+        }
+    }
+
     /// The nodes of `body`; adds the names of the `static`s of its ids, those inside its enclosures too, to `ids`.
     fn nodes(&mut self, body: &[Piece], ids: &mut Vec<Ident>) -> Vec<TokenStream> {
         let mut nodes = Vec::new();
@@ -977,6 +996,18 @@ impl Statics {
             Piece::LabelText(label) => {
                 let label = label_for(label);
                 Some(quote!(::bails::markup::Node::LabelText(#label)))
+            }
+            Piece::LabelName(name) => {
+                let field = label_for(&name.field);
+                let nodes = self.nodes(&name.body, ids);
+                let body = format_ident!("BODY_{}", self.next);
+                self.next += 1;
+                let count = nodes.len();
+                self.items
+                    .push(quote!(pub(super) static #body: [::bails::markup::Node; #count] = [#(#nodes),*];));
+                Some(quote! {
+                    ::bails::markup::Node::LabelName(::bails::markup::LabelName::new(#field, &#body))
+                })
             }
             // Where the content of a template that extends this one goes: nothing, rendered alone.
             Piece::Child => None,
@@ -1271,6 +1302,7 @@ fn fragment_structs(
         statics.fragment = false;
         statics.template = template;
         statics.fragment_roots.push((markup.clone(), fragment.name.clone()));
+        statics.register_labels(root, &markup);
         if root.has_messages() {
             statics.items.push(quote! {
                 ::bails::text::__private::inventory::submit! {

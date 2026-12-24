@@ -170,6 +170,9 @@ fn write_body(body: &[Node], out: &mut String) {
             Node::Body => out.push_str("<body>"),
             Node::HeadItems(place) => out.push_str(&format!("<head-items {:?}>", place.name())),
             Node::LabelText(label) => out.push_str(&format!("<label {}>", label.target().join(":"))),
+            Node::LabelName(name) => {
+                out.push_str(&format!("<name {} {:?}>", name.field().target().join(":"), name.body()))
+            }
             Node::LabelFor(_) | Node::Nonce => {}
         }
     }
