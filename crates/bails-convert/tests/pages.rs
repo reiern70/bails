@@ -601,6 +601,25 @@ fn a_component_made_or_added_under_a_condition_is_not_shown() {
     }
 }
 
+/// A second `visible_when` would take the place of the first, and show the component once only that is written.
+#[test]
+fn a_component_without_a_skeleton_names_its_restrictions_with_it() {
+    let two = Shop::link(
+        "one",
+        "if (isAdmin())\nadd(new Clock(\"del\").setVisible(isDay()));",
+        "",
+    );
+    assert_eq!(two.matches("visible_when").count(), 1, "{two}");
+    has(
+        &closed(&two, "visible_when"),
+        &[
+            "the Clock `del` has no skeleton",
+            "`setVisible(isDay())`",
+            "under this `if`",
+        ],
+    );
+}
+
 #[test]
 fn a_component_that_is_always_there_is_shown() {
     let made = "new Link<Void>(\"del\") { public void onClick() { if (x) { return; } y(); } }";

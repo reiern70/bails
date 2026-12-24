@@ -529,6 +529,7 @@ impl Writer<'_> {
         };
         let state = self.state.clone();
         let mut calls = Vec::new();
+        let mut visible: Vec<String> = Vec::new();
         let with_children = |calls: &mut Vec<String>| {
             if has_children {
                 calls.push(format!("with_children({children})"));
@@ -657,15 +658,14 @@ impl Writer<'_> {
                 format!("{module}::{}({})", ident(&part.name), state.unwrap_or_default())
             }
             What::Unknown(message) => {
-                self.used.extend(["ComponentExt", "Container"]);
-                calls.push(format!(
-                    "visible_when({})",
-                    self.closure(&format!("|_: &{state}| -> bool"), message)
-                ));
+                visible.push(message.clone());
+                self.used.insert("Container");
                 container
             }
         };
-        for (call, message) in [("visible_when", &node.visible), ("enabled_when", &node.enabled)] {
+        visible.extend(node.visible.iter().cloned());
+        // One of each: a second would take the place of the first.
+        for (call, message) in [("visible_when", &visible), ("enabled_when", &node.enabled)] {
             if !message.is_empty() {
                 let message = &message.join("; ");
                 self.used.insert("ComponentExt");

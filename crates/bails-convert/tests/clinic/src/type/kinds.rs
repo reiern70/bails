@@ -35,10 +35,7 @@ impl Page for KindsPage {
                 }),
             more: Container::empty()
                 .visible_when(|_: &KindsState| -> bool {
-                    todo!("KindsPage.java:9: the RepeatingView `more` has no skeleton: write a `RepeatingView`")
-                })
-                .visible_when(|_: &KindsState| -> bool {
-                    todo!("KindsPage.java:8: `more` is added under this `if`")
+                    todo!("KindsPage.java:9: the RepeatingView `more` has no skeleton: write a `RepeatingView`; KindsPage.java:8: `more` is added under this `if`")
                 }),
             seen: Label::new(|_: &KindsState| "yes")
                 .visible_when(|_: &KindsState| -> bool {
