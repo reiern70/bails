@@ -297,8 +297,8 @@ export const HEAD_ATTRIBUTE = 'data-bails-head';
 
 /**
  * A head item of an answer (#60, #182): a script, an ES module unless `classic`, a style sheet, a `<link>` or a
- * `<meta>`. Its key is the URL of a script or a style sheet, `<rel> <url>` for a link, with ` <hreflang>` after it when it
- * has one, `name <name>` or `property <property>` for a `<meta>`.
+ * `<meta>`. Its key is the URL of a script or a style sheet, `style <name>` for a named one, `<rel> <url>` for a link,
+ * with ` <hreflang>` after it when it has one, `name <name>` or `property <property>` for a `<meta>`.
  */
 export interface HeadItem {
 	kind: 'script' | 'style' | 'link' | 'meta' | 'json' | 'importmap' | 'speculationrules';
@@ -321,6 +321,8 @@ export interface HeadItem {
 	crossorigin?: 'anonymous' | 'use-credentials';
 	/** Added at the end of the `<body>`, not to the `<head>`. */
 	body?: boolean;
+	/** Only for a page that lacks its key: it changes none the page has (#1606). */
+	keep?: boolean;
 }
 
 /** A component's new HTML. */

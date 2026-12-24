@@ -397,10 +397,12 @@ async fn ajax_answers_bring_the_applications_items_and_the_page_keeps_them_once(
     tester.click("toggle").await;
 
     let [theme, site, late, stats] = globals();
+    let (first, others) = tester.ajax_answer().unwrap().head.split_first().unwrap();
+    assert_eq!((first.key(), first.content()), (theme.key(), theme.content()));
+    assert!(first.is_kept(), "the answer changes no <meta> of the page with it");
     assert_eq!(
-        tester.ajax_answer().unwrap().head,
+        others,
         [
-            theme,
             site,
             HeadItem::script("/assets/map.js"),
             HeadItem::style("/assets/chart.css"),

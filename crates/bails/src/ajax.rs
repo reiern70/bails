@@ -295,8 +295,8 @@ pub fn is_reserved_param(name: &str) -> bool {
 pub const UPLOAD_PROGRESS_ATTRIBUTE: &str = "data-bails-upload-progress";
 
 /// The attribute of the elements of a page's `<head>` that its components asked for (#60), a script or a style sheet:
-/// `data-bails-head="<key>"`, the item's key, its URL. The client adds an answer's [`head`](AjaxResponse::head) items
-/// that no element of the page names.
+/// `data-bails-head="<key>"`, the item's [key](HeadItem::key). The client adds an answer's [`head`](AjaxResponse::head)
+/// items that no element of the page names, and changes a `<meta>` or a named style sheet that one does (#1606).
 pub const HEAD_ATTRIBUTE: &str = "data-bails-head";
 
 /// The path under which the application serves its own resources, such as the JavaScript client: no page is mounted
@@ -398,7 +398,8 @@ pub struct AjaxResponse {
     pub mark: Option<String>,
 
     /// The scripts and style sheets of the components the answer updates (#60), each URL once: the client adds those
-    /// the page lacks and waits for them to load before it applies the updates and the appended calls.
+    /// the page lacks, changes a `<meta>` or a [named](HeadItem::named) style sheet the page has (#1606), and waits for
+    /// them to load before it applies the updates and the appended calls.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub head: Vec<HeadItem>,
 
