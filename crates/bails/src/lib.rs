@@ -203,6 +203,7 @@ pub mod request_body;
 mod reread;
 pub mod resource;
 pub mod session;
+pub mod sign_in;
 pub mod slowdown;
 pub mod socket;
 pub mod state;

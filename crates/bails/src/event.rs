@@ -1029,6 +1029,11 @@ impl<'r> EventContext<'r> {
         self.session.lock().stay_signed_in(user);
     }
 
+    /// Forgets the sign-in the browser kept, at the login of a user who does not stay signed in: it may be another's.
+    pub(crate) fn forget_sign_in(&mut self) {
+        self.session.lock().forget_sign_in();
+    }
+
     /// Ends the session: at logout (#28). Its data, the language the user chose and its pages' states go, and the
     /// browser gets a new id, with which it goes on to a page, as after [`renew_session`](Self::renew_session). What
     /// the handler puts into the session after this is kept under the new id.
