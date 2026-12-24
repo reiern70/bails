@@ -8,7 +8,7 @@ use antilia_widgets::crud::{Columns, Crud, CrudState, EDIT_ACTION};
 use antilia_widgets::table::{ACTION_EVENT, Column, TableData};
 use antilia_widgets::{Notifications, WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{Identifiable, InRequest, MemoryCrud};
-use bails::form::{FeedbackPanel, Length, ValidationError};
+use bails::form::{Depending, FeedbackPanel, Length, ValidationError};
 use bails::table::TableTextsExt;
 use bails::{
     App, Button, Component, Container, DataPage, FileField, Form, InState, Label, Loaded, Mode, PageContext, Result,
@@ -141,13 +141,16 @@ impl DataPage for CheckedPage {
             members: Crud::new(MEMBERS, InState(lens!(Club => members)), |page: &View| {
                 &page.data().members
             })
-            .validator(|member: &Member| {
-                if member.name == "Bob" {
-                    Err(ValidationError::new("taken").at("name"))
-                } else {
-                    Ok(())
-                }
-            })
+            .validator(
+                Depending::new(|member: &Member| {
+                    if member.name == "Bob" {
+                        Err(ValidationError::new("taken").at("name"))
+                    } else {
+                        Ok(())
+                    }
+                })
+                .on("name"),
+            )
             .validating(|page: &mut View, cx| {
                 // Dropped with the input, as what the fields write.
                 page.members = CrudState::default();
@@ -342,6 +345,19 @@ async fn the_record_form_checks_its_fields_and_the_panel_s_validators_as_the_use
     tester
         .assert_value(NAME, "Ann")
         .assert_text("members:edit:form:fields:record", "Ana");
+    assert_eq!(stored(&store, 1).name, "Ana");
+}
+
+#[tokio::test]
+async fn the_panel_s_validator_runs_once_the_fields_it_names_passed() {
+    let (mut tester, store) = open::<CheckedPage>().await;
+    let form = tester.form("members:edit:form").fill("fields:name", "Bob");
+    form.submit_with("save").await;
+
+    tester.assert_feedback(
+        "members:edit:form:messages",
+        &["photo is required.", "That name is taken."],
+    );
     assert_eq!(stored(&store, 1).name, "Ana");
 }
 

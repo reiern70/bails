@@ -2955,6 +2955,10 @@ where
             .collect()
     }
 
+    fn checks_dependents(&self) -> bool {
+        true
+    }
+
     fn submit<'a>(&'a self, _state: &'a mut T, _cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         Box::pin(std::future::ready(()))
     }
@@ -3256,6 +3260,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for On
             (Some(FormPart::Form(form)), Some(record)) => form.validate_for(button, record, cx),
             _ => Vec::new(),
         }
+    }
+
+    fn checks_dependents(&self) -> bool {
+        matches!(self.inner().form_part(), Some(FormPart::Form(form)) if form.checks_dependents())
     }
 
     fn submit<'a>(&'a self, state: &'a mut T, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {

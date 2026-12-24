@@ -32,7 +32,8 @@ use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, Ren
 /// [`resource_body`](Component::resource_body) of every name; as a form part:
 ///
 /// - [`Probe::Form`]: `true` for [`independent`](FormHandler::independent),
-///   [`takes_inner_submits`](FormHandler::takes_inner_submits) and
+///   [`takes_inner_submits`](FormHandler::takes_inner_submits),
+///   [`checks_dependents`](FormHandler::checks_dependents) and
 ///   [`validates_as_typed`](FormHandler::validates_as_typed), [`LIMITS`](Self::LIMITS) for
 ///   [`limits`](FormHandler::limits), and [`SentTwice::Runs`] for
 ///   [`sent_twice`](FormHandler::sent_twice);
@@ -121,6 +122,7 @@ impl Probe {
             (Probe::Form, Some(FormPart::Form(form))) => {
                 self.check("FormHandler::independent", form.independent(), true);
                 self.check("FormHandler::takes_inner_submits", form.takes_inner_submits(), true);
+                self.check("FormHandler::checks_dependents", form.checks_dependents(), true);
                 self.check("FormHandler::sent_twice", form.sent_twice(), SentTwice::Runs);
                 self.check("FormHandler::limits", form.limits(), Self::LIMITS);
                 self.check("FormHandler::validates_as_typed", form.validates_as_typed(), true);
@@ -320,6 +322,10 @@ impl<S> FormHandler<S> for Probe {
     }
 
     fn takes_inner_submits(&self) -> bool {
+        true
+    }
+
+    fn checks_dependents(&self) -> bool {
         true
     }
 

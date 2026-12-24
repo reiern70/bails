@@ -3,13 +3,15 @@
 use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::future::ready;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use super::feedback::template_arg;
 use super::panel::{AroundParts, KeptParts, Reading};
 use super::rules::place_within;
 use super::validate::{Later, Named, Spot, characters};
 use super::{
-    Field, FormHandler, FormPart, Level, Message, MessageText, Naming, Outside, SentTwice, Submitter, ValidationError,
+    Checking, Field, FormHandler, FormPart, Level, Message, MessageText, Naming, Outcome, Outcomes, Outside, SentTwice,
+    Submitter, ValidationError,
 };
 use crate::component::{Child, below, own_label, shown};
 use crate::event::{SentField, SentInput};
@@ -106,6 +108,15 @@ struct Forms<'a, S> {
     all: Vec<Processed>,
     /// Their indexes, the innermost first and the submitted form last, as Wicket calls its forms' handlers.
     innermost_first: Vec<usize>,
+    /// The components it leaves out, with what they hold (#1580).
+    left_out: Vec<LeftOut>,
+}
+
+struct LeftOut {
+    /// Its path from the form, segment by segment.
+    segments: Vec<String>,
+    /// Whether it shows and is only disabled.
+    disabled: bool,
 }
 
 impl<S> Forms<'_, S> {
@@ -305,6 +316,7 @@ async fn process<S: Send + Sync>(
             given: Gifts::new(),
         }],
         innermost_first: Vec::new(),
+        left_out: Vec::new(),
     };
     let mut parts = Vec::new();
     // What the components around the form give, which those inside it add to, as the submit came (#230).
@@ -328,6 +340,7 @@ async fn process<S: Send + Sync>(
         .iter_mut()
         .map(|part| &mut part.segments)
         .chain(forms.all.iter_mut().map(|form| &mut form.segments))
+        .chain(forms.left_out.iter_mut().map(|left| &mut left.segments))
     {
         segments.drain(..prefix);
     }
@@ -479,18 +492,40 @@ async fn process<S: Send + Sync>(
         }
         _ => None,
     };
-    // Each form's own checks, once its fields passed, those of the forms inside it too.
+    // Each form's own checks, once its fields passed, those of the forms inside it too, or those the check names.
+    let refused_paths: Vec<ComponentPath> = refusals.iter().map(|refusal| refusal.path.clone()).collect();
     for &index in &forms.innermost_first {
-        if fields_refused[index] {
-            continue;
-        }
+        let all_passed = !fields_refused[index];
         let pressed = pressed.as_deref().filter(|_| index == submitted);
         let mut errors = Vec::new();
         let later = Later::default();
+        let of = forms.path(index)?;
+        let mut problem = None;
         forms.check(index, state, cx, &mut |handler, state, cx| {
-            let page = cx.page_context().with_given(cx.gifts());
+            if !all_passed && !handler.checks_dependents() {
+                return;
+            }
+            let state = &*state;
+            let outcomes = FieldOutcomes {
+                form,
+                markup,
+                base: &base,
+                state,
+                parts: &parts,
+                left_out: &forms.left_out,
+                refused: &refused_paths,
+                of: &of,
+                bound: OnceLock::new(),
+                problem: Mutex::new(None),
+            };
+            let checking = Checking::new(&outcomes, all_passed);
+            let page = cx.page_context().with_given(cx.gifts()).with_checking(&checking);
             errors = handler.validate_for(pressed, state, &page.with_later(&later));
+            problem = outcomes.problem.into_inner().unwrap_or_else(PoisonError::into_inner);
         })?;
+        if let Some(problem) = problem {
+            return Err(problem);
+        }
         if errors.is_empty() {
             for check in later.take() {
                 errors.extend(check.await.err());
@@ -615,6 +650,165 @@ async fn process<S: Send + Sync>(
         forms.run(index, state, cx, Press::Taken).await?;
     }
     forms.answer(submitted, event, state, cx).await
+}
+
+/// What became of the fields of a form whose validators run (#1580).
+struct FieldOutcomes<'a, S> {
+    form: &'a dyn Component<S>,
+    markup: &'a Markup,
+    base: &'a ComponentPath,
+    state: &'a S,
+    parts: &'a [Part],
+    left_out: &'a [LeftOut],
+    /// The paths of the refusals of the fields, and of the forms past their limits.
+    refused: &'a [ComponentPath],
+    /// The path of the form whose validators run.
+    of: &'a ComponentPath,
+    /// The fields there are, hidden ones too, with the places they are bound to, once asked for.
+    bound: OnceLock<Vec<(String, ComponentPath)>>,
+    /// Why a field could not be looked for, which fails the submit.
+    problem: Mutex<Option<Error>>,
+}
+
+impl<S: Sync> FieldOutcomes<'_, S> {
+    /// What became of the field at `path`, or of those inside it.
+    fn at(&self, path: &ComponentPath) -> Result<Option<Outcome>> {
+        let mut outcome = None;
+        for part in self.parts.iter().filter(|part| matches!(part.kind, Kind::Field { .. })) {
+            let field = path_of(self.base, &part.segments)?;
+            if !field.is_within(path) {
+                continue;
+            }
+            // A panel around it that has no value to take, as another field inside is refused, does not write its own.
+            let panels: Vec<ComponentPath> = part
+                .panels
+                .iter()
+                .filter_map(|at| ComponentPath::parse(at).ok())
+                .collect();
+            let refused = self.refused.iter().any(|refused| {
+                refused.is_within(&field)
+                    || field.is_within(refused)
+                    || panels.iter().any(|panel| refused.is_within(panel))
+            });
+            if refused {
+                return Ok(Some(Outcome::Refused));
+            }
+            outcome = Some(Outcome::Passed);
+        }
+        if outcome.is_some() {
+            return Ok(outcome);
+        }
+        for left in self.left_out {
+            let at = path_of(self.base, &left.segments)?;
+            if at.is_within(path) || path.is_within(&at) {
+                let left = if left.disabled {
+                    Outcome::Disabled
+                } else {
+                    Outcome::LeftOut
+                };
+                outcome = Some(outcome.map_or(left, |outcome: Outcome| outcome.min(left)));
+            }
+        }
+        Ok(outcome)
+    }
+
+    fn find(&self, spot: &Spot) -> Result<Option<Outcome>> {
+        let below = |relative: &str| {
+            ComponentPath::parse(&below(self.of.as_str(), relative)).map_err(|_| {
+                Error::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "a validator of the form at `{}` depends on `{relative}`, which is no path",
+                        self.of
+                    ),
+                )
+            })
+        };
+        let paths = match spot {
+            Spot::Path(relative) => vec![below(relative)?],
+            Spot::Handle { handle, near } => {
+                let near = match near {
+                    Some(near) => below(near)?,
+                    None => self.of.clone(),
+                };
+                let carriers = carriers_within(self.form, self.markup, self.base, self.state, *handle)?;
+                if carriers.is_empty() {
+                    return Ok(None);
+                }
+                vec![handle.one(&carriers, &near)?]
+            }
+            Spot::Place(place) => self.bound_to(place)?,
+        };
+        let mut outcome = None;
+        for path in &paths {
+            // One the tree got as the fields wrote their input was not there to be read.
+            let of = self
+                .at(path)?
+                .or(matches!(spot, Spot::Place(_)).then_some(Outcome::LeftOut));
+            outcome = match (outcome, of) {
+                (Some(one), Some(other)) => Some(std::cmp::min(one, other)),
+                (one, other) => one.or(other),
+            };
+        }
+        Ok(outcome)
+    }
+
+    /// The paths of the fields bound to `place` or to places inside it, else to the nearest place around it.
+    fn bound_to(&self, place: &str) -> Result<Vec<ComponentPath>> {
+        let bound = match self.bound.get() {
+            Some(bound) => bound,
+            None => {
+                let mut bound = Vec::new();
+                find_bound(self.form, self.markup, self.state, &mut self.base.clone(), &mut bound)?;
+                self.bound.get_or_init(|| bound)
+            }
+        };
+        let paths = |is: &dyn Fn(&str) -> bool| -> Vec<ComponentPath> {
+            let bound = bound.iter().filter(|(own, _)| is(own));
+            bound.map(|(_, path)| path.clone()).collect()
+        };
+        let inside = paths(&|own| place_within(own, place).is_some());
+        if !inside.is_empty() {
+            return Ok(inside);
+        }
+        let around = bound.iter().map(|(own, _)| own.as_str());
+        let nearest = around
+            .filter(|own| !own.is_empty() && place_within(place, own).is_some())
+            .max_by_key(|own| own.len());
+        Ok(nearest.map_or_else(Vec::new, |nearest| paths(&|own| own == nearest)))
+    }
+}
+
+impl<S: Sync> Outcomes for FieldOutcomes<'_, S> {
+    fn of(&self, spot: &Spot) -> Option<Outcome> {
+        self.find(spot).unwrap_or_else(|error| {
+            let mut problem = self.problem.lock().unwrap_or_else(PoisonError::into_inner);
+            problem.get_or_insert(error);
+            None
+        })
+    }
+}
+
+/// Adds to `bound` the fields inside `component`, at `path`, hidden ones too, with the places they are bound to.
+fn find_bound<S>(
+    component: &dyn Component<S>,
+    markup: &Markup,
+    state: &S,
+    path: &mut ComponentPath,
+    bound: &mut Vec<(String, ComponentPath)>,
+) -> Result<()> {
+    if let Some(FormPart::Field(field)) = component.form_part() {
+        bound.extend(field.bound_to(state).map(|place| (place, path.clone())));
+    }
+    let _asked = crate::configure::mark(markup, path.as_str());
+    component.for_each_child(markup, state, &mut |id, child| {
+        let len = path.as_str().len();
+        path.push(id)
+            .map_err(|error| Error::internal("a child's id makes no path", error))?;
+        let walked = find_bound(child.component(), child.markup(), state, path, bound);
+        path.truncate(len);
+        walked
+    })
 }
 
 /// The fields of `parts`, by their index, with the places of the state they are bound to (#1587).
@@ -1042,6 +1236,7 @@ pub async fn update_field<S: Send>(
                 given: Gifts::new(),
             }],
             innermost_first: Vec::new(),
+            left_out: Vec::new(),
         };
         let mut way = Way {
             at: &mut at,
@@ -1155,9 +1350,15 @@ fn collect<S>(
     crate::configure::asking(markup, &here, || {
         component.for_each_child(markup, state, &mut |id, child| {
             let inner = child.component();
-            if !crate::configure::usable(inner, &below(&here, id), state)
-                || !shown(component, &here, markup, child.markup(), state)
-            {
+            let at = below(&here, id);
+            let shows = shown(component, &here, markup, child.markup(), state);
+            let leave_out = |forms: &mut Forms<'_, S>, around: &[String], disabled| {
+                let segments = around.iter().cloned().chain([id.to_owned()]).collect();
+                forms.left_out.push(LeftOut { segments, disabled });
+            };
+            if !shows || !crate::configure::usable(inner, &at, state) {
+                let disabled = shows && crate::configure::visible(inner, &at, state);
+                leave_out(forms, way.at, disabled);
                 return Ok(());
             }
             if inner.is_lazy() && !way.unloaded.is_empty() && {
@@ -1170,10 +1371,14 @@ fn collect<S>(
                     .join(":");
                 way.unloaded.contains(&name.as_str())
             } {
+                leave_out(forms, way.at, false);
                 return Ok(());
             }
             let (kind, is_form) = match inner.form_part() {
-                Some(FormPart::Form(handler)) if handler.independent() => return Ok(()),
+                Some(FormPart::Form(handler)) if handler.independent() => {
+                    leave_out(forms, way.at, false);
+                    return Ok(());
+                }
                 Some(FormPart::Form(_)) => (None, true),
                 Some(FormPart::Field(field)) => (
                     Some(Kind::Field {

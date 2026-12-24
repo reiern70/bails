@@ -8,7 +8,7 @@ use antilia_widgets::font_awesome;
 use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardButton, WizardState, title_id};
 use antilia_widgets::{Dialog, DialogSize, DialogState, Look, WidgetTextsExt, WidgetsExt, Wizard};
 use bails::configure::Configure;
-use bails::form::{Awaiting, ValidationError};
+use bails::form::{Awaiting, Depending, ValidationError};
 use bails::lifecycle::{ComponentInfo, ConfigureListener, Configuring};
 use bails::{
     App, Args, Button, CheckBox, Component, ComponentExt, Container, Form, Label, Link, Mode, Page, PageContext,
@@ -58,21 +58,30 @@ impl Page for OrderPage {
         Box::new(OrderView {
             wizard: Wizard::new(lens!(Order => wizard))
                 .plain()
-                // A check of the first step on what a later step takes: it fails on Finish alone.
-                .validator("customer", |order: &Order| {
-                    if order.gift && order.city == "Lima" {
-                        Err(ValidationError::new("no-gifts-there").with("city", order.city.clone()))
-                    } else {
-                        Ok(())
-                    }
-                })
-                .validator("delivery", |order: &Order| {
-                    if order.city == "Atlantis" {
-                        Err(ValidationError::new("not-a-place").with("label", "City").at("city"))
-                    } else {
-                        Ok(())
-                    }
-                })
+                // A check of the first step on what a later step takes: it fails on Finish alone, where the field it
+                // names is not on the page (#1580).
+                .validator(
+                    "customer",
+                    Depending::new(|order: &Order| {
+                        if order.gift && order.city == "Lima" {
+                            Err(ValidationError::new("no-gifts-there").with("city", order.city.clone()))
+                        } else {
+                            Ok(())
+                        }
+                    })
+                    .on("gift"),
+                )
+                .validator(
+                    "delivery",
+                    Depending::new(|order: &Order| {
+                        if order.city == "Atlantis" {
+                            Err(ValidationError::new("not-a-place").with("label", "City").at("city"))
+                        } else {
+                            Ok(())
+                        }
+                    })
+                    .on("city"),
+                )
                 // One that awaits (#1151) names its field from the step too.
                 .validator(
                     "delivery",
@@ -197,6 +206,22 @@ async fn the_wizard_shows_its_first_step_in_its_form() {
 }
 
 // The steps.
+
+#[tokio::test]
+async fn a_step_s_validator_runs_once_the_fields_it_names_passed() {
+    let mut tester = order().await;
+    let form = tester.form("wizard:form").fill("body:customer:name", "Ana");
+    form.submit_with("next").await;
+
+    let form = tester.form("wizard:form").fill("body:delivery:city", "Atlantis");
+    form.submit_with("next").await;
+
+    assert_eq!(step(&tester), "delivery");
+    tester.assert_feedback(
+        "wizard:form:feedback",
+        &["street is required.", "City is not a place we deliver to."],
+    );
+}
 
 #[tokio::test]
 async fn next_checks_the_step_shown_alone_and_previous_keeps_what_was_typed() {

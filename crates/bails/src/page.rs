@@ -659,6 +659,10 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
         }
     }
 
+    fn checks_dependents(&self) -> bool {
+        matches!(self.0.form_part(), Some(FormPart::Form(form)) if form.checks_dependents())
+    }
+
     fn submit<'a>(&'a self, page: &'a mut Loaded<S, D>, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         match self.0.form_part() {
             Some(FormPart::Form(form)) => form.submit(&mut page.state, cx),
@@ -1065,6 +1069,8 @@ pub struct PageContext<'r> {
     required: bool,
     /// Where the validators that await leave their checks, while a form asks them (#1151).
     later: Option<&'r crate::form::Later>,
+    /// What became of the fields of the form whose validators are asked (#1580).
+    checking: Option<&'r crate::form::Checking<'r>>,
     /// What the components around that field give, its own included (#347).
     given: &'r [Gift],
     /// The files the request brought for Bails' file fields (#177), while a field's input is read.
@@ -1176,6 +1182,7 @@ impl<'r> PageContext<'r> {
             reading: None,
             required: false,
             later: None,
+            checking: None,
             given: &[],
             files: None,
             going: None,
@@ -1315,6 +1322,26 @@ impl<'r> PageContext<'r> {
             later: Some(later),
             ..self
         }
+    }
+
+    pub(crate) fn with_checking<'p>(self, checking: &'p crate::form::Checking<'p>) -> PageContext<'p>
+    where
+        'r: 'p,
+    {
+        PageContext {
+            checking: Some(checking),
+            ..self
+        }
+    }
+
+    pub(crate) fn checking(&self) -> Option<&'r crate::form::Checking<'r>> {
+        self.checking
+    }
+
+    /// Whether every field of the form whose [checks](crate::form::FormHandler::validate) are asked passed its own
+    /// (#1580): `false` only for a form that [checks dependents](crate::form::FormHandler::checks_dependents).
+    pub fn fields_passed(&self) -> bool {
+        self.checking.is_none_or(|checking| checking.all_passed())
     }
 
     /// The same context, for a field a rule of the state requires (#1155).
