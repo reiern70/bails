@@ -4,23 +4,26 @@ use antilia_widgets::table::{Place, Resizing, Selection, TableState};
 use antilia_widgets::{Button, ButtonOptions, ButtonSize, Dropdown, Icon, Placement};
 use bails::form::Range;
 use bails::{
-    Component, ComponentExt, Container, EventContext, InState, Lens, Loaded, PageContext, TextField, lens, template,
+    Component, ComponentExt, Container, EventContext, Handle, InState, Lens, Loaded, PageContext, TextField, lens,
+    template,
 };
 
 use crate::frame::text;
 use crate::json_grid::{ActionIcons, GridOptions, HeightUnit, KeptIn, MOST_HEIGHT, ROWS_PER_PAGE, RowsFrom};
+
+const BODY_HEIGHT: Handle = Handle::new();
 
 #[template("grid_options.html")]
 struct GridOptionsPanel;
 
 /// A page's state with a grid the panel sets.
 pub trait Settings: Send + Sync + 'static {
-    /// The id of the component drawn again when a setting changes.
-    const GRID: &'static str;
+    /// The component drawn again when a setting changes.
+    const GRID: Handle;
     /// The key the grid's columns are kept under.
     const COLUMNS_KEY: &'static str;
     /// The paths of the edit form and of the delete confirmation, drawn again when their place changes; none for a grid
-    /// that shows them in dialogs.
+    /// that shows them in dialogs. Paths, as the grid makes both itself and no handle can be given to them.
     const OVERLAYS: &'static [&'static str] = &[];
     /// Whether the browser renders the rows from JSON, which may scroll infinitely and come from elsewhere.
     const JSON: bool = false;
@@ -103,7 +106,7 @@ where
             )
             .on_update("change", |page: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
                 page.table_mut().set_page(0);
-                cx.add(S::GRID);
+                cx.add(&S::GRID);
             }),
         })
         .visible_when(|_: &Loaded<S, D>| S::JSON),
@@ -127,7 +130,7 @@ where
         )
         .on_update("change", |page: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
             page.table_mut().clear_selection();
-            cx.add(S::GRID);
+            cx.add(&S::GRID);
         }),
         count: choice(
             setting(lens!(GridOptions => count)),
@@ -154,8 +157,8 @@ where
         .on_update("change", |page: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
             let height = page.options().unit.first_height();
             page.options_mut().height = height;
-            cx.add("options:settings:body_height");
-            cx.add(S::GRID);
+            cx.add(&BODY_HEIGHT);
+            cx.add(&S::GRID);
         }),
         body_height: TextField::new(setting(lens!(GridOptions => height)))
             .required()
@@ -163,10 +166,11 @@ where
             .on_update("change", |page: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
                 if page.options().height == 0 {
                     page.options_mut().height = -1;
-                    cx.add("options:settings:body_height");
+                    cx.add(&BODY_HEIGHT);
                 }
-                cx.add(S::GRID);
-            }),
+                cx.add(&S::GRID);
+            })
+            .handle(BODY_HEIGHT),
         resize: choice(
             setting(lens!(GridOptions => resize)),
             vec![None, Some(Resizing::Stretch)],
@@ -222,7 +226,7 @@ where
         .on_update("change", |page: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
             page.table_mut().set_columns(None);
             restore::<S>(page, &cx.page_context());
-            cx.add(S::GRID);
+            cx.add(&S::GRID);
         }),
     }
 }
@@ -272,12 +276,12 @@ fn resized<S: Settings, D>(page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
         kept.save(session.as_ref(), &columns);
         page.table_mut().set_columns(Some(columns));
     }
-    cx.add(S::GRID);
+    cx.add(&S::GRID);
 }
 
 /// Draws the grid again after one of its options changed.
 fn redrawn<S: Settings, D>(_page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
-    cx.add(S::GRID);
+    cx.add(&S::GRID);
 }
 
 /// A small button over a grid, named by the text `key` and drawn with `icon`.

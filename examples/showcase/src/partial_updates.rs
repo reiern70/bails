@@ -4,13 +4,23 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bails::ajax::Timer;
 use bails::{
-    Args, Component, ComponentExt, Container, DropDownChoice, Form, Label, Link, ListView, Page, PageContext, Result,
-    Text, TextField, template,
+    Args, Component, ComponentExt, Container, DropDownChoice, Form, Handle, Label, Link, ListView, Page, PageContext,
+    Result, Text, TextField, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
+
+const VARIANT: Handle = Handle::new();
+const PRICE: Handle = Handle::new();
+const ECHO: Handle = Handle::new();
+const CLOCK: Handle = Handle::new();
+const CLOCK_SWITCH: Handle = Handle::new();
+const CART: Handle = Handle::new();
+const LAST_ADDED: Handle = Handle::new();
+const DETAILS: Handle = Handle::new();
+const DETAILS_SWITCH: Handle = Handle::new();
 
 #[template("partial_updates.html")]
 struct PartialUpdatesView;
@@ -134,8 +144,8 @@ impl Page for PartialUpdatesPage {
                     if !variants.contains(&updates.variant.as_str()) {
                         updates.variant = variants[0].to_owned();
                     }
-                    cx.add("choice:variant");
-                    cx.add("price");
+                    cx.add(&VARIANT);
+                    cx.add(&PRICE);
                 }),
                 variant: DropDownChoice::new(bails::lens!(Updates => variant), |updates: &Updates| {
                     product(&updates.product)
@@ -149,8 +159,8 @@ impl Page for PartialUpdatesPage {
                     |variant: &String| variant_name(variant),
                 ))
                 .required()
-                .with_markup_id()
-                .on_update("change", |_: &mut Updates, cx| cx.add("price")),
+                .handle(VARIANT)
+                .on_update("change", |_: &mut Updates, cx| cx.add(&PRICE)),
             }),
             price: Label::text("updates-price", |updates: &Updates| {
                 Args::new()
@@ -158,11 +168,11 @@ impl Page for PartialUpdatesPage {
                     .with("variant", variant_name(&updates.variant))
                     .with("price", product(&updates.product).price)
             })
-            .with_markup_id(),
+            .handle(PRICE),
             echo_form: Form::new(partial_updates_view::EchoForm {
                 typed: TextField::new(bails::lens!(Updates => typed))
                     .max_length(200)
-                    .on_change(|_: &mut Updates, cx| cx.add("echo")),
+                    .on_change(|_: &mut Updates, cx| cx.add(&ECHO)),
             }),
             echo: Container::new(partial_updates_view::Echo {
                 shouted: Label::new(|updates: &Updates| updates.typed.to_uppercase()),
@@ -170,25 +180,25 @@ impl Page for PartialUpdatesPage {
                     Args::new().with("count", updates.typed.chars().count())
                 }),
             })
-            .with_markup_id(),
+            .handle(ECHO),
             clock: Container::new(partial_updates_view::Clock {
                 time: Label::new(|_: &Updates| now()),
                 ticks: Label::text("updates-ticks", |updates: &Updates| {
                     Args::new().with("count", updates.ticks)
                 }),
             })
-            .with_markup_id()
+            .handle(CLOCK)
             .on_timer(
                 Timer::every(Duration::from_secs(1)).when(|updates: &Updates| updates.running),
                 |updates: &mut Updates, cx| {
                     updates.ticks = updates.ticks.saturating_add(1);
-                    cx.add("clock");
+                    cx.add(&CLOCK);
                 },
             ),
             clock_switch: Link::new(|updates: &mut Updates, cx| {
                 updates.running = !updates.running;
-                cx.add("clock");
-                cx.add("clock_switch");
+                cx.add(&CLOCK);
+                cx.add(&CLOCK_SWITCH);
             })
             .with_children(partial_updates_view::ClockSwitch {
                 clock_switch_text: Label::new(|updates: &Updates| {
@@ -199,7 +209,7 @@ impl Page for PartialUpdatesPage {
                     })
                 }),
             })
-            .with_markup_id(),
+            .handle(CLOCK_SWITCH),
             shop: ListView::new(
                 |_: &Updates| PRODUCTS.iter().map(|product| product.id).collect::<Vec<_>>(),
                 |id: &'static str| partial_updates_view::Shop {
@@ -210,10 +220,10 @@ impl Page for PartialUpdatesPage {
             cart: Label::text("updates-cart", |updates: &Updates| {
                 Args::new().with("count", updates.in_cart)
             })
-            .with_markup_id()
+            .handle(CART)
             .on_announce(|_: &Added, updates: &mut Updates, cx| {
                 updates.in_cart = updates.in_cart.saturating_add(1);
-                cx.add("cart");
+                cx.add(&CART);
             }),
             last_added: Label::new(|updates: &Updates| {
                 updates
@@ -227,15 +237,15 @@ impl Page for PartialUpdatesPage {
                     })
                     .unwrap_or_default()
             })
-            .with_markup_id()
+            .handle(LAST_ADDED)
             .on_announce(|added: &Added, updates: &mut Updates, cx| {
                 updates.last_added = Some(added.0.to_owned());
-                cx.add("last_added");
+                cx.add(&LAST_ADDED);
             }),
             details_switch: Link::new(|updates: &mut Updates, cx| {
                 updates.details = !updates.details;
-                cx.add("details");
-                cx.add("details_switch");
+                cx.add(&DETAILS);
+                cx.add(&DETAILS_SWITCH);
             })
             .with_children(partial_updates_view::DetailsSwitch {
                 details_switch_text: Label::new(|updates: &Updates| {
@@ -246,11 +256,11 @@ impl Page for PartialUpdatesPage {
                     })
                 }),
             })
-            .with_markup_id(),
+            .handle(DETAILS_SWITCH),
             details: Container::empty()
                 .visible_when(|updates: &Updates| updates.details)
                 .with_placeholder()
-                .with_markup_id(),
+                .handle(DETAILS),
         })
     }
 }

@@ -11,8 +11,8 @@ use antilia_widgets::{
 };
 use bails::form::Level;
 use bails::{
-    Component, ComponentExt, ComponentPath, Container, DataPage, Form, InState, Link, Loaded, PageContext, Result,
-    lens, template,
+    Component, ComponentExt, ComponentPath, Container, DataPage, Form, Handle, InState, Link, Loaded, PageContext,
+    Result, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +21,10 @@ use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, theme_choice};
 use crate::json_grid::search_look;
 use crate::users::{User, Users};
+
+const DIALOG: Handle = Handle::new();
+const PREVIEW: Handle = Handle::new();
+const STACK: Handle = Handle::new();
 
 #[template("theme_editor.html")]
 struct ThemeEditorView;
@@ -153,7 +157,7 @@ impl DataPage for ThemeEditorPage {
                 .on_edit(|_: &mut View, cx| {
                     // The preview's stack shows its notifications again in each render: those shown go first.
                     cx.close_notifications();
-                    cx.add("preview");
+                    cx.add(&PREVIEW);
                 }),
             preview: Container::new(theme_editor_view::Preview {
                 tabs: Tabs::new("tab", InState(lens!(ThemeStudio => tab))).with_children(
@@ -244,25 +248,30 @@ impl DataPage for ThemeEditorPage {
                             dialog: folding!(dialog, "theme-editor-dialog-section").with_children(
                                 theme_editor_view::preview::tabs::panels::Dialog {
                                     open: Link::new(|page: &mut View, cx| {
-                                        page.dialog.open(cx, "preview:tabs:panels:dialog:dialog");
+                                        page.dialog.open(cx, &DIALOG);
                                     }),
-                                    dialog: Dialog::new(InState(lens!(ThemeStudio => dialog))).size(DialogSize::Small),
+                                    dialog: Dialog::new(InState(lens!(ThemeStudio => dialog)))
+                                        .size(DialogSize::Small)
+                                        .handle(DIALOG),
                                 },
                             ),
                         }),
                         notifications_tab: Container::new(theme_editor_view::preview::tabs::NotificationsTab {
-                            stack: Notifications::new().timeout(Duration::ZERO).showing(|_: &View| {
-                                LEVELS
-                                    .map(|(level, name)| {
-                                        Notification::new(level, text(&format!("theme-editor-notification-{name}")))
-                                    })
-                                    .to_vec()
-                            }),
+                            stack: Notifications::new()
+                                .timeout(Duration::ZERO)
+                                .showing(|_: &View| {
+                                    LEVELS
+                                        .map(|(level, name)| {
+                                            Notification::new(level, text(&format!("theme-editor-notification-{name}")))
+                                        })
+                                        .to_vec()
+                                })
+                                .handle(STACK),
                             again: WidgetButton::new(|_: &View| ButtonOptions::new(text("theme-editor-again"))).on(
                                 "click",
                                 |_: &mut View, cx| {
                                     cx.close_notifications();
-                                    cx.add("preview:tabs:notifications_tab:stack");
+                                    cx.add(&STACK);
                                 },
                             ),
                         }),
@@ -270,7 +279,7 @@ impl DataPage for ThemeEditorPage {
                 ),
             })
             .theme(move |page: &View| draft_theme(&editor, &page.edited))
-            .with_markup_id(),
+            .handle(PREVIEW),
         })
     }
 }

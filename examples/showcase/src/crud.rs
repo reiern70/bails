@@ -164,14 +164,15 @@ impl Framed for View {
     }
 }
 
-/// The tables of the tabs, which a record added from another tab's dialog changes.
+/// The tables of the tabs, which a record added from another tab's dialog changes. By their paths: each is inside a
+/// `Crud`, which makes it, so no handle can be given to it.
 const USERS_TABLE: &str = "tabs:users:crud:table";
 const PRODUCTS_TABLE: &str = "tabs:products:crud:table";
 
 /// Counts what a panel of `R` wrote, and shows its tab's `table` again when another panel added to it.
 fn heard<R: Identifiable>(changed: &Changed<R>, page: &mut View, cx: &mut EventContext<'_>, table: Option<&str>) {
     page.changes.count(changed);
-    cx.add(cx.path().clone());
+    cx.add_self();
     if let (Changed::Added { .. }, Some(table)) = (changed, table)
         && cx.is_ajax()
     {
@@ -199,7 +200,7 @@ where
     field.on_announce(move |changed: &Changed<P::Row>, record: &mut R, cx| {
         if let Changed::Added { key, record: added } = changed {
             set(record, Pick::new(*key, name(added)));
-            cx.add(cx.path().clone());
+            cx.add_self();
         }
     })
 }

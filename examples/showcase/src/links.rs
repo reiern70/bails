@@ -1,13 +1,18 @@
 //! The links, `/links`.
 
 use bails::{
-    Args, Component, ComponentExt, Constant, Container, Label, Link, Page, PageContext, Result, Text, current, template,
+    Args, Component, ComponentExt, Constant, Container, Handle, Label, Link, Page, PageContext, Result, Text, current,
+    template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Demo, REPOSITORY};
-use crate::frame::{Frame, Framed, demo, text};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, text};
 use crate::{Chosen, LooksPage, LooksParams, TabsPage};
+
+const COUNTS: Handle = Handle::new();
+const GUARDED: Handle = Handle::new();
+const SWITCH: Handle = Handle::new();
 
 #[template("links.html")]
 struct LinksView;
@@ -65,7 +70,7 @@ impl Page for LinksPage {
             layout: demo(links.frame.notifications, Demo::shown_by("links.rs")),
             by_ajax: Link::new(|links: &mut Links, cx| {
                 links.by_ajax = links.by_ajax.saturating_add(1);
-                cx.add("counts");
+                cx.add(&COUNTS);
             }),
             by_page: Link::new(|links: &mut Links, _| {
                 links.by_page = links.by_page.saturating_add(1);
@@ -73,7 +78,7 @@ impl Page for LinksPage {
             counts: Label::text("links-counts", |links: &Links| {
                 Args::new().with("ajax", links.by_ajax).with("page", links.by_page)
             })
-            .with_markup_id(),
+            .handle(COUNTS),
             to_looks: Container::empty().set_attribute("href", |_: &Links| {
                 current::request().and_then(|request| request.url_of::<LooksPage>(&looks_in_daisy_ui()).ok())
             }),
@@ -96,19 +101,19 @@ impl Page for LinksPage {
             elsewhere: Link::new(|_: &mut Links, cx| {
                 if cx.redirect_to_site("https://example.com/").is_err() {
                     cx.error(text("links-refused"));
-                    cx.add("notifications");
+                    cx.add(&NOTIFICATIONS);
                 }
             }),
             guarded: Link::new(|_: &mut Links, cx| {
                 cx.success(text("links-guarded-clicked"));
-                cx.add("notifications");
+                cx.add(&NOTIFICATIONS);
             })
             .enabled_when(|links: &Links| !links.disabled)
-            .with_markup_id(),
+            .handle(GUARDED),
             switch: Link::new(|links: &mut Links, cx| {
                 links.disabled = !links.disabled;
-                cx.add("guarded");
-                cx.add("switch");
+                cx.add(&GUARDED);
+                cx.add(&SWITCH);
             })
             .with_children(links_view::Switch {
                 switch_text: Label::new(|links: &Links| {
@@ -119,7 +124,7 @@ impl Page for LinksPage {
                     })
                 }),
             })
-            .with_markup_id(),
+            .handle(SWITCH),
         })
     }
 }

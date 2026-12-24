@@ -22,11 +22,13 @@ use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::FormTextsExt;
 use bails::{
-    App, AppBuilder, Child, Children, Component, ComponentExt, ComponentPath, Container, Form, Head, Link, Markup,
-    Mode, Page, PageContext, RenderContext, Result, TextField, Texts, WithChildren, lens, template,
+    App, AppBuilder, Child, Children, Component, ComponentExt, ComponentPath, Container, Form, Handle, Head, Link,
+    Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts, WithChildren, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt, SiteLook};
+
+const PAGE: Handle = Handle::new();
 
 #[template("page.html")]
 struct PageView;
@@ -82,17 +84,17 @@ impl Page for ThemesPage {
                 site_bar: SiteBar::new(),
                 whole: Link::new(|studio: &mut Studio, cx| {
                     studio.whole = true;
-                    cx.add("page");
+                    cx.add(&PAGE);
                 })
                 .visible_when(|studio: &Studio| !studio.whole),
                 preview_only: Link::new(|studio: &mut Studio, cx| {
                     studio.whole = false;
-                    cx.add("page");
+                    cx.add(&PAGE);
                 })
                 .visible_when(|studio: &Studio| studio.whole),
                 editor: ThemeEditor::new(lens!(Studio => theme)).preview(preview()),
             })
-            .with_markup_id(),
+            .handle(PAGE),
         })
     }
 }

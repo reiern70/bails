@@ -228,7 +228,7 @@ added, saved and deleted since opening the page:
 ```rust
 changes: ChangesLine.on_announce(|changed: &Changed<Product>, page: &mut View, cx| {
     page.changes.count(changed);
-    cx.add(cx.path().clone());
+    cx.add_self();
 }),
 ```
 

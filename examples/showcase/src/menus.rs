@@ -3,13 +3,17 @@
 use antilia_widgets::menu::{Design, Orientation};
 use antilia_widgets::{Dropdown, Icon, Menu, MenuItem, font_awesome};
 use bails::{
-    Args, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, ListView, Markup, Page, PageContext,
-    RenderContext, Result, template,
+    Args, CheckBox, Component, ComponentExt, Container, EventContext, Form, Handle, Label, ListView, Markup, Page,
+    PageContext, RenderContext, Result, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo};
+
+const SIDEBAR_MENU: Handle = Handle::new();
+const CONTENT: Handle = Handle::new();
+const PREVIEW: Handle = Handle::new();
 
 #[template("menus.html")]
 struct MenusView;
@@ -22,9 +26,8 @@ const FIRST_VIEW: &str = "sales";
 
 const FIRST_GALLERY_ITEM: &str = "dashboard";
 
-const APPLICATION_STATUS: &str = "cases:application_case:application_status";
-
-const SETTINGS_STATUS: &str = "cases:settings_case:settings_status";
+const APPLICATION_STATUS: Handle = Handle::new();
+const SETTINGS_STATUS: Handle = Handle::new();
 
 /// The items with a tooltip, `{key}-tooltip` in the texts.
 const TOOLTIPS: [&str; 5] = ["save", "start-again", "redo", "paste", "home-page"];
@@ -286,7 +289,7 @@ impl Page for MenusPage {
                             }))
                             .with_markup_id(),
                         application_status: Trail(|state: &MenusDemo| said(&state.application, "application-start"))
-                            .with_markup_id(),
+                            .handle(APPLICATION_STATUS),
                     }),
                     navigation_case: Container::new(menus_view::cases::NavigationCase {
                         navigation: Menu::new()
@@ -313,19 +316,19 @@ impl Page for MenusPage {
                                 let key = entry.key;
                                 MenuItem::event(key, move |state: &mut MenusDemo, cx: &mut EventContext<'_>| {
                                     key.clone_into(&mut state.view);
-                                    cx.add("cases:sidebar_case:sidebar");
-                                    cx.add("cases:sidebar_case:content");
+                                    cx.add(&SIDEBAR_MENU);
+                                    cx.add(&CONTENT);
                                 })
                                 .current_when(move |state: &MenusDemo| state.view == key)
                             }))
                             .orientation(Orientation::Vertical)
                             .design(Design::Sidebar)
                             .inline()
-                            .with_markup_id(),
+                            .handle(SIDEBAR_MENU),
                         content: Container::new(menus_view::cases::sidebar_case::Content {
                             heading: Trail(|state: &MenusDemo| ("trail", path_of(SIDEBAR, &state.view))),
                         })
-                        .with_markup_id(),
+                        .handle(CONTENT),
                     }),
                     settings_case: Container::new(menus_view::cases::SettingsCase {
                         form: Form::new(menus_view::cases::settings_case::Form {
@@ -343,9 +346,9 @@ impl Page for MenusPage {
                         preview: Container::new(menus_view::cases::settings_case::Preview {
                             settings: settings.with_markup_id(),
                         })
-                        .with_markup_id(),
+                        .handle(PREVIEW),
                         settings_status: Trail(|state: &MenusDemo| said(&state.settings, "settings-start"))
-                            .with_markup_id(),
+                            .handle(SETTINGS_STATUS),
                     }),
                     gallery_case: Container::new(menus_view::cases::GalleryCase {
                         top_designs: ListView::new(
@@ -422,8 +425,8 @@ fn items(entries: &'static [Entry], path: &[String], leaf: Leaf<'_>) -> Vec<Menu
         .collect()
 }
 
-/// An item of the application's menu, which the status at `status` tells was chosen.
-fn told(entry: &'static Entry, path: Vec<String>, status: &'static str) -> MenuItem<MenusDemo> {
+/// An item of the application's menu, which the status that carries `status` tells was chosen.
+fn told(entry: &'static Entry, path: Vec<String>, status: Handle) -> MenuItem<MenusDemo> {
     let request = matches!(entry.kind, Kind::Request);
     match entry.kind {
         Kind::Page => MenuItem::link(entry.key, "/"),
@@ -440,7 +443,7 @@ fn told(entry: &'static Entry, path: Vec<String>, status: &'static str) -> MenuI
                 state.settings = choice;
             }
             if !request {
-                cx.add(status);
+                cx.add(&status);
             }
         }),
     }
@@ -455,7 +458,7 @@ fn gallery(key: &str, orientation: Orientation) -> Menu<MenusDemo> {
         .items(items(SIDEBAR, &[], &|entry, _| {
             let item = entry.key;
             MenuItem::event(item, |_: &mut MenusDemo, cx: &mut EventContext<'_>| {
-                cx.add("cases:sidebar_case:sidebar");
+                cx.add(&SIDEBAR_MENU);
             })
             .current_when(move |_: &MenusDemo| item == FIRST_GALLERY_ITEM)
         }))
@@ -482,7 +485,7 @@ fn path_of(entries: &'static [Entry], key: &str) -> Vec<String> {
 }
 
 fn redrawn(_state: &mut MenusDemo, cx: &mut EventContext<'_>) {
-    cx.add("cases:settings_case:preview");
+    cx.add(&PREVIEW);
 }
 
 fn name(design: Design) -> &'static str {

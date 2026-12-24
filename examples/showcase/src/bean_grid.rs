@@ -7,7 +7,8 @@ use antilia_widgets::table::{DOWNLOAD, TableData, TableState};
 use antilia_widgets::{Clipboard, ClipboardOptions, CopyOn, Placement, font_awesome};
 use bails::model::Constant;
 use bails::{
-    Component, ComponentExt, DataPage, EventContext, Form, InState, Label, Loaded, PageContext, Result, lens, template,
+    Component, ComponentExt, DataPage, EventContext, Form, Handle, InState, Label, Loaded, PageContext, Result, lens,
+    template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +20,9 @@ use crate::tree_grid::FontAwesomeStyle;
 use crate::user_details;
 use crate::users::{User, UserRecords, UsersFooter};
 use crate::users_grid;
+
+const USERS: Handle = Handle::new();
+const DETAILS: Handle = Handle::new();
 
 #[template("bean_grid.html")]
 struct BeanGridView;
@@ -51,7 +55,7 @@ pub struct Shown {
 type View = Loaded<BeanGrid, Shown>;
 
 impl Settings for BeanGrid {
-    const GRID: &'static str = "users";
+    const GRID: Handle = USERS;
     const COLUMNS_KEY: &'static str = COLUMNS_KEY;
     const OVERLAYS: &'static [&'static str] = &["users:edit", "users:delete"];
 
@@ -163,11 +167,11 @@ impl DataPage for BeanGridPage {
         })
         .actions_after("number")
         .row_action(JCARD_ACTION, DOWNLOAD, |_: &mut View, user: &User, cx| {
-            users_grid::download_jcard("users", user.id, cx);
+            users_grid::download_jcard(&USERS, user.id, cx);
         })
         .on_edit(|page: &mut View, user: &User, cx| {
             page.shown = Some(user.id);
-            cx.add("details");
+            cx.add(&DETAILS);
         })
         .describe(|user: &User| format!("{} {}", user.first_name, user.last_name))
         .validator(checked);
@@ -185,7 +189,7 @@ impl DataPage for BeanGridPage {
                 |page: &mut View, cx: &mut EventContext<'_>| {
                     let kept = page.options.kept.columns_under(COLUMNS_KEY);
                     kept.reset(page.users.table_mut(), cx);
-                    cx.add("users");
+                    cx.add(&USERS);
                 },
             ),
             users: users
@@ -194,13 +198,14 @@ impl DataPage for BeanGridPage {
                     "class",
                     |page: &View| (page.options.unit == HeightUnit::Parent).then_some("ant-dataview-sized"),
                     " ",
-                ),
-            details: user_details::details(|page: &View| page.shown).on_announce(
-                |changed: &Changed<User>, page: &mut View, cx| {
+                )
+                .handle(USERS),
+            details: user_details::details(|page: &View| page.shown)
+                .on_announce(|changed: &Changed<User>, page: &mut View, cx| {
                     user_details::follow(&mut page.shown, changed);
-                    cx.add(cx.path().clone());
-                },
-            ),
+                    cx.add_self();
+                })
+                .handle(DETAILS),
         })
     }
 }

@@ -6,7 +6,7 @@ use antilia_widgets::table::{AntiliaTable, BIN, Column, Export, ToolbarAction};
 use antilia_widgets::{Dropdown, Icon, NotifyExt, fields};
 use bails::form::Level;
 use bails::{
-    Answer, Component, Download, DownloadMode, Error, ErrorKind, EventContext, Params, Result, TextField, lens,
+    Answer, Component, Download, DownloadMode, Error, ErrorKind, EventContext, Handle, Params, Result, TextField, lens,
     template,
 };
 
@@ -92,9 +92,9 @@ pub fn fields() -> impl Component<User> {
 /// The resource of a grid that answers a user's jCard.
 pub const JCARD: &str = "jcard";
 
-/// Downloads the jCard of the user `id` from the resource of the component at `path`.
-pub fn download_jcard(path: &str, id: u32, cx: &mut EventContext<'_>) {
-    let download = Download::resource(path, JCARD)
+/// Downloads the jCard of the user `id` from the resource of the component that carries `grid`.
+pub fn download_jcard(grid: &Handle, id: u32, cx: &mut EventContext<'_>) {
+    let download = Download::resource(grid, JCARD)
         .param("id", id.to_string())
         .mode(DownloadMode::SameWindow);
     if cx.download(download).is_err() {

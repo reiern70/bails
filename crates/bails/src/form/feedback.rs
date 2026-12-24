@@ -637,11 +637,10 @@ impl Feedback {
 /// use bails::form::FeedbackPanel;
 ///
 /// let all = FeedbackPanel::new();
-/// let next_to_the_field = FeedbackPanel::of("email");
-/// // Given to the field with `.handle(email)`.
-/// let email = Handle::new();
-/// let wherever_the_field_is = FeedbackPanel::of(&email);
-/// let of_the_form = FeedbackPanel::within("form");
+/// // Given to the field and to the form, with `.handle(email)` and `.handle(form)`.
+/// let (email, form) = (Handle::new(), Handle::new());
+/// let of_the_field = FeedbackPanel::of(&email);
+/// let of_the_form = FeedbackPanel::within(&form);
 /// let in_the_form = FeedbackPanel::within_parent();
 /// let after_a_redirect = FeedbackPanel::next_page();
 /// let of_this_page = FeedbackPanel::new().without_next_page();
@@ -800,9 +799,11 @@ impl FeedbackPanel {
     /// errors.
     ///
     /// ```
+    /// use bails::Handle;
     /// use bails::form::{FeedbackPanel, Level};
     ///
-    /// let problems = FeedbackPanel::within("form").at_least(Level::Warning);
+    /// let form = Handle::new(); // Given to the form.
+    /// let problems = FeedbackPanel::within(&form).at_least(Level::Warning);
     /// let errors = FeedbackPanel::new().only(Level::Error);
     /// let short = FeedbackPanel::new().matching(|message| message.text().plain().is_none_or(|text| text.len() < 80));
     /// ```
@@ -830,9 +831,11 @@ impl FeedbackPanel {
     /// others do not show the event's messages. The messages kept for the next page are never left out.
     ///
     /// ```
+    /// use bails::Handle;
     /// use bails::form::FeedbackPanel;
     ///
-    /// let of_the_form = FeedbackPanel::within("form").fenced();
+    /// let form = Handle::new(); // Given to the form.
+    /// let of_the_form = FeedbackPanel::within(&form).fenced();
     /// ```
     pub fn fenced(mut self) -> Self {
         self.fenced = true;

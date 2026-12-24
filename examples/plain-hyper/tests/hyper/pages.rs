@@ -1,9 +1,11 @@
 //! The pages the tests serve.
 
 use bails::push::{Audience, Push};
-use bails::{App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Container, Handle, Label, Link, Mode, Page, PageContext, Result, template};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const TALK: Handle = Handle::new();
 
 #[template("counter.html")]
 struct CounterView;
@@ -73,10 +75,10 @@ impl Page for TalkPage {
                 count: Label::new(|counter: &Counter| counter.count),
             })
             .subscribe("talk")
-            .with_markup_id(),
+            .handle(TALK),
             say: Link::new(|counter: &mut Counter, cx| {
                 counter.count += 1;
-                cx.add("talk");
+                cx.add(&TALK);
                 cx.push(Audience::topic("talk"), Push::new().message(json!("said")));
             }),
         })

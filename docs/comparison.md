@@ -163,7 +163,7 @@ fn highlighted<S: Send + 'static>(
     component.append_attribute("class", move |state: &S| when.get(state).then_some("highlighted"), " ")
 }
 
-saved: highlighted(Label::new(|order: &Order| order.saved), |order: &Order| order.saved > 0).with_markup_id(),
+saved: highlighted(Label::new(|order: &Order| order.saved), |order: &Order| order.saved > 0).handle(saved),
 ```
 
 An `AjaxEventBehavior("change")` is `.on("change", |state, cx| …)`, also on any component. A Wicket behavior is an
@@ -232,7 +232,7 @@ counterparts:
 |---|---|
 | `RadioGroup` with `Radio`, `CheckGroup` with `Check`, placed freely in the markup | `RadioGroup` with `Radio`, `CheckGroup` with `Check`, also in the rows of a list, and `CheckGroupSelector`, which checks them all |
 | A subclass of `FormComponentPanel`: one value made of several fields | `FieldPanel`, given a function that splits the value into its parts and one that joins them |
-| `Form.setDefaultButton`, the button Enter presses | `Form::default_button("save")`, which works without JavaScript |
+| `Form.setDefaultButton`, the button Enter presses | `Form::default_button(&save)`, which works without JavaScript |
 | `IFeedbackMessageFilter` | `FeedbackPanel`'s `of`, `within`, `at_least`, `only` and `matching` |
 | `FencedFeedbackPanel` | `FeedbackPanel::fenced()` |
 
@@ -254,9 +254,9 @@ add(new AjaxLink<Void>("again") {
 
 ```rust
 // Bails
-again: Link::new(|order: &mut Order, cx| {
+again: Link::new(move |order: &mut Order, cx| {
     order.saved += 1;
-    cx.add("saved");
+    cx.add(&saved);
     cx.call("shop.flash", vec!["saved".into()]);
 }),
 ```

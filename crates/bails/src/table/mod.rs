@@ -72,7 +72,9 @@
 //! ```
 //! use bails::data::{DataProvider, Query};
 //! use bails::table::{DataTable, LinkColumn, PropertyColumn, TableRows, TableState};
-//! use bails::{Component, DataPage, InState, Keyed, Label, Loaded, PageContext, Result, lens, template};
+//! use bails::{
+//!     Component, ComponentExt, DataPage, Handle, InState, Keyed, Label, Loaded, PageContext, Result, lens, template,
+//! };
 //! use serde::{Deserialize, Serialize};
 //!
 //! #[derive(Clone)]
@@ -132,15 +134,17 @@
 //!     }
 //!
 //!     fn build(_page: &View) -> Box<dyn Component<View>> {
+//!         let opened = Handle::new();
 //!         Box::new(OrdersView {
 //!             orders: DataTable::new(InState(lens!(Shown => orders)), |page: &View| &page.data().orders)
 //!                 .column(PropertyColumn::new("number", |order: &Order| order.id).sortable("id"))
 //!                 .column(PropertyColumn::new("customer", lens!(Order => customer)).sortable("customer"))
-//!                 .column(LinkColumn::new("open", |page: &mut View, order: &Order, cx| {
+//!                 .column(LinkColumn::new("open", move |page: &mut View, order: &Order, cx| {
 //!                     page.opened = Some(order.id);
-//!                     cx.add("opened");
+//!                     cx.add(&opened);
 //!                 })),
-//!             opened: Label::new(|page: &View| page.opened.map(|id| id.to_string()).unwrap_or_default()),
+//!             opened: Label::new(|page: &View| page.opened.map(|id| id.to_string()).unwrap_or_default())
+//!                 .handle(opened),
 //!         })
 //!     }
 //! }

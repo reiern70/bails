@@ -7,14 +7,20 @@ use antilia_widgets::{ButtonExt, ButtonOptions, ButtonVariant};
 use bails::ajax::Veil;
 use bails::form::{Level, Range, SentTwice};
 use bails::{
-    Args, Button, CheckBox, Component, ComponentExt, Container, FeedbackPanel, Form, Label, ListView, Markup, Page,
-    PageContext, RenderContext, Result, TextField, template,
+    Args, Button, CheckBox, Component, ComponentExt, Container, FeedbackPanel, Form, Handle, Label, ListView, Markup,
+    Page, PageContext, RenderContext, Result, TextField, template,
 };
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text, text_with};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, text, text_with};
+
+const TOTAL: Handle = Handle::new();
+const ERRORS: Handle = Handle::new();
+const AMOUNT: Handle = Handle::new();
+const ISSUED: Handle = Handle::new();
+const FORM: Handle = Handle::new();
 
 #[template("double_submit.html")]
 struct DoubleSubmitView;
@@ -143,7 +149,7 @@ impl Page for DoubleSubmitPage {
                 version: switch(bails::lens!(Invoices => refusing)),
             }),
             form: Form::new(double_submit_view::Form {
-                errors: FeedbackPanel::within_parent().at_least(Level::Error).with_markup_id(),
+                errors: FeedbackPanel::within_parent().at_least(Level::Error).handle(ERRORS),
                 customer: TextField::new(bails::lens!(Invoices => customer))
                     .max_length(100)
                     .required(),
@@ -153,14 +159,15 @@ impl Page for DoubleSubmitPage {
                     .validator(Range::max(Decimal::new(99_999_999, 2)))
                     .on_update("change", |_: &mut Invoices, cx| {
                         thread::sleep(CHECKING);
-                        cx.add("form:total");
+                        cx.add(&TOTAL);
                     })
                     .on_update_error(|_: &mut Invoices, cx| {
-                        cx.add("form:errors");
-                        cx.add("form:amount");
-                        cx.add("notifications");
-                    }),
-                total: Label::new(Invoices::total).with_markup_id(),
+                        cx.add(&ERRORS);
+                        cx.add(&AMOUNT);
+                        cx.add(&NOTIFICATIONS);
+                    })
+                    .handle(AMOUNT),
+                total: Label::new(Invoices::total).handle(TOTAL),
                 issue: Button::new(|invoices: &mut Invoices, cx| {
                     thread::sleep(ISSUING);
                     if let Some(mut amount) = invoices.amount {
@@ -175,8 +182,8 @@ impl Page for DoubleSubmitPage {
                             },
                         );
                     }
-                    cx.add("issued");
-                    cx.add("form:errors");
+                    cx.add(&ISSUED);
+                    cx.add(&ERRORS);
                 })
                 .drawn_as_button(|_: &Invoices| ButtonOptions::default().variant(ButtonVariant::Primary)),
             })
@@ -186,7 +193,8 @@ impl Page for DoubleSubmitPage {
                 SentTwice::Runs
             })
             // the form lists them, so no notification tells them again
-            .on_error(|_: &mut Invoices, cx| cx.add("form")),
+            .on_error(|_: &mut Invoices, cx| cx.add(&FORM))
+            .handle(FORM),
             issued: Container::new(double_submit_view::Issued {
                 none: Container::empty().visible_when(|invoices: &Invoices| invoices.issued.is_empty()),
                 table: Container::new(double_submit_view::issued::Table {
@@ -213,7 +221,7 @@ impl Page for DoubleSubmitPage {
                 .visible_when(|invoices: &Invoices| !invoices.issued.is_empty())
                 .with_markup_id(),
             })
-            .with_markup_id(),
+            .handle(ISSUED),
         })
     }
 }

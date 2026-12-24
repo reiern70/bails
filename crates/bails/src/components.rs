@@ -1050,7 +1050,7 @@ impl<T: AttributeValue> AttributeValue for Option<T> {
 ///     .append_attribute("class", |state: &State| state.warn.then_some("warning"), " ")
 ///     .on("dblclick", |state: &mut State, cx| {
 ///         state.count = 0;
-///         cx.add("count");
+///         cx.add_self();
 ///     });
 /// ```
 pub trait ComponentExt<S>: Component<S> + Sized {
@@ -1202,14 +1202,12 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// of the components declared with this. See [`Component::has_markup_id`].
     ///
     /// ```no_run
-    /// # use bails::{ComponentExt, Label, Link};
+    /// # use bails::{ComponentExt, Label};
     /// # #[derive(Default)] struct Counter { clicks: u32 }
     /// let clicks = Label::new(|counter: &Counter| counter.clicks.to_string()).with_markup_id();
-    /// let more = Link::new(|counter: &mut Counter, cx| {
-    ///     counter.clicks += 1;
-    ///     cx.add("clicks");
-    /// });
     /// ```
+    ///
+    /// A component that a handler names gets its id with the [`handle`](Self::handle) it is named by.
     fn with_markup_id(self) -> Decorated<S, Self> {
         Decorated::new(self).with_markup_id()
     }
@@ -1405,13 +1403,15 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// page's new version whole, as after a refused submit.
     ///
     /// ```no_run
-    /// # use bails::{ComponentExt, TextField, lens};
+    /// # use bails::{ComponentExt, Handle, TextField, lens};
     /// # struct Order { quantity: u32, price: u32 }
+    /// // Given to the label of the total and the feedback panel.
+    /// let (total, feedback) = (Handle::new(), Handle::new());
     /// let quantity = TextField::new(lens!(Order => quantity))
-    ///     .on_update("change", |_: &mut Order, cx| cx.add("total"))
-    ///     .on_update_error(|_: &mut Order, cx| {
-    ///         cx.add("quantity");
-    ///         cx.add("feedback");
+    ///     .on_update("change", move |_: &mut Order, cx| cx.add(&total))
+    ///     .on_update_error(move |_: &mut Order, cx| {
+    ///         cx.add_self();
+    ///         cx.add(&feedback);
     ///     });
     /// ```
     ///
@@ -1470,9 +1470,10 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// JavaScript client nothing is sent: give the form a button too.
     ///
     /// ```no_run
-    /// # use bails::{ComponentExt, TextField, lens};
+    /// # use bails::{ComponentExt, Handle, TextField, lens};
     /// # struct Search { term: String }
-    /// let term = TextField::new(lens!(Search => term)).submit_on("change", |_: &mut Search, cx| cx.add("found"));
+    /// let found = Handle::new(); // Given to the list of what was found.
+    /// let term = TextField::new(lens!(Search => term)).submit_on("change", move |_: &mut Search, cx| cx.add(&found));
     /// ```
     ///
     /// # Panics
@@ -1563,10 +1564,11 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// refused input runs [`on_update_error`](Self::on_update_error)'s handler, as `on_update`'s.
     ///
     /// ```no_run
-    /// # use bails::{ComponentExt, TextArea, lens};
+    /// # use bails::{ComponentExt, Handle, TextArea, lens};
     /// # struct Note { text: String }
-    /// // How many characters are left, as the user types.
-    /// let text = TextArea::new(lens!(Note => text)).on_change(|_: &mut Note, cx| cx.add("left"));
+    /// // How many characters are left, as the user types: the handle is given to the label that tells.
+    /// let left = Handle::new();
+    /// let text = TextArea::new(lens!(Note => text)).on_change(move |_: &mut Note, cx| cx.add(&left));
     /// ```
     ///
     /// # Panics
@@ -1600,11 +1602,12 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// ```no_run
     /// # use std::time::Duration;
     /// # use bails::ajax::{AjaxAttributes, Channel};
-    /// # use bails::{ComponentExt, TextField, lens};
+    /// # use bails::{ComponentExt, Handle, TextField, lens};
     /// # struct Search { text: String }
+    /// # let results = Handle::new();
     /// // One search once the user stopped typing for 300 ms; a newer one takes the place of the one that waits.
     /// let text = TextField::new(lens!(Search => text))
-    ///     .on_update("input", |_: &mut Search, cx| cx.add("results"))
+    ///     .on_update("input", move |_: &mut Search, cx| cx.add(&results))
     ///     .ajax_attributes(
     ///         "input",
     ///         AjaxAttributes::new().debounce(Duration::from_millis(300)).channel(Channel::drop("search")),
@@ -1662,11 +1665,12 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// [`on_update`](Self::on_update) otherwise.
     ///
     /// ```no_run
-    /// # use bails::{ComponentExt, TextField, lens};
+    /// # use bails::{ComponentExt, Handle, TextField, lens};
     /// # use bails::ajax::Filter;
     /// # struct Search { text: String }
+    /// # let rows = Handle::new();
     /// let field = TextField::new(lens!(Search => text))
-    ///     .on_filter(&Filter::new().veil("rows"), |_: &mut Search, cx| cx.add("rows"));
+    ///     .on_filter(&Filter::new().veil("rows"), move |_: &mut Search, cx| cx.add(&rows));
     /// ```
     ///
     /// # Panics
@@ -1709,7 +1713,7 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// let progress = Label::new(|job: &Job| job.progress)
     ///     .on_timer(Timer::every(Duration::from_secs(1)).when(|job: &Job| job.progress < 100), |job: &mut Job, cx| {
     ///         job.progress = (job.progress + 10).min(100);
-    ///         cx.add("progress");
+    ///         cx.add_self();
     ///     });
     /// ```
     ///
@@ -1767,10 +1771,11 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// the name in [`CALL_LISTENERS_ATTRIBUTE`], after those named before.
     ///
     /// ```no_run
-    /// # use bails::{ComponentExt, Link};
+    /// # use bails::{ComponentExt, Handle, Link};
     /// # struct Order;
+    /// # let orders = Handle::new();
     /// // With `Bails.ajaxCallListener('confirm-delete', { precondition: () => confirm('Delete it?') })` in a script.
-    /// let delete = Link::new(|_: &mut Order, cx| cx.add("orders")).ajax_call_listener("confirm-delete");
+    /// let delete = Link::new(move |_: &mut Order, cx| cx.add(&orders)).ajax_call_listener("confirm-delete");
     /// ```
     ///
     /// # Panics
@@ -1809,7 +1814,7 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// ```no_run
     /// # use bails::{ComponentExt, Container};
     /// # struct Board { notes: Vec<String> }
-    /// let notes = Container::empty().on_push("notes", |_: &mut Board, cx, _data| cx.add("notes"));
+    /// let notes = Container::empty().on_push("notes", |_: &mut Board, cx, _data| cx.add_self());
     /// ```
     ///
     /// The data comes back from the browser, which could change it: take it as the user's input, as an event's
@@ -1834,15 +1839,16 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// client it does not run.
     ///
     /// ```no_run
-    /// # use bails::{ComponentExt, Download, Link};
+    /// # use bails::{ComponentExt, Download, Handle, Link};
     /// # struct Orders { exporting: bool }
-    /// let export = Link::new(|orders: &mut Orders, cx| {
+    /// let table = Handle::new(); // Given to the table that has the resource.
+    /// let export = Link::new(move |orders: &mut Orders, cx| {
     ///     orders.exporting = true;
-    ///     cx.download(Download::resource("orders", "csv")).expect("a component's resource");
+    ///     cx.download(Download::resource(&table, "csv")).expect("a component's resource");
     /// })
     /// .on_downloaded(|orders: &mut Orders, cx| {
     ///     orders.exporting = false;
-    ///     cx.add("export");
+    ///     cx.add_self();
     /// });
     /// ```
     ///
@@ -1880,7 +1886,7 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// # use bails::{ComponentExt, Label};
     /// # #[derive(Default)]
     /// # struct Visit;
-    /// let zone = Label::new(|_: &Visit| "").on_client_info(|_: &mut Visit, cx| cx.add("zone"));
+    /// let zone = Label::new(|_: &Visit| "").on_client_info(|_: &mut Visit, cx| cx.add_self());
     /// ```
     ///
     /// It asks each time the element comes into the page, at every load of a page that shows it, and each answer

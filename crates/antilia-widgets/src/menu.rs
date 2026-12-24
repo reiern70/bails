@@ -24,31 +24,34 @@
 //!
 //! ```
 //! use antilia_widgets::menu::{Menu, MenuIcon, MenuItem};
+//! use bails::{ComponentExt, Handle};
 //!
 //! struct Notes {
 //!     saved: bool,
 //!     admin: bool,
 //! }
 //!
+//! let bar = Handle::new();
 //! let menu = Menu::new()
 //!     .item(MenuItem::link("home", "/").icon(MenuIcon::class("icon-home")))
 //!     .item(MenuItem::submenu(
 //!         "file",
 //!         [
-//!             MenuItem::event("new", |notes: &mut Notes, cx| {
+//!             MenuItem::event("new", move |notes: &mut Notes, cx| {
 //!                 notes.saved = false;
-//!                 cx.add("menu");
+//!                 cx.add(&bar);
 //!             }),
-//!             MenuItem::event("save", |notes: &mut Notes, cx| {
+//!             MenuItem::event("save", move |notes: &mut Notes, cx| {
 //!                 notes.saved = true;
-//!                 cx.add("menu");
+//!                 cx.add(&bar);
 //!             })
 //!             .enabled_when(|notes: &Notes| !notes.saved),
 //!             MenuItem::separator(),
 //!             MenuItem::link("archive", "/archive"),
 //!         ],
 //!     ))
-//!     .item(MenuItem::link("users", "/users").visible_when(|notes: &Notes| notes.admin));
+//!     .item(MenuItem::link("users", "/users").visible_when(|notes: &Notes| notes.admin))
+//!     .handle(bar);
 //! # let _ = menu;
 //! ```
 //!
@@ -88,7 +91,7 @@
 //! # Updates
 //!
 //! The menu is updated as any component: an update of the menu, or of a component around it, writes it as the state
-//! says. A handler that changes what the menu shows adds it, `cx.add("menu")`; one that adds nothing sends the browser
+//! says. A handler that changes what the menu shows adds it, `cx.add(&bar)`; one that adds nothing sends the browser
 //! to the page's new version, as a [`Link`](bails::Link)'s does. The module keeps across an update the submenus the
 //! user opened or closed, and the item of the bar that takes the focus with Tab. An item's event the server refuses,
 //! as that of an item it no longer shows, leaves the menu as the server rendered it, its drop-downs closed as for any
