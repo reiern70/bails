@@ -199,7 +199,7 @@ pub struct HeadItems {
     pub(super) known: Vec<(HeadItem, usize)>,
 }
 
-#[expect(clippy::large_enum_variant, reason = "nearly every entry is an item")]
+#[allow(clippy::large_enum_variant, reason = "nearly every entry is an item")]
 pub(super) enum Entry {
     Item(Asked),
     Markup(HeadMarkup),
