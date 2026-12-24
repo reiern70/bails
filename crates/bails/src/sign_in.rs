@@ -62,7 +62,7 @@ use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::app::ClientAddress;
+use crate::app::{ClientAddress, PeerAddress};
 use crate::component::{child_of, for_each_child_of};
 use crate::text::Scope;
 use crate::{
@@ -288,7 +288,11 @@ impl Way {
             name: state.name.clone(),
             password: std::mem::take(&mut state.password),
         };
-        let client: Option<IpAddr> = cx.extension::<ClientAddress>().map(|client| client.0);
+        // A client whose address the proxies do not say for certain counts by its proxy's, never by none (#1669).
+        let client: Option<IpAddr> = cx
+            .extension::<ClientAddress>()
+            .map(|client| client.0)
+            .or_else(|| cx.extension::<PeerAddress>().map(|peer| peer.0.ip()));
         let attempt = match &self.limit {
             Some(limit) => match limit.begin(client, &sent.name) {
                 Some(attempt) => Some((limit, attempt)),
