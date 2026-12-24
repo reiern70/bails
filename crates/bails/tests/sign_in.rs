@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use bails::access::{Access, AccessContext, AccessRule};
 use bails::app::PeerAddress;
+use bails::https::Https;
 use bails::session::SIGN_IN_COOKIE;
 use bails::sign_in::{Credentials, SignInLimit, SignInPanel, SignInState, SignOut, SignedOutPage};
 use bails::state::SESSION_COOKIE;
@@ -236,6 +237,27 @@ async fn past_the_limit_even_the_right_password_is_refused_from_that_address_alo
     ana.start::<SignInPage>(()).await;
     send(&mut ana, "ana", " open sesame ").await;
     ana.assert_text("user", "ana 3");
+}
+
+#[tokio::test]
+async fn a_client_the_proxy_s_headers_leave_in_doubt_counts_by_the_proxy() {
+    let proxy: SocketAddr = "192.168.0.2:4000".parse().unwrap();
+    let https = Https::host("shop.example").behind_proxy([proxy.ip()]);
+    let mut guesser = Tester::new(app().https(https).build())
+        .with_extension(PeerAddress(proxy))
+        .with_extension(Setting {
+            limit: Some(SignInLimit::new(1, Duration::from_secs(600))),
+            stays: false,
+        });
+    guesser.set_header("x-forwarded-for".parse().unwrap(), "203.0.113.9");
+    guesser.set_header("forwarded".parse().unwrap(), "for=6.6.6.6");
+    guesser.start::<SignInPage>(()).await;
+    for name in 0..10 {
+        send(&mut guesser, &format!("user{name}"), "guess").await;
+        said(&guesser, &[REFUSED]);
+    }
+    send(&mut guesser, "ana", " open sesame ").await;
+    said(&guesser, &[LIMITED]);
 }
 
 #[tokio::test]
