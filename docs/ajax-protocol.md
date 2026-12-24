@@ -260,12 +260,12 @@ the browser download without leaving the page (#179). The names are constants in
 - A call's channel (#186), its `ch`, chooses which of its calls the client drops before they go, once the call's
   `init` ran: in a `queue` channel, every call waits its turn, as without one; in a `drop` channel, a call takes the
   place of the calls of its channel that wait, which are not sent; in an `active` channel, a call is not sent while
-  another of its channel waits or is on its way. A dropped call has its `done`. Every channel goes through the page's
+  another of its channel waits or is on its way. A dropped call has its `dropped`, then its `done`. Every channel goes through the page's
   one queue, with the calls of no channel: Wicket sends the calls of different channels at once, Bails does not, as
   each request goes with the state token of the answer before it, so it acts on the version the page shows and a
   render's events count once (#176).
 - A throttle (#186), its `tr`, holds an event before it joins the queue, and before its `init`: an event held that a
-  newer one replaces has no moment at all. The fields are read when an event happens, so the call sends what the last
+  newer one replaces has its `dropped` alone (#1608). The fields are read when an event happens, so the call sends what the last
   one read. A script's event, `Bails.fire`, is held by its element's throttle and goes through its channel too.
 - A call's parameters (#186), of its `ep` and its `dep`, never take the names of the client's and the server's own
   fields and parameters: a name that starts with `bails-` (`bails-state`, `bails-token`, `bails-child`), the URL's
@@ -690,6 +690,8 @@ console, and stops neither the others nor the call.
 | `Bails.Event.Topic` | Topic | Arguments after the event | Published when |
 |---|---|---|---|
 | `AJAX_CALL_INIT` | `/ajax/call/init` | `attrs` | the event happened, and the call joins the queue |
+| `AJAX_CALL_QUEUED` | `/ajax/call/queued` | `attrs`, `channel` | the call waits its turn behind another one (#1608); `channel` is the name of its channel, empty without one. A call that goes at once does not get it |
+| `AJAX_CALL_DROPPED` | `/ajax/call/dropped` | `attrs`, `reason` | the call will never go (#1608), for one of the [reasons](#dropped-calls) below |
 | `AJAX_CALL_BEFORE` | `/ajax/call/before` | `attrs` | the call's turn came |
 | `AJAX_CALL_PRECONDITION` | `/ajax/call/precondition` | `attrs` | its element's preconditions passed; `false` from a subscriber cancels the call |
 | `AJAX_CALL_BEFORE_SEND` | `/ajax/call/beforeSend` | `attrs` | the call's body is written, and it is about to go |
@@ -734,10 +736,8 @@ The attributes of a call, `attrs`, are one object from its `init` to its `done`:
   element's `ep` and of the functions of its `dep` are in `ep` by `init`.
 
 Every call that has its `init` has its `done`, once: the call that went, whether it succeeded or failed; the call
-cancelled by a precondition; and the calls the queue dropped: a call superseded by a later one of the same control (an
-`input` while the user types), a push's call that gives way to the user's, the calls that waited behind one that failed,
-and those that waited when an answer sends the browser elsewhere. A second submit of a form whose submit waits is no
-call, and has neither. Once the client stopped, it publishes nothing more. On a failure, the `bails:error` event above
+cancelled by a precondition, which is not dropped; and the call [dropped](#dropped-calls), right after its `dropped`. A
+second submit of a form whose submit waits is no call, and has neither. Once the client stopped, it publishes nothing more. On a failure, the `bails:error` event above
 comes after the `failure` moment and before `complete`.
 
 `AJAX_CALL_PRECONDITION` is a Bails addition: Wicket publishes the topic once the preconditions passed, and its
@@ -747,6 +747,26 @@ the server-sent events, `/push/…`, are Bails' own too: Wicket has the socket's
 (#177): Wicket's `UploadProgressBar` asks the server how much of a form's files came, again and again; Bails' client
 knows how much it sent, and tells it to the page as it goes, so a page's script draws a bar of its own. And so are
 `/download/…` (#179), the moments of a download, which come between its call's `after` and its `success`.
+
+#### Dropped calls
+
+A call that will never go gets its `dropped`, with the reason (#1608). The first three are Wicket's, the others Bails'
+own:
+
+| Reason | The call never goes because |
+|---|---|
+| `drop` | a newer call of its `drop` channel took its place |
+| `active` | another call of its `active` channel waited or was on its way |
+| `throttle` | a newer event took its place while its throttle held it |
+| `newer` | a newer `input` or `change` of the same control took its place, or a newer push of the same topic |
+| `failure` | the call before it failed |
+| `gone` | while it waited, its timer stopped, its element or its form left the page, or its element stopped sending the event |
+| `leave` | the page goes away |
+
+Its `done` comes right after, where Wicket's client ends a call with one of the two, so a script that undoes in `done`
+what it did in `init` needs no `dropped`. A call that its throttle held is the exception: it had no `init`, so it has
+its `dropped` alone, whether a newer event replaced it or the page went away. In development the client writes to the
+console the calls that wait and those it drops, with the reason.
 
 #### An element's
 
@@ -765,9 +785,9 @@ Bails.ajaxCallListener('confirm-delete', {
 });
 ```
 
-The handlers are `init`, `before`, `precondition`, `beforeSend`, `after`, `progress`, `success`, `failure`, `complete`
-and `done`, each optional. Each gets the call's attributes first, then the arguments of its topic: `progress(attrs,
-loaded, total)`, Bails' own (#177), for a call that sends files, `success(attrs, answer, status)`, `failure(attrs,
+The handlers are `init`, `queued`, `dropped`, `before`, `precondition`, `beforeSend`, `after`, `progress`, `success`,
+`failure`, `complete` and `done`, each optional. Each gets the call's attributes first, then the arguments of its topic:
+`queued(attrs, channel)`, `dropped(attrs, reason)`, `progress(attrs, loaded, total)`, Bails' own (#177), for a call that sends files, `success(attrs, answer, status)`, `failure(attrs,
 error, status)` and `complete(attrs, status)`. A `precondition` that returns `false` cancels
 the call: the handlers after it, and the topic, do not run, and the call is done. At each moment, the handlers of the
 element's listeners run in the order the element names them, then the subscribers of the topic. A handler that throws is
@@ -822,6 +842,7 @@ call whose element names a listener that no script registered logs it, and goes 
 | `setDataType(type)`; `attrs.dt` | none: every answer is the JSON above |
 | `getAjaxRequestTargetListeners().add(listener)` | `AppBuilder::ajax_request_listener(listener)` |
 | `AjaxCallListener`, added to a behavior's attributes | `Bails.ajaxCallListener(name, { … })` in a script, and `ComponentExt::ajax_call_listener(name)` |
+| `getQueuedHandler`, `getDroppedHandler` | `queued`, `dropped`; a call dropped has its `done` too (see [Dropped calls](#dropped-calls)) |
 | `onInit`, `onBefore`, `onPrecondition`, `onBeforeSend`, `onAfter`, `onSuccess`, `onFailure`, `onComplete`, `onDone` | `init`, `before`, `precondition`, `beforeSend`, `after`, `success`, `failure`, `complete`, `done`; and `progress`, Bails' own |
 | `UploadProgressBar` and its `UploadStatusResource` | `UploadProgress`, filled by the client from `/ajax/call/progress`, with no resource |
 | `AjaxDownloadBehavior`, its locations and its `onDownloadSuccess` and `onDownloadFailed` | `EventContext::download` in any handler, `DownloadMode` (`Blob`, `Frame`, `NewWindow`, `SameWindow`) and `ComponentExt::on_downloaded` and `on_download_failed` (see [Downloads](#downloads)) |

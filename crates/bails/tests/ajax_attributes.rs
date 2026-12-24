@@ -7,10 +7,10 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bails::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, Channel, EventPropagation, Throttle};
+use bails::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, Channel, EventPropagation, LISTENS_ATTRIBUTE, Throttle};
 use bails::{
-    AjaxAttributesContext, AjaxRequestListener, App, AppBuilder, Component, ComponentExt, Container, Label, Link, Mode,
-    Page, PageContext, Result, template,
+    AjaxAttributesContext, AjaxRequestListener, App, AppBuilder, Children, Component, ComponentExt, Container,
+    EventContext, Label, Link, Markup, Mode, Page, PageContext, RenderContext, Result, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
@@ -241,6 +241,68 @@ async fn a_handler_reads_the_child_its_element_s_selector_matched() {
 
     tester.fire("rows", "click").await;
     tester.assert_text("heard", "none");
+}
+
+/// A widget whose script fires `toggle` and `close`, in a component that hears the browser's.
+struct Fires;
+
+impl Component<Tally> for Fires {
+    fn render(&self, markup: &Markup, tally: &Tally, cx: &mut RenderContext<'_>) -> Result<()> {
+        let url = cx.event_url("toggle");
+        cx.set_attribute("data-bails-on-toggle", &url);
+        cx.render_element(markup, &() as &dyn Children<Tally>, tally)
+    }
+}
+
+#[template("templates/heard.html")]
+struct HeardView;
+
+struct HeardPage;
+
+impl Page for HeardPage {
+    type Params = ();
+    type State = Tally;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Tally> {
+        Ok(Tally::default())
+    }
+
+    fn build(_tally: &Tally) -> Box<dyn Component<Tally>> {
+        let ignore = |_: &mut Tally, _: &mut EventContext<'_>| {};
+        Box::new(HeardView {
+            many: Container::empty().on("click toggle itemMoved", ignore),
+            often: Container::empty().on("scroll", ignore),
+            tuned: Container::empty()
+                .on("scroll", ignore)
+                .ajax_attributes("scroll", AjaxAttributes::new().debounce(Duration::from_secs(1))),
+            script: Container::empty()
+                .on("toggle", ignore)
+                .ajax_attributes("toggle", AjaxAttributes::new().fired_by_script()),
+            widget: Fires.on("toggle ended", ignore),
+            off: Container::empty().on("toggle", ignore).enabled_when(|_: &Tally| false),
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_element_names_the_events_the_client_does_not_always_hear() {
+    let mut tester = Tester::new(
+        App::builder()
+            .mount::<HeardPage>("/heard")
+            .mode(Mode::Development)
+            .build(),
+    );
+    tester.get("/heard").await;
+
+    tester.assert_attribute("many", LISTENS_ATTRIBUTE, "toggle itemMoved");
+    tester.assert_no_attribute("many", AJAX_ATTRIBUTE);
+    tester.assert_attribute("often", LISTENS_ATTRIBUTE, "scroll");
+    tester.assert_attribute("often", AJAX_ATTRIBUTE, r#"{"scroll":{"tr":{"d":200}}}"#);
+    tester.assert_attribute("tuned", AJAX_ATTRIBUTE, r#"{"scroll":{"tr":{"d":1000,"p":true}}}"#);
+    tester.assert_no_attribute("script", LISTENS_ATTRIBUTE);
+    tester.assert_no_attribute("script", AJAX_ATTRIBUTE);
+    tester.assert_attribute("widget", LISTENS_ATTRIBUTE, "ended");
+    tester.assert_no_attribute("off", LISTENS_ATTRIBUTE);
 }
 
 #[test]

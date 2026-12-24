@@ -1292,8 +1292,17 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// enabled, and the JavaScript client sends the event there (#18). It hears `click`, `dblclick`, `change`, `input`,
     /// `submit`, `reset`, `keydown`, `keyup`, `focusin`, `focusout`, `mousedown`, `mouseup`, `mouseover`, `mouseout`,
     /// `contextmenu`, `copy`, `cut` and `paste` from the element and the elements inside it, and `focus`, `blur`,
-    /// `mouseenter` and `mouseleave`, which do not bubble, from the element itself (#186); an event of another name is
-    /// one a script fires (`Bails.fire`). The handler changes the state and [adds](EventContext::add) the components to
+    /// `mouseenter` and `mouseleave`, which do not bubble, from the element itself (#186).
+    ///
+    /// It hears an event of any other name too (#1605), as `toggle`, `ended`, `drop` or one a script sends with
+    /// `dispatchEvent`: from the elements inside it when the event bubbles, and even when a script prevented its default
+    /// action, as one that accepts a `drop` does. A frequent one, as `scroll`, `wheel` or `pointermove`, is held for
+    /// [`FREQUENT_THROTTLE`](crate::ajax::FREQUENT_THROTTLE) unless its attributes have a throttle of their own. A
+    /// script may also fire an event with `Bails.fire`; when the browser has one of the same name,
+    /// [`AjaxAttributes::fired_by_script`] leaves that one out, as does a component that writes the event's attribute
+    /// itself, a widget.
+    ///
+    /// The handler changes the state and [adds](EventContext::add) the components to
     /// render again; the page is [kept](EventContext::keep_page), so the answer updates no others. A `change` or
     /// `input` of a form control brings its name and value in [`EventContext::params`]. Without JavaScript the event is
     /// not sent: what must work without it belongs to a [`Link`] or a form (#9).
@@ -3084,6 +3093,7 @@ impl<S: Send> Decorations<S> {
                 let url = escape_owned(cx.event_url(event));
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{event}");
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
+                cx.listen(event.clone());
             }
             for (number, timer) in self.running_timers(inner.timers(), state) {
                 let event = timer_event(number);

@@ -92,6 +92,7 @@ mod markup_contract;
 mod menu;
 mod morph;
 mod morphing;
+mod named_events;
 mod nested;
 mod no_client;
 mod notifications;

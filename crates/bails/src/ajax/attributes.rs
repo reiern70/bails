@@ -83,6 +83,8 @@ pub struct AjaxAttributes {
     /// Whether a call goes beside a form's upload on its way, without waiting for it. See
     /// [`beside_upload`](Self::beside_upload).
     pub beside_upload: bool,
+    /// Whether only scripts send the event, with `Bails.fire`. See [`fired_by_script`](Self::fired_by_script).
+    pub fired_by_script: bool,
 }
 
 /// The most elements an element's calls veil by id (#784).
@@ -301,6 +303,14 @@ impl AjaxAttributes {
         self
     }
 
+    /// The client does not listen for the browser's event of the name (#1605): a script of the page sends it, with
+    /// `Bails.fire`, as one that adds fields to a `toggle` or leaves some out, so it is not sent twice. It means nothing
+    /// for the events the client [always](crate::ComponentExt::on) hears.
+    pub fn fired_by_script(mut self) -> Self {
+        self.fired_by_script = true;
+        self
+    }
+
     /// The calls veil the element of `id` while they wait or are on their way (#784), in place of the page's veil, as
     /// Advanced Widgets' `LocalVeilBehavior`: a veil over that element alone, with a spinner, after the page's delay.
     /// Each call adds one; the client veils those the page has, and shows the page's veil for none. A component's
@@ -410,6 +420,7 @@ impl AjaxAttributes {
         }
         self.cancels_upload |= other.cancels_upload;
         self.beside_upload |= other.beside_upload;
+        self.fired_by_script |= other.fired_by_script;
     }
 }
 

@@ -82,6 +82,7 @@ pub(crate) fn write_submits(
         attributes.params.push((name.clone(), event.to_string()));
         cx.default_ajax_attributes(event.clone(), attributes);
         cx.set_bails_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{event}"), &url);
+        cx.listen(event.clone());
     }
     Ok(())
 }

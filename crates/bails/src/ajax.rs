@@ -176,6 +176,71 @@ pub const CALL_LISTENERS_ATTRIBUTE: &str = "data-bails-call-listeners";
 /// ([`AjaxRequestListener::update_ajax_attributes`](crate::AjaxRequestListener::update_ajax_attributes)).
 pub const AJAX_ATTRIBUTE: &str = "data-bails-ajax";
 
+/// The attribute of an element that names the events of [`EVENT_ATTRIBUTE_PREFIX`] the client listens for besides those
+/// it always does (#1605), separated by spaces: `data-bails-listens="toggle scroll"`. An element with an event's
+/// attribute alone, as a widget's, leaves the event to its script, which fires it with `Bails.fire`.
+pub const LISTENS_ATTRIBUTE: &str = "data-bails-listens";
+
+/// The events the client always listens for, which [`LISTENS_ATTRIBUTE`] does not name, and those it sends itself.
+const ALWAYS_HEARD: [&str; 25] = [
+    "click",
+    "dblclick",
+    "change",
+    "input",
+    "submit",
+    "reset",
+    "keydown",
+    "keyup",
+    "focusin",
+    "focusout",
+    "mousedown",
+    "mouseup",
+    "mouseover",
+    "mouseout",
+    "contextmenu",
+    "copy",
+    "cut",
+    "paste",
+    "focus",
+    "blur",
+    "mouseenter",
+    "mouseleave",
+    crate::client_info::CLIENT_INFO_EVENT,
+    DOWNLOADED_EVENT,
+    DOWNLOAD_FAILED_EVENT,
+];
+
+/// The events a browser sends many times a second, held for [`FREQUENT_THROTTLE`] by default.
+const FREQUENT: [&str; 12] = [
+    "drag",
+    "dragover",
+    "mousemove",
+    "pointermove",
+    "pointerrawupdate",
+    "progress",
+    "resize",
+    "scroll",
+    "selectionchange",
+    "timeupdate",
+    "touchmove",
+    "wheel",
+];
+
+/// How long the client holds an event a browser sends many times a second, as `scroll` or `pointermove`, before it sends
+/// the newest (#1605): the throttle of [`ComponentExt::on`](crate::ComponentExt::on) for them, which their own
+/// [`AjaxAttributes`] replace.
+pub const FREQUENT_THROTTLE: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Whether the client listens for `event` only where [`LISTENS_ATTRIBUTE`] names it.
+pub(crate) fn is_heard_by_name(event: &str) -> bool {
+    !ALWAYS_HEARD.contains(&event)
+}
+
+/// Whether a browser sends `event` many times a second.
+pub(crate) fn is_frequent(event: &str) -> bool {
+    FREQUENT.contains(&event)
+}
+
 /// The attribute of an element whose own calls, and those of the elements inside it, veil it in place of the page
 /// (#601, #784): empty for itself, or the id of the element they veil. See
 /// [`ComponentExt::local_veil`](crate::ComponentExt::local_veil).
