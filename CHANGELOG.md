@@ -10,6 +10,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Unreleased
 
+- **Security**: a request still being answered when its session is signed out no longer brings the session back
+  (#1660). `SessionStore` has a new method without a default, `update`, which writes a session only in place of one the
+  store still keeps: a store of your own needs it, in one step with the look, and `SessionStoreSuite` checks it.
 - `bails-convert`: the command `cargo bails-convert templates` converts the HTML templates of a Wicket application, and
   lists what is left to do by hand (#35). `docs/converting-an-application.md` converts a small application with it, step
   by step.
