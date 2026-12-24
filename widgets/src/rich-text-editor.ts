@@ -2149,7 +2149,8 @@ function draw(host: HTMLElement): void {
 	}
 	let rich: RichEditor | null = null;
 	const editor = new Editor({
-		element: content,
+		// put on the page below, its tables bounded: the view of a table makes an element for each column asked for
+		element: null,
 		extensions: (writable && aidsOf(options) ? [...extensions, writingAids(() => rich)] : extensions) as never[],
 		...contentOf(options, text),
 		editable: writable,
@@ -2241,8 +2242,9 @@ function draw(host: HTMLElement): void {
 	});
 	const bounded = options.features.has('table') ? tablesBounded(editor.state) : null;
 	if (bounded) {
-		editor.view.dispatch(bounded.setMeta('addToHistory', false));
+		editor.view.updateState(editor.state.apply(bounded));
 	}
+	editor.mount(content);
 	area.classList.replace('antilia-rich-text-editor-loading', 'antilia-rich-text-editor-field');
 	area.classList.add(...(options.classes.get('rich-text-editor-field') ?? []));
 	area.tabIndex = -1;

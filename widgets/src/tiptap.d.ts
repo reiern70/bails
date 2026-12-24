@@ -70,6 +70,7 @@ declare module 'tiptap' {
 		};
 		readonly selection: Selection;
 		readonly tr: Transaction;
+		apply(transaction: Transaction): EditorState;
 	}
 
 	/** A mark of ProseMirror, as the module reads it. */
@@ -82,6 +83,7 @@ declare module 'tiptap' {
 		readonly dom: HTMLElement;
 		readonly state: EditorState;
 		dispatch(transaction: unknown): void;
+		updateState(state: EditorState): void;
 		coordsAtPos(position: number): { left: number; right: number; top: number; bottom: number };
 		posAtCoords(coords: { left: number; top: number }): { pos: number; inside: number } | null;
 		hasFocus(): boolean;
@@ -182,7 +184,8 @@ declare module 'tiptap' {
 		/** The reader and writer of Markdown, of an editor that keeps it. */
 		readonly markdown?: { parse(text: string): unknown };
 		constructor(options: {
-			element: Element;
+			/** Null for an editor that `mount` puts on the page. */
+			element: Element | null;
 			extensions: Extensionish[];
 			content: string | object;
 			contentType: 'html' | 'markdown' | 'json';
@@ -205,6 +208,7 @@ declare module 'tiptap' {
 		can(): { chain(): Chain };
 		isActive(name: string | Attributes, attributes?: Attributes): boolean;
 		getAttributes(name: string): Attributes;
+		mount(element: Element): void;
 		destroy(): void;
 	}
 
