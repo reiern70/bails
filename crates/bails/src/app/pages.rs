@@ -576,7 +576,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let cx = PageContext::new(exchange, &app.routes, P::template());
             // What the page says the event needs, when that is not all its data (#1655). The components that hear their
             // presence are known without it only when the version keeps them.
-            let alone = (targets.len() == 1 && seen.heard.is_some()).then_some(&target);
+            let alone = (targets.len() == 1 && seen.heard.is_some()).then_some((&target, &event));
             let (mut page, mut root, mut partial) =
                 hosted::<P>(app, &stored.key, state, &cx, Focus::Paths(&targets), alone).await?;
             let opened = (stored.key.instance, stored.key.version);
@@ -1645,7 +1645,7 @@ type Hosted<P> = (
 );
 
 /// The page and tree of version `key`, for an event: kept ones when there are (#767), else loaded and built anew, with
-/// what the page [says](DataPage::load_for_event) that an event sent to `alone` needs, and whether that is not all its
+/// what the page [says](DataPage::load_for_event) that the event sent to `alone` needs, and whether that is not all its
 /// data (#1655).
 async fn hosted<P: DataPage>(
     app: &Inner,
@@ -1653,7 +1653,7 @@ async fn hosted<P: DataPage>(
     state: P::State,
     cx: &PageContext<'_>,
     focus: Focus<'_>,
-    alone: Option<&ComponentPath>,
+    alone: Option<(&ComponentPath, &Event)>,
 ) -> Result<Hosted<P>> {
     let kept = app
         .kept
@@ -1662,7 +1662,7 @@ async fn hosted<P: DataPage>(
         .flatten();
     let Some(KeptTree { data, root }) = kept else {
         let part = match alone {
-            Some(target) => P::load_for_event(&state, target, cx).await?,
+            Some((target, event)) => P::load_for_event(&state, target, &cx.with_event(event)).await?,
             None => None,
         };
         let partial = part.is_some();

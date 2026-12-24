@@ -461,6 +461,14 @@ impl<S: Send + Sync> Component<S> for UploadToResourceField<S> {
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         crate::input::expect_element(markup, &["input"], "an UploadToResourceField")?;
         let id = cx

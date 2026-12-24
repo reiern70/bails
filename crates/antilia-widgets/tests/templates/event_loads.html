@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head><title>Loads</title></head>
+<body>
+<table bails:id="orders">
+  <td bails:id="number" class="number">{{id}}</td>
+  <td bails:id="open"><button type="button" data-dt-action="open">Open</button></td>
+</table>
+<div bails:id="items">
+  <table bails:id="columns">
+    <td bails:id="name">{{name}}</td>
+  </table>
+  <div bails:id="form">
+    <input type="text" bails:id="name">
+  </div>
+</div>
+<div bails:id="taxa">
+  <td bails:id="name">{{name}}</td>
+</div>
+<span bails:id="opened"></span>
+</body>
+</html>

@@ -314,6 +314,8 @@ pub trait DataPage: Send + Sync + 'static {
     /// }
     /// ```
     ///
+    /// The event itself is [`PageContext::event`], for a component whose handler does more than one thing.
+    ///
     /// A page whose `load` refuses what the user may not see, with an error of kind
     /// [`Forbidden`](crate::ErrorKind::Forbidden), makes the same check here before it gives `Some`: nothing else makes
     /// it before the handler runs. An event sent by a button outside its form has `load` read everything.
@@ -1214,6 +1216,8 @@ pub struct PageContext<'r> {
     routes: Option<&'r Routes>,
     /// The row of a master panel whose details are read (#888), checked to be one its records give the user.
     master: Option<&'r crate::data::Master>,
+    /// The event whose data the page loads before its handler (#1678), in [`DataPage::load_for_event`].
+    event: Option<&'r crate::Event>,
     /// The request's texts (#261).
     texts: Option<&'r crate::text::Texts>,
     /// The page's template, whose texts come first (#261).
@@ -1320,6 +1324,7 @@ impl<'r> PageContext<'r> {
             going: None,
             routes: None,
             master: None,
+            event: None,
             texts: None,
             template: None,
         }
@@ -1514,6 +1519,23 @@ impl<'r> PageContext<'r> {
     /// The master's row the records of a detail are read for (#888), if they are.
     pub(crate) fn master(&self) -> Option<&'r crate::data::Master> {
         self.master
+    }
+
+    /// The same context, for the data `event` needs before its handler (#1678).
+    pub(crate) fn with_event<'p>(self, event: &'p crate::Event) -> PageContext<'p>
+    where
+        'r: 'p,
+    {
+        PageContext {
+            event: Some(event),
+            ..self
+        }
+    }
+
+    /// The event about to be handled, in [`DataPage::load_for_event`] (#1678): a component that takes several actions
+    /// by one event tells them by its fields. `None` elsewhere.
+    pub fn event(&self) -> Option<&'r crate::Event> {
+        self.event
     }
 
     /// The file of id `id` the request brought for a file field (#177), in [`Field::update`]: Bails keeps each file of

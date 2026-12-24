@@ -61,6 +61,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   and fifty from an address, then refuses more until they end (#1664). Behind a proxy, set the new `BAILS_HOST` and
   `BAILS_PROXIES`, or all its users share one count. `bails::sign_in::SignInLimit::begin` gives a sign-in form of an
   application's own the same limit.
+- **Antilia Widgets**: `Reading::load_for_event`, `CrudState::rows_for_event` and `tree_grid::needs_nodes` answer
+  `load_for_event` for a table, a CRUD panel and a tree grid; `PageContext::event` tells it the event (#1678).
 - **Antilia Widgets**: `TabsAt`, `DesktopAt`, `CodeEditorAt`, `RichTextEditorAt` and `SplitPanelAt` take a `Handle`
   (#1524, #1533); the CRUD dialog keeps open and says so when the database refuses a write (#1531); the notifications show the
   feedback of every Ajax answer by themselves (#1528); the rich text editor takes features of the page's own, with

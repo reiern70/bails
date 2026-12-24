@@ -912,6 +912,14 @@ impl<S> Component<S> for Menu<S> {
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if !markup.has_body() || cx.markup_id(markup).is_none() {
             return Err(Error::new(
@@ -1154,6 +1162,14 @@ impl<S> Component<S> for EventItem<'_, '_, S> {
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 

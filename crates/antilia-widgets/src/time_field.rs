@@ -237,6 +237,14 @@ where
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         input::expect_element(markup, &["input"], "a TimeField")?;
         let name = input::control_name(cx, markup)?;

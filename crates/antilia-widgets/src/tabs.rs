@@ -1008,6 +1008,14 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         <C as bails::Children<S>>::all_deaf()
     }
 
+    fn loadless() -> bool {
+        <C as bails::Children<S>>::all_loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        <C as bails::Children<S>>::all_loadless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if !markup.has_body() || cx.markup_id(markup).is_none() {
             return Err(Error::new(
@@ -1159,6 +1167,14 @@ impl<S, C: Children<S>> Component<S> for List<'_, S, C> {
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 
@@ -1722,6 +1738,14 @@ impl<S, C: Children<S>> Component<S> for Confirm<'_, S, C> {
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, _markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let at = cx.path().parent().unwrap_or_else(ComponentPath::root);
         let asking = self.asker.asking.get(state).filter(|asking| asking.dialog.is_open());
@@ -1789,6 +1813,10 @@ struct Panel<'a, S> {
 impl<S> Component<S> for Panel<'_, S> {
     fn is_deaf(&self) -> bool {
         self.inner.component().is_deaf()
+    }
+
+    fn is_loadless(&self) -> bool {
+        self.inner.component().is_loadless()
     }
 
     fn carries(&self, handle: bails::Handle) -> bool {

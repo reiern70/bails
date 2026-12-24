@@ -25,9 +25,9 @@ use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::form::FormTextsExt;
 use bails::table::TableTextsExt;
 use bails::{
-    Answer, App, AppBuilder, Args, Button, Component, ComponentExt, DataPage, Download, EventContext, Form, Handle,
-    InState, Keyed, Label, Link, Loaded, Mode, PageContext, ResourceName, Result, Text, TextField, Texts, current,
-    lens, template,
+    Answer, App, AppBuilder, Args, Button, Component, ComponentExt, ComponentPath, DataPage, Download, EventContext,
+    Form, Handle, InState, Keyed, Label, Link, Loaded, Mode, PageContext, ResourceName, Result, Text, TextField, Texts,
+    current, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
@@ -261,6 +261,10 @@ pub struct Shown {
 
 type View = Loaded<Directory, Shown>;
 
+fn reading() -> Reading {
+    Reading::new().sortable(["name", "city"])
+}
+
 /// The page, at `/`.
 pub struct PeoplePage;
 
@@ -275,11 +279,27 @@ impl DataPage for PeoplePage {
 
     async fn load(directory: &Directory, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
-            people: Reading::new()
-                .sortable(["name", "city"])
+            people: reading()
                 .load_with_footer(&Everyone, &directory.people, &Counted, cx)
                 .await?,
         })
+    }
+
+    async fn load_for_event(
+        directory: &Directory,
+        target: &ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> Result<Option<Shown>> {
+        // The search, beside the table, sets its filter and reads no rows.
+        if target.segments().next() == Some("search") {
+            return Ok(Some(Shown {
+                people: TableData::default(),
+            }));
+        }
+        let people = reading()
+            .load_for_event(&Everyone, &directory.people, "people", target, cx)
+            .await?;
+        Ok(people.map(|people| Shown { people }))
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
