@@ -453,6 +453,14 @@ where
         self.field.is_deaf()
     }
 
+    fn loadless() -> bool {
+        <F as Component<S>>::loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        self.field.is_loadless()
+    }
+
     fn carries(&self, handle: bails::Handle) -> bool {
         self.field.carries(handle)
     }

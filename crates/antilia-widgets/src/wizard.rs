@@ -1142,6 +1142,14 @@ impl<S> Component<S> for Text {
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if let Some(level) = self.level {
             cx.set_attribute("aria-level", &level.to_string());
@@ -1392,6 +1400,14 @@ impl<S, C: Children<S>> Component<S> for DefaultButton<'_, S, C> {
         true
     }
 
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         match self.wizard.default_button(&self.steps, state) {
             // Named as the form names its buttons: in a form inside another, from the outermost one (#142).
@@ -1484,6 +1500,14 @@ impl<S, C: Children<S>> Component<S> for Button<'_, S, C> {
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 
@@ -1676,6 +1700,14 @@ impl<S, C: Children<S>> Component<S> for OwnButtonView<'_, S, C> {
     }
 
     fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn loadless() -> bool {
+        true
+    }
+
+    fn is_loadless(&self) -> bool {
         true
     }
 

@@ -602,6 +602,8 @@ The page's own scripts reach the client as `window.Bails`:
   It returns whether the client took the event: not when no element has the attribute, as when the component is
   disabled, or when the page is going away. An event it took goes as the element's Ajax attributes say (#186): its
   throttle may hold it, and its channel drop it. A widget sends its events so (#23), as a data table its row actions (#62).
+- `Bails.leave(element, event, fields)`: sends `event` likewise, but as the page is left (#1219): see
+  [Events sent as the page is left](#events-sent-as-the-page-is-left).
 - `Bails.register(name, fn)`: the function an answer's `append`, or the page's, name `name`; it gets the call's `args`.
   The client waits for a promise it returns ([Calls that take time](#calls-that-take-time)).
 - `Bails.parameters(name, fn)`: the function whose parameters the calls of the elements that name `name` in their
@@ -631,6 +633,24 @@ The page's own scripts reach the client as `window.Bails`:
 
 `onNodeAdded`, `onNodeRemoving` and `onMessage` are what the `Host` of Advanced Widgets' `@antilia/core` needs (#23), so
 its components start and stop with their elements.
+
+### Events sent as the page is left
+
+A widget sends what the user did last with `Bails.leave`, in `beforeunload` or `pagehide` (#1219), as an editor its
+text. The event goes at once, beside the queue, in a request that outlives the page (`keepalive`), with two fields
+more, and nothing hears its answer:
+
+- `bails-leaving`, with the value `1`: the event spends no render, and what it changes is saved over the version the
+  page's URL names, as nobody would hear the URL of a new one. The events of one version run one after the other, in the
+  order they came, each from what the one before saved (#1704).
+- `bails-leaving-id`: a random id of the event, 1 to 64 ASCII letters, digits, `-` and `_` (#1704).
+
+The page asked for again, by a reload or the back button, waits for the events of its version that run, up to the
+application's `stale_wait`. It may also reach the server before them, as they go on other connections. So the client
+names the events not answered yet in the cookie `bails-leaving`, their ids with a `.` between them, 16 at most, for 10
+seconds, with the application's base path as its `Path` and `SameSite=Lax`; the page waits for those the server has not
+got, up to a second. An event that goes to another server never comes there, so without sticky sessions such a page may
+wait that second. The cookie holds nothing of the user or the session.
 
 ### Under a base path
 

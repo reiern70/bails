@@ -61,7 +61,9 @@ describe('Bails.leave (#1219)', () => {
 		expect(sent[0].init.keepalive).toBeUndefined();
 		expect(sent[1].url).toBe('/notes?e=editor.change-text');
 		expect(sent[1].init.keepalive).toBe(true);
-		expect(String(sent[1].init.body)).toBe('bails-state=7f3a.3%7Er&bails-token=tok&text=a+b&bails-leaving=1');
+		expect(String(sent[1].init.body)).toMatch(
+			/^bails-state=7f3a\.3%7Er&bails-token=tok&text=a\+b&bails-leaving=1&bails-leaving-id=[\w-]{22}$/
+		);
 		expect(init).not.toHaveBeenCalled();
 	});
 
@@ -75,6 +77,23 @@ describe('Bails.leave (#1219)', () => {
 		bails.leave(editor(), 'change-text', { text });
 
 		expect(sent.map((each) => each.init.keepalive)).toEqual([true, false, true]);
+	});
+
+	test('names in a cookie the events no answer came for yet, beside those of other tabs (#1704)', async () => {
+		const bails = client.api();
+		const idOf = (at: number): string | null => new URLSearchParams(String(sent[at].init.body)).get('bails-leaving-id');
+		document.cookie = 'bails-leaving=other; Path=/';
+
+		bails.leave(editor(), 'change-text', { text: 'a' });
+		bails.leave(editor(), 'change-text', { text: 'b' });
+		expect(idOf(0)).not.toBe(idOf(1));
+		expect(document.cookie).toBe(`bails-leaving=other.${idOf(0)}.${idOf(1)}`);
+
+		await sent[0].answer();
+		expect(document.cookie).toBe(`bails-leaving=other.${idOf(1)}`);
+		document.cookie = `bails-leaving=${idOf(1)}; Path=/`;
+		await sent[1].answer();
+		expect(document.cookie).toBe('');
 	});
 
 	test('sends nothing without the attribute, nor once the client stopped', () => {

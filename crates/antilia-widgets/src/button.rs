@@ -70,6 +70,14 @@ where
         <C as bails::Children<S>>::all_deaf()
     }
 
+    fn loadless() -> bool {
+        <C as bails::Children<S>>::all_loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        <C as bails::Children<S>>::all_loadless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let element = markup
             .element()
@@ -178,6 +186,14 @@ where
 
     fn is_deaf(&self) -> bool {
         self.inner.is_deaf()
+    }
+
+    fn loadless() -> bool {
+        <C as Component<S>>::loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        self.inner.is_loadless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
