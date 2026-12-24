@@ -1,4 +1,4 @@
-//! The backings of the backed store on disk (#575): a file per version (`FileBacking`) and a file per session
+//! The backings of the backed store on disk (#575): a file per page (`FileBacking`, #1679) and a file per session
 //! (`SessionFileBacking`), each written in the request and behind a `Queued`, by users clicking through pages.
 //!
 //! Each session visits `BENCH_PAGES` pages (10) with `BENCH_EVENTS` events each (30), of `BENCH_STATE` bytes of state
@@ -10,7 +10,8 @@
 //!
 //! Each backing runs twice: keeping every version, and forgetting the one an Ajax event replaced in the address bar
 //! once it wrote the event's, as the backed store does (#591); the write's time counts both. The reach is the share of
-//! the history's entries the backing still finds once the queue wrote what was pending.
+//! the history's entries the backing still finds once the queue wrote what was pending. The CPU
+//! time is the whole process's, in microseconds for each write.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -222,6 +223,7 @@ async fn run(kind: Kind, queued: bool, policy: Policy, load: Load, root: &Path) 
         None => Arc::clone(&direct),
     };
 
+    let ticks = cpu_ticks();
     let started = Instant::now();
     let mut tasks = Vec::new();
     for task in 0..load.tasks {
@@ -248,6 +250,7 @@ async fn run(kind: Kind, queued: bool, policy: Policy, load: Load, root: &Path) 
         writer.await.expect("the queue's writer ends");
     }
     let drained = started.elapsed();
+    let cpu = (cpu_ticks() - ticks) as f64 * 10_000.0;
     let mut found = 0;
     for (session, instance, version) in &measured.history {
         let key = StateKey {
@@ -273,7 +276,7 @@ async fn run(kind: Kind, queued: bool, policy: Policy, load: Load, root: &Path) 
     measured.reads.sort_unstable();
     let writes = measured.writes.len() as f64;
     println!(
-        "{:<12} {:<6} {:<6} {:>9.0} {:>9.0} {:>8.1} {:>8.1} {:>8.1} {:>8.1} {:>8.1} {:>7} {:>6.1} {:>8.0}",
+        "{:<12} {:<6} {:<6} {:>9.0} {:>9.0} {:>8.1} {:>8.1} {:>8.1} {:>8.1} {:>8.1} {:>7} {:>6.1} {:>8.0} {:>7.1}",
         match kind {
             Kind::File => "file",
             Kind::SessionFile => "session-file",
@@ -293,7 +296,19 @@ async fn run(kind: Kind, queued: bool, policy: Policy, load: Load, root: &Path) 
         files,
         100.0 * found as f64 / measured.history.len().max(1) as f64,
         millis(opened),
+        cpu / writes,
     );
+}
+
+/// The CPU time this process took so far, in ticks of 10 ms, as Linux counts them.
+fn cpu_ticks() -> u64 {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let fields = stat.rsplit(')').next().unwrap_or_default().split_whitespace();
+    fields
+        .skip(11)
+        .take(2)
+        .filter_map(|ticks| ticks.parse::<u64>().ok())
+        .sum()
 }
 
 fn millis(duration: Duration) -> f64 {
@@ -316,7 +331,7 @@ async fn main() {
     std::fs::create_dir_all(&root).expect("the folder is made");
     println!("{load:?}");
     println!(
-        "{:<12} {:<6} {:<6} {:>9} {:>9} {:>8} {:>8} {:>8} {:>8} {:>8} {:>7} {:>6} {:>8}",
+        "{:<12} {:<6} {:<6} {:>9} {:>9} {:>8} {:>8} {:>8} {:>8} {:>8} {:>7} {:>6} {:>8} {:>7}",
         "backing",
         "writes",
         "ajax",
@@ -329,7 +344,8 @@ async fn main() {
         "MiB",
         "files",
         "reach%",
-        "open ms"
+        "open ms",
+        "cpu us"
     );
     for kind in [Kind::File, Kind::SessionFile] {
         for queued in [false, true] {
