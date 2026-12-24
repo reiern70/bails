@@ -86,6 +86,9 @@ export class LazyPanels {
 	/** Aborts the request that asks. */
 	#asking: AbortController | null = null;
 
+	/** How often the loads were stopped. */
+	#stops = 0;
+
 	constructor(host: LazyHost) {
 		this.#host = host;
 	}
@@ -143,6 +146,7 @@ export class LazyPanels {
 
 	/** The page goes or hides: no load goes on, and the next scan starts them again. */
 	stop(): void {
+		this.#stops += 1;
 		for (const load of this.#loads.values()) {
 			load.controller.abort();
 		}
@@ -303,9 +307,20 @@ export class LazyPanels {
 			await this.#load(element, load, tries + 1);
 			return;
 		}
-		this.#loads.delete(element);
 		const id = element.id;
-		await host.apply(answer, since, signal);
+		const stops = this.#stops;
+		// The load stays noted while the answer waits for its calls (#1604), so that no scan starts another.
+		try {
+			await host.apply(answer, since, signal);
+		} finally {
+			if (this.#loads.get(element) === load) {
+				this.#loads.delete(element);
+			}
+		}
+		// The page went while the answer waited: nothing loads until it is shown again.
+		if (this.#stops !== stops) {
+			return;
+		}
 		this.scan();
 		const shown = id === '' ? null : host.document.getElementById(id);
 		if (shown && !shown.hasAttribute(LAZY_ATTRIBUTE)) {

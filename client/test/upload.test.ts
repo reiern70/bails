@@ -290,6 +290,23 @@ describe('the actions beside an upload on its way (#804)', () => {
 		expect(bar().hidden).toBe(true);
 	});
 
+	test('a call beside waits for the promise its answer\'s function returns, also past the time of its answer (#1604)', async () => {
+		claimWithActions();
+		client.options.timeout = 500;
+		client.register('fade', () => new Promise<void>((resolve) => setTimeout(resolve, 300)));
+		save();
+		click('star');
+		await vi.advanceTimersByTimeAsync(400);
+		server.fetched[0].answer(
+			json({ v: 1, prepend: [{ name: 'fade' }], updates: [{ id: 'side', html: '<div id="side">Starred</div>' }] })
+		);
+
+		await vi.advanceTimersByTimeAsync(299);
+		expect(document.getElementById('side')!.textContent).toBe('Star');
+		await vi.advanceTimersByTimeAsync(1);
+		expect(document.getElementById('side')!.textContent).toBe('Starred');
+	});
+
 	test('a call beside that takes the form away aborts the upload, whose answer is not applied', async () => {
 		claimWithActions();
 		save();

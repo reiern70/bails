@@ -154,6 +154,19 @@ afterEach(() => {
 	document.documentElement.className = '';
 });
 
+test('a push waits for the promise a call before its updates returns (#1604)', async () => {
+	page(BOARD);
+	client.register('fade', () => new Promise<void>((resolve) => setTimeout(resolve, 200)));
+	await settle();
+	events().open();
+	events().push({ v: 1, prepend: [{ name: 'fade' }], updates: [{ id: 'bails-badge', html: '<p id="bails-badge">Old</p>' }] });
+
+	await vi.advanceTimersByTimeAsync(199);
+	expect(document.getElementById('bails-badge')!.textContent).toBe('New');
+	await vi.advanceTimersByTimeAsync(1);
+	expect(document.getElementById('bails-badge')!.textContent).toBe('Old');
+});
+
 describe('the connection', () => {
 	test('opens once the page has loaded, with the tokens of its subscriptions, each once', async () => {
 		page(BOARD);
