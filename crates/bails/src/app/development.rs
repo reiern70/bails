@@ -33,7 +33,8 @@ pub struct PeerAddress(pub SocketAddr);
 /// The address of the client a request came from (#1130), which Bails puts into its extensions, for every context and
 /// listener that gives them: the [`PeerAddress`]'s, or, when the peer is a proxy the application trusts
 /// ([`Https::behind_proxy`](crate::https::Https::behind_proxy)), the one the proxies say. A request without a
-/// [`PeerAddress`] has none.
+/// [`PeerAddress`] has none, nor has one whose `X-Forwarded-For` and `Forwarded` name different clients, or cannot be
+/// read, as the browser may have sent one of them: let the proxy remove the header it does not write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ClientAddress(pub IpAddr);
 

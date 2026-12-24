@@ -1,6 +1,6 @@
 [package]
 name = "bails-convert"
-description = "Converts the HTML templates of an Apache Wicket application to templates of Bails"
+description = "Converts the HTML templates and the texts of an Apache Wicket application to those of Bails"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,6 +15,7 @@ name = "cargo-bails-convert"
 
 [dependencies]
 bails-template.workspace = true
+fluent-syntax.workspace = true
 
 [lints]
 workspace = true
