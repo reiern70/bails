@@ -165,7 +165,8 @@ use proc_macro::TokenStream;
 /// `<textarea>`, `<script>`, `<style>`, `<listing>` and `<xmp>`, and inside an element with `bails:keep-whitespace`, is
 /// written as it is, as are comments and attributes. `bails:keep-whitespace` takes no value and is never written; it is
 /// for an element whose white space shows because of its style, such as `white-space: pre`. A template, with the
-/// layouts it extends, keeps all of its white space with `whitespace = "keep"`; `"compress"` is the default:
+/// layouts it extends, keeps all of its white space with `whitespace = "keep"`; `"compress"` is the default, but in a
+/// template of XML, which keeps it:
 ///
 /// ```ignore
 /// #[template("poem.html", whitespace = "keep")]
@@ -188,6 +189,20 @@ use proc_macro::TokenStream;
 /// ```ignore
 /// #[template("page.html", comments = "strip", whitespace = "keep")]
 /// pub struct Page;
+/// ```
+///
+/// # XML
+///
+/// A file named `.xml` or `.svg` is read by the rules of XML (#1591), with the same `bails:` markup: a feed, a site map
+/// or an image, which a resource answers with by `ResourceContext::xml`. Its names are told by case, every element is
+/// closed, `<link>` too, every attribute has a quoted value, `bails:keep-whitespace=""`, and it has one element with all
+/// the others in it, after an XML declaration if it has one; a template of several, for a slot in another, goes in a
+/// `<bails:panel>`. It has no `<script>`, `<bails:head>`, `bails:for` nor `bails:page`, and extends layouts of XML alone:
+///
+/// ```xml
+/// <?xml version="1.0" encoding="UTF-8"?>
+/// <rss version="2.0"><channel><title><bails:message key="title"/></title><link bails:id="link"/>
+/// <item bails:id="items"><title bails:id="title"/><link bails:id="link"/></item></channel></rss>
 /// ```
 #[proc_macro_attribute]
 pub fn template(attribute: TokenStream, item: TokenStream) -> TokenStream {

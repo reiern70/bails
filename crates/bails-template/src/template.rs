@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use crate::html::{self, Attribute, Element, Error, Node};
+use crate::html::{self, Attribute, Element, Error, Node, Syntax};
 
 /// A template file, as read.
 #[derive(Debug)]
@@ -746,7 +746,8 @@ struct Found<'n> {
     fragments: Vec<&'n Element>,
 }
 
-/// Reads a template, its white space compressed and its comments kept; `label` names it in locations. When it holds a
+/// Reads a template, its white space compressed and its comments kept; `label` names it in locations, and one that ends
+/// in `.xml` or `.svg` is read by the rules of XML (#1591). When it holds a
 /// `<bails:panel>` or a `<bails:extend>`, only what is inside it counts: the rest lets the file be previewed in a
 /// browser. Its `<bails:head>`s count wherever they are.
 pub fn read(source: &str, label: &str) -> Result<Template, Error> {
@@ -755,8 +756,16 @@ pub fn read(source: &str, label: &str) -> Result<Template, Error> {
 
 /// Reads a template as [`read`] does, with its white space and its comments as `settings` say (#184, #322).
 pub fn read_with(source: &str, label: &str, settings: Settings) -> Result<Template, Error> {
-    let mut nodes = html::parse(source)?;
+    let xml = Syntax::of(label) == Syntax::Xml;
+    let mut nodes = if xml {
+        html::parse_xml(source)?
+    } else {
+        html::parse(source)?
+    };
     drop_removed(&mut nodes, source)?;
+    if xml {
+        refuse_html_only(&nodes)?;
+    }
     let mut found = Found::default();
     find(&nodes, None, &mut found)?;
     for (elements, name) in [
@@ -874,6 +883,40 @@ pub fn read_with(source: &str, label: &str, settings: Settings) -> Result<Templa
         head,
         fragments,
     })
+}
+
+/// Refuses, among the `nodes` of a template of XML (#1591), the markup that only a page of HTML has a place for.
+fn refuse_html_only(nodes: &[Node]) -> Result<(), Error> {
+    for node in nodes {
+        let Node::Element(element) = node else {
+            continue;
+        };
+        let local = element.name.rsplit(':').next().unwrap_or_default();
+        if element.is(HEAD) || local.eq_ignore_ascii_case("script") {
+            return Err(Error {
+                offset: element.start,
+                message: format!(
+                    "a template of XML has no <{}>: it is no page, and runs no script",
+                    element.name
+                ),
+            });
+        }
+        if let Some(attribute) = element
+            .attributes
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case(FOR) || is_page_attribute(&a.name))
+        {
+            return Err(Error {
+                offset: attribute.offset,
+                message: format!(
+                    "a template of XML has no {}, which writes attributes of HTML",
+                    attribute.name
+                ),
+            });
+        }
+        refuse_html_only(&element.children)?;
+    }
+    Ok(())
 }
 
 /// Drops the `<bails:remove>`s of `nodes` with all they hold (#944): markup that only previews the template.
@@ -1142,7 +1185,8 @@ impl Reader<'_> {
                 continue;
             }
             if reads_element(&attribute.name) {
-                if attribute.value.is_some() {
+                // XML has no attribute without a value, so an empty one is none (#1591).
+                if attribute.value.as_deref().is_some_and(|value| !value.is_empty()) {
                     return Err(Error {
                         offset: attribute.offset,
                         message: format!("{} takes no value", attribute.name.to_ascii_lowercase()),
@@ -4106,5 +4150,26 @@ mod tests {
                 "6:26 <!-- e -->"
             ]
         );
+    }
+
+    #[test]
+    fn a_template_of_xml_has_no_markup_of_pages() {
+        for (source, wanted) in [
+            ("<a><script/></a>", "no <script>"),
+            ("<a><svg:script/></a>", "no <svg:script>"),
+            ("<a><bails:head></bails:head></a>", "no <bails:head>"),
+            ("<a><b bails:for=\"c\"/><c bails:id=\"c\"/></a>", "no bails:for"),
+            ("<a bails:page=\"home\"/>", "no bails:page"),
+        ] {
+            let error = super::read(source, "a.xml").expect_err(source);
+            assert!(error.message.contains(wanted), "{source}: {}", error.message);
+        }
+    }
+
+    #[test]
+    fn a_template_of_xml_keeps_white_space_with_an_empty_value() {
+        let template = super::read("<a bails:keep-whitespace=\"\">1  2</a>", "a.svg").unwrap();
+
+        assert!(matches!(&template.root.body[..], [Piece::Text(text)] if text == "<a>1  2</a>"));
     }
 }

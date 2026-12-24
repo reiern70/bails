@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 use std::future::ready;
 use std::sync::{Mutex, PoisonError};
 
+use bails_template::html::Syntax;
 use bails_template::template::CAPTION_TYPES;
 
 use crate::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
@@ -1312,6 +1313,8 @@ pub struct RenderContext<'r> {
     routes: Option<&'r Routes>,
     /// How a document outside a page writes its URLs (#1124); none in a page.
     outside: Option<&'r Outside<'r>>,
+    /// Whether it renders a document of XML (#1591).
+    xml: bool,
     /// The depth of the first element written, or placeholder, and its `id`, when it has one (#140): an Ajax update
     /// (#10) checks that it is the updated component's own, and that the page can find it.
     first: Option<(usize, Option<String>)>,
@@ -1537,6 +1540,7 @@ impl<'r> RenderContext<'r> {
             markup: 0,
             routes: None,
             outside: None,
+            xml: false,
             first: None,
             id_wanted: Cell::new(true),
             tag_written: false,
@@ -1735,6 +1739,66 @@ impl<'r> RenderContext<'r> {
         self
     }
 
+    /// Renders a document of XML (#1591): from templates of XML alone, with no ids, placeholders or events.
+    pub(crate) fn in_xml(mut self) -> Self {
+        self.xml = true;
+        self.out = HtmlWriter::xml();
+        self
+    }
+
+    /// Whether what renders is a document of XML (#1591), [`Document::render_xml`](crate::Document::render_xml)'s.
+    pub fn is_xml(&self) -> bool {
+        self.xml
+    }
+
+    /// An error when `component`, at `markup`, wrote markup of its own into a document of XML (#1591).
+    fn check_xml(&mut self, component: &'static str, markup: &Markup) -> Result<()> {
+        if !self.xml || !self.out.take_refused() {
+            return Ok(());
+        }
+        Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "`{}`, a {component} at {}, writes HTML of its own, but it renders in a document of XML",
+                self.path,
+                markup.location()
+            ),
+        ))
+    }
+
+    /// Checks that the template whose root is `root` can render here (#1591): one of XML in a document of XML, one of
+    /// HTML elsewhere, where a `.svg` one goes too.
+    fn check_syntax(&self, root: &Markup) -> Result<()> {
+        // Told from its name, so a page tells it in development alone.
+        if !self.xml && self.mode != Mode::Development {
+            return Ok(());
+        }
+        let Some(template) = root.template() else {
+            return Ok(());
+        };
+        let refused = |why: &str| {
+            let message = format!("the template {} {why}", root.template_file());
+            Err(Error::new(ErrorKind::Internal, message))
+        };
+        match template.syntax() {
+            Syntax::Html if self.xml => {
+                refused("is HTML, but it renders in a document of XML: name it `.xml` or `.svg`")
+            }
+            Syntax::Xml if !self.xml && !root.template_file().to_ascii_lowercase().ends_with(".svg") => {
+                refused("is XML, but it renders in HTML: a resource answers with it, by `ResourceContext::xml`")
+            }
+            Syntax::Xml
+                if self.xml
+                    && !self.out.as_str().is_empty()
+                    && matches!(root.body().first(), Some(Node::Text(text))
+                        if text.starts_with("<?xml ") || text.starts_with("<!DOCTYPE")) =>
+            {
+                refused("starts with a declaration, but it renders inside another: leave the declaration out")
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// `url`, a page's or a mounted resource's, as it is written where this renders.
     fn mounted_url(&self, url: String) -> String {
         match self.outside {
@@ -1870,7 +1934,9 @@ impl<'r> RenderContext<'r> {
         root.head(state, &mut self.head)?;
         let around = self.given.len();
         root.provide(state, &mut Given::new(&mut self.given, 0));
-        let rendered = root.render(Markup::empty(), state, self);
+        let rendered = root
+            .render(Markup::empty(), state, self)
+            .and_then(|()| self.check_xml(root.type_name(), Markup::empty()));
         if rendered.is_ok() {
             root.rendering(state, crate::hooks::Stage::After, self);
         }
@@ -2726,6 +2792,7 @@ impl<'r> RenderContext<'r> {
             self.given.truncate(around);
             self.enabled = enabled;
             self.required = required;
+            let result = result.and_then(|()| self.check_xml(component.type_name(), markup));
             let late = self.late_id.get();
             let unwritten = markup.is_labelled() && !row && !self.tag_written && self.mode == Mode::Development;
             let (id_wanted, tag_written, late_id, id_needed) = outer_id;
@@ -2865,6 +2932,7 @@ impl<'r> RenderContext<'r> {
     pub fn render_body<S>(&mut self, markup: &Markup, children: &dyn Children<S>, state: &S) -> Result<()> {
         let template = markup.element().is_none() && !std::ptr::eq(markup, Markup::empty());
         if template {
+            self.check_syntax(markup)?;
             self.scope.enter(markup);
             if let Some(recording) = self.recording {
                 recording.template(markup.location());
@@ -2898,6 +2966,7 @@ impl<'r> RenderContext<'r> {
                 format!("the border {} holds no <bails:body/>", root.location()),
             )
         })?;
+        self.check_syntax(root)?;
         self.scope.enter(root);
         let before = self
             .render_head(root)
@@ -3023,8 +3092,8 @@ impl<'r> RenderContext<'r> {
             .given::<ClassRules>()
             .and_then(|rules| rules.dress(self, html, in_tag));
         match dressed {
-            Some(html) => self.out.push_raw(&html),
-            None => self.out.markup(html),
+            Some(html) => self.out.template(&html),
+            None => self.out.template(html),
         }
     }
 
@@ -3213,9 +3282,9 @@ impl<'r> RenderContext<'r> {
         if let Some(element) = element
             && element.kind() != ElementKind::Void
         {
-            self.out.push_raw("</");
-            self.out.push_raw(element.name());
-            self.out.push_raw(">");
+            self.out.template("</");
+            self.out.template(element.name());
+            self.out.template(">");
         }
         self.enclosed.truncate(mark);
         result.map(|()| id)
@@ -3376,8 +3445,8 @@ impl<'r> RenderContext<'r> {
             .iter()
             .map(|attribute| self.url_of_path(attribute.path()).map(|url| (attribute.name(), url)))
             .collect::<Result<Vec<_>>>()?;
-        self.out.push_raw("<");
-        self.out.push_raw(element.name());
+        self.out.template("<");
+        self.out.template(element.name());
         let mut has_id = false;
         let mut classed = false;
         for attribute in element.attributes() {
@@ -3385,29 +3454,29 @@ impl<'r> RenderContext<'r> {
                 continue;
             }
             has_id |= attribute.name().eq_ignore_ascii_case("id");
-            self.out.push_raw(" ");
-            self.out.push_raw(attribute.name());
+            self.out.template(" ");
+            self.out.template(attribute.name());
             let class = label
                 .filter(|_| attribute.name().eq_ignore_ascii_case("class"))
                 .map(|label| label.class.as_str());
             classed |= class.is_some();
             let class = class.filter(|class| !class.is_empty());
             if attribute.value().is_some() || class.is_some() {
-                self.out.push_raw("=\"");
-                self.out.push_raw(attribute.value().unwrap_or_default());
+                self.out.template("=\"");
+                self.out.escaped_value(attribute.value().unwrap_or_default());
                 if let Some(class) = class {
-                    self.out.push_raw(" ");
-                    self.out.push_raw(class);
+                    self.out.template(" ");
+                    self.out.template(class);
                 }
                 let added = self
                     .given::<ClassRules>()
                     .filter(|_| attribute.name().eq_ignore_ascii_case("class"))
                     .and_then(|rules| rules.added_to(self, attribute.value().unwrap_or_default()));
                 if let Some(added) = added {
-                    self.out.push_raw(" ");
-                    self.out.push_raw(&added);
+                    self.out.template(" ");
+                    self.out.template(&added);
                 }
-                self.out.push_raw("\"");
+                self.out.template("\"");
             }
         }
         for (name, url) in paths {
@@ -3422,17 +3491,20 @@ impl<'r> RenderContext<'r> {
             }
             self.out.attribute("for", &label.id);
         }
-        if !has_id {
-            self.out.push_raw(" id=\"");
+        if !has_id && !self.xml {
+            self.out.template(" id=\"");
             self.out.text(id);
-            self.out.push_raw("\"");
+            self.out.template("\"");
         }
-        self.out.push_raw(">");
+        self.out.template(">");
         Ok(())
     }
 
     /// Writes the placeholder of a hidden enclosure's element, whose `id` is `id`, which an Ajax answer can replace.
     fn write_enclosure_placeholder(&mut self, id: &str) {
+        if self.xml {
+            return;
+        }
         self.out.push_raw("<template id=\"");
         self.out.text(id);
         self.out.push_raw("\" data-bails-placeholder></template>");
@@ -3903,7 +3975,18 @@ impl<'r> RenderContext<'r> {
         if let Some((attribute, text)) = caption {
             self.caption_only(element, attribute, &text, &mut attributes);
         }
-        if self.id_wanted.get() && !attributes.iter().any(|(name, _)| name.eq_ignore_ascii_case("id")) {
+        if self.xml
+            && let Some((name, _)) = attributes.iter().find(|(name, _)| name.starts_with("data-bails-"))
+        {
+            let problem = format!(
+                "`{}`, at {}, writes `{name}`, for the client of a page, but it renders in a document of XML",
+                self.path,
+                markup.location()
+            );
+            self.refused
+                .get_or_insert_with(|| Error::new(ErrorKind::Internal, problem));
+        }
+        if self.id_wanted.get() && !self.xml && !attributes.iter().any(|(name, _)| name.eq_ignore_ascii_case("id")) {
             attributes.push((
                 Cow::Borrowed("id"),
                 Some(Cow::Owned(escape_owned(self.path.markup_id()))),
@@ -3956,19 +4039,20 @@ impl<'r> RenderContext<'r> {
             }
         }
 
-        self.out.push_raw("<");
-        self.out.push_raw(name.unwrap_or(element.name()));
+        self.out.template("<");
+        self.out.template(name.unwrap_or(element.name()));
         for (name, value) in &attributes {
-            self.out.push_raw(" ");
-            self.out.push_raw(name);
-            if let Some(value) = value {
-                self.out.push_raw("=\"");
-                self.out.push_raw(value);
-                self.out.push_raw("\"");
+            self.out.template(" ");
+            self.out.template(name);
+            // XML has no attribute without a value.
+            if let Some(value) = value.as_deref().or(self.xml.then_some("")) {
+                self.out.template("=\"");
+                self.out.escaped_value(value);
+                self.out.template("\"");
             }
         }
         let end = self.out.as_str().len();
-        self.out.push_raw(">");
+        self.out.template(">");
         if element.kind() != ElementKind::Void {
             self.out.push_raw(&lead);
         }
@@ -4084,9 +4168,9 @@ impl<'r> RenderContext<'r> {
         if let Some(element) = markup.element().filter(|_| markup.has_tag())
             && element.kind() != ElementKind::Void
         {
-            self.out.push_raw("</");
-            self.out.push_raw(name.unwrap_or(element.name()));
-            self.out.push_raw(">");
+            self.out.template("</");
+            self.out.template(name.unwrap_or(element.name()));
+            self.out.template(">");
         }
     }
 
@@ -4096,6 +4180,9 @@ impl<'r> RenderContext<'r> {
     }
 
     fn write_placeholder(&mut self, markup: &Markup) {
+        if self.xml {
+            return;
+        }
         let Some(id) = self.markup_id(markup) else {
             return;
         };

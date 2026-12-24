@@ -26,6 +26,8 @@
 use std::fmt;
 use std::sync::OnceLock;
 
+use bails_template::html::Syntax;
+
 use crate::reread::Source;
 
 /// The part of a template that belongs to one `bails:id`: its element and its body. The root of a template, the whole
@@ -844,6 +846,11 @@ impl TemplateInfo {
     /// The template's file, `templates/home.html`.
     pub fn location(&self) -> &'static str {
         self.location
+    }
+
+    /// The rules the template is read by (#1591).
+    pub(crate) fn syntax(&self) -> Syntax {
+        Syntax::of(self.location)
     }
 
     /// The files of the layouts the template extends: the one it names, then the one that one extends, and so on.

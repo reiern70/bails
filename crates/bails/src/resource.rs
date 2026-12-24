@@ -145,6 +145,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::access::{Access, AccessContext};
+use crate::app::document::Outside;
 use crate::app::routes::Routes;
 use crate::app::sites::Sites;
 use crate::body::{AnswerStream, FileBody, StreamBody};
@@ -276,6 +277,8 @@ pub struct ResourceContext<'r> {
     language: &'r Language,
     locale: &'r Language,
     routes: &'r Routes,
+    /// Whether the URLs begin with the language.
+    language_prefix: bool,
     texts: &'r Texts,
     /// Where the files of a multipart body are kept (#178).
     uploads: &'r TempStore,
@@ -310,12 +313,19 @@ impl<'r> ResourceContext<'r> {
             language,
             locale,
             routes,
+            language_prefix: false,
             texts,
             uploads,
             path: ComponentPath::root(),
             scope: Scope::default(),
             given: Gifts::new(),
         }
+    }
+
+    /// The same context, in an application whose URLs begin with the language when `prefix` says so.
+    pub(crate) fn with_language_prefix(mut self, prefix: bool) -> Self {
+        self.language_prefix = prefix;
+        self
     }
 
     /// The same context, for the resource of the component at `path` (#27).
@@ -598,6 +608,43 @@ impl<'r> ResourceContext<'r> {
     /// The URL of resource `R` with `params`, as [`App::url_of_resource`](crate::App::url_of_resource) gives it.
     pub fn url_of_resource<R: Resource>(&self, params: &R::Params) -> Result<String> {
         self.routes.url_of_resource::<R>(params)
+    }
+
+    /// The XML of `component` over `state` as an answer of `content_type` (#1591), as Wicket's pages with a markup type
+    /// of their own: a feed, `application/rss+xml`, a site map, `application/xml`, or an image, `image/svg+xml`.
+    ///
+    /// The component is one of a page, a struct of `#[template("feed.xml")]` with labels and lists for its ids, and its
+    /// templates are read by the rules of XML; see [`Document::render_xml`](crate::Document::render_xml) for what it
+    /// may write. Its texts are in the request's language. The URLs it writes are full, with the
+    /// [public origin](crate::AppBuilder::public_origin) or else the request's; the state holds one that is a text,
+    /// as the `<link>` of an RSS feed, made with [`full_url`](Self::full_url).
+    ///
+    /// The session and the user are out of the component's reach, and the answer has no script, event or token.
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal) when `content_type` is not one of XML: `text/xml`,
+    /// `application/xml`, or one that ends in `+xml`.
+    pub fn xml<S>(&self, content_type: &str, component: &dyn crate::Component<S>, state: &S) -> Result<Answer> {
+        let kind = content_type.split(';').next().unwrap_or_default().trim();
+        let is_xml = ["text/xml", "application/xml"]
+            .iter()
+            .any(|xml| kind.eq_ignore_ascii_case(xml))
+            || kind.to_ascii_lowercase().ends_with("+xml");
+        if !is_xml {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("`{content_type}` is no content type of XML, as `application/rss+xml` is"),
+            ));
+        }
+        let origin = self.parts.extensions.get::<crate::origin::Origin>();
+        let outside = Outside::new(
+            origin.map(|origin| origin.url.as_str()),
+            self.routes.base(),
+            self.language_prefix.then_some(self.language),
+            self.locale.clone(),
+        );
+        let texts = (self.texts, self.language);
+        let (xml, _) = outside.render(component, state, texts, self.routes, None, true)?;
+        Ok(Answer::bytes(content_type, xml))
     }
 }
 

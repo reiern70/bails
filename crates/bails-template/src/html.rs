@@ -131,17 +131,70 @@ pub fn comment_end(source: &str, at: usize) -> Result<usize, Error> {
         .ok_or_else(|| Error::at(at, "the comment is never closed: no `-->`"))
 }
 
-/// Parses a template into its top-level nodes.
-pub fn parse(source: &str) -> Result<Vec<Node>, Error> {
-    Parser {
-        source,
-        bytes: source.as_bytes(),
-        pos: 0,
-        text_start: 0,
-        stack: Vec::new(),
-        roots: Vec::new(),
+/// The rules a template is read by (#1591).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Syntax {
+    /// Those of HTML, whatever the file's extension, but for the ones of XML.
+    Html,
+    /// Those of XML, for a file named `.xml` or `.svg`.
+    Xml,
+}
+
+impl Syntax {
+    /// The rules for the file `name`: `feed.xml`, `templates/chart.svg`, `home.html`.
+    pub fn of(name: &str) -> Self {
+        match name.rsplit_once('.') {
+            Some((_, extension)) if is_one_of(extension, &["xml", "svg"]) => Self::Xml,
+            _ => Self::Html,
+        }
     }
-    .run()
+}
+
+/// Parses a template of HTML into its top-level nodes.
+pub fn parse(source: &str) -> Result<Vec<Node>, Error> {
+    Parser::new(source, false).run()
+}
+
+/// Parses a template of XML into its top-level nodes (#1591): one element, with comments, processing instructions, the
+/// XML declaration and a `<!DOCTYPE>` around it.
+///
+/// It refuses what an XML reader would: an element left open, `<br>` too, names that differ in case, an attribute
+/// without a quoted value, a `<` or a `&` that starts nothing, an entity that is not one of XML's five, and a character
+/// XML has no place for. A `<!DOCTYPE>` that declares entities is refused too.
+pub fn parse_xml(source: &str) -> Result<Vec<Node>, Error> {
+    if let Some((at, c)) = source.char_indices().find(|(_, c)| !is_xml_char(*c)) {
+        return Err(Error::at(
+            at,
+            format!("XML cannot hold the character U+{:04X}", u32::from(c)),
+        ));
+    }
+    Parser::new(source, true).run()
+}
+
+/// Whether XML 1.0 can hold `c`, written as it is or as a reference.
+pub fn is_xml_char(c: char) -> bool {
+    !matches!(c, '\0'..='\x08' | '\x0b' | '\x0c' | '\x0e'..='\x1f' | '\u{fffe}' | '\u{ffff}')
+}
+
+fn is_xml_name(name: &str) -> bool {
+    let starts = |c: char| c.is_ascii_alphabetic() || c == '_' || c == ':' || (!c.is_ascii() && c.is_alphabetic());
+    name.starts_with(starts)
+        && name
+            .chars()
+            .all(|c| starts(c) || c.is_ascii_digit() || c == '-' || c == '.' || (!c.is_ascii() && c.is_alphanumeric()))
+}
+
+/// Whether `reference`, what is between a `&` and its `;`, is a character's or one of XML's five entities.
+fn is_xml_reference(reference: &str) -> bool {
+    let Some(number) = reference.strip_prefix('#') else {
+        return ["amp", "lt", "gt", "quot", "apos"].contains(&reference);
+    };
+    let (digits, radix) = number.strip_prefix('x').map_or((number, 10), |hex| (hex, 16));
+    digits.chars().all(|c| c.is_digit(radix))
+        && u32::from_str_radix(digits, radix)
+            .ok()
+            .and_then(char::from_u32)
+            .is_some_and(is_xml_char)
 }
 
 /// The start tags of `fragment`, a piece of a template that may open elements it does not close and close some it did
@@ -149,14 +202,7 @@ pub fn parse(source: &str) -> Result<Vec<Node>, Error> {
 /// attribute values and the raw text of `<script>`, `<style>`, `<textarea>` and `<title>` hide tags as [`parse`] reads
 /// them; a raw-text element the fragment does not close holds the rest of it.
 pub fn start_tags(fragment: &str) -> Result<Vec<Element>, Error> {
-    let mut parser = Parser {
-        source: fragment,
-        bytes: fragment.as_bytes(),
-        pos: 0,
-        text_start: 0,
-        stack: Vec::new(),
-        roots: Vec::new(),
-    };
+    let mut parser = Parser::new(fragment, false);
     let mut tags = Vec::new();
     while let Some(at) = fragment[parser.pos..].find('<').map(|at| parser.pos + at) {
         let rest = &fragment[at..];
@@ -198,6 +244,8 @@ pub fn start_tags(fragment: &str) -> Result<Vec<Element>, Error> {
 
 struct Parser<'s> {
     source: &'s str,
+    /// Whether the rules are those of XML (#1591).
+    xml: bool,
     bytes: &'s [u8],
     pos: usize,
     text_start: usize,
@@ -205,12 +253,29 @@ struct Parser<'s> {
     roots: Vec<Node>,
 }
 
-impl Parser<'_> {
+impl<'s> Parser<'s> {
+    fn new(source: &'s str, xml: bool) -> Self {
+        Self {
+            source,
+            xml,
+            bytes: source.as_bytes(),
+            pos: 0,
+            text_start: 0,
+            stack: Vec::new(),
+            roots: Vec::new(),
+        }
+    }
+
     fn run(mut self) -> Result<Vec<Node>, Error> {
         while let Some(at) = self.source[self.pos..].find('<').map(|at| self.pos + at) {
+            if self.xml {
+                self.xml_text(self.pos, at)?;
+            }
             self.pos = at;
             let rest = &self.source[at..];
-            if rest.starts_with("<!--") {
+            if self.xml && !rest.starts_with("</") {
+                self.xml_markup(at)?;
+            } else if rest.starts_with("<!--") {
                 self.pos = comment_end(self.source, at)?;
             } else if rest.starts_with("<![CDATA[") {
                 self.pos = self.skip_past(at + 9, "]]>", at, "the CDATA section is never closed: no `]]>`")?;
@@ -225,12 +290,158 @@ impl Parser<'_> {
                 self.pos = at + 1;
             }
         }
+        if self.xml {
+            self.xml_text(self.pos, self.source.len())?;
+        }
         self.pos = self.source.len();
         self.flush_text(self.source.len());
         if let Some(open) = self.stack.pop() {
             return Err(Error::at(open.start, format!("<{}> is never closed", open.name)));
         }
+        if self.xml && !self.has_root() {
+            return Err(Error::at(
+                0,
+                "an XML template holds one element, with all the others in it",
+            ));
+        }
         Ok(self.roots)
+    }
+
+    /// Reads what starts at `at` with a `<` that is no end tag's, by the rules of XML (#1591).
+    fn xml_markup(&mut self, at: usize) -> Result<(), Error> {
+        let rest = &self.source[at..];
+        if rest.starts_with("<!--") {
+            let from = at + "<!--".len();
+            let end = self.skip_past(from, "-->", at, "the comment is never closed: no `-->`")?;
+            // With the first `-` of its `-->`, since a comment ends in no `--->` either.
+            if let Some(dashes) = self.source[from..end - "->".len()].find("--") {
+                return Err(Error::at(from + dashes, "a comment in XML holds no `--`"));
+            }
+            self.pos = end;
+        } else if rest.starts_with("<![CDATA[") {
+            if self.stack.is_empty() {
+                return Err(Error::at(at, "XML has no text outside its one element"));
+            }
+            self.pos = self.skip_past(at + 9, "]]>", at, "the CDATA section is never closed: no `]]>`")?;
+        } else if rest.starts_with("<!DOCTYPE") {
+            if self.has_root() || !self.stack.is_empty() {
+                return Err(Error::at(at, "the <!DOCTYPE> goes before the element"));
+            }
+            self.pos = self.skip_past(at + 2, ">", at, "the declaration is never closed: no `>`")?;
+            if self.source[at..self.pos].contains('[') {
+                return Err(Error::at(
+                    at,
+                    "a <!DOCTYPE> in a template declares nothing of its own: no `[`",
+                ));
+            }
+        } else if rest.starts_with("<!") {
+            return Err(Error::at(
+                at,
+                "XML has only comments, CDATA sections and a <!DOCTYPE> that start with `<!`",
+            ));
+        } else if rest.starts_with("<?") {
+            let end = self.skip_past(at + 2, "?>", at, "the processing instruction is never closed: no `?>`")?;
+            let data = &self.source[at + 2..end - 2];
+            let target = data.split(|c: char| c.is_ascii_whitespace()).next().unwrap_or("");
+            if target.eq_ignore_ascii_case("xml") {
+                if at > 0 || target != "xml" {
+                    return Err(Error::at(
+                        at,
+                        "the XML declaration, `<?xml …?>`, goes at the very start of the file",
+                    ));
+                }
+                self.xml_declaration(end - 2)?;
+            } else if !is_xml_name(target) {
+                return Err(Error::at(
+                    at,
+                    "a processing instruction starts with its name: `<?name …?>`",
+                ));
+            }
+            self.pos = end;
+        } else {
+            if self.stack.is_empty() && self.has_root() {
+                return Err(Error::at(
+                    at,
+                    "XML has one element with all the others in it: put a template of several in a <bails:panel>",
+                ));
+            }
+            self.start_tag(at)?;
+        }
+        Ok(())
+    }
+
+    /// Checks the XML declaration at the start, whose `?>` is at `end`: of version 1.0 and in UTF-8, as Bails writes.
+    fn xml_declaration(&mut self, end: usize) -> Result<(), Error> {
+        self.pos = "<?xml".len();
+        let mut names = Vec::new();
+        loop {
+            self.skip_whitespace();
+            if self.pos >= end {
+                break;
+            }
+            let attribute = self.attribute("?xml")?;
+            let value = attribute.value.as_deref().unwrap_or("");
+            let problem = match attribute.name.as_str() {
+                "version" if value == "1.0" => None,
+                "version" => Some("Bails writes XML 1.0: `version=\"1.0\"`"),
+                "encoding" if value.eq_ignore_ascii_case("utf-8") => None,
+                "encoding" => Some("Bails writes UTF-8: `encoding=\"UTF-8\"`"),
+                "standalone" if value == "yes" || value == "no" => None,
+                _ => Some("the XML declaration has a `version`, an `encoding` and a `standalone`, `yes` or `no`"),
+            };
+            if let Some(problem) = problem {
+                return Err(Error::at(attribute.offset, problem));
+            }
+            names.push(attribute.name);
+        }
+        let place = |name: &String| {
+            ["version", "encoding", "standalone"]
+                .iter()
+                .position(|known| known == name)
+        };
+        if names.first().and_then(place) != Some(0) || !names.is_sorted_by(|a, b| place(a) < place(b)) {
+            return Err(Error::at(
+                0,
+                "the XML declaration starts with its `version`, then has its `encoding` and its `standalone`, once each, \
+                 if any",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Checks the text from `start` to `end`, between two tags, by the rules of XML (#1591).
+    fn xml_text(&self, start: usize, end: usize) -> Result<(), Error> {
+        let text = &self.source[start..end];
+        if self.stack.is_empty()
+            && let Some(at) = text.find(|c: char| !c.is_ascii_whitespace())
+        {
+            return Err(Error::at(start + at, "XML has no text outside its one element"));
+        }
+        if let Some(at) = text.find("]]>") {
+            return Err(Error::at(start + at, "text in XML holds no `]]>`: write `]]&gt;`"));
+        }
+        self.xml_references(start, end)
+    }
+
+    /// Checks that each `&` from `start` to `end` starts a reference XML knows.
+    fn xml_references(&self, start: usize, end: usize) -> Result<(), Error> {
+        for (at, _) in self.source[start..end].match_indices('&') {
+            let rest = &self.source[start + at + 1..end];
+            let reference = rest.split_once(';').map(|(reference, _)| reference);
+            if !reference.is_some_and(is_xml_reference) {
+                return Err(Error::at(
+                    start + at,
+                    "a `&` in XML starts `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;` or a character's number, as \
+                     `&#160;`: write `&amp;` for the character itself",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether an element at the top was read to its end.
+    fn has_root(&self) -> bool {
+        self.roots.iter().any(|node| matches!(node, Node::Element(_)))
     }
 
     fn skip_past(&self, from: usize, end: &str, start: usize, message: &str) -> Result<usize, Error> {
@@ -287,7 +498,8 @@ impl Parser<'_> {
         let Some(mut open) = self.stack.pop() else {
             return Err(Error::at(at, format!("</{name}> closes no element")));
         };
-        if !open.is(name) {
+        let closes = if self.xml { open.name == name } else { open.is(name) };
+        if !closes {
             let (line, column) = line_column(self.source, open.start);
             return Err(Error::at(
                 at,
@@ -306,7 +518,7 @@ impl Parser<'_> {
     fn start_tag(&mut self, at: usize) -> Result<(), Error> {
         let (name, attributes, self_closing) = self.tag(at)?;
         self.flush_text(at);
-        let void = is_one_of(&name, VOID);
+        let void = !self.xml && is_one_of(&name, VOID);
         let mut element = Element {
             name,
             start: at,
@@ -320,7 +532,7 @@ impl Parser<'_> {
         self.text_start = self.pos;
         if void || self_closing {
             self.add(Node::Element(element));
-        } else if is_one_of(&element.name, RAW_TEXT) {
+        } else if !self.xml && is_one_of(&element.name, RAW_TEXT) {
             let content_start = self.pos;
             let end = self
                 .raw_text_end(content_start, &element.name)
@@ -347,9 +559,16 @@ impl Parser<'_> {
     fn tag(&mut self, at: usize) -> Result<(String, Vec<Attribute>, bool), Error> {
         let name_end = self.name_end(at + 1);
         let name = self.source[at + 1..name_end].to_owned();
+        if self.xml && !is_xml_name(&name) {
+            return Err(Error::at(
+                at,
+                "a `<` in XML starts a tag with a name: write `&lt;` for the character itself",
+            ));
+        }
         self.pos = name_end;
         let mut attributes: Vec<Attribute> = Vec::new();
         let self_closing = loop {
+            let before = self.pos;
             self.skip_whitespace();
             match self.bytes.get(self.pos) {
                 None | Some(b'<') => {
@@ -365,8 +584,18 @@ impl Parser<'_> {
                 }
                 Some(b'/') => return Err(Error::at(self.pos, format!("a stray `/` in the start tag <{name}>"))),
                 Some(_) => {
+                    if self.xml && self.pos == before {
+                        return Err(Error::at(
+                            self.pos,
+                            format!("the attributes of <{name}> need a space between them"),
+                        ));
+                    }
                     let attribute = self.attribute(&name)?;
-                    if attributes.iter().any(|a| a.name.eq_ignore_ascii_case(&attribute.name)) {
+                    let twice = |a: &Attribute| match self.xml {
+                        true => a.name == attribute.name,
+                        false => a.name.eq_ignore_ascii_case(&attribute.name),
+                    };
+                    if attributes.iter().any(twice) {
                         return Err(Error::at(
                             attribute.offset,
                             format!("the attribute `{}` appears twice in <{name}>", attribute.name),
@@ -475,9 +704,21 @@ impl Parser<'_> {
             ));
         }
         let name = self.source[offset..name_end].to_owned();
+        if self.xml && !is_xml_name(&name) {
+            return Err(Error::at(
+                offset,
+                format!("`{name}` in <{tag}> is no attribute's name in XML"),
+            ));
+        }
         self.pos = name_end;
         self.skip_whitespace();
         if self.bytes.get(self.pos) != Some(&b'=') {
+            if self.xml {
+                return Err(Error::at(
+                    offset,
+                    format!("the attribute `{name}` in <{tag}> needs a value in XML: `{name}=\"\"`"),
+                ));
+            }
             return Ok(Attribute {
                 name,
                 value: None,
@@ -501,8 +742,23 @@ impl Parser<'_> {
                             format!("the value of `{name}` in <{tag}> is never closed with {quote}"),
                         )
                     })?;
+                if self.xml {
+                    if let Some(at) = self.source[value_start..value_end].find('<') {
+                        return Err(Error::at(
+                            value_start + at,
+                            format!("the value of `{name}` in <{tag}> holds a `<`: write `&lt;`"),
+                        ));
+                    }
+                    self.xml_references(value_start, value_end)?;
+                }
                 self.pos = value_end + 1;
                 (self.source[value_start..value_end].to_owned(), quote == '\'')
+            }
+            _ if self.xml => {
+                return Err(Error::at(
+                    offset,
+                    format!("the value of `{name}` in <{tag}> needs quotes in XML"),
+                ));
             }
             _ => {
                 let value_start = self.pos;
@@ -760,5 +1016,77 @@ mod tests {
         assert_eq!(line_column("ab\ncd", 0), (1, 1));
         assert_eq!(line_column("ab\ncd", 4), (2, 2));
         assert_eq!(line_column("ñb\ncd", 2), (1, 2));
+    }
+
+    #[test]
+    fn a_file_is_read_as_xml_by_its_extension() {
+        for name in ["feed.xml", "templates/chart.SVG", "feed.es.xml"] {
+            assert_eq!(Syntax::of(name), Syntax::Xml, "{name}");
+        }
+        for name in ["home.html", "xml", "feed.xml.html"] {
+            assert_eq!(Syntax::of(name), Syntax::Html, "{name}");
+        }
+    }
+
+    #[test]
+    fn xml_has_no_void_elements_nor_raw_text() {
+        let source = "<?xml version=\"1.0\" encoding='utf-8'?>\n<?xml-stylesheet href=\"a.css\"?>\n<!DOCTYPE rss>\n\
+                      <rss><link>https://a.example/?a=1&amp;b=&#xA0;</link><title><b/></title><Link/>\
+                      <![CDATA[a < b & c]]><!-- a > b --></rss>\n";
+
+        let nodes = parse_xml(source).unwrap();
+
+        let rss = element(&nodes, 1);
+        assert_eq!(rss.name, "rss");
+        let link = element(&rss.children, 0);
+        assert!(!link.void && link.end_tag.is_some());
+        assert_eq!(element(&element(&rss.children, 1).children, 0).name, "b");
+        assert!(element(&rss.children, 2).self_closing);
+    }
+
+    #[test]
+    fn what_an_xml_reader_refuses_is_refused() {
+        for (source, line, column, message) in [
+            ("<a><br></a>", 1, 8, "</a> closes <br>"),
+            ("<a></A>", 1, 4, "</A> closes <a>"),
+            ("<a b></a>", 1, 4, "needs a value in XML"),
+            ("<a b=c/>", 1, 4, "needs quotes in XML"),
+            ("<a b='1'c='2'/>", 1, 9, "need a space between them"),
+            ("<a b='1' b='2'/>", 1, 10, "appears twice"),
+            ("<a b='x<y'/>", 1, 8, "write `&lt;`"),
+            ("<a b='x&y'/>", 1, 8, "write `&amp;`"),
+            ("<a>x&nbsp;</a>", 1, 5, "`&#160;`"),
+            ("<a>&#0;</a>", 1, 4, "write `&amp;`"),
+            ("<a>&#+65;</a>", 1, 4, "write `&amp;`"),
+            ("<a>1 < 2</a>", 1, 6, "write `&lt;`"),
+            ("<a>]]></a>", 1, 4, "`]]&gt;`"),
+            ("<a>\u{1}</a>", 1, 4, "U+0001"),
+            ("<a><!-- a -- b --></a>", 1, 11, "holds no `--`"),
+            ("<a><!-- a ---></a>", 1, 11, "holds no `--`"),
+            ("<a/>\n<b/>", 2, 1, "one element"),
+            ("<a/>text", 1, 5, "no text outside"),
+            ("<!-- nothing -->", 1, 1, "holds one element"),
+            ("\n<?xml version='1.0'?><a/>", 2, 1, "at the very start"),
+            ("<?xml version='1.1'?><a/>", 1, 7, "XML 1.0"),
+            ("<?xml version='1.0' encoding='latin1'?><a/>", 1, 21, "UTF-8"),
+            ("<?xml encoding='utf-8'?><a/>", 1, 1, "starts with its `version`"),
+            ("<?xml version='1.0' version='1.0'?><a/>", 1, 1, "once each"),
+            ("<!DOCTYPE a [<!ENTITY x 'y'>]><a/>", 1, 1, "declares nothing"),
+            ("<a><!DOCTYPE a></a>", 1, 4, "goes before"),
+        ] {
+            let error = parse_xml(source).expect_err(source);
+            assert_eq!(
+                line_column(source, error.offset),
+                (line, column),
+                "{source}: {}",
+                error.message
+            );
+            assert!(error.message.contains(message), "{source}: {}", error.message);
+        }
+    }
+
+    #[test]
+    fn attributes_that_differ_in_case_are_two_in_xml() {
+        assert_eq!(element(&parse_xml("<a b='1' B='2'/>").unwrap(), 0).attributes.len(), 2);
     }
 }
