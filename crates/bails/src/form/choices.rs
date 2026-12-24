@@ -5,11 +5,12 @@ use std::collections::HashSet;
 use std::future::ready;
 use std::marker::PhantomData;
 
-use super::fields::{control_name, expect_element};
+use super::fields::{WRITTEN, control_name, expect_element};
 use super::{
     Checked, Checks, ChoiceRenderer, DisabledValues, DisabledWhen, DisplayChoices, Field, FormPart, INVALID_CLASS,
-    NeverDisabled, Unchecked, ValidationError,
+    NeverDisabled, TagAttributes, Unchecked, ValidationError,
 };
+use crate::tag_attributes::Tag;
 use crate::{Binding, BoxFuture, Component, HtmlWriter, Markup, Model, PageContext, Place, RenderContext, Result};
 
 /// The class of each choice of a group: its control and its label.
@@ -524,8 +525,13 @@ fn render_group<'c, T: 'c, R: ChoiceRenderer<T>>(
     expect_element(markup, &GROUP_ELEMENTS, group.what)?;
     let name = control_name(cx, markup)?;
     let id = cx.markup_id(markup).unwrap_or_default();
-    let options: Vec<(String, String)> = choices
-        .map(|(value, choice)| (value, renderer.label(choice, cx)))
+    let options: Vec<Shown> = choices
+        .map(|(value, choice)| Shown {
+            value,
+            label: renderer.label(choice, cx),
+            attributes: renderer.attributes(choice, cx),
+            label_attributes: renderer.label_attributes(choice, cx),
+        })
         .collect();
     let has_role = markup
         .element()
@@ -543,34 +549,44 @@ fn render_group<'c, T: 'c, R: ChoiceRenderer<T>>(
     let enabled = cx.is_enabled();
     cx.open_tag(markup);
     let out = cx.out();
-    for (index, (value, label)) in options.iter().enumerate() {
-        let control = format!("{id}.{index}");
-        let enabled = enabled && !disabled.contains(value);
+    for (index, choice) in options.iter().enumerate() {
+        let control = Control {
+            kind: group.kind,
+            id: format!("{id}.{index}"),
+            name: &name,
+            checked: chosen.contains(&choice.value),
+            enabled: enabled && !disabled.contains(&choice.value),
+        };
         let wrapped = matches!(group.position, LabelPosition::WrapBefore | LabelPosition::WrapAfter);
-        out.markup(if wrapped { "<label" } else { "<span" });
-        out.attribute("class", CHOICE_CLASS);
+        if wrapped {
+            out.markup("<label");
+            choice.label_attributes.write(&LABEL, Some(CHOICE_CLASS), out)?;
+        } else {
+            out.markup("<span");
+            out.attribute("class", CHOICE_CLASS);
+        }
         out.markup(">");
         match group.position {
             LabelPosition::Before => {
-                write_label(out, &control, label);
-                write_control(out, group.kind, &control, &name, value, chosen.contains(value), enabled);
+                write_label(out, &control, choice)?;
+                write_control(out, &control, choice)?;
                 out.markup("</span>");
             }
             LabelPosition::After => {
-                write_control(out, group.kind, &control, &name, value, chosen.contains(value), enabled);
-                write_label(out, &control, label);
+                write_control(out, &control, choice)?;
+                write_label(out, &control, choice)?;
                 out.markup("</span>");
             }
             LabelPosition::WrapBefore => {
-                out.text(label);
+                out.text(&choice.label);
                 out.markup(" ");
-                write_control(out, group.kind, &control, &name, value, chosen.contains(value), enabled);
+                write_control(out, &control, choice)?;
                 out.markup("</label>");
             }
             LabelPosition::WrapAfter => {
-                write_control(out, group.kind, &control, &name, value, chosen.contains(value), enabled);
+                write_control(out, &control, choice)?;
                 out.markup(" ");
-                out.text(label);
+                out.text(&choice.label);
                 out.markup("</label>");
             }
         }
@@ -579,35 +595,62 @@ fn render_group<'c, T: 'c, R: ChoiceRenderer<T>>(
     Ok(())
 }
 
-/// A choice's `<input>`, of the id `control`.
-fn write_control(
-    out: &mut HtmlWriter,
-    kind: &str,
-    control: &str,
-    name: &str,
-    value: &str,
-    checked: bool,
-    enabled: bool,
-) {
-    out.markup("<input");
-    out.attribute("type", kind);
-    out.attribute("id", control);
-    out.attribute("name", name);
-    out.attribute("value", value);
-    if checked {
-        out.markup(" checked");
-    }
-    if !enabled {
-        out.markup(" disabled");
-    }
-    out.markup(">");
+/// What a group shows of a choice.
+struct Shown {
+    value: String,
+    label: String,
+    attributes: TagAttributes,
+    label_attributes: TagAttributes,
 }
 
-/// A choice's `<label>` beside its control, of the id `control`.
-fn write_label(out: &mut HtmlWriter, control: &str, label: &str) {
-    out.markup("<label");
-    out.attribute("for", control);
+/// The `<input>` of a choice.
+struct Control<'a> {
+    kind: &'static str,
+    id: String,
+    name: &'a str,
+    checked: bool,
+    enabled: bool,
+}
+
+/// The radio button or check box of a choice.
+const CONTROL: Tag = Tag {
+    what: "a choice's control",
+    element: "input",
+    written: &WRITTEN,
+};
+
+/// The `<label>` of a choice.
+const LABEL: Tag = Tag {
+    what: "a choice's label",
+    element: "label",
+    written: &WRITTEN,
+};
+
+/// Writes the `<input>` of `choice`.
+fn write_control(out: &mut HtmlWriter, control: &Control<'_>, choice: &Shown) -> Result<()> {
+    out.markup("<input");
+    out.attribute("type", control.kind);
+    out.attribute("id", &control.id);
+    out.attribute("name", control.name);
+    out.attribute("value", &choice.value);
+    if control.checked {
+        out.markup(" checked");
+    }
+    if !control.enabled {
+        out.markup(" disabled");
+    }
+    choice.attributes.write(&CONTROL, None, out)?;
     out.markup(">");
-    out.text(label);
+    Ok(())
+}
+
+/// Writes the `<label>` of `choice` beside its control.
+fn write_label(out: &mut HtmlWriter, control: &Control<'_>, choice: &Shown) -> Result<()> {
+    out.markup("<label");
+    out.attribute("for", &control.id);
+    choice.label_attributes.write(&LABEL, None, out)?;
+    out.markup(">");
+    out.text(&choice.label);
     out.markup("</label>");
+    Ok(())
 }

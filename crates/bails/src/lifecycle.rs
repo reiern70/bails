@@ -1911,9 +1911,9 @@ impl<'a> ComponentTag<'a> {
         if let Some(reason) = element_kept(self.element, name) {
             return Err(reason);
         }
-        let Some((list, image)) = url_attribute(self.element, name) else {
+        if url_attribute(self.element, name).is_none() {
             return Ok(());
-        };
+        }
         let value = match kind {
             ChangeKind::Set(Some(value)) => unescape(value),
             ChangeKind::Append(appended, separator) => match self.escaped(name).flatten() {
@@ -1922,15 +1922,7 @@ impl<'a> ComponentTag<'a> {
             },
             ChangeKind::Set(None) | ChangeKind::Class(..) | ChangeKind::Remove => return Ok(()),
         };
-        match list {
-            UrlList::One => check_attribute_url(&value, image),
-            UrlList::Spaces => value
-                .split_ascii_whitespace()
-                .try_for_each(|url| check_attribute_url(url, image)),
-            UrlList::Srcset => srcset_urls(&value)
-                .into_iter()
-                .try_for_each(|url| check_attribute_url(url, image)),
-        }
+        check_url_attribute(self.element, name, &value)
     }
 }
 
@@ -1939,6 +1931,23 @@ impl fmt::Debug for ComponentTag<'_> {
         f.debug_struct("ComponentTag")
             .field("element", &self.element)
             .finish_non_exhaustive()
+    }
+}
+
+/// Checks the URLs in `value`, not escaped, when the attribute `name` of an `element` holds any: why not when one may be
+/// code.
+pub(crate) fn check_url_attribute(element: &str, name: &str, value: &str) -> std::result::Result<(), &'static str> {
+    let Some((list, image)) = url_attribute(element, name) else {
+        return Ok(());
+    };
+    match list {
+        UrlList::One => check_attribute_url(value, image),
+        UrlList::Spaces => value
+            .split_ascii_whitespace()
+            .try_for_each(|url| check_attribute_url(url, image)),
+        UrlList::Srcset => srcset_urls(value)
+            .into_iter()
+            .try_for_each(|url| check_attribute_url(url, image)),
     }
 }
 

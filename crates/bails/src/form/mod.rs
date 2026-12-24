@@ -309,6 +309,7 @@
 mod bounds;
 #[cfg(feature = "regex")]
 mod browser_pattern;
+mod choice_attributes;
 mod choices;
 #[cfg(feature = "validator")]
 mod constraints;
@@ -351,7 +352,9 @@ use crate::{
     Result, WithChildren,
 };
 
+pub use crate::tag_attributes::TagAttributes;
 pub use bounds::{Bounds, TextBounds};
+pub use choice_attributes::{WithAttributes, WithLabelAttributes};
 pub use choices::{CHOICE_CLASS, CheckBoxMultipleChoice, LabelPosition, RadioChoice};
 #[cfg(feature = "validator")]
 pub use constraints::Constraints;
