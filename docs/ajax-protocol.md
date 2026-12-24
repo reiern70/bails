@@ -180,7 +180,8 @@ the browser download without leaving the page (#179). The names are constants in
   `<link rel="<rel>" href="<url>" data-bails-head="<rel> <url>">`, a meta element `<meta name="<name>"
   content="<content>" data-bails-head="name <name>">` (or `property`, and `property <property>`). They may carry
   `defer`, `async`, `media`, `integrity`, `crossorigin` and a preload link's `as`; scripts, style sheets and preload
-  links carry the page's `nonce` too. `data-bails-head` holds the item's key, so the client knows what the page has.
+  links carry the page's `nonce` too. `data-bails-head` holds the item's key, so the client knows what the page has: for
+  a style sheet with a name (`HeadItem::named`), `style <name>` in place of its URL (#1606).
   They are URLs of the web, `http` or `https` or relative, and typed values, never inline code. Modules are deferred,
   so they run once the page is read, and find the client. The items a decorator moved to the end of the `<body>` are
   written before its last `</body>`.
@@ -330,13 +331,24 @@ the browser download without leaving the page (#179). The names are constants in
 - `head` (array of `{ "kind": "script" | "style" | "link" | "meta", ... }`): the head items of the components the answer
   updates (#60), each key once, in the order first asked, with the application's before and after them (#182), as the
   application's decorators left them; the server sends them whether or not the page has them. A script or a style sheet
-  has its `url`, a link its `rel` and `url`, and a preload link its `as`; a meta element its `name` or `property`, and
-  its `content`. They may have `classic`, `defer`, `async` (`true`), `media`, `integrity` and `crossorigin`
-  (`"anonymous"` or `"use-credentials"`), and `body` (`true`) for an item at the end of the `<body>`. The client adds
+  has its `url`, and a style sheet may have a `name`; a link has its `rel` and `url`, and a preload link its `as`; a
+  meta element its `name` or `property`, and its `content`. They may have `classic`, `defer`, `async` (`true`),
+  `media`, `integrity` and `crossorigin` (`"anonymous"` or `"use-credentials"`), and `body` (`true`) for an item at the end of the `<body>`. The client adds
   to the page's `<head>`, or to its `<body>` for `body`, those whose key no element's `data-bails-head` names, as the
-  page writes them, with the page's nonce on scripts, style sheets and preload links; it never changes an element the
-  page has. It waits until each script and style sheet has loaded, or failed to, before it goes on. It skips an item
-  of a kind it does not know, and one whose URL is not `http` or `https` as the page's address resolves it.
+  page writes them, with the page's nonce on scripts, style sheets and preload links. It waits until each script and
+  style sheet has loaded, or failed to, before it goes on. It skips an item of a kind it does not know, and one whose
+  URL is not `http` or `https` as the page's address resolves it. Of the elements the page has, it changes two kinds
+  alone (#1606):
+  - A `<meta>` of the item's key gets the item's `content`; its other attributes stay. One whose name begins with
+    `bails-` is never changed.
+  - A style sheet of the item's `name` and another URL is replaced: the client puts the new one after it, with its own
+    `integrity`, and takes the old one out once the new one has loaded. One that fails to load is taken out instead, so
+    the page is never without style.
+
+  An item with `keep` (`true`) changes neither, and is only added to a page that lacks its key. The server marks so
+  each `<meta>` and named style sheet that the application or a decorator brings to every answer, unless a component
+  the answer updates asked for the same key. Otherwise they would undo what a component asked for in an earlier
+  answer.
 - `prepend` (array of `{ "name", "args" }`): before the updates are applied, once the `head` items have loaded, call
   these functions in order, as `prepend` (#186, `EventContext::prepend_call`), while the elements the updates replace
   are still in the page: what a list was scrolled to, an animation that ends before an element goes. The updates wait
