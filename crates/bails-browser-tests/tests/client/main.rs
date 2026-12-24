@@ -63,6 +63,7 @@ mod editor_refused;
 mod editor_restored;
 mod editor_scroll;
 mod editor_sends;
+mod editor_tables;
 mod editor_tools;
 mod editor_trusted;
 mod editor_writing;
