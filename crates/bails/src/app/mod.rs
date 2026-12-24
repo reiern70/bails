@@ -1063,6 +1063,7 @@ impl AppBuilder {
     /// How long after a page that takes [events without a session](crate::StatelessEvents) was rendered its events still
     /// run (#1611), and how long the store remembers that one ran, so that it does not run twice; 24 hours by default. An
     /// event of a page open for longer is answered as [`expired_pages`](Self::expired_pages) says.
+    /// The resources of its components and the content of its lazy panels are good for as long (#1652).
     pub fn stateless_events_ttl(mut self, ttl: Duration) -> Self {
         self.stateless_events_ttl = ttl;
         self
@@ -3798,7 +3799,7 @@ impl Inner {
 
         if let Some(resource) = param(RESOURCE_PARAM) {
             return self
-                .component_resource(page, route, exchange, body, query, resource)
+                .component_resource(page, route, exchange, body, (path_params, query), resource)
                 .await;
         }
         match param(EVENT_PARAM) {
@@ -4016,11 +4017,7 @@ impl Inner {
         {
             exchange.session.lock().set_unstarted(true);
             if !security::is_own_page(&exchange.parts, &self.origins) {
-                return Err(Error::new(
-                    ErrorKind::Forbidden,
-                    "the request does not say that a page of the application sent it",
-                )
-                .into());
+                return Err(Error::new(ErrorKind::Forbidden, stateless::NOT_OWN_PAGE).into());
             }
             let read = self.read_stateless(route, token)?;
             if exchange.ajax && field(crate::slowdown::EXEMPT_PARAM).is_none() {

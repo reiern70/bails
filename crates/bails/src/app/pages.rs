@@ -270,6 +270,18 @@ pub(crate) trait PageHandler: Send + Sync {
         event: Event,
     ) -> BoxFuture<'a, Result<Response<Body>>>;
 
+    /// The page that takes events without a session (#1611) made again, for a component's resource or a lazy panel's
+    /// content (#1652), as [`stateless_event`](Self::stateless_event) makes it: guarded as a component's resource, and
+    /// as a fresh visit.
+    fn remake<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        url: UrlParams<'a>,
+        token: StatelessToken,
+    ) -> BoxFuture<'a, Result<Restarted>>;
+
     /// A request for the resource `name` of the component at `target` (#27): its data is loaded, and the component
     /// answers from the state and the data. By `GET` the state it changes is dropped; by `POST` it is stored as a
     /// new version, of a number higher than every one of the page's (#176), whose state token for events the answer
@@ -799,7 +811,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     made_calls,
                     kept_calls,
                     pushes,
-                    orders_download: download.is_some(),
+                    download,
                     compression,
                 };
                 return stateless::answer::<P>(app, route, exchange, handled).await;
@@ -1017,8 +1029,18 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     answer.url = beside.is_none().then(|| url.clone());
                     answer.mark = signed_mark(app, exchange, &urls, &mark);
                     if let Some(download) = &download {
-                        answer.download =
-                            Some(app.download_order(exchange, key.instance, download, &base, token.as_str())?);
+                        let session = exchange
+                            .session
+                            .key()
+                            .ok_or_else(|| Error::new(ErrorKind::Internal, "a download is ordered within a session"))?;
+                        answer.download = Some(app.download_order(
+                            exchange,
+                            &session,
+                            key.instance,
+                            download,
+                            &base,
+                            token.as_str(),
+                        )?);
                     }
                     Ok(())
                 },
@@ -1051,41 +1073,37 @@ impl<P: DataPage> PageHandler for PageType<P> {
         app: &'a Inner,
         route: &'a Route,
         exchange: &'a Exchange,
-        (path, query): UrlParams<'a>,
+        url: UrlParams<'a>,
         (token, brought): (StatelessToken, StateToken),
         target: ComponentPath,
         event: Event,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
-            let params = match &token.params {
-                Some(params) => route.encoded_params::<P::Params>(params)?,
-                None => route.params::<P::Params>(path, query)?,
+            let params = token.page_params::<P>(route, url)?;
+            let (stored, made) = match remade::<P>(app, route, exchange, params, token.instance).await? {
+                (Restarted::Made(stored), made) => (stored, made),
+                (Restarted::Answered(response), _) => return Ok(response),
             };
-            // What the components call as the page is made again is for a page that renders whole: the browser made the
-            // calls of the page it shows.
-            let kept = exchange.session.lock().take_calls();
-            let started = start_of::<P>(app, route, exchange, params, token.instance).await;
-            let made = {
-                let mut session = exchange.session.lock();
-                let made = session.take_calls();
-                session.keep_calls(kept);
-                made
-            };
-            let (key, page, seen) = match started? {
-                Started::Made(key, page, seen) => (key, page, seen),
-                Started::Answered(response) => return Ok(response),
-            };
-            let stored = StoredState {
-                state: seal::<P>(app, route, &page.state, &seen, &mut Feedback::new(), None)?,
-                key: StateKey {
-                    session: crate::state::stateless(token.instance),
-                    tab: None,
-                    ..key
-                },
-            };
-            drop(page);
             let render = EventRender::Stateless(token.render, made, brought);
             self.event(app, route, exchange, stored, target, event, render).await
+        })
+    }
+
+    fn remake<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        url: UrlParams<'a>,
+        token: StatelessToken,
+    ) -> BoxFuture<'a, Result<Restarted>> {
+        Box::pin(async move {
+            let params = token.page_params::<P>(route, url)?;
+            if let Some(answer) = admit::<P>(app, route, exchange, Some(&params), Requested::ComponentResource)? {
+                return Ok(Restarted::Answered(answer));
+            }
+            let (made, _) = remade::<P>(app, route, exchange, params, token.instance).await?;
+            Ok(made)
         })
     }
 
@@ -1120,19 +1138,19 @@ impl<P: DataPage> PageHandler for PageType<P> {
             )
             .await?;
             let base = base_url::<P>(app, route, exchange, &page.state)?;
-            let pushed = PushPage::of::<P>(&app.routes, route, &page.state)?;
-            let urls = PageUrls::new(
-                &base,
-                token.as_str(),
-                &exchange.session,
-                stored.key.instance,
-                pushed,
-                false,
-            )?;
+            let instance = stored.key.instance;
+            let urls = if takes_stateless_events::<P>() && security::is_stateless_token(token.as_str()) {
+                let urls = StatelessUrls::of::<P>(app, route, exchange, &base, instance, &page.state)?;
+                Urls::Stateless(Box::new(urls))
+            } else {
+                let pushed = PushPage::of::<P>(&app.routes, route, &page.state)?;
+                let urls = PageUrls::new(&base, token.as_str(), &exchange.session, instance, pushed, false)?;
+                Urls::Kept(Box::new(urls))
+            };
             let recording = recording(app);
             let rendering = Rendering {
                 mode: app.mode,
-                urls: &urls,
+                urls: urls.events(),
                 routes: &app.routes,
                 texts: &exchange.texts,
                 language: &exchange.language,
@@ -1151,6 +1169,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 listener.render_started(info, Rendered::Ajax);
             });
             let answer = wanted.answer(root.as_ref(), &page, &rendering)?;
+            if let Some(broken) = urls.broken::<P>() {
+                return Err(broken);
+            }
             let forms = app.head.forms(&rendering.page);
             tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
                 listener.render_finished(info, Rendered::Ajax);
@@ -1372,6 +1393,39 @@ async fn start<P: DataPage>(
 ) -> Result<Started<P>> {
     let params = route.params::<P::Params>(path, query)?;
     start_of::<P>(app, route, exchange, params, instance).await
+}
+
+/// The page of `params`, which takes events without a session (#1611), made again as version 0 of `instance`, which no
+/// store keeps; and what its components call meanwhile, which is for a page that renders whole: the browser made the
+/// calls of the page it shows.
+async fn remade<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    params: P::Params,
+    instance: InstanceId,
+) -> Result<(Restarted, Vec<Call>)> {
+    let kept = exchange.session.lock().take_calls();
+    let started = start_of::<P>(app, route, exchange, params, instance).await;
+    let made = {
+        let mut session = exchange.session.lock();
+        let made = session.take_calls();
+        session.keep_calls(kept);
+        made
+    };
+    let (key, page, seen) = match started? {
+        Started::Made(key, page, seen) => (key, page, seen),
+        Started::Answered(response) => return Ok((Restarted::Answered(response), made)),
+    };
+    let stored = StoredState {
+        state: seal::<P>(app, route, &page.state, &seen, &mut Feedback::new(), None)?,
+        key: StateKey {
+            session: crate::state::stateless(instance),
+            tab: None,
+            ..key
+        },
+    };
+    Ok((Restarted::Made(stored), made))
 }
 
 /// Starts the page of `params`, as [`start`] does.
@@ -3619,6 +3673,17 @@ impl PageHandler for () {
         _: ComponentPath,
         _: Event,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
+        unreachable!("a route of the routes' tests")
+    }
+
+    fn remake<'a>(
+        &'a self,
+        _: &'a Inner,
+        _: &'a Route,
+        _: &'a Exchange,
+        _: UrlParams<'a>,
+        _: StatelessToken,
+    ) -> BoxFuture<'a, Result<Restarted>> {
         unreachable!("a route of the routes' tests")
     }
 

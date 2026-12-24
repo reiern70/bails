@@ -233,6 +233,11 @@ pub(crate) struct Ordered {
 }
 
 impl Ordered {
+    /// Whether it is of a component's resource, not of a mounted one.
+    pub(crate) fn is_of_component(&self) -> bool {
+        matches!(self.resource, Resolved::Component { .. })
+    }
+
     /// What names the component whose resource it is, when a handle does and the component is not found yet, and where
     /// its path goes.
     pub(crate) fn unfound(&mut self) -> Option<(Sought, &mut Option<ComponentPath>)> {

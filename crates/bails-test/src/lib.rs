@@ -2096,9 +2096,12 @@ impl Tester {
                 Body::from(form.bytes)
             }
             None => {
-                // A link of a page that takes events without a session says where it was followed (#1611).
-                let query = url.split_once('?').map_or("", |(_, query)| query);
-                if form_urlencoded::parse(query.as_bytes()).any(|(name, value)| name == "s" && is_stateless(&value)) {
+                // What a page that takes events without a session has the browser ask for says where it comes from (#1611),
+                // its downloads too (#1652).
+                let (path, query) = url.split_once('?').unwrap_or((url, ""));
+                if path.ends_with(DOWNLOAD_PATH)
+                    || form_urlencoded::parse(query.as_bytes()).any(|(name, value)| name == "s" && is_stateless(&value))
+                {
                     request = request.header(REFERER, format!("{ORIGIN_URL}/"));
                 }
                 Body::empty()

@@ -51,8 +51,14 @@ use crate::{
 /// opens the page anew. A submit sent twice runs once, whatever the form says of it
 /// ([`SentTwice`]).
 ///
-/// The page takes no file field, topic, lazy panel, resource of a component nor download a handler orders: they need a
-/// stored page, and such a render or event fails as in a [stateless](Page::stateless) page.
+/// A component's [resource](crate::Component::on_resource), the content of a [`LazyPanel`](crate::LazyPanel) and a
+/// [`Download`](crate::Download) a handler orders are made as an event is (#1652): the page is made again from its URL, and
+/// the request is guarded as an event's, but may come more than once, except a download's. So they show nothing that
+/// the URL does not keep, and a handler that changes a state the page says is [`Lost`](Self::Lost) cannot order the
+/// download of a component's resource: the event fails. Such a resource is read alone: a `POST` to it is answered `405`.
+///
+/// The page takes no file field nor topic: they need a stored page, and a render with one fails as in a
+/// [stateless](Page::stateless) page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum StatelessEvents {

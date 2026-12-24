@@ -9,8 +9,10 @@ use bytes::Bytes;
 use http::request::Parts;
 use http::{Method, Response};
 
+use super::expired::Restarted;
 use super::pages::PageHandler;
-use super::routes::{HASH_PARAM, Route, STATE_PARAM};
+use super::routes::{HASH_PARAM, Route, STATE_PARAM, UrlParams};
+use super::stateless::NOT_OWN_PAGE;
 use super::{Exchange, Failure, Inner, is_form, parse_resource_target, security};
 use crate::access::{Access, AccessContext, Requested, Target};
 use crate::ajax::{STATE_FIELD, TOKEN_FIELD};
@@ -18,7 +20,7 @@ use crate::request_body::{BodyStream, Taken, check_encoding};
 use crate::resource::{Arrived, Asked, TOKEN_HEADER};
 use crate::{
     Answer, Body, BoxFuture, Callers, ComponentPath, ContentHash, Error, ErrorKind, Params, Resource, ResourceBody,
-    ResourceContext, Result, StateToken, StoredState,
+    ResourceContext, Result, StateToken,
 };
 
 /// A mounted resource type, with its types erased, so the routes can hold resources of any type.
@@ -216,14 +218,15 @@ impl Inner {
 impl Inner {
     /// Answers a request for the resource `resource`, `<path>.<name>`, of a component of the page of `route` (#27):
     /// by `GET` from the version of its state the query's `s` names, by `POST` from the version the form's
-    /// `bails-state` or the query's `s` names, guarded as an event is.
+    /// `bails-state` or the query's `s` names, guarded as an event is. That of a page that takes events without a
+    /// session (#1652) is read by `GET` alone, from the page made again.
     pub(super) async fn component_resource<B>(
         &self,
         page: &dyn PageHandler,
         route: &Route,
         exchange: &Exchange,
         body: B,
-        query: &[(String, String)],
+        (path_params, query): UrlParams<'_>,
         resource: &str,
     ) -> Result<Response<Body>, Failure>
     where
@@ -233,16 +236,31 @@ impl Inner {
         let parts = &exchange.parts;
         let (target, name) = parse_resource_target(resource)?;
         if name == crate::lazy::LAZY_RESOURCE {
-            return self.lazy(page, route, exchange, query, target).await;
+            return self.lazy(page, route, exchange, (path_params, query), target).await;
         }
         if name == crate::lazy::LAZY_READY_RESOURCE {
-            return self.lazy_ready(page, route, exchange, query, target).await;
+            return self
+                .lazy_ready(page, route, exchange, (path_params, query), target)
+                .await;
         }
         let methods = &[Method::GET, Method::POST];
         if !takes(methods, &parts.method) {
             return Err(Failure::method_not_allowed(allow(methods)));
         }
         let changes = parts.method == Method::POST;
+        if let Some(token) = stateless_token(page, query) {
+            if changes {
+                return Err(Failure::method_not_allowed(allow(&[Method::GET])));
+            }
+            let stored = match self.remade(page, route, exchange, (path_params, query), token).await? {
+                Restarted::Made(stored) => stored,
+                Restarted::Answered(response) => return Ok(response),
+            };
+            let params: Params = query.iter().cloned().collect();
+            return Ok(page
+                .resource(self, route, exchange, stored, target, name, params, Arrived::Nothing)
+                .await?);
+        }
         if changes {
             self.guard(exchange)?;
         } else if exchange.new_session() {
@@ -286,6 +304,31 @@ impl Inner {
             .await?)
     }
 
+    /// The page that takes events without a session (#1611), made again for a component's resource or a lazy panel's
+    /// content (#1652) from what its state `token` names, once the request was checked as an event's is: a page of the
+    /// application must have sent it.
+    async fn remade(
+        &self,
+        page: &dyn PageHandler,
+        route: &Route,
+        exchange: &Exchange,
+        (path_params, query): UrlParams<'_>,
+        token: &str,
+    ) -> Result<Restarted, Failure> {
+        exchange.session.lock().set_unstarted(true);
+        if !security::is_own_page(&exchange.parts, &self.origins) {
+            return Err(Error::new(ErrorKind::Forbidden, NOT_OWN_PAGE).into());
+        }
+        let read = self.read_stateless(route, token)?;
+        if exchange.instance.is_some_and(|instance| instance != read.instance) {
+            return Err(Error::new(ErrorKind::Forbidden, "the download's ticket is of another page").into());
+        }
+        // What follows the state token is the resource's, and none of the page's parameters.
+        let own = query.iter().position(|(name, _)| name == STATE_PARAM);
+        let query = &query[..own.unwrap_or(query.len())];
+        Ok(page.remake(self, route, exchange, (path_params, query), read).await?)
+    }
+
     /// Answers the request of a lazy panel's placeholder for its content (#771): a `GET` by the client, from the page's
     /// own site, with the version of the page's state the query's `s` names.
     async fn lazy(
@@ -293,10 +336,13 @@ impl Inner {
         page: &dyn PageHandler,
         route: &Route,
         exchange: &Exchange,
-        query: &[(String, String)],
+        url: UrlParams<'_>,
         target: ComponentPath,
     ) -> Result<Response<Body>, Failure> {
-        let (stored, token) = self.lazy_version(exchange, query).await?;
+        let (stored, token) = match self.lazy_version(page, route, exchange, url).await? {
+            (Restarted::Made(stored), token) => (stored, token),
+            (Restarted::Answered(response), _) => return Ok(response),
+        };
         Ok(page.lazy(self, route, exchange, stored, token, target).await?)
     }
 
@@ -308,12 +354,12 @@ impl Inner {
         page: &dyn PageHandler,
         route: &Route,
         exchange: &Exchange,
-        query: &[(String, String)],
+        url: UrlParams<'_>,
         target: ComponentPath,
     ) -> Result<Response<Body>, Failure> {
         exchange.session.lock().leave_time();
         let mut targets = vec![target];
-        for (_, path) in query.iter().filter(|(name, _)| name == crate::lazy::LAZY_READY_FIELD) {
+        for (_, path) in url.1.iter().filter(|(name, _)| name == crate::lazy::LAZY_READY_FIELD) {
             if targets.len() == crate::lazy::LAZY_READY_PANELS {
                 return Err(Error::new(ErrorKind::BadRequest, "the request asks for too many lazy panels").into());
             }
@@ -322,7 +368,10 @@ impl Inner {
                     .map_err(|_| Error::new(ErrorKind::BadRequest, "the request names no lazy panel"))?,
             );
         }
-        let (stored, _) = self.lazy_version(exchange, query).await?;
+        let stored = match self.lazy_version(page, route, exchange, url).await? {
+            (Restarted::Made(stored), _) => stored,
+            (Restarted::Answered(response), _) => return Ok(response),
+        };
         Ok(page.lazy_ready(self, route, exchange, stored, targets).await?)
     }
 
@@ -330,9 +379,11 @@ impl Inner {
     /// the request was checked: a `GET` by the client, from the page's own site.
     async fn lazy_version(
         &self,
+        page: &dyn PageHandler,
+        route: &Route,
         exchange: &Exchange,
-        query: &[(String, String)],
-    ) -> Result<(StoredState, StateToken), Failure> {
+        (path_params, query): UrlParams<'_>,
+    ) -> Result<(Restarted, StateToken), Failure> {
         let methods = &[Method::GET];
         if !takes(methods, &exchange.parts.method) {
             return Err(Failure::method_not_allowed(allow(methods)));
@@ -343,6 +394,10 @@ impl Inner {
                 "a lazy panel's content comes to the client alone",
             )
             .into());
+        }
+        if let Some(token) = stateless_token(page, query) {
+            let made = self.remade(page, route, exchange, (path_params, query), token).await?;
+            return Ok((made, StateToken::new(token)));
         }
         self.guard(exchange)?;
         let token = query
@@ -357,7 +412,7 @@ impl Inner {
         {
             return Err(Error::new(ErrorKind::Forbidden, "the state token is of another page").into());
         }
-        Ok((stored, token))
+        Ok((Restarted::Made(stored), token))
     }
 
     /// Checks what a request that changes things from the application's pages needs before anything of its body: that
@@ -399,6 +454,13 @@ impl Inner {
         }
         Ok(())
     }
+}
+
+/// The state token the `query` of a request to `page` brings, when it is one of a page that takes events without a session
+/// (#1611).
+fn stateless_token<'q>(page: &dyn PageHandler, query: &'q [(String, String)]) -> Option<&'q str> {
+    let (_, token) = query.iter().find(|(name, _)| name == STATE_PARAM)?;
+    (page.takes_stateless_events() && security::is_stateless_token(token)).then_some(token.as_str())
 }
 
 /// The request token a request brings: in the `Bails-Token` header, or in the `bails-token` field of a form's body.
