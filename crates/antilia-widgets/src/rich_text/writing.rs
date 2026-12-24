@@ -9,9 +9,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use bails::{BoxFuture, Result};
-use scraper::{Html, Selector};
+use scraper::Selector;
 use serde::Serialize;
 
+use super::parse::parse;
 use super::{MENTION_CLASS, mention_id, mention_name};
 
 /// The most texts the editor asks a proofreader about in a request, by default.
@@ -424,7 +425,7 @@ impl RichTextMention {
         if !html.contains(MENTION_CLASS) {
             return Vec::new();
         }
-        let fragment = Html::parse_fragment(html);
+        let fragment = parse(html).html;
         let Ok(spans) = Selector::parse("span[data-mention][data-id]") else {
             return Vec::new();
         };

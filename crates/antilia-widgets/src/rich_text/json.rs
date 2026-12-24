@@ -7,8 +7,8 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use super::{
-    CleaningReport, RichTextFeature, RichTextPolicy, attachment_class, is_safe_url, is_site_url, mention_id,
-    mention_name, size,
+    CleaningReport, MOST_COLUMNS_SPANNED, MOST_ROWS_SPANNED, RichTextFeature, RichTextPolicy, attachment_class,
+    is_safe_url, is_site_url, mention_id, mention_name, size,
 };
 
 /// The deepest a document's nodes nest; one deeper is taken out.
@@ -158,7 +158,8 @@ impl RichTextPolicy {
             ("orderedList", "type") => text.is_some_and(|kind| matches!(kind, "1" | "a" | "A" | "i" | "I")),
             ("taskItem", "checked") => value.is_boolean(),
             ("codeBlock", "language") => text.is_some_and(code_language),
-            ("tableCell" | "tableHeader", "colspan" | "rowspan") => whole(999_999),
+            ("tableCell" | "tableHeader", "colspan") => whole(MOST_COLUMNS_SPANNED),
+            ("tableCell" | "tableHeader", "rowspan") => whole(MOST_ROWS_SPANNED),
             ("tableCell" | "tableHeader", "colwidth") => value.as_array().is_some_and(|widths| {
                 widths.len() <= 21 && widths.iter().all(|width| width.as_u64().is_some_and(|w| w <= 99_999))
             }),
@@ -422,6 +423,21 @@ mod tests {
             r#"{"type":"doc","content":[{"type":"image","attrs":{"src":"https://elsewhere.org/a.png"}}]}"#,
         );
         assert!(cleaned.contains("elsewhere.org"));
+    }
+
+    #[test]
+    fn a_cell_spans_as_many_columns_and_rows_as_html_lets_it() {
+        let table = |colspan: u64, rowspan: u64| {
+            format!(
+                r#"{{"type":"doc","content":[{{"type":"table","content":[{{"type":"tableRow","content":[{{"type":"tableCell","attrs":{{"colspan":{colspan},"rowspan":{rowspan}}}}}]}}]}}]}}"#
+            )
+        };
+        let (cleaned, report) = clean(&RichTextPolicy::all(), &table(1000, 65_534));
+        assert!(report.is_empty(), "{report:?}");
+        same(&cleaned, &table(1000, 65_534));
+        let (cleaned, report) = clean(&RichTextPolicy::all(), &table(1001, 65_535));
+        assert!(!cleaned.contains("span"), "{cleaned}");
+        assert_eq!(report, ["tableCell.colspan", "tableCell.rowspan"]);
     }
 
     #[test]

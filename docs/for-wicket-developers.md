@@ -1072,6 +1072,8 @@ let app = App::builder().session_listener(Live::default()).build();
   (`SessionStore::take_expired`), which `bails-axum` runs every `AppBuilder::session_sweep` when the application has
   session listeners. The memory, SQL and Redis stores tell of every end; a `SealedSessionStore` keeps the session in
   the browser, so it tells of a logout, but not of a cookie that expired or that the browser dropped.
+- A session that ended stays ended (#1660): a request that found it before, and is answered after, keeps nothing of what
+  it did to it, on any of the servers. A store of your own writes `SessionStore::replace` for it.
 - The session listeners are not `async`, and run in the request that did what they hear, once the session was
   written; what takes time goes to a task of its own. A listener's panic is caught and logged, and the others still
   hear; `stopping` past its timeout is logged and left, so a server never hangs as it stops.
@@ -2251,7 +2253,10 @@ Rust has no subclasses, so what Wicket does by overriding is done another way:
 - An anonymous subclass with `onClick()` is a closure: `Link::new(|state, cx| …)`.
 - An overridden `isVisible()` or `isEnabled()` is `.visible_when(…)` or `.enabled_when(…)` with a model, as the
   counter's `reset` above.
-- An overridden `onComponentTag` is `.set_attribute(…)`, `.append_attribute(…)` or `.remove_attribute(…)`.
+- An overridden `onComponentTag` is `.set_attribute(…)`, `.append_attribute(…)` or `.remove_attribute(…)`. Unlike
+  Wicket's, they write no URL that runs code (#1673), `javascript:` or `vbscript:` in an `href`, `src`, `action`,
+  `formaction` or `data`, nor a `data:` one of a script or of a frame's page: it fails the render while developing, and is
+  left out with a warning in production. Other URLs stay as given.
 - A factory method (`newLabel(id)`) is a function that returns `impl Component<S>`, or a field of a panel's struct
   filled with another component. `.with_<id>(…)` on the struct replaces one part of a ready-made panel.
 

@@ -646,11 +646,12 @@ async fn the_search_shows_the_contacts_that_match() {
 
 - **What this leaves out.** When two users edit a contact at once, the last to save wins; the list shows the first
   hundred contacts and has no pages; and anyone may open it.
+- **[Forms and validation](forms.md)** and **[Sessions and signing in](signing-in.md)** go on from this application.
 - **[The CRUD panel](crud.md)** of `antilia-widgets` is this whole screen as one component, with a table that sorts and
   pages, dialogs, and a check that nobody else saved the record meanwhile. To get the application of a database you
   already have, see [Crudifier](../crates/bails-crudifier/README.md).
 - **[Reusing components](reusing-components.md)**, once the same piece is in two pages, and **[Layouts](layouts.md)**, for
   layouts with components of their own.
-- **[Hosting](hosting.md)**: where the states and the sessions are kept with several servers, and rolling deploys. An
-  application in production is built with `Mode::Production`.
-- **The [examples](../examples/)** have sign-in, texts in four languages, uploads and server push, each with its tests.
+- **[Deploying a first application](deploying.md)**, and then [hosting it on several servers](hosting.md), with rolling
+  deploys.
+- **The [examples](../examples/)** have texts in four languages, uploads and server push, each with its tests.

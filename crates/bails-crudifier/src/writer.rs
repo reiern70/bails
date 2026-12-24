@@ -1025,6 +1025,19 @@ fn route(module: &str) -> String {
     module.replacen("crate", "", 1).replace("::", "/")
 }
 
+/// The lookup over the rows `refers` refers to, for a widget of `page`, its calls indented by `indent`: a user who may
+/// not read their table finds none of them.
+fn lookup(page: &Page<'_>, refers: &Refers, indent: usize) -> String {
+    format!(
+        "antilia_widgets::crud::Lookup::new({0}::RECORDS, {0}::label)\n{1:2$}.read_when(|_| {3}::access::reads({4}))",
+        page.at(&refers.module),
+        "",
+        indent + 4,
+        page.shared,
+        lit(&route(&refers.module))
+    )
+}
+
 /// The names of the columns that most often label a row, best first.
 const LABELS: [&str; 6] = ["name", "title", "label", "code", "description", "email"];
 
@@ -1343,10 +1356,12 @@ fn main_rs(engine: Engine, crate_name: &str, mcp: bool) -> String {
         "//! Serves the admin application at `BAILS_ADDR`, `127.0.0.1:3000` by default, on the database `DATABASE_URL`, to the
 //! users of `BAILS_ADMIN_USERS` with the roles of `admin.toml`; it creates the audit log unless it is there, and warns
 //! of the tables changed since `schema.json`, which get no pages. `BAILS_MODE=production` shows no details of an error
-//! and answers requests from anywhere, behind a proxy that serves HTTPS.
+//! and answers requests from anywhere, behind a proxy that serves HTTPS; `BAILS_HOST` is then the host the browsers use
+//! and `BAILS_PROXIES` the proxy's address, so that wrong passwords count for who sent them and not for the proxy.
 
-use std::net::SocketAddr;
+use std::net::{{IpAddr, SocketAddr}};
 
+use bails::https::Https;
 use bails_axum::RouterExt;
 
 #[tokio::main]
@@ -1366,13 +1381,37 @@ async fn main() -> std::io::Result<()> {{
         Err(_) | Ok(\"\" | \"development\") => bails::Mode::Development,
         Ok(_) => return Err(std::io::Error::other(\"BAILS_MODE is development or production\")),
     }};
-    let app = {crate_name}::builder(&pool, rights, &drift, mode).build();
-    let router = router.bails(app);
+    let mut builder = {crate_name}::builder(&pool, rights, &drift, mode);
+    if let Some(https) = https()? {{
+        builder = builder.https(https);
+    }}
+    let router = router.bails(builder.build());
 
     let address = std::env::var(\"BAILS_ADDR\").unwrap_or_else(|_| \"127.0.0.1:3000\".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;
     println!(\"Listening on http://{{}}\", listener.local_addr()?);
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await
+}}
+
+/// The host of `BAILS_HOST`, and the proxies of `BAILS_PROXIES` that may say who a request came from; none when the
+/// first is not set.
+fn https() -> std::io::Result<Option<Https>> {{
+    let set = |name: &str| std::env::var(name).ok().filter(|value| !value.trim().is_empty());
+    let Some(host) = set(\"BAILS_HOST\") else {{
+        return match set(\"BAILS_PROXIES\") {{
+            Some(_) => Err(std::io::Error::other(\"BAILS_PROXIES needs BAILS_HOST\")),
+            None => Ok(None),
+        }};
+    }};
+    let proxies: Vec<IpAddr> = set(\"BAILS_PROXIES\")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|proxy| !proxy.is_empty())
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .map_err(|_| std::io::Error::other(\"BAILS_PROXIES is the IP addresses of the proxies, separated by commas\"))?;
+    Ok(Some(Https::host(host.trim()).behind_proxy(proxies)))
 }}
 ",
         engine.url()
@@ -1542,10 +1581,13 @@ const KEYS: &str = "
 /// The longest key as text that a page's address opens a record by.
 pub const MAX_KEY: usize = 256;
 
-/// The reference of a column to the row whose key it holds, labelled as that row's label reads; none when the column
-/// is empty.
-pub fn reference<K>(key: Option<K>, label: Option<String>) -> Option<bails::data::Reference<K>> {
-    key.map(|key| bails::data::Reference::new(key, label.as_deref().unwrap_or_default().trim()))
+/// The reference of a column to the row whose key it holds, labelled as that row's label reads, or by the key when it
+/// has none or the user may not read that row's table; none when the column is empty.
+pub fn reference<K: std::fmt::Display>(key: Option<K>, label: Option<String>) -> Option<bails::data::Reference<K>> {
+    key.map(|key| {
+        let label = label.map_or_else(|| key.to_string(), |label| label.trim().to_owned());
+        bails::data::Reference::new(key, label)
+    })
 }
 ";
 
@@ -1742,7 +1784,7 @@ const FIXED: &[(&str, &str)] = &[
 ];
 
 /// The keys of the application's own texts, of [`TEXTS`] in each language.
-const APP_TEXTS: [&str; 18] = [
+const APP_TEXTS: [&str; 19] = [
     "tables",
     "zone",
     "choose-zone",
@@ -1750,6 +1792,7 @@ const APP_TEXTS: [&str; 18] = [
     "user-name",
     "password",
     "sign-in-failed",
+    "sign-in-limited",
     "sign-out",
     "audit-log",
     "changed-tables",
@@ -1764,7 +1807,7 @@ const APP_TEXTS: [&str; 18] = [
 ];
 
 /// The application's own texts, in the order of [`LANGUAGES`].
-const TEXTS: [[&str; 18]; 4] = [
+const TEXTS: [[&str; 19]; 4] = [
     [
         "Tables",
         "Time zone",
@@ -1773,6 +1816,7 @@ const TEXTS: [[&str; 18]; 4] = [
         "Name",
         "Password",
         "The name or the password is wrong.",
+        "Too many attempts. Wait a while before you try again.",
         "Sign out",
         "Audit log",
         "Changed since the project was written, without pages:",
@@ -1793,6 +1837,7 @@ const TEXTS: [[&str; 18]; 4] = [
         "Name",
         "Passwort",
         "Name oder Passwort ist falsch.",
+        "Zu viele Versuche. Warten Sie eine Weile, bevor Sie es erneut versuchen.",
         "Abmelden",
         "Änderungsprotokoll",
         "Seit dem Erzeugen geändert, ohne Seiten:",
@@ -1813,6 +1858,7 @@ const TEXTS: [[&str; 18]; 4] = [
         "Nombre",
         "Contraseña",
         "El nombre o la contraseña no son correctos.",
+        "Demasiados intentos. Espere un momento antes de volver a intentarlo.",
         "Salir",
         "Registro de cambios",
         "Cambiadas desde que se generó el proyecto, sin páginas:",
@@ -1833,6 +1879,7 @@ const TEXTS: [[&str; 18]; 4] = [
         "Nom",
         "Mot de passe",
         "Le nom ou le mot de passe est incorrect.",
+        "Trop de tentatives. Patientez un moment avant de réessayer.",
         "Se déconnecter",
         "Journal des modifications",
         "Modifiées depuis la génération du projet, sans pages :",
@@ -2355,12 +2402,13 @@ pub fn records(pool: {pool}) -> Records {{
         if let Some(refers) = &f.refers {
             let _ = writeln!(
                 rs,
-                "        .join(bails_sqlx::records::Join::new({}, {}, {}).key({}).read_as({}))",
+                "        .join(\n            bails_sqlx::records::Join::new({}, {}, {})\n                .key({})\n                .read_as({})\n                .read_when(|_| crate::access::reads({})),\n        )",
                 lit(&f.sql()),
                 lit(&refers.table),
                 lit(&refers.label),
                 lit(&refers.key),
-                lit(&refers.read_as)
+                lit(&refers.read_as),
+                lit(&route(&refers.module))
             );
         }
     }
@@ -2658,8 +2706,8 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
         let lens = format!("lens!({record} => {})", f.ident);
         let widget = if let Some(refers) = &f.refers {
             format!(
-                "antilia_widgets::Autocomplete::new(\n                        {lens},\n                        antilia_widgets::crud::Lookup::new({0}::RECORDS, {0}::label),\n                    )",
-                page.at(&refers.module)
+                "antilia_widgets::Autocomplete::new(\n                        {lens},\n                        {},\n                    )",
+                lookup(page, refers, 24)
             )
         } else {
             match f.edit {
@@ -2811,7 +2859,9 @@ impl DataPage for Page {{
             && let Ok(key) = of.parse::<{id_type}>()
             && let Some(row) = {master}::RECORDS.row(&key, cx).await?
         {{
-            state.master = Some(Reference::new(of, {master}::label(&row)));
+            // Who may not read the row sees its key.
+            let label = if {shared}::access::reads({route}) {{ {master}::label(&row) }} else {{ of.clone() }};
+            state.master = Some(Reference::new(of, label));
         }}
         Ok(state)
     }}
@@ -2839,6 +2889,7 @@ impl DataPage for Page {{
         table = lit(&page.relation.name),
         column_lit = lit(column),
         referred = lit(&refers.table),
+        route = lit(&route(&refers.module)),
         path = page.path(),
         template = lit(&format!("{}-{ident}.html", page.template_name())),
         panel = panel(page, Some(f)),
@@ -2938,8 +2989,8 @@ fn narrowing(page: &Page<'_>, scoped: Option<&Field<'_>>, key: &dyn Fn(&str) -> 
         if let Some(refers) = &f.refers {
             let _ = writeln!(
                 rs,
-                "            .filter(ColumnFilter::refers(\n                {name},\n                {caption},\n                antilia_widgets::crud::Lookup::new({0}::RECORDS, {0}::label),\n            ))",
-                page.at(&refers.module)
+                "            .filter(ColumnFilter::refers(\n                {name},\n                {caption},\n                {},\n            ))",
+                lookup(page, refers, 16)
             );
         } else if filter == "values" {
             let _ = writeln!(
@@ -3446,11 +3497,14 @@ mod tests {
             "pub counter_id: Option<i32>,",
             "item_id: crate::reference(row.try_get(\"item_id\")?, row.try_get(\"bails_label_1\")?),",
             ".add(self.item_id.as_ref().map(|item_id| item_id.id))",
-            ".join(bails_sqlx::records::Join::new(\"item_id\", \"item\", \"title\").key(\"item_id\").read_as(\"bails_label_1\"))",
+            "bails_sqlx::records::Join::new(\"item_id\", \"item\", \"title\")",
+            ".read_as(\"bails_label_1\")",
+            ".read_when(|_| crate::access::reads(\"/public/item\")),",
             ".sort(\"item_id\", \"bails_label_1\")",
             ".filter(\"item_id\", \"item_id\", Filtered::Reference)",
             ".filter(\"counter_id\", \"counter_id\", Filtered::Number)",
-            "antilia_widgets::crud::Lookup::new(crate::public::item::RECORDS, crate::public::item::label),",
+            "antilia_widgets::crud::Lookup::new(crate::public::item::RECORDS, crate::public::item::label)\n",
+            ".read_when(|_| crate::access::reads(\"/public/item\")),",
             ".link_to::<crate::public::item::Page, _, _, _>(",
             "crate::public::item::Opened::of,",
             "antilia_widgets::Autocomplete::new(",

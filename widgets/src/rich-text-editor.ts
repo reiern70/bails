@@ -66,6 +66,7 @@ import { onLeave, onTextHeard } from './shared/leaving.ts';
 import { onDiscard, onWritten } from './shared/restored.ts';
 import { countName, counted, countPasted, type Counted, LOSSES, lossesOf, lostOf, type Loss, stylesToElements, withoutInlineAttributes } from './shared/pasted-html.ts';
 import { onlyPicture } from './shared/pasted-picture.ts';
+import { boundTables } from './shared/table-bounds.ts';
 
 /** An editor's element, its options as JSON. */
 const HOST = '[data-antilia-rich-text-editor]';
@@ -748,6 +749,12 @@ function cell(base: typeof TableCell) {
 	});
 }
 
+/** What holds the tables of the text of `state` to a size the browser can edit, null when they are (#1668). */
+function tablesBounded(state: EditorState): Transaction | null {
+	const doc = boundTables<PmNode>(state.doc);
+	return doc === state.doc ? null : state.tr.replaceWith(0, state.doc.content.size, doc.content);
+}
+
 /** The types of the nodes the text's alignment aligns, those of the features of `has`. */
 function alignedTypes(has: (feature: string) => boolean): string[] {
 	return [
@@ -843,6 +850,16 @@ function extensionsOf(options: Options, own: Map<string, Own>): unknown[] {
 				renderHTML({ HTMLAttributes }: { HTMLAttributes: Attributes }) {
 					const { style: _style, ...rest } = HTMLAttributes;
 					return ['table', rest, ['tbody', 0]];
+				},
+				addProseMirrorPlugins(this: { parent?: () => Plugin[] }) {
+					// first, as the table's own then writes the cells the rows lack
+					return [
+						new Plugin({
+							appendTransaction: (transactions: readonly Transaction[], _before: EditorState, state: EditorState) =>
+								transactions.some((transaction) => transaction.docChanged) ? tablesBounded(state) : null
+						}),
+						...(this.parent?.() ?? [])
+					];
 				}
 			}).configure({ resizable: false, renderWrapper: false }),
 			TableRow,
@@ -2025,8 +2042,13 @@ function takeText(rich: RichEditor): void {
 	rich.editor.chain().setContent(content, { contentType }).run();
 }
 
-/** The document of `text`, as the editor's schema reads it. */
+/** The document of `text`, as the editor shows it. */
 function documentOf(editor: Editor, options: Options, text: string): PmNode {
+	return options.features.has('table') ? boundTables(readDocument(editor, options, text)) : readDocument(editor, options, text);
+}
+
+/** The document of `text`, as the editor's schema reads it. */
+function readDocument(editor: Editor, options: Options, text: string): PmNode {
 	if (options.format === 'json') {
 		try {
 			return editor.schema.nodeFromJSON(jsonOf(text));
@@ -2127,7 +2149,8 @@ function draw(host: HTMLElement): void {
 	}
 	let rich: RichEditor | null = null;
 	const editor = new Editor({
-		element: content,
+		// put on the page below, its tables bounded: the view of a table makes an element for each column asked for
+		element: null,
 		extensions: (writable && aidsOf(options) ? [...extensions, writingAids(() => rich)] : extensions) as never[],
 		...contentOf(options, text),
 		editable: writable,
@@ -2217,6 +2240,11 @@ function draw(host: HTMLElement): void {
 			}
 		}
 	});
+	const bounded = options.features.has('table') ? tablesBounded(editor.state) : null;
+	if (bounded) {
+		editor.view.updateState(editor.state.apply(bounded));
+	}
+	editor.mount(content);
 	area.classList.replace('antilia-rich-text-editor-loading', 'antilia-rich-text-editor-field');
 	area.classList.add(...(options.classes.get('rich-text-editor-field') ?? []));
 	area.tabIndex = -1;

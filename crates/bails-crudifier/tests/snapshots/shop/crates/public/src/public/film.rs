@@ -147,7 +147,8 @@ impl DataPage for Page {
                     release_year: bails::TextField::new(lens!(Film => release_year)).drawn_as_field(),
                     language_id: antilia_widgets::Autocomplete::new(
                         lens!(Film => language_id),
-                        antilia_widgets::crud::Lookup::new(shop_admin_shared::public::language::RECORDS, shop_admin_shared::public::language::label),
+                        antilia_widgets::crud::Lookup::new(shop_admin_shared::public::language::RECORDS, shop_admin_shared::public::language::label)
+                            .read_when(|_| shop_admin_shared::access::reads("/public/language")),
                     ).required(),
                     rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized().required().drawn_as_field(),
                     length: bails::TextField::new(lens!(Film => length)).drawn_as_field(),
@@ -225,7 +226,9 @@ pub mod by_language_id {
                 && let Ok(key) = of.parse::<i32>()
                 && let Some(row) = shop_admin_shared::public::language::RECORDS.row(&key, cx).await?
             {
-                state.master = Some(Reference::new(of, shop_admin_shared::public::language::label(&row)));
+                // Who may not read the row sees its key.
+                let label = if shop_admin_shared::access::reads("/public/language") { shop_admin_shared::public::language::label(&row) } else { of.clone() };
+                state.master = Some(Reference::new(of, label));
             }
             Ok(state)
         }

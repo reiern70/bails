@@ -2,7 +2,8 @@
 
 What a Bails application keeps between requests, where, so that several servers behind one load balancer share it;
 how servers of two versions share it while a deploy replaces them one by one (#233); and what compressing the answers
-gives away, and what it does not (#210).
+gives away, and what it does not (#210). [Deploying a first application](deploying.md) is about one server, and comes
+before this page.
 
 ## What the servers share
 
@@ -83,8 +84,8 @@ formats: once one changes, a field added or a type changed, what the other versi
 session's data starts from its default and the page expires. Change them in two releases as well, one that reads both
 and one that writes the new, or keep them as they are while servers of two versions share the stores.
 
-The tokens Bails gives the pages, such as the download tickets, are read across versions too; giving them formats of
-their own is [#281](https://github.com/reiern70/bails/issues/281).
+The tokens Bails gives the browser, such as the download tickets, the grants of the file fields and the sealed states,
+start with a format of their own too (#281): a server refuses one of a format it does not know, and never misreads it.
 
 The release that masks the request token and keys the links for each answer (#210) changed both: a server of either
 version refuses the other's, `403`. A page another version rendered gets that answer to its next event, which the

@@ -598,20 +598,28 @@ async fn the_records_of_postgres_are_keyed_by_a_uuid() {
     .await;
 }
 
+/// The table of the prices, each with its `currency`.
+fn price_table(currency: Join) -> Table {
+    Table::new("price")
+        .written_key(["code"])
+        .columns(["currency", "amount"])
+        .join(currency)
+        .sort("currency", "currency_name")
+        .filter("currency", "currency", Filtered::Reference)
+}
+
 #[tokio::test]
 async fn the_records_of_postgres_read_the_label_of_a_reference() {
     let (_container, pool) = postgres(keys::CURRENCY).await;
     for sql in [keys::PRICE, keys::CURRENCIES] {
         sqlx::query(sql).execute(&pool).await.expect("the prices are ready");
     }
-    let table = Table::new("price")
-        .written_key(["code"])
-        .columns(["currency", "amount"])
-        .join(Join::new("currency", "currency", "name").key("code"))
-        .sort("currency", "currency_name")
-        .filter("currency", "currency", Filtered::Reference);
-    let prices: SqlCrud<bails_sqlx::Postgres, keys::Price> = SqlCrud::new(pool, table);
+    let currency = Join::new("currency", "currency", "name").key("code");
+    let prices: SqlCrud<bails_sqlx::Postgres, keys::Price> = SqlCrud::new(pool.clone(), price_table(currency.clone()));
     keys::check_labels(Arc::new(keys::Prices(prices))).await;
+    let prices: SqlCrud<bails_sqlx::Postgres, keys::Price> =
+        SqlCrud::new(pool, price_table(currency.read_when(|_| false)));
+    keys::check_unread_labels(Arc::new(keys::Prices(prices))).await;
 }
 
 #[tokio::test]
@@ -1003,14 +1011,11 @@ async fn check_keys_on_mysql(server: &str) {
 
     let statements = [&code(keys::CURRENCY), &code(keys::PRICE), keys::CURRENCIES];
     let pool = mysql(server, "records_labels", &statements).await;
-    let table = Table::new("price")
-        .written_key(["code"])
-        .columns(["currency", "amount"])
-        .join(Join::new("currency", "currency", "name").key("code"))
-        .sort("currency", "currency_name")
-        .filter("currency", "currency", Filtered::Reference);
-    let prices: SqlCrud<MySql, keys::Price> = SqlCrud::new(pool, table);
+    let currency = Join::new("currency", "currency", "name").key("code");
+    let prices: SqlCrud<MySql, keys::Price> = SqlCrud::new(pool.clone(), price_table(currency.clone()));
     keys::check_labels(Arc::new(keys::Prices(prices))).await;
+    let prices: SqlCrud<MySql, keys::Price> = SqlCrud::new(pool, price_table(currency.read_when(|_| false)));
+    keys::check_unread_labels(Arc::new(keys::Prices(prices))).await;
 }
 
 async fn check_audit_on_mysql(server: &str) {

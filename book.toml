@@ -1,0 +1,23 @@
+# The guide: docs/ as one site, with mdBook (#33). `mdbook serve` shows it at http://localhost:3000; CI builds it with the
+# version named in scripts/install-mdbook.sh, and checks its links with scripts/check-book.py.
+[book]
+title = "Bails"
+description = "The guide of Bails, a server-side component framework for Rust"
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "target/book"
+create-missing = false
+
+# Links from a page to the repository's files, `../crates/…`, lead to GitHub in the book.
+[preprocessor.repository-links]
+command = "python3 scripts/book-links.py"
+
+[output.html]
+git-repository-url = "https://github.com/reiern70/bails"
+edit-url-template = "https://github.com/reiern70/bails/edit/main/{path}"
+
+# The code needs Bails, which Rust's playground does not have.
+[output.html.playground]
+runnable = false

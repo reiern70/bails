@@ -1,0 +1,39 @@
+# Publishes the guide, docs/ as one site (#33), on GitHub Pages. It never runs by itself: only from the repository's
+# page Actions, with "Run workflow", on main. Before the first time, Settings, Pages must name "GitHub Actions" as the
+# source.
+name: Publish the guide
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guide
+
+jobs:
+  publish:
+    name: Publish the guide
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: scripts/install-mdbook.sh
+      # Where the site is served, for its page of an address not found.
+      - run: mdbook build
+        env:
+          MDBOOK_OUTPUT__HTML__SITE_URL: /${{ github.event.repository.name }}/
+      - run: scripts/check-book.py
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: target/book
+      - id: deploy
+        uses: actions/deploy-pages@v4

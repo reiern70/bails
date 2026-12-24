@@ -2,6 +2,7 @@
 //! the server opens again, what is deleted at once or once saved and never what the browser made up, the images kept
 //! permanently, and the resource that serves what the stores keep.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::io;
 use std::sync::{LazyLock, Mutex};
@@ -47,6 +48,14 @@ fn keep(file: &UploadedFile, extension: &str, image: bool) -> io::Result<String>
     Ok(format!("{PATH}/{name}"))
 }
 
+/// Whether the user of the tests may delete the file of `url`: not another's, nor when the store cannot tell.
+fn may_delete(url: &str) -> io::Result<bool> {
+    if url.contains("unknown") {
+        return Err(io::Error::other("the store is down"));
+    }
+    Ok(!url.contains("another"))
+}
+
 struct Images;
 
 impl RichTextImageStore for Images {
@@ -57,6 +66,10 @@ impl RichTextImageStore for Images {
     fn delete(&self, url: &str) -> io::Result<()> {
         kept().deleted.insert(url.to_owned());
         Ok(())
+    }
+
+    fn may_delete(&self, url: &str) -> io::Result<bool> {
+        may_delete(url)
     }
 
     fn store_permanently(&self, url: &str, name: &str) -> io::Result<()> {
@@ -95,6 +108,10 @@ struct Attachments;
 impl RichTextAttachmentStore for Attachments {
     fn store(&self, file: &UploadedFile, format: RichTextAttachmentFormat) -> io::Result<String> {
         keep(file, format.extension(), false)
+    }
+
+    fn may_delete(&self, url: &str) -> io::Result<bool> {
+        may_delete(url)
     }
 
     fn is_stored(&self, url: &str) -> bool {
@@ -137,6 +154,12 @@ struct Texts3 {
 }
 
 struct UploadsPage;
+
+// Each test runs on its own thread, the application with it.
+thread_local! {
+    /// The text the page is shown with next, in place of its own.
+    static SHOWN: Cell<Option<String>> = const { Cell::new(None) };
+}
 
 /// What the scanner of the tests scanned: the names and kinds.
 static SCANNED: LazyLock<Mutex<Vec<(String, RichTextUploadKind)>>> = LazyLock::new(Mutex::default);
@@ -192,6 +215,13 @@ impl Page for UploadsPage {
     type State = Texts3;
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Texts3> {
+        if let Some(text) = SHOWN.take() {
+            return Ok(Texts3 {
+                article: text.clone(),
+                instant: text,
+                ..Texts3::default()
+            });
+        }
         Ok(Texts3 {
             article: "<p>Shown <img src=\"/files/shown.png\"></p>".to_owned(),
             instant: "<p>Instant <img src=\"/files/instant-shown.png\"></p>".to_owned(),
@@ -538,6 +568,43 @@ async fn what_is_taken_out_goes_once_saved_and_never_what_the_browser_made_up() 
         !deleted.contains("/files/other.png"),
         "an address the browser made up stays"
     );
+}
+
+/// The issue #1661: a user writes the address of another's file into a text of their own, saves it, opens it again
+/// and takes it out.
+#[tokio::test]
+async fn a_file_of_another_user_in_a_text_saved_before_is_never_deleted() {
+    let own = "<img src=\"/files/own-1661.png\"><a class=\"antilia-attachment antilia-attachment-pdf\" \
+               href=\"/files/own-1661.pdf\">own</a>";
+    let others = "<img src=\"/files/another-1661.png\"><img src=\"/files/unknown-1661.png\">\
+                  <a class=\"antilia-attachment antilia-attachment-pdf\" href=\"/files/another-1661.pdf\">a</a>";
+    for editor in ["article", "instant"] {
+        let mut tester = page().await;
+        // a text the application kept, as the page starts with it once opened again
+        let text = format!("<p>{own}{others}</p>");
+        SHOWN.set(Some(text));
+        tester.start::<UploadsPage>(()).await;
+        tester
+            .fire_with(
+                &format!("form:{editor}"),
+                CHANGE_EVENT,
+                &[("text", "<p>Nothing left</p>")],
+            )
+            .await
+            .assert_status(StatusCode::OK);
+        tester
+            .form("form")
+            .fill(editor, "<p>Nothing left</p>")
+            .submit_with("save")
+            .await
+            .assert_status(StatusCode::OK);
+        let mut kept = kept();
+        for gone in ["/files/own-1661.png", "/files/own-1661.pdf"] {
+            assert!(kept.deleted.remove(gone), "{editor}: {gone} in {:?}", kept.deleted);
+        }
+        let others: Vec<_> = kept.deleted.iter().filter(|url| url.contains("1661")).collect();
+        assert!(others.is_empty(), "{editor}: {others:?}");
+    }
 }
 
 #[tokio::test]

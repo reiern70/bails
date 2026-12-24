@@ -94,6 +94,7 @@ the rentals of one customer.
 ![The rentals of one customer](../../docs/images/crudifier/related-rows.png)
 
 **Roles.** People sign in, and a role says what they may read, create, edit and delete, table by table.
+Where a table refers to one they may not read, they see the key, not the name.
 
 **The audit log.** Every change is kept: who made it, when, and the values before and after.
 
@@ -142,7 +143,18 @@ It reads PostgreSQL, MySQL and MariaDB by a `mysql://` URL, and SQLite by a `sql
 | `BAILS_ADMIN_USERS` | Who may sign in: `name:role:password`, several separated by commas |
 | `BAILS_ADDR` | The address it listens on, `127.0.0.1:3000` unless set |
 | `BAILS_MODE` | `production` on a server, behind a proxy that serves HTTPS |
+| `BAILS_HOST` | Behind a proxy: the host the browsers use, `admin.example.com` |
+| `BAILS_PROXIES` | The proxy's IP address, several separated by commas; needs `BAILS_HOST` |
 | `admin.toml` | The roles, `admin` and `reader` at first, and their rights on each table |
+
+After five wrong passwords in fifteen minutes for a name from one address, or fifty from an address whatever the
+names, no more are tried until the fifteen minutes end. Behind a proxy, set `BAILS_HOST` and `BAILS_PROXIES`: without
+them every request seems to come from the proxy, and one person's wrong passwords keep the others out too. Each server
+counts on its own, and starts anew when it is restarted.
+
+The MCP server gives no column that looks like a secret by its name, such as `password_hash` or `jwt`. That is a guess:
+the columns it gives are listed in `src/mcp/tables.rs`. Look them over, and take out those an agent must not read;
+`--update` keeps what you took out.
 
 Some options of `cargo bails admin`; `cargo bails admin --help` lists them all:
 

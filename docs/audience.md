@@ -48,7 +48,8 @@ its issue. The first version, built in the milestone
 - htmx with a template engine is good enough for many.
 - Wicket itself is a niche in Java.
 - It is a one-person project, so trust depends on documentation, examples and steady releases. Today there are the
-  README, a [tutorial](tutorial.md), the API documentation, [Bails for Wicket developers](for-wicket-developers.md),
+  README, [the guide](README.md) with its [tutorial](tutorial.md), the API documentation,
+  [Bails for Wicket developers](for-wicket-developers.md),
   [Moving a Wicket application to Bails](migrating-from-wicket.md), [Bails and Apache Wicket](comparison.md),
   [Layouts](layouts.md), [Reusing components](reusing-components.md),
   [the CRUD panel](crud.md), [the Ajax protocol](ajax-protocol.md), [the benchmarks](benchmarks.md) and the
@@ -59,12 +60,11 @@ release notes, the CHANGELOG and a release rhythm for trust.
 
 ## What would decide it
 
-- A convincing demo: a full CRUD back office in very little code, with a polished look. It is the showcase of #33,
-  on the reusable [CRUD panel](crud.md) of #155, with forms (#9), the data table (#32) and Advanced Widgets (#23).
-  Its size in lines of code will be measured.
-- Then the guide, [Bails for Wicket developers](for-wicket-developers.md), written, and a post on r/rust, drafted in
-  #33.
+- A convincing demo: a full CRUD back office in very little code, with a polished look. The
+  [showcase](https://bails.antiliacode.com) is online, with the reusable [CRUD panel](crud.md) of #155, forms (#9), the
+  data table (#32) and Advanced Widgets (#23). Its size in lines of code is not measured yet.
+- A post on r/rust, drafted in #33. The guides are written.
 - For Wicket developers, the strongest reason to try Bails: moving a Wicket application to Bails page by page, with
   both running side by side, instead of a rewrite from zero (#35).
 
-#33 prepares the release, the demo and the posts.
+#33 prepares the posts.

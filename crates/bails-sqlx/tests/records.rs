@@ -540,20 +540,27 @@ impl TableRecord<sqlx::Sqlite> for keys::Price {
     }
 }
 
+/// The table of the prices, each with its `currency`.
+fn price_table(currency: Join) -> Table {
+    Table::new("price")
+        .written_key(["code"])
+        .columns(["currency", "amount"])
+        .join(currency)
+        .sort("currency", "currency_name")
+        .filter("currency", "currency", Filtered::Reference)
+}
+
 #[tokio::test]
 async fn the_records_of_sqlite_read_the_label_of_a_reference() {
     let pool = memory(keys::CURRENCY).await;
     for sql in [keys::PRICE, keys::CURRENCIES] {
         sqlx::query(sql).execute(&pool).await.expect("the prices are ready");
     }
-    let table = Table::new("price")
-        .written_key(["code"])
-        .columns(["currency", "amount"])
-        .join(Join::new("currency", "currency", "name").key("code"))
-        .sort("currency", "currency_name")
-        .filter("currency", "currency", Filtered::Reference);
-    let prices: SqlCrud<Sqlite, keys::Price> = SqlCrud::new(pool, table);
+    let currency = Join::new("currency", "currency", "name").key("code");
+    let prices: SqlCrud<Sqlite, keys::Price> = SqlCrud::new(pool.clone(), price_table(currency.clone()));
     keys::check_labels(Arc::new(keys::Prices(prices))).await;
+    let prices: SqlCrud<Sqlite, keys::Price> = SqlCrud::new(pool, price_table(currency.read_when(|_| false)));
+    keys::check_unread_labels(Arc::new(keys::Prices(prices))).await;
 }
 
 #[test]
