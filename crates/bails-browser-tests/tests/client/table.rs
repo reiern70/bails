@@ -204,7 +204,8 @@ async fn the_focus_stays_on_the_link_that_turned_the_page_or_goes_to_the_table()
     let scripts = tab.eval::<String>(SCRIPTS).await;
     tab.press("Enter").await;
     shows(&tab, 20, 21, "Showing 21 to 40 of 1000").await;
-    // The browser follows the link itself when the table's module does not take the key (#1492).
+    // The browser follows the link itself when the table's module is missing, as when the machine's network changed
+    // while it loaded (#1492).
     assert!(
         tab.eval::<bool>("window.turnedHere === true").await,
         "the page turned in place, not loaded anew; its scripts:\n{scripts}\nthe requests:\n{}",
