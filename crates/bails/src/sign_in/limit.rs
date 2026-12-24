@@ -31,8 +31,9 @@ const NAMES_PER_ADDRESS: u32 = 10;
 /// ```
 ///
 /// The address is the [`ClientAddress`](crate::app::ClientAddress), so behind a proxy the application says so with
-/// [`Https::behind_proxy`](crate::https::Https::behind_proxy), or all its users share the proxy's. An IPv6 address
-/// counts by its first 64 bits. Without an address, a name is counted alone, and anyone can use its attempts up.
+/// [`Https::behind_proxy`](crate::https::Https::behind_proxy), or all its users share the proxy's, as do the
+/// requests whose client the proxy's headers leave in doubt. An IPv6 address counts by its first 64 bits. Without an
+/// address, a name is counted alone, and anyone can use its attempts up.
 #[derive(Clone, Debug)]
 pub struct SignInLimit {
     failures: u32,
