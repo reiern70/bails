@@ -1,13 +1,18 @@
 //! The panels, `/panels`.
 
 use bails::{
-    Args, Button, Component, ComponentExt, Container, Form, Label, Link, Page, PageContext, Result, Text, TextArea,
-    template,
+    Args, Button, Component, ComponentExt, Container, Form, Handle, Label, Link, Page, PageContext, Result, Text,
+    TextArea, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text};
+
+/// The card of a contact: two are on the page, and a card's links mean their own, the nearest.
+const CARD: Handle = Handle::new();
+const ORDER: Handle = Handle::new();
+const NOTES: Handle = Handle::new();
 
 #[template("panels.html")]
 struct PanelsView;
@@ -73,12 +78,12 @@ impl Page for PanelsPage {
     fn build(panels: &Panels) -> Box<dyn Component<Panels>> {
         Box::new(PanelsView {
             layout: demo(panels.frame.notifications, Demo::shown_by("panels.rs")),
-            ada: card(0).with_markup_id(),
-            grace: card(1).with_markup_id(),
+            ada: card(0),
+            grace: card(1),
             notes: Container::new(panels_view::Notes {
                 note: note(panels.editing),
             })
-            .with_markup_id(),
+            .handle(NOTES),
             order: Container::new(panels_view::Order {
                 total: Label::text("panels-total", |panels: &Panels| {
                     Args::new().with("amount", if panels.discount { 90 } else { 100 })
@@ -87,7 +92,7 @@ impl Page for PanelsPage {
                     .visible_when(|panels: &Panels| panels.discount),
                 apply: Link::new(|panels: &mut Panels, cx| {
                     panels.discount = !panels.discount;
-                    cx.add("order");
+                    cx.add(&ORDER);
                 })
                 .with_children(panels_view::order::Apply {
                     apply_text: Label::new(|panels: &Panels| {
@@ -99,7 +104,7 @@ impl Page for PanelsPage {
                     }),
                 }),
             })
-            .with_markup_id(),
+            .handle(ORDER),
         })
     }
 }
@@ -107,7 +112,6 @@ impl Page for PanelsPage {
 /// The card of the contact at `index`, a panel of its own template, with its own state in the page's.
 fn card(index: usize) -> impl Component<Panels> {
     let contact = &CONTACTS[index];
-    let path = if index == 0 { "ada" } else { "grace" };
     ContactCard {
         name: Label::new(move |_: &Panels| contact.name),
         role: Label::new(move |_: &Panels| Text::new(contact.role)),
@@ -117,11 +121,11 @@ fn card(index: usize) -> impl Component<Panels> {
         }),
         call: Link::new(move |panels: &mut Panels, cx| {
             panels.calls[index] = panels.calls[index].saturating_add(1);
-            cx.add(path);
+            cx.add(&CARD);
         }),
         favourite: Link::new(move |panels: &mut Panels, cx| {
             panels.favourites[index] = !panels.favourites[index];
-            cx.add(path);
+            cx.add(&CARD);
         })
         .set_attribute(
             "aria-pressed",
@@ -130,6 +134,7 @@ fn card(index: usize) -> impl Component<Panels> {
             },
         ),
     }
+    .handle(CARD)
 }
 
 /// The note, read or edited: one of two fragments of the page's template, chosen by the state.
@@ -140,7 +145,7 @@ fn note(editing: bool) -> Box<dyn Component<Panels>> {
                 text: TextArea::new(bails::lens!(Panels => note)).max_length(500),
                 done: Button::new(|panels: &mut Panels, cx| {
                     panels.editing = false;
-                    cx.add("notes");
+                    cx.add(&NOTES);
                 }),
             }),
         })
@@ -149,7 +154,7 @@ fn note(editing: bool) -> Box<dyn Component<Panels>> {
             shown: Label::new(|panels: &Panels| panels.note.clone()),
             edit: Link::new(|panels: &mut Panels, cx| {
                 panels.editing = true;
-                cx.add("notes");
+                cx.add(&NOTES);
             }),
         })
     }

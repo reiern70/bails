@@ -14,8 +14,8 @@ use antilia_widgets::{
 use bails::form::{Email, ValidationError};
 use bails::{
     Answer, Args, BoxFuture, CheckBox, Component, ComponentExt, Container, DataPage, Download, DownloadMode,
-    EventContext, Form, InState, Label, Lens, Link, ListView, Loaded, PageContext, Result, TextField, TrustedHtml,
-    lens, template,
+    EventContext, Form, Handle, InState, Label, Lens, Link, ListView, Loaded, PageContext, Result, TextField,
+    TrustedHtml, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +28,8 @@ use crate::contacts::{
 use crate::frame::{Frame, Framed, demo, text, text_with, today};
 use crate::names::{self, COUNTRIES};
 use crate::users::exported_day;
+
+const CARD_DIALOG: Handle = Handle::new();
 
 #[template("address_book.html")]
 struct AddressBookView;
@@ -57,10 +59,10 @@ const CONTACTS_MIN: SplitSize = SplitSize::Pixels(420);
 /// The width under which the filters are above the contacts.
 const STACK_BELOW: u32 = 760;
 
-/// The paths of what an event renders again.
-const FILTERS_PATH: &str = "split:first:filters";
-const SUMMARY_PATH: &str = "split:second:summary";
-const CONTACTS_PATH: &str = "split:second:contacts";
+/// What an event renders again.
+const FILTERS_PART: Handle = Handle::new();
+const SUMMARY_PART: Handle = Handle::new();
+const CONTACTS_PART: Handle = Handle::new();
 
 /// The actions of a row, by their texts.
 const CARD: &str = "contacts-card";
@@ -169,8 +171,8 @@ impl AddressBook {
     /// Counts the filters again, and the contacts they keep.
     fn counted(&mut self, cx: &mut EventContext<'_>) {
         self.list(&ContactChanges::of(cx.session()));
-        cx.add(FILTERS_PATH);
-        cx.add(SUMMARY_PATH);
+        cx.add(&FILTERS_PART);
+        cx.add(&SUMMARY_PART);
     }
 
     fn change(&mut self, change: impl FnOnce(&mut ContactFilter), cx: &mut EventContext<'_>) {
@@ -180,7 +182,7 @@ impl AddressBook {
         table.set_filter(filter);
         table.set_page(0);
         self.counted(cx);
-        cx.add(CONTACTS_PATH);
+        cx.add(&CONTACTS_PART);
     }
 
     /// Takes the check boxes of `facet` as they were left.
@@ -205,7 +207,7 @@ impl AddressBook {
 
     fn show_card(&mut self, contact: &Contact, cx: &mut EventContext<'_>) {
         self.card = Some(contact.id);
-        self.card_dialog.open(cx, "card_dialog");
+        self.card_dialog.open(cx, &CARD_DIALOG);
     }
 }
 
@@ -332,7 +334,7 @@ impl DataPage for AddressBookPage {
                                 profession: facet(Facet::Profession),
                             }),
                         })
-                        .with_markup_id(),
+                        .handle(FILTERS_PART),
                     }),
                     second: Container::new(address_book_view::split::Second {
                         summary: Container::new(address_book_view::split::second::Summary {
@@ -364,7 +366,7 @@ impl DataPage for AddressBookPage {
                                 }
                             }),
                         })
-                        .with_markup_id()
+                        .handle(SUMMARY_PART)
                         // What the panel wrote: the filters count it too.
                         .on_announce(|_: &Changed<Contact>, page: &mut View, cx| page.counted(cx)),
                         contacts: Crud::new(Contacts, InState(lens!(AddressBook => contacts)), |page: &View| {
@@ -470,7 +472,7 @@ impl DataPage for AddressBookPage {
                             page.show_card(contact, cx);
                         })
                         .row_action(VCARD, DOWNLOAD, |_: &mut View, contact: &Contact, cx| {
-                            let download = Download::resource(CONTACTS_PATH, "vcard")
+                            let download = Download::resource(&CONTACTS_PART, "vcard")
                                 .param("id", contact.id.to_string())
                                 .mode(DownloadMode::SameWindow);
                             if cx.download(download).is_err() {
@@ -494,7 +496,8 @@ impl DataPage for AddressBookPage {
                                 .ok_or_else(|| bails::Error::new(bails::ErrorKind::NotFound, "no such contact"))?;
                             Ok(Answer::bytes("text/vcard", contact.vcard().into_bytes())
                                 .download(&format!("contact-{}.vcf", contact.id)))
-                        }),
+                        })
+                        .handle(CONTACTS_PART),
                     }),
                 }),
             card_dialog: Dialog::new(InState(lens!(AddressBook => card_dialog)))
@@ -518,7 +521,8 @@ impl DataPage for AddressBookPage {
                     born: of_card(|contact| contact.born_on.clone()),
                     age: of_card(|contact| contact.age.clone()),
                     close_icon: XMARK,
-                }),
+                })
+                .handle(CARD_DIALOG),
         })
     }
 }

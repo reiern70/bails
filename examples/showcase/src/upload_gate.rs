@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Kept;
 use crate::captcha::{self, CaptchaImage, CaptchaParams};
-use crate::frame::{Framed, text, text_with};
+use crate::frame::{Framed, UPLOAD_GATE, text, text_with};
 
 /// The path the pieces of the resumable uploads are sent to.
 pub const RESUMABLE_UPLOADS: &str = "/resumable-uploads";
@@ -165,7 +165,7 @@ pub fn another<S: Framed>(state: &mut S, cx: &mut EventContext<'_>) {
     let gate = &mut state.frame_mut().gate;
     gate.renew();
     gate.error = None;
-    cx.add("upload_gate");
+    cx.add(&UPLOAD_GATE);
 }
 
 /// Answers the letters: right, the session may send files and the panel goes; wrong, or blocked after too many
@@ -191,7 +191,7 @@ pub fn answer<S: Framed>(state: &mut S, cx: &mut EventContext<'_>) {
         gate.error = Some(text("captcha-letters-wrong"));
     }
     gate.renew();
-    cx.add("upload_gate");
+    cx.add(&UPLOAD_GATE);
 }
 
 #[cfg(test)]

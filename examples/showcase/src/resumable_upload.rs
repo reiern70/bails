@@ -10,16 +10,19 @@ use std::time::Duration;
 use antilia_widgets::ThrottlePanel;
 use antilia_widgets::upload::{ChunkBody, DiskStore, Owner, Upload, UploadField, UploadId, UploadStore, Uploads};
 use bails::{
-    Args, CheckBox, Component, ComponentExt, Container, Error, ErrorKind, EventContext, Form, Label, Link, ListView,
-    Page, PageContext, Result, SessionKey, template,
+    Args, CheckBox, Component, ComponentExt, Container, Error, ErrorKind, EventContext, Form, Handle, Label, Link,
+    ListView, Page, PageContext, Result, SessionKey, template,
 };
 use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, part, text_with};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, part, text_with};
 use crate::upload::sized;
+
+const TRACKED: Handle = Handle::new();
+const RECEIVED: Handle = Handle::new();
 
 #[template("resumable_upload.html")]
 struct ResumableUploadView;
@@ -203,17 +206,17 @@ impl Page for ResumableUploadPage {
                                     && let Err(error) = uploads.discard(&Owner::Session(key), &id)
                                 {
                                     cx.error(error.to_string());
-                                    cx.add("notifications");
+                                    cx.add(&NOTIFICATIONS);
                                 }
                                 state.unfinished = unfinished(uploads, session);
-                                cx.add("tracked");
+                                cx.add(&TRACKED);
                             }),
                         }
                     },
                 ),
                 none: Container::empty().visible_when(|state: &ResumableDemo| state.unfinished.is_empty()),
             })
-            .with_markup_id(),
+            .handle(TRACKED),
             received: Container::new(resumable_upload_view::Received {
                 table: Container::new(resumable_upload_view::received::Table {
                     files: ListView::new(
@@ -243,7 +246,7 @@ impl Page for ResumableUploadPage {
                 .visible_when(|state: &ResumableDemo| !state.receipts.is_empty()),
                 none: Container::empty().visible_when(|state: &ResumableDemo| state.receipts.is_empty()),
             })
-            .with_markup_id(),
+            .handle(RECEIVED),
         })
     }
 }
@@ -280,11 +283,11 @@ fn received(state: &mut ResumableDemo, cx: &mut EventContext<'_>) {
             Err(error) => cx.error(error.to_string()),
         }
         let _ = uploads.store().delete(&id);
-        cx.add("received");
-        cx.add("notifications");
+        cx.add(&RECEIVED);
+        cx.add(&NOTIFICATIONS);
     }
     state.unfinished = unfinished(uploads, cx.page_context().session_key());
-    cx.add("tracked");
+    cx.add(&TRACKED);
 }
 
 /// The SHA-256 of upload `id`'s bytes, in hex.

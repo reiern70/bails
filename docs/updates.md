@@ -19,7 +19,7 @@ The client applies an answer in this order ([the protocol](ajax-protocol.md#answ
 4. `prepend`: the calls made before the updates, while the elements they change are still as they were (#186). The
    updates wait for a promise one returns, as that of an animation (#1604).
 5. `updates`: each element, in order, is morphed into its new HTML.
-6. `focus`: the element the handler asked to focus, `cx.focus("path")`.
+6. `focus`: the element the handler asked to focus, `cx.focus(&name)`.
 7. `append`: the calls made after the updates, `cx.call("name", args)`.
 8. `download`: a file the handler has the browser download (#179).
 
@@ -103,7 +103,7 @@ component's `renderHead` adds script to run after the update. That is what Bails
   `RepeatingView` write theirs (#857).
 - Update the smallest component that changed, not the page's whole body: the less morphed, the less reset.
 - Put markup a script draws or changes into a widget, or start the script again on `Bails.onNodeAdded`.
-- Move the focus with `cx.focus("path")`, not with a script that runs after the answer.
+- Move the focus with `cx.focus(&name)`, not with a script that runs after the answer.
 - Send the fields an update writes again: an event that updates a form sends its fields (a submit, or
   `AjaxAttributes::form_fields()`), so what the user typed reaches the server before the server writes it back.
 - Have markup a script or a library changes, or whose structure changes whole on each update, replaced whole with
@@ -134,7 +134,7 @@ replaced that element, focuses the element with the same id again. `target.focus
 | Inline handlers in the new markup | run | refused by the Content Security Policy |
 | Elements a script draws | `/dom/node/added` starts the script again | widgets: left alone, or replaced whole when their version changes |
 | `/dom/node/removing`, `/dom/node/added` | for each replaced element | for each element removed and added, and for each widget replaced |
-| Focus another element | `target.focusComponent(c)` | `cx.focus("path")` |
+| Focus another element | `target.focusComponent(c)` | `cx.focus(&name)` |
 
 Morphing is what libraries such as idiomorph and morphdom do for htmx, Turbo and Phoenix LiveView, for the same
 reason: a server that renders HTML can update a page without the page forgetting what the user was doing in it.

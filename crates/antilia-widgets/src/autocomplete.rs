@@ -1403,19 +1403,20 @@ impl<L, P, A, K, C> Autocomplete<L, P, A, K, C> {
     /// #     fn choice<'a>(&'a self, _: &'a str, _: &'a S, _: &'a PageContext<'_>) -> BoxFuture<'a, Option<Customer>> { Box::pin(async { None }) }
     /// # }
     /// use antilia_widgets::{Autocomplete, AutocompleteAction};
-    /// use bails::{EventContext, TrustedHtml, lens};
+    /// use bails::{EventContext, Handle, TrustedHtml, lens};
     ///
     /// struct Invoice {
     ///     customer: Option<Customer>,
     ///     written: Vec<Customer>,
     /// }
     ///
+    /// let written = Handle::new(); // Given to the list of those written to.
     /// let customer = Autocomplete::new(lens!(Invoice => customer), Customers)
     ///     .row(TrustedHtml::trust("{{@labelMatch}} <small>{{city}}</small>"))
     ///     .action(AutocompleteAction::new("mail", TrustedHtml::trust("✉")).label("Write to {0}"))
-    ///     .on_action(|invoice: &mut Invoice, _action: &str, customer, cx: &mut EventContext<'_>| {
+    ///     .on_action(move |invoice: &mut Invoice, _action: &str, customer, cx: &mut EventContext<'_>| {
     ///         invoice.written.push(customer);
-    ///         cx.add("written");
+    ///         cx.add(&written);
     ///     });
     /// # fn of<C: bails::Component<Invoice>>(_: C) {}
     /// # of(customer);
@@ -1792,15 +1793,16 @@ const PICK_EVENT: &str = "change";
 /// #     fn choice<'a>(&'a self, _: &'a str, _: &'a S, _: &'a PageContext<'_>) -> BoxFuture<'a, Option<Customer>> { Box::pin(async { None }) }
 /// # }
 /// use antilia_widgets::FindAutocomplete;
-/// use bails::EventContext;
+/// use bails::{EventContext, Handle};
 ///
 /// struct Mailing {
 ///     recipients: Vec<Customer>,
 /// }
 ///
-/// let find = FindAutocomplete::new(Customers, |mailing: &mut Mailing, customer, cx: &mut EventContext<'_>| {
+/// let recipients = Handle::new(); // Given to the list of recipients.
+/// let find = FindAutocomplete::new(Customers, move |mailing: &mut Mailing, customer, cx: &mut EventContext<'_>| {
 ///     mailing.recipients.push(customer);
-///     cx.add("recipients");
+///     cx.add(&recipients);
 /// });
 /// # fn of<C: bails::Component<Mailing>>(_: C) {}
 /// # of(find);

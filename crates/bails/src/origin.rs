@@ -193,6 +193,29 @@ mod tests {
     }
 
     #[test]
+    fn a_forwarded_host_the_headers_disagree_on_is_not_read() {
+        let https = Https::host("app.example").behind_proxy(["127.0.0.1".parse::<IpAddr>().expect("an address")]);
+        let origin = |plain: &str, standard: &str| {
+            let headers = [
+                ("host", "10.0.0.5:8080"),
+                ("x-forwarded-host", plain),
+                ("forwarded", standard),
+            ];
+            origin_of(&request("/x", "127.0.0.1:4000", &headers), None, Some(&https), true)
+        };
+        let own = Some("https://10.0.0.5:8080");
+        assert_eq!(origin("evil.example", "host=app.example;proto=https").as_deref(), own);
+        assert_eq!(origin("app.example", "host=evil.example").as_deref(), own);
+        for standard in ["host=\"App.example\"", "for=1.2.3.4;proto=https"] {
+            assert_eq!(
+                origin("app.example", standard).as_deref(),
+                Some("https://app.example"),
+                "{standard}"
+            );
+        }
+    }
+
+    #[test]
     fn a_path_becomes_a_full_url() {
         let mut extensions = Extensions::new();
         assert_eq!(full_url(&extensions, "/files/a.json"), "/files/a.json");

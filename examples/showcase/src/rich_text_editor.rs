@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Kept;
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text, text_with};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, text, text_with};
 use crate::rich_text_files::{
     ATTACHMENT_MAX_COUNT, ATTACHMENT_MAX_SIZE, IMAGE_MAX_COUNT, IMAGE_MAX_DIMENSIONS, IMAGE_MAX_SIZE, files_of,
     new_visitor,
@@ -37,7 +37,7 @@ use crate::rich_text_writing;
 struct RichTextEditorView;
 
 /// The form of the article's editor, which the options render again.
-const EDITOR_FORM: &str = "cases:article_case:editor_form";
+const EDITOR_FORM: Handle = Handle::new();
 
 /// The editors of the article, the notes and the writing.
 const ARTICLE_EDITOR: Handle = Handle::new();
@@ -45,43 +45,43 @@ const NOTES_EDITOR: Handle = Handle::new();
 const WRITING_EDITOR: Handle = Handle::new();
 
 /// What the server heard last.
-const HEARD: &str = "cases:article_case:editor_form:heard";
+const HEARD: Handle = Handle::new();
 
 /// What the server knows of the article.
-const KNOWN: &str = "cases:article_case:known";
+const KNOWN: Handle = Handle::new();
 
 /// The text the server heard selected in the article.
-const SELECTION: &str = "cases:article_case:selection";
+const SELECTION: Handle = Handle::new();
 
 /// The article as a page shows it, and the HTML kept.
-const SAVED: &str = "cases:article_case:saved";
+const SAVED: Handle = Handle::new();
 
 /// The Rust making the toolbar.
-const TOOLBAR_RUST: &str = "cases:article_case:toolbar_rust";
+const TOOLBAR_RUST: Handle = Handle::new();
 
 /// The check boxes of the tools, shown for the toolbar chosen tool by tool.
-const CHOOSER: &str = "cases:article_case:controls:chooser";
+const CHOOSER: Handle = Handle::new();
 
 /// The texts as saved.
-const VIEWS: &str = "cases:view_case";
+const VIEWS: Handle = Handle::new();
 
 /// What the notes' status says.
-const NOTES_STATUS: &str = "cases:notes_case:notes_form:status";
+const NOTES_STATUS: Handle = Handle::new();
 
 /// The Markdown of the notes the server keeps.
-const NOTES_KEPT: &str = "cases:notes_case:kept";
+const NOTES_KEPT: Handle = Handle::new();
 
 /// The HTML from anywhere, cleaned.
-const CLEANED: &str = "cases:cleaning_case:cleaned";
+const CLEANED: Handle = Handle::new();
 
 /// The editor of the cleaning's modes.
-const MODES_EDITOR: &str = "cases:cleaning_case:modes_form:editor";
+const MODES_EDITOR: Handle = Handle::new();
 
 /// The form of the editor of the cleaning's modes.
-const MODES_FORM: &str = "cases:cleaning_case:modes_form";
+const MODES_FORM: Handle = Handle::new();
 
 /// What the server kept of the text of that editor.
-const MODES_KEPT: &str = "cases:cleaning_case:kept";
+const MODES_KEPT: Handle = Handle::new();
 
 /// The most characters of HTML the article takes, so that it fits in the page's state.
 const MOST_CHARACTERS: usize = 20_000;
@@ -107,13 +107,13 @@ const COMPACT: &[&[RichTextTool]] = &[
 const CLEANINGS: [&str; 3] = ["silent", "report", "reject"];
 
 /// The form of the writing case, whose editor the controls render again.
-const WRITING_FORM: &str = "cases:writing_case:writing_form";
+const WRITING_FORM: Handle = Handle::new();
 
 /// What the server says of the writing as it was saved.
-const WRITING_STATUS: &str = "cases:writing_case:writing_form:status";
+const WRITING_STATUS: Handle = Handle::new();
 
 /// The writing as the server keeps it, and its mentions.
-const WRITING_KEPT: &str = "cases:writing_case:kept";
+const WRITING_KEPT: Handle = Handle::new();
 
 /// The browser's spell checks: as it does, on and off.
 const SPELLCHECKS: [&str; 3] = ["browser", "on", "off"];
@@ -661,8 +661,8 @@ fn keep(state: &RichTextDemo, cx: &mut EventContext<'_>) {
 fn hear(state: &mut RichTextDemo, heard: Heard, cx: &mut EventContext<'_>) {
     keep(state, cx);
     state.heard = Some(heard);
-    cx.add(HEARD);
-    cx.add(KNOWN);
+    cx.add(&HEARD);
+    cx.add(&KNOWN);
 }
 
 /// Keeps the article as the user types, moves the cursor, scrolls or resizes it, saying a size given.
@@ -674,11 +674,11 @@ fn changed(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
         .unwrap_or_default();
     if state.state.selected != before.selected {
         state.selection = Some(shown_selection(&state.state.selected));
-        cx.add(SELECTION);
+        cx.add(&SELECTION);
     }
     if state.state.size == before.size {
         keep(state, cx);
-        cx.add(KNOWN);
+        cx.add(&KNOWN);
     } else {
         let size = state.state.size;
         hear(state, Heard::Resize(size), cx);
@@ -697,8 +697,8 @@ fn save(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
     }
     RichTextEditorAt::new(&ARTICLE_EDITOR).saved(cx, &state.saved);
     hear(state, Heard::Save, cx);
-    cx.add(SAVED);
-    cx.add(VIEWS);
+    cx.add(&SAVED);
+    cx.add(&VIEWS);
 }
 
 /// Keeps the notes in the session as the user left them.
@@ -713,7 +713,7 @@ fn keep_notes(state: &RichTextDemo, cx: &mut EventContext<'_>) {
 /// Keeps the notes as the user types, showing the Markdown the server keeps.
 fn notes_changed(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
     keep_notes(state, cx);
-    cx.add(NOTES_KEPT);
+    cx.add(&NOTES_KEPT);
 }
 
 /// Saves the notes, saying so.
@@ -729,9 +729,9 @@ fn save_notes(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
             .clone_from(&state.notes);
     }
     RichTextEditorAt::new(&NOTES_EDITOR).saved(cx, &state.notes_saved);
-    cx.add(NOTES_STATUS);
-    cx.add(NOTES_KEPT);
-    cx.add(VIEWS);
+    cx.add(&NOTES_STATUS);
+    cx.add(&NOTES_KEPT);
+    cx.add(&VIEWS);
 }
 
 /// Keeps the writing in the session as the user left it.
@@ -746,7 +746,7 @@ fn keep_writing(state: &RichTextDemo, cx: &mut EventContext<'_>) {
 /// Keeps the writing as the user types, showing it as a page does and the mentions the server reads.
 fn writing_changed(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
     keep_writing(state, cx);
-    cx.add(WRITING_KEPT);
+    cx.add(&WRITING_KEPT);
 }
 
 /// Saves the writing, saying so.
@@ -761,9 +761,9 @@ fn save_writing(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
             .clone_from(&state.writing);
     }
     RichTextEditorAt::new(&WRITING_EDITOR).saved(cx, &state.writing_saved);
-    cx.add(WRITING_STATUS);
-    cx.add(WRITING_KEPT);
-    cx.add(VIEWS);
+    cx.add(&WRITING_STATUS);
+    cx.add(&WRITING_KEPT);
+    cx.add(&VIEWS);
 }
 
 /// Renders the editor again with the toolbar chosen; the one tool by tool starts with the tools of the one before.
@@ -780,12 +780,12 @@ fn toolbar_chosen(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
 
 /// Renders the editor again with the options chosen, and what depends on them.
 fn chosen(_state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
-    cx.add(EDITOR_FORM);
-    cx.add(KNOWN);
-    cx.add(TOOLBAR_RUST);
-    cx.add(CHOOSER);
-    cx.add(SAVED);
-    cx.add(VIEWS);
+    cx.add(&EDITOR_FORM);
+    cx.add(&KNOWN);
+    cx.add(&TOOLBAR_RUST);
+    cx.add(&CHOOSER);
+    cx.add(&SAVED);
+    cx.add(&VIEWS);
 }
 
 /// Tells what the server's cleaning took away from the text of the editor of the modes.
@@ -807,7 +807,7 @@ const MOST_HEADINGS: usize = 50;
 const MOST_HEADING: usize = 200;
 
 /// The path of the outline the server heard.
-const OUTLINE: &str = "cases:article_case:outline";
+const OUTLINE: Handle = Handle::new();
 
 /// The icon of the tool of the keys: a key.
 const KEY_ICON: &str =
@@ -845,7 +845,7 @@ fn outline_heard(state: &mut RichTextDemo, cx: &mut EventContext<'_>, value: &se
         .collect();
     if let Some(headings) = headings.filter(|headings| headings.len() <= MOST_HEADINGS) {
         state.outline = Some(headings);
-        cx.add(OUTLINE);
+        cx.add(&OUTLINE);
     }
 }
 
@@ -990,12 +990,13 @@ impl Page for RichTextEditorPage {
                                 .on_update("change", chosen),
                             })
                             .visible_when(|state: &RichTextDemo| state.toolbar == CHOSEN)
-                            .with_placeholder(),
+                            .with_placeholder()
+                            .handle(CHOOSER),
                         }),
                         toolbar_rust: Container::new(rich_text_editor_view::cases::article_case::ToolbarRust {
                             rust: Label::new(|state: &RichTextDemo| rust_of(&state.toolbar())),
                         })
-                        .with_markup_id(),
+                        .handle(TOOLBAR_RUST),
                         editor_form: Form::new(rich_text_editor_view::cases::article_case::EditorForm {
                             editor: RichTextEditor::new(
                                 bails::lens!(RichTextDemo => text),
@@ -1022,18 +1023,18 @@ impl Page for RichTextEditorPage {
                             .handle(ARTICLE_EDITOR),
                             save: Button::new(save)
                                 .drawn_as_button(|_: &RichTextDemo| small("rich-text-save", ButtonVariant::Primary)),
-                            heard: Label::new(RichTextDemo::heard).with_markup_id(),
+                            heard: Label::new(RichTextDemo::heard).handle(HEARD),
                         })
-                        .with_markup_id(),
-                        known: Label::new(RichTextDemo::known).with_markup_id(),
-                        selection: Label::new(RichTextDemo::selection_heard).with_markup_id(),
-                        outline: Label::new(RichTextDemo::outline_heard).with_markup_id(),
+                        .handle(EDITOR_FORM),
+                        known: Label::new(RichTextDemo::known).handle(KNOWN),
+                        selection: Label::new(RichTextDemo::selection_heard).handle(SELECTION),
+                        outline: Label::new(RichTextDemo::outline_heard).handle(OUTLINE),
                         saved: Container::new(rich_text_editor_view::cases::article_case::Saved {
                             view: RichTextView::new(|state: &RichTextDemo| state.saved.clone(), policy.clone())
                                 .highlighted(),
                             html: Label::new(|state: &RichTextDemo| state.saved.clone()),
                         })
-                        .with_markup_id(),
+                        .handle(SAVED),
                     }),
                     notes_case: Container::new(rich_text_editor_view::cases::NotesCase {
                         notes_form: Form::new(rich_text_editor_view::cases::notes_case::NotesForm {
@@ -1066,18 +1067,18 @@ impl Page for RichTextEditorPage {
                                     "rich-text-notes-start"
                                 })
                             })
-                            .with_markup_id(),
+                            .handle(NOTES_STATUS),
                         }),
                         kept: Container::new(rich_text_editor_view::cases::notes_case::Kept {
                             markdown: Label::new(|state: &RichTextDemo| state.notes.clone()),
                         })
-                        .with_markup_id(),
+                        .handle(NOTES_KEPT),
                     }),
                     cleaning_case: Container::new(rich_text_editor_view::cases::CleaningCase {
                         cleaning_form: Form::new(rich_text_editor_view::cases::cleaning_case::CleaningForm {
                             unsafe_html: TextArea::new(bails::lens!(RichTextDemo => unsafe_html))
                                 .max_length(MOST_UNSAFE),
-                            clean: Button::new(|_: &mut RichTextDemo, cx: &mut EventContext<'_>| cx.add(CLEANED))
+                            clean: Button::new(|_: &mut RichTextDemo, cx: &mut EventContext<'_>| cx.add(&CLEANED))
                                 .drawn_as_button(|_: &RichTextDemo| small("rich-text-clean", ButtonVariant::Primary)),
                         }),
                         cleaned: Container::new(rich_text_editor_view::cases::cleaning_case::Cleaned {
@@ -1089,7 +1090,7 @@ impl Page for RichTextEditorPage {
                                 RichTextPolicy::all(),
                             ),
                         })
-                        .with_markup_id(),
+                        .handle(CLEANED),
                         modes_form: Form::new(rich_text_editor_view::cases::cleaning_case::ModesForm {
                             cleaning: RadioChoice::new(bails::lens!(RichTextDemo => cleaning), |_: &RichTextDemo| {
                                 CLEANINGS.map(str::to_owned).to_vec()
@@ -1103,7 +1104,7 @@ impl Page for RichTextEditorPage {
                             paste_notice: CheckBox::new(bails::lens!(RichTextDemo => paste_notice)).on_update(
                                 "change",
                                 |_: &mut RichTextDemo, cx: &mut EventContext<'_>| {
-                                    cx.add(MODES_EDITOR);
+                                    cx.add(&MODES_EDITOR);
                                 },
                             ),
                             editor: RichTextEditor::new(
@@ -1118,7 +1119,8 @@ impl Page for RichTextEditorPage {
                                 |_: &mut RichTextDemo, cx: &mut EventContext<'_>, report: &CleaningReport| {
                                     removed(cx, report);
                                 },
-                            ),
+                            )
+                            .handle(MODES_EDITOR),
                             send: Button::new(sent)
                                 .drawn_as_button(|_: &RichTextDemo| small("rich-text-send", ButtonVariant::Primary)),
                             send_unsafe: Button::new(sent).drawn_as_button(|_: &RichTextDemo| {
@@ -1126,14 +1128,14 @@ impl Page for RichTextEditorPage {
                             }),
                         })
                         .on_error(|_: &mut RichTextDemo, cx: &mut EventContext<'_>| {
-                            cx.add(MODES_FORM);
-                            cx.add("notifications");
+                            cx.add(&MODES_FORM);
+                            cx.add(&NOTIFICATIONS);
                         })
-                        .with_markup_id(),
+                        .handle(MODES_FORM),
                         kept: Container::new(rich_text_editor_view::cases::cleaning_case::Kept {
                             html: Label::new(|state: &RichTextDemo| state.sent.clone()),
                         })
-                        .with_markup_id(),
+                        .handle(MODES_KEPT),
                     }),
                     writing_case: Container::new(rich_text_editor_view::cases::WritingCase {
                         writing_controls: Form::new(rich_text_editor_view::cases::writing_case::WritingControls {
@@ -1174,9 +1176,9 @@ impl Page for RichTextEditorPage {
                                     "rich-text-writing-start"
                                 })
                             })
-                            .with_markup_id(),
+                            .handle(WRITING_STATUS),
                         })
-                        .with_markup_id(),
+                        .handle(WRITING_FORM),
                         kept: Container::new(rich_text_editor_view::cases::writing_case::Kept {
                             view: RichTextView::new(
                                 |state: &RichTextDemo| state.writing.clone(),
@@ -1184,7 +1186,7 @@ impl Page for RichTextEditorPage {
                             ),
                             mentions: Label::new(RichTextDemo::mentions),
                         })
-                        .with_markup_id(),
+                        .handle(WRITING_KEPT),
                     }),
                     view_case: Container::new(rich_text_editor_view::cases::ViewCase {
                         article_view: RichTextView::new(|state: &RichTextDemo| state.saved.clone(), policy)
@@ -1196,7 +1198,7 @@ impl Page for RichTextEditorPage {
                             RichTextDemo::default().writing_options().policy(),
                         ),
                     })
-                    .with_markup_id(),
+                    .handle(VIEWS),
                 }),
         })
     }
@@ -1215,8 +1217,8 @@ fn sent(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
         removed(cx, &report);
     }
     state.sent_state.reset();
-    cx.add(MODES_FORM);
-    cx.add(MODES_KEPT);
+    cx.add(&MODES_FORM);
+    cx.add(&MODES_KEPT);
 }
 
 /// A choice of the writing case among `keys`, each said by its text, rendering the editor again as it changes.
@@ -1233,6 +1235,6 @@ where
     ))
     .required()
     .on_update("change", |_: &mut RichTextDemo, cx: &mut EventContext<'_>| {
-        cx.add(WRITING_FORM)
+        cx.add(&WRITING_FORM)
     })
 }

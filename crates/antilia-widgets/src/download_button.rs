@@ -13,17 +13,19 @@ use crate::{ButtonExt, ButtonOptions, DrawnAsButton};
 ///
 /// ```
 /// use antilia_widgets::{ButtonOptions, DownloadButton, font_awesome};
-/// use bails::Download;
+/// use bails::{Download, Handle};
 ///
 /// struct Orders { exported: bool }
 ///
+/// // Given to the table and the feedback panel.
+/// let (table, feedback) = (Handle::new(), Handle::new());
 /// let export = DownloadButton::new(
 ///     |_: &Orders| ButtonOptions::new("Export").icon(font_awesome::DOWNLOAD),
-///     |_: &mut Orders, _| Download::resource("table", "csv"),
+///     move |_: &mut Orders, _| Download::resource(&table, "csv"),
 /// )
 /// .on_success(|orders, _| orders.exported = true)
 /// .on_failure(|_, cx, failure| cx.error(format!("The export failed: {}", failure.text())))
-/// .on_completed(|_, cx| cx.add("feedback"));
+/// .on_completed(move |_, cx| cx.add(&feedback));
 /// # let _ = export;
 /// ```
 ///

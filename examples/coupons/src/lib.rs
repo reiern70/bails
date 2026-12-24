@@ -17,11 +17,14 @@ use antilia_widgets::{Clipboard, Theme, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
-    App, AppBuilder, Child, Children, Component, ComponentExt, Container, Head, Label, Link, ListView, Markup, Mode,
-    Page, PageContext, RenderContext, Result, Texts, WithChildren, lens, template,
+    App, AppBuilder, Child, Children, Component, ComponentExt, Container, Handle, Head, Label, Link, ListView, Markup,
+    Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt, SiteLook};
+
+const CODES: Handle = Handle::new();
+const PAGE: Handle = Handle::new();
 
 #[template("page.html")]
 struct PageView;
@@ -84,19 +87,19 @@ impl Page for CouponsPage {
                             copy: Clipboard::copying(move |_: &Coupons| code(n)),
                             remove: Link::new(move |coupons: &mut Coupons, cx| {
                                 coupons.codes.retain(|&other| other != n);
-                                cx.add("page:codes");
+                                cx.add(&CODES);
                             }),
                         },
                     ),
                 })
-                .with_markup_id(),
+                .handle(CODES),
                 add: Link::new(|coupons: &mut Coupons, cx| {
                     coupons.codes.push(coupons.next);
                     coupons.next += 1;
-                    cx.add("page:codes");
+                    cx.add(&CODES);
                 }),
             })
-            .with_markup_id(),
+            .handle(PAGE),
         })
     }
 }
@@ -107,7 +110,7 @@ fn theme(chosen: Theme) -> impl Component<Coupons> {
     let current = chosen.clone();
     Link::new(move |coupons: &mut Coupons, cx| {
         coupons.theme = chosen.clone();
-        cx.add("page");
+        cx.add(&PAGE);
     })
     .enabled_when(move |coupons: &Coupons| coupons.theme != current)
 }

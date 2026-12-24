@@ -12,14 +12,24 @@ use antilia_widgets::{
 };
 use bails::format::{DateTime, TimeStyle};
 use bails::{
-    Args, Button, Component, ComponentExt, Container, EventContext, Form, Label, ListView, Markup, Page, PageContext,
-    RenderContext, Result, TextField, template,
+    Args, Button, Component, ComponentExt, Container, EventContext, Form, Handle, Label, ListView, Markup, Page,
+    PageContext, RenderContext, Result, TextField, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
 use crate::names;
+
+/// The popover the buttons share, and each button that opens it: the one clicked is the nearest to its own event.
+const POPOVER: Handle = Handle::new();
+const ASKED: Handle = Handle::new();
+const RENAME_OPEN: Handle = Handle::new();
+const STATUS: Handle = Handle::new();
+const ASK: Handle = Handle::new();
+const RENAME: Handle = Handle::new();
+const PROJECT_NAME: Handle = Handle::new();
+const GALLERY: Handle = Handle::new();
 
 #[template("popovers.html")]
 struct PopoversView;
@@ -266,19 +276,19 @@ fn side_and_alignment(placement: PopoverPlacement) -> (&'static str, &'static st
     (side, alignment)
 }
 
-/// Opens the popover of `state` at `path` pointing at `trigger`, or closes it when it points there already.
-fn toggle(state: &mut PopoverState, cx: &mut EventContext<'_>, path: &str, trigger: String) {
-    if state.trigger() == Some(trigger.as_str()) {
-        state.close(cx, path);
+/// Opens the popover of `state` that carries `popover` pointing at `trigger`, or closes it when it points there already.
+fn toggle(state: &mut PopoverState, cx: &mut EventContext<'_>, popover: &Handle, trigger: &Handle) {
+    if state.is_open_at(cx, trigger) {
+        state.close(cx, popover);
     } else {
-        state.open(cx, path, trigger);
+        state.open(cx, popover, trigger);
     }
 }
 
-/// Opens the popover the buttons share at the button at `path`, telling `told`.
-fn tell(popovers: &mut Popovers, cx: &mut EventContext<'_>, path: &str, told: Told) {
+/// Opens the popover the buttons share at the button clicked, telling `told`.
+fn tell(popovers: &mut Popovers, cx: &mut EventContext<'_>, told: Told) {
     popovers.told = told;
-    toggle(&mut popovers.popover, cx, "popover", format!("bails-{path}"));
+    toggle(&mut popovers.popover, cx, &POPOVER, &ASKED);
 }
 
 /// A small button of an icon alone, labelled `label`.
@@ -445,12 +455,11 @@ impl Page for PopoversPage {
                                         move |_: &Popovers| format!("popovers-demo__place popovers-demo__place--{key}"),
                                         " ",
                                     )
-                                    .with_markup_id()
+                                    .handle(ASKED)
                                     .on(
                                         "click",
                                         move |popovers: &mut Popovers, cx| {
-                                            let path = format!("cases:placements_case:placements:{key}:button");
-                                            tell(popovers, cx, &path, Told::Placement(placement));
+                                            tell(popovers, cx, Told::Placement(placement));
                                         },
                                     ),
                                 }
@@ -485,47 +494,36 @@ impl Page for PopoversPage {
                                         open_it: WidgetButton::new(|_: &Popovers| {
                                             ButtonOptions::new(text("popovers-try")).size(ButtonSize::Small)
                                         })
-                                        .with_markup_id()
+                                        .handle(ASKED)
                                         .on(
                                             "click",
                                             move |popovers: &mut Popovers, cx| {
-                                                let path = format!("cases:gallery_case:gallery:designs:{key}:open_it");
-                                                tell(popovers, cx, &path, Told::Design(design));
+                                                tell(popovers, cx, Told::Design(design));
                                             },
                                         ),
                                     }
                                 },
                             ),
                         })
-                        .with_markup_id(),
+                        .handle(GALLERY),
                     }),
                     rich_case: Container::new(popovers_view::cases::RichCase {
                         ask: WidgetButton::new(|_: &Popovers| {
                             ButtonOptions::new(text("popovers-ask")).icon(font_awesome::SERVER)
                         })
-                        .with_markup_id()
+                        .handle(ASK)
                         .on("click", |popovers: &mut Popovers, cx| {
-                            toggle(
-                                &mut popovers.status,
-                                cx,
-                                "status",
-                                "bails-cases:rich_case:ask".to_owned(),
-                            );
+                            toggle(&mut popovers.status, cx, &STATUS, &ASK);
                         }),
-                        project: Label::new(|popovers: &Popovers| popovers.project.clone()).with_markup_id(),
+                        project: Label::new(|popovers: &Popovers| popovers.project.clone()).handle(PROJECT_NAME),
                         rename_open: WidgetButton::new(|_: &Popovers| {
                             icon_button(text("popovers-rename"), font_awesome::PEN_TO_SQUARE)
                         })
-                        .with_markup_id()
+                        .handle(RENAME_OPEN)
                         .on("click", |popovers: &mut Popovers, cx| {
                             popovers.name = popovers.project.clone();
                             popovers.name_missing = false;
-                            toggle(
-                                &mut popovers.rename,
-                                cx,
-                                "rename",
-                                "bails-cases:rich_case:rename_open".to_owned(),
-                            );
+                            toggle(&mut popovers.rename, cx, &RENAME, &RENAME_OPEN);
                         }),
                     }),
                     fields_case: Container::new(popovers_view::cases::FieldsCase {
@@ -549,11 +547,10 @@ impl Page for PopoversPage {
                                         font_awesome::CIRCLE_QUESTION,
                                     )
                                 })
-                                .with_markup_id()
+                                .handle(ASKED)
                                 .on("click", move |popovers: &mut Popovers, cx| {
                                     let place = FIELDS.iter().position(|each| *each == field).unwrap_or_default();
-                                    let path = format!("cases:fields_case:fields:{field}:help");
-                                    tell(popovers, cx, &path, Told::Field(place));
+                                    tell(popovers, cx, Told::Field(place));
                                 }),
                             },
                         ),
@@ -576,12 +573,11 @@ impl Page for PopoversPage {
                                             font_awesome::CIRCLE_INFO,
                                         )
                                     })
-                                    .with_markup_id()
+                                    .handle(ASKED)
                                     .on(
                                         "click",
                                         move |popovers: &mut Popovers, cx| {
-                                            let path = format!("cases:table_case:countries:{place}:about");
-                                            tell(popovers, cx, &path, Told::Country(place));
+                                            tell(popovers, cx, Told::Country(place));
                                         },
                                     ),
                                 }
@@ -589,7 +585,7 @@ impl Page for PopoversPage {
                         ),
                     }),
                 }),
-            popover: Popover::new(bails::lens!(Popovers => popover), Popovers::options).with_markup_id(),
+            popover: Popover::new(bails::lens!(Popovers => popover), Popovers::options).handle(POPOVER),
             status: Popover::new(bails::lens!(Popovers => status), |_: &Popovers| {
                 PopoverOptions::new()
                     .title(text("popovers-status-title"))
@@ -613,7 +609,7 @@ impl Page for PopoversPage {
                     },
                 ),
             })
-            .with_markup_id(),
+            .handle(STATUS),
             rename: Popover::new(bails::lens!(Popovers => rename), |_: &Popovers| {
                 PopoverOptions::new()
                     .title(text("popovers-rename"))
@@ -635,24 +631,24 @@ impl Page for PopoversPage {
                         let name = popovers.name.trim();
                         if name.is_empty() {
                             popovers.name_missing = true;
-                            cx.add("rename");
+                            cx.add(&RENAME);
                             return;
                         }
                         popovers.project = name.chars().take(NAME_LENGTH).collect();
                         popovers.name_missing = false;
-                        popovers.rename.close(cx, "rename");
-                        cx.add("cases:rich_case:project");
+                        popovers.rename.close(cx, &RENAME);
+                        cx.add(&PROJECT_NAME);
                     }),
-                    cancel: Button::new(|popovers: &mut Popovers, cx| popovers.rename.close(cx, "rename"))
+                    cancel: Button::new(|popovers: &mut Popovers, cx| popovers.rename.close(cx, &RENAME))
                         .skip_validation(),
                 }),
             })
-            .with_markup_id(),
+            .handle(RENAME),
         })
     }
 }
 
 /// Draws the gallery again in what was chosen.
 fn gallery_changed(_: &mut Popovers, cx: &mut EventContext<'_>) {
-    cx.add("cases:gallery_case:gallery");
+    cx.add(&GALLERY);
 }

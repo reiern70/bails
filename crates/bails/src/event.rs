@@ -1584,9 +1584,12 @@ impl<'r> EventContext<'r> {
     /// the first's. See [`download`](crate::download).
     ///
     /// ```
-    /// # use bails::{Download, EventContext, Result};
+    /// # use bails::{Download, EventContext, Handle, Result};
+    /// /// The table of the orders, which has the resource.
+    /// const ORDERS: Handle = Handle::new();
+    ///
     /// fn export(cx: &mut EventContext<'_>) -> Result<()> {
-    ///     cx.download(Download::resource("orders", "csv").param("year", "2026"))
+    ///     cx.download(Download::resource(&ORDERS, "csv").param("year", "2026"))
     /// }
     /// ```
     ///

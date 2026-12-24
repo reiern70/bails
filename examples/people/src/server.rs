@@ -8,13 +8,15 @@
 
 use bails::table::{DataTable, LinkColumn, PropertyColumn, TableRows, TableState, TextFilter, Toolbar};
 use bails::{
-    Component, ComponentExt, DataPage, Head, InState, Label, Loaded, Markup, PageContext, RenderContext, Result, lens,
-    template,
+    Component, ComponentExt, DataPage, Handle, Head, InState, Label, Loaded, Markup, PageContext, RenderContext,
+    Result, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{Everyone, Person};
 use site_bar::SiteBar;
+
+const GREETED: Handle = Handle::new();
 
 #[template("table.html")]
 struct TableView;
@@ -69,7 +71,7 @@ impl DataPage for TablePage {
             .column(
                 LinkColumn::new("greet", |page: &mut View, person: &Person, cx| {
                     page.greeted = Some(person.name.clone());
-                    cx.add("greeted");
+                    cx.add(&GREETED);
                 })
                 .header("actions")
                 .text("greet")
@@ -81,7 +83,7 @@ impl DataPage for TablePage {
             site_bar: SiteBar::new(),
             look: Look,
             form: bails::Form::new(table_view::Form { people }),
-            greeted: Label::new(|page: &View| crate::greeted(page.greeted.as_deref())).with_markup_id(),
+            greeted: Label::new(|page: &View| crate::greeted(page.greeted.as_deref())).handle(GREETED),
         })
     }
 }

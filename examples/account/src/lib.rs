@@ -19,11 +19,14 @@ use antilia_widgets::wizard::WizardState;
 use antilia_widgets::{Tabs, WidgetTextsExt, WidgetsExt, Wizard};
 use bails::form::{FormTextsExt, Length, ValidationError};
 use bails::{
-    App, AppBuilder, CheckBox, Component, ComponentExt, Container, Label, Link, ListView, Mode, Page, PageContext,
-    Result, TextArea, TextField, Texts, lens, template,
+    App, AppBuilder, CheckBox, Component, ComponentExt, Container, Handle, Label, Link, ListView, Mode, Page,
+    PageContext, Result, TextArea, TextField, Texts, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
+
+const PLAN: Handle = Handle::new();
+const TEAM: Handle = Handle::new();
 
 #[template("page.html")]
 struct PageView;
@@ -113,10 +116,11 @@ impl Page for AccountPage {
                                 what: "Pro".into(),
                                 amount: "12.00".into(),
                             });
-                            cx.add("tabs:plan");
+                            cx.add(&PLAN);
                         })
                         .visible_when(|account: &Account| account.plan == "Free"),
-                    }),
+                    })
+                    .handle(PLAN),
                     invoices: Container::new(page_view::tabs::Invoices {
                         none: Container::empty().visible_when(|account: &Account| account.invoices.is_empty()),
                         rows: ListView::new(
@@ -164,7 +168,7 @@ impl Page for AccountPage {
                                     name: invitation.name,
                                     admin: invitation.admin,
                                 });
-                                cx.add("tabs:team");
+                                cx.add(&TEAM);
                             })
                             .with_children(page_view::tabs::team::Invite {
                                 person: Container::new(page_view::tabs::team::invite::Person {
@@ -194,7 +198,8 @@ impl Page for AccountPage {
                                         .visible_when(|account: &Account| !account.invitation.admin),
                                 }),
                             }),
-                    }),
+                    })
+                    .handle(TEAM),
                 }),
         })
     }

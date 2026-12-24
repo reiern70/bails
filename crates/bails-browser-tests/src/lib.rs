@@ -14,6 +14,9 @@
 //! a headless browser of its own, with a profile of its own, and serves its application on a free port of
 //! `127.0.0.1`; at most four browsers run at once.
 //!
+//! Chrome drops the requests on their way when an address of the machine comes or goes, those to `127.0.0.1` too, so a
+//! container that starts or stops meanwhile can fail any test (#1492): its output then says that the network changed.
+//!
 //! This library is what the tests share: a [`Browser`] and its [`Tab`]s, which click, type and wait as a user does,
 //! and a [`Server`], which serves an Axum router, logs each request with its answer ([`Exchange`]), and holds the Ajax
 //! requests until the test lets them go, so a test sees what the page does while it waits.

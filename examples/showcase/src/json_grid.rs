@@ -14,8 +14,8 @@ use antilia_widgets::table::{
 use antilia_widgets::{Icon, font_awesome};
 use bails::form::ValidationError;
 use bails::{
-    Component, ComponentExt, DataPage, EventContext, Form, Head, InState, Loaded, Markup, PageContext, RenderContext,
-    Result, lens, template,
+    Component, ComponentExt, DataPage, EventContext, Form, Handle, Head, InState, Loaded, Markup, PageContext,
+    RenderContext, Result, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +27,9 @@ use crate::tree_grid::FontAwesomeStyle;
 use crate::user_details;
 use crate::users::{MOST, User, UserRecords, UsersFooter};
 use crate::users_grid;
+
+const USERS: Handle = Handle::new();
+const DETAILS: Handle = Handle::new();
 
 #[template("json_grid.html")]
 struct JsonGridView;
@@ -320,7 +323,7 @@ pub struct Shown {
 type View = Loaded<JsonGrid, Shown>;
 
 impl Settings for JsonGrid {
-    const GRID: &'static str = "users";
+    const GRID: Handle = USERS;
     const COLUMNS_KEY: &'static str = COLUMNS_KEY;
     const JSON: bool = true;
 
@@ -418,11 +421,11 @@ impl DataPage for JsonGridPage {
         })
         .actions_after("number")
         .row_action(JCARD_ACTION, DOWNLOAD, |_: &mut View, user: &User, cx| {
-            users_grid::download_jcard("users", user.id, cx);
+            users_grid::download_jcard(&USERS, user.id, cx);
         })
         .on_edit(|page: &mut View, user: &User, cx| {
             page.shown = Some(user.id);
-            cx.add("details");
+            cx.add(&DETAILS);
         })
         .describe(|user: &User| format!("{} {}", user.first_name, user.last_name))
         .validator(checked);
@@ -447,7 +450,7 @@ impl DataPage for JsonGridPage {
                 "click",
                 |page: &mut View, cx: &mut EventContext<'_>| {
                     page.options.kept.columns().reset(page.users.table_mut(), cx);
-                    cx.add("users");
+                    cx.add(&USERS);
                 },
             ),
             push_rows: grid_options::button("grid-push-rows", font_awesome::ARROW_DOWN_UP_ACROSS_LINE).on(
@@ -456,13 +459,13 @@ impl DataPage for JsonGridPage {
                     progress::push_reversed(page.data().users.rows().iter().map(|user| user.id), cx);
                 },
             ),
-            users,
-            details: user_details::details(|page: &View| page.shown).on_announce(
-                |changed: &Changed<User>, page: &mut View, cx| {
+            users: users.handle(USERS),
+            details: user_details::details(|page: &View| page.shown)
+                .on_announce(|changed: &Changed<User>, page: &mut View, cx| {
                     user_details::follow(&mut page.shown, changed);
-                    cx.add(cx.path().clone());
-                },
-            ),
+                    cx.add_self();
+                })
+                .handle(DETAILS),
         })
     }
 }

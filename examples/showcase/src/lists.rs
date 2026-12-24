@@ -2,14 +2,16 @@
 
 use bails::table::{DataView, GridView, PagingNavigator, TableRows, TableState};
 use bails::{
-    Button, Component, ComponentExt, Constant, Container, DataPage, Form, Head, InState, Label, Link, ListView, Loaded,
-    Markup, PageContext, RenderContext, RepeatingView, Result, TextField, lens, template,
+    Button, Component, ComponentExt, Constant, Container, DataPage, Form, Handle, Head, InState, Label, Link, ListView,
+    Loaded, Markup, PageContext, RenderContext, RepeatingView, Result, TextField, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, text};
 use crate::users::{User, Users};
+
+const SHOPPING: Handle = Handle::new();
 
 #[template("lists.html")]
 struct ListsView;
@@ -120,17 +122,17 @@ impl DataPage for ListsPage {
                         position: Label::new(move |page: &View| page.position(id).map_or(0, |at| at + 1)),
                         up: Link::new(move |page: &mut View, cx| {
                             page.moved(id, true);
-                            cx.add("shopping");
+                            cx.add(&SHOPPING);
                         })
                         .enabled_when(move |page: &View| page.position(id).is_some_and(|at| at > 0)),
                         down: Link::new(move |page: &mut View, cx| {
                             page.moved(id, false);
-                            cx.add("shopping");
+                            cx.add(&SHOPPING);
                         })
                         .enabled_when(move |page: &View| page.position(id).is_some_and(|at| at + 1 < page.items.len())),
                         remove: Link::new(move |page: &mut View, cx| {
                             page.items.retain(|item| item.id != id);
-                            cx.add("shopping");
+                            cx.add(&SHOPPING);
                         }),
                     },
                 ),
@@ -147,17 +149,17 @@ impl DataPage for ListsPage {
                             page.items.push(Item { id, name });
                         } else {
                             cx.error(text("lists-full"));
-                            cx.add("notifications");
+                            cx.add(&NOTIFICATIONS);
                         }
-                        cx.add("shopping");
+                        cx.add(&SHOPPING);
                     }),
                 })
                 .on_error(|_: &mut View, cx| {
-                    cx.add("shopping");
-                    cx.add("notifications");
+                    cx.add(&SHOPPING);
+                    cx.add(&NOTIFICATIONS);
                 }),
             })
-            .with_markup_id(),
+            .handle(SHOPPING),
             days: weekdays(),
             users: Container::new(lists_view::Users {
                 rows: DataView::new(
