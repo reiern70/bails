@@ -1411,6 +1411,97 @@ describe('the queue', () => {
 		expect(server.requests).toHaveLength(1);
 	});
 
+	describe('a call that waited (#1607)', () => {
+		const row = (id: string, more = ''): string => `<button id="${id}" data-bails-on-click="/p?e=${id}.click"${more}>x</button>`;
+		const NAMED = '<form id="f"><input name="n" value="1"></form>';
+
+		/** Clicks `a`, then `b`, then `c`, and answers the first with `answer`; the URLs of the requests sent then. */
+		async function wait(answer: object): Promise<string[]> {
+			click('#a');
+			click('#b');
+			click('#c');
+			server.requests[0].answer(json({ v: 1, state: '7f3a.4', ...answer }));
+			await settle();
+			return server.requests.map(({ url }) => url);
+		}
+
+		test.each([
+			['left the page', { removals: ['b'] }],
+			['is a placeholder', { updates: [{ id: 'b', html: '<button id="b" data-bails-placeholder></button>' }] }],
+			['is disabled', { updates: [{ id: 'b', html: '<button id="b" disabled>x</button>' }] }]
+		])('is not sent when its element %s, and the next one goes', async (_name, answer) => {
+			page(row('a') + row('b') + row('c'));
+			const done: unknown[] = [];
+			client.topics.subscribe(Topic.AJAX_CALL_DONE, (_event, attrs: { c: string }) => done.push(attrs.c));
+			const shown = vi.fn();
+			document.addEventListener('bails:error', shown, { once: true });
+
+			expect(await wait(answer)).toEqual(['/p?e=a.click', '/p?e=c.click']);
+			expect(done).toEqual(['a', 'b']);
+			document.removeEventListener('bails:error', shown);
+			expect(shown).not.toHaveBeenCalled();
+		});
+
+		test('is sent when an update replaced its element by one with its id', async () => {
+			page(row('a') + row('b') + row('c'));
+			const before = document.getElementById('b');
+
+			const sent = await wait({ updates: [{ id: 'b', html: row('b', ' data-bails-replace="1"') }] });
+
+			expect(document.getElementById('b')).not.toBe(before);
+			expect(sent[1]).toBe('/p?e=b.click');
+		});
+
+		test('is sent when the morph kept its element, which has no id', async () => {
+			const list = '<div id="list"><button class="b" data-bails-on-click="/p?e=b.click">x</button></div>';
+			page(row('a') + list);
+
+			click('#a');
+			click('.b');
+			server.requests[0].answer(json({ v: 1, updates: [{ id: 'list', html: list }] }));
+			await settle();
+
+			expect(server.requests).toHaveLength(2);
+		});
+
+		test.each([
+			['left the page', { removals: ['f'] }],
+			['is a placeholder', { updates: [{ id: 'f', html: '<form id="f" data-bails-placeholder></form>' }] }]
+		])('is not sent when the form whose fields it sends %s', async (_name, answer) => {
+			page(row('a') + row('b', ` data-bails-ajax='{"click":{"f":"f"}}'`) + row('c') + NAMED);
+
+			expect(await wait(answer)).toEqual(['/p?e=a.click', '/p?e=c.click']);
+		});
+
+		test('for its throttle is not sent when its element left', async () => {
+			page(row('a') + row('b', ` data-bails-ajax='{"click":{"tr":{"d":100}}}'`));
+
+			click('#b');
+			document.getElementById('b')!.remove();
+			await vi.advanceTimersByTimeAsync(100);
+
+			expect(server.requests).toHaveLength(0);
+		});
+
+		test('of client-info is sent once its element shows again', async () => {
+			const info = '<p id="i" data-bails-on-client-info="/p?e=i.client-info"></p>';
+			page(row('a') + '<p id="i" data-bails-placeholder></p>' + row('b'));
+
+			click('#a');
+			click('#b');
+			server.requests[0].answer(json({ v: 1, updates: [{ id: 'i', html: info }] }));
+			await settle();
+			server.requests[1].answer(json({ v: 1, updates: [{ id: 'i', html: '<p id="i" data-bails-placeholder></p>' }] }));
+			await settle();
+			expect(server.requests).toHaveLength(2);
+			click('#a');
+			server.requests[2].answer(json({ v: 1, updates: [{ id: 'i', html: info }] }));
+			await settle();
+
+			expect(server.requests[3].url).toBe('/p?e=i.client-info');
+		});
+	});
+
 	test('the fields are read when the event happens, the tokens when the request goes', async () => {
 		page(COUNTER);
 
