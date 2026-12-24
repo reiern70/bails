@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html xmlns:wicket="http://wicket.apache.org" lang="en">
+<head>
+<meta charset="utf-8">
+<title>A customer</title>
+</head>
+<body>
+<h1>A customer</h1>
+<div wicket:id="messages"></div>
+<form wicket:id="form">
+<p><label>Name <input type="text" wicket:id="name"></label></p>
+<p><label>Email <input type="email" wicket:id="email"></label></p>
+<p><label>City <select wicket:id="city"></select></label></p>
+<p><label>Credit <input type="number" wicket:id="credit"></label></p>
+<p><button type="submit" wicket:id="save">Save</button> <a wicket:id="back">Back to the customers</a></p>
+</form>
+</body>
+</html>

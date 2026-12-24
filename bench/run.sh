@@ -4,6 +4,7 @@
 #
 #   bench/run.sh [build] [check] [pages] [startup] [latency] [scaling] [memory] [alloc] [profile] [charts]
 #   bench/run.sh [regress] [baseline]
+#   bench/run.sh showcase
 #
 # (all of the first line by default). `regress`, before a release, measures the flows of Bails' big page with one user
 # and the click on a row of a 25-row page with 16 users on 8 cores, and fails when one is worse than in BASELINE
@@ -18,6 +19,10 @@
 # Bails through Redis, and Wicket on two Tomcats that replicate their HTTP sessions; with the requests taking the two
 # servers in turn, and, for Wicket, with sticky sessions too. It counts the bytes that moved between the servers, or
 # between them and Redis. It needs Docker, for Redis, and `ss` (iproute2).
+#
+# `showcase`, which is not among the default steps either, builds everything and runs the steps of bench/showcase.sh,
+# each of which can be named alone: the showcase's pages with PostgreSQL, Wicket on Spring Boot too, open-model loads
+# and the pauses of the collector. It needs Docker.
 #
 # Before each measured run the script samples for 3 seconds how busy each CPU is, while the servers are idle, and waits
 # until the rest of the machine keeps fewer than MAX_LOAD CPUs busy. It then pins the server to the 4 least busy
@@ -81,7 +86,10 @@ DRIVER_ARGS=()
 WORK=$(mktemp -d)
 
 mkdir -p "$OUT"
-trap 'stop; rm -rf "$WORK"' EXIT
+trap 'stop; stop_db; rm -rf "$WORK"' EXIT
+
+# shellcheck source=bench/showcase.sh
+source "$BENCH/showcase.sh"
 
 log() { echo "$(date +%T) $*" >&2; }
 
@@ -195,6 +203,7 @@ build() {
         cp "$CARGO_TARGET_DIR/release/bench-bails" "$CARGO_TARGET_DIR/release/bench-bails-alloc" &&
         cp "$CARGO_TARGET_DIR/release/bench-bails-plain" "$CARGO_TARGET_DIR/release/bench-bails")
     (cd "$BENCH/wicket" && mvn -q -B package)
+    (cd "$BENCH/wicket-spring" && mvn -q -B package)
 }
 
 # Has the driver follow each scenario once on both servers: a page it can no longer follow stops the script here, with
@@ -510,11 +519,13 @@ baseline() {
     echo "bails: $(git -C "$BENCH" rev-parse --short HEAD)"
 } >"$OUT/machine.txt"
 
+[[ $STEPS != showcase ]] ||
+    STEPS="build check statements flows rates limits pauses sessions images flames"
 checked=
 for step in $STEPS; do
     case $step in
         check) checked=1 ;;
-        latency | scaling | memory | alloc | profile) [[ -n $checked ]] || { checked=1 && check; } ;;
+        latency | scaling | memory | alloc | profile | statements | flows | rates | limits | pauses | sessions | flames) [[ -n $checked ]] || { checked=1 && check; } ;;
     esac
     $step
 done

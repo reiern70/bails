@@ -56,7 +56,7 @@ public final class ClusterMain
 			private static final long serialVersionUID = 1L;
 		});
 		context.addServletMappingDecoded("/", "none");
-		filter(context, "timing", new Main.Timing());
+		filter(context, "timing", new Timing());
 		FilterDef wicket = filter(context, "wicket", new WicketFilter());
 		wicket.addInitParameter("applicationClassName", BenchApplication.class.getName());
 		wicket.addInitParameter(WicketFilter.FILTER_MAPPING_PARAM, "/*");
