@@ -104,6 +104,20 @@ impl Resource for Preview {
     }
 }
 
+/// An SVG image with a script in it.
+struct Drawing;
+
+impl Resource for Drawing {
+    type Params = ();
+
+    async fn respond(_params: (), _cx: &ResourceContext<'_>) -> Result<Answer> {
+        Ok(Answer::bytes(
+            "image/svg+xml",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>",
+        ))
+    }
+}
+
 /// An HTML resource with headers of its own, to be shown in a partner's frames.
 struct Widget;
 
@@ -127,6 +141,7 @@ fn builder() -> AppBuilder {
         .mount::<BrokenPage>("/broken")
         .mount_resource::<Report>("/report")
         .mount_resource::<Preview>("/preview")
+        .mount_resource::<Drawing>("/drawing.svg")
         .mount_resource::<Widget>("/widget")
         .websockets()
 }
@@ -381,6 +396,13 @@ async fn resources_carry_those_of_their_kind() {
     let preview = browser.get("/preview").await;
     assert_eq!(preview.body, "<p>preview</p>");
     preview.assert_every_answer_s().assert_html_s();
+
+    let drawing = browser.get("/drawing.svg").await;
+    drawing.assert_every_answer_s();
+    assert_eq!(drawing.header(X_FRAME_OPTIONS.as_str()), Some("SAMEORIGIN"));
+    assert_eq!(drawing.header(OPENER_POLICY), Some("same-origin"));
+    let policy = drawing.header(CONTENT_SECURITY_POLICY.as_str()).unwrap();
+    assert!(policy.contains("; script-src 'self'; "), "{policy}");
 
     let page = browser.get("/counter").await;
     let total = browser
