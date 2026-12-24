@@ -16,7 +16,8 @@ The client applies an answer in this order ([the protocol](ajax-protocol.md#answ
 1. `redirect` or `reload`: the browser leaves or reloads the page, and nothing else is applied.
 2. `state` and `url`: the page's state and address.
 3. `head`: the scripts and style sheets the answer's components bring, which the client waits for.
-4. `prepend`: the calls made before the updates, while the elements they change are still as they were (#186).
+4. `prepend`: the calls made before the updates, while the elements they change are still as they were (#186). The
+   updates wait for a promise one returns, as that of an animation (#1604).
 5. `updates`: each element, in order, is morphed into its new HTML.
 6. `focus`: the element the handler asked to focus, `cx.focus("path")`.
 7. `append`: the calls made after the updates, `cx.call("name", args)`.
