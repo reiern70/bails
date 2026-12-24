@@ -163,6 +163,21 @@ use proc_macro::TokenStream;
 /// element with a `bails:id` do not compile. The element of the attribute form carries an id, so an Ajax update of the
 /// child alone shows or hides it; `<bails:enclosure>` has none, so the update renders the closest component around it.
 ///
+/// # Labels
+///
+/// `bails:for="name"` points a label at the field `name`, at its level, or at a path through ids. A `<bails:label>`
+/// inside it marks the text that names the field (#1583), as Wicket's `<wicket:label>`, so the field's messages say
+/// «First name is required.»:
+///
+/// ```html
+/// <label bails:for="name"><bails:label>First name</bails:label> *</label> <input bails:id="name">
+/// ```
+///
+/// It holds text and `<bails:message>`s, and names the field in the language of each render, by the template's form in
+/// that language, without a variation or a style. Where the field has a label of its own, `ComponentExt::label` or its
+/// text `label`, that is written there instead. An empty one writes what names the field, if anything does. One without
+/// a `bails:for` around it, or with a `bails:id` on the label or between them, does not compile.
+///
 /// # White space
 ///
 /// The text between the tags is written with each run of white space made one newline, when it holds one, or one

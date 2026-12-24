@@ -151,6 +151,8 @@ pub enum Piece {
     LabelFor(LabelFor),
     /// The body of a plain element with a `bails:for` and nothing in it (#1382): what names the field.
     LabelText(LabelFor),
+    /// A `<bails:label>` inside a plain element with a `bails:for` (#1583): the name of the field.
+    LabelName(LabelName),
     /// The `<bails:child/>` of a layout, where the content of the template that extends it goes.
     Child,
     /// The answer's nonce, in the start tag of a plain `<script>` or `<style>` (#183).
@@ -279,6 +281,15 @@ pub struct LabelFor {
     offset: usize,
 }
 
+/// A `<bails:label>` (#1583): the text of a label that names the field its `bails:for` points at.
+#[derive(Debug)]
+pub struct LabelName {
+    /// The `bails:for` around it.
+    pub field: LabelFor,
+    /// What it holds: text and `<bails:message>`s without children.
+    pub body: Vec<Piece>,
+}
+
 /// What kind of element a slot's is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -318,6 +329,7 @@ pub fn has_messages(body: &[Piece]) -> bool {
     body.iter().any(|piece| match piece {
         Piece::Message { .. } | Piece::MessageAttribute(_) => true,
         Piece::Slot(slot) => slot.has_messages(),
+        Piece::LabelName(name) => has_messages(&name.body),
         Piece::Enclosure(enclosure) => {
             enclosure
                 .element
@@ -335,6 +347,13 @@ pub fn has_messages(body: &[Piece]) -> bool {
         | Piece::Body
         | Piece::HeadItems(_) => false,
     })
+}
+
+/// Whether a `bails:for` in `body`, or in a slot nested in it, names a slot (#316).
+pub fn has_labels(body: &[Piece]) -> bool {
+    slots(body)
+        .into_iter()
+        .any(|slot| slot.labelled || has_labels(&slot.body))
 }
 
 /// The slots of `body`, in order, those inside its enclosures too: the ids at one level (#158).
@@ -360,6 +379,7 @@ fn add_slots<'p>(body: &'p [Piece], found: &mut Vec<&'p Slot>) {
             | Piece::MessageAttribute(_)
             | Piece::LabelFor(_)
             | Piece::LabelText(_)
+            | Piece::LabelName(_)
             | Piece::Child
             | Piece::Nonce
             | Piece::Body
@@ -421,6 +441,7 @@ fn add_labels(body: &[Piece], found: &mut Vec<LabelFor>) {
             | Piece::PageAttribute(_)
             | Piece::MessageAttribute(_)
             | Piece::LabelText(_)
+            | Piece::LabelName(_)
             | Piece::Child
             | Piece::Nonce
             | Piece::Body
@@ -487,6 +508,7 @@ const CHILD: &str = "bails:child";
 const BORDER: &str = "bails:border";
 const BODY: &str = "bails:body";
 const HEAD: &str = "bails:head";
+const LABEL: &str = "bails:label";
 const HEAD_ITEMS: &str = "bails:head-items";
 const FRAGMENT: &str = "bails:fragment";
 const ENCLOSURE: &str = "bails:enclosure";
@@ -891,6 +913,7 @@ pub fn read_with(source: &str, label: &str, settings: Settings) -> Result<Templa
         settings,
         kept: 0,
         comments_kept: 0,
+        labelling: None,
     };
     let mut body = Vec::new();
     reader.pieces(body_nodes, &mut body, &mut Vec::new())?;
@@ -1157,6 +1180,8 @@ struct Reader<'s> {
     kept: usize,
     /// How many elements around the nodes being read keep their comments (#322).
     comments_kept: usize,
+    /// The `bails:for` of the plain element around the nodes being read, at their level (#1583).
+    labelling: Option<LabelFor>,
 }
 
 impl Reader<'_> {
@@ -1246,6 +1271,9 @@ impl Reader<'_> {
         if element.is(HEAD_ITEMS) {
             return self.head_items(element, out);
         }
+        if element.is(LABEL) {
+            return self.label_name(element, out);
+        }
         if element.is(ENCLOSURE) {
             return self.enclosure(element, None, out, siblings);
         }
@@ -1315,7 +1343,7 @@ impl Reader<'_> {
                 format!(
                     "unknown element <{}>: Bails knows <bails:container>, <bails:message>, <bails:panel>, \
                      <bails:extend>, <bails:child>, <bails:border>, <bails:body>, <bails:head>, \
-                     <bails:head-items>, <bails:fragment>, <bails:enclosure> and <bails:remove>",
+                     <bails:head-items>, <bails:fragment>, <bails:enclosure>, <bails:label> and <bails:remove>",
                     element.name
                 )
             };
@@ -1362,9 +1390,10 @@ impl Reader<'_> {
             let messages = self.message_attributes(element)?;
             let page = self.page_attribute(element)?;
             let names = label_for.clone().filter(|_| self.is_blank(element));
+            let around = label_for.clone().or_else(|| self.labelling.clone());
             self.start_tag(element, path_attributes(element)?, page, messages, label_for, out);
             out.extend(names.map(Piece::LabelText));
-            self.pieces(&element.children, out, siblings)?;
+            self.labelled_by(around, |reader| reader.pieces(&element.children, out, siblings))?;
             if let Some((start, end)) = element.end_tag {
                 push_text(out, &self.source[start..end]);
             }
@@ -1404,7 +1433,9 @@ impl Reader<'_> {
 
         let mut body = Vec::new();
         self.depth += 1;
-        let read = self.pieces(&element.children, &mut body, &mut Vec::new());
+        let read = self.labelled_by(None, |reader| {
+            reader.pieces(&element.children, &mut body, &mut Vec::new())
+        });
         self.depth -= 1;
         read?;
         link_labels(&mut body)?;
@@ -1425,6 +1456,68 @@ impl Reader<'_> {
             line,
             column,
         }));
+        Ok(())
+    }
+
+    /// Runs `read` on nodes with `label`, the closest `bails:for` around them at their level (#1583).
+    fn labelled_by<T>(&mut self, label: Option<LabelFor>, read: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = std::mem::replace(&mut self.labelling, label);
+        let read = read(self);
+        self.labelling = outer;
+        read
+    }
+
+    /// Reads a `<bails:label>` (#1583), the name of the field the `bails:for` around it points at. Its text also goes in
+    /// messages, which are no HTML: it holds no comments nor character references but those that escape HTML.
+    fn label_name(&mut self, element: &Element, out: &mut Vec<Piece>) -> Result<(), Error> {
+        let refuse = |offset, message: &str| {
+            Err(Error {
+                offset,
+                message: message.into(),
+            })
+        };
+        if let Some(attribute) = element.attributes.first() {
+            return refuse(attribute.offset, "<bails:label> takes no attributes");
+        }
+        let Some(field) = self.labelling.clone() else {
+            return refuse(
+                element.start,
+                "<bails:label> goes inside a label with a bails:for, whose field it names, and with no bails:id on the \
+                 label nor between them",
+            );
+        };
+        let mut body = Vec::new();
+        for child in &element.children {
+            match child {
+                Node::Text { start, end } => {
+                    let text = strip_comments(&self.source[*start..*end]);
+                    if text.contains("<!") {
+                        return refuse(*start, "a <bails:label> holds no conditional comments nor declarations");
+                    }
+                    if !text.is_empty() && unescape(&text).is_none() {
+                        return refuse(
+                            *start,
+                            "a <bails:label> names its field in messages too: write its characters as they are, not as \
+                             character references, but for &amp;, &lt;, &gt;, &quot; and &apos;",
+                        );
+                    }
+                    push_text(&mut body, &self.written(&text));
+                }
+                Node::Element(message) if message.is(MESSAGE) => {
+                    self.message(message, &mut body, Some(&mut Vec::new()))?;
+                    if matches!(body.last(), Some(Piece::Message { parts, .. }) if !parts.is_empty()) {
+                        return refuse(
+                            message.start,
+                            "a <bails:message> in a <bails:label> holds no children its text places",
+                        );
+                    }
+                }
+                Node::Element(other) => {
+                    return refuse(other.start, "a <bails:label> holds only text and <bails:message>s");
+                }
+            }
+        }
+        out.push(Piece::LabelName(LabelName { field, body }));
         Ok(())
     }
 
@@ -1852,7 +1945,9 @@ impl Reader<'_> {
 
         let mut body = Vec::new();
         self.enclosures += 1;
-        let read = self.pieces(&element.children, &mut body, siblings);
+        let label_for = written.as_ref().and_then(|(_, label_for)| label_for.clone());
+        let around = label_for.or_else(|| self.labelling.clone());
+        let read = self.labelled_by(around, |reader| reader.pieces(&element.children, &mut body, siblings));
         self.enclosures -= 1;
         read?;
 
@@ -2703,6 +2798,13 @@ mod tests {
                     format!("{{for {} at {}:{}}}", label.target.join(":"), label.line, label.column)
                 }
                 Piece::LabelText(label) => format!("{{label {}}}", label.target.join(":")),
+                Piece::LabelName(name) => {
+                    format!(
+                        "{{name {}={}}}",
+                        name.field.target.join(":"),
+                        pieces(&name.body).join("|")
+                    )
+                }
                 Piece::Child => "<child>".to_owned(),
                 Piece::Nonce => "{nonce}".to_owned(),
                 Piece::Body => "<body>".to_owned(),
@@ -2841,6 +2943,61 @@ mod tests {
         ] {
             let read = template(source).unwrap().root;
             assert!(read.children().any(|slot| slot.id == "a" && slot.labelled), "{source}");
+        }
+    }
+
+    #[test]
+    fn a_label_s_text_names_the_field_of_the_closest_bails_for() {
+        let read = |source| pieces(&template(source).unwrap().root.body);
+        assert_eq!(
+            read(
+                r#"<label bails:for="a"><b><bails:label>A <!-- x -->&amp; b<bails:message key="k"/></bails:label></b></label><i bails:id="a"></i>"#
+            )[2..4],
+            ["><b>", "{name a=A &amp; b|{k at 1:57}}"]
+        );
+        let nested = read(
+            r#"<p bails:for="a"><b bails:for="b"><bails:label/></b><bails:label>A</bails:label></p><i bails:id="a"></i><i bails:id="b"></i>"#,
+        );
+        assert!(nested.contains(&"{name b=}".to_owned()), "{nested:?}");
+        assert!(nested.contains(&"{name a=A}".to_owned()), "{nested:?}");
+    }
+
+    #[test]
+    fn a_label_s_text_out_of_place_or_with_other_markup_is_refused() {
+        let outside = "<bails:label> goes inside a label with a bails:for";
+        for (source, says) in [
+            ("<bails:label>A</bails:label>", outside),
+            (
+                r#"<label bails:id="l" bails:for="a"><bails:label>A</bails:label></label><i bails:id="a"></i>"#,
+                outside,
+            ),
+            (
+                r#"<p bails:for="a"><b bails:id="b"><bails:label>A</bails:label></b></p><i bails:id="a"></i>"#,
+                outside,
+            ),
+            (
+                r#"<p bails:for="a"><bails:label key="k"/></p><i bails:id="a"></i>"#,
+                "<bails:label> takes no attributes",
+            ),
+            (
+                r#"<p bails:for="a"><bails:label><b>A</b></bails:label></p><i bails:id="a"></i>"#,
+                "a <bails:label> holds only text and <bails:message>s",
+            ),
+            (
+                r#"<p bails:for="a"><bails:label>A&eacute;</bails:label></p><i bails:id="a"></i>"#,
+                "a <bails:label> names its field in messages too",
+            ),
+            (
+                r#"<p bails:for="a"><bails:label><!--[if IE]>A<![endif]--></bails:label></p><i bails:id="a"></i>"#,
+                "a <bails:label> holds no conditional comments",
+            ),
+            (
+                r#"<p bails:for="a"><bails:label><bails:message key="k"><b id="x"></b></bails:message></bails:label></p><i bails:id="a"></i>"#,
+                "a <bails:message> in a <bails:label> holds no children",
+            ),
+        ] {
+            let refused = refused(source);
+            assert!(refused.starts_with(says), "{source}: {refused}");
         }
     }
 
@@ -3181,7 +3338,7 @@ mod tests {
             refused(r#"<bails:thing></bails:thing>"#),
             "unknown element <bails:thing>: Bails knows <bails:container>, <bails:message>, <bails:panel>, \
              <bails:extend>, <bails:child>, <bails:border>, <bails:body>, <bails:head>, \
-             <bails:head-items>, <bails:fragment>, <bails:enclosure> and <bails:remove>"
+             <bails:head-items>, <bails:fragment>, <bails:enclosure>, <bails:label> and <bails:remove>"
         );
         assert_eq!(
             refused(r#"<bails:container>x</bails:container>"#),

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><title>Survey</title></head>
+<body>
+<ul bails:id="messages"></ul>
+<label bails:for="form:city"><bails:label>Town</bails:label></label>
+<form bails:id="form">
+  <label bails:for="name"><b><bails:label>
+    First &amp; last
+    name <!-- as in the passport --></bails:label></b> *</label> <input bails:id="name">
+  <label bails:for="email"><bails:label><bails:message key="mail">Mail</bails:message></bails:label></label> <input bails:id="email">
+  <label bails:for="age"><bails:label>Never shown</bails:label></label> <input bails:id="age">
+  <label bails:for="code"><bails:label>Nor this</bails:label></label> <input bails:id="code">
+  <input bails:id="city"> <label bails:for="city"></label>
+  <label bails:enclosure="zip" bails:for="zip"><bails:label>Postcode</bails:label> <input bails:id="zip"></label>
+  <label bails:for="plain"><bails:label/></label> <input bails:id="plain">
+  <p bails:id="questions"><label bails:for="answer"><bails:label>Answer</bails:label></label> <input bails:id="answer"></p>
+  <button bails:id="save">Save</button>
+</form>
+</body>
+</html>

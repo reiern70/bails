@@ -160,6 +160,7 @@ use crate::markup::{Element, HeadPart, Message, MessagePart, Node};
 use crate::reread::{Refused, Stamp, confined, stamp};
 use crate::{ComponentPath, Error, ErrorKind, Markup, Result};
 
+pub(crate) mod labels;
 mod reload;
 
 pub(crate) use reload::Shelf;
@@ -1871,6 +1872,7 @@ fn body_messages(body: &'static [Node], ids: &mut Vec<&'static str>, found: &mut
                 attributes(enclosure.element(), ids, found);
                 body_messages(enclosure.body(), ids, found);
             }
+            Node::LabelName(name) => body_messages(name.body(), ids, found),
             Node::Text(_)
             | Node::PathAttribute(_)
             | Node::PageAttribute(_)
@@ -1953,7 +1955,7 @@ pub(crate) fn place<'t>(text: &'t str, parts: &[MessagePart]) -> std::result::Re
 pub mod __private {
     pub use inventory;
 
-    pub use super::private::{ChoiceTexts, TemplateTexts};
+    pub use super::private::{ChoiceTexts, TemplateLabels, TemplateTexts};
 }
 
 mod private {
@@ -1971,6 +1973,22 @@ mod private {
     }
 
     inventory::collect!(TemplateTexts);
+
+    /// A template with labels, whose messages find the names of its fields in it (#1583), registered by the code of the
+    /// `#[template]` macro: its root markup.
+    pub struct TemplateLabels {
+        pub(super) root: &'static Markup,
+        pub(super) id: &'static str,
+    }
+
+    impl TemplateLabels {
+        /// The template whose root markup is `root`, which `id` tells from every other of the program.
+        pub const fn new(root: &'static Markup, id: &'static str) -> Self {
+            Self { root, id }
+        }
+    }
+
+    inventory::collect!(TemplateLabels);
 
     /// The choices shown by their texts (#264), registered by the code of [`choice_texts!`](crate::choice_texts), with
     /// the file and line that declare them.

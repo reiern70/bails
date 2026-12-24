@@ -1038,7 +1038,8 @@ pub trait ComponentExt<S>: Component<S> + Sized {
 
     /// Names the field by what `label` gives, a string or a [`Text`] (#1382), as Wicket's `setLabel`: the `$label` of its
     /// messages, what another field's message names it by, and what an empty `bails:for` that points at it writes.
-    /// Without it, that is its text `label`. A `Text` is looked up as one of the field.
+    /// Without it, that is its text `label`, else the text of its label in the template, in a `<bails:label>` (#1583). A
+    /// `Text` is looked up as one of the field.
     ///
     /// On a component with a `label` of its own, as a code editor's, it is `ComponentExt::label(editor, …)`.
     ///

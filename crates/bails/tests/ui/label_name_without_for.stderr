@@ -1,0 +1,5 @@
+error: label_name_without_for.html:1:4: <bails:label> goes inside a label with a bails:for, whose field it names, and with no bails:id on the label nor between them
+ --> tests/ui/label_name_without_for.rs:1:19
+  |
+1 | #[bails::template("label_name_without_for.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
