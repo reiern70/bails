@@ -19,6 +19,6 @@ pub(crate) static LAZY_PANEL_CSS: Asset = Asset::new(
 ///
 /// let report: LazyPanel<Container<()>> = antilia_widgets::lazy_panel::themed(LazyPanel::new(Container::empty()));
 /// ```
-pub fn themed<C>(panel: LazyPanel<C>) -> LazyPanel<C> {
+pub fn themed<C, R>(panel: LazyPanel<C, R>) -> LazyPanel<C, R> {
     panel.style(&assets::THEMES_CSS).style(&LAZY_PANEL_CSS)
 }

@@ -4516,7 +4516,7 @@ pub(crate) fn json_response(answer: &AjaxResponse) -> Response<Body> {
 
 /// The Ajax answer `answer`, compressed as `compression` says for a request with `headers` (#768).
 pub(crate) fn compressed_json(
-    answer: &AjaxResponse,
+    answer: &impl serde::Serialize,
     compression: crate::Compression,
     headers: &HeaderMap,
 ) -> Response<Body> {

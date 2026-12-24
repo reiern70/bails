@@ -193,6 +193,108 @@ describe('lazy panels', () => {
 		expect(server.requests).toHaveLength(3);
 	});
 
+	describe('whose content is not ready (#1588)', () => {
+		const waiting = (id: string, wait: number): string => placeholder(id).replace('<p ', `<p data-bails-lazy-wait="${wait}" `);
+		const paths = (index: number): string[] => {
+			const { searchParams } = new URL(server.requests[index].url);
+			return [searchParams.get('r')!, ...searchParams.getAll('bails-lazy')];
+		};
+
+		test('ask together, at the shortest interval, and load once they are ready', async () => {
+			page(waiting('a', 1000) + waiting('b', 5000) + placeholder('c'));
+			await start();
+			expect(server.requests).toHaveLength(1);
+			await server.answer(0, json({ v: 1, updates: [{ id: 'c', html: '<p id="c">C</p>' }] }));
+			await vi.advanceTimersByTimeAsync(999);
+			expect(server.requests).toHaveLength(1);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(server.requests).toHaveLength(2);
+			expect(paths(1)).toEqual(['a.bails-lazy-ready', 'b']);
+			expect(server.requests[1].init.method).toBe('GET');
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(server.requests).toHaveLength(2);
+
+			await server.answer(1, json({ ready: ['b'] }));
+			expect(server.requests).toHaveLength(3);
+			expect(paths(2)).toEqual(['b.bails-lazy']);
+			await server.answer(2, json({ v: 1, updates: [{ id: 'b', html: '<p id="b">B</p>' }] }));
+			expect(document.getElementById('b')!.textContent).toBe('B');
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(paths(3)).toEqual(['a.bails-lazy-ready']);
+		});
+
+		test('go on waiting when the load finds the content not ready after all', async () => {
+			page(waiting('a', 1000));
+			await start();
+			await vi.advanceTimersByTimeAsync(1000);
+			await server.answer(0, json({ ready: ['a'] }));
+			await server.answer(1, json({ v: 1, updates: [{ id: 'a', html: waiting('a', 1000) }] }));
+			expect(server.requests).toHaveLength(2);
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(paths(2)).toEqual(['a.bails-lazy-ready']);
+		});
+
+		test('ask no more once the panels are gone, or the client stopped', async () => {
+			page(waiting('a', 1000) + placeholder('b'));
+			await start();
+			document.getElementById('a')!.remove();
+			await server.answer(0, json({ v: 1, updates: [{ id: 'b', html: `<div id="b">${waiting('c', 1000)}</div>` }] }));
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(paths(1)).toEqual(['c.bails-lazy-ready']);
+			stop();
+			expect((server.requests[1].init.signal as AbortSignal).aborted).toBe(true);
+			await vi.advanceTimersByTimeAsync(10_000);
+			expect(server.requests).toHaveLength(2);
+		});
+
+		test('wait while the browser hides the page', async () => {
+			page(waiting('a', 1000));
+			const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+			await start();
+			await vi.advanceTimersByTimeAsync(10_000);
+			expect(server.requests).toHaveLength(0);
+			hidden.mockReturnValue(false);
+			document.dispatchEvent(new Event('visibilitychange'));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(server.requests).toHaveLength(1);
+		});
+
+		test('show the failure and ask no more when asking fails, as once the session ended', async () => {
+			page(waiting('a', 1000));
+			await start();
+			await vi.advanceTimersByTimeAsync(1000);
+			await server.answer(0, new Response('gone', { status: 403 }));
+			const a = document.getElementById('a')!;
+			expect(a.querySelector('[role=alert]')!.textContent).toBe('No luck.');
+			await vi.advanceTimersByTimeAsync(10_000);
+			expect(server.requests).toHaveLength(1);
+			a.querySelector<HTMLButtonElement>('.bails-lazy-retry')!.click();
+			expect(paths(1)).toEqual(['a.bails-lazy']);
+		});
+
+		test('ask for a hundred at most, and for the others next', async () => {
+			page(Array.from({ length: 150 }, (_, index) => waiting(`p${index}`, 1000)).join(''));
+			await start();
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(paths(0)).toHaveLength(100);
+			await server.answer(0, json({ ready: [] }));
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(paths(1).slice(0, 2)).toEqual(['p100.bails-lazy-ready', 'p101']);
+			expect(paths(1)).toHaveLength(100);
+		});
+	});
+
+	test('send the event of a handler that hears the content came, once it is shown (#1588)', async () => {
+		const heard = 'data-bails-on-content-loaded="/p?s=7f3a.3~render&amp;e=a.content-loaded"';
+		page(placeholder('a').replace('<p ', `<p ${heard} `));
+		await start();
+		expect(server.requests).toHaveLength(1);
+		await server.answer(0, json({ v: 1, updates: [{ id: 'a', html: `<p id="a" ${heard}>A</p>` }] }));
+		expect(server.requests).toHaveLength(2);
+		expect(server.requests[1].init.method).toBe('POST');
+		expect(server.requests[1].url).toContain('a.content-loaded');
+	});
+
 	test('names only URLs of the page’s own origin', () => {
 		expect(contentUrl(document, 'https://elsewhere.example/p?r=a.bails-lazy', '1.2')).toBeNull();
 		expect(contentUrl(document, '', '1.2')).toBeNull();

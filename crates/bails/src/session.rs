@@ -1127,6 +1127,9 @@ pub(crate) struct RequestSession {
     remembers: bool,
     /// Whether the request renews the session even when nothing changed, as the session guard's keep-alive (#793).
     touched: bool,
+    /// Whether the request leaves the session's idle timeout as it is, as one that asks whether lazy panels' content is
+    /// ready (#1588).
+    untimed: bool,
     /// The user a login renewed the session for (#578), as the application names them: the store claims the new id
     /// for them.
     claim: Option<String>,
@@ -1166,6 +1169,7 @@ impl RequestSession {
             destination: None,
             remembers: false,
             touched: false,
+            untimed: false,
             claim: None,
             sign_in: None,
             unstarted: false,
@@ -1180,6 +1184,12 @@ impl RequestSession {
     /// Renews the session at the end of the request, even when nothing changed in it (#793).
     pub(crate) fn touch(&mut self) {
         self.touched = true;
+    }
+
+    /// Leaves the session's idle timeout as it is at the end of the request, unless the request changed the session
+    /// (#1588).
+    pub(crate) fn leave_time(&mut self) {
+        self.untimed = true;
     }
 
     /// Whether the request found a record of the session that lives.
@@ -2059,7 +2069,7 @@ impl Sessions {
                     || kept.client != record.client
                     // A format before 3 writes no destination, whatever the record kept.
                     || kept.destination.as_ref().filter(|_| self.format >= 3) != record.destination.as_ref()
-                    || now.saturating_sub(kept.seen) >= self.renew_every()
+                    || (!session.untimed && now.saturating_sub(kept.seen) >= self.renew_every())
                     || session.touched
                     // A record of an older format is written again in the one the application writes (#233).
                     || session.stored_format < self.format
@@ -2521,6 +2531,12 @@ mod tests {
         assert!(matches!(
             sessions.closing(&session, true).unwrap().write,
             Write::Save(..)
+        ));
+
+        session.leave_time();
+        assert!(matches!(
+            sessions.closing(&session, true).unwrap().write,
+            Write::Nothing
         ));
     }
 

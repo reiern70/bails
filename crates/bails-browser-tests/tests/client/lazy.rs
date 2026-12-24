@@ -2,6 +2,7 @@
 //! meanwhile; one that fails shows its failure and a button that tries again.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use axum::Router;
 use bails::{
@@ -155,5 +156,79 @@ async fn the_panels_load_at_once_beside_the_events_with_a_spinner_and_a_veil() {
             .filter(|exchange| is_load(&exchange.uri))
             .all(|exchange| exchange.method == "GET"),
     );
+    browser.close().await;
+}
+
+#[template("lazy_ready.html")]
+struct ReadyView;
+
+/// Whether the content of the waiting panels is ready.
+static READY: AtomicBool = AtomicBool::new(false);
+
+struct ReadyPage;
+
+impl Page for ReadyPage {
+    type Params = ();
+    type State = Counter;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Counter> {
+        Ok(Counter::default())
+    }
+
+    fn build(_counter: &Counter) -> Box<dyn Component<Counter>> {
+        let ready = |_: &Counter, _: &PageContext<'_>| READY.load(Ordering::SeqCst);
+        Box::new(ReadyView {
+            heard: Label::new(|counter: &Counter| counter.count).with_markup_id(),
+            first: LazyPanel::new(Label::new(|_: &Counter| "First"))
+                .ready_when(ready)
+                .ask_every(Duration::from_millis(200))
+                .on_content_loaded(|counter: &mut Counter, cx| {
+                    counter.count += 1;
+                    cx.add("heard");
+                }),
+            second: LazyPanel::new(Label::new(|_: &Counter| "Second"))
+                .ready_when(ready)
+                .ask_every(Duration::from_secs(60)),
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_panels_whose_content_is_not_ready_ask_together_until_it_is() {
+    let app = App::builder()
+        .mount::<ReadyPage>("/ready")
+        .mode(Mode::Production)
+        .build();
+    let server = Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/ready")).await;
+
+    let asked = server.wait_for_ajax(3).await;
+    for exchange in &asked {
+        assert_eq!(exchange.method, "GET");
+        assert!(
+            exchange.uri.contains("r=first.bails-lazy-ready") || exchange.uri.contains("r=second.bails-lazy-ready"),
+            "{}",
+            exchange.uri
+        );
+        assert!(exchange.uri.contains("&bails-lazy="), "both in one: {}", exchange.uri);
+    }
+    let waiting: bool = tab
+        .eval("document.querySelectorAll('.bails-lazy[aria-busy=true] > .bails-lazy-veil').length === 2")
+        .await;
+    assert!(waiting, "the placeholders stay");
+
+    READY.store(true, Ordering::SeqCst);
+    tab.wait_for("document.getElementById('bails-first').textContent === 'First'")
+        .await;
+    tab.wait_for("document.getElementById('bails-second').textContent === 'Second'")
+        .await;
+    tab.wait_for("document.getElementById('bails-heard').textContent === '1'")
+        .await;
+    let count = server.exchanges().len();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(server.exchanges().len(), count, "nothing asks any more");
+    assert!(browser.take_violations().is_empty(), "no inline style or script");
     browser.close().await;
 }

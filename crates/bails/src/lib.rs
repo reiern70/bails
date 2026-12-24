@@ -255,7 +255,7 @@ pub use handle::{Handle, Named, NamedRef};
 pub use head::{Head, HeadItem, HeadKind};
 pub use headers::SecurityHeaders;
 pub use html::{HtmlWriter, TrustedHtml};
-pub use lazy::{LazyPanel, Spinner};
+pub use lazy::{AlwaysReady, ContentReady, LazyPanel, Spinner};
 pub use listener::{AjaxAnswerContext, AjaxAttributesContext, AjaxRequestListener};
 pub use model::{Binding, Computed, Constant, FnBinding, FnLens, Keyed, Lens, Model, Place, Whole, binding, keys};
 pub use multipart::{Files, Multipart, MultipartLimits};

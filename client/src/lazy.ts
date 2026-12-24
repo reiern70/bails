@@ -2,11 +2,12 @@
  * Lazy panels (#771): each placeholder with data-bails-lazy asks for its content as the client finds it, all of a page's
  * at once, beside the queue of events, by a GET that makes no version and spends no render. The answer is an Ajax
  * update that takes the placeholder's place; one that comes after the page's version changed is asked for again with
- * the new version. A failure shows its text and a button that tries again. The placeholder's look is set through the
+ * the new version. The panels whose content is not ready (#1588) wait: one GET for all of them asks which are, at the
+ * shortest of their intervals, while the browser shows the page, and those that are then load. A failure shows its text and a button that tries again. The placeholder's look is set through the
  * CSSOM; a page restyles it with !important.
  */
 
-import { AJAX_HEADER, STATE_PARAM, type Answer } from './protocol.ts';
+import { AJAX_HEADER, RESOURCE_PARAM, STATE_PARAM, type Answer } from './protocol.ts';
 
 /** The attribute of a placeholder that holds the URL of its content. */
 export const LAZY_ATTRIBUTE = 'data-bails-lazy';
@@ -22,6 +23,25 @@ export const LAZY_SPINNER_ATTRIBUTE = 'data-bails-lazy-spinner';
 
 /** The attribute of a placeholder that holds the milliseconds before its veil and spinner show (#800). */
 export const LAZY_DELAY_ATTRIBUTE = 'data-bails-lazy-delay';
+
+/** The attribute of a placeholder whose content is not ready: the milliseconds after which the client asks again (#1588). */
+export const LAZY_WAIT_ATTRIBUTE = 'data-bails-lazy-wait';
+
+/** The resource of the page that says which panels have their content ready (#1588). */
+export const LAZY_READY_RESOURCE = 'bails-lazy-ready';
+
+/** The query parameter that names each further panel a request for the resource asks for. */
+export const LAZY_READY_FIELD = 'bails-lazy';
+
+/** How many panels a request asks for at most, as the server takes, and how long its URL grows for them. */
+export const LAZY_READY_PANELS = 100;
+export const LAZY_READY_URL = 4_000;
+
+/** The shortest interval between two requests that ask, in milliseconds. */
+export const SHORTEST_LAZY_WAIT = 100;
+
+/** The event sent from a panel's element once its content came (#1588). */
+export const CONTENT_LOADED_EVENT = 'content-loaded';
 
 /** The hidden input of a placeholder in a form, which names the panel whose fields a submit leaves alone (#779). */
 export const LAZY_FIELD = 'bails-lazy';
@@ -44,6 +64,8 @@ export interface LazyHost {
 	apply(answer: Answer, since: number, signal: AbortSignal): Promise<void>;
 	/** The count of the user's edits now. */
 	edits(): number;
+	/** The content of the panel at `element` came and is shown. */
+	loaded(element: Element): void;
 }
 
 interface Load {
@@ -56,6 +78,13 @@ interface Load {
 export class LazyPanels {
 	readonly #host: LazyHost;
 	readonly #loads = new Map<Element, Load>();
+	/** The placeholders whose content is not ready (#1588), the one asked for longest ago first. */
+	readonly #waiting = new Set<Element>();
+	/** When the wait for the next request that asks began. */
+	#since = 0;
+	#timer: ReturnType<typeof setTimeout> | undefined;
+	/** Aborts the request that asks. */
+	#asking: AbortController | null = null;
 
 	constructor(host: LazyHost) {
 		this.#host = host;
@@ -71,10 +100,45 @@ export class LazyPanels {
 			}
 		}
 		for (const element of this.#host.document.querySelectorAll(`[${LAZY_ATTRIBUTE}]`)) {
-			if (!this.#loads.has(element)) {
+			if (this.#loads.has(element)) {
+				continue;
+			}
+			if (waitOf(element) === null) {
+				this.#waiting.delete(element);
 				this.#start(element);
+				continue;
+			}
+			if (this.#waiting.size === 0) {
+				this.#since = Date.now();
+			}
+			this.#waiting.add(element);
+			styleLazy(element);
+		}
+		for (const element of this.#waiting) {
+			if (!element.isConnected || !element.hasAttribute(LAZY_ATTRIBUTE)) {
+				this.#waiting.delete(element);
 			}
 		}
+		this.arm();
+	}
+
+	/**
+	 * Sets the timeout of the next request that asks which contents are ready: none while one is on its way, without a
+	 * placeholder that waits, and while the browser hides the page; one that is due goes at once.
+	 */
+	arm(): void {
+		clearTimeout(this.#timer);
+		this.#timer = undefined;
+		if (this.#waiting.size === 0) {
+			this.#asking?.abort();
+			this.#asking = null;
+			return;
+		}
+		if (this.#asking !== null || this.#host.document.hidden) {
+			return;
+		}
+		const interval = Math.min(...[...this.#waiting].map((element) => waitOf(element) ?? SHORTEST_LAZY_WAIT));
+		this.#timer = setTimeout(() => void this.#ask(), Math.max(0, this.#since + interval - Date.now()));
 	}
 
 	/** The page goes or hides: no load goes on, and the next scan starts them again. */
@@ -83,11 +147,111 @@ export class LazyPanels {
 			load.controller.abort();
 		}
 		this.#loads.clear();
+		this.#waiting.clear();
+		this.arm();
 	}
 
 	/** Whether a load of `element` is on its way. */
 	loading(element: Element): boolean {
 		return this.#loads.has(element);
+	}
+
+	/** Asks which of the placeholders that wait have their content ready, and loads those (#1588). */
+	async #ask(): Promise<void> {
+		this.#timer = undefined;
+		const host = this.#host;
+		const [url, asked] = this.#question();
+		if (url === null) {
+			this.arm();
+			return;
+		}
+		const asking = new AbortController();
+		this.#asking = asking;
+		const timeout = host.timeout();
+		const timer = timeout > 0 ? setTimeout(() => asking.abort(), timeout) : undefined;
+		let ready: unknown;
+		let failure: unknown;
+		try {
+			const response = await host.fetch(url, {
+				method: 'GET',
+				headers: { [AJAX_HEADER]: '1', Accept: 'application/json' },
+				credentials: 'same-origin',
+				signal: asking.signal
+			});
+			if (response.status !== 200 || !(response.headers.get('Content-Type') ?? '').startsWith('application/json')) {
+				throw new Error(`the answer is ${response.status}, not JSON`);
+			}
+			ready = ((await response.json()) as { ready?: unknown } | null)?.ready;
+			if (!Array.isArray(ready)) {
+				throw new Error('the answer names no panels');
+			}
+		} catch (error) {
+			failure = error;
+		}
+		clearTimeout(timer);
+		if (this.#asking !== asking) {
+			return;
+		}
+		this.#asking = null;
+		this.#since = Date.now();
+		if (failure !== undefined) {
+			console.error('Bails: the page could not ask whether its lazy panels are ready', failure);
+		}
+		for (const [element, path] of asked) {
+			// One rendered anew meanwhile, or gone, is the scan's.
+			if (!this.#waiting.has(element) || !element.isConnected || waitOf(element) === null) {
+				continue;
+			}
+			if (failure !== undefined) {
+				this.#refuse(element);
+			} else if ((ready as unknown[]).includes(path)) {
+				this.#waiting.delete(element);
+				this.#start(element);
+			}
+		}
+		this.arm();
+	}
+
+	/** The URL that asks for the placeholders that wait, as many as one takes, and those with their paths. */
+	#question(): [string | null, Map<Element, string>] {
+		const host = this.#host;
+		const asked = new Map<Element, string>();
+		let question: URL | null = null;
+		for (const element of [...this.#waiting]) {
+			const own = contentUrl(host.document, element.getAttribute(LAZY_ATTRIBUTE) ?? '', host.state());
+			const url = own === null ? null : new URL(own);
+			const resource = url?.searchParams.get(RESOURCE_PARAM) ?? '';
+			const path = resource.slice(0, Math.max(0, resource.lastIndexOf('.')));
+			if (url === null || resource === '') {
+				console.error('Bails: a lazy panel names no URL of the page for its content');
+				this.#refuse(element);
+				continue;
+			}
+			if (question === null) {
+				question = url;
+				question.searchParams.set(RESOURCE_PARAM, `${path}.${LAZY_READY_RESOURCE}`);
+			} else {
+				if (asked.size === LAZY_READY_PANELS || question.href.length > LAZY_READY_URL) {
+					break;
+				}
+				question.searchParams.append(LAZY_READY_FIELD, path);
+			}
+			asked.set(element, path);
+		}
+		for (const element of asked.keys()) {
+			// Behind those this request leaves out, which the next asks for first.
+			this.#waiting.delete(element);
+			this.#waiting.add(element);
+		}
+		return [question?.href ?? null, asked];
+	}
+
+	/** Shows the failure in a placeholder that waited; its button loads it, which goes on waiting if it is not ready. */
+	#refuse(element: Element): void {
+		this.#waiting.delete(element);
+		const load: Load = { controller: new AbortController(), content: null };
+		this.#loads.set(element, load);
+		this.#fail(element, load);
 	}
 
 	#start(element: Element): void {
@@ -140,8 +304,13 @@ export class LazyPanels {
 			return;
 		}
 		this.#loads.delete(element);
+		const id = element.id;
 		await host.apply(answer, since, signal);
 		this.scan();
+		const shown = id === '' ? null : host.document.getElementById(id);
+		if (shown && !shown.hasAttribute(LAZY_ATTRIBUTE)) {
+			host.loaded(shown);
+		}
 	}
 
 	/** Shows the failure in the placeholder, with a button that tries again. */
@@ -194,6 +363,14 @@ export function contentUrl(document: Document, url: string, state: string): stri
 		parsed.searchParams.set(STATE_PARAM, state.split('~')[0]);
 	}
 	return parsed.href;
+}
+
+/** The milliseconds between two requests that ask for the placeholder `element`; `null` when it does not wait. */
+function waitOf(element: Element): number | null {
+	const value = element.getAttribute(LAZY_WAIT_ATTRIBUTE);
+	return value !== null && /^\d{1,10}$/.test(value)
+		? Math.min(Math.max(Number(value), SHORTEST_LAZY_WAIT), 2_147_483_647)
+		: null;
 }
 
 /** The milliseconds before the veil of the placeholder `element` shows: its attribute's, of up to six digits. */
