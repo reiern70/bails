@@ -1,6 +1,6 @@
 /* Bails' JavaScript client, built from client/src by client/scripts/build.mjs. Apache-2.0. */
 (()=>{"use strict";
-const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const SOCKET_HEADER='Bails-Socket';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const STATE_PARAM='s';const RESOURCE_PARAM='r';const EVENT_PARAM='e';const LINK_KEY_SEPARATOR='~';function linkEventUrl(href){const at=href.indexOf('?');if(at<0){return null;}
+const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const SOCKET_HEADER='Bails-Socket';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const STATE_PARAM='s';const RESOURCE_PARAM='r';const EVENT_PARAM='e';const LINK_KEY_SEPARATOR='~';const LIMITS_PARAM='bails-limits';function linkEventUrl(href){const at=href.indexOf('?');if(at<0){return null;}
 let url=href.slice(0,at);let first=true;let events=0;for(const pair of href.slice(at+1).split('&')){const equals=pair.indexOf('=');const name=equals<0?pair:pair.slice(0,equals);let kept=pair;if(name===STATE_PARAM){continue;}
 if(name===EVENT_PARAM){const key=pair.indexOf(LINK_KEY_SEPARATOR);if(key<0){return null;}
 kept=pair.slice(0,key);events+=1;}
@@ -513,7 +513,7 @@ if(!this.#moment('precondition',request)){this.#moment('done',request);if(this.#
 return;}
 if(this.#current!==request){return;}
 const state=meta(this.#document,STATE_FIELD);const token=meta(this.#document,TOKEN_FIELD);const tab=this.#tabId();const fields=sentFields(request.attrs.ep);const files=fields.some(([,value])=>typeof value!=='string');const body=bodyOf(this.#document,fields,[state,token,tab]);if(request.twice==='refuse'){body.append(SENT_TWICE_FIELD,'1');}
-const push=this.#push;const socket=push?.events===true&&!files;request.attrs.socket=socket;this.#moment('beforeSend',request);if(this.#current!==request){return;}
+const push=this.#push;const socket=push?.events===true&&!files&&!request.url.includes(`${LIMITS_PARAM}=`);request.attrs.socket=socket;this.#moment('beforeSend',request);if(this.#current!==request){return;}
 const since=this.#editCount;const sent=sentControl(this.#document,fields);const controller=new AbortController();this.#controller=controller;const timeout=this.#timeout(request);const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;controller.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});let status=0;let answer;let errorPage=null;if(socket&&push){const sending=push.send(request.url,body.toString(),controller.signal);this.#moment('after',request);try{const reply=await sending;if(typeof reply.cookie==='string'){await this.#setCookies(reply.cookie,token,controller.signal);}
 if(typeof reply.error==='number'){status=reply.error;errorPage=reply.page;throw new Error(`the answer is ${status}: ${String(reply.text ?? '')}`);}
 status=200;answer=reply.answer;}catch(error){if(this.#current===request){this.#fail(request,status,error,errorPage);}

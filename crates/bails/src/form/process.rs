@@ -423,12 +423,31 @@ async fn process<S: Send + Sync>(
     // The forms with a field refused, in them or in a form inside them, and those with any refusal.
     let mut fields_refused = vec![false; forms.all.len()];
     let mut refused = vec![false; forms.all.len()];
-    let page = cx.page_context();
     // A check as the user types leaves out the fields that take files, which only a submit sends.
     let read = |part: &&Part| match part.kind {
         Kind::Field { files, .. } => !files || purpose == Purpose::Submit,
         Kind::Button { .. } => false,
     };
+    // What passes the limits of the form submitted, or of the one processed, refuses the submit whatever its fields say
+    // (#1584).
+    for index in [0, submitted].into_iter().take(if submitted == 0 { 1 } else { 2 }) {
+        let mut errors = Vec::new();
+        forms.check(index, state, cx, &mut |handler, _, _| {
+            errors = handler.limits().refusals(event.brought());
+        })?;
+        for error in errors {
+            refusals.push(Refusal {
+                path: forms.path(index)?,
+                scope: forms.all[index].scope.clone(),
+                error,
+                input: None,
+                labels: Vec::new(),
+            });
+            forms.mark(&mut fields_refused, index);
+            forms.mark(&mut refused, index);
+        }
+    }
+    let page = cx.page_context();
     let reader = Reader {
         root: form,
         markup,

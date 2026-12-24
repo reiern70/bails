@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use super::{FormPart, default_message, outside::FormPlace};
+use super::{FormLimits, FormPart, default_message, outside::FormPlace};
 use crate::component::{Child, shown};
 use crate::handle::{Address, Named};
 use crate::text::Scope as TextScope;
@@ -1053,18 +1053,25 @@ fn form_at<S>(
     rest: &[&str],
     state: &S,
     outermost: Option<String>,
+    limits: FormLimits,
 ) -> Option<FormPlace> {
     let here = path.prefix(path.depth() - rest.len());
-    let is_form = matches!(component.form_part(), Some(FormPart::Form(_)));
+    let own = match component.form_part() {
+        Some(FormPart::Form(form)) => Some(form.limits()),
+        _ => None,
+    };
+    let is_form = own.is_some();
+    let limits = own.unwrap_or_default().or_larger(limits);
     let Some((id, rest)) = rest.split_first() else {
         return is_form.then(|| FormPlace {
             inner: outermost.is_some(),
+            limits,
             id: outermost.unwrap_or_else(|| id_of(markup, here)),
         });
     };
     let outermost = outermost.or_else(|| is_form.then(|| id_of(markup, here)));
     let child = configure::asking(markup, here, || component.child(markup, state, id))?;
-    form_at(child.component(), child.markup(), path, rest, state, outermost)
+    form_at(child.component(), child.markup(), path, rest, state, outermost, limits)
 }
 
 /// The id of the element of `markup`, that of the component at `path`.
@@ -1291,7 +1298,15 @@ impl<S: Sync> PagePanels for Panels<'_, S> {
     fn form(&self, path: &ComponentPath) -> Option<FormPlace> {
         let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
         let segments: Vec<&str> = path.segments().collect();
-        form_at(self.root, Markup::empty(), path, &segments, self.state, None)
+        form_at(
+            self.root,
+            Markup::empty(),
+            path,
+            &segments,
+            self.state,
+            None,
+            FormLimits::default(),
+        )
     }
 
     fn carriers(&self, handle: Handle) -> Result<Arc<[ComponentPath]>> {

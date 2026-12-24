@@ -1619,6 +1619,13 @@ impl SessionCell {
         crate::app::security::file_grant(&self.secret, &session, instance, control, limits)
     }
 
+    /// The grant that lets the events of the form at `form`, of the page mounted at `mount`, bring as much as `limits`
+    /// (#1584).
+    pub(crate) fn form_grant(&self, mount: crate::app::routes::MountId, form: &str, limits: &str) -> String {
+        let session = SessionKey(crate::app::security::session_key(&self.secret, self.lock().id()));
+        crate::app::security::form_grant(&self.secret, &session, mount, form, limits)
+    }
+
     /// The session, for the application, which never asks while a guard lives.
     pub(crate) fn lock(&self) -> MutexGuard<'_, RequestSession> {
         self.session.lock().unwrap_or_else(PoisonError::into_inner)

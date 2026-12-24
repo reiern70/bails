@@ -2407,6 +2407,10 @@ impl EventUrls for PageUrls<'_> {
         Some(self.session.file_grant(self.instance, control, limits))
     }
 
+    fn form_grant(&self, form: &str, limits: &str) -> Option<String> {
+        Some(self.session.form_grant(self.page.mount, form, limits))
+    }
+
     fn resource_url(&self, path: &ComponentPath, name: &str) -> String {
         let url = with_param(self.base, STATE_PARAM, self.state);
         with_param(&url, RESOURCE_PARAM, &format!("{path}.{name}"))

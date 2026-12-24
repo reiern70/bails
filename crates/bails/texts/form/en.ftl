@@ -3,6 +3,12 @@
 ### { $max }, are numbers of characters in the lengths' messages.
 
 already-sent = This form was already sent. Check it before you send it again.
+form-too-large = This form takes at most { $size } of text: shorten it.
+form-files-too-large = This form takes at most { $size } of files together.
+form-too-many-files = This form takes at most { $count } { $count ->
+    [one] file
+   *[other] files
+}.
 required = { $label } is required.
 not-a-number = { $label } must be a number.
 not-an-integer = { $label } must be a whole number.
