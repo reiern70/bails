@@ -33,11 +33,15 @@ use bails::component::{child_of, for_each_child_of};
 use bails::form::{FileType, FilesField, FormTextsExt, UploadedFile};
 use bails::{
     App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, EventContext, FeedbackPanel,
-    FileField, Form, Head, Label, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts,
-    UploadProgress, WithChildren, lens, template,
+    FileField, Form, Handle, Head, Label, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField,
+    Texts, UploadProgress, WithChildren, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
+
+const MESSAGES: Handle = Handle::new();
+const FORM: Handle = Handle::new();
+const CLAIMS: Handle = Handle::new();
 
 #[template("page.html")]
 struct PageView;
@@ -181,7 +185,7 @@ impl Page for ClaimsPage {
         Box::new(PageView {
             page: Body(page_view::Page {
                 site_bar: SiteBar::new(),
-                messages: FeedbackPanel::new(),
+                messages: FeedbackPanel::new().handle(MESSAGES),
                 form: Form::new(page_view::page::Form {
                     what: TextField::new(lens!(Claims => what)).required(),
                     photo: FileField::new(lens!(Claims => photo))
@@ -195,7 +199,8 @@ impl Page for ClaimsPage {
                         .types(&[FileType::Pdf, FileType::Text, FileType::Png, FileType::Jpeg]),
                     save: Button::new(send),
                     sent: UploadProgress::new(),
-                }),
+                })
+                .handle(FORM),
                 claims: Container::new(page_view::page::Claims {
                     none: Container::empty().visible_when(|claims: &Claims| claims.sent.is_empty()),
                     rows: ListView::new(
@@ -206,7 +211,7 @@ impl Page for ClaimsPage {
                         },
                     ),
                 })
-                .with_markup_id(),
+                .handle(CLAIMS),
             })
             .with_markup_id(),
         })
@@ -254,9 +259,9 @@ fn send(claims: &mut Claims, cx: &mut EventContext<'_>) {
     let sent = told(cx, "sent", &Args::new());
     cx.success(sent);
     if cx.is_ajax() {
-        cx.add("page:messages");
-        cx.add("page:form");
-        cx.add("page:claims");
+        cx.add(&MESSAGES);
+        cx.add(&FORM);
+        cx.add(&CLAIMS);
     }
 }
 

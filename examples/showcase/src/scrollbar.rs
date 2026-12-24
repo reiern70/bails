@@ -4,12 +4,16 @@
 
 use antilia_widgets::{ScrollTo, Scrollbar, ScrollbarAxis, scroll};
 use bails::{
-    Args, Component, ComponentExt, Container, EventContext, Label, Link, ListView, Page, PageContext, Result, template,
+    Args, Component, ComponentExt, Container, EventContext, Handle, Label, Link, ListView, Page, PageContext, Result,
+    template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text_with};
+
+const GROWING: Handle = Handle::new();
+const ADD_LINES: Handle = Handle::new();
 
 #[template("scrollbar.html")]
 struct ScrollbarView;
@@ -65,7 +69,7 @@ fn line(number: u32) -> ScrollTo {
 
 /// Scrolls the growing box smoothly as `to` says.
 fn scrolled(cx: &mut EventContext<'_>, to: ScrollTo) {
-    if let Err(error) = scroll(cx, "growing", to, true) {
+    if let Err(error) = scroll(cx, &GROWING, to, true) {
         cx.fail(error);
     }
 }
@@ -121,16 +125,17 @@ impl Page for ScrollbarPage {
                         }),
                     },
                 ),
-            })),
+            }))
+            .handle(GROWING),
             add_lines: Link::new(|scrollbars: &mut Scrollbars, cx: &mut EventContext<'_>| {
                 let first = scrollbars.lines + 1;
                 scrollbars.lines = (scrollbars.lines + MORE_LINES).min(MOST_LINES);
-                cx.add("growing");
-                cx.add("add_lines");
+                cx.add(&GROWING);
+                cx.add(&ADD_LINES);
                 scrolled(cx, line(first));
             })
             .enabled_when(|scrollbars: &Scrollbars| scrollbars.lines < MOST_LINES)
-            .with_markup_id(),
+            .handle(ADD_LINES),
             to_top: Link::new(|_: &mut Scrollbars, cx: &mut EventContext<'_>| scrolled(cx, ScrollTo::Top)),
             to_bottom: Link::new(|_: &mut Scrollbars, cx: &mut EventContext<'_>| scrolled(cx, ScrollTo::Bottom)),
             to_position: Link::new(|_: &mut Scrollbars, cx: &mut EventContext<'_>| {

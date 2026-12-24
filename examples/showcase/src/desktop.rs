@@ -19,12 +19,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::dropdown::{COMMON_COUNTRIES, Dropdowns, SIZES, SKILLS, countries, skill_name};
-use crate::frame::{Frame, Framed, demo, text, text_with};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, text, text_with};
 use crate::json_grid::{Copying, GridOptions, JCARD_ACTION, PER_PAGE, checked, search_look};
 use crate::names::{self, LANGUAGES};
 use crate::users::{User, UserRecords, UsersFooter};
 use crate::users_grid;
 
+const STATES: Handle = Handle::new();
+const OPTIONS: Handle = Handle::new();
+
+/// The users' grid of a window: that of the window an event comes from, the nearest.
+const USERS: Handle = Handle::new();
 const DESKTOP: Handle = Handle::new();
 
 #[template("desktop.html")]
@@ -132,13 +137,13 @@ impl Lens<Office> for GridOf {
 
 static NO_USERS: LazyLock<TableData<User>> = LazyLock::new(TableData::default);
 
-/// Writes the function `$name`, the users' grid of the window `key`, at `path`, with its form and its question over the
+/// Writes the function `$name`, the users' grid of the window `key`, with its form and its question over the
 /// page, as the template of `$view` draws its rows.
 macro_rules! windowed_users {
     ($(#[$doc:meta])* $name:ident, $view:ident, $module:ident) => {
         $(#[$doc])*
-        fn $name(key: &str, path: &str) -> impl Component<View> + use<> {
-            let (shown, users_path) = (key.to_owned(), format!("{path}:users"));
+        fn $name(key: &str) -> impl Component<View> + use<> {
+            let shown = key.to_owned();
             $view {
                 users: Crud::new(UserRecords::shared(), InState(GridOf(key.to_owned())), move |page: &View| {
                     page.data().users.get(&shown).unwrap_or(&NO_USERS)
@@ -166,12 +171,12 @@ macro_rules! windowed_users {
                 .search_look(search_look())
                 .table(|table| users_grid::grid(table, &grid_options()))
                 .actions_after("number")
-                .row_action(JCARD_ACTION, DOWNLOAD, move |_: &mut View, user: &User, cx| {
-                    users_grid::download_jcard(&users_path, user.id, cx);
+                .row_action(JCARD_ACTION, DOWNLOAD, |_: &mut View, user: &User, cx| {
+                    users_grid::download_jcard(&USERS, user.id, cx);
                 })
                 .describe(|user: &User| format!("{} {}", user.first_name, user.last_name))
                 .validator(checked)
-                .with_resource(users_grid::JCARD, |params, _: &mut View, _| users_grid::jcard(params)),
+                .with_resource(users_grid::JCARD, |params, _: &mut View, _| users_grid::jcard(params)).handle(USERS),
             }
         }
     };
@@ -384,7 +389,7 @@ impl DataPage for DesktopPage {
                 .required()
                 .on_update("change", |_: &mut View, cx: &mut EventContext<'_>| {
                     cx.add(&DESKTOP);
-                    cx.add("states");
+                    cx.add(&STATES);
                 }),
                 open_keyboard: WidgetButton::new(|_: &View| {
                     ButtonOptions::new(text("desktop-open-keyboard"))
@@ -394,10 +399,10 @@ impl DataPage for DesktopPage {
                 .on("click", |page: &mut View, cx: &mut EventContext<'_>| {
                     page.desktop.activate("keyboard");
                     DesktopAt::new(&DESKTOP).activate(cx, "keyboard");
-                    cx.add("states");
+                    cx.add(&STATES);
                 }),
             })
-            .with_markup_id(),
+            .handle(OPTIONS),
             desktop: Desktop::new(InState(lens!(Office => desktop)))
                 .window(
                     DesktopWindow::new("json")
@@ -456,12 +461,12 @@ impl DataPage for DesktopPage {
                 .launched("opened")
                 .on_change(|page: &mut View, cx: &mut EventContext<'_>| {
                     page.keep_grids();
-                    cx.add("options");
-                    cx.add("states");
+                    cx.add(&OPTIONS);
+                    cx.add(&STATES);
                 })
                 .with_children(desktop_view::Desktop {
-                    json: json_users("json", "desktop:json"),
-                    bean: bean_users("bean", "desktop:bean"),
+                    json: json_users("json"),
+                    bean: bean_users("bean"),
                     dropdowns: Container::new(desktop_view::desktop::Dropdowns {
                         form: Form::new(desktop_view::desktop::dropdowns::Form {
                             size: Dropdown::new(InState(lens!(Office => dropdowns.size)), sizes)
@@ -508,7 +513,7 @@ impl DataPage for DesktopPage {
                                     &Args::new().with("choices", page.dropdowns.choices()),
                                 ));
                                 cx.add_inside(&DESKTOP, "dropdowns");
-                                cx.add("notifications");
+                                cx.add(&NOTIFICATIONS);
                             }),
                         }),
                         choices: Label::new(|page: &View| page.dropdowns.choices()).with_markup_id(),
@@ -528,14 +533,13 @@ impl DataPage for DesktopPage {
                             desktop_view::desktop::Opened {
                                 notes: Label::new(|_: &View| text("desktop-notes-text"))
                                     .visible_when(move |_: &View| notes),
-                                bean: bean_users(&key, &format!("desktop:{key}:bean"))
-                                    .visible_when(move |_: &View| !notes),
+                                bean: bean_users(&key).visible_when(move |_: &View| !notes),
                             }
                         },
                     ),
                 })
                 .handle(DESKTOP),
-            states: Label::new(|page: &View| page.states()).with_markup_id(),
+            states: Label::new(|page: &View| page.states()).handle(STATES),
         })
     }
 }

@@ -37,12 +37,15 @@ use bails::form::{FormTextsExt, Length, Level};
 use bails::push::{Audience, Push, Topic};
 use bails::{
     App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, DataPage, EventContext,
-    FeedbackPanel, Form, Head, InState, Label, Link, ListView, Loaded, Markup, Mode, PageContext, RenderContext,
-    Result, Text, TextField, Texts, WithChildren, lens, template,
+    FeedbackPanel, Form, Handle, Head, InState, Label, Link, ListView, Loaded, Markup, Mode, PageContext,
+    RenderContext, Result, Text, TextField, Texts, WithChildren, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
+
+const FORM: Handle = Handle::new();
+const TASKS: Handle = Handle::new();
 
 #[template("page.html")]
 struct PageView;
@@ -269,12 +272,13 @@ impl DataPage for TasksPage {
                             let task = board.add(text.trim(), page.name.clone());
                             tell(cx, &board, &page.name, "added", &task);
                         }
-                        cx.add("page:form");
-                        cx.add("page:tasks");
+                        cx.add(&FORM);
+                        cx.add(&TASKS);
                     }),
                     messages: FeedbackPanel::within_parent(),
                 })
-                .on_error(|_: &mut View, cx| cx.add("page:form")),
+                .on_error(|_: &mut View, cx| cx.add(&FORM))
+                .handle(FORM),
                 tasks: Container::new(page_view::page::Tasks {
                     summary: Label::text("tasks-summary", |page: &View| {
                         let tasks = &page.data().tasks;
@@ -294,7 +298,7 @@ impl DataPage for TasksPage {
                                         let did = if task.done { "done" } else { "reopened" };
                                         tell(cx, &board, &page.name, did, &task);
                                     }
-                                    cx.add("page:tasks");
+                                    cx.add(&TASKS);
                                 })
                                 .set_attribute("aria-pressed", move |page: &View| {
                                     task(page, id, |task| task.done.to_string())
@@ -317,7 +321,7 @@ impl DataPage for TasksPage {
                                     {
                                         tell(cx, &board, &page.name, "removed", &task);
                                     }
-                                    cx.add("page:tasks");
+                                    cx.add(&TASKS);
                                 }),
                             })
                             .append_attribute(
@@ -340,12 +344,12 @@ impl DataPage for TasksPage {
                     if data["page"].as_str() == Some(cx.page_key().as_str()) {
                         return;
                     }
-                    cx.add("page:tasks");
+                    cx.add(&TASKS);
                     if let Some(text) = news(cx, data) {
                         cx.notify(Level::Info, text);
                     }
                 })
-                .with_markup_id(),
+                .handle(TASKS),
             })
             .with_markup_id(),
         })

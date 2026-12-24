@@ -4,13 +4,19 @@ use antilia_widgets::{
     Button as WidgetButton, ButtonExt, ButtonOptions, ButtonSize, ButtonVariant, Dialog, DialogSize, DialogState,
     Dropdown, MultiDropdown, font_awesome,
 };
-use bails::{Args, Button, Component, ComponentExt, EventContext, Form, Label, Page, PageContext, Result, template};
+use bails::{
+    Args, Button, Component, ComponentExt, EventContext, Form, Handle, Label, Page, PageContext, Result, template,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
 use crate::names::{self, COUNTRIES, LANGUAGES};
 use crate::units;
+
+const UNIT_DIALOG: Handle = Handle::new();
+const UNIT: Handle = Handle::new();
+const CHOICES: Handle = Handle::new();
 
 #[template("dropdown.html")]
 pub struct DropdownView;
@@ -169,17 +175,17 @@ impl Page for DropdownPage {
                     cx.info(sent);
                 }),
             }),
-            choices: Label::new(Dropdowns::choices).with_markup_id(),
+            choices: Label::new(Dropdowns::choices).handle(CHOICES),
             unit: Label::new(|state: &Dropdowns| {
                 text_with("units-chosen", &Args::new().with("unit", units::name(&state.unit)))
             })
-            .with_markup_id(),
+            .handle(UNIT),
             choose_unit: WidgetButton::new(|_: &Dropdowns| {
                 ButtonOptions::new(text("units-choose")).icon(font_awesome::RULER_COMBINED)
             })
             .on("click", |state: &mut Dropdowns, cx| {
                 state.unit_choice = state.unit.clone();
-                state.unit_dialog.open(cx, "unit_dialog");
+                state.unit_dialog.open(cx, &UNIT_DIALOG);
             }),
             unit_dialog: Dialog::new(bails::lens!(Dropdowns => unit_dialog))
                 .size(DialogSize::Medium)
@@ -197,8 +203,8 @@ impl Page for DropdownPage {
                             if units::is_unit(&state.unit_choice) {
                                 state.unit = state.unit_choice.clone();
                             }
-                            state.unit_dialog.close(cx, "unit_dialog");
-                            cx.add("unit");
+                            state.unit_dialog.close(cx, &UNIT_DIALOG);
+                            cx.add(&UNIT);
                         })
                         .drawn_as_button(|_: &Dropdowns| {
                             small("units-ok")
@@ -206,7 +212,8 @@ impl Page for DropdownPage {
                                 .variant(ButtonVariant::Primary)
                         }),
                     }),
-                }),
+                })
+                .handle(UNIT_DIALOG),
         })
     }
 }
@@ -218,5 +225,5 @@ fn small(key: &str) -> ButtonOptions {
 
 /// Tells the choices by Ajax.
 fn told(_state: &mut Dropdowns, cx: &mut EventContext<'_>) {
-    cx.add("choices");
+    cx.add(&CHOICES);
 }

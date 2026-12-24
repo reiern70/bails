@@ -4,14 +4,17 @@
 
 use antilia_widgets::{Scrollbar, SplitOrientation, SplitPane, SplitPanel, SplitSize, SplitState};
 use bails::{
-    Args, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, ListView, Page, PageContext, Result,
-    template,
+    Args, CheckBox, Component, ComponentExt, Container, EventContext, Form, Handle, Label, ListView, Page, PageContext,
+    Result, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::Kept;
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
+
+const SIZES: Handle = Handle::new();
+const SETTINGS: Handle = Handle::new();
 
 #[template("split_panel.html")]
 struct SplitPanelView;
@@ -43,7 +46,7 @@ const CODE: &str = r#"SplitPanel::new(lens!(Layout => files))
     .min(SplitSize::Pixels(140))
     .max(SplitSize::Percent(50.0))
     .collapsible(true)
-    .on_split(|layout: &mut Layout, _, cx| cx.add("sizes"))
+    .on_split(|layout: &mut Layout, _, cx| cx.add(&SIZES))
     .with_children(Layout {
         first: files,
         second: SplitPanel::new(lens!(Layout => editor))
@@ -108,12 +111,12 @@ impl Splits {
 }
 
 fn told(_: &mut Splits, _: SplitState, cx: &mut EventContext<'_>) {
-    cx.add("sizes");
+    cx.add(&SIZES);
 }
 
 /// Renders the settings' panel again with what was checked.
 fn settings_changed(_: &mut Splits, cx: &mut EventContext<'_>) {
-    cx.add("settings");
+    cx.add(&SETTINGS);
 }
 
 /// The page.
@@ -185,7 +188,7 @@ impl Page for SplitPanelPage {
                             }),
                         }),
                 }),
-            sizes: Label::new(Splits::sizes).with_markup_id(),
+            sizes: Label::new(Splits::sizes).handle(SIZES),
             form: Form::new(split_panel_view::Form {
                 vertical: CheckBox::new(bails::lens!(Splits => vertical)).on_update("change", settings_changed),
                 resizable: CheckBox::new(bails::lens!(Splits => resizable)).on_update("change", settings_changed),
@@ -206,7 +209,8 @@ impl Page for SplitPanelPage {
                     second: Container::new(split_panel_view::settings::Second {
                         body: Scrollbar::new(Container::empty()),
                     }),
-                }),
+                })
+                .handle(SETTINGS),
         })
     }
 }

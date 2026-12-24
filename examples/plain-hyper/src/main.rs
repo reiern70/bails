@@ -2,9 +2,11 @@
 //! over their WebSockets. Run it with `cargo run --example plain-hyper` and open <http://127.0.0.1:3000/> in two tabs.
 
 use bails::push::{Audience, Push};
-use bails::{App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Container, Handle, Label, Link, Mode, Page, PageContext, Result, template};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
+
+const TALK: Handle = Handle::new();
 
 #[template("talk.html")]
 struct TalkView;
@@ -30,10 +32,10 @@ impl Page for TalkPage {
                 count: Label::new(|said: &Said| said.count),
             })
             .subscribe("talk")
-            .with_markup_id(),
+            .handle(TALK),
             say: Link::new(|said: &mut Said, cx| {
                 said.count += 1;
-                cx.add("talk");
+                cx.add(&TALK);
                 cx.push(Audience::topic("talk"), Push::new().message(serde_json::json!("said")));
             }),
         })

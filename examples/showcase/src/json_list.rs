@@ -9,16 +9,22 @@ use antilia_widgets::{Dialog, DialogState, Dropdown};
 use bails::ajax::AjaxAttributes;
 use bails::data::{DataProvider, Query, Sort, Written};
 use bails::{
-    Args, Button, Component, ComponentExt, Container, DataPage, EventContext, Form, Head, InState, Keyed, Label, Link,
-    Loaded, Markup, PageContext, RenderContext, Result, TextField, lens, template,
+    Args, Button, Component, ComponentExt, Container, DataPage, EventContext, Form, Handle, Head, InState, Keyed,
+    Label, Link, Loaded, Markup, PageContext, RenderContext, Result, TextField, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text, text_with};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, text, text_with};
 use crate::progress;
 use crate::user_details;
 use crate::users::{ADDRESS_MAX_LENGTH, MAX_LENGTH, User, UserRecords, countries, country_label};
+
+const USERS: Handle = Handle::new();
+const DETAILS: Handle = Handle::new();
+const EDIT_DIALOG: Handle = Handle::new();
+const DELETE_DIALOG: Handle = Handle::new();
+const EDIT_FORM: Handle = Handle::new();
 
 #[template("json_list.html")]
 struct JsonListView;
@@ -130,12 +136,12 @@ impl JsonList {
         self.users.set_filter(self.filter.trim().to_owned());
         let sort = SORTS.iter().find(|sort| **sort == self.sort).unwrap_or(&SORTS[0]);
         self.users.set_sort(Some(Sort::ascending(*sort)));
-        infinite_list::reload(cx, "users");
+        infinite_list::reload(cx, &USERS);
     }
 
     fn show(&mut self, id: u32, cx: &mut EventContext<'_>) {
         self.selected = Some(id);
-        cx.add("details");
+        cx.add(&DETAILS);
     }
 
     fn edit(&mut self, id: u32, cx: &mut EventContext<'_>) {
@@ -146,7 +152,7 @@ impl JsonList {
         self.draft = read.record;
         self.version = read.version;
         self.show(id, cx);
-        self.edit_dialog.open(cx, "edit_dialog");
+        self.edit_dialog.open(cx, &EDIT_DIALOG);
     }
 
     fn save(&mut self, cx: &mut EventContext<'_>) {
@@ -162,31 +168,31 @@ impl JsonList {
         if draft.id == 0 {
             let Some(id) = records.add(&draft) else {
                 cx.error(text("grid-full"));
-                cx.add("notifications");
+                cx.add(&NOTIFICATIONS);
                 return;
             };
             cx.info(text_with("grid-added", &name));
-            cx.add("users");
+            cx.add(&USERS);
             self.show(id, cx);
         } else {
             match records.update(draft.id, self.version, &draft) {
                 Written::Done => {
-                    repaint_entry(cx, "users", &draft.id);
+                    repaint_entry(cx, &USERS, &draft.id);
                     self.show(draft.id, cx);
                 }
                 Written::Changed | Written::Refused => cx.error(text("grid-changed")),
                 Written::Gone => {
                     gone(cx);
-                    remove_entry(cx, "users", &draft.id);
+                    remove_entry(cx, &USERS, &draft.id);
                 }
             }
         }
-        self.edit_dialog.close(cx, "edit_dialog");
-        cx.add("notifications");
+        self.edit_dialog.close(cx, &EDIT_DIALOG);
+        cx.add(&NOTIFICATIONS);
     }
 
     fn delete(&mut self, cx: &mut EventContext<'_>) {
-        self.delete_dialog.close(cx, "delete_dialog");
+        self.delete_dialog.close(cx, &DELETE_DIALOG);
         let (id, version) = self.deleting;
         let name = Args::new().with("name", name_of(id));
         match UserRecords::shared().remove(id, version) {
@@ -194,27 +200,27 @@ impl JsonList {
                 cx.info(text_with("grid-deleted", &name));
                 if self.selected == Some(id) {
                     self.selected = None;
-                    cx.add("details");
+                    cx.add(&DETAILS);
                 }
-                remove_entry(cx, "users", &id);
+                remove_entry(cx, &USERS, &id);
             }
             Written::Changed | Written::Refused => {
                 cx.error(text("grid-changed"));
-                cx.add("users");
+                cx.add(&USERS);
             }
             Written::Gone => {
                 gone(cx);
-                remove_entry(cx, "users", &id);
+                remove_entry(cx, &USERS, &id);
             }
         }
-        cx.add("notifications");
+        cx.add(&NOTIFICATIONS);
     }
 }
 
 /// Tells that the user is gone.
 fn gone(cx: &mut EventContext<'_>) {
     cx.warning(text("grid-gone"));
-    cx.add("notifications");
+    cx.add(&NOTIFICATIONS);
 }
 
 /// The JSON infinite list's page.
@@ -270,7 +276,7 @@ impl DataPage for JsonListPage {
                 add: Link::new(|page: &mut View, cx| {
                     page.draft = User::default();
                     page.version = 0;
-                    page.edit_dialog.open(cx, "edit_dialog");
+                    page.edit_dialog.open(cx, &EDIT_DIALOG);
                 }),
             })
             .on_submit(|page: &mut View, cx| page.start_over(cx)),
@@ -288,20 +294,21 @@ impl DataPage for JsonListPage {
                     |page: &mut View, card: &Card, cx| match UserRecords::shared().read(card.user.id) {
                         Some(read) => {
                             page.deleting = (card.user.id, read.version);
-                            page.delete_dialog.open(cx, "delete_dialog");
+                            page.delete_dialog.open(cx, &DELETE_DIALOG);
                         }
                         None => {
                             gone(cx);
-                            cx.add("users");
+                            cx.add(&USERS);
                         }
                     },
                 )
-                .on_not_found(|_: &mut View, _, _, cx| gone(cx)),
+                .on_not_found(|_: &mut View, _, _, cx| gone(cx))
+                .handle(USERS),
             details: Container::new(json_list_view::Details {
                 user: user_details::details(|page: &View| page.selected),
                 none: Container::empty().visible_when(|page: &View| page.selected.is_none()),
             })
-            .with_markup_id(),
+            .handle(DETAILS),
             edit_dialog: Dialog::new(InState(lens!(JsonList => edit_dialog)))
                 .labelled_by("edit-dialog-title")
                 .with_children(json_list_view::EditDialog {
@@ -333,10 +340,12 @@ impl DataPage for JsonListPage {
                         save: Button::new(|page: &mut View, cx| page.save(cx)),
                     })
                     .on_error(|_: &mut View, cx| {
-                        cx.add("edit_dialog:edit_form");
-                        cx.add("notifications");
-                    }),
-                }),
+                        cx.add(&EDIT_FORM);
+                        cx.add(&NOTIFICATIONS);
+                    })
+                    .handle(EDIT_FORM),
+                })
+                .handle(EDIT_DIALOG),
             delete_dialog: Dialog::new(InState(lens!(JsonList => delete_dialog)))
                 .labelled_by("delete-dialog-title")
                 .with_children(json_list_view::DeleteDialog {
@@ -347,7 +356,8 @@ impl DataPage for JsonListPage {
                         )
                     }),
                     confirm: Link::new(|page: &mut View, cx| page.delete(cx)),
-                }),
+                })
+                .handle(DELETE_DIALOG),
         })
     }
 }

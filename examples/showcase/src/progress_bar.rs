@@ -5,11 +5,15 @@ use std::time::Duration;
 
 use antilia_widgets::{ProgressBar, ProgressOptions};
 use bails::ajax::Timer;
-use bails::{Component, ComponentExt, Label, Link, Page, PageContext, Result, Text, template};
+use bails::{Component, ComponentExt, Handle, Label, Link, Page, PageContext, Result, Text, template};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo};
+
+const BAR: Handle = Handle::new();
+const STILL: Handle = Handle::new();
+const TOGGLE: Handle = Handle::new();
 
 #[template("progress_bar.html")]
 struct ProgressBarView;
@@ -60,22 +64,22 @@ impl Page for ProgressBarPage {
     fn build(progress: &Progress) -> Box<dyn Component<Progress>> {
         Box::new(ProgressBarView {
             layout: demo(progress.frame.notifications, Demo::shown_by("progress_bar.rs")),
-            bar: ProgressBar::of(percent).with_markup_id().on_timer(
+            bar: ProgressBar::of(percent).handle(BAR).on_timer(
                 Timer::every(TICK).when(|progress: &Progress| progress.running),
                 |progress: &mut Progress, cx| {
                     progress.progress = (progress.progress + STEP).min(100);
                     progress.running = progress.progress < 100;
-                    cx.add("bar");
-                    cx.add("still");
+                    cx.add(&BAR);
+                    cx.add(&STILL);
                     if !progress.running {
-                        cx.add("toggle");
+                        cx.add(&TOGGLE);
                     }
                 },
             ),
             toggle: Link::new(|progress: &mut Progress, cx| {
                 progress.running = !progress.running && progress.progress < 100;
-                cx.add("bar");
-                cx.add("toggle");
+                cx.add(&BAR);
+                cx.add(&TOGGLE);
             })
             .with_children(progress_bar_view::Toggle {
                 toggle_text: Label::new(|progress: &Progress| {
@@ -86,16 +90,16 @@ impl Page for ProgressBarPage {
                     })
                 }),
             })
-            .with_markup_id(),
+            .handle(TOGGLE),
             reset: Link::new(|progress: &mut Progress, cx| {
                 progress.progress = 0;
                 progress.running = false;
-                cx.add("bar");
-                cx.add("still");
-                cx.add("toggle");
+                cx.add(&BAR);
+                cx.add(&STILL);
+                cx.add(&TOGGLE);
             }),
             still: ProgressBar::new(|progress: &Progress| ProgressOptions::new(percent(progress)).still())
-                .with_markup_id(),
+                .handle(STILL),
             finished: ProgressBar::of(|_: &Progress| Some(100.0)),
             unknown: ProgressBar::of(|_: &Progress| None),
         })

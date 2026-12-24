@@ -4,8 +4,8 @@ use antilia_widgets::tabs::Design;
 use antilia_widgets::{Palette, PaletteMatch, Tabs};
 use bails::form::ChoiceRenderer;
 use bails::{
-    Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, Lens, Page, PageContext,
-    RenderContext, Result, template,
+    Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, Form, Handle, Label, Lens, Page,
+    PageContext, RenderContext, Result, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +13,11 @@ use crate::catalog::Demo;
 use crate::dropdown::SKILLS;
 use crate::frame::{Frame, Framed, demo, text, text_with};
 use crate::names::{self, COUNTRIES};
+
+const CHOSEN_SKILLS: Handle = Handle::new();
+const CHOSEN_COLUMNS: Handle = Handle::new();
+const CHOICES: Handle = Handle::new();
+const COUNTRIES_CHOSEN: Handle = Handle::new();
 
 #[template("palette.html")]
 pub struct PaletteView;
@@ -196,12 +201,11 @@ impl Page for PalettePage {
                     .with_children(palette_view::form::Cases {
                         unordered_case: Container::new(palette_view::form::cases::UnorderedCase {
                             filterable: CheckBox::new(bails::lens!(Palettes => filterable))
-                                .on_update("change", |_: &mut Palettes, cx| {
-                                    cx.add("form:cases:unordered_case:skills")
-                                }),
+                                .on_update("change", |_: &mut Palettes, cx| cx.add(&CHOSEN_SKILLS)),
                             skills: skills_palette(bails::lens!(Palettes => skills))
                                 .configure(move |options| options.unfiltered = unfiltered)
-                                .on_update("change", told),
+                                .on_update("change", told)
+                                .handle(CHOSEN_SKILLS),
                         }),
                         ordered_case: Container::new(palette_view::form::cases::OrderedCase {
                             ordered: CheckBox::new(bails::lens!(Palettes => ordered)).on_update(
@@ -213,22 +217,18 @@ impl Page for PalettePage {
                                             .columns
                                             .sort_by_key(|column| COLUMNS.iter().position(|known| known == column));
                                     }
-                                    cx.add("form:cases:ordered_case:columns");
-                                    cx.add("choices");
+                                    cx.add(&CHOSEN_COLUMNS);
+                                    cx.add(&CHOICES);
                                 },
                             ),
                             numbered: CheckBox::new(bails::lens!(Palettes => numbered))
-                                .on_update("change", |_: &mut Palettes, cx| {
-                                    cx.add("form:cases:ordered_case:columns")
-                                }),
-                            columns: columns.on_update("change", told),
+                                .on_update("change", |_: &mut Palettes, cx| cx.add(&CHOSEN_COLUMNS)),
+                            columns: columns.on_update("change", told).handle(CHOSEN_COLUMNS),
                         }),
                         many_case: Container::new(palette_view::form::cases::ManyCase {
                             countries: countries_palette(bails::lens!(Palettes => countries))
-                                .on_update("change", |_: &mut Palettes, cx| {
-                                    cx.add("form:cases:many_case:countries_chosen")
-                                }),
-                            countries_chosen: Label::new(Palettes::countries_chosen).with_markup_id(),
+                                .on_update("change", |_: &mut Palettes, cx| cx.add(&COUNTRIES_CHOSEN)),
+                            countries_chosen: Label::new(Palettes::countries_chosen).handle(COUNTRIES_CHOSEN),
                         }),
                         match_case: Container::new(palette_view::form::cases::MatchCase {
                             match_start: matching(bails::lens!(Palettes => match_start), PaletteMatch::Start),
@@ -246,12 +246,12 @@ impl Page for PalettePage {
                     cx.info(sent);
                 }),
             }),
-            choices: Label::new(Palettes::choices).with_markup_id(),
+            choices: Label::new(Palettes::choices).handle(CHOICES),
         })
     }
 }
 
 /// Tells the choices by Ajax.
 fn told(_state: &mut Palettes, cx: &mut EventContext<'_>) {
-    cx.add("choices");
+    cx.add(&CHOICES);
 }

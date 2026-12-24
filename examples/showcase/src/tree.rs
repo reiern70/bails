@@ -2,13 +2,17 @@
 //! group or the species selected beside them.
 
 use antilia_widgets::{Dropdown, Tree, TreeState};
-use bails::{Component, ComponentExt, Container, Form, Label, ListView, Page, PageContext, Result, template};
+use bails::{Component, ComponentExt, Container, Form, Handle, Label, ListView, Page, PageContext, Result, template};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo};
 use crate::tree_grid::{FontAwesomeStyle, ICONS, Labels, icons};
 use crate::tree_of_life::{Card, EXPANDED, Taxon, TreeOfLife, TreeOfLifeProvider, name};
+
+const SERVER: Handle = Handle::new();
+const JSON: Handle = Handle::new();
+const DETAILS: Handle = Handle::new();
 
 #[template("tree.html")]
 struct TreeView;
@@ -80,7 +84,7 @@ fn scientific(which: fn(&TreeDemo) -> Option<&'static Taxon>) -> impl Fn(&TreeDe
 /// The details of what a tree selected, shown again.
 fn chosen(state: &mut TreeDemo, card: &Card, cx: &mut bails::EventContext<'_>) {
     state.selected = Some(card.id.to_owned());
-    cx.add("details");
+    cx.add(&DETAILS);
 }
 
 /// The tree's page.
@@ -110,8 +114,8 @@ impl Page for TreePage {
                 .renderer(Labels("icons-"))
                 .required()
                 .on_update("change", |_: &mut TreeDemo, cx| {
-                    cx.add("server");
-                    cx.add("json");
+                    cx.add(&SERVER);
+                    cx.add(&JSON);
                 }),
             }),
             server: Tree::new(bails::lens!(TreeDemo => server), TreeOfLifeProvider)
@@ -120,7 +124,8 @@ impl Page for TreePage {
                 .open_on_select()
                 .height(HEIGHT)
                 .icons(|state: &TreeDemo| icons(&state.icons))
-                .on_select(chosen),
+                .on_select(chosen)
+                .handle(SERVER),
             json: Tree::new(bails::lens!(TreeDemo => json), TreeOfLifeProvider)
                 .json()
                 .label("tree-of-life")
@@ -128,7 +133,8 @@ impl Page for TreePage {
                 .open_on_select()
                 .height(HEIGHT)
                 .icons(|state: &TreeDemo| icons(&state.icons))
-                .on_select(chosen),
+                .on_select(chosen)
+                .handle(JSON),
             details: Container::new(tree_view::Details {
                 lineage: Container::new(tree_view::details::Lineage {
                     taxa: ListView::new(
@@ -167,7 +173,7 @@ impl Page for TreePage {
                 .visible_when(|state: &TreeDemo| state.species().is_some()),
                 none: Container::empty().visible_when(|state: &TreeDemo| state.selected().is_none()),
             })
-            .with_markup_id(),
+            .handle(DETAILS),
             font_awesome: FontAwesomeStyle,
         })
     }

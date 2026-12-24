@@ -2,12 +2,18 @@
 //! sizes the server knows told below them.
 
 use antilia_widgets::{Resizable, ResizableSize, ResizeAxis};
-use bails::{Args, Component, ComponentExt, Container, EventContext, Label, Link, Page, PageContext, Result, template};
+use bails::{
+    Args, Component, ComponentExt, Container, EventContext, Handle, Label, Link, Page, PageContext, Result, template,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::Kept;
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
+
+const SIZES: Handle = Handle::new();
+const PLACE: Handle = Handle::new();
+const TOGGLE: Handle = Handle::new();
 
 #[template("resizable.html")]
 struct ResizableView;
@@ -77,7 +83,7 @@ fn kept(resizables: &mut Resizables, _size: ResizableSize, cx: &mut EventContext
         kept.sizes.note = resizables.note;
         kept.sizes.side = resizables.side;
     }
-    cx.add("sizes");
+    cx.add(&SIZES);
 }
 
 /// The page.
@@ -119,15 +125,15 @@ impl Page for ResizablePage {
             .on_resize(kept),
             toggle: Link::new(|resizables: &mut Resizables, cx: &mut EventContext<'_>| {
                 resizables.card_away = !resizables.card_away;
-                cx.add("place");
-                cx.add("sizes");
-                cx.add("toggle");
+                cx.add(&PLACE);
+                cx.add(&SIZES);
+                cx.add(&TOGGLE);
             })
             .with_children(resizable_view::Toggle {
                 away: Container::empty().visible_when(|resizables: &Resizables| !resizables.card_away),
                 back: Container::empty().visible_when(|resizables: &Resizables| resizables.card_away),
             })
-            .with_markup_id(),
+            .handle(TOGGLE),
             place: Container::new(resizable_view::Place {
                 card: Resizable::new(
                     Container::empty().visible_when(|resizables: &Resizables| !resizables.card_away),
@@ -136,10 +142,10 @@ impl Page for ResizablePage {
                 )
                 .min_width(180)
                 .min_height(100)
-                .on_resize(|_: &mut Resizables, _, cx| cx.add("sizes")),
+                .on_resize(|_: &mut Resizables, _, cx| cx.add(&SIZES)),
             })
-            .with_markup_id(),
-            sizes: Label::new(Resizables::sizes).with_markup_id(),
+            .handle(PLACE),
+            sizes: Label::new(Resizables::sizes).handle(SIZES),
         })
     }
 }

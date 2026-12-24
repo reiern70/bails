@@ -31,11 +31,15 @@ use bails::component::{child_of, for_each_child_of};
 use bails::form::FormTextsExt;
 use bails::{
     App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, EventContext, FeedbackPanel,
-    Form, Head, Label, Link, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts,
-    WithChildren, lens, template,
+    Form, Handle, Head, Label, Link, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField,
+    Texts, WithChildren, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt, SiteLook};
+
+const FORM: Handle = Handle::new();
+const MESSAGES: Handle = Handle::new();
+const PAGE: Handle = Handle::new();
 
 #[template("page.html")]
 struct PageView;
@@ -156,7 +160,7 @@ impl Page for AlbumPage {
                 light: theme(Theme::DEFAULT),
                 dark: theme(Theme::DARK),
                 browser: theme(Theme::BROWSER),
-                messages: FeedbackPanel::new().with_markup_id(),
+                messages: FeedbackPanel::new().handle(MESSAGES),
                 form: Form::new(page_view::page::Form {
                     title: TextField::new(lens!(Album => title)).required(),
                     photos: UploadField::new(lens!(Album => photos))
@@ -172,10 +176,10 @@ impl Page for AlbumPage {
                 // A refused form is updated by Ajax, with its messages, so the uploads going go on; without
                 // JavaScript the page loads whole, as after a submit that passes.
                 .on_error(|_: &mut Album, cx| {
-                    cx.add("page:form");
-                    cx.add("page:messages");
+                    cx.add(&FORM);
+                    cx.add(&MESSAGES);
                 })
-                .with_markup_id(),
+                .handle(FORM),
                 kept: Container::new(page_view::page::Kept {
                     empty: Container::empty().visible_when(|album: &Album| album.kept.is_empty()),
                     rows: ListView::new(
@@ -188,7 +192,7 @@ impl Page for AlbumPage {
                 }),
             })
             // The theme's links update the whole `<body>`, which carries its id for that (#140).
-            .with_markup_id(),
+            .handle(PAGE),
         })
     }
 }
@@ -270,7 +274,7 @@ fn theme(chosen: Theme) -> impl Component<Album> {
     let current = chosen.clone();
     Link::new(move |album: &mut Album, cx| {
         album.theme = chosen.clone();
-        cx.add("page");
+        cx.add(&PAGE);
     })
     .enabled_when(move |album: &Album| album.theme != current)
 }

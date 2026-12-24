@@ -31,13 +31,17 @@ use antilia_widgets::WidgetTextsExt;
 use bails::form::{FormTextsExt, Length};
 use bails::{
     Answer, App, AppBuilder, Args, Button, Component, ComponentExt, Container, DataPage, Error, ErrorKind,
-    EventContext, FeedbackPanel, Form, InState, Label, Language, Link, ListView, Loaded, Mode, PageContext, Resource,
-    ResourceContext, Result, Text, TextArea, TextField, Texts, lens, template,
+    EventContext, FeedbackPanel, Form, Handle, InState, Label, Language, Link, ListView, Loaded, Mode, PageContext,
+    Resource, ResourceContext, Result, Text, TextArea, TextField, Texts, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
 
 pub use store::{Entry, Guestbook, Listing};
+
+const FEEDBACK: Handle = Handle::new();
+const FORM: Handle = Handle::new();
+const BOOK: Handle = Handle::new();
 
 /// How many entries a page of the guestbook shows.
 pub const PER_PAGE: usize = 5;
@@ -129,7 +133,7 @@ impl DataPage for GuestbookPage {
                 fr: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("fr"))),
                 de: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("de"))),
             }),
-            feedback: FeedbackPanel::new(),
+            feedback: FeedbackPanel::new().handle(FEEDBACK),
             // The fields write into the draft; once both passed their checks, the button adds the entry. A submit
             // the form refuses loads the page whole, with the messages and what the visitor typed; one it takes is
             // answered, by Ajax, with the form, its feedback and the book.
@@ -143,10 +147,11 @@ impl DataPage for GuestbookPage {
                 sign: Button::new(sign),
             })
             .on("submit", |_page: &mut View, cx| {
-                cx.add("feedback");
-                cx.add("form");
-                cx.add("book");
-            }),
+                cx.add(&FEEDBACK);
+                cx.add(&FORM);
+                cx.add(&BOOK);
+            })
+            .handle(FORM),
             book: Container::new(guestbook_view::Book {
                 count: Label::text("count", |page: &View| Args::new().with("count", page.data().total))
                     .visible_when(|page: &View| page.data().total > 0),
@@ -162,14 +167,14 @@ impl DataPage for GuestbookPage {
                             if let Some(guestbook) = cx.extension::<Guestbook>() {
                                 guestbook.remove(id);
                             }
-                            cx.add("book");
+                            cx.add(&BOOK);
                         }),
                     },
                 ),
                 pager: Container::new(book::Pager {
                     newer: Link::new(|page: &mut View, cx| {
                         page.page = page.data().page.saturating_sub(1);
-                        cx.add("book");
+                        cx.add(&BOOK);
                     })
                     .enabled_when(|page: &View| page.data().page > 0),
                     position: Label::text("position", |page: &View| {
@@ -179,13 +184,13 @@ impl DataPage for GuestbookPage {
                     }),
                     older: Link::new(|page: &mut View, cx| {
                         page.page = page.data().page + 1;
-                        cx.add("book");
+                        cx.add(&BOOK);
                     })
                     .enabled_when(|page: &View| page.data().page + 1 < page.data().pages),
                 })
                 .visible_when(|page: &View| page.data().pages > 1),
             })
-            .with_markup_id(),
+            .handle(BOOK),
         })
     }
 }

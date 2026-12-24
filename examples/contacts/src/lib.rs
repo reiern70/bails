@@ -28,12 +28,19 @@ use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::{FeedbackPanel, FormTextsExt, Level, ValidationError};
 use bails::{
-    App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, EventContext, Form, Head,
-    Label, Link, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts, WithChildren,
-    lens, template,
+    App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, EventContext, Form, Handle,
+    Head, Label, Link, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts,
+    WithChildren, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
+
+const TWICE: Handle = Handle::new();
+const EDIT: Handle = Handle::new();
+const PEOPLE: Handle = Handle::new();
+const CHOSEN: Handle = Handle::new();
+const NOTIFICATIONS: Handle = Handle::new();
+const FORM: Handle = Handle::new();
 
 #[template("page.html")]
 struct PageView;
@@ -73,11 +80,10 @@ impl Contacts {
         let added = said(cx, "added", &contact.name);
         cx.notify(Level::Success, added);
         self.people.push(contact);
-        if self.twice.is_open() {
-            self.twice.close(cx, "page:edit:twice");
-        }
-        self.edit.close(cx, "page:edit");
-        cx.add("page:people");
+        // Inside the other dialog, which shows nothing it holds once closed, so closing that one updates both.
+        self.twice = DialogState::default();
+        self.edit.close(cx, &EDIT);
+        cx.add(&PEOPLE);
     }
 }
 
@@ -102,7 +108,7 @@ impl Page for ContactsPage {
         Box::new(PageView {
             page: Body(page_view::Page {
                 site_bar: SiteBar::new(),
-                notifications: Notifications::new().feedback_within("people"),
+                notifications: Notifications::new().feedback_within(&PEOPLE).handle(NOTIFICATIONS),
                 people: Container::new(page_view::page::People {
                     empty: Container::empty().visible_when(|contacts: &Contacts| contacts.people.is_empty()),
                     rows: ListView::new(
@@ -113,7 +119,7 @@ impl Page for ContactsPage {
                             show: Link::new(move |contacts: &mut Contacts, cx| {
                                 contacts.chosen = Some(index);
                                 // The email's link alone: its enclosure, the paragraph, shows with it.
-                                cx.add("page:chosen");
+                                cx.add(&CHOSEN);
                             })
                             .visible_when(move |contacts: &Contacts| !contacts.people[index].email.is_empty()),
                             remove: Link::new(move |contacts: &mut Contacts, cx| {
@@ -127,14 +133,14 @@ impl Page for ContactsPage {
                                         chosen => chosen,
                                     };
                                 }
-                                cx.add("page:people");
-                                cx.add("page:chosen");
-                                cx.add("page:notifications");
+                                cx.add(&PEOPLE);
+                                cx.add(&CHOSEN);
+                                cx.add(&NOTIFICATIONS);
                             }),
                         },
                     ),
                 })
-                .with_markup_id(),
+                .handle(PEOPLE),
                 whose: Label::new(|contacts: &Contacts| {
                     chosen(contacts).map(|contact| contact.name.clone()).unwrap_or_default()
                 }),
@@ -151,12 +157,13 @@ impl Page for ContactsPage {
                             .unwrap_or_default()
                     )
                 })
-                .visible_when(|contacts: &Contacts| chosen(contacts).is_some()),
+                .visible_when(|contacts: &Contacts| chosen(contacts).is_some())
+                .handle(CHOSEN),
                 hide: Link::new(|contacts: &mut Contacts, cx| {
                     contacts.chosen = None;
-                    cx.add("page:chosen");
+                    cx.add(&CHOSEN);
                 }),
-                add: Link::new(|contacts: &mut Contacts, cx| contacts.edit.open(cx, "page:edit")),
+                add: Link::new(|contacts: &mut Contacts, cx| contacts.edit.open(cx, &EDIT)),
                 edit: Dialog::new(lens!(Contacts => edit))
                     .size(DialogSize::Medium)
                     .on_close(|contacts: &mut Contacts, cx| {
@@ -175,24 +182,27 @@ impl Page for ContactsPage {
                             save: Button::new(|contacts: &mut Contacts, cx| {
                                 let name = contacts.draft.name.trim();
                                 if contacts.people.iter().any(|contact| contact.name.trim() == name) {
-                                    contacts.twice.open(cx, "page:edit:twice");
+                                    contacts.twice.open(cx, &TWICE);
                                     // Accepted, the form no longer shows the errors of a refused input.
-                                    cx.add("page:edit:form");
+                                    cx.add(&FORM);
                                 } else {
                                     contacts.add(cx);
                                 }
                             }),
                         })
                         // A refused input is shown in the dialog, which stays open: only the form is written again.
-                        .on_error(|_: &mut Contacts, cx| cx.add("page:edit:form")),
+                        .on_error(|_: &mut Contacts, cx| cx.add(&FORM))
+                        .handle(FORM),
                         twice: Dialog::new(lens!(Contacts => twice))
                             .size(DialogSize::Small)
                             .with_children(page_view::page::edit::Twice {
                                 close: DialogClose::new(),
                                 name: Label::new(|contacts: &Contacts| contacts.draft.name.clone()),
                                 yes: Link::new(|contacts: &mut Contacts, cx| contacts.add(cx)),
-                            }),
-                    }),
+                            })
+                            .handle(TWICE),
+                    })
+                    .handle(EDIT),
             })
             .with_markup_id(),
         })

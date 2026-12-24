@@ -11,7 +11,7 @@ use antilia_widgets::{
 use bails::form::{Level, Range};
 use bails::{
     Answer, Args, Button, Component, ComponentExt, Container, Download, DownloadMode, Error, ErrorKind, EventContext,
-    Form, Link, Markup, Page, PageContext, Params, RenderContext, Resource, ResourceContext, Result, TextField,
+    Form, Handle, Link, Markup, Page, PageContext, Params, RenderContext, Resource, ResourceContext, Result, TextField,
     template,
 };
 use http::HeaderValue;
@@ -19,9 +19,12 @@ use http::header::CONTENT_DISPOSITION;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, text};
 use crate::names::COUNTRIES;
 use crate::report::{Kind, Report, file_name};
+
+const LOCATIONS: Handle = Handle::new();
+const REPORT: Handle = Handle::new();
 
 #[template("downloads.html")]
 struct DownloadsView;
@@ -166,9 +169,7 @@ impl Page for DownloadsPage {
                             |reply: &Reply| text(&format!("downloads-reply-{}", reply.name())),
                         ))
                         .required()
-                        .on_update("change", |_: &mut DownloadsDemo, cx| {
-                            cx.add("cases:ajax_case:locations")
-                        }),
+                        .on_update("change", |_: &mut DownloadsDemo, cx| cx.add(&LOCATIONS)),
                         locations: Container::new(downloads_view::cases::ajax_case::Locations {
                             blob: located(Place::Blob),
                             iframe: located(Place::Frame),
@@ -178,7 +179,7 @@ impl Page for DownloadsPage {
                             blocked: Container::empty()
                                 .visible_when(|state: &DownloadsDemo| state.reply == Reply::Fails),
                         })
-                        .with_markup_id(),
+                        .handle(LOCATIONS),
                     })
                     .with_resource("file", |params: &Params, state: &mut DownloadsDemo, _cx| {
                         match state.reply {
@@ -258,9 +259,10 @@ impl Page for DownloadsPage {
                             open: reported(Place::NewWindow),
                         })
                         .on_error(|_: &mut DownloadsDemo, cx| {
-                            cx.add("cases:form_case:report");
-                            cx.add("notifications");
-                        }),
+                            cx.add(&REPORT);
+                            cx.add(&NOTIFICATIONS);
+                        })
+                        .handle(REPORT),
                     })
                     .with_resource("file", |params: &Params, state: &mut DownloadsDemo, _cx| {
                         let rows = state
@@ -314,7 +316,7 @@ fn located(place: Place) -> impl Component<DownloadsDemo> {
 /// The form's button that downloads its report into `place`, and tells how it went.
 fn reported(place: Place) -> impl Component<DownloadsDemo> {
     Button::new(move |_: &mut DownloadsDemo, cx: &mut EventContext<'_>| {
-        cx.add("cases:form_case:report");
+        cx.add(&REPORT);
         if cx.download(file_of("cases:form_case", place)).is_err() {
             cx.keep_page();
         }

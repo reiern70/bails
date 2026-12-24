@@ -45,10 +45,19 @@ use bails::form::{FeedbackPanel, FormTextsExt, Length};
 use bails::head::{HeadContext, HeadItem, HeadItems};
 use bails::{
     App, AppBuilder, Args, Button, CheckBoxMultipleChoice, Child, Children, Component, ComponentExt, Container,
-    EventContext, Form, Head, Label, Link, Markup, Mode, Page, PageContext, RadioChoice, RenderContext, Result, Text,
-    TextArea, TextField, Texts, WithChildren, choice_texts, current, lens, template,
+    EventContext, Form, Handle, Head, Label, Link, Markup, Mode, Page, PageContext, RadioChoice, RenderContext, Result,
+    Text, TextArea, TextField, Texts, WithChildren, choice_texts, current, lens, template,
 };
 use serde::{Deserialize, Serialize};
+
+const BROWSER: Handle = Handle::new();
+const LEFT: Handle = Handle::new();
+const FEEDBACK: Handle = Handle::new();
+const NOTE: Handle = Handle::new();
+const SIGNUP: Handle = Handle::new();
+const MORNING: Handle = Handle::new();
+const AFTERNOON: Handle = Handle::new();
+const SAID: Handle = Handle::new();
 
 #[template("page.html")]
 struct PageView;
@@ -214,28 +223,29 @@ impl Page for WorkshopPage {
                 })
                 .on_client_info(|workshop: &mut Workshop, cx| {
                     workshop.browser = cx.client_info();
-                    cx.add("page:browser");
-                }),
+                    cx.add(&BROWSER);
+                })
+                .handle(BROWSER),
                 morning: Container::new(page_view::page::Morning {
                     left: seats_left(Session::Morning),
                     seats: seats(Session::Morning),
                     reserve: reserve(Session::Morning),
                 })
-                .with_markup_id(),
+                .handle(MORNING),
                 afternoon: Container::new(page_view::page::Afternoon {
                     left: seats_left(Session::Afternoon),
                     seats: seats(Session::Afternoon),
                     reserve: reserve(Session::Afternoon),
                 })
-                .with_markup_id(),
+                .handle(AFTERNOON),
                 said: Label::new(|workshop: &Workshop| match &workshop.said {
                     Some(reservation) => said(reservation),
                     None => Text::new("nothing-reserved"),
                 })
-                .with_markup_id(),
+                .handle(SAID),
                 // The sign-up form checks what the visitor types as they go, and takes it when they send it.
                 signup: Form::new(page_view::page::Signup {
-                    feedback: FeedbackPanel::new(),
+                    feedback: FeedbackPanel::new().handle(FEEDBACK),
                     name: TextField::new(lens!(Workshop => signup.name))
                         .required()
                         .validator(Length::between(2, 40)),
@@ -249,15 +259,16 @@ impl Page for WorkshopPage {
                     .required(),
                     note: TextArea::new(lens!(Workshop => signup.note))
                         .validator(Length::max(NOTE_LIMIT))
-                        .on_change(|_: &mut Workshop, cx| cx.add("page:signup:left"))
+                        .on_change(|_: &mut Workshop, cx| cx.add(&LEFT))
                         .on_update_error(|_: &mut Workshop, cx| {
-                            cx.add("page:signup:feedback");
-                            cx.add("page:signup:note");
-                        }),
+                            cx.add(&FEEDBACK);
+                            cx.add(&NOTE);
+                        })
+                        .handle(NOTE),
                     left: Label::text("characters-left", |workshop: &Workshop| {
                         Args::new().with("left", NOTE_LIMIT.saturating_sub(workshop.signup.note.chars().count()))
                     })
-                    .with_markup_id(),
+                    .handle(LEFT),
                     send: Button::new(|workshop: &mut Workshop, cx| {
                         let signup = &workshop.signup;
                         let topics: Vec<String> = signup
@@ -272,7 +283,8 @@ impl Page for WorkshopPage {
                         cx.success(thanks);
                     }),
                 })
-                .validating(|_: &mut Workshop, cx| cx.add("page:signup")),
+                .validating(|_: &mut Workshop, cx| cx.add(&SIGNUP))
+                .handle(SIGNUP),
             })
             .with_markup_id(),
         })
@@ -387,9 +399,9 @@ fn reserved(session: Session, workshop: &mut Workshop, cx: &mut EventContext<'_>
         session,
         zone: zone.map(|zone| zone.to_string()),
     });
-    cx.add("page:morning");
-    cx.add("page:afternoon");
-    cx.add("page:said");
+    cx.add(&MORNING);
+    cx.add(&AFTERNOON);
+    cx.add(&SAID);
 }
 
 /// The page's `<body>`, which asks for its script and its style sheet.

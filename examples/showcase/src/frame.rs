@@ -15,8 +15,8 @@ use bails::cookie::Cookie;
 use bails::head::{HeadContext, HeadItem, HeadItems};
 use bails::model::{Constant, Lens};
 use bails::{
-    Args, Button, Component, ComponentExt, Container, EventContext, Form, Head, Label, Language, Link, ListView,
-    Markup, PageContext, RenderContext, Result, Text, TextField, WithChildren, current, template,
+    Args, Button, Component, ComponentExt, Container, EventContext, Form, Handle, Head, Label, Language, Link,
+    ListView, Markup, PageContext, RenderContext, Result, Text, TextField, WithChildren, current, template,
 };
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use frameworks::{BOOTSTRAP, DAISYUI, Frameworks};
@@ -26,6 +26,15 @@ use site_bar::{COOKIE, MAX_AGE, SiteIndex};
 use crate::catalog::{DEMOS, Demo, Status};
 use crate::style;
 use crate::upload_gate::{self, GateState};
+
+const RUNS_WHERE: Handle = Handle::new();
+
+/// The notifications every page has, which the handlers of its demo show again.
+pub const NOTIFICATIONS: Handle = Handle::new();
+
+/// The panel that asks who sends files for letters.
+pub const UPLOAD_GATE: Handle = Handle::new();
+const ABOUT: Handle = Handle::new();
 
 #[template("frame.html")]
 pub struct FrameView;
@@ -207,7 +216,7 @@ macro_rules! frame_view {
             impl Component<$state>,
             impl Component<$state>,
             impl Component<$state>,
-            Notifications<$state>,
+            impl Component<$state>,
             impl Component<$state>
                 + WithChildren<
                     Children = frame_view::RunsWhere<
@@ -264,7 +273,8 @@ fn framed<S: Framed>(notifications: Position, demo: bool) -> frame_view!(S) {
         notifications: Notifications::new()
             .position(notifications)
             .feedback()
-            .kind(Kind::new("note", "Note").icon(NOTE_ICON)),
+            .kind(Kind::new("note", "Note").icon(NOTE_ICON))
+            .handle(NOTIFICATIONS),
         runs_where: Dialog::new(part(|frame| &frame.runs_where, |frame| &mut frame.runs_where))
             .labelled_by("what-runs-where-title")
             .width("1400px")
@@ -282,12 +292,13 @@ fn framed<S: Framed>(notifications: Position, demo: bool) -> frame_view!(S) {
                         }
                     },
                 ),
-            }),
+            })
+            .handle(RUNS_WHERE),
     }
 }
 
 pub fn open_runs_where<S: Framed>(state: &mut S, cx: &mut EventContext<'_>) {
-    state.frame_mut().runs_where.open(cx, "runs_where");
+    state.frame_mut().runs_where.open(cx, &RUNS_WHERE);
 }
 
 /// A demo's page, or its issue.
@@ -471,8 +482,9 @@ pub fn demo<S: Framed>(
                 .max_length(16),
             gate_submit: Button::new(upload_gate::answer::<S>),
         })
-        .visible_when(move |_: &S| demo.takes_files() && !upload_gate::is_open()),
-        about_open: Link::new(|state: &mut S, cx| state.frame_mut().about.open(cx, "about")),
+        .visible_when(move |_: &S| demo.takes_files() && !upload_gate::is_open())
+        .handle(UPLOAD_GATE),
+        about_open: Link::new(|state: &mut S, cx| state.frame_mut().about.open(cx, &ABOUT)),
         code: Container::empty().set_attribute("href", Constant(demo.source_url().unwrap_or_default())),
         about: Dialog::new(part(|frame| &frame.about, |frame| &mut frame.about))
             .labelled_by("about-title")
@@ -481,7 +493,8 @@ pub fn demo<S: Framed>(
             .with_children(demo_view::About {
                 about_title: Label::new(move |_: &S| Text::new(demo.title_key())),
                 explanation: Explanation(move |_: &S| demo),
-            }),
+            })
+            .handle(ABOUT),
     }
 }
 

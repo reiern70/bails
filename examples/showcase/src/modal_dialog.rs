@@ -8,13 +8,23 @@ use bails::form::{LabelPosition, Level, Pattern, ValidationError};
 use bails::session::SessionGuard;
 use bails::{
     Args, Button, CheckBox, Component, ComponentExt, ComponentPath, Container, EventContext, FeedbackPanel, Form,
-    Label, ListView, Page, PageContext, RadioChoice, Result, Text, TextField, template,
+    Handle, Label, ListView, Page, PageContext, RadioChoice, Result, Text, TextField, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::Kept;
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text, text_with};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, text, text_with};
+
+const TEAM: Handle = Handle::new();
+const FEEDBACK: Handle = Handle::new();
+const MEMBER_DIALOG: Handle = Handle::new();
+const DELETE_DIALOG: Handle = Handle::new();
+const WIDTH_FIELD: Handle = Handle::new();
+const DIALOG_1: Handle = Handle::new();
+const MEMBER_FORM: Handle = Handle::new();
+const DIALOG_2: Handle = Handle::new();
+const DIALOG_3: Handle = Handle::new();
 
 #[template("modal_dialog.html")]
 struct ModalDialogView;
@@ -181,8 +191,8 @@ impl Staff {
     /// Shows the team as the session has it now.
     fn show_team(&mut self, cx: &mut EventContext<'_>) {
         self.members = Team::of(cx.session()).members;
-        cx.add("team");
-        cx.add("notifications");
+        cx.add(&TEAM);
+        cx.add(&NOTIFICATIONS);
     }
 
     fn gone(&mut self, cx: &mut EventContext<'_>) {
@@ -198,18 +208,18 @@ impl Staff {
         let key = if draft.id == 0 {
             if !Team::change(cx, |team| team.add(draft)) {
                 cx.error(text_with("team-full", &Args::new().with("max", MAX_MEMBERS)));
-                cx.add("member_dialog:member_form:feedback");
+                cx.add(&FEEDBACK);
                 return;
             }
             "team-added"
         } else if Team::change(cx, |team| team.update(draft)) {
             "team-saved"
         } else {
-            self.member_dialog.close(cx, "member_dialog");
+            self.member_dialog.close(cx, &MEMBER_DIALOG);
             self.gone(cx);
             return;
         };
-        self.member_dialog.close(cx, "member_dialog");
+        self.member_dialog.close(cx, &MEMBER_DIALOG);
         cx.message_for(
             ComponentPath::root(),
             Level::Info,
@@ -219,7 +229,7 @@ impl Staff {
     }
 
     fn delete(&mut self, cx: &mut EventContext<'_>) {
-        self.delete_dialog.close(cx, "delete_dialog");
+        self.delete_dialog.close(cx, &DELETE_DIALOG);
         let id = self.deleting.id;
         if Team::change(cx, |team| team.delete(id)) {
             cx.info(text_with(
@@ -259,7 +269,7 @@ impl Page for ModalDialogPage {
                         role: ROLES[0].to_owned(),
                         ..Member::default()
                     };
-                    staff.member_dialog.open(cx, "member_dialog");
+                    staff.member_dialog.open(cx, &MEMBER_DIALOG);
                 },
             ),
             team: Container::new(modal_dialog_view::Team {
@@ -277,7 +287,7 @@ impl Page for ModalDialogPage {
                                     Some(member) => {
                                         staff.editing.clone_from(&member.name);
                                         staff.draft = member;
-                                        staff.member_dialog.open(cx, "member_dialog");
+                                        staff.member_dialog.open(cx, &MEMBER_DIALOG);
                                     }
                                     None => staff.gone(cx),
                                 }
@@ -290,7 +300,7 @@ impl Page for ModalDialogPage {
                                 match Team::of(cx.session()).find(id) {
                                     Some(member) => {
                                         staff.deleting = member;
-                                        staff.delete_dialog.open(cx, "delete_dialog");
+                                        staff.delete_dialog.open(cx, &DELETE_DIALOG);
                                     }
                                     None => staff.gone(cx),
                                 }
@@ -302,7 +312,7 @@ impl Page for ModalDialogPage {
                 ),
                 empty: Container::empty().visible_when(|staff: &Staff| staff.members.is_empty()),
             })
-            .with_markup_id(),
+            .handle(TEAM),
             options: Form::new(modal_dialog_view::Options {
                 close_on_escape: CheckBox::new(bails::lens!(Staff => options.close_on_escape))
                     .on_update("change", kept),
@@ -325,15 +335,16 @@ impl Page for ModalDialogPage {
                     .validator(Pattern::new(WIDTH).expect("the width's pattern is a regular expression"))
                     .on_update("change", kept)
                     .on_update_error(|_: &mut Staff, cx| {
-                        cx.add("options:width");
-                        cx.add("notifications");
-                    }),
+                        cx.add(&WIDTH_FIELD);
+                        cx.add(&NOTIFICATIONS);
+                    })
+                    .handle(WIDTH_FIELD),
                 open: WidgetButton::new(|_: &Staff| {
                     ButtonOptions::new(text("options-open"))
                         .icon(font_awesome::WINDOW_RESTORE)
                         .variant(ButtonVariant::Primary)
                 })
-                .on("click", |staff: &mut Staff, cx| staff.dialog_1.open(cx, "dialog_1")),
+                .on("click", |staff: &mut Staff, cx| staff.dialog_1.open(cx, &DIALOG_1)),
             }),
             member_dialog: Dialog::new(bails::lens!(Staff => member_dialog))
                 .size(DialogSize::Medium)
@@ -369,10 +380,12 @@ impl Page for ModalDialogPage {
                         .required(),
                         cancel: button("team-cancel", font_awesome::XMARK, ButtonVariant::Secondary),
                         save: Button::new(|staff: &mut Staff, cx| staff.save(cx)),
-                        feedback: FeedbackPanel::within_parent(),
+                        feedback: FeedbackPanel::within_parent().handle(FEEDBACK),
                     })
-                    .on_error(|_: &mut Staff, cx| cx.add("member_dialog:member_form")),
-                }),
+                    .on_error(|_: &mut Staff, cx| cx.add(&MEMBER_FORM))
+                    .handle(MEMBER_FORM),
+                })
+                .handle(MEMBER_DIALOG),
             delete_dialog: Dialog::new(bails::lens!(Staff => delete_dialog))
                 .size(DialogSize::Small)
                 .labelled_by("delete-dialog-title")
@@ -386,21 +399,20 @@ impl Page for ModalDialogPage {
                     cancel: button("team-cancel", font_awesome::XMARK, ButtonVariant::Secondary),
                     confirm: button("team-delete", font_awesome::TRASH_CAN, ButtonVariant::Danger)
                         .on("click", |staff: &mut Staff, cx| staff.delete(cx)),
-                }),
-            dialog_1: chosen(Dialog::new(bails::lens!(Staff => dialog_1)), options, 1).with_children(
-                modal_dialog_view::Dialog1 {
+                })
+                .handle(DELETE_DIALOG),
+            dialog_1: chosen(Dialog::new(bails::lens!(Staff => dialog_1)), options, 1)
+                .with_children(modal_dialog_view::Dialog1 {
                     title: title(1),
                     cross: cross(),
                     text: Label::new(|_: &Staff| Text::new("dialog-text")),
                     close: button("dialog-close", font_awesome::XMARK, ButtonVariant::Secondary),
                     nested: button("dialog-nested", font_awesome::LAYER_GROUP, ButtonVariant::Secondary)
-                        .on("click", |staff: &mut Staff, cx| {
-                            staff.dialog_2.open(cx, "dialog_1:dialog_2")
-                        }),
+                        .on("click", |staff: &mut Staff, cx| staff.dialog_2.open(cx, &DIALOG_2)),
                     ok: button("dialog-ok", font_awesome::CHECK, ButtonVariant::Primary)
-                        .on("click", |staff: &mut Staff, cx| staff.dialog_1.close(cx, "dialog_1")),
-                    dialog_2: chosen(Dialog::new(bails::lens!(Staff => dialog_2)), options, 2).with_children(
-                        modal_dialog_view::dialog_1::Dialog2 {
+                        .on("click", |staff: &mut Staff, cx| staff.dialog_1.close(cx, &DIALOG_1)),
+                    dialog_2: chosen(Dialog::new(bails::lens!(Staff => dialog_2)), options, 2)
+                        .with_children(modal_dialog_view::dialog_1::Dialog2 {
                             title: title(2),
                             cross: cross(),
                             text: Label::new(|_: &Staff| Text::new("dialog-text")),
@@ -408,13 +420,11 @@ impl Page for ModalDialogPage {
                             nested: button("dialog-nested", font_awesome::LAYER_GROUP, ButtonVariant::Secondary).on(
                                 "click",
                                 |staff: &mut Staff, cx| {
-                                    staff.dialog_3.open(cx, "dialog_1:dialog_2:dialog_3");
+                                    staff.dialog_3.open(cx, &DIALOG_3);
                                 },
                             ),
                             ok: button("dialog-ok", font_awesome::CHECK, ButtonVariant::Primary)
-                                .on("click", |staff: &mut Staff, cx| {
-                                    staff.dialog_2.close(cx, "dialog_1:dialog_2")
-                                }),
+                                .on("click", |staff: &mut Staff, cx| staff.dialog_2.close(cx, &DIALOG_2)),
                             dialog_3: chosen(Dialog::new(bails::lens!(Staff => dialog_3)), options, DEEPEST)
                                 .with_children(modal_dialog_view::dialog_1::dialog_2::Dialog3 {
                                     title: title(DEEPEST),
@@ -424,14 +434,15 @@ impl Page for ModalDialogPage {
                                     ok: button("dialog-ok", font_awesome::CHECK, ButtonVariant::Primary).on(
                                         "click",
                                         |staff: &mut Staff, cx| {
-                                            staff.dialog_3.close(cx, "dialog_1:dialog_2:dialog_3");
+                                            staff.dialog_3.close(cx, &DIALOG_3);
                                         },
                                     ),
-                                }),
-                        },
-                    ),
-                },
-            ),
+                                })
+                                .handle(DIALOG_3),
+                        })
+                        .handle(DIALOG_2),
+                })
+                .handle(DIALOG_1),
         })
     }
 }

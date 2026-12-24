@@ -7,13 +7,15 @@ use antilia_widgets::lazy_panel::themed;
 use antilia_widgets::tabs::Loading;
 use bails::load::{Load, Loader};
 use bails::{
-    Args, Component, ComponentExt, Container, Error, ErrorKind, Label, LazyPanel, Link, Page, PageContext, Result,
-    Spinner, template,
+    Args, Component, ComponentExt, Container, Error, ErrorKind, Handle, Label, LazyPanel, Link, Page, PageContext,
+    Result, Spinner, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
+
+const REPORT: Handle = Handle::new();
 
 /// How long the report's figures take to load.
 const REPORT_DELAY: Duration = Duration::from_secs(4);
@@ -158,8 +160,9 @@ impl Page for LazyPanelPage {
             ))
             .loading_text(text("lazy-report-loading"))
             .failure_text(text("lazy-failure"))
-            .retry_text(text("lazy-retry")),
-            again: Link::new(|_: &mut LazyDemo, cx| cx.add("report")),
+            .retry_text(text("lazy-retry"))
+            .handle(REPORT),
+            again: Link::new(|_: &mut LazyDemo, cx| cx.add(&REPORT)),
             archive: themed(LazyPanel::new(
                 Label::new(Load::new(Archive, String::clone)).loads(Archive),
             ))

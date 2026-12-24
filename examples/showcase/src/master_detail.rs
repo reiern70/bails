@@ -9,8 +9,8 @@ use antilia_widgets::table::{
 };
 use bails::data::{DataProvider, Query};
 use bails::{
-    Args, Component, ComponentExt, Constant, Container, DataPage, EventContext, Form, InState, Keyed, Label, Loaded,
-    PageContext, Result, lens, template,
+    Args, Component, ComponentExt, Constant, Container, DataPage, EventContext, Form, Handle, InState, Keyed, Label,
+    Loaded, PageContext, Result, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,10 @@ use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
 use crate::names;
 use crate::users::{User, UserRecords};
+
+const USERS: Handle = Handle::new();
+const USERS_TITLE: Handle = Handle::new();
+const TABLES: Handle = Handle::new();
 
 #[template("master_detail.html")]
 struct MasterDetailView;
@@ -178,8 +182,8 @@ impl MasterDetail {
         let chosen = self.countries.selected().first().cloned().unwrap_or_default();
         self.users.set_filter(chosen);
         self.users.set_page(0);
-        cx.add("tables:users_title");
-        cx.add("tables:users");
+        cx.add(&USERS_TITLE);
+        cx.add(&USERS);
     }
 
     /// Forgets the widths the user gave the columns of both tables, once a setting of theirs changed.
@@ -276,7 +280,7 @@ impl DataPage for MasterDetailPage {
                 .body_height(Some(BODY_HEIGHT))
                 .resizable_columns(resizing(&page.resize))
                 .full_width(page.width == WIDTHS[0]),
-                users_title: Label::new(users_title).with_markup_id(),
+                users_title: Label::new(users_title).handle(USERS_TITLE),
                 users: AntiliaTable::new(InState(lens!(MasterDetail => users)), |page: &View| &page.data().users)
                     .columns(master_detail_view::tables::Users {
                         number: Column::new(fields!(User: id)).header("grid-number").fixed_width(),
@@ -304,14 +308,15 @@ impl DataPage for MasterDetailPage {
                     .navigation(Place::Top)
                     .body_height(Some(BODY_HEIGHT))
                     .resizable_columns(resizing(&page.resize))
-                    .full_width(page.width == WIDTHS[0]),
+                    .full_width(page.width == WIDTHS[0])
+                    .handle(USERS),
             })
             .append_attribute(
                 "class",
                 |page: &View| Some(format!("master-detail--{}", page.layout)),
                 " ",
             )
-            .with_markup_id(),
+            .handle(TABLES),
         })
     }
 }
@@ -333,6 +338,6 @@ fn choice(
     .required()
     .on_update("change", |page: &mut View, cx| {
         page.forget_widths();
-        cx.add("tables");
+        cx.add(&TABLES);
     })
 }

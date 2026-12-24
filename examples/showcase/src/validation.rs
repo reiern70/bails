@@ -2,13 +2,22 @@
 
 use bails::form::{Email, Equal, FeedbackPanel, Length, Pattern, Range, ValidationError};
 use bails::{
-    Args, Button, CheckBox, Component, ComponentExt, Container, Form, Label, ListView, Page, PageContext,
+    Args, Button, CheckBox, Component, ComponentExt, Container, Form, Handle, Label, ListView, Page, PageContext,
     PasswordField, Result, TextField, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text_with};
+use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, text_with};
+
+const FORM: Handle = Handle::new();
+const USERNAME: Handle = Handle::new();
+const EMAIL: Handle = Handle::new();
+const PASSWORD: Handle = Handle::new();
+const REPEAT: Handle = Handle::new();
+const AGE: Handle = Handle::new();
+const TERMS: Handle = Handle::new();
+const MEMBERS: Handle = Handle::new();
 
 #[template("validation.html")]
 struct ValidationView;
@@ -75,23 +84,32 @@ impl Page for ValidationPage {
                     .required()
                     .validator(Length::between(3, 20))
                     .validator(Pattern::new("^[a-z0-9_]+$").expect("the pattern of user names"))
-                    .validator(|username: &String| not_taken(username)),
-                username_feedback: FeedbackPanel::of("username"),
+                    .validator(|username: &String| not_taken(username))
+                    .handle(USERNAME),
+                username_feedback: FeedbackPanel::of(&USERNAME),
                 email: TextField::new(bails::lens!(Validation => signup.email))
                     .max_length(254)
                     .required()
-                    .validator(Email),
-                email_feedback: FeedbackPanel::of("email"),
+                    .validator(Email)
+                    .handle(EMAIL),
+                email_feedback: FeedbackPanel::of(&EMAIL),
                 password: PasswordField::new(bails::lens!(Validation => signup.password))
                     .max_length(128)
-                    .validator(Length::min(8)),
-                password_feedback: FeedbackPanel::of("password"),
-                repeat: PasswordField::new(bails::lens!(Validation => signup.repeat)).max_length(128),
-                repeat_feedback: FeedbackPanel::of("repeat"),
-                age: TextField::new(bails::lens!(Validation => signup.age)).validator(Range::between(18, 120)),
-                age_feedback: FeedbackPanel::of("age"),
-                terms: CheckBox::new(bails::lens!(Validation => signup.terms)).required(),
-                terms_feedback: FeedbackPanel::of("terms"),
+                    .validator(Length::min(8))
+                    .handle(PASSWORD),
+                password_feedback: FeedbackPanel::of(&PASSWORD),
+                repeat: PasswordField::new(bails::lens!(Validation => signup.repeat))
+                    .max_length(128)
+                    .handle(REPEAT),
+                repeat_feedback: FeedbackPanel::of(&REPEAT),
+                age: TextField::new(bails::lens!(Validation => signup.age))
+                    .validator(Range::between(18, 120))
+                    .handle(AGE),
+                age_feedback: FeedbackPanel::of(&AGE),
+                terms: CheckBox::new(bails::lens!(Validation => signup.terms))
+                    .required()
+                    .handle(TERMS),
+                terms_feedback: FeedbackPanel::of(&TERMS),
                 sign_up: Button::new(|validation: &mut Validation, cx| {
                     let signup = std::mem::take(&mut validation.signup);
                     cx.success(text_with(
@@ -99,9 +117,9 @@ impl Page for ValidationPage {
                         &Args::new().with("name", signup.username.as_str()),
                     ));
                     validation.members.insert(0, signup);
-                    cx.add("form");
-                    cx.add("members");
-                    cx.add("notifications");
+                    cx.add(&FORM);
+                    cx.add(&MEMBERS);
+                    cx.add(&NOTIFICATIONS);
                 }),
             })
             .validator(Equal::new(
@@ -109,8 +127,9 @@ impl Page for ValidationPage {
                 bails::lens!(Validation => signup.repeat),
                 "repeat",
             ))
-            .validating(|_: &mut Validation, cx| cx.add("form"))
-            .on_error(|_: &mut Validation, cx| cx.add("form")),
+            .validating(|_: &mut Validation, cx| cx.add(&FORM))
+            .on_error(|_: &mut Validation, cx| cx.add(&FORM))
+            .handle(FORM),
             members: Container::new(validation_view::Members {
                 none: Container::empty().visible_when(|validation: &Validation| validation.members.is_empty()),
                 list: Container::new(validation_view::members::List {
@@ -136,7 +155,7 @@ impl Page for ValidationPage {
                 })
                 .visible_when(|validation: &Validation| !validation.members.is_empty()),
             })
-            .with_markup_id(),
+            .handle(MEMBERS),
         })
     }
 }

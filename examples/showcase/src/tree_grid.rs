@@ -7,14 +7,16 @@ use antilia_widgets::{Dropdown, Icon, TreeGrid, TreeGridState, TreeIcons, fields
 use bails::form::ChoiceRenderer;
 use bails::head::Head;
 use bails::{
-    Component, ComponentExt, Container, EventContext, Form, Label, ListView, Markup, Page, PageContext, RenderContext,
-    Result, template,
+    Component, ComponentExt, Container, EventContext, Form, Handle, Label, ListView, Markup, Page, PageContext,
+    RenderContext, Result, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo};
 use crate::tree_of_life::{Card, EXPANDED, Taxon, TreeOfLife, TreeOfLifeProvider, name};
+
+const DETAILS: Handle = Handle::new();
 
 #[template("tree_grid.html")]
 struct TreeGridView;
@@ -26,10 +28,10 @@ pub(crate) const ICONS: [&str; 3] = ["built-in", "svg", "font"];
 pub const HEIGHT: u32 = 384;
 
 /// The path of the tree grid rendered on the server.
-const SERVER_GRID: &str = "cases:server_case:taxa";
+const SERVER_GRID: Handle = Handle::new();
 
 /// The path of the tree grid rendered from JSON.
-const JSON_GRID: &str = "cases:json_case:json";
+const JSON_GRID: Handle = Handle::new();
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TreeGridDemo {
@@ -152,12 +154,12 @@ impl<S> Component<S> for FontAwesomeStyle {
 /// The details of what a grid selected, shown again.
 fn chosen(state: &mut TreeGridDemo, card: &Card, cx: &mut EventContext<'_>) {
     state.selected = Some(card.id.to_owned());
-    cx.add("details");
+    cx.add(&DETAILS);
 }
 
 fn repaint(cx: &mut EventContext<'_>) {
-    cx.add(SERVER_GRID);
-    cx.add(JSON_GRID);
+    cx.add(&SERVER_GRID);
+    cx.add(&JSON_GRID);
 }
 
 /// The tree grid's page.
@@ -214,7 +216,8 @@ impl Page for TreeGridPage {
                             .height(HEIGHT)
                             .resizable(resizing(&state.resize))
                             .icons(|state: &TreeGridDemo| icons(&state.icons))
-                            .on_select(chosen),
+                            .on_select(chosen)
+                            .handle(SERVER_GRID),
                     }),
                     json_case: Container::new(tree_grid_view::cases::JsonCase {
                         json: TreeGrid::new(bails::lens!(TreeGridDemo => json), TreeOfLifeProvider)
@@ -232,7 +235,8 @@ impl Page for TreeGridPage {
                             .height(HEIGHT)
                             .resizable(resizing(&state.resize))
                             .icons(|state: &TreeGridDemo| icons(&state.icons))
-                            .on_select(chosen),
+                            .on_select(chosen)
+                            .handle(JSON_GRID),
                     }),
                 }),
             details: Container::new(tree_grid_view::Details {
@@ -273,7 +277,7 @@ impl Page for TreeGridPage {
                 .visible_when(|state: &TreeGridDemo| state.species().is_some()),
                 none: Container::empty().visible_when(|state: &TreeGridDemo| state.selected().is_none()),
             })
-            .with_markup_id(),
+            .handle(DETAILS),
             font_awesome: FontAwesomeStyle,
         })
     }

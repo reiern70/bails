@@ -5,12 +5,18 @@
 use antilia_widgets::{
     Button, ButtonOptions, ButtonSize, ButtonVariant, Dropdown, Icon, Scrollbar, ScrollbarAxis, font_awesome,
 };
-use bails::{Args, Component, ComponentExt, Container, Form, Label, ListView, Page, PageContext, Result, template};
+use bails::{
+    Args, Component, ComponentExt, Container, Form, Handle, Label, ListView, Page, PageContext, Result, template,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
 use crate::tree_grid::FontAwesomeStyle;
+
+const CLICKED: Handle = Handle::new();
+const MATRIX: Handle = Handle::new();
+const DISABLED: Handle = Handle::new();
 
 #[template("buttons.html")]
 struct ButtonsView;
@@ -118,7 +124,7 @@ fn button(variant_key: &'static str, size_key: &'static str, shows: Shows, enabl
             size_key.to_owned(),
             variant(variant_key).4.to_owned(),
         ));
-        cx.add("clicked");
+        cx.add(&CLICKED);
     })
     .enabled_when(move |_: &Buttons| enabled)
 }
@@ -152,8 +158,8 @@ impl Page for ButtonsPage {
                 ))
                 .required()
                 .on_update("change", |_: &mut Buttons, cx| {
-                    cx.add("matrix");
-                    cx.add("disabled");
+                    cx.add(&MATRIX);
+                    cx.add(&DISABLED);
                 }),
             }),
             clicked: Label::new(|buttons: &Buttons| match &buttons.clicked {
@@ -166,7 +172,7 @@ impl Page for ButtonsPage {
                 ),
                 None => text("buttons-clicked-none"),
             })
-            .with_markup_id(),
+            .handle(CLICKED),
             matrix: Scrollbar::new(Container::new(buttons_view::Matrix {
                 sizes: ListView::new(
                     |_: &Buttons| SIZES.map(|(key, _)| key).to_vec(),
@@ -190,7 +196,7 @@ impl Page for ButtonsPage {
                 ),
             }))
             .axis(ScrollbarAxis::X)
-            .with_markup_id(),
+            .handle(MATRIX),
             disabled: Container::new(buttons_view::Disabled {
                 each: ListView::new(
                     |_: &Buttons| VARIANTS.map(|(key, ..)| key).to_vec(),
@@ -199,7 +205,7 @@ impl Page for ButtonsPage {
                     },
                 ),
             })
-            .with_markup_id(),
+            .handle(DISABLED),
             link: Button::new(|_: &Buttons| {
                 ButtonOptions::new(text("buttons-as-link-text"))
                     .variant(ButtonVariant::Ghost)
