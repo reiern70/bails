@@ -576,7 +576,7 @@ pub(crate) fn open_ticket(secret: &[u8; 32], session: &SessionKey, ticket: &str)
 }
 
 /// The associated data of a failed Ajax request's error (#1138).
-const ERROR_AAD: &[u8] = b"bails ajax error 1";
+const ERROR_AAD: &[u8] = b"bails ajax error 2";
 
 fn error_key(secret: &[u8; 32]) -> ChaCha20Poly1305 {
     let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
@@ -1882,24 +1882,20 @@ mod tests {
         let id = SessionId::new("0123456789abcdef0123456789abcdef");
         let session = SessionKey::new(session_key(&secret, &id));
         let kept = |name: &str, written: String| {
-            String::from_utf8(crate::fixtures::kept(
-                &format!("token-{name}-1.txt"),
-                written.as_bytes(),
-            ))
-            .unwrap()
+            String::from_utf8(crate::fixtures::kept(&format!("token-{name}.txt"), written.as_bytes())).unwrap()
         };
 
-        let ticket = kept("download-ticket", seal_ticket(&secret, &session, b"a ticket"));
+        let ticket = kept("download-ticket-1", seal_ticket(&secret, &session, b"a ticket"));
         assert_eq!(
             open_ticket(&secret, &session, &ticket).as_deref(),
             Some(&b"a ticket"[..])
         );
 
-        let error = kept("ajax-error", seal_error(&secret, b"an error"));
+        let error = kept("ajax-error-2", seal_error(&secret, b"an error"));
         assert_eq!(open_error(&secret, &error).as_deref(), Some(&b"an error"[..]));
 
         let cookies = ["a=1; Path=/".to_owned(), "b=2".to_owned()];
-        let sealed = kept("cookies", seal_cookies_at(&secret, &[4; 32], &cookies, 1_000));
+        let sealed = kept("cookies-1", seal_cookies_at(&secret, &[4; 32], &cookies, 1_000));
         assert_eq!(
             open_cookies_at(&secret, &[4; 32], &sealed, 1_000).as_deref(),
             Some(&cookies[..])

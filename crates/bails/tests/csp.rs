@@ -4,13 +4,13 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
-use bails::ajax::{AJAX_HEADER, client_url};
-use bails::app::PeerAddress;
-use bails::headers::{Csp, Directive, Framing, SecurityHeaders};
+use bails::ajax::{AJAX_HEADER, ERROR_PAGE_HEADER, client_url};
+use bails::app::{AjaxErrors, PeerAddress};
+use bails::headers::{Csp, Directive, Framing, PagePolicy, SecurityHeaders};
 use bails::https::Https;
 use bails::{
-    App, AppBuilder, Component, ComponentExt, ErrorPage, Head, Label, Link, Markup, Mode, Page, PageContext,
-    RenderContext, Result, template,
+    App, AppBuilder, Component, ComponentExt, Error, ErrorKind, ErrorPage, Head, Label, Link, Markup, Mode, Page,
+    PageContext, RenderContext, Result, template,
 };
 use bytes::Bytes;
 use http::header::{
@@ -519,4 +519,162 @@ async fn the_application_s_collector_takes_the_reporting_api_s_reports() {
     );
     assert_eq!(taken.body, "");
     assert_eq!(taken.headers.get(SET_COOKIE), None, "a report opens no session");
+}
+
+// A page's own policy (#1592).
+
+/// A page with a partner's payment frame, which the partner's portal shows in one; it breaks with `?broken=true`.
+struct PaymentPage;
+
+#[derive(Serialize, Deserialize)]
+struct Payment {
+    #[serde(default)]
+    broken: bool,
+}
+
+const PORTAL: &str = "https://portal.partner.example";
+
+impl Page for PaymentPage {
+    type Params = Payment;
+    type State = Notes;
+
+    async fn init(payment: Payment, _cx: &PageContext<'_>) -> Result<Notes> {
+        assert!(!payment.broken, "the page is broken");
+        Ok(Notes::default())
+    }
+
+    fn build(_state: &Notes) -> Box<dyn Component<Notes>> {
+        Box::new(PolicyView {
+            note: Label::new(|notes: &Notes| notes.count).with_markup_id(),
+            theme: Theme.with_markup_id(),
+            more: Link::new(|_: &mut Notes, cx| cx.fail(Error::new(ErrorKind::Unavailable, "busy"))),
+        })
+    }
+
+    fn policy() -> PagePolicy {
+        PagePolicy::new()
+            .allow(Directive::FrameSrc, "https://pay.example")
+            .framing(Framing::Sites(vec![PORTAL.into()]))
+    }
+}
+
+/// The page of the errors, with a picture of another site's.
+struct SorryPage;
+
+impl Page for SorryPage {
+    type Params = ();
+    type State = Notes;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Notes> {
+        Ok(Notes::default())
+    }
+
+    fn build(state: &Notes) -> Box<dyn Component<Notes>> {
+        PolicyPage::build(state)
+    }
+
+    fn policy() -> PagePolicy {
+        PagePolicy::new()
+            .allow(Directive::ImgSrc, "https://images.example")
+            .framing(Framing::Deny)
+    }
+}
+
+fn payments() -> AppBuilder {
+    builder()
+        .mount::<PaymentPage>("/pay")
+        .mount_also::<PaymentPage>("/old-pay")
+}
+
+fn policy(answered: &Answered) -> &str {
+    answered.header(CONTENT_SECURITY_POLICY.as_str()).unwrap()
+}
+
+const PAYS: &str = "; frame-src 'self' https://pay.example; frame-ancestors 'self' https://portal.partner.example";
+
+#[tokio::test]
+async fn a_page_s_own_policy_is_its_alone() {
+    let mut browser = Browser::new(payments().build());
+    for url in ["/pay", "/old-pay"] {
+        let page = browser.get(url).await;
+        assert_eq!(page.status, StatusCode::OK);
+        let nonce = page.nonce();
+        assert_eq!(
+            policy(&page),
+            format!(
+                "default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'nonce-{nonce}'; \
+                 img-src 'self' data:; object-src 'none'; base-uri 'self'{PAYS}"
+            )
+        );
+        assert_eq!(page.nonces(&nonce).1, 0);
+    }
+    for url in ["/policy", "/pay/none"] {
+        let other = browser.get(url).await;
+        assert!(
+            policy(&other).ends_with("; base-uri 'self'; frame-ancestors 'self'"),
+            "{url}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_page_s_error_pages_follow_its_policy() {
+    let mut browser = Browser::new(payments().build());
+    let broken = browser.get("/pay?broken=true").await;
+    assert_eq!(broken.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(policy(&broken).ends_with(PAYS), "{}", policy(&broken));
+
+    let app = payments()
+        .mount::<SorryPage>("/sorry")
+        .error_page::<SorryPage>(ErrorKind::Internal, ())
+        .error_page::<SorryPage>(ErrorKind::NotFound, ());
+    let mut browser = Browser::new(app.build());
+    let broken = browser.get("/pay?broken=true").await;
+    assert_eq!(broken.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(policy(&broken).ends_with(PAYS), "{}", policy(&broken));
+    assert!(policy(&broken).contains("; img-src 'self' data: https://images.example;"));
+    assert_eq!(broken.header(X_FRAME_OPTIONS.as_str()), Some("SAMEORIGIN"));
+
+    let missing = browser.get("/none").await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert!(policy(&missing).ends_with("; frame-ancestors 'none'"));
+    assert_eq!(missing.header(X_FRAME_OPTIONS.as_str()), Some("DENY"));
+}
+
+#[tokio::test]
+async fn the_page_of_an_ajax_error_follows_the_policy_of_the_page_it_failed_on() {
+    let mut browser = Browser::new(payments().ajax_errors(AjaxErrors::Page).build());
+    let page = browser.get("/pay").await;
+    let failed = browser.fire(&page, "/pay", "more.click").await;
+    assert_eq!(failed.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(failed.header(CONTENT_SECURITY_POLICY.as_str()), None);
+    let url = failed.header(ERROR_PAGE_HEADER).unwrap().to_owned();
+    let error = browser.get(&url).await;
+    assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(policy(&error).ends_with(PAYS), "{}", policy(&error));
+}
+
+#[tokio::test]
+async fn a_page_adds_to_the_policies_that_only_report_and_to_none() {
+    let trial = Csp::strict()
+        .set(Directive::FrameSrc, ["'none'"])
+        .report_to("csp", "/reports");
+    let headers = SecurityHeaders::default().csp(None).csp_report_only(trial);
+    let mut browser = Browser::new(payments().security_headers(headers).build());
+    let page = browser
+        .get_from("/pay", "127.0.0.1:4000", &[("x-forwarded-proto", "https")])
+        .await;
+    let reported = page.header(CONTENT_SECURITY_POLICY_REPORT_ONLY.as_str()).unwrap();
+    assert!(
+        reported.ends_with("; frame-src https://pay.example; report-to csp"),
+        "{reported}"
+    );
+    assert_eq!(page.header("reporting-endpoints"), Some("csp=\"/reports\""));
+    assert_eq!(policy(&page), format!("frame-ancestors 'self' {PORTAL}"));
+
+    let headers = SecurityHeaders::none();
+    let page = Browser::new(payments().security_headers(headers).build())
+        .get("/pay")
+        .await;
+    assert_eq!(policy(&page), format!("frame-ancestors 'self' {PORTAL}"));
 }
