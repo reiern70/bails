@@ -15,8 +15,8 @@ use bails::socket::{Accepted, Outgoing, SOCKET_PATH, Socket, Upgrades};
 use bails::state::SESSION_COOKIE;
 use bails::{
     App, AppBuilder, Body, BoxFuture, Component, ComponentExt, Container, Error, ErrorKind, Label, Link,
-    MemorySessionStore, Mode, Page, PageContext, Result, SealedSessionStore, SealingKey, SessionId, SessionKey,
-    SessionStore, template,
+    MemorySessionStore, Mode, Page, PageContext, Replaced, Result, SealedSessionStore, SealingKey, SessionId,
+    SessionKey, SessionStore, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
@@ -624,6 +624,10 @@ impl SessionStore for Failing {
         self.store.save(id, session, ttl)
     }
 
+    fn replace<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Replaced>> {
+        self.store.replace(id, session, ttl)
+    }
+
     fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {
         match self.failed() {
             Ok(()) => self.store.load(id, carried),
@@ -760,6 +764,160 @@ async fn a_socket_is_asked_as_it_opens_and_at_each_check() {
     );
     assert!(denied.elapsed() <= Duration::from_secs(30));
     assert_eq!(text(&mut socket, Duration::from_secs(1)).await, None, "and it closes");
+}
+
+/// A browser that reads its connection's next frame each time it is asked, and nothing in between.
+enum Reader {
+    Events(Body),
+    Socket(Box<Socket>),
+}
+
+impl Reader {
+    /// The connection of `tester`'s page to `app`, with the runtime's timer, past its first frame.
+    async fn open(app: &App, tester: &Tester, socket: bool) -> Self {
+        let mut reader = if socket {
+            Self::Socket(Box::new(upgrade(app, tester).await.expect("allowed")))
+        } else {
+            let request = Request::builder()
+                .uri(format!("{PUSH_PATH}?{}", query(tester)))
+                .header(HOST, "bails.test")
+                .header("cookie", cookie(tester))
+                .extension(timer())
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().call(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            Self::Events(response.into_body())
+        };
+        // Each poll of a connection gives one frame: the first is its greeting.
+        match &mut reader {
+            Self::Events(body) => assert_eq!(body.frame().await.unwrap().unwrap().into_data().unwrap(), ":\n\n"),
+            Self::Socket(socket) => assert!(matches!(socket.next().await, Some(Outgoing::Text(_)))),
+        }
+        reader
+    }
+
+    /// The next frame, past the heartbeats; `None` once the connection is done.
+    async fn next(&mut self) -> Option<String> {
+        loop {
+            match self {
+                Self::Events(body) => {
+                    let frame = body.frame().await?.unwrap().into_data().unwrap();
+                    if frame != ":\n\n" {
+                        return Some(String::from_utf8(frame.to_vec()).unwrap());
+                    }
+                }
+                Self::Socket(socket) => {
+                    if let Outgoing::Text(text) = socket.next().await? {
+                        return Some(text);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_right_taken_away_stops_the_pushes_of_a_page_that_reads_slower_than_they_come() {
+    for socket in [false, true] {
+        let (gate, keys) = (Gate::default(), Keys::default());
+        let app = builder(&gate, &keys).websockets().build();
+        let ana = opened(&app, true).await;
+        let mut reader = Reader::open(&app, &ana, socket).await;
+        let push = |text: &str| {
+            app.pusher()
+                .send(Topic::new("orders"), Push::new().message(json!(text)));
+        };
+
+        // Two pushes for each one read, so something always waits.
+        for _ in 0..20 {
+            push("allowed");
+            push("allowed");
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            assert!(reader.next().await.unwrap().contains("allowed"), "socket: {socket}");
+        }
+
+        gate.set(DENY);
+        let denied = Instant::now();
+        loop {
+            push("allowed");
+            push("allowed");
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            let frame = reader.next().await.expect("the push that ends it");
+            if frame.contains(r#""end":true"#) {
+                assert!(
+                    frame.contains(r#""reload":true"#) && !frame.contains("allowed"),
+                    "{frame}"
+                );
+                break;
+            }
+            assert!(
+                denied.elapsed() <= Duration::from_secs(30),
+                "socket: {socket}: a push came {:?} after the right was taken away",
+                denied.elapsed()
+            );
+        }
+        assert_eq!(reader.next().await, None, "socket: {socket}: and it closes");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_that_read_nothing_for_long_gets_nothing_that_waited_once_its_right_was_taken_away() {
+    for socket in [false, true] {
+        let (gate, keys) = (Gate::default(), Keys::default());
+        let store = Arc::new(Slow::default());
+        let app = builder(&gate, &keys)
+            .session_store(Arc::clone(&store))
+            .websockets()
+            .build();
+        let ana = opened(&app, true).await;
+        let mut reader = Reader::open(&app, &ana, socket).await;
+
+        gate.set(DENY);
+        for n in 0..5 {
+            app.pusher()
+                .send(Topic::new("orders"), Push::new().message(json!(format!("late {n}"))));
+        }
+        // The browser reads again only after ten minutes, and the store takes its time to answer the check.
+        store.slow.store(true, Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        let frame = reader.next().await.expect("the push that ends it");
+        assert!(
+            frame.contains(r#""end":true"#) && !frame.contains("late"),
+            "socket: {socket}: {frame}"
+        );
+        assert_eq!(reader.next().await, None, "socket: {socket}: and it closes");
+    }
+}
+
+/// A store that takes two seconds to load a session while the test says so.
+#[derive(Default)]
+struct Slow {
+    store: MemorySessionStore,
+    slow: AtomicBool,
+}
+
+impl SessionStore for Slow {
+    fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
+        self.store.save(id, session, ttl)
+    }
+
+    fn replace<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Replaced>> {
+        self.store.replace(id, session, ttl)
+    }
+
+    fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {
+        Box::pin(async move {
+            if self.slow.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            self.store.load(id, carried).await
+        })
+    }
+
+    fn remove<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<()>> {
+        self.store.remove(id)
+    }
 }
 
 #[tokio::test]

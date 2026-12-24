@@ -26,11 +26,11 @@ frameworks = { path = "examples/frameworks" }
 # The bar on top of every example the site serves, and the look a visitor chose for all of them (#222).
 site-bar = { path = "examples/site-bar" }
 # The actix-web adapter (#679): actix-web, and its WebSockets without actors; a server built by hand maps actix-web's
-# configuration with actix-service (#746).
-actix-http = { version = "3", default-features = false, features = ["ws"] }
+# configuration with actix-service (#746). No version whose HTTP/1.1 lets a request be smuggled (#1676).
+actix-http = { version = "3.21.3", default-features = false, features = ["ws"] }
 actix-service = "2"
 actix-tls = { version = "3", default-features = false }
-actix-web = { version = "4", default-features = false }
+actix-web = { version = "4.18.2", default-features = false }
 actix-ws = "0.4"
 # The Poem adapter (#680), with Poem's WebSockets.
 poem = { version = "3", default-features = false }
@@ -105,6 +105,8 @@ rust_xlsxwriter = { version = "0.105", default-features = false }
 # Reads the Excel exports back in the tests of antilia-widgets (#412).
 zip = { version = "9", default-features = false, features = ["deflate"] }
 rust_decimal = { version = "1", default-features = false, features = ["serde", "std"] }
+# The parser under scraper, of the version it takes: the rich text bounds what it does with hostile HTML (#1662).
+html5ever = "0.40"
 # The tester (#8) reads pages as a browser does, with html5ever, keeping the attributes in their order.
 scraper = { version = "0.29", default-features = false, features = ["deterministic"] }
 # The named references to characters of HTML, which Markdown's addresses use too (#422); html5ever's own.
@@ -147,3 +149,8 @@ url = "2.5"
 [workspace.lints.rust]
 missing_docs = "warn"
 unsafe_code = "forbid"
+
+# Full debug information makes `target/` tens of gigabytes; lines are enough for a backtrace. The tests take this too.
+# For a debugger: `CARGO_PROFILE_DEV_DEBUG=full cargo build`.
+[profile.dev]
+debug = "line-tables-only"

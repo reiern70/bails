@@ -1230,6 +1230,9 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// `<input>` whose `type`, in the template, is `submit`, `button` or `reset`, else the render fails. A plain string
     /// goes into any attribute, as it always did.
     ///
+    /// A URL that runs code, as a `javascript:` one, is refused, in development with an error: see
+    /// [`RenderContext::set_attribute`](crate::RenderContext::set_attribute).
+    ///
     /// # Panics
     ///
     /// When `value` gives a [`Text`] and `name` is not an attribute people read or hear, as `onclick` or `href`: a

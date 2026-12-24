@@ -6,10 +6,13 @@
 use std::path::Path;
 use std::{env, fs};
 
-const PAGES: [&str; 4] = [
+const PAGES: [&str; 7] = [
     "converting-an-application",
+    "deploying",
+    "forms",
     "migrating-from-wicket",
     "reusing-components",
+    "signing-in",
     "tutorial",
 ];
 

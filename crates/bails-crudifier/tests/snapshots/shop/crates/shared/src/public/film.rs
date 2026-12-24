@@ -75,7 +75,12 @@ pub fn records(pool: PgPool) -> Records {
         .key("film_id")
         .without_version()
         .columns(["title", "description", "release_year", "language_id", "rental_rate", "length", "rating"])
-        .join(bails_sqlx::records::Join::new("language_id", "language", "name").key("language_id").read_as("bails_label_4"))
+        .join(
+            bails_sqlx::records::Join::new("language_id", "language", "name")
+                .key("language_id")
+                .read_as("bails_label_4")
+                .read_when(|_| crate::access::reads("/public/language")),
+        )
         .searched(["title", "description"])
         .sort("film_id", "film_id")
         .sort("title", "title")

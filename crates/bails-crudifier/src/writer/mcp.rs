@@ -13,39 +13,74 @@ use crate::types::RustType;
 const MAX_TOOL: usize = 36;
 
 /// What the name of a column that holds a secret has in it.
-const SECRETS: [&str; 7] = [
+const SECRETS: [&str; 14] = [
     "password",
     "passwd",
     "passphrase",
     "passcode",
+    "passhash",
+    "passkey",
     "secret",
     "token",
     "credential",
+    // In Spanish, German and French.
+    "contrasen",
+    "credencial",
+    "passwort",
+    "kennwort",
+    "motdepasse",
 ];
 
 /// The words of which the name of a column that holds a secret has one.
-const SECRET_WORDS: [&str; 10] = [
-    "pass", "pwd", "pin", "salt", "hash", "otp", "totp", "cvv", "cvc", "apikey",
+const SECRET_WORDS: [&str; 18] = [
+    "pass", "pwd", "pswd", "pw", "mdp", "pin", "salt", "pepper", "hash", "otp", "totp", "hotp", "mfa", "jwt", "bearer",
+    "sessid", "cvv", "cvc",
 ];
 
-/// The words that before `key` name a secret.
-const SECRET_KEYS: [&str; 6] = ["api", "private", "access", "encryption", "signing", "auth"];
+/// The words that before `key` name a secret, apart or in one word.
+const SECRET_KEYS: [&str; 12] = [
+    "api",
+    "private",
+    "access",
+    "encryption",
+    "signing",
+    "auth",
+    "session",
+    "master",
+    "shared",
+    "ssh",
+    "webhook",
+    "recovery",
+];
 
-/// Whether the column `name` looks like a secret, which no tool gives: rather one too many than one too few.
+/// The words that before `code` or `codes` name a secret that signs somebody in.
+const SECRET_CODES: [&str; 6] = ["recovery", "backup", "security", "verification", "reset", "login"];
+
+/// Whether the column `name` looks like a secret, which no tool gives: rather one too many than one too few. It is a
+/// guess by the name; the list the project keeps, in its `src/mcp/tables.rs`, is what counts.
 fn secret(name: &str) -> bool {
     let words: Vec<String> = words(name).iter().map(|w| w.to_ascii_lowercase()).collect();
     let joined = words.concat();
     SECRETS.iter().any(|s| joined.contains(s))
+        // Whose ñ is in no word.
+        || name.to_lowercase().contains("contraseñ")
         || words.iter().any(|w| SECRET_WORDS.contains(&w.as_str()))
         || words
-            .windows(2)
-            .any(|w| w[1] == "key" && SECRET_KEYS.contains(&w[0].as_str()))
+            .iter()
+            .any(|w| w.strip_suffix("key").is_some_and(|w| SECRET_KEYS.contains(&w)))
+        || words.windows(2).any(|w| match w[1].as_str() {
+            "key" | "keys" => SECRET_KEYS.contains(&w[0].as_str()),
+            "code" | "codes" => SECRET_CODES.contains(&w[0].as_str()),
+            _ => false,
+        })
 }
 
 /// The module of the tables of `schemas`' pages, and what it leaves out.
 pub(super) fn tables_rs(schemas: &[(&SchemaPlan, Vec<Page<'_>>)]) -> (String, Vec<Note>) {
     let mut rs = String::from(
-        "//! The tables of the MCP server, and their columns but those that look like secrets, which no tool gives.
+        "//! The tables of the MCP server, and their columns but those that look like secrets by their names, which
+//! no tool gives. Look it over: what is listed here is what an agent can read, so take out any column that it must not,
+//! whatever its name. An update of the project keeps that.
 
 use super::{Column, Kind, Table};
 
@@ -181,6 +216,18 @@ mod tests {
             "pin",
             "client_secret",
             "CVV",
+            "jwt",
+            "session_jwt",
+            "passhash",
+            "contrasena",
+            "contraseña",
+            "Kennwort",
+            "mot_de_passe",
+            "apikey",
+            "sshKey",
+            "session_key",
+            "recovery_codes",
+            "mfa_seed",
         ] {
             assert!(secret(name), "{name}");
         }
@@ -193,6 +240,10 @@ mod tests {
             "compass",
             "hashtag",
             "spin",
+            "session_id",
+            "monkey",
+            "postal_code",
+            "code",
         ] {
             assert!(!secret(name), "{name}");
         }

@@ -20,11 +20,12 @@ use futures_util::stream::{BoxStream, Stream, StreamExt};
 use hmac::{Hmac, KeyInit, Mac};
 use http::HeaderValue;
 use http::header::{CONTENT_SECURITY_POLICY, X_CONTENT_TYPE_OPTIONS};
-use scraper::{Html, Selector};
+use scraper::Selector;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 use super::markdown::Kind;
+use super::parse::parse;
 use super::{
     RichTextFileFormat, RichTextFormat, RichTextImageFormat, RichTextOwnAttachmentFormat, RichTextOwnImageType,
     RichTextState,
@@ -663,12 +664,40 @@ pub trait RichTextImageStore: Send + Sync + 'static {
     fn store(&self, image: &UploadedFile, kind: RichTextImageType) -> io::Result<String>;
 
     /// Deletes an image a user took out of a text, if the store wants to: it may be in another text still. Only the
-    /// addresses the editor knows come here, those of the text it was first shown with and those this store answered
-    /// for the uploads of the page, never one the browser made up, and never one [kept
-    /// permanently](Self::is_permanent). Does nothing by default.
+    /// addresses this store answered for the uploads of the page come here, and those of the text the editor was first
+    /// shown with that the user [may delete](Self::may_delete); never one [kept permanently](Self::is_permanent). Does
+    /// nothing by default.
     fn delete(&self, url: &str) -> io::Result<()> {
         let _ = url;
         Ok(())
+    }
+
+    /// Whether the user of the request may delete the image of `url`, which a text saved before held and they took out:
+    /// one they uploaded, or one uploaded into a text they may write. That the text held it says nothing of whose it
+    /// is, as a user may write the address of anyone's image into a text of their own, and `url` may be no address of
+    /// the store at all. No by default, which keeps the images of texts saved before; those uploaded since the text was
+    /// last saved are deleted unasked.
+    ///
+    /// ```
+    /// # use std::io;
+    /// # use antilia_widgets::rich_text::{RichTextImageStore, RichTextImageType};
+    /// # struct Images;
+    /// # impl Images {
+    /// #     fn owner_of(&self, _url: &str) -> io::Result<Option<String>> { Ok(None) }
+    /// # }
+    /// # fn user() -> Option<String> { None }
+    /// impl RichTextImageStore for Images {
+    ///     fn may_delete(&self, url: &str) -> io::Result<bool> {
+    ///         let owner = self.owner_of(url)?;
+    ///         Ok(owner.is_some() && owner == user())
+    ///     }
+    /// #   fn store(&self, _: &bails::UploadedFile, _: RichTextImageType) -> io::Result<String> { Ok(String::new()) }
+    ///     // …
+    /// }
+    /// ```
+    fn may_delete(&self, url: &str) -> io::Result<bool> {
+        let _ = url;
+        Ok(false)
     }
 
     /// Keeps an image uploaded on the page permanently, as the user ticked it, named as the file the browser sent:
@@ -710,10 +739,19 @@ pub trait RichTextAttachmentStore: Send + Sync + 'static {
     /// file, as the browser keeps what it was served there.
     fn store(&self, file: &UploadedFile, format: RichTextAttachmentFormat) -> io::Result<String>;
 
-    /// Deletes a file a user took out of a text, if the store wants to; only those the editor knows come here.
+    /// Deletes a file a user took out of a text, if the store wants to; only those uploaded on the page come here, and
+    /// those of the text the editor was first shown with that the user [may delete](Self::may_delete).
     fn delete(&self, url: &str) -> io::Result<()> {
         let _ = url;
         Ok(())
+    }
+
+    /// Whether the user of the request may delete the file of `url`, which a text saved before held and they took out,
+    /// as [`RichTextImageStore::may_delete`] says of an image; no by default. In Markdown, any link of the text may
+    /// come here.
+    fn may_delete(&self, url: &str) -> io::Result<bool> {
+        let _ = url;
+        Ok(false)
     }
 
     /// Whether `url`, the address of a link of a text in Markdown, which keeps a file attached as a plain link, is
@@ -882,7 +920,8 @@ impl RichTextFiles {
 
     /// Deletes, once `text` is saved, what the editor of `state` holds no longer: the images and the files the user
     /// took out of it since it was last saved, and those uploaded since that it does not hold; but those kept
-    /// permanently. Call it once the text is saved, in the handler that saves it.
+    /// permanently, and those of the text it was shown with the store does not say the user [may
+    /// delete](RichTextImageStore::may_delete). Call it once the text is saved, in the handler that saves it.
     pub fn saved(&self, text: &str, state: &mut RichTextState) {
         let held = Addresses::of(text, state.uploads.format);
         let uploads = &mut state.uploads;
@@ -892,22 +931,25 @@ impl RichTextFiles {
         self.delete_attachments(&attachments);
     }
 
-    pub(super) fn delete_images(&self, urls: &[String]) {
+    pub(super) fn delete_images(&self, gone: &[GoneFile]) {
         let Some(store) = &self.images else {
             return;
         };
-        for url in urls.iter().filter(|url| !store.is_permanent(url)) {
+        for GoneFile { url, .. } in gone
+            .iter()
+            .filter(|file| !store.is_permanent(&file.url) && file.may_go(|url| store.may_delete(url)))
+        {
             if let Err(error) = store.delete(url) {
                 tracing::warn!("an image taken out of a rich text was not deleted: {error}");
             }
         }
     }
 
-    pub(super) fn delete_attachments(&self, urls: &[String]) {
+    pub(super) fn delete_attachments(&self, gone: &[GoneFile]) {
         let Some(store) = &self.attachments else {
             return;
         };
-        for url in urls {
+        for GoneFile { url, .. } in gone.iter().filter(|file| file.may_go(|url| store.may_delete(url))) {
             if let Err(error) = store.delete(url) {
                 tracing::warn!("a file taken out of a rich text was not deleted: {error}");
             }
@@ -1093,6 +1135,9 @@ impl Addresses {
     fn of_markdown(markdown: &str) -> Self {
         let mut addresses = Self::default();
         for found in super::markdown::destinations(markdown) {
+            if found.long {
+                continue;
+            }
             let known = match found.kind {
                 Kind::Image => &mut addresses.images,
                 Kind::Link => &mut addresses.attachments,
@@ -1111,7 +1156,7 @@ impl Addresses {
         let images = IMAGES.get_or_init(|| Selector::parse("img[src]").expect("a selector"));
         let attachments =
             ATTACHMENTS.get_or_init(|| Selector::parse("a.antilia-attachment[href]").expect("a selector"));
-        let document = Html::parse_fragment(html);
+        let document = parse(html).html;
         let collect = |selector: &Selector, attribute: &str| {
             document
                 .select(selector)
@@ -1140,16 +1185,38 @@ pub struct RichTextFilesRemoved {
     pub urls: Vec<String>,
     /// Whether they are files attached rather than images.
     pub attachments: bool,
-    /// Whether the store was asked to delete them already, but the images kept permanently; else they go once the text
+    /// Whether the store was asked to delete them already, but the images kept permanently and those it does not say
+    /// the user [may delete](RichTextImageStore::may_delete), which may be anyone's; else they go once the text
     /// is [saved](RichTextFiles::saved) without them.
     pub deleted: bool,
+}
+
+/// An image or a file taken out of a text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct GoneFile {
+    pub(super) url: String,
+    /// Whether it was uploaded on the page since the text was last saved, by the user then, as its grant told.
+    pub(super) uploaded: bool,
+}
+
+impl GoneFile {
+    /// Whether its user may have it deleted: one they uploaded, or one the store `says` they may. The text it was in
+    /// does not tell, as they may have written the address of another's there before (#1661).
+    fn may_go(&self, says: impl FnOnce(&str) -> io::Result<bool>) -> bool {
+        self.uploaded
+            || says(&self.url).unwrap_or_else(|error| {
+                tracing::warn!("whether a file taken out of a rich text may be deleted is not known: {error}");
+                false
+            })
+    }
 }
 
 /// The images or the files of an editor's text the server may delete, as its deletion says.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RichTextKnownFiles {
-    /// Those of the text the editor was first shown with, and those uploaded on the page: the only ones deleted.
+    /// Those of the text the editor was first shown with, deleted only if the store says the user
+    /// [may](RichTextImageStore::may_delete), and those uploaded on the page: no others are deleted.
     pub known: BTreeSet<String>,
     /// Those uploaded on the page since the text was last saved.
     pub uploaded: BTreeSet<String>,
@@ -1175,26 +1242,33 @@ impl RichTextKnownFiles {
         before: &BTreeSet<String>,
         after: &BTreeSet<String>,
         at_once: bool,
-    ) -> Vec<String> {
-        let gone: Vec<String> = before
+    ) -> Vec<GoneFile> {
+        let gone: Vec<GoneFile> = before
             .difference(after)
             .filter(|url| self.known.contains(*url))
-            .cloned()
+            .map(|url| self.gone(url))
             .collect();
         self.removed.retain(|url| !after.contains(url));
         if at_once {
-            for url in &gone {
+            for GoneFile { url, .. } in &gone {
                 self.uploaded.remove(url);
                 self.known.remove(url);
             }
         } else {
-            for url in &gone {
+            for GoneFile { url, .. } in &gone {
                 if self.removed.len() < MOST_KNOWN {
                     self.removed.insert(url.clone());
                 }
             }
         }
         gone
+    }
+
+    fn gone(&self, url: &str) -> GoneFile {
+        GoneFile {
+            url: url.to_owned(),
+            uploaded: self.uploaded.contains(url),
+        }
     }
 
     /// Takes in an upload of the page; answers whether it is known.
@@ -1215,17 +1289,17 @@ impl RichTextKnownFiles {
     }
 
     /// Answers what goes once the text holding `held` is saved, and starts over.
-    fn saved(&mut self, held: &BTreeSet<String>) -> Vec<String> {
-        let gone: Vec<String> = self
+    fn saved(&mut self, held: &BTreeSet<String>) -> Vec<GoneFile> {
+        let gone: Vec<GoneFile> = self
             .removed
             .iter()
             .chain(self.uploaded.iter())
             .filter(|url| !held.contains(*url))
-            .cloned()
             .collect::<BTreeSet<_>>()
             .into_iter()
+            .map(|url| self.gone(url))
             .collect();
-        for url in &gone {
+        for GoneFile { url, .. } in &gone {
             self.known.remove(url);
         }
         self.removed.clear();
@@ -1411,14 +1485,23 @@ mod tests {
         files.uploaded("/new.png");
         let before: BTreeSet<String> = ["/shown.png", "/new.png", "/made-up.png"].map(String::from).into();
         let after = BTreeSet::new();
-        assert_eq!(files.changed(&before, &after, false), ["/new.png", "/shown.png"]);
+        let gone = |url: &str, uploaded| GoneFile {
+            url: url.to_owned(),
+            uploaded,
+        };
+        assert_eq!(
+            files.changed(&before, &after, false),
+            [gone("/new.png", true), gone("/shown.png", false)]
+        );
         assert_eq!(files.removed.len(), 2);
         let back: BTreeSet<String> = ["/shown.png".to_owned()].into();
         files.changed(&after, &back, false);
-        assert_eq!(files.saved(&back), vec!["/new.png".to_owned()]);
+        assert_eq!(files.saved(&back), [gone("/new.png", true)]);
         assert!(files.removed.is_empty() && files.uploaded.is_empty());
-        let gone = files.changed(&back, &BTreeSet::new(), true);
-        assert_eq!(gone, vec!["/shown.png".to_owned()]);
+        assert_eq!(
+            files.changed(&back, &BTreeSet::new(), true),
+            [gone("/shown.png", false)]
+        );
     }
 
     #[test]

@@ -7,6 +7,7 @@ sign-in = Anmelden
 user-name = Name
 password = Passwort
 sign-in-failed = Name oder Passwort ist falsch.
+sign-in-limited = Zu viele Versuche. Warten Sie eine Weile, bevor Sie es erneut versuchen.
 sign-out = Abmelden
 audit-log = Änderungsprotokoll
 changed-tables = Seit dem Erzeugen geändert, ohne Seiten:

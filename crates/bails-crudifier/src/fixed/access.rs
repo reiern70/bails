@@ -3,16 +3,22 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use antilia_widgets::crud::{Facet, Write};
 use bails::PageContext;
 use bails::access::{Access, AccessContext, AccessRule};
+use bails::sign_in::SignInLimit;
 
 /// The variable of the environment that names the users: `name:role:password`, several separated by commas.
 pub const USERS: &str = "BAILS_ADMIN_USERS";
 
 /// The name of the audit log among the tables of `admin.toml`; `*` does not give it.
 pub const AUDIT: &str = "audit";
+
+/// The failed attempts to sign in as a user from an address before both wait, and how long the count lasts.
+const FAILURES: u32 = 5;
+const WINDOW: Duration = Duration::from_secs(15 * 60);
 
 /// What a role may do with a table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
@@ -82,6 +88,8 @@ struct User {
 pub struct Rights {
     roles: Arc<Roles>,
     users: Arc<[User]>,
+    /// The attempts to sign in, counted on this server.
+    limit: SignInLimit,
 }
 
 impl Rights {
@@ -113,6 +121,7 @@ impl Rights {
         Ok(Self {
             roles: Arc::new(roles),
             users: read.into(),
+            limit: SignInLimit::new(FAILURES, WINDOW),
         })
     }
 
@@ -123,6 +132,11 @@ impl Rights {
     /// As [`new`](Self::new).
     pub fn from_env(roles: &str) -> Result<Self, String> {
         Self::new(roles, &std::env::var(USERS).unwrap_or_default())
+    }
+
+    /// The limit on the failed attempts to sign in.
+    pub fn limit(&self) -> &SignInLimit {
+        &self.limit
     }
 
     /// The role of the user `name`, if `password` is theirs.

@@ -664,8 +664,9 @@ impl Table {
         self
     }
 
-    /// The labels of the references, each a subquery named as it is read.
-    fn labels(&self) -> impl Iterator<Item = String> + '_ {
+    /// The labels of the references, each a subquery named as it is read, or no text where the request of `cx` may
+    /// not read it.
+    fn labels<D: RecordsDialect>(&self, cx: &PageContext<'_>) -> impl Iterator<Item = String> {
         self.joins.iter().enumerate().map(|(n, join)| {
             let Join {
                 column,
@@ -673,7 +674,11 @@ impl Table {
                 key,
                 label,
                 read_as,
+                ..
             } = join;
+            if !join.is_read(cx) {
+                return format!("{} AS {read_as}", D::text("NULL"));
+            }
             format!(
                 "(SELECT {JOINED}{n}.{label} FROM {table} AS {JOINED}{n} WHERE {JOINED}{n}.{key} = {}.{column}) AS {read_as}",
                 self.name
@@ -702,6 +707,18 @@ impl Table {
     }
 }
 
+/// Whether a request may read the label of a [`Join`]; the same as another when it is the same function.
+#[derive(Clone, Copy, Debug)]
+struct ReadWhen(fn(&PageContext<'_>) -> bool);
+
+impl PartialEq for ReadWhen {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+
+impl Eq for ReadWhen {}
+
 /// A reference of a [`Table`]: its column `column` holds the key of a row of the table `table`, whose column `label`
 /// describes it, as the name of a customer. [`SqlCrud`] reads that label with each record and never writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -711,6 +728,7 @@ pub struct Join {
     key: &'static str,
     label: &'static str,
     read_as: String,
+    read_when: Option<ReadWhen>,
 }
 
 impl Join {
@@ -729,6 +747,7 @@ impl Join {
             key: "id",
             label,
             read_as: label_name(table, label),
+            read_when: None,
         }
     }
 
@@ -742,6 +761,20 @@ impl Join {
     pub fn read_as(mut self, name: &'static str) -> Self {
         self.read_as = column_name(name).to_owned();
         self
+    }
+
+    /// The same reference, whose label only the requests `allowed` gives `true` for read (#1659), as those of a user
+    /// who may read the other table. For any other the label is `NULL` wherever it would be read: in the records, in
+    /// their order, in the counts of a facet and of a group, and in the search of a facet's values. The column's own
+    /// value, the key, is read all the same.
+    pub fn read_when(mut self, allowed: fn(&PageContext<'_>) -> bool) -> Self {
+        self.read_when = Some(ReadWhen(allowed));
+        self
+    }
+
+    /// Whether the request of `cx` reads its label.
+    fn is_read(&self, cx: &PageContext<'_>) -> bool {
+        self.read_when.is_none_or(|ReadWhen(allowed)| allowed(cx))
     }
 }
 
@@ -1995,7 +2028,7 @@ where
         };
         values.add(bigint(query.count)).add(bigint(query.first));
         let mut selected = vec!["*".to_owned()];
-        selected.extend(self.table.labels());
+        selected.extend(self.table.labels::<D>(cx));
         let sql = statement::<D>(&format!(
             "SELECT {} FROM {}{} ORDER BY {order} LIMIT ? OFFSET ?",
             selected.join(", "),
@@ -2074,7 +2107,11 @@ where
                 (grouped, "NULL".to_owned())
             }
             None => {
-                let label = match table.joins.iter().find(|join| join.column == column) {
+                let label = match table
+                    .joins
+                    .iter()
+                    .find(|join| join.column == column && join.is_read(cx))
+                {
                     Some(join) => format!(
                         "(SELECT {JOINED}g.{} FROM {} AS {JOINED}g WHERE {JOINED}g.{} = {name}.{column})",
                         join.label, join.table, join.key
@@ -2217,7 +2254,7 @@ where
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
         conditions.extend(self.filtered(filter, &mut values)?);
-        counted::<D>(&self.pool, &self.table, key, conditions, values, term, max, rows).await
+        counted::<D>(&self.pool, &self.table, key, conditions, values, term, max, rows, cx).await
     }
 }
 
@@ -2238,6 +2275,7 @@ async fn counted<'a, D>(
     term: &str,
     max: usize,
     rows: usize,
+    cx: &PageContext<'_>,
 ) -> Result<Vec<FacetCount>>
 where
     D: RecordsDialect,
@@ -2273,7 +2311,12 @@ where
         format!("{} AS {FACET_ROWS}", D::whole("SUM(COUNT(*)) OVER ()")),
     ];
     let join = (!matches!(kind, Filtered::Period(_)))
-        .then(|| table.joins.iter().find(|join| join.column == column))
+        .then(|| {
+            table
+                .joins
+                .iter()
+                .find(|join| join.column == column && join.is_read(cx))
+        })
         .flatten();
     let labelled = |of: &str| {
         join.map(|Join { table, key, label, .. }| {
@@ -2341,7 +2384,7 @@ where
         let conditions = self.conditions(Some(key), cx, &mut values)?;
         let versioning = self.versioning();
         let mut selected = vec!["*".to_owned()];
-        selected.extend(self.table.labels());
+        selected.extend(self.table.labels::<D>(cx));
         match versioning {
             Versioning::Column(_) => {}
             Versioning::Expression(expression) => selected.push(format!("{expression} AS {VERSION}")),

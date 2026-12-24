@@ -131,7 +131,7 @@ impl ClientInfo {
             utc_offset: fields
                 .get(UTC_OFFSET_FIELD)
                 .and_then(|offset| offset.parse::<i16>().ok())
-                .filter(|offset| offset.abs() <= OFFSET_LIMIT),
+                .filter(|offset| (-OFFSET_LIMIT..=OFFSET_LIMIT).contains(offset)),
             languages: fields
                 .get_all(LANGUAGE_FIELD)
                 .filter(|tag| is_language(tag))
@@ -314,6 +314,21 @@ mod tests {
             None
         );
         assert_eq!(ClientInfo::from_fields(&fields(&[])), ClientInfo::default());
+    }
+
+    #[test]
+    fn keeps_an_offset_within_eighteen_hours_alone() {
+        for (sent, kept) in [
+            ("1080", Some(1080)),
+            ("-1080", Some(-1080)),
+            ("-1081", None),
+            ("32767", None),
+            // Whose absolute value an `i16` does not hold (#1672).
+            ("-32768", None),
+        ] {
+            let info = ClientInfo::from_fields(&fields(&[("utc-offset", sent)]));
+            assert_eq!(info.utc_offset(), kept, "{sent}");
+        }
     }
 
     #[test]

@@ -231,7 +231,7 @@ jobs:
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --workspace --exclude bails-rocket --all-targets --locked
+      - run: cargo build --workspace --exclude bails-actix --exclude bails-rocket --all-targets --locked
       - run: cargo build -p bails-sqlx --all-targets --features sqlite,postgres,mysql,uuid,chrono --locked
 
   client:
@@ -280,6 +280,16 @@ jobs:
         with:
           node-version: 24
       - run: node examples/frameworks/scripts/fetch.mjs --check
+
+  # docs/ as one site (#33): built, not published. .github/workflows/guide.yml publishes it, by hand.
+  guide:
+    name: The guide builds, and its links lead somewhere
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: scripts/install-mdbook.sh
+      - run: mdbook build
+      - run: scripts/check-book.py
 
   browser:
     name: The JavaScript client in a browser

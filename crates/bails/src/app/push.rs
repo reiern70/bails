@@ -546,7 +546,13 @@ impl Mailbox {
 
     /// Ends the connection, after what waits: with a push that says so, so the page does not connect again.
     fn end(&self) {
+        self.end_keeping(|_| true);
+    }
+
+    /// Ends the connection as [`end`](Self::end) does, after what waits and is `kept`.
+    fn end_keeping(&self, kept: impl Fn(&Entry) -> bool) {
         let mut state = self.lock();
+        state.waiting.retain(|entry| kept(entry));
         if !state.ended {
             state.waiting.push_back(Arc::new(Entry::end()));
             state.ended = true;
@@ -554,6 +560,12 @@ impl Mailbox {
         if let Some(waker) = state.waker.take() {
             waker.wake();
         }
+    }
+
+    /// Ends the connection whose session is gone: what waits was pushed to that session, so it is dropped (#1666), but the
+    /// push that sends the page where an ended session's go (#577).
+    fn end_gone(&self) {
+        self.end_keeping(|entry| entry.pushed.push.end || entry.pushed.push.session_end);
     }
 
     /// Closes the connection at once, without a push that ends it, so the page opens it again (#297): what waits is
@@ -627,13 +639,11 @@ impl Connection {
         }
     }
 
-    /// What the connection's [`Pulse`] found, done: a heartbeat is the transport's to send; the others end or close
-    /// the connection at once, and it leaves the hub.
+    /// What a check of the connection's [`Pulse`] found, done: the connection ends or closes at once, and leaves the hub.
     pub(crate) fn pulsed(&self, pulsed: &Pulsed) {
         let end = match pulsed {
-            Pulsed::Beat => return,
             Pulsed::Gone => {
-                self.end();
+                self.mailbox.end_gone();
                 Some(ConnectionEnd::SessionEnded)
             }
             Pulsed::Refused => {
@@ -710,14 +720,14 @@ struct Checks {
     app: Weak<Inner>,
     watched: Watched,
     beat: Beat,
+    /// Whether the time of a check came that did not start yet.
+    due: bool,
     check: Option<Check>,
 }
 
-/// What a [`Pulse`] found.
+/// What a check of a [`Pulse`] found, when the connection must end.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Pulsed {
-    /// A heartbeat is due.
-    Beat,
     /// The session is gone: the connection ends.
     Gone,
     /// The access rule refused the connection: it ends, and the page reloads.
@@ -744,6 +754,7 @@ impl Pulse {
                 app,
                 watched,
                 beat: Beat::jittered(timer, interval),
+                due: false,
                 check: None,
             }),
             beat: timer.map(|timer| Beat::new(timer, interval)),
@@ -757,9 +768,29 @@ impl Pulse {
         }
     }
 
-    /// Whether a heartbeat is due, or a check found the connection must end; a check of the request's `headers` and
-    /// `extensions`, as they are now, starts at each of its times.
-    pub(crate) fn poll(&mut self, cx: &mut Context<'_>, headers: &HeaderMap, extensions: &Extensions) -> Poll<Pulsed> {
+    /// Whether the connection may send what waits for it (#297): asked before each push, so that one that always has
+    /// more to send is checked too (#1666). A check of the request's `headers` and `extensions`, as they are now, starts
+    /// at each of its times. Pending while one is on its way: what waits stays until it answers, as a page that read
+    /// nothing for long may have lost its right since. Ready with what the check found when the connection must end,
+    /// which is not checked again, and else with `None`.
+    pub(crate) fn poll_check(
+        &mut self,
+        cx: &mut Context<'_>,
+        headers: &HeaderMap,
+        extensions: &Extensions,
+    ) -> Poll<Option<Pulsed>> {
+        let Some(checks) = &mut self.checks else {
+            return Poll::Ready(None);
+        };
+        let polled = checks.poll(cx, headers, extensions);
+        if let Poll::Ready(Some(_)) = polled {
+            self.checks = None;
+        }
+        polled
+    }
+
+    /// Whether a heartbeat is due.
+    pub(crate) fn poll(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let mut gone = false;
         if let Some((app, look)) = &mut self.watcher {
             while look.sleep.as_mut().poll(cx).is_ready() {
@@ -776,49 +807,49 @@ impl Pulse {
         if gone {
             self.watcher = None;
         }
-        if let Some(checks) = &mut self.checks
-            && let Poll::Ready(pulsed) = checks.poll(cx, headers, extensions)
-        {
-            return Poll::Ready(pulsed);
-        }
         if let Some(beat) = &mut self.beat
             && beat.sleep.as_mut().poll(cx).is_ready()
         {
             beat.again();
-            return Poll::Ready(Pulsed::Beat);
+            return Poll::Ready(());
         }
         Poll::Pending
     }
 }
 
 impl Checks {
-    /// Polls the check on its way, and starts one when its time came and none is on its way; ready when one found the
-    /// connection must end. Each new sleep and check is polled once, so the task wakes for it.
-    fn poll(&mut self, cx: &mut Context<'_>, headers: &HeaderMap, extensions: &Extensions) -> Poll<Pulsed> {
-        // Twice at most: a check started now is polled once, with its next sleep, so a timer that is always ready
-        // does not hold the task.
-        for _ in 0..2 {
-            if let Some(check) = &mut self.check
-                && let Poll::Ready(asked) = check.as_mut().poll(cx)
-            {
+    /// Polls the check on its way, and starts one when its time came: pending while one is on its way, ready with what
+    /// it found when the connection must end, and with `None` when nothing is due. Each new sleep and check is polled
+    /// once, so the task wakes for it.
+    fn poll(&mut self, cx: &mut Context<'_>, headers: &HeaderMap, extensions: &Extensions) -> Poll<Option<Pulsed>> {
+        let mut allowed = false;
+        loop {
+            if let Some(check) = &mut self.check {
+                let Poll::Ready(asked) = check.as_mut().poll(cx) else {
+                    return Poll::Pending;
+                };
                 self.check = None;
                 match asked {
-                    Asked::Allowed => {}
-                    Asked::Gone => return Poll::Ready(Pulsed::Gone),
-                    Asked::Refused => return Poll::Ready(Pulsed::Refused),
-                    Asked::Unknown => return Poll::Ready(Pulsed::Unknown),
+                    Asked::Allowed => allowed = true,
+                    Asked::Gone => return Poll::Ready(Some(Pulsed::Gone)),
+                    Asked::Refused => return Poll::Ready(Some(Pulsed::Refused)),
+                    Asked::Unknown => return Poll::Ready(Some(Pulsed::Unknown)),
                 }
             }
-            if !self.beat.sleep.as_mut().poll(cx).is_ready() {
-                return Poll::Pending;
+            if self.beat.sleep.as_mut().poll(cx).is_ready() {
+                self.beat.again();
+                self.due = true;
+            } else if !self.due {
+                return Poll::Ready(None);
             }
-            self.beat.again();
-            if self.check.is_none() {
-                self.check = Some(check(self.app.clone(), self.watched.clone(), headers, extensions));
+            if allowed {
+                // One that was just allowed sends first, so a timer that is always ready does not hold the pushes.
+                cx.waker().wake_by_ref();
+                return Poll::Ready(None);
             }
+            self.due = false;
+            self.check = Some(check(self.app.clone(), self.watched.clone(), headers, extensions));
         }
-        cx.waker().wake_by_ref();
-        Poll::Pending
     }
 }
 
@@ -884,28 +915,32 @@ impl http_body::Body for EventStream {
             this.started = true;
             return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(COMMENT)))));
         }
-        loop {
-            match this.connection.poll_next(cx) {
-                Poll::Ready(Some(entry)) => {
-                    this.pulse.sent();
-                    let id = &entry.pushed.id;
-                    let event = if id.is_empty() {
-                        format!("data: {}\n\n", entry.json)
-                    } else {
-                        format!("id: {id}\ndata: {}\n\n", entry.json)
-                    };
-                    return Poll::Ready(Some(Ok(Frame::data(Bytes::from(event)))));
-                }
-                Poll::Ready(None) => return Poll::Ready(None),
-                Poll::Pending => {}
-            }
-            match this.pulse.poll(cx, &this.headers, &this.extensions) {
-                Poll::Ready(Pulsed::Beat) => return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(COMMENT))))),
-                // The connection ends, or closes: what it sends last, if anything, comes next.
-                Poll::Ready(pulsed) => this.connection.pulsed(&pulsed),
-                Poll::Pending => return Poll::Pending,
-            }
+        let checked = this.pulse.poll_check(cx, &this.headers, &this.extensions);
+        if let Poll::Ready(Some(pulsed)) = &checked {
+            // The connection ends, or closes: what it sends last, if anything, comes next.
+            this.connection.pulsed(pulsed);
         }
+        let next = match checked {
+            Poll::Ready(_) => this.connection.poll_next(cx),
+            Poll::Pending => Poll::Pending,
+        };
+        match next {
+            Poll::Ready(Some(entry)) => {
+                this.pulse.sent();
+                let id = &entry.pushed.id;
+                let event = if id.is_empty() {
+                    format!("data: {}\n\n", entry.json)
+                } else {
+                    format!("id: {id}\ndata: {}\n\n", entry.json)
+                };
+                return Poll::Ready(Some(Ok(Frame::data(Bytes::from(event)))));
+            }
+            Poll::Ready(None) => return Poll::Ready(None),
+            Poll::Pending => {}
+        }
+        this.pulse
+            .poll(cx)
+            .map(|()| Some(Ok(Frame::data(Bytes::from_static(COMMENT)))))
     }
 }
 
@@ -1685,17 +1720,32 @@ mod tests {
         let hub = Arc::new(Hub::new(8, 100, 0));
         let unknown = hub.connect(subscriber("ana", "1", &["t"]), None).ok().unwrap();
         let gone = hub.connect(subscriber("ana", "2", &["t"]), None).ok().unwrap();
-        let beat = hub.connect(subscriber("ana", "3", &["t"]), None).ok().unwrap();
+        let told = hub.connect(subscriber("luis", "3", &["t"]), None).ok().unwrap();
         hub.deliver(pushed(Audience::topic("t"), "waiting"));
+        // The push that sends the pages of a session that ended to the page for it (#577).
+        let mut ended = Push::redirect("/ended");
+        ended.session_end = true;
+        hub.deliver(Arc::new(Pushed::new(
+            Audience::Session(SessionKey::new("luis".into())),
+            ended,
+        )));
 
         unknown.pulsed(&Pulsed::Unknown);
         gone.pulsed(&Pulsed::Gone);
-        beat.pulsed(&Pulsed::Beat);
+        told.pulsed(&Pulsed::Gone);
 
         assert_eq!(drain(&unknown), (vec![], true));
-        assert_eq!(drain(&gone), (vec!["waiting".into(), "end".into()], true));
-        assert_eq!(drain(&beat), (vec!["waiting".into()], false));
-        assert_eq!(hub.len(), 1);
+        assert_eq!(
+            drain(&gone),
+            (vec!["end".into()], true),
+            "nothing of what waited (#1666)"
+        );
+        let Poll::Ready(Some(entry)) = told.poll_next(&mut Context::from_waker(Waker::noop())) else {
+            panic!("the push that says the session ended");
+        };
+        assert_eq!(entry.pushed.push.answer.redirect.as_deref(), Some("/ended"));
+        assert_eq!(drain(&told), (vec!["end".into()], true));
+        assert_eq!(hub.len(), 0);
     }
 
     #[test]
