@@ -20,7 +20,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
-use crate::Component;
+use crate::lifecycle::{ComponentInfo, Configuring};
+use crate::{Component, ComponentPath};
 
 /// A component's visible and enabled, as [`Component::configure`] may change them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +105,9 @@ pub(crate) fn configured_in<S>(
         enabled: component.is_enabled(state),
     };
     component.configure(state, &mut configure);
+    if let Some(scope) = &scope {
+        restrict(scope, component.type_name(), path, &mut configure);
+    }
     match (scope, local) {
         (Some(scope), _) => {
             scope
@@ -121,6 +125,19 @@ pub(crate) fn configured_in<S>(
         (None, None) => {}
     }
     configure
+}
+
+/// Has the application's configure listeners (#1589) hide or disable the component of type `component` at `path`.
+fn restrict(scope: &crate::current::Scope, component: &'static str, path: &str, configure: &mut Configure) {
+    let listeners = scope.configure_listeners();
+    if listeners.is_empty() {
+        return;
+    }
+    let path = ComponentPath::walked(path);
+    let info = ComponentInfo::new(&path, component, scope.mode());
+    for named in listeners {
+        named.listener.configuring(&info, &mut Configuring::new(configure));
+    }
 }
 
 /// The configure answer of `component`, the child of a widget at `path`, for a widget that asks of its own children.

@@ -42,6 +42,11 @@ impl ComponentPath {
         Self::default()
     }
 
+    /// The path a walk made, `text`, not checked again.
+    pub(crate) fn walked(text: &str) -> Self {
+        Self { text: text.to_owned() }
+    }
+
     /// Reads a path such as `form:name`; the empty text is the root.
     pub fn parse(text: &str) -> Result<Self, PathError> {
         if !text.is_empty() {

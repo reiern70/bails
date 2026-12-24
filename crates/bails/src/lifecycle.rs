@@ -9,7 +9,8 @@
 //! A [`RequestListener`] is added with [`AppBuilder::request_listener`](crate::AppBuilder::request_listener), a
 //! [`UrlListener`] with [`AppBuilder::url_listener`](crate::AppBuilder::url_listener), a [`PageListener`] with
 //! [`AppBuilder::page_listener`](crate::AppBuilder::page_listener), a [`ComponentListener`] with
-//! [`AppBuilder::component_listener`](crate::AppBuilder::component_listener), a [`SessionListener`] with
+//! [`AppBuilder::component_listener`](crate::AppBuilder::component_listener), a [`ConfigureListener`] with
+//! [`AppBuilder::configure_listener`](crate::AppBuilder::configure_listener), a [`SessionListener`] with
 //! [`AppBuilder::session_listener`](crate::AppBuilder::session_listener), a [`ConnectionListener`] with
 //! [`AppBuilder::connection_listener`](crate::AppBuilder::connection_listener) and an [`ApplicationListener`] with
 //! [`AppBuilder::application_listener`](crate::AppBuilder::application_listener). Each has a default for every
@@ -385,6 +386,41 @@
 //! A panic in a listener is caught and logged, the changes the panicking `tag` made are left out, and the listeners
 //! after it still hear. With none, a render checks one empty list per component and per start tag.
 //!
+//! # Configuring
+//!
+//! A [`ConfigureListener`] hears the configure step of each component (#1589), as Wicket's
+//! `IComponentOnConfigureListener`, the page's root among them, after what the component says of itself and its
+//! [`on_configure`](crate::ComponentExt::on_configure), with its [`ComponentInfo`], and may
+//! [hide](Configuring::hide) or [disable](Configuring::disable) it: a read-only mode of the whole application, or a
+//! feature switched off, in one place. It never shows or enables what the page hid or disabled. A component it hid or
+//! disabled refuses its events and its resources, as do those inside it. The components inside a hidden one are not
+//! configured, unless something asks for them.
+//!
+//! ```
+//! use bails::App;
+//! use bails::lifecycle::{ComponentInfo, ConfigureListener, Configuring};
+//!
+//! /// Shows the application's forms, and takes no input.
+//! struct ReadOnly;
+//!
+//! impl ConfigureListener for ReadOnly {
+//!     fn configuring(&self, component: &ComponentInfo<'_>, step: &mut Configuring<'_>) {
+//!         if component.component().starts_with("bails::form::") {
+//!             step.disable();
+//!         }
+//!     }
+//! }
+//!
+//! let app = App::builder().configure_listener(ReadOnly).build();
+//! # let _ = app;
+//! ```
+//!
+//! It is asked once for each component of each tree a request builds, and again after an event's handler, which may
+//! have changed what it hangs on; it reads the request, its session among it, with
+//! [`current::request`](crate::current::request). A panic in it is the request's, answered with a `500`, so that no
+//! component is shown for a listener that failed. It is not asked outside a request, as for markup made for a
+//! [`Push`](crate::push::Push) by a background task.
+//!
 //! # Sessions
 //!
 //! A [`SessionListener`] hears what the store did with the application's [sessions](crate::session), each with a
@@ -488,6 +524,7 @@ use crate::app::base::BasePath;
 use crate::app::panics;
 use crate::app::routes::{Routes, is_reserved};
 use crate::component::{ChangeKind, unescape};
+use crate::configure::Configure;
 use crate::current::is_credential;
 use crate::head::check_attribute_url;
 use crate::html::escape;
@@ -1653,8 +1690,46 @@ pub trait ComponentListener: Send + Sync + 'static {
     }
 }
 
-/// A component being rendered, as a [`ComponentListener`] sees it: its path, its type and the application's mode,
-/// never its state.
+/// A listener of the configure step of the application's components (#1589): see [Configuring](self#configuring).
+///
+/// Its method is not `async`, and the request waits for it, for every component: a few comparisons cost little.
+pub trait ConfigureListener: Send + Sync + 'static {
+    /// `component` was configured, and `step` may hide or disable it.
+    fn configuring(&self, component: &ComponentInfo<'_>, step: &mut Configuring<'_>);
+}
+
+/// A component's configure step, as a [`ConfigureListener`] reads and restricts it (#1589).
+#[derive(Debug)]
+pub struct Configuring<'a>(&'a mut Configure);
+
+impl<'a> Configuring<'a> {
+    pub(crate) fn new(configure: &'a mut Configure) -> Self {
+        Self(configure)
+    }
+
+    /// Whether the component is visible, by itself and the listeners before.
+    pub fn is_visible(&self) -> bool {
+        self.0.is_visible()
+    }
+
+    /// Whether the component is enabled, by itself and the listeners before.
+    pub fn is_enabled(&self) -> bool {
+        self.0.is_enabled()
+    }
+
+    /// Hides the component, and those inside it: they do not render, and take no events.
+    pub fn hide(&mut self) {
+        self.0.set_visible(false);
+    }
+
+    /// Disables the component, and those inside it: they render, and take no events.
+    pub fn disable(&mut self) {
+        self.0.set_enabled(false);
+    }
+}
+
+/// A component being rendered or configured, as a [`ComponentListener`] or a [`ConfigureListener`] sees it: its path,
+/// its type and the application's mode, never its state.
 #[derive(Debug)]
 pub struct ComponentInfo<'a> {
     path: &'a ComponentPath,
