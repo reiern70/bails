@@ -24,7 +24,9 @@ use crate::access::{Access, AccessContext};
 use crate::app::Exchange;
 use crate::app::routes::{Route, Routes};
 use crate::client_info::ClientInfo;
-use crate::form::{FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError};
+use crate::form::{
+    FeedbackPanel, Field, FormHandler, FormLimits, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError,
+};
 use crate::given::Gift;
 use crate::headers::PagePolicy;
 use crate::session::SessionCell;
@@ -683,6 +685,13 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
         match self.0.form_part() {
             Some(FormPart::Form(form)) => form.sent_twice(),
             _ => SentTwice::default(),
+        }
+    }
+
+    fn limits(&self) -> FormLimits {
+        match self.0.form_part() {
+            Some(FormPart::Form(form)) => form.limits(),
+            _ => FormLimits::default(),
         }
     }
 

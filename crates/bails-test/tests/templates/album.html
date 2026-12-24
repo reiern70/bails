@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head><title>Album</title></head>
+<body>
+<p>Got: <span bails:id="got"></span></p>
+<form bails:id="large">
+  <div bails:id="errors"></div>
+  <textarea bails:id="text"></textarea>
+  <input type="file" bails:id="files" multiple>
+  <button bails:id="save">Save</button>
+</form>
+<form bails:id="small">
+  <div bails:id="errors"></div>
+  <textarea bails:id="text"></textarea>
+  <input type="file" bails:id="files" multiple>
+  <button bails:id="save">Save</button>
+</form>
+<form bails:id="plain">
+  <div bails:id="errors"></div>
+  <textarea bails:id="text"></textarea>
+  <input type="file" bails:id="files" multiple>
+  <button bails:id="save">Save</button>
+</form>
+<form bails:id="outer">
+  <textarea bails:id="text"></textarea>
+  <form bails:id="inner">
+    <textarea bails:id="text"></textarea>
+    <button bails:id="save">Save</button>
+  </form>
+</form>
+<button bails:id="outside">Save the large one</button>
+</body>
+</html>

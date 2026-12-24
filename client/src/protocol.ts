@@ -33,6 +33,9 @@ export const EVENT_PARAM = 'e';
 /** What parts the event of a link's URL from its key (#131). */
 export const LINK_KEY_SEPARATOR = '~';
 
+/** The query parameter of the URL of an event in a form with limits of its own (#1584): the grant of what it may bring. */
+export const LIMITS_PARAM = 'bails-limits';
+
 /**
  * The URL of the event of a link with a key (#140): its `href`, `/counter?s=7f3a.4~<render>&e=more.click~<key>`,
  * without its `s` and with its `e` cut at the key's `~`, `/counter?e=more.click`, byte for byte the URL the server gives

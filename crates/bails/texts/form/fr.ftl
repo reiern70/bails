@@ -3,6 +3,12 @@
 ### { $max }, are numbers of characters in the lengths' messages.
 
 already-sent = Ce formulaire a déjà été envoyé. Vérifiez-le avant de l’envoyer de nouveau.
+form-too-large = Ce formulaire accepte { $size } de texte au plus : raccourcissez-le.
+form-files-too-large = Ce formulaire accepte { $size } de fichiers au total au plus.
+form-too-many-files = Ce formulaire accepte { $count } { $count ->
+    [one] fichier
+   *[other] fichiers
+} au plus.
 required = « { $label } » est obligatoire.
 not-a-number = « { $label } » doit être un nombre.
 not-an-integer = « { $label } » doit être un nombre entier.

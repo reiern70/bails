@@ -43,6 +43,9 @@ pub(crate) const RESOURCE_PARAM: &str = "r";
 /// (#1576).
 pub(crate) const HASH_PARAM: &str = "bails-v";
 
+/// The query parameter of the URL of an event in a form with limits of its own (#1584): the grant of what it may bring.
+pub(crate) const LIMITS_PARAM: &str = "bails-limits";
+
 /// What a path segment of a URL percent-encodes.
 const SEGMENT: &AsciiSet = &CONTROLS
     .add(b' ')
@@ -1105,7 +1108,7 @@ fn decoded_segments(path: &str) -> Option<Vec<String>> {
         .collect()
 }
 
-/// Whether `name` is one of Bails' own query parameters of a page's URL: `s`, `e`, `r` and `bails-links`,
+/// Whether `name` is one of Bails' own query parameters of a page's URL: `s`, `e`, `r`, `bails-links` and `bails-limits`,
 /// or of a resource's: `bails-v`.
 pub(crate) fn is_reserved(name: &str) -> bool {
     [
@@ -1113,6 +1116,7 @@ pub(crate) fn is_reserved(name: &str) -> bool {
         EVENT_PARAM,
         RESOURCE_PARAM,
         STATEFUL_LINKS_PARAM,
+        LIMITS_PARAM,
         HASH_PARAM,
     ]
     .contains(&name)

@@ -231,7 +231,7 @@ use crate::asset::{Asset, AssetNeeds, Assets, Bundle, Minifier};
 use crate::cookie::{self, AnswerCookies, LanguageCookie};
 use crate::current::{self, Answering, Scope};
 use crate::form::room::{Room, UploadRoom};
-use crate::form::{FileParts, TempStore};
+use crate::form::{Brought, FileParts, FormLimits, TempStore};
 use crate::head::{GlobalHeadItem, HeadDecorator, PageHead};
 use crate::headers::{AnsweredPages, Csp, CspNonce, PagePolicy, REPORT_PATH, SecurityHeaders};
 use crate::https::{self, Https, OverHttps};
@@ -1106,7 +1106,8 @@ impl AppBuilder {
 
     /// The largest a request's body may be, in bytes; 1 MiB by default. A larger one is answered with 413, before it
     /// is read when its `Content-Length` says so. In a submit that brings files (`multipart/form-data`, #66), its fields
-    /// together; the files have their [own limit](Self::file_limit). A resource may have a limit of its own
+    /// together; the files have their [own limit](Self::file_limit), and a form may have others
+    /// ([`Form::body_limit`](crate::Form::body_limit), #1584). A resource may have a limit of its own
     /// ([`ResourceBody::limit`](crate::ResourceBody::limit), #178); one that streams its body keeps this one unless it
     /// names another.
     pub fn body_limit(mut self, bytes: usize) -> Self {
@@ -3941,9 +3942,19 @@ impl Inner {
             return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
         }
         let (target, name) = parse_target(event, "event")?;
+        let ceilings = self.ceilings(route, exchange, &target, query);
         let submitted = match multipart::boundary(&exchange.parts)? {
-            Some(boundary) => self.read_multipart(exchange, body, boundary).await?,
-            None => multipart::Submitted::form(self.read_form(&exchange.parts, body).await?),
+            Some(boundary) => self.read_multipart(exchange, body, boundary, &ceilings).await?,
+            None => {
+                let (fields, body) = self.read_form_within(&exchange.parts, body, ceilings.body).await?;
+                multipart::Submitted {
+                    brought: Brought {
+                        body,
+                        ..Brought::default()
+                    },
+                    ..multipart::Submitted::form(fields)
+                }
+            }
         };
         let multipart::Submitted {
             fields: form,
@@ -3952,6 +3963,7 @@ impl Inner {
             instances,
             spent,
             counted: _counted,
+            brought: size,
         } = submitted;
         let field = |name: &str| form.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str());
         if self.state_per_tab
@@ -4026,7 +4038,8 @@ impl Inner {
             let event = Event::new(name, params)
                 .with_form(form.into_iter().collect())
                 .with_refused_files(refused)
-                .with_files(files);
+                .with_files(files)
+                .with_brought(size);
             Ok(page.event(self, route, exchange, stored, target, event, render).await?)
         };
         let answered: Result<Response<Body>, Failure> = answered.await;
@@ -4039,11 +4052,51 @@ impl Inner {
         B: http_body::Body<Data = Bytes> + Send + 'static,
         B::Error: Into<BoxError>,
     {
+        Ok(self.read_form_within(parts, body, self.body_limit).await?.0)
+    }
+
+    /// The fields of a form body of at most `limit` bytes, and its bytes; none when the body is not a form.
+    async fn read_form_within<B>(
+        &self,
+        parts: &Parts,
+        body: B,
+        limit: usize,
+    ) -> Result<(Vec<(String, String)>, usize), Failure>
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<BoxError>,
+    {
         if !is_form(parts) {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), 0));
         }
-        let body = self.read_body(parts, body).await?;
-        Ok(form_urlencoded::parse(&body).into_owned().collect())
+        let body = self.unread(parts, body).whole(limit as u64).await?;
+        Ok((form_urlencoded::parse(&body).into_owned().collect(), body.len()))
+    }
+
+    /// The most the request of an event for `target` may bring, before its body is read (#1584): the application's
+    /// limits, raised by the grant in its URL to those of the form `target` is in, when the server signed it for this
+    /// page and session. A smaller limit is the form's to check, as a request may leave its grant out.
+    fn ceilings(
+        &self,
+        route: &Route,
+        exchange: &Exchange,
+        target: &ComponentPath,
+        query: &[(String, String)],
+    ) -> multipart::Ceilings {
+        let grant = query.iter().find(|(name, _)| name == routes::LIMITS_PARAM);
+        let granted = grant
+            .filter(|_| !exchange.new_session())
+            .zip(exchange.session.key())
+            .and_then(|((_, grant), key)| {
+                let limits = security::open_form_grant(&self.secret, &key, route.mount_id(), target, grant)?;
+                FormLimits::decode(limits)
+            })
+            .unwrap_or_default();
+        multipart::Ceilings {
+            body: self.body_limit.max(granted.body.unwrap_or(0)),
+            files: self.file_limit.max(granted.files.unwrap_or(0)),
+            file_count: self.file_count_limit.max(granted.file_count.unwrap_or(0)),
+        }
     }
 
     /// The whole body, up to [`body_limit`](AppBuilder::body_limit) bytes; a larger one is answered with 413, before it

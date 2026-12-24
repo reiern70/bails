@@ -33,7 +33,7 @@ use crate::app::document::Outside;
 use crate::app::panics;
 use crate::app::routes::{Route, Routes};
 use crate::class_rules::ClassRules;
-use crate::form::{Feedback, FeedbackPanel, FormPart, FormRules, MessageText, PagePanels, no_panel_shows};
+use crate::form::{Feedback, FeedbackPanel, FormLimits, FormPart, FormRules, MessageText, PagePanels, no_panel_shows};
 use crate::given::{self, Gifts, Given};
 use crate::handle::Address;
 use crate::html::{escape, escape_owned};
@@ -1265,6 +1265,13 @@ pub trait EventUrls: Send + Sync {
         None
     }
 
+    /// The grant that lets the events of the form at `form`, and of what is inside it, bring as much as `limits`, as
+    /// the form writes them (#1584): signed for the page's mount and its session. `None` by default, outside a page.
+    fn form_grant(&self, form: &str, limits: &str) -> Option<String> {
+        let _ = (form, limits);
+        None
+    }
+
     /// The token of the page's subscription to `topic` (#13), which the element of a component subscribed to it holds
     /// in its [`PUSH_ATTRIBUTE`](crate::push::PUSH_ATTRIBUTE): signed for the page and its session. `None` by default,
     /// outside a page, as in tests of components.
@@ -1338,6 +1345,9 @@ pub struct RenderContext<'r> {
     form: Option<usize>,
     /// The depth of the innermost form around the component being rendered, when it is inside another one (#142).
     inner_form: Option<usize>,
+    /// The depth of the innermost form around the component being rendered, and what its events may bring (#1584), when
+    /// that form or one around it has limits of its own.
+    limits: LimitsAround,
     /// The forms being rendered, the outermost first, which take `multipart/form-data` when a control in them takes
     /// files (#124).
     forms: Vec<FormTag>,
@@ -1428,6 +1438,17 @@ impl FormsAround {
     pub(crate) fn is_some(self) -> bool {
         self.outermost.is_some()
     }
+}
+
+/// The depth of the innermost form around a component, and the limits of its events (#1584); `None` when no form around
+/// has limits of its own.
+pub(crate) type LimitsAround = Option<(usize, FormLimits)>;
+
+/// What `around` is inside a form at `depth` with limits of its own, `own` (#1584): a browser sends what the forms around
+/// it hold too, so the larger of each limit holds.
+pub(crate) fn limits_within(around: LimitsAround, own: FormLimits, depth: usize) -> LimitsAround {
+    let larger = around.map_or(own, |(_, around)| own.or_larger(around));
+    (larger != FormLimits::default()).then_some((depth, larger))
 }
 
 /// A change to the attributes of the next element opened with [`RenderContext::open_tag`].
@@ -1557,6 +1578,7 @@ impl<'r> RenderContext<'r> {
             panels: None,
             form: None,
             inner_form: None,
+            limits: None,
             forms: Vec::new(),
             default_buttons: Vec::new(),
             head: Head::new(),
@@ -1860,6 +1882,52 @@ impl<'r> RenderContext<'r> {
         self.form = outermost;
         self.inner_form = innermost;
         self
+    }
+
+    /// The component renders within forms of these limits (#1584), for an Ajax update, as [`in_form`](Self::in_form).
+    pub(crate) fn in_limits(mut self, limits: LimitsAround) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Renders the form at the context's path, of these `limits` (#1584); gives back those around it, for
+    /// [`leave_limits`](Self::leave_limits).
+    pub(crate) fn enter_limits(&mut self, limits: FormLimits) -> LimitsAround {
+        let within = limits_within(self.limits, limits, self.path.depth());
+        std::mem::replace(&mut self.limits, within)
+    }
+
+    /// The form is rendered: its limits hold no more (#1584).
+    pub(crate) fn leave_limits(&mut self, around: LimitsAround) {
+        self.limits = around;
+    }
+
+    /// `url`, the URL of an event of the component at `path`, with the grant of the limits of the form it is in, when
+    /// that is the innermost form around the component being rendered (#1584).
+    fn with_limits_of(&self, path: &ComponentPath, url: String) -> String {
+        match self.limits {
+            Some((depth, limits)) if path.depth() >= depth && path.prefix(depth) == self.path.prefix(depth) => {
+                self.with_form_grant(self.path.prefix(depth), limits, url)
+            }
+            _ => url,
+        }
+    }
+
+    /// `url` with the grant of `limits` for the form at `form` (#1584).
+    fn with_form_grant(&self, form: &str, limits: FormLimits, url: String) -> String {
+        match self.urls.form_grant(form, &limits.encode()) {
+            Some(grant) => crate::app::routes::with_param(&url, crate::app::routes::LIMITS_PARAM, &grant),
+            None => url,
+        }
+    }
+
+    /// The URL of a submit of the form at `path`, anywhere in the page, whose events may bring `limits` (#1584).
+    pub(crate) fn submit_url_of(&self, path: &ComponentPath, limits: FormLimits) -> String {
+        let url = self.urls.event_url(path, "submit");
+        if limits == FormLimits::default() {
+            return url;
+        }
+        self.with_form_grant(path.as_str(), limits, url)
     }
 
     /// The component renders with the values `given` by the components around it (#287): for an Ajax update (#10),
@@ -2232,7 +2300,7 @@ impl<'r> RenderContext<'r> {
             return None;
         }
         let form = self.path.ancestors().find(|path| path.depth() == innermost)?;
-        Some(self.urls.event_url(&form, "submit"))
+        Some(self.event_url_at(&form, "submit"))
     }
 
     /// The path of the innermost form around the component being rendered.
@@ -2405,12 +2473,12 @@ impl<'r> RenderContext<'r> {
 
     /// The URL that sends `event` to the component being rendered.
     pub fn event_url(&self, event: &str) -> String {
-        self.urls.event_url(&self.path, event)
+        self.event_url_at(&self.path, event)
     }
 
     /// The [event URL](Self::event_url) of `event` of the component at `path`, as one around the one being rendered.
     pub fn event_url_at(&self, path: &ComponentPath, event: &str) -> String {
-        self.urls.event_url(path, event)
+        self.with_limits_of(path, self.urls.event_url(path, event))
     }
 
     /// The URL a link follows to send `event` to the component being rendered without the JavaScript client (#131),
@@ -2418,12 +2486,12 @@ impl<'r> RenderContext<'r> {
     /// for this session alone. [`Link`](crate::Link) writes it; the client sends the event to the
     /// [event URL](Self::event_url) instead.
     pub fn link_url(&self, event: &str) -> String {
-        self.urls.link_url(&self.path, event)
+        self.with_limits_of(&self.path, self.urls.link_url(&self.path, event))
     }
 
     /// The [link URL](Self::link_url) of `event` of the component at `path`, as one around the one being rendered.
     pub fn link_url_at(&self, path: &ComponentPath, event: &str) -> String {
-        self.urls.link_url(path, event)
+        self.with_limits_of(path, self.urls.link_url(path, event))
     }
 
     /// The URL of the resource `name` of the component being rendered (#27), which [`Component::on_resource`]

@@ -50,6 +50,7 @@ import {
 	LABEL_CLASSES,
 	LEAVING_FIELD,
 	LEAVING_LIMIT,
+	LIMITS_PARAM,
 	LINK_KEY_SEPARATOR,
 	MARK_META,
 	PAGE_META,
@@ -1805,9 +1806,10 @@ export class Client {
 		if (request.twice === 'refuse') {
 			body.append(SENT_TWICE_FIELD, '1');
 		}
-		// Over the page's socket when it takes the events (#14), but a submit with a file, which goes as multipart.
+		// Over the page's socket when it takes the events (#14), but a submit with a file, which goes as multipart, and an
+		// event of a form with limits of its own (#1584), which may bring more than a frame.
 		const push = this.#push;
-		const socket = push?.events === true && !files;
+		const socket = push?.events === true && !files && !request.url.includes(`${LIMITS_PARAM}=`);
 		request.attrs.socket = socket;
 		this.#moment('beforeSend', request);
 		if (this.#current !== request) {

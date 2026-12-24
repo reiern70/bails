@@ -15,7 +15,7 @@ use super::{Exchange, Failure, Inner, security};
 use crate::ajax::{STATE_FIELD, TOKEN_FIELD, UPLOAD_FIELD};
 use crate::form::uploaded_human_size as human_size;
 use crate::form::{
-    FileLimits, FilePart, FileSink, GRANT_SEPARATOR, Spool, Stop, UploadedFiles, ValidationError, file_keys,
+    Brought, FileLimits, FilePart, FileSink, GRANT_SEPARATOR, Spool, Stop, UploadedFiles, ValidationError, file_keys,
 };
 use crate::multipart::{Bounds, Reader, files_at_least};
 use crate::state::{hex, random_bytes};
@@ -45,6 +45,8 @@ pub(crate) struct Submitted {
     pub(crate) spent: Option<SpentEarly>,
     /// The upload, counted until its submit is handled (#1347).
     pub(crate) counted: Option<Counted>,
+    /// How much the body brought (#1584).
+    pub(crate) brought: Brought,
 }
 
 /// The render a body with files spent before the files' bytes came (#176), with the version it is of.
@@ -53,6 +55,14 @@ pub(crate) struct SpentEarly {
     pub(crate) spent: Spent,
     /// The token of the version the render is of.
     pub(crate) token: StateToken,
+}
+
+/// The most an event's request may bring (#1584): the application's limits, or those of the form it is sent to, when
+/// larger.
+pub(crate) struct Ceilings {
+    pub(crate) body: usize,
+    pub(crate) files: u64,
+    pub(crate) file_count: usize,
 }
 
 impl Submitted {
@@ -65,6 +75,7 @@ impl Submitted {
             instances: Vec::new(),
             spent: None,
             counted: None,
+            brought: Brought::default(),
         }
     }
 }
@@ -105,6 +116,8 @@ impl Inner {
     /// [`FileParts`](crate::form::FileParts). The files are kept only once the whole body came: a failure, or the
     /// request's future dropped, drops them, and gives back the room they took.
     ///
+    /// The limits are `ceilings`, which a form may raise for its own events (#1584).
+    ///
     /// When the page's state token came among the fields before the first file, as the client and the forms send it,
     /// the request spends its render there (#176), before the files' bytes go anywhere: a render spent before, a double
     /// submit, ends the body at once, with no file kept.
@@ -113,14 +126,15 @@ impl Inner {
         exchange: &Exchange,
         body: B,
         boundary: String,
+        ceilings: &Ceilings,
     ) -> Result<Submitted, Failure>
     where
         B: http_body::Body<Data = Bytes> + Send + 'static,
         B::Error: Into<BoxError>,
     {
         // Bails counts the bytes of the fields and of the files itself; this bounds the parts' headers too.
-        let whole = (self.body_limit as u64)
-            .saturating_add(self.file_limit)
+        let whole = (ceilings.body as u64)
+            .saturating_add(ceilings.files)
             .saturating_add(HEADROOM);
         let stream = self.unread_slowed(exchange, body).stream(whole)?;
         let read = Arc::new(AtomicU64::new(0));
@@ -154,10 +168,10 @@ impl Inner {
                 let mut value = Vec::new();
                 while let Some(chunk) = part.chunk().await? {
                     text += chunk.len();
-                    if text > self.body_limit {
+                    if text > ceilings.body {
                         return Err(too_large(format!(
-                            "the fields of the body are larger than the application's limit of {} bytes",
-                            self.body_limit
+                            "the fields of the body are larger than the limit of {} bytes",
+                            ceilings.body
                         )));
                     }
                     value.extend_from_slice(&chunk);
@@ -174,10 +188,10 @@ impl Inner {
                 continue;
             }
             file_count += 1;
-            if file_count > self.file_count_limit {
+            if file_count > ceilings.file_count {
                 return Err(too_large(format!(
-                    "the body has more files than the application's limit of {}",
-                    self.file_count_limit
+                    "the body has more files than the limit of {}",
+                    ceilings.file_count
                 )));
             }
             let key = match &session {
@@ -193,7 +207,7 @@ impl Inner {
                         }
                         spent = Some(early);
                     }
-                    crowded = self.crowded(declared, &key);
+                    crowded = self.crowded(declared, ceilings.body, &key);
                     counted = fields
                         .iter()
                         .find(|(name, _)| name == UPLOAD_FIELD)
@@ -232,7 +246,7 @@ impl Inner {
                                     Sink::Nowhere
                                 }
                                 _ => {
-                                    let most = limits.max_size.unwrap_or(u64::MAX).min(self.file_limit);
+                                    let most = limits.max_size.unwrap_or(u64::MAX).min(ceilings.files);
                                     let spool = Box::new(self.uploads.spool(
                                         &file_name,
                                         content_type.as_deref(),
@@ -271,10 +285,10 @@ impl Inner {
             let mut chunk = first;
             while let Some(bytes) = chunk {
                 files += bytes.len() as u64;
-                if files > self.file_limit {
+                if files > ceilings.files {
                     return Err(too_large(format!(
-                        "the files of the body are larger than the application's limit of {} bytes",
-                        self.file_limit
+                        "the files of the body are larger than the limit of {} bytes",
+                        ceilings.files
                     )));
                 }
                 let stopped = match &mut sink {
@@ -342,17 +356,22 @@ impl Inner {
             instances,
             spent,
             counted,
+            brought: Brought {
+                body: text,
+                files,
+                file_count,
+            },
         })
     }
 
     /// Whether a body that says it has `declared` bytes brings, for the session of `key`, more files than the room left
     /// keeps (#307): what is left of its length past what its fields and the headers of its parts may take. Only when
     /// the application takes no files of its own: Bails would keep them all. Counted as a refusal of the room.
-    fn crowded(&self, declared: Option<u64>, key: &SessionKey) -> bool {
+    fn crowded(&self, declared: Option<u64>, body: usize, key: &SessionKey) -> bool {
         let (Some(room), Some(declared), None) = (self.uploads.room(), declared, &self.file_parts) else {
             return false;
         };
-        let files = files_at_least(declared, self.body_limit as u64, MAX_PARTS, HEADER_SIZE);
+        let files = files_at_least(declared, body as u64, MAX_PARTS, HEADER_SIZE);
         let crowded = !room.fits(Some(key), files);
         if crowded {
             room.refused();

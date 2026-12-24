@@ -149,6 +149,12 @@
 //! when the whole body came, within the application's limits: the [fields'](crate::AppBuilder::body_limit), the
 //! [files'](crate::AppBuilder::file_limit) and their [number](crate::AppBuilder::file_count_limit).
 //!
+//! A form can have limits of its own, larger or smaller than the application's (#1584): [`Form::body_limit`],
+//! [`Form::file_limit`] and [`Form::file_count_limit`]. The URLs of its events carry them, signed for the session, the
+//! page and the form, so the server knows them before it reads the body, and no request raises them. A submit past one
+//! of them is refused with an error of the form, and nothing of it is taken; one past both the form's and the
+//! application's is cut off and answered with 413.
+//!
 //! While an Ajax submit sends its files, an [`UploadProgress`] in the form, on a `<progress>`, shows how much of them
 //! went, as Wicket's `UploadProgressBar`; the page's veil waits for the last byte, so that it covers no bar. The page's
 //! scripts hear the same as the topic `/ajax/call/progress` and the `progress` of their Ajax call listeners.
@@ -241,6 +247,9 @@
 //! | `empty-choice` | | Choose one: no message, but the label of an [`OptionalChoice`]'s empty option. |
 //! | `too-short`, `too-long` | `$min`, `$max` | Name must be at least 2 characters long. |
 //! | `already-sent` | | This form was already sent. Check it before you send it again. |
+//! | `form-too-large` | `$size` | This form takes at most 2 MB of text: shorten it. |
+//! | `form-files-too-large` | `$size` | This form takes at most 20 MB of files together. |
+//! | `form-too-many-files` | `$count` | This form takes at most 5 files. |
 //! | `input-not-kept` | | Name could not be kept, as the form held too much: type it again. |
 //! | `length-out-of-range` | `$min`, `$max` | Name must be between 2 and 40 characters long. |
 //! | `too-few`, `too-many` | `$min`, `$max` | Topics takes at least 2 choices. |
@@ -311,6 +320,7 @@ mod file_fields;
 mod file_type;
 mod files;
 mod groups;
+mod limits;
 mod lists;
 mod mask;
 mod option_groups;
@@ -362,6 +372,7 @@ pub use file_fields::{FileControl, FileField, FileTextsExt, FilesField, UploadPr
 pub use file_type::FileType;
 pub use files::{FilePart, FileParts, FileSink};
 pub use groups::{Check, CheckGroup, CheckGroupSelector, Radio, RadioGroup};
+pub use limits::FormLimits;
 pub use lists::{ListChoice, ListMultipleChoice};
 pub use mask::{Mask, MaskError};
 pub use option_groups::{ChoiceGroup, ChoiceGroups, Ungrouped};
@@ -384,6 +395,7 @@ pub use validate::{
 };
 
 pub(crate) use file_fields::GRANT_SEPARATOR;
+pub(crate) use limits::Brought;
 pub use process::update_field;
 pub(crate) use process::{Sent, submit, validate};
 pub(crate) use uploaded::{
@@ -482,6 +494,12 @@ pub trait FormHandler<S>: Send + Sync {
     /// What becomes of a submit of it sent twice (#1043); see [`Form::sent_twice`].
     fn sent_twice(&self) -> SentTwice {
         SentTwice::default()
+    }
+
+    /// The limits of what a submit of it brings (#1584); see [`Form::body_limit`]. The application's by default. A form
+    /// that renders with a [`Form`] of its own gives that one's.
+    fn limits(&self) -> FormLimits {
+        FormLimits::default()
     }
 
     /// Whether the form checks its input as the user types, without taking it (#186): its event
@@ -639,6 +657,7 @@ pub struct Form<S, C = ()> {
     independent: bool,
     takes_inner_submits: bool,
     sent_twice: SentTwice,
+    limits: FormLimits,
     default_button: Option<Address>,
 }
 
@@ -654,6 +673,7 @@ impl<S, C> Form<S, C> {
             independent: false,
             takes_inner_submits: false,
             sent_twice: SentTwice::default(),
+            limits: FormLimits::default(),
             default_button: None,
         }
     }
@@ -744,6 +764,49 @@ impl<S, C> Form<S, C> {
     /// ```
     pub fn sent_twice(mut self, sent_twice: SentTwice) -> Self {
         self.sent_twice = sent_twice;
+        self
+    }
+
+    /// The same form, whose fields may be `bytes` together, more or less than the application's
+    /// [body limit](crate::AppBuilder::body_limit), as Wicket's `Form#setMaxSize` (#1584): a page that takes a long text
+    /// raises the limit of that form alone. Its other limits are [`file_limit`](Self::file_limit) and
+    /// [`file_count_limit`](Self::file_count_limit); each one not given is the application's.
+    ///
+    /// A submit with more is refused with the form's error `form-too-large`, with `$size`, and runs its
+    /// [`on_error`](Self::on_error); past the application's limit too, it is answered with 413. A button that
+    /// [skips validation](Button::skip_validation) runs its handler alone, as in any form.
+    ///
+    /// The browser sends all the fields of the outermost form, so a form inside another counts those around it, and may
+    /// bring what the form around it may; its own limit holds for its own submits.
+    ///
+    /// ```
+    /// # use bails::Form;
+    /// # struct Album;
+    /// # fn album<C>(children: C) -> Form<Album, C> {
+    /// Form::new(children)
+    ///     .body_limit(4 * 1024 * 1024)
+    ///     .file_limit(2 * 1024 * 1024 * 1024)
+    ///     .file_count_limit(500)
+    /// # }
+    /// ```
+    pub fn body_limit(mut self, bytes: usize) -> Self {
+        self.limits.body = Some(bytes);
+        self
+    }
+
+    /// The same form, whose files may be `bytes` together, more or less than the application's
+    /// [file limit](crate::AppBuilder::file_limit), as [`body_limit`](Self::body_limit) says (#1584): past it the form
+    /// gets the error `form-files-too-large`, with `$size`. The limits of its file fields hold as well.
+    pub fn file_limit(mut self, bytes: u64) -> Self {
+        self.limits.files = Some(bytes);
+        self
+    }
+
+    /// The same form, which takes `count` files, more or less than the application's
+    /// [number](crate::AppBuilder::file_count_limit), as [`body_limit`](Self::body_limit) says (#1584): past it the form
+    /// gets the error `form-too-many-files`, with `$count`.
+    pub fn file_count_limit(mut self, count: usize) -> Self {
+        self.limits.file_count = Some(count);
         self
     }
 
@@ -884,6 +947,7 @@ impl<S, C: Children<S>> Component<S> for Form<S, C> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         fields::expect_element(markup, &["form"], "a Form")?;
         let enabled = cx.is_enabled();
+        let limits_around = cx.enter_limits(self.limits);
         if enabled {
             let url = cx.event_url("submit");
             cx.set_bails_attribute("action", &url);
@@ -914,6 +978,7 @@ impl<S, C: Children<S>> Component<S> for Form<S, C> {
             result = result.and(written);
         }
         cx.close_form(markup, around);
+        cx.leave_limits(limits_around);
         result
     }
 
@@ -993,6 +1058,10 @@ impl<S, C: Children<S>> FormHandler<S> for Form<S, C> {
 
     fn sent_twice(&self) -> SentTwice {
         self.sent_twice
+    }
+
+    fn limits(&self) -> FormLimits {
+        self.limits
     }
 
     fn validates_as_typed(&self) -> bool {
