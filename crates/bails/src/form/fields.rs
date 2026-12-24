@@ -8,8 +8,10 @@ use std::marker::PhantomData;
 use super::{
     Bounds, Checked, Checks, ChoiceGroup, ChoiceGroups, Constraint, Convert, Converter, DisabledValues, DisabledWhen,
     Field, FormPart, FormRules, INVALID_CLASS, MessageText, NeverDisabled, OptionalChoice, RESERVED_NAMES,
-    TypeConverter, Unchecked, Ungrouped, ValidationError, Validator, bounds, option_groups::DisabledOrGrouped,
+    TagAttributes, TypeConverter, Unchecked, Ungrouped, ValidationError, Validator, WithAttributes,
+    WithLabelAttributes, bounds, option_groups::DisabledOrGrouped,
 };
+use crate::tag_attributes::Tag;
 use crate::{
     Binding, BoxFuture, Component, Error, ErrorKind, Markup, Model, PageContext, Place, RenderContext, Result,
 };
@@ -789,7 +791,65 @@ pub trait ChoiceRenderer<T>: Send + Sync {
 
     /// The label of `choice`'s option, as the user sees it.
     fn label(&self, choice: &T, cx: &RenderContext<'_>) -> String;
+
+    /// The classes and attributes of `choice`'s `<option>`, or of its radio button or check box, as Wicket's
+    /// `setOptionAttributes` (#1581); none by default. The fields of Bails write them, besides their own: one of
+    /// `value`, `selected`, `checked`, `disabled`, `name`, `id`, `type` and `for` fails the render.
+    fn attributes(&self, _choice: &T, _cx: &RenderContext<'_>) -> TagAttributes {
+        TagAttributes::new()
+    }
+
+    /// The classes and attributes of the `<label>` of `choice`'s radio button or check box (#1581), with the limits of
+    /// [`attributes`](Self::attributes); none by default. An `<option>` has no label of its own.
+    fn label_attributes(&self, _choice: &T, _cx: &RenderContext<'_>) -> TagAttributes {
+        TagAttributes::new()
+    }
+
+    /// The same renderer, whose options, radio buttons or check boxes get the [`attributes`](Self::attributes) that
+    /// `attributes` gives, in place of its own.
+    ///
+    /// ```
+    /// use bails::form::{ChoiceRenderer, DisplayChoices, TagAttributes};
+    /// use bails::{DropDownChoice, lens};
+    ///
+    /// # struct Order { size: String }
+    /// let size = DropDownChoice::new(lens!(Order => size), |_: &Order| vec!["S".to_owned(), "XXL".to_owned()])
+    ///     .renderer(DisplayChoices.with_attributes(|size: &String| {
+    ///         TagAttributes::new()
+    ///             .class_when("large", size.starts_with('X'))
+    ///             .attribute("title", format!("Size {size}"))
+    ///     }));
+    /// # fn of<C: bails::Component<Order>>(_: C) {}
+    /// # of(size);
+    /// ```
+    fn with_attributes<A>(self, attributes: A) -> WithAttributes<Self, A>
+    where
+        Self: Sized,
+        A: Fn(&T) -> TagAttributes + Send + Sync,
+    {
+        WithAttributes::new(self, attributes)
+    }
+
+    /// The same renderer, whose radio buttons' or check boxes' labels get the
+    /// [`label_attributes`](Self::label_attributes) that `attributes` gives, in place of its own.
+    fn with_label_attributes<A>(self, attributes: A) -> WithLabelAttributes<Self, A>
+    where
+        Self: Sized,
+        A: Fn(&T) -> TagAttributes + Send + Sync,
+    {
+        WithLabelAttributes::new(self, attributes)
+    }
 }
+
+/// The `<option>` of a choice.
+const OPTION: Tag = Tag {
+    what: "a choice's option",
+    element: "option",
+    written: &WRITTEN,
+};
+
+/// The attributes the fields write on their choices themselves, besides the `id`.
+pub(super) const WRITTEN: [&str; 7] = ["value", "selected", "checked", "disabled", "name", "type", "for"];
 
 /// Shows each choice as it displays, as its value and as its label.
 #[derive(Clone, Copy, Debug, Default)]
@@ -1057,7 +1117,12 @@ pub(super) fn render_select<T, R: ChoiceRenderer<T>>(
             starts = Some(label.map(|label| (label, group.as_ref().is_some_and(|group| group.disabled))));
             last = group;
         }
-        options.push((starts, renderer.value(choice), renderer.label(choice, cx)));
+        options.push((
+            starts,
+            renderer.value(choice),
+            renderer.label(choice, cx),
+            renderer.attributes(choice, cx),
+        ));
     }
     cx.set_bails_attribute("name", &name);
     mark(cx, required);
@@ -1073,7 +1138,7 @@ pub(super) fn render_select<T, R: ChoiceRenderer<T>>(
         out.markup("</option>");
     }
     let mut grouped = false;
-    for (starts, value, label) in &options {
+    for (starts, value, label, attributes) in &options {
         if let Some(group) = starts {
             if std::mem::replace(&mut grouped, group.is_some()) {
                 out.markup("</optgroup>");
@@ -1095,6 +1160,7 @@ pub(super) fn render_select<T, R: ChoiceRenderer<T>>(
         if disabled.contains(value) {
             out.markup(" disabled");
         }
+        attributes.write(&OPTION, None, out)?;
         out.markup(">");
         out.text(label);
         out.markup("</option>");

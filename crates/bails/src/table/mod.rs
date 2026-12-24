@@ -146,7 +146,6 @@
 //! }
 //! ```
 
-mod attributes;
 mod column;
 mod navigator;
 mod sort;
@@ -158,12 +157,13 @@ use std::collections::HashSet;
 use crate::form::Button;
 use crate::hooks::{HookContext, KeptRow, Presence, RowHooks, RowPresence};
 use crate::path::{find_each, key_search};
+use crate::tag_attributes::Tag;
 use crate::{
     Announcement, Args, Child, Children, Component, ComponentPath, Constant, Container, Error, ErrorKind, EventContext,
     Given, HtmlWriter, Keyed, Label, Lens, Link, Markup, RenderContext, Result, Template, TextsBuilder, template,
 };
 
-pub use attributes::TagAttributes;
+pub use crate::tag_attributes::TagAttributes;
 pub use column::{ChoiceFilter, Column, Filter, LinkColumn, PanelColumn, PropertyColumn, TextFilter};
 pub use navigator::{PageNavigation, PageRows, PagingNavigator};
 pub use sort::{SortHeader, SortLink};
@@ -325,6 +325,13 @@ fn add_toolbar<S>(toolbars: &mut Vec<Placed<S>>, before: Option<Toolbar>, compon
     let at = before.and_then(|before| toolbars.iter().position(|placed| placed.id() == before.id()));
     toolbars.insert(at.unwrap_or(toolbars.len()), Placed::Own(id, component));
 }
+
+/// The tags of a table that take [`TagAttributes`].
+const TAG: Tag = Tag {
+    what: "a row, a cell or a column of a DataTable",
+    element: "td",
+    written: &[],
+};
 
 /// What gives the attributes of a row.
 type RowAttributesFn<R> = dyn Fn(&R) -> TagAttributes + Send + Sync;
@@ -510,7 +517,7 @@ impl<S, R, F> DataTable<S, R, F> {
                 ));
             }
             out.markup("<col");
-            attributes.write(None, out)?;
+            attributes.write(&TAG, None, out)?;
             out.markup(">");
         }
         out.markup("</colgroup>");
@@ -1141,13 +1148,13 @@ where
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let place = part("cell");
         cx.append_attribute("class", if self.even { "even" } else { "odd" }, " ");
-        self.attributes.apply(cx)?;
+        self.attributes.apply(&TAG, cx)?;
         cx.open_tag(markup);
         let cells = self.cells.iter().zip(&self.cell_attributes);
         for (column, (cell, attributes)) in self.table.columns.iter().zip(cells) {
             let out = cx.out();
             out.markup("<td");
-            attributes.write(column.css_class(), out)?;
+            attributes.write(&TAG, column.css_class(), out)?;
             out.markup(">");
             cx.render_child(column.id(), cell.as_ref(), place, state)?;
             cx.out().markup("</td>");
