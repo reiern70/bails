@@ -136,7 +136,14 @@ impl Https {
     /// over HTTPS, and with `Forwarded: for=` or `X-Forwarded-For`, the
     /// [address of its client](crate::app::ClientAddress): the addresses of the proxies that reach the application, as the
     /// [`PeerAddress`] of their requests holds them, not those of the browsers. Called again,
-    /// it adds to them. See [which requests came over HTTPS](self#which-requests-came-over-https).
+    /// it adds to them.
+    ///
+    /// They also say, with `X-Forwarded-Host` or `Forwarded: host=`, the host of the full URLs the application writes
+    /// when it has no [`public_origin`](crate::AppBuilder::public_origin). Each proxy must overwrite these headers, or
+    /// remove those it does not set: one it passes on as the browser sent it lets the browser choose that host. An
+    /// application reached at one origin sets `public_origin`, and no request then has a say.
+    ///
+    /// See [which requests came over HTTPS](self#which-requests-came-over-https).
     pub fn behind_proxy(mut self, proxies: impl IntoIterator<Item = IpAddr>) -> Self {
         self.proxies
             .extend(proxies.into_iter().map(|proxy| proxy.to_canonical()));
@@ -163,23 +170,22 @@ impl Https {
         self.proxies.contains(&peer.ip().to_canonical()) && forwarded_https(request.headers())
     }
 
-    /// The host and port a trusted proxy says the request came to (#475), from the last value of `X-Forwarded-Host`,
-    /// or of `Forwarded: host=` when there is none: `None` from a peer that is no trusted proxy, or without either.
+    /// The host and port a trusted proxy says the request came to (#475), from the last value of `X-Forwarded-Host` or
+    /// of `Forwarded: host=`: `None` from a peer that is no trusted proxy, without either, or when both name one and
+    /// differ, since one may be the browser's own, passed on (#1677).
     pub(crate) fn forwarded_host<B>(&self, request: &Request<B>) -> Option<String> {
         let PeerAddress(peer) = request.extensions().get::<PeerAddress>()?;
         if !self.proxies.contains(&peer.ip().to_canonical()) {
             return None;
         }
         let headers = request.headers();
-        if let Some(host) = last(headers, &X_FORWARDED_HOST)? {
-            return Some(host.to_owned());
+        let plain = last(headers, &X_FORWARDED_HOST)?;
+        let forwarded =
+            last(headers, &FORWARDED)?.and_then(|element| element.split(';').find_map(|pair| pair_value(pair, "host")));
+        match (plain, forwarded) {
+            (Some(plain), Some(forwarded)) if !plain.eq_ignore_ascii_case(forwarded) => None,
+            (plain, forwarded) => plain.or(forwarded).map(str::to_owned),
         }
-        last(headers, &FORWARDED)??.split(';').find_map(|pair| {
-            let (key, value) = pair.split_once('=')?;
-            key.trim()
-                .eq_ignore_ascii_case("host")
-                .then(|| value.trim().trim_matches('"').to_owned())
-        })
     }
 
     /// Whether `address` is a trusted proxy's.
