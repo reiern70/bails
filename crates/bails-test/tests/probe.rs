@@ -133,6 +133,10 @@ impl FormHandler<()> for Wrapper {
         matches!(self.part(), FormPart::Form(form) if self.forwards && form.independent())
     }
 
+    fn takes_inner_submits(&self) -> bool {
+        matches!(self.part(), FormPart::Form(form) if self.forwards && form.takes_inner_submits())
+    }
+
     fn sent_twice(&self) -> SentTwice {
         match self.part() {
             FormPart::Form(form) if self.forwards => form.sent_twice(),

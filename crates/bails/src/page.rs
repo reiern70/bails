@@ -675,6 +675,10 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
         matches!(self.0.form_part(), Some(FormPart::Form(form)) if form.independent())
     }
 
+    fn takes_inner_submits(&self) -> bool {
+        matches!(self.0.form_part(), Some(FormPart::Form(form)) if form.takes_inner_submits())
+    }
+
     fn sent_twice(&self) -> SentTwice {
         match self.0.form_part() {
             Some(FormPart::Form(form)) => form.sent_twice(),

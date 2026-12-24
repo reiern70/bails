@@ -3276,6 +3276,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for On
         matches!(self.inner().form_part(), Some(FormPart::Form(form)) if form.independent())
     }
 
+    fn takes_inner_submits(&self) -> bool {
+        matches!(self.inner().form_part(), Some(FormPart::Form(form)) if form.takes_inner_submits())
+    }
+
     fn sent_twice(&self) -> SentTwice {
         match self.inner().form_part() {
             Some(FormPart::Form(form)) => form.sent_twice(),
