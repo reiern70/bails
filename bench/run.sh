@@ -530,4 +530,5 @@ for step in $STEPS; do
     $step
 done
 python3 "$BENCH/report.py" "$OUT" >"$OUT/summary.md"
+python3 "$BENCH/showcase_report.py" "$OUT" >>"$OUT/summary.md"
 log "done: $OUT/summary.md"

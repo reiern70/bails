@@ -19,6 +19,10 @@ shows there first (#348).
 `bench/run.sh build cluster` measures the Ajax clicks on two servers, Bails sharing Redis and Wicket replicating its
 sessions between two Tomcats, and the bytes that move between them. It needs Docker, for Redis, and `ss`.
 
+`bench/run.sh showcase` measures an ordinary application's pages, a data table, a form, a button and a list, with
+PostgreSQL: in Bails, in Wicket on Jetty and in Wicket on Spring Boot (`wicket-spring/`), under loads of fixed rates too,
+with the pauses of Wicket's collector. Its steps are in `showcase.sh`, and each can be named alone. It needs Docker.
+
 Before a release, `bench/run.sh regress` compares Bails' flows with those of the last release, `baseline.json`, and
 fails when one is worse by more than a quarter; `bench/run.sh baseline` writes them there (#844).
 

@@ -1,0 +1,7 @@
+1296596:
+ garbage-first heap   total 4194304K, used 53683K [0x0000000700000000, 0x0000000800000000)
+  region size 2048K, 0 young (0K), 0 survivors (0K)
+ Metaspace       used 45420K, committed 46400K, reserved 1114112K
+  class space    used 5448K, committed 5888K, reserved 1048576K
+VmRSS:	 2879492 kB
+625456	/tmp/tmp.WasZXP90Rc/wicket-tmp

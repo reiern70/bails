@@ -1,0 +1,11 @@
+machine: AMD Ryzen 7 5800H with Radeon Graphics, 16 CPUs, 31 GB
+kernel: 6.8.0-142-generic
+rust: rustc 1.100.1 (20ddd0171 2026-11-25)
+java: openjdk version "21.0.12.1" 2026-08-18 LTS
+postgresql: 17.12 (postgres:17-alpine), its default settings
+server: CPUs 8,10,12,14; database: CPUs 4-7; driver: CPUs 0-3; heap: 4g, or as the server's name says
+statements, flows: WARMUP=5 SECS=10 RUNS=3; rates: WARMUP=5 SECS=15 RUNS=3; limits: WARMUP=5 LIMIT_SECS=6 RUNS=3
+pauses: WARMUP=5 RUNS=3, 45 s each, made again after the others with the recording started with the JVM; the first try
+  attached it to the warm JVM, and the run after that measured the JVM compiling its code again
+flame graphs: 20 s, after the others
+bails: d0a774d2

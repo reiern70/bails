@@ -475,9 +475,13 @@ run](benchmarks.md#several-servers), on one of them; it took 3.20 ms before thos
 startup are of the [first run](benchmarks.md#in-short), and Wicket's numbers are all of that run.
 
 Most of Wicket's time on a click is serializing the page, which Bails does not do. Its heap was fixed at 4 GB, so its
-resident memory follows the collector more than its need. With a database query in each request the difference a user
-notices shrinks by the query's time. The benchmarks say [what they do not
-cover](benchmarks.md#what-this-part-does-not-cover-yet).
+resident memory follows the collector more than its need.
+
+On [ordinary pages with PostgreSQL](benchmarks.md#an-ordinary-application-with-postgresql) the difference is much
+smaller: about a millisecond for the user, and 1.3 to 2.7 times less CPU in Bails. Wicket is ahead on the search of
+a data table, and on a mix of pages it takes a third more requests a second before its p99 passes 50 ms, as Bails reads
+a table's rows twice on an Ajax event ([#1655](https://github.com/reiern70/bails/issues/1655)). The benchmarks say [what
+they do not cover](benchmarks.md#what-this-part-does-not-cover-yet).
 
 ## Where Bails is worse
 

@@ -185,24 +185,24 @@ limits() {
 PAUSES=${PAUSES:-bails-memory/journey/1000 wicket/journey/1000 wicket-512m/journey/1000 wicket-zgc/journey/1000
     wicket-spring/journey/1000 bails-memory-nodb/new/50 wicket-nodb/new/50 wicket-zgc-nodb/new/50}
 PAUSE_SECS=${PAUSE_SECS:-45}
+# The recording starts with the JVM: started later, it has the JVM compile its code again, and the run after it measures
+# that.
+JFR=-XX:StartFlightRecording:name=gc,settings=none,dumponexit=false
+JFR+=,+jdk.GCPhasePause#enabled=true,+jdk.GCPhasePause#threshold=0ms
+JFR+=,+jdk.GarbageCollection#enabled=true,+jdk.GarbageCollection#threshold=0ms
 pauses() {
     start_db
     mkdir -p "$OUT/pauses"
     local entry server scenario rate run name jcmd=${JAVA%java}jcmd
     for entry in $PAUSES; do
         IFS=/ read -r server scenario rate <<<"$entry"
-        start_showcase "$server" >/dev/null
+        start_showcase "$server" "$JFR" >/dev/null
         warm_server "$server"
         for run in $(seq "$RUNS"); do
             name=$server-$scenario-q$rate-r$run
-            if [[ $server == wicket* ]]; then
-                "$jcmd" "$SERVER_PID" JFR.start name=gc settings=none +jdk.GCPhasePause#enabled=true \
-                    +jdk.GCPhasePause#threshold=0ms +jdk.GarbageCollection#enabled=true \
-                    +jdk.GarbageCollection#threshold=0ms >/dev/null
-            fi
             SECS=$PAUSE_SECS measure_open "$server" "$scenario" "$rate" "$run" pauses --trace "$WORK/trace.txt"
             if [[ $server == wicket* ]]; then
-                "$jcmd" "$SERVER_PID" JFR.stop name=gc filename="$WORK/gc.jfr" >/dev/null
+                "$jcmd" "$SERVER_PID" JFR.dump name=gc filename="$WORK/gc.jfr" >/dev/null
                 "${JAVA%java}jfr" print --json --events jdk.GCPhasePause,jdk.GarbageCollection "$WORK/gc.jfr" \
                     >"$WORK/gc.json"
                 python3 "$BENCH/gc.py" "$WORK/gc.json" "$WORK/trace.txt" >"$OUT/pauses/$name.gc"
@@ -280,19 +280,22 @@ flames() {
         cool
         log "profiling $flow"
         start_showcase bails-memory "" -profile >/dev/null
-        driver run bails "$flow" --users 4 --warmup "$WARMUP" --secs 2 >/dev/null
+        warm_server bails
+        driver run bails "$flow" --users 4 --warmup 20 --secs 2 >/dev/null
         curl -fsS -X POST "http://127.0.0.1:$BAILS_PORT/bench/profile/start" >/dev/null
         driver run bails "$flow" --users 4 --warmup 0 --secs "$SECS" >/dev/null
-        curl -fsS -X POST "http://127.0.0.1:$BAILS_PORT/bench/profile/stop?out=$OUT/flames/bails-$flow.folded"
+        curl -fsS -X POST "http://127.0.0.1:$BAILS_PORT/bench/profile/stop?out=$WORK/bails-$flow.folded"
         stop
         start_showcase wicket "-XX:+UnlockDiagnosticVMOptions -XX:+DebugNonSafepoints" >/dev/null
-        driver run wicket "$flow" --users 4 --warmup "$WARMUP" --secs 2 >/dev/null
+        warm_server wicket
+        driver run wicket "$flow" --users 4 --warmup 20 --secs 2 >/dev/null
         "$ASYNC_PROFILER/bin/asprof" start -e itimer -i 1ms "$SERVER_PID" >/dev/null
         driver run wicket "$flow" --users 4 --warmup 0 --secs "$SECS" >/dev/null
-        "$ASYNC_PROFILER/bin/asprof" stop -o collapsed -f "$OUT/flames/wicket-$flow.folded" "$SERVER_PID"
+        "$ASYNC_PROFILER/bin/asprof" stop -o collapsed -f "$WORK/wicket-$flow.folded" "$SERVER_PID"
         stop
+        [[ -z ${KEEP_FOLDED:-} ]] || cp "$WORK"/*.folded "$OUT/flames"
         for server in bails wicket; do
-            "$FLAMEGRAPH" --title "$server: $flow" --width 1600 "$OUT/flames/$server-$flow.folded" \
+            "$FLAMEGRAPH" --title "$server: $flow" --width 1600 --minwidth 0.5 "$WORK/$server-$flow.folded" \
                 >"$OUT/flames/$server-$flow.svg"
         done
     done
