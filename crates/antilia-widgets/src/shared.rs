@@ -1,9 +1,10 @@
-//! What the widgets share: a lens for the components of one, and a component named by its handle.
+//! What the widgets share: a lens for the components of one, a component named by its handle, and whether a child is
+//! visible.
 
 use std::sync::Arc;
 
 use bails::handle::Address;
-use bails::{ComponentPath, Error, ErrorKind, EventContext, Handle, Lens, RenderContext, Result};
+use bails::{Component, ComponentPath, Error, ErrorKind, EventContext, Handle, Lens, RenderContext, Result};
 use serde::{Deserialize, Serialize};
 
 /// A component a handler named by its handle, kept until the widget that asks for it renders (#1377).
@@ -73,4 +74,13 @@ impl<S, L: Lens<S>> Lens<S> for Shared<L> {
 /// A handler that renders `component` again.
 pub(crate) fn adding<S: 'static>(component: Address) -> impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static {
     move |_, cx| cx.add(component.clone())
+}
+
+/// Whether `component`, the child `id` of a component, is visible: as configured below that component's path `at`, when
+/// it is known.
+pub(crate) fn visible<S>(component: &dyn Component<S>, at: Option<&ComponentPath>, id: &str, state: &S) -> bool {
+    match at.and_then(|at| at.child(id).ok()) {
+        Some(path) => bails::configure::of(component, path.as_str(), state).is_visible(),
+        None => component.is_visible(state),
+    }
 }

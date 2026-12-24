@@ -3,9 +3,11 @@
 
 use antilia_widgets::desktop::{DesktopAt, DesktopPane, LaunchedWindow};
 use antilia_widgets::{Desktop, DesktopState, DesktopWindow, TaskbarSide, WidgetTextsExt};
+use bails::lifecycle::{ComponentInfo, ConfigureListener, Configuring};
 use bails::text::Texts;
 use bails::{
-    App, Component, ComponentExt, Container, Handle, Label, ListView, Mode, Page, PageContext, Result, lens, template,
+    App, AppBuilder, Component, ComponentExt, Container, Handle, Label, ListView, Mode, Page, PageContext, Result,
+    lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
@@ -168,7 +170,22 @@ impl Page for OfficePage {
     }
 }
 
+/// Hides the window `help`, and the first the launcher opens (#1622).
+struct Hides;
+
+impl ConfigureListener for Hides {
+    fn configuring(&self, component: &ComponentInfo<'_>, step: &mut Configuring<'_>) {
+        if matches!(component.path().as_str(), "desktop:help" | "desktop:note-1") {
+            step.hide();
+        }
+    }
+}
+
 fn tester() -> Tester {
+    tester_of(App::builder())
+}
+
+fn tester_of(app: AppBuilder) -> Tester {
     let texts = Texts::builder()
         .add(
             "en",
@@ -177,7 +194,7 @@ fn tester() -> Tester {
         .widget_texts(&["en"])
         .build()
         .expect("the texts read");
-    let app = App::builder()
+    let app = app
         .mount::<OfficePage>("/office")
         .texts(texts)
         .mode(Mode::Development)
@@ -675,4 +692,27 @@ async fn the_state_gives_its_panes_and_brings_windows_to_the_front() {
         key: "x-1".into(),
         kind: "x".into(),
     };
+}
+
+#[tokio::test]
+async fn a_window_its_configure_step_hides_is_not_in_the_desktop() {
+    let mut tester = tester_of(App::builder().configure_listener(Hides));
+    tester.start::<OfficePage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    let html = tester.html().to_owned();
+    has(&html, &[r#"data-window="notes""#, r#"data-window="users""#]);
+    assert!(!html.contains(r#"data-window="help""#), "{html}");
+
+    for _ in 0..2 {
+        tester.fire_with("desktop", "launch", &[("kind", "note")]).await;
+        tester.assert_status(StatusCode::OK);
+    }
+    let taskbar = written(&tester, "desktop:-taskbar");
+    has(&taskbar, &[r#"data-window="note-2""#]);
+    assert!(!taskbar.contains(r#"data-window="note-1""#), "{taskbar}");
+
+    tester
+        .fire_with("desktop", "change", &[("windows", r#"[{"key":"help","pane":"0"}]"#)])
+        .await;
+    tester.assert_status(StatusCode::BAD_REQUEST);
 }
