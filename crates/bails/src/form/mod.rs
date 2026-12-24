@@ -360,7 +360,7 @@ pub use convert::{Convert, Converter, TypeConverter};
 pub use disabled::DisabledValues;
 pub use disabled::{DisabledWhen, NeverDisabled};
 pub use editable::{EDITABLE_LABEL_CLASS, EDITABLE_LABEL_EMPTY_CLASS, EditableLabel};
-pub use feedback::{EventMessages, Feedback, FeedbackPanel, Level, Message, MessageFilter, MessageText};
+pub use feedback::{EventMessages, Feedback, FeedbackItem, FeedbackPanel, Level, Message, MessageFilter, MessageText};
 pub(crate) use feedback::{
     MessagesOf, NEXT_PAGE_MESSAGES, Naming, PagePanels, Panels, PlainFeedback, TextFeedback, has_messages,
     no_panel_shows,

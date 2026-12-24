@@ -1495,7 +1495,8 @@ impl Tester {
         paths
     }
 
-    /// The messages of the feedback panel at `path`, each with the name of its level, empty when its class has none.
+    /// The messages of the feedback panel at `path`, each with the name of its level, empty when its class has none. A
+    /// list an item holds (#1582) is part of its message.
     #[track_caller]
     fn messages(&self, path: &str) -> Vec<(String, String)> {
         let panel = self.shown(path);
@@ -1503,7 +1504,17 @@ impl Tester {
             .tree
             .nodes()
             .filter_map(ElementRef::wrap)
-            .filter(|item| item.value().name() == "li")
+            .filter(|item| {
+                let is_item = |element: &ElementRef<'_>| {
+                    let inside = element.parent().and_then(ElementRef::wrap);
+                    element.value().name() == "li" && inside.is_some_and(|parent| parent.value().name() != "html")
+                };
+                is_item(item)
+                    && !item
+                        .ancestors()
+                        .filter_map(ElementRef::wrap)
+                        .any(|outer| is_item(&outer))
+            })
             .map(|item| {
                 let level = item
                     .value()

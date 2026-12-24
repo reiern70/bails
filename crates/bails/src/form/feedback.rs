@@ -11,12 +11,14 @@ use serde::{Deserialize, Serialize};
 
 use super::{FormLimits, FormPart, default_message, outside::FormPlace};
 use crate::component::{Child, shown};
+use crate::components::ComponentExt;
 use crate::handle::{Address, Named};
+use crate::markup::{Element, ElementKind};
 use crate::text::labels::template_of;
 use crate::text::{Arg, ArgValue, Scope as TextScope};
 use crate::{
-    Component, ComponentPath, Error, ErrorKind, Handle, Language, Markup, RenderContext, Result, Style, Text, Texts,
-    configure,
+    Component, ComponentPath, Constant, Error, ErrorKind, Handle, Language, Markup, RenderContext, Result, Style, Text,
+    Texts, configure,
 };
 
 /// How much a [`Message`] matters; a [`FeedbackPanel`] gives its item the class `bails-feedback-<level>`.
@@ -621,7 +623,8 @@ impl Feedback {
 /// Each message is an item, `<li class="bails-feedback-error">Name is required.</li>`, with its level in its class.
 /// At a `<ul>` or an `<ol>`, the items go right into the element; at any other element, into a
 /// `<ul class="bails-feedback">` inside it. Without messages the element stays, empty, so an Ajax update (#10) can
-/// fill it.
+/// fill it. [`list_class`](Self::list_class) and [`item_class`](Self::item_class) add classes to those, and
+/// [`with_items`](Self::with_items) gives each item a markup of the application's (#1582).
 ///
 /// The paths it filters by go from the panel's parent: `of("name")` shows the messages of the panel's sibling
 /// `name`, and `within("form")` those of its sibling `form` and of everything in it; `within_parent()`, in a form,
@@ -650,6 +653,75 @@ pub struct FeedbackPanel {
     fenced: bool,
     order: Option<Order>,
     max: Option<usize>,
+    list_class: Option<Cow<'static, str>>,
+    item_class: Option<ItemClass>,
+    items: Option<Items>,
+}
+
+/// The classes a panel adds to an item, by its message's level.
+#[derive(Clone)]
+struct ItemClass(Arc<dyn Fn(Level) -> Cow<'static, str> + Send + Sync>);
+
+impl fmt::Debug for ItemClass {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ItemClass")
+    }
+}
+
+/// Builds the component of an item, whose element has the classes given.
+#[derive(Clone)]
+struct Items(Arc<BuildItem>);
+
+type BuildItem = dyn Fn(&FeedbackItem<'_>, String) -> Box<dyn Component<()>> + Send + Sync;
+
+impl fmt::Debug for Items {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Items")
+    }
+}
+
+/// The element of an item whose component the application gives.
+static ITEM: Markup = Markup::new(
+    "",
+    Element::new("li", &[], ElementKind::Normal),
+    &[],
+    "an item of a FeedbackPanel",
+);
+
+/// A message a [`FeedbackPanel`] shows, for the component [`with_items`](FeedbackPanel::with_items) gives it.
+pub struct FeedbackItem<'a> {
+    message: &'a Message,
+    text: &'a str,
+    cx: &'a RenderContext<'a>,
+}
+
+impl FeedbackItem<'_> {
+    /// The message.
+    pub fn message(&self) -> &Message {
+        self.message
+    }
+
+    /// The message's level.
+    pub fn level(&self) -> Level {
+        self.message.level
+    }
+
+    /// The message's text, in the language of the page: plain text, which a [`Label`](crate::Label) escapes.
+    pub fn text(&self) -> &str {
+        self.text
+    }
+
+    /// The path of the component the message is about.
+    pub fn path(&self) -> &ComponentPath {
+        &self.message.path
+    }
+
+    /// The id of the element of the component the message is about, for a link to it, as
+    /// [`RenderContext::element_id`] gives it: a field's and a form's element has it, others when they are given one.
+    /// `None` when the page has no component there, as for a message kept from the page before.
+    pub fn element_id(&self) -> Option<String> {
+        self.cx.element_id(&self.message.path)
+    }
 }
 
 /// The order a panel shows its messages in.
@@ -793,6 +865,67 @@ impl FeedbackPanel {
         self.ordered_by(|one, other| other.level.cmp(&one.level))
     }
 
+    /// The panel, whose list has the classes `class` too, besides `bails-feedback` or those the template gives the
+    /// `<ul>` or `<ol>` the panel is at (#1582).
+    pub fn list_class(mut self, class: impl Into<Cow<'static, str>>) -> Self {
+        self.list_class = Some(class.into());
+        self
+    }
+
+    /// The panel, whose items have the classes `class` gives for the level of their message too, besides
+    /// `bails-feedback-<level>` (#1582); an empty string adds none.
+    ///
+    /// ```
+    /// use bails::form::{FeedbackPanel, Level};
+    ///
+    /// let panel = FeedbackPanel::new().list_class("list-unstyled").item_class(|level| match level {
+    ///     Level::Error => "alert alert-danger",
+    ///     Level::Warning => "alert alert-warning",
+    ///     Level::Success => "alert alert-success",
+    ///     Level::Info => "alert alert-info",
+    /// });
+    /// ```
+    pub fn item_class<C: Into<Cow<'static, str>>>(
+        mut self,
+        class: impl Fn(Level) -> C + Send + Sync + 'static,
+    ) -> Self {
+        self.item_class = Some(ItemClass(Arc::new(move |level| class(level).into())));
+        self
+    }
+
+    /// The panel, showing each message with the component `item` builds for it (#1582), such as the struct of a template
+    /// or of a `<bails:fragment>`, in place of its text alone. The component renders at the item's `<li>`, which keeps
+    /// its classes.
+    ///
+    /// The items exist only while the panel renders: they have no state, and neither they nor the components in them
+    /// take events.
+    ///
+    /// ```
+    /// use bails::form::FeedbackPanel;
+    /// use bails::{Constant, Label};
+    ///
+    /// let panel = FeedbackPanel::new()
+    ///     .with_items(|item| Label::new(Constant(format!("{}: {}", item.level().name(), item.text()))));
+    /// ```
+    pub fn with_items<C: Component<()> + 'static>(
+        mut self,
+        item: impl Fn(&FeedbackItem<'_>) -> C + Send + Sync + 'static,
+    ) -> Self {
+        self.items = Some(Items(Arc::new(move |of, class| {
+            Box::new(item(of).append_attribute("class", Constant(class), " "))
+        })));
+        self
+    }
+
+    /// The classes of an item whose message is of `level`.
+    fn classes_of(&self, level: Level) -> String {
+        let mut classes = format!("bails-feedback-{}", level.name());
+        if let Some(ItemClass(class)) = &self.item_class {
+            push_class(&mut classes, &class(level));
+        }
+        classes
+    }
+
     /// The components whose messages the panel shows, when it is at `path`, its element at `location`; `None` for one that
     /// shows only those kept for the next page. `find` gives the path of the component that carries a handle.
     fn scope(
@@ -883,6 +1016,14 @@ impl FeedbackPanel {
             .filter(|(message, fenced_off)| !fenced_off && self.taken.takes(message))
             .map(|(message, _)| message.clone())
             .collect())
+    }
+}
+
+/// Adds `class` to `classes`, unless it is empty.
+fn push_class(classes: &mut String, class: &str) {
+    if !class.is_empty() {
+        classes.push(' ');
+        classes.push_str(class);
     }
 }
 
@@ -1396,21 +1537,35 @@ impl<S> Component<S> for FeedbackPanel {
         for message in &shown {
             texts.push(cx.message_text(message)?);
         }
+        if list && let Some(class) = self.list_class.as_deref().filter(|class| !class.is_empty()) {
+            cx.append_attribute("class", class, " ");
+        }
         cx.open_tag(markup);
         if !shown.is_empty() {
-            let out = cx.out();
             if !list {
-                out.markup("<ul class=\"bails-feedback\">");
+                let mut classes = "bails-feedback".to_owned();
+                push_class(&mut classes, self.list_class.as_deref().unwrap_or_default());
+                let out = cx.out();
+                out.markup("<ul");
+                out.attribute("class", &classes);
+                out.markup(">");
             }
-            for (message, text) in shown.iter().zip(&texts) {
+            for (index, (message, text)) in shown.iter().zip(&texts).enumerate() {
+                let classes = self.classes_of(message.level);
+                if let Some(Items(build)) = &self.items {
+                    let item = build(&FeedbackItem { message, text, cx }, classes);
+                    cx.render_child(&index.to_string(), &item, &ITEM, &())?;
+                    continue;
+                }
+                let out = cx.out();
                 out.markup("<li");
-                out.attribute("class", &format!("bails-feedback-{}", message.level.name()));
+                out.attribute("class", &classes);
                 out.markup(">");
                 out.text(text);
                 out.markup("</li>");
             }
             if !list {
-                out.markup("</ul>");
+                cx.out().markup("</ul>");
             }
         }
         cx.close_tag(markup);
