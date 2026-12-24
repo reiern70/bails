@@ -67,25 +67,52 @@ impl Page for PersonPage {
     }
 
     fn build(_state: &Person) -> Box<dyn Component<Person>> {
-        use person_view::person::{self, address};
+        view(false)
+    }
+}
 
-        let town = Form::new(address::Town {
-            name: TextField::new(lens!(Person => town))
-                .required()
-                .validator(Length::max(20)),
-            check: Button::new(|person: &mut Person, cx| ran(person, cx, "check")),
-        })
-        // A check of the form across the forms around it, about its own field.
-        .validator(|person: &Person| {
-            if !person.town.is_empty() && person.town == person.street {
-                Err(ValidationError::text("The town is not the street.").at("name"))
-            } else {
-                Ok(())
-            }
-        })
-        .on_submit(|person: &mut Person, cx| ran(person, cx, "town"))
-        .on_error(|_: &mut Person, cx| refused(cx));
-        let search = Form::new(address::Search {
+/// The same page, whose person's, address's and search forms take the submits of the forms inside them (#1609).
+struct SavingPage;
+
+impl Page for SavingPage {
+    type Params = ();
+    type State = Person;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Person> {
+        Ok(Person::default())
+    }
+
+    fn build(_state: &Person) -> Box<dyn Component<Person>> {
+        view(true)
+    }
+}
+
+/// `form`, which takes the submits of the forms inside it when `takes`.
+fn taking<C>(form: Form<Person, C>, takes: bool) -> Form<Person, C> {
+    if takes { form.takes_inner_submits() } else { form }
+}
+
+fn view(takes: bool) -> Box<dyn Component<Person>> {
+    use person_view::person::{self, address};
+
+    let town = Form::new(address::Town {
+        name: TextField::new(lens!(Person => town))
+            .required()
+            .validator(Length::max(20)),
+        check: Button::new(|person: &mut Person, cx| ran(person, cx, "check")),
+    })
+    // A check of the form across the forms around it, about its own field.
+    .validator(|person: &Person| {
+        if !person.town.is_empty() && person.town == person.street {
+            Err(ValidationError::text("The town is not the street.").at("name"))
+        } else {
+            Ok(())
+        }
+    })
+    .on_submit(|person: &mut Person, cx| ran(person, cx, "town"))
+    .on_error(|_: &mut Person, cx| refused(cx));
+    let search = taking(
+        Form::new(address::Search {
             query: TextField::new(lens!(Person => query)).required(),
             // Not independent itself, but in an independent form.
             deep: Form::new(address::search::Deep {
@@ -96,8 +123,11 @@ impl Page for PersonPage {
         })
         .independent()
         .on_submit(|person: &mut Person, cx| ran(person, cx, "search"))
-        .on_error(|_: &mut Person, cx| refused(cx));
-        let address = Form::new(person::Address {
+        .on_error(|_: &mut Person, cx| refused(cx)),
+        takes,
+    );
+    let address = taking(
+        Form::new(person::Address {
             street: TextField::new(lens!(Person => street)).required(),
             street_feedback: FeedbackPanel::of("street"),
             town,
@@ -106,14 +136,17 @@ impl Page for PersonPage {
             forget: Button::new(|person: &mut Person, cx| ran(person, cx, "forget")).skip_validation(),
         })
         .on_submit(|person: &mut Person, cx| ran(person, cx, "address"))
-        .on_error(|_: &mut Person, cx| refused(cx));
+        .on_error(|_: &mut Person, cx| refused(cx)),
+        takes,
+    );
 
-        Box::new(PersonView {
-            log: Label::new(|person: &Person| person.log.join(" ")),
-            summary: Label::new(|person: &Person| format!("{}|{}|{}", person.name, person.street, person.town)),
-            show: Link::new(|person: &mut Person, _| person.note_shown = true),
-            feedback: FeedbackPanel::new(),
-            person: Form::new(person_view::Person {
+    Box::new(PersonView {
+        log: Label::new(|person: &Person| person.log.join(" ")),
+        summary: Label::new(|person: &Person| format!("{}|{}|{}", person.name, person.street, person.town)),
+        show: Link::new(|person: &mut Person, _| person.note_shown = true),
+        feedback: FeedbackPanel::new(),
+        person: taking(
+            Form::new(person_view::Person {
                 name: TextField::new(lens!(Person => name)).required(),
                 address,
                 note: Form::new(person::Note {
@@ -133,18 +166,26 @@ impl Page for PersonPage {
                 cx.info(format!("refused@{}", cx.path()));
                 cx.add("feedback");
             }),
-        })
-    }
+            takes,
+        ),
+    })
 }
 
 async fn tester(javascript: bool) -> Tester {
     let app = App::builder()
         .mount::<PersonPage>("/person")
+        .mount::<SavingPage>("/saving")
         .mode(Mode::Development)
         .build();
     let mut tester = Tester::new(app);
     tester.start::<PersonPage>(()).await;
     tester.set_javascript(javascript);
+    tester
+}
+
+async fn saving(javascript: bool) -> Tester {
+    let mut tester = tester(javascript).await;
+    tester.start::<SavingPage>(()).await;
     tester
 }
 
@@ -378,5 +419,90 @@ async fn a_hidden_or_disabled_form_inside_is_left_out() {
             "save@person:save town@person:address:town address@person:address person@person \
              save@person:save town@person:address:town address@person:address note@person:note person@person",
         );
+    }
+}
+
+#[tokio::test]
+async fn a_form_that_takes_the_submits_of_those_inside_is_processed_for_them() {
+    for javascript in [true, false] {
+        let mut tester = saving(javascript).await;
+
+        // The town's button submits the person, the outermost that takes it: its empty name refuses it all.
+        tester
+            .form("person:address:town")
+            .fill("name", "Lima")
+            .submit_with("check")
+            .await;
+        tester
+            .assert_text("summary", "||")
+            .assert_text("log", "")
+            .assert_feedback(
+                "feedback",
+                &[
+                    "name is required.",
+                    "street is required.",
+                    "refused@person:address",
+                    "refused@person",
+                ],
+            );
+
+        filled(&mut tester).submit_with("save").await;
+        tester
+            .form("person:address:town")
+            .fill("name", "Quito")
+            .submit_with("check")
+            .await;
+        tester
+            .assert_feedback("feedback", &[])
+            .assert_text("summary", "Ana|1 Sea Road|Quito")
+            .assert_text(
+                "log",
+                "save@person:save town@person:address:town address@person:address person@person \
+                 check@person:address:town:check town@person:address:town address@person:address person@person",
+            );
+    }
+}
+
+#[tokio::test]
+async fn an_independent_form_keeps_the_submits_of_those_inside_from_the_forms_around_it() {
+    for javascript in [true, false] {
+        let mut tester = saving(javascript).await;
+        tester
+            .form("person:address:search")
+            .fill("query", "ana")
+            .fill("deep:text", "deep")
+            .submit_with("find")
+            .await;
+        tester.assert_feedback("feedback", &[]).assert_text(
+            "log",
+            "find@person:address:search:find deep@person:address:search:deep search@person:address:search",
+        );
+    }
+
+    // Enter in the form inside it, which has no button, submits the independent one: with the client only.
+    let mut tester = saving(true).await;
+    tester
+        .form("person:address:search:deep")
+        .fill("text", "deep")
+        .submit()
+        .await;
+    tester
+        .assert_text("log", "")
+        .assert_feedback("feedback", &["query is required.", "refused@person:address:search"]);
+}
+
+#[tokio::test]
+async fn a_button_that_skips_validation_runs_alone_in_a_form_whose_submits_another_takes() {
+    for javascript in [true, false] {
+        let mut tester = saving(javascript).await;
+        tester
+            .form("person:address")
+            .fill("street", "1 Sea Road")
+            .submit_with("forget")
+            .await;
+        tester
+            .assert_feedback("feedback", &[])
+            .assert_text("summary", "||")
+            .assert_text("log", "forget@person:address:forget");
     }
 }
