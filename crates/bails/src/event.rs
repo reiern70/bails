@@ -44,6 +44,14 @@ pub struct Event {
     sent_twice: bool,
 }
 
+/// Whether `name` can name an event (#1632): ASCII letters, digits, `-`, `_`, `.` and `:`, one at least.
+pub(crate) fn is_event_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'))
+}
+
 /// The files of a submit the application refused (#66), by their fields' names.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct RefusedFiles(Vec<(String, ValidationError)>);

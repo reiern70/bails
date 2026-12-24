@@ -270,7 +270,14 @@ impl Page for HeardPage {
     fn build(_tally: &Tally) -> Box<dyn Component<Tally>> {
         let ignore = |_: &mut Tally, _: &mut EventContext<'_>| {};
         Box::new(HeardView {
-            many: Container::empty().on("click toggle itemMoved", ignore),
+            many: Container::empty().on("click toggle itemMoved", ignore).on(
+                "shown.bs.modal item:moved_on",
+                |tally: &mut Tally, cx| {
+                    tally.heard = cx.event().to_owned();
+                    cx.add("heard");
+                },
+            ),
+            heard: Label::new(|tally: &Tally| tally.heard.clone()).with_markup_id(),
             often: Container::empty().on("scroll", ignore),
             tuned: Container::empty()
                 .on("scroll", ignore)
@@ -294,7 +301,11 @@ async fn an_element_names_the_events_the_client_does_not_always_hear() {
     );
     tester.get("/heard").await;
 
-    tester.assert_attribute("many", LISTENS_ATTRIBUTE, "toggle itemMoved");
+    tester.assert_attribute(
+        "many",
+        LISTENS_ATTRIBUTE,
+        "toggle itemMoved shown.bs.modal item:moved_on",
+    );
     tester.assert_no_attribute("many", AJAX_ATTRIBUTE);
     tester.assert_attribute("often", LISTENS_ATTRIBUTE, "scroll");
     tester.assert_attribute("often", AJAX_ATTRIBUTE, r#"{"scroll":{"tr":{"d":200}}}"#);
@@ -303,6 +314,12 @@ async fn an_element_names_the_events_the_client_does_not_always_hear() {
     tester.assert_no_attribute("script", AJAX_ATTRIBUTE);
     tester.assert_attribute("widget", LISTENS_ATTRIBUTE, "ended");
     tester.assert_no_attribute("off", LISTENS_ATTRIBUTE);
+
+    tester.assert_event_url("many", "shown.bs.modal", "/heard?e=many.shown.bs.modal");
+    for name in ["shown.bs.modal", "item:moved_on"] {
+        tester.fire("many", name).await;
+        tester.assert_text("heard", name);
+    }
 }
 
 #[test]

@@ -956,18 +956,18 @@ export class Client {
 	 * Sends `event` as the page's elements send theirs, for a script such as a widget's: to the URL of the attribute
 	 * `data-bails-on-<event>` of `element` or the closest element around it that has one, with `fields` after the
 	 * tokens, through the same queue, held by the element's throttle and in its channel (#186). The event may have any
-	 * name of ASCII letters, digits and `-`.
+	 * name of ASCII letters, digits, `-`, `_`, `.` and `:`.
 	 *
 	 * @returns whether the client took the event: not when no element has the attribute, as when the component is
 	 *          disabled, or when the page is going away
 	 */
 	fire(element: Element, event: string, fields?: Fields, veil?: Element): boolean {
-		if (!isElement(element) || typeof event !== 'string' || !/^[A-Za-z0-9-]+$/.test(event)) {
-			throw new TypeError('Bails: fire an event, named with ASCII letters, digits and -, at an element');
+		if (!isElement(element) || typeof event !== 'string' || !EVENT_NAME.test(event)) {
+			throw new TypeError('Bails: fire an event, named with ASCII letters, digits, -, _, . and :, at an element');
 		}
 		const sent = fieldsOf(fields);
 		const attribute = EVENT_ATTRIBUTE_PREFIX + event;
-		const source = element.closest(`[${attribute}]`);
+		const source = element.closest(having(attribute));
 		const url = source && eventUrlOf(source, attribute);
 		if (!source || !url || this.#leaving || this.#stopped) {
 			return false;
@@ -987,11 +987,11 @@ export class Client {
 	 * @returns whether it was sent
 	 */
 	leave(element: Element, event: string, fields?: Fields): boolean {
-		if (!isElement(element) || typeof event !== 'string' || !/^[A-Za-z0-9-]+$/.test(event)) {
-			throw new TypeError('Bails: leave with an event, named with ASCII letters, digits and -, at an element');
+		if (!isElement(element) || typeof event !== 'string' || !EVENT_NAME.test(event)) {
+			throw new TypeError('Bails: leave with an event, named with ASCII letters, digits, -, _, . and :, at an element');
 		}
 		const attribute = EVENT_ATTRIBUTE_PREFIX + event;
-		const source = element.closest(`[${attribute}]`);
+		const source = element.closest(having(attribute));
 		const url = source && eventUrlOf(source, attribute);
 		if (!source || !url || this.#stopped || this.#duplicated || this.#checking) {
 			return false;
@@ -1120,7 +1120,7 @@ export class Client {
 		}
 		// An HTML element's attributes have lower-case names.
 		const attribute = EVENT_ATTRIBUTE_PREFIX + (listened ? type.toLowerCase() : type);
-		const sends = listened ? `[${attribute}][${LISTENS_ATTRIBUTE}~="${type}"]` : `[${attribute}]`;
+		const sends = listened ? `${having(attribute)}[${LISTENS_ATTRIBUTE}~="${type}"]` : having(attribute);
 		const bubbles = listened ? event.bubbles : !TARGET_EVENTS.includes(type);
 		let source = bubbles ? sourceOf(event, target, sends) : target.closest(sends);
 		for (; source; source = source.parentElement?.closest(sends) ?? null) {
@@ -1245,7 +1245,7 @@ export class Client {
 		const named = new Map<string, boolean>();
 		for (const element of this.#document.querySelectorAll(`[${LISTENS_ATTRIBUTE}]`)) {
 			for (const type of (element.getAttribute(LISTENS_ATTRIBUTE) ?? '').split(/\s+/)) {
-				if (/^[A-Za-z0-9-]+$/.test(type) && !EVENTS.includes(type) && !TARGET_EVENTS.includes(type)) {
+				if (EVENT_NAME.test(type) && !EVENTS.includes(type) && !TARGET_EVENTS.includes(type)) {
 					const prevents = PASSIVE_EVENTS.includes(type) && callOf(element, type).pd === true;
 					named.set(type, named.get(type) === true || prevents);
 				}
@@ -3028,6 +3028,14 @@ function childOf(target: Element, source: Element, selector: string, bubbles: bo
 		console.error(`Bails: "${selector}" is no CSS selector`, error);
 		return null;
 	}
+}
+
+/** An event's name (#1632). */
+const EVENT_NAME = /^[\w.:-]+$/;
+
+/** The selector of the elements with `attribute`, an event's, whose name may hold a dot or a colon. */
+function having(attribute: string): string {
+	return `[${attribute.replace(/[.:]/g, '\\$&')}]`;
 }
 
 /** A key of `element` of its own, for the throttle of its events (#186). */
