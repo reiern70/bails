@@ -146,6 +146,9 @@ describe('the log', () => {
 			{ name: 'secret', value: 'hunter2' }
 		]);
 
+		topics.publish(Topic.AJAX_CALL_QUEUED, call, '');
+		topics.publish(Topic.AJAX_CALL_QUEUED, call, 'save');
+		topics.publish(Topic.AJAX_CALL_DROPPED, call, 'active');
 		topics.publish(Topic.AJAX_CALL_BEFORE_SEND, call);
 		topics.publish(Topic.AJAX_CALL_SUCCESS, call, { v: 1, state: '7f3a9c21.5', updates: [{ id: 'a', html: '<p>1</p>' }], append: [] }, 200);
 		topics.publish(Topic.AJAX_CALL_SUCCESS, { ...call, c: '' }, { v: 1, reload: true }, 200);
@@ -154,6 +157,9 @@ describe('the log', () => {
 
 		expect(logged.lines).toEqual([
 			'info Bails: the Ajax calls are logged here (client_log, in development mode only)',
+			'log Bails ▸ click #go waits',
+			'log Bails ▸ click #go waits in the channel save',
+			'log Bails ▸ click #go is dropped: active',
 			'group Bails ▸ click #go → /orders/7?e=go.click&s=7f3a…',
 			'log fields [{"name":"bails-state","value":"7f3a…"},{"name":"secret","value":"•••"}]',
 			'end ',

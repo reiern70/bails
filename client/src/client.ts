@@ -97,7 +97,7 @@ import { PushConnection, type OpenEvents, type OpenSocket } from './push.ts';
 import { removeElements } from './removal.ts';
 import { Selectors } from './selectors.ts';
 import { TabGuard, tabEnvironment, tabId, type TabEnvironment, type Verdict } from './tabs.ts';
-import { Topic, Topics, type Subscriber, type Unsubscribe } from './topics.ts';
+import { Topic, Topics, type DropReason, type Subscriber, type Unsubscribe } from './topics.ts';
 import { Busy, Indicators, LocalVeils, veilDrops } from './veil.ts';
 
 /** The key of the session's storage that keeps when a page last loaded again because its connection was refused (#139). */
@@ -327,6 +327,10 @@ export interface Attributes {
  */
 export interface AjaxCallListener {
 	init?(attrs: Attributes): void;
+	/** The call waits its turn (#1608), in the channel of this name, empty for the page's queue. */
+	queued?(attrs: Attributes, channel: string): void;
+	/** The call will never go (#1608); its `done` follows, unless its throttle held it, before its `init`. */
+	dropped?(attrs: Attributes, reason: DropReason): void;
 	before?(attrs: Attributes): void;
 	precondition?(attrs: Attributes): unknown;
 	beforeSend?(attrs: Attributes): void;
@@ -342,6 +346,8 @@ export interface AjaxCallListener {
 /** The moments of an Ajax call, each with its topic. */
 const MOMENTS = Object.freeze({
 	init: Topic.AJAX_CALL_INIT,
+	queued: Topic.AJAX_CALL_QUEUED,
+	dropped: Topic.AJAX_CALL_DROPPED,
 	before: Topic.AJAX_CALL_BEFORE,
 	precondition: Topic.AJAX_CALL_PRECONDITION,
 	beforeSend: Topic.AJAX_CALL_BEFORE_SEND,
@@ -790,12 +796,13 @@ export class Client {
 		this.#checking = false;
 		this.#afterCheck = [];
 		this.#leaving = true;
-		this.#release();
+		const held = this.#release();
 		this.#stopTimers();
 		this.#push?.close();
 		const dropped = this.#queue;
 		this.#queue = [];
-		this.#drop(dropped);
+		this.#drop(dropped, 'leave');
+		this.#dropHeld(held);
 		const url = sameOrigin(this.#environment.window, away);
 		if (url === null) {
 			console.error('Bails: a second tab shows the page, which has no URL of its origin to go to');
@@ -1140,11 +1147,13 @@ export class Client {
 			this.#held.set(key, { request, timer: setTimeout(release, delay) });
 			return;
 		}
+		const replaced = held.request;
 		held.request = request;
 		if (throttle.p === true) {
 			clearTimeout(held.timer);
 			held.timer = setTimeout(release, delay);
 		}
+		this.#moment('dropped', replaced, 'throttle' satisfies DropReason);
 	}
 
 	/**
@@ -1258,12 +1267,18 @@ export class Client {
 		this.#lazy.stop();
 	}
 
-	/** Lets go of the events the throttles hold, unsent: they had no `init`, so they have no `done`. */
-	#release(): void {
-		for (const { timer } of this.#held.values()) {
-			clearTimeout(timer);
-		}
+	/**
+	 * Lets go of the events the throttles hold, unsent: they had no `init`, so they have no `done`.
+	 *
+	 * @returns their calls, whose `dropped` is the caller's to run
+	 */
+	#release(): Request[] {
+		const held = [...this.#held.values()];
 		this.#held.clear();
+		return held.map(({ request, timer }) => {
+			clearTimeout(timer);
+			return request;
+		});
 	}
 
 	/**
@@ -1391,6 +1406,7 @@ export class Client {
 		this.#addParameters(request);
 		this.#moment('init', request);
 		if (this.#leaving || this.#stopped) {
+			this.#drop([request], 'leave');
 			return;
 		}
 		// Beside a form's upload on its way, a call may abort it and go first, or go at once out of the queue (#804).
@@ -1406,13 +1422,13 @@ export class Client {
 		if (channel !== '') {
 			const same = (other: Request | Pushed | null): boolean => isRequest(other) && channelOf(other.attrs.ch)[0] === channel;
 			if (kind === 'active' && (same(this.#current) || this.#queue.some(same))) {
-				this.#moment('done', request);
+				this.#drop([request], 'active');
 				return;
 			}
 			if (kind === 'drop') {
 				const dropped = this.#queue.filter(same);
 				this.#queue = this.#queue.filter((other) => !same(other));
-				this.#drop(dropped);
+				this.#drop(dropped, 'drop');
 			}
 		}
 		const indicator = request.attrs.i;
@@ -1434,7 +1450,8 @@ export class Client {
 			last.control === request.control
 		) {
 			this.#queue[this.#queue.length - 1] = request;
-			this.#drop([last]);
+			this.#drop([last], 'newer');
+			this.#tellQueued(request);
 			return;
 		}
 		if (request.quiet) {
@@ -1455,7 +1472,7 @@ export class Client {
 				dropped = waiting.slice(0, 1);
 			}
 			this.#queue = this.#queue.filter((other) => !isRequest(other) || !dropped.includes(other));
-			this.#drop(dropped);
+			this.#drop(dropped, 'newer');
 		} else if (marksBusy(request)) {
 			this.#busy.start(request.veiled === undefined);
 		}
@@ -1465,6 +1482,14 @@ export class Client {
 			this.#queue.push(request);
 		}
 		this.#next();
+		this.#tellQueued(request);
+	}
+
+	/** Runs the `queued` of `request` while it waits (#1608): not once it went, or was dropped. */
+	#tellQueued(request: Request): void {
+		if (this.#queue.includes(request)) {
+			this.#moment('queued', request, channelOf(request.attrs.ch)[0]);
+		}
 	}
 
 	/**
@@ -1511,10 +1536,18 @@ export class Client {
 		}
 	}
 
-	/** The calls among `items`, taken out of the queue unsent, are done (#152). */
-	#drop(items: Array<Request | Pushed>): void {
+	/** The calls that throttles held as the page goes away are dropped (#1608), without a `done`. */
+	#dropHeld(held: Request[]): void {
+		for (const request of held) {
+			this.#moment('dropped', request, 'leave' satisfies DropReason);
+		}
+	}
+
+	/** The calls among `items`, taken out of the queue unsent, are dropped for `reason` (#1608), then done (#152). */
+	#drop(items: Array<Request | Pushed>, reason: DropReason): void {
 		for (const item of items) {
 			if (isRequest(item)) {
+				this.#moment('dropped', item, reason);
 				this.#moment('done', item);
 			}
 		}
@@ -1559,7 +1592,8 @@ export class Client {
 		if (moment === 'done') {
 			this.#closing.delete(request.source);
 		}
-		const ticking = moment === 'done' ? request.ticking : undefined;
+		// A tick that a throttle dropped has no `done`, and its timer goes on.
+		const ticking = moment === 'done' || moment === 'dropped' ? request.ticking : undefined;
 		if (ticking) {
 			request.ticking = undefined;
 			ticking.busy = false;
@@ -1635,14 +1669,14 @@ export class Client {
 	async #send(request: Request): Promise<void> {
 		// A tick whose timer stopped while it waited, as its element left the page, is not sent (#186).
 		if (request.ticking && !this.#ticks(request.source, request.ticking)) {
-			this.#moment('done', request);
+			this.#drop([request], 'gone');
 			this.#current = null;
 			this.#next();
 			return;
 		}
 		// The answer to the submit before it took the form away (#1043).
 		if (request.twice && !this.#document.contains(request.source) && !this.#document.getElementById(request.source.id)) {
-			this.#moment('done', request);
+			this.#drop([request], 'gone');
 			this.#current = null;
 			this.#next();
 			return;
@@ -2270,7 +2304,7 @@ export class Client {
 		}
 		this.#moment('complete', request, status);
 		this.#moment('done', request);
-		this.#drop(dropped);
+		this.#drop(dropped, 'failure');
 		if (page !== null && !this.#leaving && !this.#stopped) {
 			this.#leave();
 			this.#environment.assign(page);
@@ -2469,14 +2503,15 @@ export class Client {
 	/** The page goes away: the requests that wait are dropped, and their calls are done (#152). */
 	#leave(): void {
 		this.#leaving = true;
-		this.#release();
+		const held = this.#release();
 		this.#stopTimers();
 		this.#push?.close();
 		this.#session.stop();
 		const dropped = this.#queue;
 		this.#queue = [];
 		this.#busy.showVeil();
-		this.#drop(dropped);
+		this.#drop(dropped, 'leave');
+		this.#dropHeld(held);
 	}
 
 	#update(update: Update, since: number, submitted = false, sent: Sent | null = null): void {
