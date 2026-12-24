@@ -38,7 +38,7 @@ JavaScript. Rust 1.88 or later (edition 2024). Licensed under the Apache License
   table of SQLite or PostgreSQL (#155).
 - `bails-redis`: page states and sessions in Redis, and the bus that carries pushes between servers.
 - `bails-actix`, `bails-poem`, `bails-rocket` and `bails-salvo`: mount an application in actix-web (#679), Poem (#680),
-  Rocket (#682) and Salvo (#681). `bails-rocket` needs Rust 1.95.
+  Rocket (#682) and Salvo (#681). `bails-actix` needs Rust 1.89 and `bails-rocket` 1.95.
 - `bails-crudifier`: writes the admin application of a PostgreSQL database, `cargo bails admin` (#864).
 - `antilia-widgets`, Antilia Widgets for Rust: the components of Advanced Widgets, on top of Bails (#225). It was
   `bails-widgets` until 0.1: depend on `antilia-widgets` and `use antilia_widgets::…` in its place. The core crates
