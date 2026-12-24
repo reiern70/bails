@@ -495,6 +495,7 @@ pub struct AppBuilder {
     secret: Option<[u8; 32]>,
     previous_secrets: Vec<[u8; 32]>,
     state_ttl: Duration,
+    stateless_events_ttl: Duration,
     state_limit: usize,
     page_state_format: u8,
     stale_wait: Duration,
@@ -653,6 +654,7 @@ impl Default for AppBuilder {
             secret: None,
             previous_secrets: Vec::new(),
             state_ttl: Duration::from_secs(30 * 60),
+            stateless_events_ttl: Duration::from_secs(24 * 60 * 60),
             state_limit: 64 * 1024,
             page_state_format: PAGE_STATE_FORMAT,
             stale_wait: Duration::from_secs(10),
@@ -1055,6 +1057,14 @@ impl AppBuilder {
     /// How long a version of a page's state is kept after it was made; 30 minutes by default.
     pub fn state_ttl(mut self, ttl: Duration) -> Self {
         self.state_ttl = ttl;
+        self
+    }
+
+    /// How long after a page that takes [events without a session](crate::StatelessEvents) was rendered its events still
+    /// run (#1611), and how long the store remembers that one ran, so that it does not run twice; 24 hours by default. An
+    /// event of a page open for longer is answered as [`expired_pages`](Self::expired_pages) says.
+    pub fn stateless_events_ttl(mut self, ttl: Duration) -> Self {
+        self.stateless_events_ttl = ttl;
         self
     }
 
@@ -2391,6 +2401,7 @@ impl AppBuilder {
                         .max(self.session_idle.saturating_add(self.session_sweep.saturating_mul(2))),
                     None => self.state_ttl,
                 },
+                stateless_events_ttl: self.stateless_events_ttl,
                 state_limit: self.state_limit,
                 page_state_format: self.page_state_format,
                 newer_page_found: AtomicBool::new(false),
@@ -2583,6 +2594,8 @@ pub(crate) struct Inner {
     pub(crate) debug_figures: Vec<debug::Figure>,
     pub(crate) secret: [u8; 32],
     state_ttl: Duration,
+    /// How long the events of a page that takes them without a session run (#1611).
+    stateless_events_ttl: Duration,
     pub(crate) state_limit: usize,
     /// The format the versions of the pages' states are written in (#233).
     pub(crate) page_state_format: u8,
@@ -3791,6 +3804,10 @@ impl Inner {
         match param(EVENT_PARAM) {
             None if method == Method::GET || method == Method::HEAD => match param(STATE_PARAM) {
                 None => Ok(page.fresh(self, route, exchange, path_params, query, false).await?),
+                // The page keeps no version to show again (#1611).
+                Some(token) if page.takes_stateless_events() && security::is_stateless_token(token) => {
+                    Ok(page.fresh(self, route, exchange, path_params, query, false).await?)
+                }
                 Some(token) => {
                     // The URL of a link that works without the client names a render (#176), which a page shown
                     // again does not spend: it renders anew.
@@ -3848,6 +3865,21 @@ impl Inner {
         else {
             return Ok(self.redirect(exchange, &stateful_page(exchange))?);
         };
+        if page.takes_stateless_events() && security::is_stateless_token(token) {
+            exchange.session.lock().set_unstarted(true);
+            let read = self.read_stateless(route, token)?;
+            // A link written for another session, or none, may come from anyone; one opened by hand is no click.
+            if !security::is_own_page(&exchange.parts, &self.origins)
+                || !self.stateless_link_keys(exchange, read.instance).is_key(target, key)
+            {
+                return Ok(self.redirect(exchange, &exchange.page_url())?);
+            }
+            let token = StateToken::new(token);
+            let event = Event::new(name, query.iter().cloned().collect());
+            return Ok(page
+                .stateless_event(self, route, exchange, (path_params, query), (read, token), path, event)
+                .await?);
+        }
         let answered = async {
             if exchange.new_session() {
                 return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
@@ -3979,6 +4011,38 @@ impl Inner {
                     .map(|(_, value)| value.as_str())
             })
             .map(str::to_owned);
+        if let Some(token) = brought.as_deref().filter(|token| security::is_stateless_token(token))
+            && page.takes_stateless_events()
+        {
+            exchange.session.lock().set_unstarted(true);
+            if !security::is_own_page(&exchange.parts, &self.origins) {
+                return Err(Error::new(
+                    ErrorKind::Forbidden,
+                    "the request does not say that a page of the application sent it",
+                )
+                .into());
+            }
+            let read = self.read_stateless(route, token)?;
+            if exchange.ajax && field(crate::slowdown::EXEMPT_PARAM).is_none() {
+                self.slow_down(exchange).await;
+            }
+            let token = StateToken::new(token);
+            let params: Params = query.iter().chain(&form).cloned().collect();
+            let event = Event::new(name, params)
+                .with_form(form.into_iter().collect())
+                .with_brought(size);
+            return Ok(page
+                .stateless_event(
+                    self,
+                    route,
+                    exchange,
+                    (path_params, query),
+                    (read, token),
+                    target,
+                    event,
+                )
+                .await?);
+        }
         let answered = async {
             if exchange.new_session() {
                 return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
@@ -4084,12 +4148,24 @@ impl Inner {
         query: &[(String, String)],
     ) -> multipart::Ceilings {
         let grant = query.iter().find(|(name, _)| name == routes::LIMITS_PARAM);
+        let open = |grant: &str, key: &SessionKey| {
+            let limits = security::open_form_grant(&self.secret, key, route.mount_id(), target, grant)?;
+            FormLimits::decode(limits)
+        };
         let granted = grant
-            .filter(|_| !exchange.new_session())
-            .zip(exchange.session.key())
-            .and_then(|((_, grant), key)| {
-                let limits = security::open_form_grant(&self.secret, &key, route.mount_id(), target, grant)?;
-                FormLimits::decode(limits)
+            .and_then(|(_, grant)| {
+                let own = exchange
+                    .session
+                    .key()
+                    .filter(|_| !exchange.new_session())
+                    .and_then(|key| open(grant, &key));
+                // The grant of a page that takes events without a session is of none (#1611).
+                own.or_else(|| {
+                    route
+                        .takes_stateless_events()
+                        .then(|| open(grant, &stateless::no_session()))
+                        .flatten()
+                })
             })
             .unwrap_or_default();
         multipart::Ceilings {
@@ -4185,6 +4261,14 @@ impl Inner {
                 "the state token names no render of the session's, so the page's state is gone for it",
             )),
         }
+    }
+
+    /// The compression of the answers of page `P`: its own, or the application's.
+    fn compression_of<P: DataPage>(&self) -> crate::Compression {
+        self.page_compression
+            .get(&TypeId::of::<P>())
+            .copied()
+            .unwrap_or(self.compression)
     }
 
     pub(crate) async fn save(&self, key: &StateKey, state: Bytes) -> Result<StateToken> {

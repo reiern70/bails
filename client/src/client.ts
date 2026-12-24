@@ -8,7 +8,7 @@ import { fetchDownload, type Outcome } from './download.ts';
 import { SessionWatch } from './expiry.ts';
 import { readWarning } from './warning.ts';
 import { CONTENT_LOADED_EVENT, LazyPanels } from './lazy.ts';
-import { morph, parse, remember, replaces } from './morph.ts';
+import { morph, parse, parsePage, remember, replaces } from './morph.ts';
 import { isWebUrl, trustedData, trustedScriptUrl } from './trusted.ts';
 import {
 	AJAX_ATTRIBUTE,
@@ -2508,6 +2508,9 @@ export class Client {
 			return;
 		}
 		const focus = saveFocus(this.#document);
+		if (typeof answer.page === 'string') {
+			this.#page(answer.page, since, submitted, sent);
+		}
 		for (const update of list<Update>(answer.updates)) {
 			this.#update(update, since, submitted, sent);
 		}
@@ -2659,11 +2662,23 @@ export class Client {
 			return;
 		}
 		const next = parse(update.html, update.id, this.#document);
-		if (!next) {
-			return;
+		if (next) {
+			this.#become(target, next, update.id, replaces(next, meta(this.#document, REPLACE_META) === '1'), since, submitted, sent);
 		}
+	}
+
+	/** Makes the page's body that of `html`, the whole page, with its title (#1611). */
+	#page(html: string, since: number, submitted: boolean, sent: Sent | null): void {
+		const page = parsePage(html, this.#document);
+		if (page.title !== this.#document.title) {
+			this.#document.title = page.title;
+		}
+		this.#become(this.#document.body, page.body, page.body.id, false, since, submitted, sent);
+	}
+
+	/** Makes `target` the element `next`, that of the update `id`: morphed, or replaced `whole`. */
+	#become(target: Element, next: Element, id: string, whole: boolean, since: number, submitted: boolean, sent: Sent | null): void {
 		const added: Element[] = [];
-		const whole = replaces(next, meta(this.#document, REPLACE_META) === '1');
 		morph(
 			target,
 			next,
@@ -2671,7 +2686,7 @@ export class Client {
 				removing: (element) => this.#publish(Topic.DOM_NODE_REMOVING, element),
 				added: (element) => added.push(element),
 				keeps: (control) => this.#keeps(control, since, submitted, sent),
-				renamed: (control) => this.#renamed(update.id, next, control)
+				renamed: (control) => this.#renamed(id, next, control)
 			},
 			whole
 		);

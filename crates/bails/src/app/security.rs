@@ -9,7 +9,7 @@ use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use hmac::{Hmac, KeyInit, Mac};
 use http::HeaderMap;
-use http::header::{HOST, ORIGIN};
+use http::header::{HOST, ORIGIN, REFERER};
 use http::request::Parts;
 use sha2::{Digest, Sha256};
 
@@ -189,15 +189,29 @@ pub(crate) fn page_key(secret: &[u8; 32], session: &SessionKey, instance: Instan
 /// no push token.
 pub(crate) const MAX_PUSH_PARAMS: usize = 2048;
 
-/// The parameters' part of a page's push tokens (#297): `n` when the page gives none for its state, otherwise `p` and
-/// `params`, the URL-encoded pairs of those it gives, in URL-safe base64; `None` when that is longer than
+/// The parameters' part of a page's push tokens (#297), as [`params_part`] writes it; `None` when that is longer than
 /// [`MAX_PUSH_PARAMS`].
 pub(crate) fn push_params(params: Option<&str>) -> Option<String> {
-    let part = match params {
+    Some(params_part(params)).filter(|part| part.len() <= MAX_PUSH_PARAMS)
+}
+
+/// The parameters' part of a page's tokens: `n` when the page gives none for its state, otherwise `p` and `params`, the
+/// URL-encoded pairs of those it gives, in URL-safe base64.
+pub(crate) fn params_part(params: Option<&str>) -> String {
+    match params {
         None => "n".to_owned(),
         Some(params) => format!("p{}", URL_SAFE_NO_PAD.encode(params)),
-    };
-    (part.len() <= MAX_PUSH_PARAMS).then_some(part)
+    }
+}
+
+/// The parameters a token's part holds, sealed or not: `Some(None)` when the page gave none.
+fn read_params_part(secret: &[u8; 32], part: &str) -> Option<Option<String>> {
+    Some(match part.split_at_checked(1)? {
+        ("n", "") => None,
+        ("p", encoded) => Some(String::from_utf8(URL_SAFE_NO_PAD.decode(encoded).ok()?).ok()?),
+        ("x", sealed) => Some(UrlSeal::new(&[*secret]).open(PUSH_PARAMS_PURPOSE, sealed)?),
+        _ => return None,
+    })
 }
 
 /// What the parameters of a push token are sealed for (#1145), for a page whose URLs are.
@@ -452,6 +466,71 @@ impl RenderKeys {
             .is_ok()
             .then_some((token, id))
     }
+}
+
+/// What the state token of a page that takes events without a session (#1611) starts with.
+const STATELESS_MARK: &str = "stateless.";
+
+/// The most bytes the parameters' part of such a token takes: a longer one fails the render.
+pub(crate) const MAX_STATELESS_PARAMS: usize = 8 * 1024;
+
+/// What the state token of a page that takes events without a session names (#1611).
+pub(crate) struct StatelessToken {
+    pub(crate) instance: InstanceId,
+    /// The render's id, which tells when it was made too.
+    pub(crate) render: u64,
+    /// The parameters, URL-encoded, the page gave for its state; `None` for those of the request's URL.
+    pub(crate) params: Option<String>,
+}
+
+fn stateless_mac(secret: &[u8; 32], mount: MountId, id: &[u8], params: &str) -> HmacSha256 {
+    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+    mac.update(b"bails stateless event 1\0");
+    mac.update(&mount.0.to_be_bytes());
+    for part in [id, params.as_bytes()] {
+        frame(&mut mac, part);
+    }
+    mac
+}
+
+/// The state token of the render `render` of the page `instance`, mounted at `mount`, which takes events without a
+/// session (#1611): `stateless.<id>.<params>`, the id the instance, the render and 16 bytes of an HMAC of all of it, as
+/// URL-safe base64, and `params` as [`params_part`] writes them. It is signed for the page, not for a browser: anyone
+/// gets one with a visit, so [`is_own_page`] keeps other sites from sending it.
+pub(crate) fn stateless_token(
+    secret: &[u8; 32],
+    mount: MountId,
+    instance: InstanceId,
+    render: u64,
+    params: &str,
+) -> String {
+    let mut id = [0; 32];
+    id[..8].copy_from_slice(&instance.0.to_be_bytes());
+    id[8..16].copy_from_slice(&render.to_be_bytes());
+    let tag = stateless_mac(secret, mount, &id[..16], params).finalize().into_bytes();
+    id[16..].copy_from_slice(&tag[..16]);
+    format!("{STATELESS_MARK}{}.{params}", URL_SAFE_NO_PAD.encode(id))
+}
+
+/// Whether `token` has the form of a [`stateless_token`], whoever made it.
+pub(crate) fn is_stateless_token(token: &str) -> bool {
+    token.starts_with(STATELESS_MARK)
+}
+
+/// What `token` names, when it is a [`stateless_token`] of the page mounted at `mount`, compared in constant time.
+pub(crate) fn read_stateless_token(secret: &[u8; 32], mount: MountId, token: &str) -> Option<StatelessToken> {
+    let (id, params) = token.strip_prefix(STATELESS_MARK)?.split_once('.')?;
+    let id: [u8; 32] = URL_SAFE_NO_PAD.decode(id).ok()?.try_into().ok()?;
+    let (id, tag) = id.split_at(16);
+    stateless_mac(secret, mount, id, params)
+        .verify_truncated_left(tag)
+        .ok()?;
+    let (instance, render) = id.split_at(8);
+    Some(StatelessToken {
+        instance: InstanceId(u64::from_be_bytes(instance.try_into().ok()?)),
+        render: u64::from_be_bytes(render.try_into().ok()?),
+        params: read_params_part(secret, params)?,
+    })
 }
 
 /// The state token without the render that the state token of an event carries (#176): what a request that spends
@@ -798,12 +877,7 @@ pub(crate) fn read_push_token(secret: &[u8; 32], session: &SessionKey, token: &s
     if tag.len() != 16 {
         return None;
     }
-    let params = match params.split_at_checked(1)? {
-        ("n", "") => None,
-        ("p", encoded) => Some(String::from_utf8(URL_SAFE_NO_PAD.decode(encoded).ok()?).ok()?),
-        ("x", sealed) => Some(UrlSeal::new(&[*secret]).open(PUSH_PARAMS_PURPOSE, sealed)?),
-        _ => return None,
-    };
+    let params = read_params_part(secret, params)?;
     Some(PushToken {
         topic,
         instance,
@@ -985,6 +1059,32 @@ pub(crate) fn is_same_origin(parts: &Parts, allowed: &[String]) -> bool {
         Some(Ok(site)) => site == "same-origin" || site == "none",
         Some(Err(_)) => false,
     }
+}
+
+/// Whether the browser says that a page of the application itself sent the request, which [`is_same_origin`] let
+/// through (#1611): what guards an event without a session's token. `Sec-Fetch-Site` must be `same-origin`; a browser
+/// that sends none, as over plain HTTP, must send the `Origin`, or a `Referer` of the application's host. A request that
+/// says nothing is refused.
+pub(crate) fn is_own_page(parts: &Parts, allowed: &[String]) -> bool {
+    if !is_same_origin(parts, allowed) {
+        return false;
+    }
+    let headers = &parts.headers;
+    if let Some(site) = headers.get("sec-fetch-site") {
+        return site == "same-origin";
+    }
+    if headers.contains_key(ORIGIN) {
+        return true;
+    }
+    let Some(host) = headers.get(HOST).and_then(|host| host.to_str().ok()) else {
+        return false;
+    };
+    headers
+        .get(REFERER)
+        .and_then(|referer| referer.to_str().ok())
+        .and_then(|referer| referer.split_once("://"))
+        .and_then(|(_, rest)| rest.split(['/', '?', '#']).next())
+        .is_some_and(|authority| authority.eq_ignore_ascii_case(host))
 }
 
 #[cfg(test)]
@@ -1851,6 +1951,54 @@ mod tests {
         assert!(is_same_origin(&parts(&[("sec-fetch-site", "none")]), &[]));
         assert!(!is_same_origin(&parts(&[("sec-fetch-site", "cross-site")]), &[]));
         assert!(!is_same_origin(&parts(&[("sec-fetch-site", "same-site")]), &[]));
+    }
+
+    #[test]
+    fn an_event_without_a_session_must_say_that_a_page_of_the_application_sent_it() {
+        let own = |headers: &[(&str, &str)]| is_own_page(&parts(&[&[("host", "app.example")], headers].concat()), &[]);
+
+        assert!(own(&[("sec-fetch-site", "same-origin")]));
+        assert!(own(&[("origin", "https://app.example")]));
+        assert!(own(&[("referer", "https://app.example/kept?count=1")]));
+        assert!(!own(&[]));
+        assert!(!own(&[("sec-fetch-site", "none")]));
+        assert!(!own(&[
+            ("sec-fetch-site", "same-site"),
+            ("referer", "https://app.example/")
+        ]));
+        assert!(!own(&[
+            ("sec-fetch-site", "cross-site"),
+            ("origin", "https://app.example")
+        ]));
+        assert!(!own(&[("origin", "null"), ("referer", "https://app.example/")]));
+        assert!(!own(&[("referer", "https://app.example.evil.example/")]));
+        assert!(!own(&[("referer", "https://evil.example/?https://app.example/")]));
+        assert!(!own(&[("referer", "https://app.example@evil.example/")]));
+    }
+
+    #[test]
+    fn a_token_without_a_session_is_of_its_page_and_its_parameters() {
+        let (secret, mount) = ([1; 32], MountId::of("Kept", "/kept"));
+        let part = params_part(Some("count=1"));
+        let token = stateless_token(&secret, mount, InstanceId(5), 9, &part);
+
+        let read = read_stateless_token(&secret, mount, &token).expect("its own");
+        assert_eq!((read.instance, read.render), (InstanceId(5), 9));
+        assert!(is_stateless_token(&token));
+
+        assert!(read_stateless_token(&[2; 32], mount, &token).is_none());
+        assert!(read_stateless_token(&secret, MountId::of("Lost", "/lost"), &token).is_none());
+        let other = token.replace(&part, &params_part(Some("count=2")));
+        assert!(read_stateless_token(&secret, mount, &other).is_none());
+        for bad in [
+            "",
+            "stateless.",
+            "stateless..n",
+            "stateless.AAAA.n",
+            "stateless.\u{e9}.n",
+        ] {
+            assert!(read_stateless_token(&secret, mount, bad).is_none(), "{bad}");
+        }
     }
 
     #[test]

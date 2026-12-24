@@ -45,14 +45,24 @@ const BODY_START = /^\s*<body[\s/>]/i;
  */
 export function parse(html: string, id: string, document: Document): Element | null {
 	if (BODY_START.test(html)) {
-		const page = document.implementation.createHTMLDocument('');
-		page.documentElement.innerHTML = trustedHtml(document, html);
-		return page.body;
+		return parsePage(html, document).body;
 	}
 	const template = document.createElement('template');
 	template.innerHTML = trustedHtml(document, html);
 	const elements = Array.from(template.content.children);
 	return elements.find((element) => element.id === id) ?? elements[0] ?? null;
+}
+
+/**
+ * The document that a page's HTML describes, of its own, which runs and loads nothing.
+ *
+ * @param html the page, or its body alone
+ * @param document the page, whose parser reads it
+ */
+export function parsePage(html: string, document: Document): Document {
+	const page = document.implementation.createHTMLDocument('');
+	page.documentElement.innerHTML = trustedHtml(document, html);
+	return page;
 }
 
 /**

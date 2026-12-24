@@ -899,6 +899,11 @@ impl Route {
         matches!(&self.target, Target::Page(page) if page.is_stateless())
     }
 
+    /// Whether it is of a page that takes events without a session (#1611).
+    pub(crate) fn takes_stateless_events(&self) -> bool {
+        matches!(&self.target, Target::Page(page) if page.takes_stateless_events())
+    }
+
     fn same_shape(&self, segments: &[Segment]) -> bool {
         self.segments.len() == segments.len()
             && self.segments.iter().zip(segments).all(|pair| match pair {

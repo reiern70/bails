@@ -29,8 +29,9 @@ function trustedScriptUrl(document,url){return(policyOf(document)?.createScriptU
 function trustedData(document,data){return(policyOf(document)?.createScript(data)??data);}
 function trustedAttribute(element,attribute){const{value}=attribute;const document=element.ownerDocument;const type=factoryOf(document)?.getAttributeType(element.localName,attribute.localName,element.namespaceURI,attribute.namespaceURI);switch(type){case'TrustedHTML':return trustedHtml(document,value);case'TrustedScript':return(policyOf(document)?.createScript(value)??value);case'TrustedScriptURL':try{return trustedScriptUrl(document,value);}catch(error){console.error(error);return null;}
 default:return value;}}
-const ELEMENT_NODE=1;const HTML_NAMESPACE='http://www.w3.org/1999/xhtml';const OPENABLE='details, dialog';const written=new WeakMap();const BODY_START=/^\s*<body[\s/>]/i;function parse(html,id,document){if(BODY_START.test(html)){const page=document.implementation.createHTMLDocument('');page.documentElement.innerHTML=trustedHtml(document,html);return page.body;}
+const ELEMENT_NODE=1;const HTML_NAMESPACE='http://www.w3.org/1999/xhtml';const OPENABLE='details, dialog';const written=new WeakMap();const BODY_START=/^\s*<body[\s/>]/i;function parse(html,id,document){if(BODY_START.test(html)){return parsePage(html,document).body;}
 const template=document.createElement('template');template.innerHTML=trustedHtml(document,html);const elements=Array.from(template.content.children);return elements.find((element)=>element.id===id)??elements[0]??null;}
+function parsePage(html,document){const page=document.implementation.createHTMLDocument('');page.documentElement.innerHTML=trustedHtml(document,html);return page;}
 function replaces(next,byDefault){const value=next.getAttribute(REPLACE_ATTRIBUTE);return value==='1'||(value!=='0'&&byDefault);}
 function morph(target,next,cx,whole=false){if(whole){replace(target,next,cx);}else{morphNode(target,next,cx,false);}}
 function remember(root){const elements=Array.from(root.querySelectorAll(OPENABLE));if(root instanceof Element&&isOpenable(root)){elements.push(root);}
@@ -631,7 +632,8 @@ if(typeof answer.mark==='string'&&meta(this.#document,MARK_META)===''){setMeta(t
 if(typeof answer.url==='string'){const history=this.#environment.window.history;history.replaceState(history.state,'',answer.url);}else if(typeof answer.base==='string'&&typeof answer.state==='string'){const history=this.#environment.window.history;history.replaceState(history.state,'',withState(answer.base,versionOf(answer.state)));}
 await this.#head(list(answer.head),signal);if(signal.aborted){return;}
 if(!(await this.#calls(answer.prepend,timeout))||signal.aborted){return;}
-const focus=saveFocus(this.#document);for(const update of list(answer.updates)){this.#update(update,since,submitted,sent);}
+const focus=saveFocus(this.#document);if(typeof answer.page==='string'){this.#page(answer.page,since,submitted,sent);}
+for(const update of list(answer.updates)){this.#update(update,since,submitted,sent);}
 syncLabels(this.#document,answer.labels);restoreFocus(this.#document,focus);this.#remove(answer);if(typeof answer.focus==='string'){(this.#document.getElementById(answer.focus))?.focus();}
 await this.#calls(answer.append,timeout);}
 async#applyLazy(answer,since,signal){if(this.#stopped||this.#leaving){return;}
@@ -657,8 +659,10 @@ const timeout=this.options.timeout;let timer;const late=new Promise((resolve)=>{
 #leave(){this.#leaving=true;const held=this.#release();this.#stopTimers();this.#push?.close();this.#session.stop();const dropped=this.#queue;this.#queue=[];this.#busy.showVeil();this.#drop(dropped,'leave');this.#dropHeld(held);}
 #update(update,since,submitted=false,sent=null){if(typeof update?.id!=='string'||typeof update.html!=='string'){return;}
 const target=this.#document.getElementById(update.id);if(!target){this.#place(update);return;}
-const next=parse(update.html,update.id,this.#document);if(!next){return;}
-const added=[];const whole=replaces(next,meta(this.#document,REPLACE_META)==='1');morph(target,next,{removing:(element)=>this.#publish(Topic.DOM_NODE_REMOVING,element),added:(element)=>added.push(element),keeps:(control)=>this.#keeps(control,since,submitted,sent),renamed:(control)=>this.#renamed(update.id,next,control)},whole);for(const element of added){if(element.isConnected){this.#publish(Topic.DOM_NODE_ADDED,element);}}}
+const next=parse(update.html,update.id,this.#document);if(next){this.#become(target,next,update.id,replaces(next,meta(this.#document,REPLACE_META)==='1'),since,submitted,sent);}}
+#page(html,since,submitted,sent){const page=parsePage(html,this.#document);if(page.title!==this.#document.title){this.#document.title=page.title;}
+this.#become(this.#document.body,page.body,page.body.id,false,since,submitted,sent);}
+#become(target,next,id,whole,since,submitted,sent){const added=[];morph(target,next,{removing:(element)=>this.#publish(Topic.DOM_NODE_REMOVING,element),added:(element)=>added.push(element),keeps:(control)=>this.#keeps(control,since,submitted,sent),renamed:(control)=>this.#renamed(id,next,control)},whole);for(const element of added){if(element.isConnected){this.#publish(Topic.DOM_NODE_ADDED,element);}}}
 #renamed(id,next,control){if(!next.hasAttribute('bails:path')||this.#renamedWarned.has(id)){return;}
 this.#renamedWarned.add(id);console.warn(`Bails: an update of #${id} matched by its place a field whose name changed, from "${control.getAttribute('name') ?? ''}"; give the rows around it ids`);}
 #remove(answer){const focus=typeof answer.focus==='string'?this.#document.getElementById(answer.focus):null;const removing=(element)=>this.#publish(Topic.DOM_NODE_REMOVING,element);removeElements(this.#document,list(answer.removals),removing,focus===null);}

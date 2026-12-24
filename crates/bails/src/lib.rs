@@ -261,7 +261,7 @@ pub use lazy::{AlwaysReady, ContentReady, LazyPanel, Spinner};
 pub use listener::{AjaxAnswerContext, AjaxAttributesContext, AjaxRequestListener};
 pub use model::{Binding, Computed, Constant, FnBinding, FnLens, Keyed, Lens, Model, Place, Whole, binding, keys};
 pub use multipart::{Files, Multipart, MultipartLimits};
-pub use page::{DataPage, InState, Loaded, Page, PageContext};
+pub use page::{DataPage, InState, Loaded, Page, PageContext, StatelessEvents};
 pub use path::{ComponentPath, PathError};
 pub use request_body::{BodyStream, ResourceBody};
 pub use resource::{Answer, Callers, Resource, ResourceContext};

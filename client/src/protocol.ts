@@ -381,6 +381,8 @@ export interface Answer {
 	head?: HeadItem[];
 	/** The functions to call before the updates are applied (#186), which wait for the promises they return (#1604). */
 	prepend?: Call[];
+	/** The whole page's HTML, whose body the page's becomes before the updates (#1611). */
+	page?: string;
 	updates?: Update[];
 	/** The markup ids of the elements to take out of the page after the updates (#1393). */
 	removals?: string[];

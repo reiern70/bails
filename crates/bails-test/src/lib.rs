@@ -205,7 +205,9 @@ use bails::state::SessionId;
 use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, Handle, HeadItem, HeadKind, Mode, NamedRef, Resource};
 use bytes::Bytes;
 use http::header::HeaderName;
-use http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
+use http::header::{
+    CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, REFERER, SET_COOKIE,
+};
 use http::{Extensions, HeaderMap, HeaderValue, Method, Request, Response, Uri};
 use http_body_util::BodyExt;
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
@@ -1690,7 +1692,13 @@ impl Tester {
                     format!("the current page has no <meta name=\"{name}\">, so it is no page of the application")
                 })
         };
-        Ok(vec![meta(STATE_FIELD)?, meta(TOKEN_FIELD)?])
+        let state = meta(STATE_FIELD)?;
+        // A page that takes events without a session has no request token, and the client sends an empty one (#1611).
+        let token = match is_stateless(&state.1) {
+            true => (TOKEN_FIELD.to_owned(), String::new()),
+            false => meta(TOKEN_FIELD)?,
+        };
+        Ok(vec![state, token])
     }
 
     /// Goes to `url` with a `GET`, and keeps where it arrives.
@@ -1971,6 +1979,11 @@ impl Tester {
             }
         }
         self.unmatched.clear();
+        if let Some(html) = &ajax.page {
+            page.policies
+                .check_update(html, &format!("the page at `{}`, sent by Ajax,", page.url));
+            page.body.clone_from(html);
+        }
         for update in &ajax.updates {
             page.policies
                 .check_update(&update.html, &format!("the update of `{}`", update.id));
@@ -1990,7 +2003,7 @@ impl Tester {
             }
         }
         markup::sync_labels(&mut page.body, &ajax.labels);
-        if !ajax.updates.is_empty() || !ajax.removals.is_empty() {
+        if ajax.page.is_some() || !ajax.updates.is_empty() || !ajax.removals.is_empty() {
             references::check(&page.body, &format!("the page at `{}`, updated by Ajax,", page.url));
         }
     }
@@ -2082,7 +2095,14 @@ impl Tester {
                     .header(ORIGIN, ORIGIN_URL);
                 Body::from(form.bytes)
             }
-            None => Body::empty(),
+            None => {
+                // A link of a page that takes events without a session says where it was followed (#1611).
+                let query = url.split_once('?').map_or("", |(_, query)| query);
+                if form_urlencoded::parse(query.as_bytes()).any(|(name, value)| name == "s" && is_stateless(&value)) {
+                    request = request.header(REFERER, format!("{ORIGIN_URL}/"));
+                }
+                Body::empty()
+            }
         };
         let request = request
             .body(body)
@@ -2192,6 +2212,11 @@ impl Tester {
             self.cookies.push((name.to_owned(), value.to_owned()));
         }
     }
+}
+
+/// Whether `state` is the state token of a page that takes events without a session (#1611).
+fn is_stateless(state: &str) -> bool {
+    state.starts_with("stateless.")
 }
 
 /// `uri` as a proxy that removes `base` from its path passes it on (#330); `None` when it is not below `base`.

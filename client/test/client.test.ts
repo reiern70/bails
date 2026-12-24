@@ -1984,6 +1984,41 @@ describe('replacing an element whole (#852)', () => {
 	});
 });
 
+describe('an answer with the whole page (#1611)', () => {
+	test('gives the page its body, title and token, keeps its elements, and runs and loads nothing of it', async () => {
+		page('<form id="form"><input id="field" name="field"></form><a id="go" data-bails-on-click="/p?e=go.click">go</a>');
+		const input = document.getElementById('field') as HTMLInputElement;
+		input.focus();
+		const told: string[] = [];
+		client.api().onNodeAdded((element) => told.push(element.id));
+
+		click('#go');
+		server.requests[0].answer(
+			json({
+				v: 1,
+				state: 'stateless.b.n',
+				page:
+					'<!doctype html><html><head><title>Said</title><script>window.ran = 1</script></head><body class="told">' +
+					'<p id="said">said</p><form id="form"><input id="field" name="field" class="bails-invalid"></form>' +
+					'<script>window.ran = 2</script></body></html>'
+			})
+		);
+		await settle();
+
+		expect(document.title).toBe('Said');
+		expect(document.body.className).toBe('told');
+		expect(document.getElementById('said')!.textContent).toBe('said');
+		expect(document.getElementById('field')).toBe(input);
+		expect(document.activeElement).toBe(input);
+		expect(input.className).toBe('bails-invalid');
+		expect(document.querySelector('meta[name="bails-state"]')!.getAttribute('content')).toBe('stateless.b.n');
+		expect(document.getElementById('go')).toBeNull();
+		expect(told).toContain('said');
+		expect((window as unknown as { ran?: number }).ran).toBeUndefined();
+		document.body.removeAttribute('class');
+	});
+});
+
 describe('the calls of a page', () => {
 	afterEach(() => document.querySelector('meta[name="bails-calls"]')?.remove());
 
