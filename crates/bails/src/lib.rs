@@ -211,6 +211,7 @@ pub mod stats;
 pub mod style;
 pub mod table;
 pub mod text;
+mod transformed;
 mod url_of;
 pub mod visit;
 
@@ -273,6 +274,7 @@ pub use state::{
 };
 pub use style::{InvalidName, Style, Variation};
 pub use text::{Arg, Args, Language, Text, TextSource, Texts, TextsBuilder};
+pub use transformed::Transformed;
 pub use url_of::{SrcSet, UrlOf};
 pub use visit::{AnswerVisit, Visit, Visited, visit_children};
 
