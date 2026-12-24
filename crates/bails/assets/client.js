@@ -452,7 +452,7 @@ const url=eventUrlOf(source,attribute);if(!url){return;}
 if(call.pd||type==='submit'||(type==='click'&&isLinkOrButton(child??source))){event.preventDefault();}
 if(call.sp==='stop'){event.stopPropagation();}else if(call.sp==='stop-immediate'){event.stopImmediatePropagation();}
 if(this.#leaving){return;}
-const request=this.#request(event,source,url,call.f);if(child){request.attrs.ep.push({name:CHILD_FIELD,value:child.id});}
+const request=this.#request(event,source,url,call);if(child){request.attrs.ep.push({name:CHILD_FIELD,value:child.id});}
 this.#take(request);if(call.sp!=='bubble'){return;}}}
 #take(request){const throttle=request.attrs.tr;if(!throttle){this.#enqueue(request);return;}
 const key=typeof throttle.id==='string'&&throttle.id!==''?`#${throttle.id}`:`${keyOf(request.source)}.${request.event}`;const held=this.#held.get(key);const release=()=>{const now=this.#held.get(key);this.#held.delete(key);if(now&&!this.#leaving&&!this.#stopped){this.#enqueue(now.request);}};const delay=Math.max(0,Number(throttle.d)||0);if(!held){this.#held.set(key,{request,timer:setTimeout(release,delay)});return;}
@@ -489,8 +489,9 @@ this.#closing.add(target);const fields=name===SAVE_EVENT?controlFields(target):[
 #enter(event){const target=event.target;if(event.key!=='Enter'||event.defaultPrevented||event.isComposing||!isElement(target)||target.localName!=='input'||!isTyped(target)){return;}
 const form=(target).form;const attribute=EVENT_ATTRIBUTE_PREFIX+'submit';const inner=target.closest(`[${attribute}]`);const url=inner&&eventUrlOf(inner,attribute);if(!form||!inner||!url||inner===form||!form.contains(inner)){return;}
 event.preventDefault();const button=Array.from(form.elements).find((control)=>isSubmitButton(control)&&!(control).disabled&&control.closest(`[${attribute}]`)===inner,);if(button){form.requestSubmit(button);}else if(!this.#leaving){this.#enqueue(requestOf(url,inner,'submit',formFields(form,null),{form,cause:event}));}}
-#request(event,source,url,whole){if(event.type==='submit'&&typeof whole!=='string'){const form=isForm(event.target)?event.target:source.closest('form');if(form){const fields=formFields(form,(event).submitter??null);return requestOf(url,source,event.type,fields,{form,cause:event});}}
+#request(event,source,url,{f:whole,sr}){if(event.type==='submit'&&typeof whole!=='string'){const form=isForm(event.target)?event.target:source.closest('form');if(form){const fields=formFields(form,(event).submitter??null);return requestOf(url,source,event.type,fields,{form,cause:event});}}
 const changed=event.type==='change'||event.type==='input';const control=changed?([event.target,source].find(isNamedControl)??undefined):undefined;const named=typeof whole==='string'?this.#document.getElementById(whole):null;const around=whole===true?(isForm(source)?source:source.closest('form')):null;const form=isForm(named)?named:around;if(form){const all=formFields(form,null);const fields=named?all:all.filter(([,value])=>typeof value==='string');return requestOf(url,source,event.type,fields,{form,control,cause:event});}
+if(sr){return requestOf(url,source,event.type,elementFields(source),{control,cause:event});}
 if(control){return requestOf(url,source,event.type,controlFields(control),{control,cause:event});}
 return requestOf(url,source,event.type,[],{cause:event});}
 #enqueue(request,first=false){if(request.event==='submit'&&request.form){const same=(other)=>isRequest(other)&&other.event==='submit'&&other.form===request.form&&other.source===request.source;if(same(this.#current)||this.#queue.some(same)){const twice=request.source.getAttribute(SENT_TWICE_ATTRIBUTE);const refused=(other)=>same(other)&&(other).twice==='refuse';if(twice!=='run'&&(twice!=='refuse'||refused(this.#current)||this.#queue.some(refused))){return;}
@@ -690,7 +691,7 @@ function fieldOf(request,name){return request.attrs.ep.find((field)=>field?.name
 function requestOf(url,source,event,fields,more={}){const{ep=[],f:whole,...call}=callOf(source,event);const attrs={u:url,e:event,c:source.id,...(more.form?{f:more.form.id}:{}),ep:[...fields,...ep].map(([name,value])=>({name,value})),element:source,...(more.cause?{event:more.cause}:{}),...call};return{url,source,event,form:more.form??null,control:more.control??null,quiet:more.quiet===true,attrs,listeners:listenersOf(source)};}
 function callOf(element,event){const json=element.getAttribute(AJAX_ATTRIBUTE);if(!json){return{};}
 let own;try{own=Object(Object(JSON.parse(json))[event]);}catch(error){console.error('Bails: the Ajax attributes of an element are not JSON',error);return{};}
-const call={};const{ch,tr,pd,sp,rt,sel,ep,dep,f,i,nv,v,cu,bu}=own;if(typeof ch==='string'){call.ch=ch;}
+const call={};const{ch,tr,pd,sp,rt,sel,ep,dep,f,sr,i,nv,v,cu,bu}=own;if(typeof ch==='string'){call.ch=ch;}
 if(typeof tr==='object'&&tr!==null&&typeof(tr).d==='number'){const{id,d,p}=tr;call.tr={...(typeof id==='string'?{id}:{}),d,p:p===true};}
 if(pd===true){call.pd=true;}
 if(typeof sp==='string'){call.sp=sp;}
@@ -699,6 +700,7 @@ if(typeof sel==='string'){call.sel=sel;}
 if(Array.isArray(ep)){call.ep=ep.filter((pair)=>Array.isArray(pair)&&typeof pair[0]==='string'&&typeof pair[1]==='string');}
 if(Array.isArray(dep)){call.dep=dep.filter((name)=>typeof name==='string');}
 if(f===true||(typeof f==='string'&&f!=='')){call.f=f;}
+if(sr===true){call.sr=true;}
 if(typeof i==='string'){call.i=i;}
 if(nv===true){call.nv=true;}
 if(Array.isArray(v)){call.v=v.filter((id)=>typeof id==='string'&&id!=='').slice(0,VEILS_LIMIT);}
@@ -745,6 +747,10 @@ function isTyped(control){return(control.localName==='textarea'||(control.localN
 function formFields(form,submitter){const fields=[];const window=form.ownerDocument.defaultView;const data=window?new window.FormData(form):new FormData(form);for(const[name,value]of data){if(name===STATE_FIELD||name===TOKEN_FIELD){continue;}
 if(typeof value==='string'){fields.push([name,value]);}else if(value.name!==''||value.size>0){fields.push([name,value]);}}
 const button=submitter;if(button?.name&&!button.disabled){fields.push([button.name,button.value]);}
+return fields;}
+function elementFields(element){const fields=[];for(const control of[element,...element.querySelectorAll('input, select, textarea')]){if(!isNamedControl(control)||control.matches(':disabled')||control.closest('datalist')){continue;}
+const{name,type,value,checked}=control;if(name===STATE_FIELD||name===TOKEN_FIELD){continue;}
+if(control.localName==='select'){for(const option of(control).selectedOptions){if(!option.matches(':disabled')){fields.push([name,option.value]);}}}else if(type==='checkbox'||type==='radio'?checked:type!=='file'&&!isLinkOrButton(control)){fields.push([name,value]);}}
 return fields;}
 function controlFields(control){const name=(control).name;if(control.localName==='select'){return Array.from((control).selectedOptions,(option)=>[name,option.value]);}
 const input=control;if(control.localName==='input'&&(input.type==='checkbox'||input.type==='radio')){return groupOf(input).filter((box)=>box.checked).map((box)=>[name,box.value]);}

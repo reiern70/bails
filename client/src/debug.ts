@@ -64,7 +64,7 @@ export function cutTokens(text: string): string {
 
 /**
  * The fields of a call as the log shows them: the client's own, `bails-state`, `bails-token` and the like, cut; the
- * value of a password field of the call's form, hidden; a file, by its name and size.
+ * value of a password field of the call's form or element, hidden; a file, by its name and size.
  */
 export function shownFields(attrs: Pick<Attributes, 'ep' | 'f' | 'element'>): Field[] {
 	const document = attrs.element.ownerDocument;
@@ -73,7 +73,7 @@ export function shownFields(attrs: Pick<Attributes, 'ep' | 'f' | 'element'>): Fi
 		if (name.startsWith('bails-')) {
 			return { name, value: cut(String(value)) };
 		}
-		if (isPassword(form, name)) {
+		if (isPassword(form, name) || isPassword(attrs.element, name)) {
 			return { name, value: HIDDEN };
 		}
 		if (typeof Blob !== 'undefined' && value instanceof Blob) {
@@ -84,13 +84,13 @@ export function shownFields(attrs: Pick<Attributes, 'ep' | 'f' | 'element'>): Fi
 	});
 }
 
-/** Whether `form` has a password field named `name`. */
-function isPassword(form: Element | null, name: string): boolean {
-	if (!form) {
+/** Whether `around` is, or has, a password field named `name`. */
+function isPassword(around: Element | null, name: string): boolean {
+	if (!around) {
 		return false;
 	}
-	for (const control of form.querySelectorAll('input')) {
-		if (control.type === 'password' && control.name === name) {
+	for (const control of [around, ...around.querySelectorAll('input')] as HTMLInputElement[]) {
+		if (control.localName === 'input' && control.type === 'password' && control.name === name) {
 			return true;
 		}
 	}

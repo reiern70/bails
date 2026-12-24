@@ -1,7 +1,8 @@
 //! The attributes of an element's Ajax calls (#186) in a browser: a debounce sends what was typed once the user
 //! stopped, an active channel sends one save of a burst of clicks, and one behavior on a list takes the clicks of its
 //! rows, telling which. A call sends its element's parameters and those of a function of the page's script, and its
-//! indicator shows while it is on its way, in place of the veil.
+//! indicator shows while it is on its way, in place of the veil. A filter bar without a form sends all its fields
+//! (#1595).
 
 use std::time::Duration;
 
@@ -21,6 +22,7 @@ struct Desk {
     saved: u32,
     chosen: Option<String>,
     picked: Option<String>,
+    filtered: Option<String>,
 }
 
 struct AttributesPage;
@@ -79,6 +81,14 @@ impl Page for AttributesPage {
                 )
                 .with_markup_id(),
             picked: Label::new(lens!(Desk => picked?)).with_markup_id(),
+            filter: Container::empty()
+                .on("change", |desk: &mut Desk, cx| {
+                    let field = |name| cx.params().get(name).unwrap_or("none");
+                    desk.filtered = Some(format!("{} {} {}", field("name"), field("tag"), field("city")));
+                    cx.add("filtered");
+                })
+                .ajax_attributes("change", AjaxAttributes::new().element_fields()),
+            filtered: Label::new(lens!(Desk => filtered?)).with_markup_id(),
         })
     }
 }
@@ -173,5 +183,19 @@ async fn a_call_sends_its_parameters_and_shows_its_indicator_while_it_is_on_its_
         !tab.eval::<bool>("document.getElementById('bails-pick').hasAttribute('aria-busy')")
             .await
     );
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_filter_bar_without_a_form_sends_all_its_fields() {
+    let (server, browser, tab) = open().await;
+
+    tab.type_into("#filter-name", "Ana").await;
+    tab.run("document.activeElement.blur()").await;
+    tab.wait_for("document.getElementById('bails-filtered').textContent === 'Ana new Oslo'")
+        .await;
+
+    assert_eq!(server.ajax().len(), 1);
     browser.close().await;
 }

@@ -107,6 +107,18 @@ describe('the tokens', () => {
 		]);
 	});
 
+	test('of the fields inside an element without a form, a password is hidden, and so is one that sends itself', () => {
+		const bar = document.createElement('div');
+		bar.innerHTML = '<input name="user"><input type="password" name="secret">';
+		const fields = [
+			{ name: 'user', value: 'ana' },
+			{ name: 'secret', value: 'hunter2' }
+		];
+
+		expect(shownFields(attrs(fields, { element: bar }))).toEqual([fields[0], { name: 'secret', value: HIDDEN }]);
+		expect(shownFields(attrs([fields[1]!], { element: bar.lastElementChild! }))).toEqual([{ name: 'secret', value: HIDDEN }]);
+	});
+
 	test('of an answer are cut, and its updates told by their size', () => {
 		const answer = {
 			v: 1,

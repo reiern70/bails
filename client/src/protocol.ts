@@ -175,6 +175,8 @@ export interface CallAttributes {
 	 * form they submit, whose files they send too (#1154).
 	 */
 	f?: boolean | string;
+	/** Whether the calls send the fields of the controls inside the element, but their files (#1595). */
+	sr?: boolean;
 	/** The id of the element, `hidden` meanwhile, that shows the calls wait or are on their way, in place of the veil. */
 	i?: string;
 	/** Whether the calls neither mark the page busy nor show a veil, the page's or a region's (#487). */
