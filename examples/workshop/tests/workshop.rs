@@ -76,11 +76,17 @@ async fn the_application_gives_the_page_its_metas_and_moves_its_script_to_the_en
         .fire_with("page:morning:reserve", "click", &[("zone", "Europe/Madrid")])
         .await;
 
+    let answer = &tester.ajax_answer().unwrap().head;
+    let metas = |items: &[HeadItem]| -> Vec<(String, Option<String>)> {
+        let meta = |item: &HeadItem| (item.key().into_owned(), item.content().map(str::to_owned));
+        items.iter().map(meta).collect()
+    };
     assert_eq!(
-        tester.ajax_answer().unwrap().head,
-        head[..2],
+        metas(answer),
+        metas(&head[..2]),
         "an answer brings the application's items, which the page has"
     );
+    assert!(answer.iter().all(HeadItem::is_kept), "{answer:?}");
     assert_eq!(tester.head(), head);
 }
 

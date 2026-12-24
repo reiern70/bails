@@ -1926,7 +1926,28 @@ impl Tester {
         }
         for item in &ajax.head {
             // The page's modules have started: the client adds no import map (#1386).
-            if item.kind == HeadKind::ImportMap || markup::has_attribute(&page.body, HEAD_ATTRIBUTE, &item.key()) {
+            if item.kind == HeadKind::ImportMap {
+                continue;
+            }
+            let changed = match item.kind {
+                HeadKind::Meta => "content",
+                _ => "href",
+            };
+            if let Some((tag, value)) = markup::with_attribute(&page.body, HEAD_ATTRIBUTE, &item.key(), changed) {
+                // As the client, it changes a `<meta>` and swaps a named style sheet, of another URL (#1606).
+                match item.kind {
+                    _ if item.is_kept() => {}
+                    HeadKind::Meta if !is_own_meta(item) => {
+                        let content = markup::escape(item.content().unwrap_or_default());
+                        page.body.replace_range(value, &content);
+                    }
+                    HeadKind::Style
+                        if item.name().is_some() && markup::unescape(&page.body[value.clone()]) != item.url =>
+                    {
+                        page.body.replace_range(tag, &item.html());
+                    }
+                    _ => {}
+                }
                 continue;
             }
             let at = if item.is_at_body_end() {
@@ -2173,6 +2194,12 @@ fn stripped(uri: &Uri, base: &str) -> Option<Uri> {
     }
 }
 
+/// Whether `item` has a name of Bails' own `<meta>` elements, which no answer changes (#1606).
+fn is_own_meta(item: &HeadItem) -> bool {
+    item.name()
+        .is_some_and(|name| name.to_ascii_lowercase().starts_with("bails-"))
+}
+
 /// The head item an element with a `data-bails-head` attribute is, as the page wrote it (#60, #182).
 #[track_caller]
 fn head_item(element: ElementRef<'_>) -> HeadItem {
@@ -2184,7 +2211,13 @@ fn head_item(element: ElementRef<'_>) -> HeadItem {
             data_item(attr("type"), attr(HEAD_ATTRIBUTE), element.text().collect())
         }
         "script" => HeadItem::script(attr("src")).classic(),
-        "link" if attr("rel").eq_ignore_ascii_case("stylesheet") => HeadItem::style(attr("href")),
+        "link" if attr("rel").eq_ignore_ascii_case("stylesheet") => {
+            let style = HeadItem::style(attr("href"));
+            match attr(HEAD_ATTRIBUTE).strip_prefix("style ") {
+                Some(name) => style.named(name),
+                None => style,
+            }
+        }
         "link" => match (LinkRel::parse(attr("rel")), Preload::parse(attr("as"))) {
             (Some(LinkRel::Preload), Some(what)) => HeadItem::preload(what, attr("href")),
             (Some(rel), _) => HeadItem::link(rel, attr("href")),

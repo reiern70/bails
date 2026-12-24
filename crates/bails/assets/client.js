@@ -611,12 +611,15 @@ for(const call of list(answer.prepend)){this.#call(call);}
 const focus=saveFocus(this.#document);for(const update of list(answer.updates)){this.#update(update,since);}
 syncLabels(this.#document,answer.labels);restoreFocus(this.#document,focus);this.#remove(answer);for(const call of list(answer.append)){this.#call(call);}
 this.#subscribe();this.#syncTimers();this.topics.publish(Topic.LAZY_SUCCESS,answer);}
-async#head(items,signal){const has=new Set();for(const element of this.#document.querySelectorAll(`[${HEAD_ATTRIBUTE}]`)){has.add(element.getAttribute(HEAD_ATTRIBUTE)??'');}
+async#head(items,signal){const has=new Map();for(const element of this.#document.querySelectorAll(`[${HEAD_ATTRIBUTE}]`)){has.set(element.getAttribute(HEAD_ATTRIBUTE)??'',element);}
 const loading=[];for(const item of items){const key=headKey(item);if(item?.kind==='importmap'){if(this.#document.querySelector('script[type=importmap]')?.textContent!==item.content){console.error('Bails: an Ajax answer cannot add or change the import map of the page');}
 continue;}
-if(key===null||has.has(key)){continue;}
+if(key===null){continue;}
+const old=has.get(key);if(old&&!changes(item,old)){continue;}
+if(old&&item.kind==='meta'){old.setAttribute('content',item.content??'');continue;}
 const element=headElement(this.#document,item,key,this.#nonce);if(!element){continue;}
-has.add(key);if(item.kind==='script'||item.kind==='style'){loading.push(loaded(element,item.url??'',signal));}
+has.set(key,element);if(old){loading.push(swapped(old,element,key,item.url??''));continue;}
+if(item.kind==='script'||item.kind==='style'){loading.push(loaded(element,item.url??'',signal));}
 const parent=item.body===true?this.#document.body:this.#document.head;(parent??this.#document.documentElement).append(element);}
 if(loading.length===0){return;}
 const timeout=this.options.timeout;let timer;const late=new Promise((resolve)=>{signal.addEventListener('abort',()=>{clearTimeout(timer);resolve();},{once:true});if(timeout>0){timer=setTimeout(()=>{console.error('Bails: the scripts and style sheets of the answer did not load in time');resolve();},timeout);}});await Promise.race([Promise.all(loading),late]);clearTimeout(timer);}
@@ -714,7 +717,8 @@ const input=control;if(control.localName==='input'&&(input.type==='checkbox'||in
 return[[name,input.value]];}
 function groupOf(input){if(input.name===''){return[input];}
 const all=input.form?Array.from(input.form.elements):Array.from(input.ownerDocument.querySelectorAll('input'));return all.filter((other)=>other.localName==='input'&&(other).type===input.type&&(other).name===input.name&&!(other).disabled);}
-const JSON_TYPE=/^((application|text)\/json|[a-z0-9+._-]+\/[a-z0-9+._-]*\+json)$/;function headKey(item){const text=(value)=>typeof value==='string'&&value!=='';switch(item?.kind){case'script':case'style':return text(item.url)?item.url:null;case'link':if(!text(item.url)||!text(item.rel)){return null;}
+const JSON_TYPE=/^((application|text)\/json|[a-z0-9+._-]+\/[a-z0-9+._-]*\+json)$/;function headKey(item){const text=(value)=>typeof value==='string'&&value!=='';switch(item?.kind){case'style':if(text(item.url)&&text(item.name)){return`style ${item.name}`;}
+return text(item.url)?item.url:null;case'script':return text(item.url)?item.url:null;case'link':if(!text(item.url)||!text(item.rel)){return null;}
 return text(item.hreflang)?`${item.rel} ${item.url} ${item.hreflang}`:`${item.rel} ${item.url}`;case'meta':if(text(item.name)){return`name ${item.name}`;}
 return text(item.property)?`property ${item.property}`:null;case'json':return text(item.type)&&JSON_TYPE.test(item.type)&&text(item.name)?`${item.type} ${item.name}`:null;case'speculationrules':return text(item.name)?`speculationrules ${item.name}`:null;default:return null;}}
 function headElement(document,item,key,nonce){let element;let fetches=true;if(item.kind==='meta'){const meta=document.createElement('meta');if(typeof item.name==='string'){meta.name=item.name;}else{meta.setAttribute('property',item.property??'');}
@@ -728,6 +732,12 @@ if(typeof item.integrity==='string'){element.setAttribute('integrity',item.integ
 if(typeof item.crossorigin==='string'){element.setAttribute('crossorigin',item.crossorigin);}
 element.setAttribute(HEAD_ATTRIBUTE,key);if(fetches&&nonce!==''){element.nonce=nonce;}
 return element;}
+function changes(item,old){if(item.keep===true){return false;}
+if(item.kind==='meta'){return!/^bails-/i.test(item.name??'')&&old.localName==='meta'&&old.getAttribute('content')!==(item.content??'');}
+return item.kind==='style'&&typeof item.name==='string'&&item.name!==''&&old.getAttribute('href')!==item.url;}
+function swapped(old,element,key,url){const done=loaded(element,url);element.addEventListener('load',()=>{if(!element.isConnected){return;}
+for(const other of element.ownerDocument.querySelectorAll(`link[${HEAD_ATTRIBUTE}]`)){if(other===element){break;}
+if(other.getAttribute(HEAD_ATTRIBUTE)===key){other.remove();other.dispatchEvent(new Event('load'));}}},{once:true});element.addEventListener('error',()=>element.remove(),{once:true});old.after(element);return done;}
 function loaded(element,url,signal){return new Promise((resolve)=>{element.addEventListener('load',()=>resolve(),{once:true,signal});element.addEventListener('error',()=>{console.error(`Bails: ${url} did not load`);resolve();},{once:true,signal});});}
 function mayLoadAgain(window){try{const storage=window.sessionStorage;const now=Date.now();const then=Number(storage.getItem(REFUSED_KEY));if(then>0&&now-then<REFUSED_WAIT){return false;}
 storage.setItem(REFUSED_KEY,String(now));return true;}catch{return false;}}

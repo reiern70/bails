@@ -47,6 +47,7 @@ pub struct HeadItem {
     /// What a preload link fetches: its `as`.
     #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
     preload: Option<Preload>,
+    /// A `<meta>`'s, a data block's or a [named](Self::named) style sheet's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,6 +89,9 @@ pub struct HeadItem {
     /// What is written before it (#1578); no part of an Ajax answer, which brings them as items of their own.
     #[serde(skip)]
     pub(super) needs: Vec<HeadItem>,
+    /// In an Ajax answer: only for a page that lacks it (#1606), see [`is_kept`](Self::is_kept).
+    #[serde(default, rename = "keep", skip_serializing_if = "is_false")]
+    pub(super) kept: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -118,6 +122,7 @@ impl HeadItem {
             place: None,
             in_app: false,
             needs: Vec::new(),
+            kept: false,
         }
     }
 
@@ -129,6 +134,28 @@ impl HeadItem {
     /// The style sheet at `url`: `<link rel="stylesheet" href="<url>">`.
     pub fn style(url: impl Into<String>) -> Self {
         Self::new(HeadKind::Style, url.into())
+    }
+
+    /// The style sheet with a name, which a page has once whatever its URL (#1606): an Ajax answer's sheet of the same
+    /// name and another URL takes the place of the page's, once it has loaded, as when the visitor picks another theme.
+    /// One that does not load leaves the page's where it is.
+    ///
+    /// A page that asks for two sheets of one name fails in development; production writes the application's, or else
+    /// the first, and warns. A named sheet loads on its own, never as a part of a [`Bundle`](crate::asset::Bundle). An
+    /// item that is no style sheet stays as it is.
+    ///
+    /// ```
+    /// use bails::HeadItem;
+    ///
+    /// let dark = HeadItem::style("/assets/dark.css").named("theme");
+    ///
+    /// assert_eq!(dark.key(), "style theme");
+    /// ```
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        if self.kind == HeadKind::Style {
+            self.name = Some(name.into());
+        }
+        self
     }
 
     /// A `<link rel="<rel>" href="<url>">`: an icon, a manifest, a connection to open early. A preload link needs to
@@ -175,6 +202,11 @@ impl HeadItem {
     /// A `<meta name="<name>" content="<content>">`, as `viewport`, `description` or `theme-color`. A `<meta>` with
     /// `http-equiv` or `charset` has no item: the first would change what the answer's headers say, and the page writes
     /// the second.
+    ///
+    /// When a component an Ajax answer updates asks for the `<meta>` of a name the page has, with another content, the
+    /// page's gets that content (#1606). So one component of the page asks for each: of several, the first has its
+    /// say on the page, and the one updated last in the browser. The client never changes a `<meta>` whose name starts
+    /// with `bails-`, as Bails' own do.
     pub fn meta(name: impl Into<String>, content: impl Into<String>) -> Self {
         let mut item = Self::new(HeadKind::Meta, String::new());
         item.name = Some(name.into());
@@ -344,7 +376,7 @@ impl HeadItem {
         self.preload
     }
 
-    /// A `<meta>`'s or a data block's name.
+    /// A `<meta>`'s, a data block's or a [named](Self::named) style sheet's name.
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
     }
@@ -399,10 +431,23 @@ impl HeadItem {
         self.kind == HeadKind::Script
     }
 
+    /// Whether this item of an Ajax answer is only for a page that lacks its key, and changes none the page has
+    /// (#1606): a `<meta>` or a [named](Self::named) style sheet that the application or a decorator brings to every
+    /// answer, and no component the answer updates asked for.
+    pub fn is_kept(&self) -> bool {
+        self.kept
+    }
+
+    /// Whether an Ajax answer's item may change the one of its key the page has (#1606).
+    pub(super) fn is_changeable(&self) -> bool {
+        self.kind == HeadKind::Meta || (self.kind == HeadKind::Style && self.name.is_some())
+    }
+
     /// The item's key, which a page has once, the value of its element's `data-bails-head` ([`HEAD_ATTRIBUTE`]): the
-    /// URL of a script or a style sheet, `<rel> <url>` for a link, with ` <hreflang>` after it when it has one,
-    /// `name <name>` or `property <property>` for a `<meta>`, `<type> <name>` for a data block and `type importmap` for
-    /// the import map. A URL holds no space, so the keys of the kinds never meet.
+    /// URL of a script or a style sheet, `style <name>` for a [named](Self::named) one, `<rel> <url>` for a link, with
+    /// ` <hreflang>` after it when it has one, `name <name>` or `property <property>` for a `<meta>`, `<type> <name>`
+    /// for a data block and `type importmap` for the import map. A URL holds no space, so the keys of the kinds never
+    /// meet.
     pub fn key(&self) -> Cow<'_, str> {
         match self.key_parts() {
             (None, value, _) => Cow::Borrowed(value),
@@ -414,7 +459,11 @@ impl HeadItem {
     /// The key in its parts, without making it.
     fn key_parts(&self) -> (Option<&str>, &str, Option<&str>) {
         match self.kind {
-            HeadKind::Script | HeadKind::Style => (None, &self.url, None),
+            HeadKind::Style => match &self.name {
+                Some(name) => (Some("style"), name, None),
+                None => (None, &self.url, None),
+            },
+            HeadKind::Script => (None, &self.url, None),
             HeadKind::Related => (
                 Some(self.rel.map_or("link", LinkRel::as_str)),
                 &self.url,
@@ -438,12 +487,14 @@ impl HeadItem {
     }
 
     /// Whether `other`, of the same key, differs in what keeps the page safe or the item working: its kind, its
-    /// integrity, its `crossorigin`, module against classic, or a data block's data. Neither may silently take the other's place (#182).
+    /// integrity, its `crossorigin`, module against classic, a named style sheet's URL, or a data block's data. Neither
+    /// may silently take the other's place (#182).
     pub(crate) fn conflicts(&self, other: &Self) -> bool {
         self.kind != other.kind
             || self.integrity != other.integrity
             || self.crossorigin != other.crossorigin
             || self.classic != other.classic
+            || (self.kind == HeadKind::Style && self.url != other.url)
             || (self.is_data() && self.content != other.content)
     }
 
@@ -483,6 +534,11 @@ impl HeadItem {
         }
         for needed in &self.needs {
             needed.check()?;
+        }
+        if self.kind == HeadKind::Style
+            && let Some(name) = &self.name
+        {
+            check_name("style sheet", name)?;
         }
         match self.kind {
             HeadKind::Script | HeadKind::Style | HeadKind::Related => check_url(&self.url)?,
