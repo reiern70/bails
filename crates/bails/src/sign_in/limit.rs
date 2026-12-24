@@ -1,4 +1,4 @@
-//! The limit on the attempts to sign in: [`SignInLimit`].
+//! The limit on the attempts to sign in: [`SignInLimit`], and the attempts it lets through, [`SignInAttempt`].
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
@@ -53,11 +53,34 @@ struct Count {
     since: Instant,
 }
 
-/// An attempt a [`SignInLimit`] let through, counted as failed until it is known not to be.
+/// An attempt to sign in that a [`SignInLimit`] let through (#1664): it counts as failed, dropped or not, until
+/// [`succeeded`](Self::succeeded) or [`unchecked`](Self::unchecked) says otherwise.
 #[derive(Debug)]
-pub(super) struct Attempt {
+#[must_use = "the attempt counts as failed until it is told that it succeeded"]
+pub struct SignInAttempt {
+    limit: SignInLimit,
     name: Key,
     address: Option<Key>,
+}
+
+impl SignInAttempt {
+    /// Forgets the failures of its name, whose user signed in; those of other names from its address stay.
+    pub fn succeeded(self) {
+        let mut counts = self.limit.lock();
+        counts.remove(&self.name);
+        if let Some(address) = self.address {
+            uncount(&mut counts, address);
+        }
+    }
+
+    /// Takes it back, as it could not be checked: the database did not answer.
+    pub fn unchecked(self) {
+        let mut counts = self.limit.lock();
+        uncount(&mut counts, self.name);
+        if let Some(address) = self.address {
+            uncount(&mut counts, address);
+        }
+    }
 }
 
 impl SignInLimit {
@@ -77,10 +100,31 @@ impl SignInLimit {
     }
 
     /// Counts an attempt to sign in as `name` from `client` before it is checked, so that many at once do not pass
-    /// together; `None` when there were too many.
-    pub(super) fn begin(&self, client: Option<IpAddr>, name: &str) -> Option<Attempt> {
+    /// together; `None` when there were too many. For a sign-in form of the application's own, as
+    /// [`SignInPanel`](super::SignInPanel) does it for its:
+    ///
+    /// ```
+    /// use bails::EventContext;
+    /// use bails::app::ClientAddress;
+    /// use bails::sign_in::SignInLimit;
+    ///
+    /// # fn check(name: &str, password: &str) -> bool { false }
+    /// fn sign_in(limit: &SignInLimit, name: &str, password: &str, cx: &mut EventContext<'_>) {
+    ///     let client = cx.extension::<ClientAddress>().map(|client| client.0);
+    ///     let Some(attempt) = limit.begin(client, name) else {
+    ///         return cx.error("Too many attempts. Wait a while before you try again.");
+    ///     };
+    ///     if !check(name, password) {
+    ///         return cx.error("The name or the password is wrong.");
+    ///     }
+    ///     attempt.succeeded();
+    ///     cx.renew_session();
+    /// }
+    /// ```
+    pub fn begin(&self, client: Option<IpAddr>, name: &str) -> Option<SignInAttempt> {
         let client = client.map(network);
-        let attempt = Attempt {
+        let attempt = SignInAttempt {
+            limit: self.clone(),
             name: Key {
                 client,
                 name: Some(Sha256::digest(name.trim().to_lowercase()).into()),
@@ -104,24 +148,6 @@ impl SignInLimit {
             self.count(&mut counts, address, now);
         }
         Some(attempt)
-    }
-
-    /// Forgets the failures of the name of `attempt`, whose user signed in; those of other names from its address stay.
-    pub(super) fn succeeded(&self, attempt: Attempt) {
-        let mut counts = self.lock();
-        counts.remove(&attempt.name);
-        if let Some(address) = attempt.address {
-            uncount(&mut counts, address);
-        }
-    }
-
-    /// Takes `attempt` back, which could not be checked.
-    pub(super) fn unchecked(&self, attempt: Attempt) {
-        let mut counts = self.lock();
-        uncount(&mut counts, attempt.name);
-        if let Some(address) = attempt.address {
-            uncount(&mut counts, address);
-        }
     }
 
     fn count(&self, counts: &mut HashMap<Key, Count>, key: Key, now: Instant) {
@@ -201,7 +227,7 @@ mod tests {
         }
         let own = limit.begin(here, "mallory").unwrap();
         assert!(limit.begin(here, "ana").is_none());
-        limit.succeeded(own);
+        own.succeeded();
         assert!(limit.begin(here, "ana").is_some());
         assert!(limit.begin(here, "ana").is_none());
     }
@@ -211,7 +237,7 @@ mod tests {
         let limit = limit();
         for _ in 0..5 {
             let attempt = limit.begin(None, "ana").unwrap();
-            limit.unchecked(attempt);
+            attempt.unchecked();
         }
     }
 

@@ -71,7 +71,7 @@ use crate::{
     Result, Template, TextField, Texts, current, template,
 };
 
-pub use limit::SignInLimit;
+pub use limit::{SignInAttempt, SignInLimit};
 
 /// The most characters of a user name.
 const MAX_NAME: usize = 256;
@@ -291,7 +291,7 @@ impl Way {
         let client: Option<IpAddr> = cx.extension::<ClientAddress>().map(|client| client.0);
         let attempt = match &self.limit {
             Some(limit) => match limit.begin(client, &sent.name) {
-                Some(attempt) => Some((limit, attempt)),
+                Some(attempt) => Some(attempt),
                 None => {
                     cx.error(text("bails-sign-in-limited"));
                     return Ok(());
@@ -302,8 +302,8 @@ impl Way {
         let user = match (self.check)(&sent, cx).await {
             Ok(user) => user,
             Err(error) => {
-                if let Some((limit, attempt)) = attempt {
-                    limit.unchecked(attempt);
+                if let Some(attempt) = attempt {
+                    attempt.unchecked();
                 }
                 return Err(error);
             }
@@ -312,8 +312,8 @@ impl Way {
             cx.error(text("bails-sign-in-refused"));
             return Ok(());
         };
-        if let Some((limit, attempt)) = attempt {
-            limit.succeeded(attempt);
+        if let Some(attempt) = attempt {
+            attempt.succeeded();
         }
         cx.renew_session_for(&user);
         if self.stays && state.stay {
