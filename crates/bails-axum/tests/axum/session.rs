@@ -14,8 +14,8 @@ use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use bails::{
-    App, BoxFuture, Component, Error, ErrorKind, Label, Link, MemorySessionStore, Mode, Page, PageContext, Result,
-    SealedSessionStore, SealingKey, SessionId, SessionRenewal, SessionStore, template,
+    App, BoxFuture, Component, Error, ErrorKind, Label, Link, MemorySessionStore, Mode, Page, PageContext, Replaced,
+    Result, SealedSessionStore, SealingKey, SessionId, SessionRenewal, SessionStore, template,
 };
 use bails_axum::{RouterExt, Session, SessionLayer};
 use serde::{Deserialize, Serialize};
@@ -57,6 +57,10 @@ struct Failing {
 impl SessionStore for Failing {
     fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
         self.store.save(id, session, ttl)
+    }
+
+    fn replace<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Replaced>> {
+        self.store.replace(id, session, ttl)
     }
 
     fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {

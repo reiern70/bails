@@ -1,7 +1,8 @@
 //! The sign-in page, at `/sign-in`: a user of `BAILS_ADMIN_USERS` signs in with their name and password, and goes on
-//! to where they were going. The text of the environment variable `BAILS_ADMIN_NOTICE`, if any, shows above the form.
+//! to where they were going. After too many wrong passwords for a name from an address, both wait a while. The text of the environment variable `BAILS_ADMIN_NOTICE`, if any, shows above the form.
 
 use antilia_widgets::{FieldExt, Notifications, Position};
+use bails::app::ClientAddress;
 use bails::{
     Component, ComponentExt, EventContext, Form, Label, PageContext, PasswordField, TextField, lens, template,
 };
@@ -55,20 +56,21 @@ fn notice() -> Option<String> {
         .filter(|notice| !notice.trim().is_empty())
 }
 
-/// Signs the user in, renews the session, and sends the browser on; or says the name or the password is wrong.
+/// Signs the user in, renews the session, and sends the browser on; or says the name or the password is wrong, or that
+/// there were too many attempts, whose password is not even looked at.
 fn sign_in(state: &mut State, cx: &mut EventContext<'_>) {
     let password = std::mem::take(&mut state.password);
-    let role = cx
-        .extension::<Rights>()
-        .and_then(|rights| rights.sign_in(&state.name, &password))
-        .map(str::to_owned);
-    let Some(role) = role else {
-        match cx.text("sign-in-failed") {
-            Ok(text) => cx.error(text),
-            Err(error) => cx.fail(error),
-        }
-        return;
+    let client = cx.extension::<ClientAddress>().map(|client| client.0);
+    let Some(rights) = cx.extension::<Rights>().cloned() else {
+        return refuse("sign-in-failed", cx);
     };
+    let Some(attempt) = rights.limit().begin(client, &state.name) else {
+        return refuse("sign-in-limited", cx);
+    };
+    let Some(role) = rights.sign_in(&state.name, &password).map(str::to_owned) else {
+        return refuse("sign-in-failed", cx);
+    };
+    attempt.succeeded();
     let signed_in = cx.session::<crate::Visit>().map(|mut visit| {
         visit.user = Some(std::mem::take(&mut state.name));
         visit.role = Some(role);
@@ -81,5 +83,13 @@ fn sign_in(state: &mut State, cx: &mut EventContext<'_>) {
         && let Err(error) = cx.redirect::<crate::home::Page>(())
     {
         cx.fail(error);
+    }
+}
+
+/// Says the text `key` above the form.
+fn refuse(key: &str, cx: &mut EventContext<'_>) {
+    match cx.text(key) {
+        Ok(text) => cx.error(text),
+        Err(error) => cx.fail(error),
     }
 }

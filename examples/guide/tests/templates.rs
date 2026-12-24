@@ -1,5 +1,5 @@
-//! The templates and the texts the guide's pages show are the files their code compiles with, and the converter writes
-//! the ones it is said to.
+//! The templates and the texts the guide's pages show are the files their code compiles with, and the converters write
+//! the ones they are said to.
 
 use std::fs;
 use std::path::Path;
@@ -25,8 +25,10 @@ fn shown(page: &str) -> usize {
 #[test]
 fn the_templates_shown_are_the_files() {
     assert_eq!(shown("converting-an-application.md"), 3);
+    assert_eq!(shown("forms.md"), 1);
     assert_eq!(shown("migrating-from-wicket.md"), 1);
     assert_eq!(shown("reusing-components.md"), 5);
+    assert_eq!(shown("signing-in.md"), 2);
     assert_eq!(shown("tutorial.md"), 4);
 }
 
@@ -51,15 +53,18 @@ fn the_texts_shown_are_the_files() {
     }
 }
 
-#[test]
-fn the_converter_writes_the_templates_shown_and_leaves_nothing_to_do() {
-    let folder = std::env::temp_dir().join(format!("bails-guide-{}", std::process::id()));
-    let sources = blocks("xml", "<!-- ", " -->");
-    assert_eq!(sources.len(), 3);
-    for (name, html) in &sources {
+/// The templates and the texts of the Wicket application the page shows, with a Java class for each template, in a
+/// folder named after the test `name`, which gives what `convert` makes of it.
+fn converted<T>(name: &str, convert: impl FnOnce(&Path) -> T) -> T {
+    let folder = std::env::temp_dir().join(format!("bails-guide-{name}-{}", std::process::id()));
+    let templates = blocks("xml", "<!-- ", " -->");
+    assert_eq!(templates.len(), 3);
+    let texts = blocks("properties", "# ", "");
+    assert_eq!(texts.len(), 2);
+    for (name, holds) in templates.iter().chain(&texts) {
         let file = folder.join(name);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, html).unwrap();
+        fs::write(&file, holds).unwrap();
         let class = file.file_stem().unwrap().to_str().unwrap();
         let parent = if class == "BasePage" { "WebPage" } else { "BasePage" };
         fs::write(
@@ -68,8 +73,32 @@ fn the_converter_writes_the_templates_shown_and_leaves_nothing_to_do() {
         )
         .unwrap();
     }
-    let converted = bails_convert::templates::convert(std::slice::from_ref(&folder));
+    let converted = convert(&folder);
     fs::remove_dir_all(&folder).unwrap();
+    converted
+}
+
+#[test]
+fn the_converter_writes_the_texts_shown_and_leaves_nothing_to_do() {
+    let texts = converted("texts", |folder| {
+        bails_convert::texts::convert(&[folder.to_owned()], "en")
+    });
+    let texts = texts.unwrap();
+    assert!(texts.failed.is_empty());
+    let written: Vec<_> = texts.files.iter().map(|f| (f.to.clone(), f.ftl.clone())).collect();
+    assert_eq!(written, blocks("ftl", "# texts/", ""));
+    for file in &texts.files {
+        assert_eq!((&file.notes[..], &file.refused), (&[][..], &None), "{}", file.to);
+    }
+    let count: usize = texts.files.iter().map(|file| file.count).sum();
+    assert_eq!((texts.files.len(), count), (2, 8), "the page says so");
+}
+
+#[test]
+fn the_converter_writes_the_templates_shown_and_leaves_nothing_to_do() {
+    let converted = converted("templates", |folder| {
+        bails_convert::templates::convert(&[folder.to_owned()])
+    });
 
     let converted = converted.unwrap();
     assert!(converted.failed.is_empty());

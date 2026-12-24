@@ -189,8 +189,24 @@ function closing(line: string, from: number, mark: string): number {
 	return at < 0 ? -1 : at + mark.length;
 }
 
+/**
+ * A search for `needle` in `line`, read from its start to its end: where it is next found from a place on, never before
+ * that of the last call; -1 if nowhere. Each part of the line is searched once, however often it is asked.
+ */
+function nextOf(line: string, needle: string): (from: number) => number {
+	let found: number | null = null;
+	return (from) => {
+		if (found === null || (found >= 0 && found < from)) {
+			found = line.indexOf(needle, from);
+		}
+		return found;
+	};
+}
+
 /** A line of Markdown out of a fence: code, strong and emphasized text, and links. */
 function inline(line: string, pieces: Pieces): void {
+	const labelFrom = nextOf(line, '](');
+	const targetFrom = nextOf(line, ')');
 	let at = 0;
 	while (at < line.length) {
 		const char = line[at];
@@ -206,8 +222,8 @@ function inline(line: string, pieces: Pieces): void {
 			end = closing(line, at, char);
 			kind = 'tok-emphasis';
 		} else if (char === '[') {
-			const label = line.indexOf('](', at + 1);
-			const target = label < 0 ? -1 : line.indexOf(')', label + 2);
+			const label = labelFrom(at + 1);
+			const target = label < 0 ? -1 : targetFrom(label + 2);
 			end = target < 0 ? -1 : target + 1;
 			kind = 'tok-string2';
 		}

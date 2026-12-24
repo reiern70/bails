@@ -179,6 +179,19 @@ fn values_are_checked_and_written_escaped() {
 }
 
 #[test]
+fn a_cell_spans_as_many_columns_and_rows_as_html_lets_it() {
+    let html = r#"<table><tbody><tr><td colspan="1000" rowspan="65534">a</td></tr></tbody></table>"#;
+    let cleaned = RichTextPolicy::all().clean(html);
+    assert_eq!((cleaned.html.as_str(), cleaned.report.is_empty()), (html, true));
+    let cleaned = RichTextPolicy::all().clean(&html.replace("1000", "1001").replace("65534", "65535"));
+    assert_eq!(
+        cleaned.html.as_str(),
+        "<table><tbody><tr><td>a</td></tr></tbody></table>"
+    );
+    assert_eq!(cleaned.report.names(), ["colspan", "rowspan"]);
+}
+
+#[test]
 fn a_preformatted_text_keeps_its_first_line_break() {
     let html = "<pre><code>\n\nfn main() {}\n</code></pre><pre>\n\nx</pre>";
     let once = RichTextPolicy::all().clean(html);

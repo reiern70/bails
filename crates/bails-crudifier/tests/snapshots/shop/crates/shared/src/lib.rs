@@ -14,10 +14,13 @@ pub mod sales;
 /// The longest key as text that a page's address opens a record by.
 pub const MAX_KEY: usize = 256;
 
-/// The reference of a column to the row whose key it holds, labelled as that row's label reads; none when the column
-/// is empty.
-pub fn reference<K>(key: Option<K>, label: Option<String>) -> Option<bails::data::Reference<K>> {
-    key.map(|key| bails::data::Reference::new(key, label.as_deref().unwrap_or_default().trim()))
+/// The reference of a column to the row whose key it holds, labelled as that row's label reads, or by the key when it
+/// has none or the user may not read that row's table; none when the column is empty.
+pub fn reference<K: std::fmt::Display>(key: Option<K>, label: Option<String>) -> Option<bails::data::Reference<K>> {
+    key.map(|key| {
+        let label = label.map_or_else(|| key.to_string(), |label| label.trim().to_owned());
+        bails::data::Reference::new(key, label)
+    })
 }
 
 /// `app` with the pages of no table, and the records of the audit log in the database of `pool`.

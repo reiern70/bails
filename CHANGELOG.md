@@ -10,19 +10,67 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Unreleased
 
+- **Security**: a logout ends the session though another of its requests is still answered (#1660). That request wrote
+  the session back as it ended, or renewed it under a new id, so whoever had the cookie stayed signed in. Now it keeps
+  nothing of what it did to the session, on any server that shares the store. The same holds for a session whose time
+  runs out during a request. To do: a `SessionStore` of your own must write the new `SessionStore::replace`, which has no
+  default, so it does not compile without it. One that keeps the sessions on the server writes only while it still has
+  the session, in one step; one that wraps another calls its `replace`; one in the browser saves. Its documentation says
+  how, and `SessionStoreSuite` checks it.
+- **Security**: a page that reads its pushes slower than they come is checked at each heartbeat interval too (#1666). As
+  long as something waited for it, the access rule was not asked again, so it kept getting pushes after its right was
+  taken away or its session ended. While a check is on its way, what waits stays; a session that is gone gets nothing of
+  it.
+- The guide reads as one site, with a search: `docs/` is an mdBook, with a start page by where the reader comes from
+  (#33). New pages: forms and validation, sessions and signing in, and deploying a first application.
 - **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and
   `TableRows::load_for_event` answers it for a data table, so a sort or a search reads the rows once. Components that
   load nothing are no longer walked for loaders.
 - **Antilia Widgets**: `Reading::load_for_event`, `CrudState::rows_for_event` and `tree_grid::needs_nodes` answer
   `load_for_event` for a table, a CRUD panel and a tree grid; `PageContext::event` tells it the event (#1678).
+- **Security**: `set_attribute` and `append_attribute` write no URL that runs code (#1673): `javascript:` and `vbscript:`
+  where the browser follows or loads a URL, and `data:` in a script or for the page of a frame. Such a URL fails the
+  render in development, and is left out with a warning in production. Other URLs are written as before.
 - `bails-convert`: the command `cargo bails-convert templates` converts the HTML templates of a Wicket application, and
   lists what is left to do by hand (#35). `docs/converting-an-application.md` converts a small application with it, step
   by step.
+- `bails-convert`: the command `cargo bails-convert texts` converts the `.properties` files of a Wicket application to
+  Fluent's, named after their templates, with the keys Bails gives the messages of validators, and lists what is left to
+  do by hand (#35).
 - **Crudifier** reads MySQL and MariaDB (#1253) and SQLite (#1252) besides PostgreSQL.
+- **Crudifier**, security: a user who may not read a table no longer sees what names its rows, such as a customer's
+  name, through the references of the tables they may read (#1659): not in the lists, their filters and facets, the
+  forms and their search, nor the page of a row's details; they see the key instead. An application generated before
+  needs its pages written again: `cargo bails admin --update`, then build and deploy it. Applications that write their
+  own pages have `Join::read_when` in `bails-sqlx` and `Lookup::read_when` in `antilia-widgets`.
+- **Crudifier**, security: the sign-in page takes five wrong passwords for a name from an address in fifteen minutes,
+  and fifty from an address, then refuses more until they end (#1664). Behind a proxy, set the new `BAILS_HOST` and
+  `BAILS_PROXIES`, or all its users share one count. `bails::sign_in::SignInLimit::begin` gives a sign-in form of an
+  application's own the same limit.
 - **Antilia Widgets**: `TabsAt`, `DesktopAt`, `CodeEditorAt`, `RichTextEditorAt` and `SplitPanelAt` take a `Handle`
   (#1524, #1533); the CRUD dialog keeps open and says so when the database refuses a write (#1531); the notifications show the
   feedback of every Ajax answer by themselves (#1528); the rich text editor takes features of the page's own, with
   menus and tools (#1228).
+- **Security**: the fields of a form are taken apart only after the request token is checked, so a refused request no
+  longer takes some forty times the memory of its body (#1674).
+- The browser's offset from UTC, as `ClientInfo` gives it, is within eighteen hours for `-32768` too, which passed the
+  limit, or panicked in a debug build (#1672).
+
+- **The rich text editor deletes no other user's file (#1661).** A user could write the address of another's image or
+  file into a text of their own, save it, open it again and take it out, which had the store delete it. A store is now
+  asked first, by the new `may_delete` of `RichTextImageStore` and `RichTextAttachmentStore`, for each file of a text
+  saved before; only those uploaded since the text was last saved go unasked. **To do:** a store that deletes files
+  implements `may_delete`, answering whether the file is the user's of the request; until it does, the files taken out
+  of texts saved before are kept.
+- **A crafted text no longer holds the server (#1662, #1663, #1675).** Cleaning the HTML of a rich text, highlighting its
+  code and reading the addresses of its Markdown take time and memory that grow with the text's length, where a text
+  within the editor's limit took seconds, or gigabytes of memory. HTML nested 512 elements deep or more, which was
+  never kept, is left out before it is parsed, its words kept.
+
+- **A table of huge spans no longer freezes the rich text editor (#1668).** When the tables of a text ask for over
+  50,000 cells more than they have, the editor takes the spans out of those that ask for too many, and keeps only the
+  content of a table whose rows still fall too far short of its widest. The server keeps a `colspan` of 1,000 and
+  a `rowspan` of 65,534 at most, as HTML does.
 
 ## 0.1.0 (2026-12-23)
 
@@ -43,7 +91,7 @@ JavaScript. Rust 1.88 or later (edition 2024). Licensed under the Apache License
   table of SQLite or PostgreSQL (#155).
 - `bails-redis`: page states and sessions in Redis, and the bus that carries pushes between servers.
 - `bails-actix`, `bails-poem`, `bails-rocket` and `bails-salvo`: mount an application in actix-web (#679), Poem (#680),
-  Rocket (#682) and Salvo (#681). `bails-rocket` needs Rust 1.95.
+  Rocket (#682) and Salvo (#681). `bails-actix` needs Rust 1.89 and `bails-rocket` 1.95.
 - `bails-crudifier`: writes the admin application of a PostgreSQL database, `cargo bails admin` (#864).
 - `antilia-widgets`, Antilia Widgets for Rust: the components of Advanced Widgets, on top of Bails (#225). It was
   `bails-widgets` until 0.1: depend on `antilia-widgets` and `use antilia_widgets::…` in its place. The core crates

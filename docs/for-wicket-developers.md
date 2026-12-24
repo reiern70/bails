@@ -1072,6 +1072,8 @@ let app = App::builder().session_listener(Live::default()).build();
   (`SessionStore::take_expired`), which `bails-axum` runs every `AppBuilder::session_sweep` when the application has
   session listeners. The memory, SQL and Redis stores tell of every end; a `SealedSessionStore` keeps the session in
   the browser, so it tells of a logout, but not of a cookie that expired or that the browser dropped.
+- A session that ended stays ended (#1660): a request that found it before, and is answered after, keeps nothing of what
+  it did to it, on any of the servers. A store of your own writes `SessionStore::replace` for it.
 - The session listeners are not `async`, and run in the request that did what they hear, once the session was
   written; what takes time goes to a task of its own. A listener's panic is caught and logged, and the others still
   hear; `stopping` past its timeout is logged and left, so a server never hangs as it stops.
@@ -2009,8 +2011,7 @@ page shows it in its own. Fluent's plurals and selectors, in the texts themselve
 development when a file changes, and in any mode with `App::reload_texts` ([above](#development-mode)). Where a Wicket
 page writes `<html lang>` itself, from `getLocale()`, Bails writes it on a page whose `<html>` has none: the request's
 language, and `dir="rtl"` for one written right to left (#252). How a `.properties` file becomes a `.ftl` one is in
-[Moving a Wicket application to Bails](migrating-from-wicket.md#texts); a tool that does it is part of
-[#35](https://github.com/reiern70/bails/issues/35), and not written yet.
+[Moving a Wicket application to Bails](migrating-from-wicket.md#texts), and `cargo bails-convert texts` does it (#35).
 
 ### Numbers, amounts and dates in the locale
 
@@ -2252,7 +2253,10 @@ Rust has no subclasses, so what Wicket does by overriding is done another way:
 - An anonymous subclass with `onClick()` is a closure: `Link::new(|state, cx| …)`.
 - An overridden `isVisible()` or `isEnabled()` is `.visible_when(…)` or `.enabled_when(…)` with a model, as the
   counter's `reset` above.
-- An overridden `onComponentTag` is `.set_attribute(…)`, `.append_attribute(…)` or `.remove_attribute(…)`.
+- An overridden `onComponentTag` is `.set_attribute(…)`, `.append_attribute(…)` or `.remove_attribute(…)`. Unlike
+  Wicket's, they write no URL that runs code (#1673), `javascript:` or `vbscript:` in an `href`, `src`, `action`,
+  `formaction` or `data`, nor a `data:` one of a script or of a frame's page: it fails the render while developing, and is
+  left out with a warning in production. Other URLs stay as given.
 - A factory method (`newLabel(id)`) is a function that returns `impl Component<S>`, or a field of a panel's struct
   filled with another component. `.with_<id>(…)` on the struct replaces one part of a ready-made panel.
 
@@ -2498,7 +2502,7 @@ Wicket Extensions' rating panel, captcha and thumbnail resource have no counterp
 - The session and the request cycle as sinks of events, as their `onEvent`: Bails' announcements reach the components,
   the page's root and the application; the lifecycle hooks of requests, pages, rendering, sessions and the application
   are `RequestListener`, `PageListener`, `ComponentListener`, `SessionListener` and `ApplicationListener` (#181).
-- Tools that convert the texts of a Wicket application, and write the skeleton of a page,
-  [#35](https://github.com/reiern70/bails/issues/35); `cargo bails-convert` converts the templates. [Moving a Wicket
-  application to Bails](migrating-from-wicket.md) does the rest by hand, page by page, with both applications side by
-  side.
+- A tool that writes the skeleton of a page from its Java class,
+  [#35](https://github.com/reiern70/bails/issues/35); `cargo bails-convert` converts the templates and the texts.
+  [Moving a Wicket application to Bails](migrating-from-wicket.md) does the rest by hand, page by page, with both
+  applications side by side.

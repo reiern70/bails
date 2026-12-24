@@ -5,8 +5,10 @@ use std::fmt;
 use std::sync::Arc;
 
 use bails::{HtmlWriter, TrustedHtml};
-use scraper::{ElementRef, Html, Node};
+use scraper::{ElementRef, Node};
 use serde::{Deserialize, Serialize};
+
+use super::parse::parse;
 
 /// Elements whose content goes with them: what runs, styles, embeds or is no text of the page.
 pub(super) const DROPPED_WITH_CONTENT: &[&str] = &[
@@ -39,7 +41,7 @@ pub(super) const DROPPED_WITH_CONTENT: &[&str] = &[
 ];
 
 /// Elements without content or end tag.
-const VOID: &[&str] = &["br", "col", "hr", "img", "input", "wbr"];
+pub(super) const VOID: &[&str] = &["br", "col", "hr", "img", "input", "wbr"];
 
 /// How deep elements nest before the deeper ones are taken away, their text kept.
 const MAX_DEPTH: usize = 128;
@@ -160,13 +162,13 @@ impl HtmlPolicy {
 
     /// Cleans `html`, a fragment of a body, telling what it took away.
     pub fn clean(&self, html: &str) -> Cleaned {
-        let fragment = Html::parse_fragment(html);
+        let parsed = parse(html);
         let mut cleaning = Cleaning {
             policy: self,
             out: HtmlWriter::with_capacity(html.len()),
-            report: CleaningReport::default(),
+            report: parsed.report,
         };
-        cleaning.children(fragment.root_element(), 0);
+        cleaning.children(parsed.html.root_element(), 0);
         Cleaned {
             html: CleanHtml(cleaning.out.into_string()),
             report: cleaning.report,

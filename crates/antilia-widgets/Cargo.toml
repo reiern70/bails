@@ -41,6 +41,7 @@ fs4.workspace = true
 futures-util = { workspace = true, features = ["alloc"] }
 rust_xlsxwriter.workspace = true
 # The rich text's HTML parsed as a browser parses it, to be cleaned by a policy (#422).
+html5ever.workspace = true
 scraper.workspace = true
 getrandom.workspace = true
 hmac.workspace = true

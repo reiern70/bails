@@ -366,6 +366,8 @@ impl BodyStream {
                     self.waiting = None;
                     let error = if crate::app::is_too_large(&*source) {
                         Error::new(ErrorKind::TooLarge, "the body is larger than a middleware's limit")
+                    } else if crate::app::is_timed_out(&*source) {
+                        Error::new(ErrorKind::TimedOut, "the server waited too long for the body")
                     } else {
                         Error::new(ErrorKind::BadRequest, "the request's body broke off")
                     };

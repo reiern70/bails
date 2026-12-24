@@ -31,7 +31,8 @@
 //! instead (#297): as it opens, as it opens again, and at a check each
 //! [heartbeat](crate::AppBuilder::push_heartbeat) interval, whatever was pushed meanwhile. Refused, it ends, and the
 //! page reloads, which is asked as any request; so a page stops getting pushes within an interval of the right being
-//! taken away, or at once with [`Pusher::end_session`]. A check reads the session as the store keeps it then, but a
+//! taken away, or at once with [`Pusher::end_session`]. A page that reads slowly is checked before it gets more of what
+//! waited for it (#1666). A check reads the session as the store keeps it then, but a
 //! session kept in the browser's cookie is the one the connection opened with, and the request's extensions too: see
 //! [Pushes](crate::access#pushes) for what that means for the rights a rule reads.
 //!

@@ -128,7 +128,8 @@ impl DataPage for Page {
                 form: Container::new(view::crud::Form {
                     film_id: antilia_widgets::Autocomplete::new(
                         lens!(Rental => film_id),
-                        antilia_widgets::crud::Lookup::new(shop_admin_shared::public::film::RECORDS, shop_admin_shared::public::film::label),
+                        antilia_widgets::crud::Lookup::new(shop_admin_shared::public::film::RECORDS, shop_admin_shared::public::film::label)
+                            .read_when(|_| shop_admin_shared::access::reads("/public/film")),
                     ).required(),
                     rented_at: antilia_widgets::ZonedDatePicker::new(lens!(Rental => rented_at), |_: &Rental| shop_admin_shared::zone()).required(),
                     returned_at: antilia_widgets::ZonedDatePicker::new(lens!(Rental => returned_at), |_: &Rental| shop_admin_shared::zone()),
@@ -272,7 +273,9 @@ pub mod by_film_id {
                 && let Ok(key) = of.parse::<i32>()
                 && let Some(row) = shop_admin_shared::public::film::RECORDS.row(&key, cx).await?
             {
-                state.master = Some(Reference::new(of, shop_admin_shared::public::film::label(&row)));
+                // Who may not read the row sees its key.
+                let label = if shop_admin_shared::access::reads("/public/film") { shop_admin_shared::public::film::label(&row) } else { of.clone() };
+                state.master = Some(Reference::new(of, label));
             }
             Ok(state)
         }

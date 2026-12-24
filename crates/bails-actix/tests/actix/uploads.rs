@@ -196,3 +196,49 @@ async fn a_server_built_with_continue_on_read_never_asks_for_a_body_it_refuses()
     let sent = browser.send(Request::post("/hook"), vec![b'x'; 10]).await;
     assert_eq!(sent.text(), "10 bytes");
 }
+
+/// Everything the server answers on one connection to a chunked `POST` to `/hook` whose body is `chunks`, with a `GET`
+/// right behind it, until it closes the connection or stays quiet for two seconds.
+async fn chunked_then_get(address: SocketAddr, chunks: &str) -> String {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    let sent = format!(
+        "POST /hook HTTP/1.1\r\nHost: {address}\r\nTransfer-Encoding: chunked\r\n\r\n{chunks}GET /behind HTTP/1.1\r\n\
+         Host: {address}\r\n\r\n"
+    );
+    stream.write_all(sent.as_bytes()).await.unwrap();
+    let mut answered = Vec::new();
+    let mut buffer = [0u8; 4096];
+    while let Ok(Ok(read)) = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut buffer)).await {
+        if read == 0 {
+            break;
+        }
+        answered.extend_from_slice(&buffer[..read]);
+    }
+    String::from_utf8_lossy(&answered).into_owned()
+}
+
+/// The end of a chunked body is where a proxy in front of the server sees it, or the body is refused with all behind
+/// it: no request is smuggled past the proxy (#1676).
+#[actix_web::test]
+async fn a_malformed_chunked_body_is_refused_with_the_request_behind_it() {
+    let address = serve_uploads();
+
+    let whole = chunked_then_get(address, "3\r\nabc\r\n0\r\n\r\n").await;
+    assert_eq!(whole.matches("HTTP/1.1 ").count(), 2, "{whole}");
+    assert!(whole.starts_with("HTTP/1.1 200 "), "{whole}");
+
+    for chunks in [
+        // A quoted extension that never ends.
+        "3\r\nabc\r\n0;x=\"\r\n\r\n",
+        // A bare line feed in the trailers.
+        "3\r\nabc\r\n0\r\nX\n",
+    ] {
+        let answered = chunked_then_get(address, chunks).await;
+        // Refused with 400 or by closing the connection, as actix-http finds the error before or after the answer began.
+        assert!(answered.matches("HTTP/1.1 ").count() <= 1, "{chunks:?}: {answered}");
+        assert!(
+            answered.is_empty() || answered.starts_with("HTTP/1.1 400 "),
+            "{chunks:?}: {answered}"
+        );
+    }
+}

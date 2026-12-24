@@ -19,11 +19,11 @@ behind one address while the pages move.
 10. [The tests](#10-the-tests)
 11. [Checklist for each page](#checklist-for-each-page)
 
-What Bails has a tool for today is step 3. Tools for the texts and for the skeleton of each page are part of
+What Bails has a tool for today is steps 3 and 4. A tool for the skeleton of each page is part of
 [#35](https://github.com/reiern70/bails/issues/35).
 
 The Rust of this page is one program, which CI compiles and runs as doc tests (`examples/guide`), and CI runs the
-converter on the Wicket templates shown and compares what it writes.
+converter on the Wicket templates and texts shown and compares what it writes.
 
 ## 1. Take stock
 
@@ -35,9 +35,10 @@ grep -rlE "extends (WebPage|BasePage)" src/main/java               # the pages
 grep -rlE "extends (Panel|Border|FormComponentPanel)" src/main/java
 grep -rhoE "extends [A-Z][A-Za-z]*(Behavior|Validator|Converter|Model)\b" src/main/java | sort | uniq -c
 cargo bails-convert templates src/main/java src/main/resources     # what the templates leave to do; writes nothing
+cargo bails-convert texts src/main/java src/main/resources         # and the texts
 ```
 
-The last is the command of step 3. Look up each thing found in the table
+The last two are the commands of steps 3 and 4. Look up each thing found in the table
 [At a glance](for-wicket-developers.md#at-a-glance), and first of all in
 [What has no equivalent](for-wicket-developers.md#what-has-no-equivalent-and-why). Then start with the layout and the
 panels the most pages use, go on with a simple page, and leave the sign-in for last.
@@ -206,9 +207,10 @@ The whole table of what becomes what is in [Templates](migrating-from-wicket.md#
 
 ## 4. Convert the texts
 
-By hand for now, with the rules of [Texts](migrating-from-wicket.md#texts). `TicketPage.properties`:
+The help desk's are two files:
 
 ```properties
+# com/acme/helpdesk/TicketPage.properties
 page.title=A ticket
 form.subject=Subject
 form.subject.Required=Say what it is about.
@@ -217,7 +219,21 @@ save=Save
 saved=The ticket «${subject}» was saved.
 ```
 
-becomes a file named after the template:
+```properties
+# com/acme/helpdesk/TicketsPage.properties
+page.title=Open tickets
+close=Close
+```
+
+The same converter turns them into Fluent, given the same folders, so that it names each file after its template:
+
+```sh
+cargo bails-convert texts ../helpdesk-wicket/src/main/java --out texts
+```
+
+```text
+Wrote 2 files of texts into texts, 2 of them with nothing left to do; 8 texts in all.
+```
 
 ```ftl
 # texts/en/ticket.ftl
@@ -229,8 +245,6 @@ save = Save
 saved = The ticket «{ $subject }» was saved.
 ```
 
-And `TicketsPage.properties`:
-
 ```ftl
 # texts/en/tickets.ftl
 page-title = Open tickets
@@ -240,7 +254,23 @@ close = Close
 - The keys are looked up from the component outwards, as in Wicket, so `form-subject-required` is the message of the
   field `subject` in the form `form`.
 - The layout's `page.title` is each page's own: a page finds its texts first, then the layout's.
-- Another language is another folder, `texts/es/ticket.ftl` for `TicketPage_es.properties`.
+- Another language is another folder, `texts/es/ticket.ftl` for `TicketPage_es.properties`. The files that name no
+  language are taken for English; `--language es` says another.
+- The texts of the application class are `texts/en.ftl`.
+
+It lists what it leaves to you as it does for the templates. Most often:
+
+| It says | Do |
+|---|---|
+| `{0}` is `$arg0` | Name the argument for what it is, `$count`, in each language and in the code's `Args` |
+| `${address.city}` is `$address-city` | Give the text an argument of that name in the code: Bails reads no property of a model |
+| A `ChoiceFormat` is a selector in Fluent | Write the [selector](for-wicket-developers.md#texts-properties-and-fluent). Until then the text shows the format as it was |
+| `{0,number,#.#}` is `$arg0` without its format | Write [`NUMBER` or `DATETIME`](for-wicket-developers.md#numbers-amounts-and-dates-in-the-locale) with its options |
+| A text holds no markup in Bails | Put the tags in the template, with a text for each part |
+| `a.b` is `a-b` in Bails, and so is `a-b` | Rename one of the two, in the template and the code too |
+| Its class has no template | Move the texts to the templates that show them, or to the application's |
+
+The whole table of what becomes what is in [Texts](migrating-from-wicket.md#texts).
 
 ## 5. Bring the services
 
@@ -617,7 +647,8 @@ async fn a_url_of_no_ticket_is_refused() {
 ## Checklist for each page
 
 1. Its template is converted, and every line the converter wrote about it is dealt with.
-2. Its texts are in `texts/<language>/`, in each language the application has.
+2. Its texts are converted to `texts/<language>/`, in each language the application has, and every line about them is
+   dealt with.
 3. `Params` holds what it read from `PageParameters`, and it is mounted at the same URL.
 4. It is a `DataPage` if it showed a `LoadableDetachableModel`, else a `Page`. Its `State` holds only what the user is
    doing: no service, and no data that others change.

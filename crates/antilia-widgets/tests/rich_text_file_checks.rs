@@ -49,6 +49,10 @@ impl RichTextImageStore for Images {
         Ok(())
     }
 
+    fn may_delete(&self, _url: &str) -> io::Result<bool> {
+        Ok(true)
+    }
+
     fn find_permanent(&self, _query: &str, _max: usize) -> io::Result<Vec<RichTextStoredImage>> {
         Ok((0..9)
             .map(|n| RichTextStoredImage {

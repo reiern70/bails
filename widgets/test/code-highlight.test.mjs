@@ -30,6 +30,16 @@ test('the pieces hold the whole text, none empty, none next to one of its class'
 	}
 });
 
+test('links not closed are searched for once', () => {
+	const from = performance.now();
+	for (const piece of ['[', '[](', '[a']) {
+		const text = piece.repeat(1_000_000);
+		assert.deepEqual(highlight('markdown', text), [['', text]]);
+	}
+	assert.deepEqual(highlight('markdown', '[[a](b) [c](d [e'), [['tok-string2', '[[a](b)'], ['', ' [c](d [e']]);
+	assert.ok(performance.now() - from < 60_000);
+});
+
 test('the fixture has a text in each language highlighted', () => {
 	for (const language of HIGHLIGHTED) {
 		assert.ok(fixture.cases.some((each) => each.language === language), language);

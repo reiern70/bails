@@ -50,7 +50,9 @@ cargo add tokio --features macros,net,rt-multi-thread
 cargo add --dev bails-test
 ```
 
-The [tutorial](docs/tutorial.md) goes on from there, from a first page to a small CRUD application on SQLite.
+The [tutorial](docs/tutorial.md) goes on from there, from a first page to a small CRUD application on SQLite, and
+[the guide](docs/README.md) has the rest, by where you come from. `mdbook serve --open` shows it as one site, with a
+search ([mdBook](https://rust-lang.github.io/mdBook/), 0.5.4).
 
 `main` is ahead of 0.1.0; [the changelog](CHANGELOG.md) says what is not released yet. To use it, depend on the
 repository: `bails = { git = "https://github.com/reiern70/bails" }`, and the same for each other crate of Bails.
@@ -146,14 +148,15 @@ On top of the core, and apart from it:
   English, German, Spanish and French. The core crates never depend on it nor name it; CI checks that they do not
   (`scripts/check-layers.sh`).
 - `bails-crudifier`: Crudifier, the command `cargo bails admin`, which writes the admin application of a database.
-- `bails-convert`: the command `cargo bails-convert`, which converts the templates of a Wicket application
-  ([its README](crates/bails-convert/README.md)).
+- `bails-convert`: the command `cargo bails-convert`, which converts the templates and the texts of a Wicket
+  application ([its README](crates/bails-convert/README.md)).
 
 The JavaScript client's TypeScript sources and tests are in [`client/`](client/). Its build is committed as
 `crates/bails/assets/client.js`, so building Bails needs no Node. The same holds for the browser side of the widgets,
 in [`widgets/`](widgets/), whose build is committed in `crates/antilia-widgets/assets/`.
 
-The minimum supported Rust version is 1.88 (edition 2024); CI builds on it. `bails-rocket` alone needs 1.95.
+The minimum supported Rust version is 1.88 (edition 2024); CI builds on it. `bails-actix` needs 1.89 and
+`bails-rocket` 1.95.
 
 ```sh
 cargo fmt --all --check
