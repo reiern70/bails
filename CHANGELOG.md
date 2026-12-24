@@ -34,6 +34,13 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   feedback of every Ajax answer by themselves (#1528); the rich text editor takes features of the page's own, with
   menus and tools (#1228).
 
+- **The rich text editor deletes no other user's file (#1661).** A user could write the address of another's image or
+  file into a text of their own, save it, open it again and take it out, which had the store delete it. A store is now
+  asked first, by the new `may_delete` of `RichTextImageStore` and `RichTextAttachmentStore`, for each file of a text
+  saved before; only those uploaded since the text was last saved go unasked. **To do:** a store that deletes files
+  implements `may_delete`, answering whether the file is the user's of the request; until it does, the files taken out
+  of texts saved before are kept.
+
 ## 0.1.0 (2026-12-23)
 
 The first release of Bails, a server-side component framework for Rust built on the ideas of Apache Wicket: plain HTML
