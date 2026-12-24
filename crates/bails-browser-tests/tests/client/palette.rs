@@ -7,6 +7,7 @@
 use antilia_widgets::{Palette, PaletteMatch, PaletteMatcher, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::asset::Asset;
+use bails::form::{ChoiceRenderer, DisplayChoices, TagAttributes};
 use bails::{
     App, Button, Component, ComponentExt, Form, Label, Mode, Page, PageContext, Result, Texts, lens, template,
 };
@@ -97,6 +98,12 @@ impl Page for PalettePage {
             said: Label::new(|choices: &Choices| choices.said.clone()).with_markup_id(),
             form: Form::new(palette_view::Form {
                 colors: Palette::new(lens!(Choices => colors), colors)
+                    .renderer(DisplayChoices.with_attributes(|color: &String| {
+                        TagAttributes::new()
+                            .class(format!("color {}", color.to_lowercase()))
+                            .attribute("title", format!("The color <{color}>"))
+                            .attribute("data-color", color.clone())
+                    }))
                     .disabled_choices(|color: &String| color == "Black")
                     .on_update("change", |choices: &mut Choices, cx| {
                         choices.said = format!("colors {}", choices.colors.join(", "));
@@ -227,6 +234,16 @@ async fn the_buttons_a_double_click_and_the_keys_move_the_choices_and_the_server
     said(&tab, "colors Green, Yellow").await;
     assert_eq!(rows(&tab, "form:colors", "selected").await, ["Green", "Yellow"]);
     assert_eq!(rows(&tab, "form:colors", "available").await, ["Red", "Blue", "Black"]);
+
+    // The row the module drew has the classes and the title of its option, as those the server drew.
+    let drawn: Vec<String> = tab
+        .eval(&format!(
+            "(() => {{ const row = document.querySelector({:?}); \
+             return [String(row.matches('.color.yellow')), row.title, String(row.hasAttribute('data-color'))]; }})()",
+            row("form:colors", "selected", "Yellow")
+        ))
+        .await;
+    assert_eq!(drawn, ["true", "The color <Yellow>", "false"]);
 
     // A double click moves a row at once.
     tab.double_click(&row("form:colors", "selected", "Green")).await;

@@ -54,7 +54,7 @@ use std::marker::PhantomData;
 
 use bails::form::{
     ChoiceKey, ChoiceRenderer, DisabledValues, DisabledWhen, DisplayChoices, Field, FormPart, NeverDisabled,
-    TextChoices, ValidationError,
+    TagAttributes, TextChoices, ValidationError,
 };
 use bails::markup::{Element, ElementKind};
 use bails::{
@@ -274,6 +274,7 @@ impl<M, R, G, D> Choices<M, R, G, D> {
             .map(|choice| Entry {
                 value: self.renderer.value(choice),
                 label: self.renderer.label(choice, cx),
+                attributes: self.renderer.attributes(choice, cx),
                 group: self.groups.group(choice, cx),
                 disabled: self.disabled.is_disabled(state, choice),
             })
@@ -307,7 +308,7 @@ impl<M, R, G, D> Choices<M, R, G, D> {
         }
         cx.open_tag(&WRAPPER);
 
-        let content = select_options(&entries, &selected);
+        let content = select_options(&entries, &selected)?;
         let control = Control {
             name,
             required: self.required,
@@ -356,6 +357,7 @@ pub(crate) fn write_choice(
         .map(|(value, label)| Entry {
             value: value.clone(),
             label: label.clone(),
+            attributes: TagAttributes::new(),
             group: None,
             disabled: false,
         })
@@ -378,7 +380,7 @@ pub(crate) fn write_choice(
         out.markup(" disabled");
     }
     out.markup(">");
-    out.trusted(&TrustedHtml::trust(select_options(&entries, &shown)));
+    out.trusted(&TrustedHtml::trust(select_options(&entries, &shown)?));
     out.markup("</select>");
     let drawn = Drawn {
         id: &control,
@@ -397,16 +399,18 @@ pub(crate) fn write_choice(
     Ok(())
 }
 
-/// A choice as the drop-down writes it: its option's value, its label, its group, and whether it is disabled.
+/// A choice as the drop-down writes it: its option's value, its label, its attributes, its group, and whether it is
+/// disabled.
 struct Entry {
     value: String,
     label: String,
+    attributes: TagAttributes,
     group: Option<String>,
     disabled: bool,
 }
 
 /// The `<option>`s of the `<select>`, in `<optgroup>`s by their groups, those `selected` so.
-fn select_options(entries: &[Entry], selected: &[bool]) -> String {
+fn select_options(entries: &[Entry], selected: &[bool]) -> Result<String> {
     let mut out = HtmlWriter::new();
     let mut group: Option<&str> = None;
     for (entry, selected) in entries.iter().zip(selected) {
@@ -430,6 +434,7 @@ fn select_options(entries: &[Entry], selected: &[bool]) -> String {
         if entry.disabled {
             out.markup(" disabled");
         }
+        entry.attributes.write_option(&mut out)?;
         out.markup(">");
         out.text(&entry.label);
         out.markup("</option>");
@@ -437,7 +442,7 @@ fn select_options(entries: &[Entry], selected: &[bool]) -> String {
     if group.is_some() {
         out.markup("</optgroup>");
     }
-    out.into_string()
+    Ok(out.into_string())
 }
 
 /// What the server draws of the drop-down after its `<select>`: the button, the list, and the parts the module copies.
@@ -667,14 +672,12 @@ impl Drawn<'_> {
     /// The list's option of the choice at `at`.
     fn option(&self, out: &mut HtmlWriter, at: usize, entry: &Entry) {
         out.markup("<li");
-        if entry.value.is_empty() {
-            out.attribute(
-                "class",
-                &self.classes(&[Part::DROPDOWN_OPTION, Part::DROPDOWN_OPTION_NONE]),
-            );
+        let class = if entry.value.is_empty() {
+            self.classes(&[Part::DROPDOWN_OPTION, Part::DROPDOWN_OPTION_NONE])
         } else {
-            out.attribute("class", &self.classes(&[Part::DROPDOWN_OPTION]));
-        }
+            self.classes(&[Part::DROPDOWN_OPTION])
+        };
+        entry.attributes.write_shown(&class, out);
         out.attribute("id", &format!("{}-option-{at}", self.id));
         out.markup(" role=\"option\"");
         out.attribute("data-index", &at.to_string());
@@ -785,7 +788,8 @@ impl<L, M, K> Dropdown<L, M, DisplayChoices, NoGroups, NeverDisabled, K> {
 }
 
 impl<L, M, R, G, D, K> Dropdown<L, M, R, G, D, K> {
-    /// The same drop-down, its choices shown by `renderer`: their options' values and labels.
+    /// The same drop-down, its choices shown by `renderer`: their options' values, labels and attributes, whose classes,
+    /// `title`, `lang` and `dir` the options of the list have too.
     pub fn renderer<R2>(self, renderer: R2) -> Dropdown<L, M, R2, G, D, K> {
         let Choices {
             choices,
@@ -1004,7 +1008,8 @@ impl<L, M, K> MultiDropdown<L, M, DisplayChoices, NoGroups, NeverDisabled, K> {
 }
 
 impl<L, M, R, G, D, K> MultiDropdown<L, M, R, G, D, K> {
-    /// The same drop-down, its choices shown by `renderer`: their options' values and labels.
+    /// The same drop-down, its choices shown by `renderer`: their options' values, labels and attributes, whose classes,
+    /// `title`, `lang` and `dir` the options of the list have too.
     pub fn renderer<R2>(self, renderer: R2) -> MultiDropdown<L, M, R2, G, D, K> {
         let Choices {
             choices,

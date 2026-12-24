@@ -30,6 +30,7 @@ var paletteMatchers = {
   end: (label2, text) => label2.toLowerCase().endsWith(text.toLowerCase()) ? [[label2.length - text.length, label2.length]] : null,
   words
 };
+var SHOWN = ["title", "lang", "dir"];
 var states = /* @__PURE__ */ new WeakMap();
 var started = /* @__PURE__ */ new WeakMap();
 function stateOf(root) {
@@ -143,6 +144,13 @@ function newItem(parts, list, option, index, state, side) {
   const item = parts.template.content.querySelector("li.antilia-palette-item").cloneNode(true);
   item.id = `${list.id}-${index}`;
   item.setAttribute("data-value", option.value);
+  item.classList.add(...option.classList);
+  for (const name of SHOWN) {
+    const value = option.getAttribute(name);
+    if (value !== null) {
+      item.setAttribute(name, value);
+    }
+  }
   const number = item.querySelector(":scope > .antilia-palette-number");
   if (number) {
     number.textContent = `${index + 1}.`;

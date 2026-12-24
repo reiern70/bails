@@ -842,7 +842,7 @@ pub trait ChoiceRenderer<T>: Send + Sync {
 }
 
 /// The `<option>` of a choice.
-const OPTION: Tag = Tag {
+pub(super) const OPTION: Tag = Tag {
     what: "a choice's option",
     element: "option",
     written: &WRITTEN,
@@ -1160,7 +1160,7 @@ pub(super) fn render_select<T, R: ChoiceRenderer<T>>(
         if disabled.contains(value) {
             out.markup(" disabled");
         }
-        attributes.write(&OPTION, None, out)?;
+        attributes.write_option(out)?;
         out.markup(">");
         out.text(label);
         out.markup("</option>");
