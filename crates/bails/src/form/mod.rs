@@ -956,7 +956,15 @@ impl<S, C: Children<S>> Component<S> for Form<S, C> {
     }
 
     fn is_deaf(&self) -> bool {
-        <C as Children<S>>::all_deaf()
+        <C as Children<S>>::are_deaf(&self.children)
+    }
+
+    fn loadless() -> bool {
+        <C as Children<S>>::all_loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        <C as Children<S>>::all_loadless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
@@ -1341,6 +1349,14 @@ where
 
     fn is_deaf(&self) -> bool {
         <C as Children<S>>::all_deaf()
+    }
+
+    fn loadless() -> bool {
+        <C as Children<S>>::all_loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        <C as Children<S>>::all_loadless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {

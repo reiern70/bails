@@ -241,6 +241,14 @@ where
         self.editor.is_deaf()
     }
 
+    fn loadless() -> bool {
+        C::loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        self.editor.is_loadless()
+    }
+
     fn carries(&self, handle: crate::Handle) -> bool {
         self.editor.carries(handle)
     }

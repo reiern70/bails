@@ -497,7 +497,7 @@ impl Announcements {
         Ok(next)
     }
 
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.queue.is_empty() && self.refused.is_none()
     }
 }
