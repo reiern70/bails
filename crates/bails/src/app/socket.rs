@@ -18,7 +18,7 @@ use http::{Extensions, HeaderMap, HeaderValue, Method, Request, Response, Status
 use http_body_util::{BodyExt, Limited};
 use serde::Deserialize;
 
-use super::push::{Connection, Entry, Pulse, Pulsed, plain};
+use super::push::{Connection, Entry, Pulse, plain};
 use super::routes::{EVENT_PARAM, RESOURCE_PARAM};
 use super::{Inner, errors, security};
 use crate::ajax::{AJAX_HEADER, ERROR_PAGE_HEADER, PROTOCOL_VERSION, TOKEN_FIELD};
@@ -168,7 +168,12 @@ impl Socket {
             if self.finished {
                 return Poll::Ready(None);
             }
-            if self.ending.is_none() {
+            let checked = self.pulse.poll_check(cx, &self.headers, &self.extensions);
+            if let Poll::Ready(Some(pulsed)) = &checked {
+                // The connection ends, or closes: what it sends last, if anything, comes next.
+                self.connection.pulsed(pulsed);
+            }
+            if self.ending.is_none() && checked.is_ready() {
                 match self.connection.poll_next(cx) {
                     Poll::Ready(Some(entry)) if entry.pushed.push.end && self.handling.is_some() => {
                         self.ending = Some(entry);
@@ -184,12 +189,7 @@ impl Socket {
                     Poll::Pending => {}
                 }
             }
-            match self.pulse.poll(cx, &self.headers, &self.extensions) {
-                Poll::Ready(Pulsed::Beat) => return Poll::Ready(Some(Outgoing::Ping)),
-                // The connection ends, or closes: what it sends last, if anything, comes next.
-                Poll::Ready(pulsed) => self.connection.pulsed(&pulsed),
-                Poll::Pending => return Poll::Pending,
-            }
+            return self.pulse.poll(cx).map(|()| Some(Outgoing::Ping));
         }
     }
 

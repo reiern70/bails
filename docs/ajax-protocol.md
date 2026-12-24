@@ -979,7 +979,8 @@ store failed, so the page tries later.
 
 The access rule is asked about the connection as it opens, and again at a fixed interval, the heartbeat's, whatever
 was pushed meanwhile (#297). When it refuses a connection that is open, the server sends a last push that reloads the
-page and ends the connection, without an id, and drops what waited:
+page and ends the connection, without an id, and drops what waited. While a check is on its way nothing is pushed, so
+a page that reads slowly gets nothing that waited for it once its right is gone (#1666):
 
 ```json
 { "v": 1, "reload": true, "end": true }

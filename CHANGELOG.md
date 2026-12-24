@@ -10,6 +10,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Unreleased
 
+- **Security**: a page that reads its pushes slower than they come is checked at each heartbeat interval too (#1666). As
+  long as something waited for it, the access rule was not asked again, so it kept getting pushes after its right was
+  taken away or its session ended. While a check is on its way, what waits stays; a session that is gone gets nothing of
+  it.
 - `bails-convert`: the command `cargo bails-convert templates` converts the HTML templates of a Wicket application, and
   lists what is left to do by hand (#35). `docs/converting-an-application.md` converts a small application with it, step
   by step.
