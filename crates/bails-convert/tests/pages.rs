@@ -361,7 +361,7 @@ fn the_skeleton_of_the_document_is_the_one_written() {
     let said = folder.pages(Some("src")).unwrap().join("\n") + "\n";
     let said = said.replace("java/com", "../helpdesk-wicket/src/main/java/com");
     assert!(document.contains(&format!("```text\n{said}```")), "{said}");
-    let shown = blocks("rust,ignore\nimpl Page for ");
+    let shown = blocks("rust,ignore,generated\nimpl Page for ");
     assert_eq!(shown.len(), 1);
     let written = folder.read("src/ticket.rs");
     assert!(written.ends_with(&format!("impl Page for {}", shown[0])), "{written}");

@@ -295,7 +295,7 @@ pub mod tickets;
 
 This is the page of `src/ticket.rs`, whose Java class is in [step 9](#9-a-page-with-a-form):
 
-```rust,ignore
+```rust,ignore,generated
 impl Page for TicketPage {
     type Params = TicketParams;
     type State = TicketState;
