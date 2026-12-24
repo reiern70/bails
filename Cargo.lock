@@ -2414,6 +2414,7 @@ dependencies = [
  "axum",
  "bails",
  "bails-axum",
+ "bails-convert",
  "bails-test",
  "base64 0.23.1",
  "hmac 0.13.0",

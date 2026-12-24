@@ -12,7 +12,8 @@ links to its source, where the whole of it is. `// …` marks what was left out.
 Bails is early: its first version, 0.1.0, is on crates.io, and its interfaces still change. Where something Wicket has is still
 missing, the guide says so and links its issue. [Who Bails is for](audience.md) and [the comparison](comparison.md)
 say where it stands; [Benchmarks](benchmarks.md) measures one page written in both. [Moving a Wicket application to
-Bails](migrating-from-wicket.md) is about the move itself, one page at a time.
+Bails](migrating-from-wicket.md) is about the move itself, one page at a time, and [Converting a Wicket application, step
+by step](converting-an-application.md) does it with a small one.
 
 Bails is the core, as Wicket is. The components of Advanced Widgets, its `ui-components` for Wicket, are a layer on
 top of it: Antilia Widgets for Rust, the crate `antilia-widgets` (#225), which this guide names where one of them is

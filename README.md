@@ -15,7 +15,8 @@ over plain HTTP, a headless tester, and no inline JavaScript, so pages work unde
 developers](docs/for-wicket-developers.md) maps each Wicket idea to Bails, and [Bails and Apache
 Wicket](docs/comparison.md) compares the two, with where Bails is worse. [Reusing
 components](docs/reusing-components.md) shows how a ready-made panel or component is changed in part, and [Moving a
-Wicket application to Bails](docs/migrating-from-wicket.md) how the two run side by side while pages move.
+Wicket application to Bails](docs/migrating-from-wicket.md) how the two run side by side while pages move. [Converting a
+Wicket application, step by step](docs/converting-an-application.md) converts a small one whole.
 
 ## What is here
 

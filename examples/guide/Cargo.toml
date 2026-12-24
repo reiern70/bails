@@ -13,6 +13,7 @@ publish.workspace = true
 axum.workspace = true
 bails.workspace = true
 bails-axum.workspace = true
+bails-convert = { path = "../../crates/bails-convert" }
 bails-test.workspace = true
 base64.workspace = true
 hmac.workspace = true

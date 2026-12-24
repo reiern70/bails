@@ -11,7 +11,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 ## Unreleased
 
 - `bails-convert`: the command `cargo bails-convert templates` converts the HTML templates of a Wicket application, and
-  lists what is left to do by hand (#35).
+  lists what is left to do by hand (#35). `docs/converting-an-application.md` converts a small application with it, step
+  by step.
 - **Crudifier** reads MySQL and MariaDB (#1253) and SQLite (#1252) besides PostgreSQL.
 - **Antilia Widgets**: `TabsAt`, `DesktopAt`, `CodeEditorAt`, `RichTextEditorAt` and `SplitPanelAt` take a `Handle`
   (#1524, #1533); the CRUD dialog keeps open and says so when the database refuses a write (#1531); the notifications show the

@@ -4,9 +4,11 @@ A Wicket application can move to Bails one page at a time. Both applications run
 which sends the pages already moved to Bails and everything else to Wicket. The users see one site, and signed in once
 they are signed in on both.
 
-[Bails for Wicket developers](for-wicket-developers.md) maps each Wicket idea to Bails; this page is about the move
-itself. A command [converts the templates](#templates); no tool converts texts or pages yet
-([#35](https://github.com/reiern70/bails/issues/35)), and the tables below say how to do it by hand.
+[Bails for Wicket developers](for-wicket-developers.md) maps each Wicket idea to Bails, and [Converting a Wicket
+application, step by step](converting-an-application.md) converts a small one whole, from its templates to its tests:
+start there to see what the work is like. This page is about moving a large one while it runs. A command [converts the
+templates](#templates); no tool converts texts or pages yet ([#35](https://github.com/reiern70/bails/issues/35)), and
+the tables below say how to do it by hand.
 
 1. [Choose the order](#the-order)
 2. [Put both applications behind one proxy](#side-by-side)
