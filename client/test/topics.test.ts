@@ -436,6 +436,7 @@ describe('an Ajax call', () => {
 
 		expect(environment.assign).toHaveBeenCalledWith('/elsewhere');
 		expect(told).toEqual([
+			'/ajax/call/dropped click /p?e=other.click "leave"',
 			'/ajax/call/done click /p?e=other.click',
 			'/ajax/call/success click /p?e=go.click {"v":1,"redirect":"/elsewhere"} 200',
 			'/ajax/call/complete click /p?e=go.click 200',
@@ -532,5 +533,143 @@ describe('the names before the topics', () => {
 
 		expect(heard).toEqual(['removing a', 'added b', 'topic b']);
 		expect(() => bails.onNodeAdded('no' as never)).toThrow('Bails: a listener of the elements added is a function');
+	});
+});
+
+describe('a call that waits or never goes (#1608)', () => {
+	/** Notes who waits, who is dropped and who is done, by its component. */
+	function hearWaits(): void {
+		const who = (attrs: Attributes): string => String(/e=(\w+)/.exec(attrs.u)?.[1]);
+		bails.Event.subscribe(Topic.AJAX_CALL_QUEUED, (_event, attrs: Attributes, channel: string) => void told.push(`queued ${who(attrs)} "${channel}"`));
+		bails.Event.subscribe(Topic.AJAX_CALL_DROPPED, (_event, attrs: Attributes, reason: string) => void told.push(`dropped ${who(attrs)} ${reason}`));
+		bails.Event.subscribe(Topic.AJAX_CALL_DONE, (_event, attrs: Attributes) => void told.push(`done ${who(attrs)}`));
+	}
+
+	function link(name: string, attributes?: object): string {
+		const ajax = attributes ? ` data-bails-ajax='${JSON.stringify({ click: attributes })}'` : '';
+		return `<a id="${name}" href="#" data-bails-on-click="/p?e=${name}.click"${ajax}>${name}</a>`;
+	}
+
+	async function answer(n: number, body: unknown = { v: 1 }): Promise<void> {
+		server.requests[n].answer(json(body));
+		await settle();
+	}
+
+	test('has the names of Wicket\'s topics', () => {
+		expect(Topic.AJAX_CALL_QUEUED).toBe('/ajax/call/queued');
+		expect(Topic.AJAX_CALL_DROPPED).toBe('/ajax/call/dropped');
+	});
+
+	test('waits with its channel, and one that goes at once does not wait', async () => {
+		page(link('a') + link('b') + link('c', { ch: 'save|queue' }));
+		hearWaits();
+
+		click('#a');
+		expect(told).toEqual([]);
+		click('#b');
+		click('#c');
+		expect(told).toEqual(['queued b ""', 'queued c "save"']);
+		await answer(0);
+		await answer(1);
+		await answer(2);
+		expect(told.slice(2)).toEqual(['done a', 'done b', 'done c']);
+	});
+
+	test('is dropped by a newer one of a drop channel, or by an active channel, then done', async () => {
+		page(link('a') + link('b', { ch: 'x|drop' }) + link('c', { ch: 'x|drop' }) + link('d', { ch: 'x|active' }));
+		hearWaits();
+
+		click('#a');
+		click('#b');
+		click('#c');
+		click('#d');
+		expect(told).toEqual(['queued b "x"', 'dropped b drop', 'done b', 'queued c "x"', 'dropped d active', 'done d']);
+		await answer(0);
+		await answer(1);
+	});
+
+	test('is dropped by a newer event while its throttle holds it, with no done, as it had no init', async () => {
+		page(link('a', { tr: { d: 100 } }));
+		hearWaits();
+
+		click('#a');
+		click('#a');
+		expect(told).toEqual(['dropped a throttle']);
+		await vi.advanceTimersByTimeAsync(100);
+		await answer(0);
+		expect(told).toEqual(['dropped a throttle', 'done a']);
+	});
+
+	test('is dropped by a newer input of its control, which waits in its place', async () => {
+		page(link('a') + '<input id="n" name="n" data-bails-on-input="/p?e=n.input">');
+		hearWaits();
+		const input = document.querySelector('#n')!;
+
+		click('#a');
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		expect(told).toEqual(['queued n ""', 'dropped n newer', 'done n', 'queued n ""']);
+		await answer(0);
+		await answer(1);
+	});
+
+	test('is dropped when the one before it fails', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(link('a') + link('b'));
+		hearWaits();
+
+		click('#a');
+		click('#b');
+		server.requests[0].answer(new Response('', { status: 500 }));
+		await settle();
+		expect(told).toEqual(['queued b ""', 'done a', 'dropped b failure', 'done b']);
+	});
+
+	test('is dropped as the page goes away, in the queue or held by its throttle', async () => {
+		page(link('a') + link('b') + link('c', { tr: { d: 100 } }));
+		hearWaits();
+
+		click('#a');
+		click('#b');
+		click('#c');
+		await answer(0, { v: 1, redirect: '/elsewhere' });
+		expect(told).toEqual(['queued b ""', 'dropped b leave', 'done b', 'dropped c leave', 'done a']);
+	});
+
+	test('is dropped when its timer left the page while it waited', async () => {
+		page(link('a') + '<p id="t" data-bails-on-timer="/p?e=t.timer" data-bails-timer="1000"></p>');
+		stop();
+		stop = client.listen();
+		hearWaits();
+
+		click('#a');
+		await vi.advanceTimersByTimeAsync(1000);
+		await answer(0, { v: 1, updates: [{ id: 't', html: '<p id="t"></p>' }] });
+		expect(told).toEqual(['queued t ""', 'done a', 'dropped t gone', 'done t']);
+		expect(server.requests).toHaveLength(1);
+	});
+
+	test('cancelled by a precondition is done, not dropped', () => {
+		page(link('a'));
+		hearWaits();
+		bails.Event.subscribe(Topic.AJAX_CALL_PRECONDITION, () => false);
+
+		click('#a');
+		expect(told).toEqual(['done a']);
+	});
+
+	test('runs the handlers of its element\'s listeners', async () => {
+		page(link('a') + link('b', { ch: 'x|drop' }).replace('<a ', '<a data-bails-call-listeners="wait" '));
+		bails.ajaxCallListener('wait', {
+			queued: (_attrs, channel) => void told.push(`queued ${channel}`),
+			dropped: (_attrs, reason) => void told.push(`dropped ${reason}`)
+		});
+
+		click('#a');
+		click('#b');
+		click('#b');
+		expect(told).toEqual(['queued x', 'dropped drop', 'queued x']);
+		await answer(0);
+		await answer(1);
 	});
 });

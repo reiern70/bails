@@ -121,8 +121,9 @@ describe('a blob', () => {
 		expect(name).toBe('Año.csv');
 		expect(await blob.text()).toBe('1,10\n2,20');
 
-		// The download's topics come between the call's after and its success; the click that waits has had its init.
-		const names = topics.map(([name]) => name).filter((name) => name !== Topic.AJAX_CALL_INIT);
+		// The download's topics come between the call's after and its success; the click that waits has its init and its queued.
+		const waiting: string[] = [Topic.AJAX_CALL_INIT, Topic.AJAX_CALL_QUEUED];
+		const names = topics.map(([name]) => String(name)).filter((name) => !waiting.includes(name));
 		const at = names.indexOf(Topic.DOWNLOAD_BEFORE);
 		expect(names.slice(at - 1, at + 5)).toEqual([
 			Topic.AJAX_CALL_AFTER,
