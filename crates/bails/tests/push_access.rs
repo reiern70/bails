@@ -15,7 +15,7 @@ use bails::socket::{Accepted, Outgoing, SOCKET_PATH, Socket, Upgrades};
 use bails::state::SESSION_COOKIE;
 use bails::{
     App, AppBuilder, Body, BoxFuture, Component, ComponentExt, Container, Error, ErrorKind, Label, Link,
-    MemorySessionStore, Mode, Page, PageContext, Replaced, Result, SealedSessionStore, SealingKey, SessionId,
+    MemorySessionStore, Replaced, Mode, Page, PageContext, Replaced, Result, SealedSessionStore, SealingKey, SessionId,
     SessionKey, SessionStore, template,
 };
 use bails_test::Tester;
@@ -900,6 +900,10 @@ struct Slow {
 impl SessionStore for Slow {
     fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
         self.store.save(id, session, ttl)
+    }
+
+    fn replace<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Replaced>> {
+        self.store.replace(id, session, ttl)
     }
 
     fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {
