@@ -972,8 +972,8 @@ So with its pages in memory Bails uses less CPU on every page, 1.5 to 3.1 times 
 times of the big page: Wicket's page is small here too. The search in memory goes through the 10,000 names; Bails did it
 twice before #1655, took 1.93 ms and answered 2,074 a second against Wicket's 2,691. Now it answers 3,726, and Wicket 2,687.
 
-**With its pages in files too, Bails still uses less CPU than Wicket on every page**, 0.01 to 0.09 ms more than with
-them in memory alone. Before #1679 it used more than Wicket on the form, saved or refused, and on the button (0.76, 0.70
+**With its pages in files too, Bails still uses less CPU than Wicket on every page**, at most 0.09 ms more than
+with them in memory alone. Before #1679 it used more than Wicket on the form, saved or refused, and on the button (0.76, 0.70
 and 0.38 ms): `FileBacking` created two files for each version of a page, renamed them into place and listed the page's
 folder, about 45 system calls. Now a page has one file, and a version is a record written at its end. The queue also
 leaves out the versions an Ajax event replaced before they were written, so in this closed loop it no longer fills: the
