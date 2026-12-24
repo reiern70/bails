@@ -1,0 +1,20 @@
+[package]
+name = "bails-convert"
+description = "Converts the HTML templates of an Apache Wicket application to templates of Bails"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["bails", "templates", "html", "migration"]
+categories = ["web-programming", "template-engine", "development-tools"]
+
+[[bin]]
+name = "cargo-bails-convert"
+
+[dependencies]
+bails-template.workspace = true
+
+[lints]
+workspace = true

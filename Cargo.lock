@@ -763,6 +763,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bails-convert"
+version = "0.1.0"
+dependencies = [
+ "bails-template",
+]
+
+[[package]]
 name = "bails-crudifier"
 version = "0.1.0"
 dependencies = [
