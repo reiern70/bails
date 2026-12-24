@@ -4,19 +4,20 @@
 #   statements  how many statements each flow sends to the database
 #   flows       each flow in a closed loop: throughput and the server's CPU time per request
 #   rates       each flow under an open-model load of RATE requests a second, and the journey at each of JOURNEY_RATES
+#   awake       flows at RATE with the server's cores kept from sleeping, which shows what their waking costs (#1655)
 #   limits      the highest rate each server takes with its p99 under 50 ms
 #   pauses      the collector's pauses (JFR) under an open-model load, and how they move p99
 #   sessions    resident memory with 1,000 and 10,000 sessions of 3 pages each
 #   images      the size of each application's container image, and the time from the start to the first answer
 #   flames      flame graphs of the table's first GET and of the form
 #
-# A server is bails-<store>, wicket, on Jetty, or wicket-spring; with -nodb after it, its customers are in memory.
+# A server is bails-<store> (bails-backed keeps its pages in memory and in files, as Wicket does), wicket, on Jetty, or wicket-spring; with -nodb after it, its customers are in memory.
 # Wicket's collector is G1, or ZGC with -zgc after its name, and its heap HEAP, or 512 MB with -512m.
 # PostgreSQL runs in Docker on the host's network, on DB_CPUS, and is seeded anew (schema.sql) for each server.
 
-SHOWCASE_SERVERS=${SHOWCASE_SERVERS:-bails-memory bails-sealed wicket wicket-spring bails-memory-nodb wicket-nodb}
+SHOWCASE_SERVERS=${SHOWCASE_SERVERS:-bails-memory bails-backed bails-sealed wicket wicket-spring bails-memory-nodb wicket-nodb}
 # Those of the steps `rates` and `limits`.
-RATE_SERVERS=${RATE_SERVERS:-bails-memory bails-sealed wicket wicket-spring}
+RATE_SERVERS=${RATE_SERVERS:-bails-memory bails-backed bails-sealed wicket wicket-spring}
 FLOWS=${FLOWS:-table page sort search edit save refused button fifty}
 LIMIT_FLOWS=${LIMIT_FLOWS:-table page save button journey}
 RATE=${RATE:-200}
@@ -66,7 +67,8 @@ start_showcase() {
     fi
     case $name in
         bails-*)
-            BENCH_ADDR=127.0.0.1:$BAILS_PORT BENCH_STORE=${name#bails-} taskset -c "$SERVER_CPUS" \
+            rm -rf "$WORK/bails-files"
+            BENCH_ADDR=127.0.0.1:$BAILS_PORT BENCH_STORE=${name#bails-} BENCH_FILE_DIR=$WORK/bails-files taskset -c "$SERVER_CPUS" \
                 "$CARGO_TARGET_DIR/release/bench-bails${3:-}" >"$WORK/server.log" 2>&1 &
             ;;
         wicket*)
@@ -161,6 +163,31 @@ rates() {
     done
 }
 
+# AWAKE_FLOWS at RATE while a loop of the idle scheduling class, which gives way to the server, keeps each of its cores
+# awake and at speed: at a low rate a request mostly wakes a core, and a JVM's own threads do that for it (#1655).
+awake() {
+    start_db
+    mkdir -p "$OUT/awake"
+    local server flow run cpu loops=()
+    for server in $RATE_SERVERS; do
+        start_showcase "$server" >/dev/null
+        warm_server "$server"
+        for cpu in ${SERVER_CPUS//,/ }; do
+            chrt -i 0 taskset -c "$cpu" sh -c "while kill -0 $$ 2>/dev/null; do i=0; while [ \$i -lt 100000 ]; do i=\$((i + 1)); done; done" &
+            loops+=($!)
+        done
+        for run in $(seq "$RUNS"); do
+            for flow in ${AWAKE_FLOWS:-button}; do
+                measure_open "$server" "$flow" "$RATE" "$run" awake
+            done
+        done
+        kill "${loops[@]}"
+        wait "${loops[@]}" 2>/dev/null || true
+        loops=()
+        stop
+    done
+}
+
 limits() {
     start_db
     mkdir -p "$OUT/limits"
@@ -215,16 +242,27 @@ pauses() {
 sessions() {
     start_db
     mkdir -p "$OUT/sessions"
-    local server count opened
-    for server in ${SESSION_SERVERS:-bails-memory bails-sealed wicket wicket-512m wicket-spring}; do
+    local server count opened pages
+    for server in ${SESSION_SERVERS:-bails-memory bails-backed bails-sealed wicket wicket-512m wicket-spring}; do
         cool
-        BENCH_PAGES=100000 start_showcase "$server" >"$OUT/sessions/$server-rest.json"
+        # The memory store needs room for them all; with files behind it, its default holds the pages used last.
+        pages=100000
+        [[ $server != bails-backed ]] || pages=10000
+        BENCH_PAGES=$pages start_showcase "$server" >"$OUT/sessions/$server-rest.json"
         opened=0
         for count in 1000 10000; do
             log "$server, $count sessions of 3 pages"
             driver sessions "${server%%-*}" $((count - opened)) --pages 3 --pid "$SERVER_PID" \
                 >"$OUT/sessions/$server-$count.json"
             opened=$count
+            if [[ $server == bails-backed ]]; then
+                sleep 5 # What waits for the disk is written.
+                {
+                    du -sk --apparent-size "$WORK/bails-files"
+                    du -sk "$WORK/bails-files"
+                    find "$WORK/bails-files" -type f | wc -l
+                } >"$OUT/sessions/$server-$count-files.txt"
+            fi
             if [[ $server == wicket* ]]; then
                 {
                     "${JAVA%java}jcmd" "$SERVER_PID" GC.run >/dev/null

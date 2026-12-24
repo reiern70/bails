@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::data::{DataProvider, Query, Sort};
 use crate::path::key_search;
-use crate::{Keyed, PageContext, Result};
+use crate::{ComponentPath, Keyed, PageContext, Result};
 
 /// What a [`DataTable`](super::DataTable) keeps in its page's state between requests: the page it shows, the order of
 /// its rows and its filter. Never its rows, which its provider reads for each request (#29).
@@ -186,6 +186,32 @@ impl<R: Keyed> TableRows<R> {
         })
     }
 
+    /// What an event sent to `target` needs of the page of rows before its handler runs, for
+    /// [`DataPage::load_for_event`](crate::DataPage::load_for_event) (#1655), `path` being the path of the
+    /// [`DataTable`](super::DataTable) that shows them: nothing for a header's link, how many rows there are for the
+    /// navigator's. `None` for any other component, in the table or not, whose handler may read the rows: they are to
+    /// be loaded, as [`load`](Self::load) does.
+    pub async fn load_for_event<P>(
+        provider: &P,
+        table: &TableState<P::Filter>,
+        per_page: u64,
+        path: &str,
+        target: &ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> Result<Option<Self>>
+    where
+        P: DataProvider<Row = R>,
+    {
+        let per_page = per_page.max(1);
+        let count = match needs(path, target) {
+            Needs::Nothing => 0,
+            Needs::Count => provider.count(&table.filter, cx).await?,
+            Needs::Rows => return Ok(None),
+        };
+        let page = table.page_shown(count, per_page);
+        Ok(Some(Self::new(Vec::new(), count, page, per_page)))
+    }
+
     /// The rows of `page`, counting from 0, of `count` rows the filter keeps, `per_page` a page: what
     /// [`load`](Self::load) reads, for a table whose rows are at hand, and for tests.
     pub fn new(rows: Vec<R>, count: u64, page: u64, per_page: u64) -> Self {
@@ -237,9 +263,61 @@ impl<R> TableRows<R> {
     }
 }
 
+/// What the handler of a component needs of a table's rows.
+#[derive(Debug, PartialEq, Eq)]
+enum Needs {
+    Nothing,
+    /// How many there are.
+    Count,
+    Rows,
+}
+
+/// What the component at `target` needs of the rows of the [`DataTable`](super::DataTable) at `table`.
+fn needs(table: &str, target: &ComponentPath) -> Needs {
+    let Some(inside) = target
+        .as_str()
+        .strip_prefix(table)
+        .and_then(|rest| rest.strip_prefix(':'))
+    else {
+        return Needs::Rows;
+    };
+    let mut segments = inside.split(':');
+    if !matches!(segments.next(), Some("top" | "bottom")) {
+        return Needs::Rows;
+    }
+    match segments.next() {
+        Some("navigation") => Needs::Count,
+        // A header's own link, not a component the application put in it.
+        Some("headers") if segments.next().is_some() && segments.next().is_none() => Needs::Nothing,
+        // A filter's button submits the form the table sits in, whose fields may be in the rows.
+        _ => Needs::Rows,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_table_s_own_links_do_without_its_rows() {
+        let needs = |target: &str| needs("shop:orders", &ComponentPath::parse(target).unwrap());
+        assert_eq!(needs("shop:orders:top:headers:name"), Needs::Nothing);
+        assert_eq!(needs("shop:orders:bottom:navigation:next"), Needs::Count);
+        assert_eq!(needs("shop:orders:top:navigation:pages:3:page"), Needs::Count);
+        for target in [
+            "shop",
+            "shop:orders",
+            "shop:orders2:top:headers:name",
+            "shop:orders:rows:7:cells:edit",
+            "shop:orders:top:headers",
+            "shop:orders:top:headers:name:title",
+            "shop:orders:top:filters:name:go",
+            "shop:orders:top:toolbar0:navigation",
+            "other:top:headers:name",
+        ] {
+            assert_eq!(needs(target), Needs::Rows, "{target}");
+        }
+    }
 
     #[test]
     fn a_new_sort_or_filter_starts_over_from_the_first_page() {

@@ -312,6 +312,9 @@ fn walk<S>(
     loads: &mut Loads<'_>,
     heard: &mut dyn FnMut(&ComponentPath, bool),
 ) -> Result<()> {
+    if component.is_loadless() {
+        return Ok(());
+    }
     let on_way = !near.below.is_empty();
     if !(near.within || on_way) || !crate::configure::visible(component, path.as_str(), state) {
         return Ok(());

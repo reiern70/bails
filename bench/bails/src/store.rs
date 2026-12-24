@@ -15,7 +15,8 @@ use axum::http::Method;
 use axum::middleware::Next;
 use axum::response::Response;
 use bails::{
-    BoxFuture, Error, ErrorKind, RenderKey, Result, SessionId, Spend, StateKey, StateStore, StateToken, StoredState,
+    BoxFuture, Error, ErrorKind, InstanceId, RenderKey, Result, SessionId, Spend, StateKey, StateStore, StateToken,
+    StoredState,
 };
 use bytes::Bytes;
 
@@ -188,6 +189,14 @@ impl<S: StateStore> StateStore for Counting<S> {
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {
         self.inner.remove_session(session)
+    }
+
+    fn instance_of(&self, session: &SessionId, token: &StateToken) -> Option<InstanceId> {
+        self.inner.instance_of(session, token)
+    }
+
+    fn replaced<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, Result<()>> {
+        self.inner.replaced(key)
     }
 
     fn spends_renders(&self) -> bool {
