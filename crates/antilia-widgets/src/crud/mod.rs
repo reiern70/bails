@@ -236,8 +236,8 @@ use bails::data::{
     DataProvider, Faceted, Filters, Identifiable, Master, Reference, Saved, Searched, Versioned, Written,
 };
 use bails::form::{
-    FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, Level, SentTwice, Submitter, TEXT_FIELD_MAX_LENGTH,
-    ValidationError, Validator, validate_within,
+    FeedbackPanel, Field, FormHandler, FormPart, FormRules, FormSubmitter, Level, SentTwice, Submitter,
+    TEXT_FIELD_MAX_LENGTH, ValidationError, Validator, validate_within,
 };
 use bails::hooks::{EachRow, HookContext, KeptRow, Presence, RowPresence, Stage};
 use bails::load::Loads;
@@ -2925,6 +2925,11 @@ where
 
     fn provide(&self, state: &T, given: &mut bails::Given<'_>) {
         self.form.provide(state, given);
+        // The fields are of the record: the rules of a form around are of another state.
+        FormRules::hide(given);
+        if let Some(record) = self.crud.draft.get(state) {
+            FormRules::give(&self.crud.validators, record, given);
+        }
     }
 
     fn form_part(&self) -> Option<FormPart<'_, T>> {
@@ -3295,6 +3300,14 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for On
 impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Field<T> for OnDraft<'_, T, R, F> {
     fn always_required(&self) -> bool {
         matches!(self.inner().form_part(), Some(FormPart::Field(field)) if field.always_required())
+    }
+
+    /// Its place in the record, which the panel's validators check.
+    fn bound_to(&self, state: &T) -> Option<String> {
+        match (self.inner().form_part(), self.draft.get(state)) {
+            (Some(FormPart::Field(field)), Some(record)) => field.bound_to(record),
+            _ => None,
+        }
     }
 
     fn update<'b>(

@@ -186,6 +186,10 @@ where
     D: DisabledWhen<S, T>,
     W: Checks<T>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.required
     }
@@ -397,6 +401,10 @@ where
     for<'c> &'c C: IntoIterator<Item = &'c T>,
     W: Checks<C>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.required
     }

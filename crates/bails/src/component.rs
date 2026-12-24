@@ -29,7 +29,7 @@ use crate::app::document::Outside;
 use crate::app::panics;
 use crate::app::routes::{Route, Routes};
 use crate::class_rules::ClassRules;
-use crate::form::{Feedback, FeedbackPanel, FormPart, MessageText, PagePanels, no_panel_shows};
+use crate::form::{Feedback, FeedbackPanel, FormPart, FormRules, MessageText, PagePanels, no_panel_shows};
 use crate::given::{self, Gifts, Given};
 use crate::handle::Address;
 use crate::html::{escape, escape_owned};
@@ -984,7 +984,11 @@ fn path_shows<S>(
 /// page shows no element of it, and `None` when one of the components is not there. `enabled` says whether the
 /// components around it are.
 fn control_at<S>(
-    (local, feedback): (Option<&std::cell::RefCell<crate::configure::Local>>, &Feedback),
+    (local, feedback, rules): (
+        Option<&std::cell::RefCell<crate::configure::Local>>,
+        &Feedback,
+        Option<&FormRules>,
+    ),
     child: Child<'_, S>,
     path: &str,
     rest: &[&str],
@@ -999,7 +1003,7 @@ fn control_at<S>(
         // A placeholder keeps the component's place, so its label is right once an Ajax answer shows it.
         return Some(
             (visible || component.placeholder())
-                .then(|| control_of(component, child.markup(), path, state, enabled, feedback)),
+                .then(|| control_of(component, child.markup(), path, state, enabled, feedback, rules)),
         );
     };
     if !visible {
@@ -1009,7 +1013,7 @@ fn control_at<S>(
     if !shown(component, path, child.markup(), next.markup(), state) {
         return Some(None);
     }
-    control_at((local, feedback), next, &below(path, id), rest, state, enabled)
+    control_at((local, feedback, rules), next, &below(path, id), rest, state, enabled)
 }
 
 /// The own [label](Component::field_label) of `child`, or of the component at `rest` below it, `scope` going down to it
@@ -1039,14 +1043,16 @@ fn control_of<S>(
     state: &S,
     enabled: bool,
     feedback: &Feedback,
+    rules: Option<&FormRules>,
 ) -> Control {
     use crate::form::{DISABLED_CLASS, INVALID_CLASS, Level, REQUIRED_CLASS};
 
     let own = markup.element().and_then(|element| element.attribute("id"));
     let id = component.control_id(own.map_or_else(|| [ComponentPath::MARKUP_ID_PREFIX, path].concat(), unescape));
     let part = component.form_part();
-    let required =
-        component.is_required(state) || matches!(&part, Some(FormPart::Field(field)) if field.always_required());
+    let required = component.is_required(state)
+        || matches!(&part, Some(FormPart::Field(field)) if field.always_required())
+        || rules.is_some_and(|rules| rules.require(component, state));
     let within = |inner: &str| {
         inner
             .strip_prefix(path)
@@ -2661,7 +2667,16 @@ impl<'r> RenderContext<'r> {
             && let Some(labels) = &mut self.labels
         {
             let enabled = self.enabled && configured.is_enabled();
-            let control = control_of(component, markup, self.path.as_str(), state, enabled, self.feedback);
+            let rules = given::nearest(&self.given);
+            let control = control_of(
+                component,
+                markup,
+                self.path.as_str(),
+                state,
+                enabled,
+                self.feedback,
+                rules,
+            );
             labels.insert(control.id, control.class);
         }
         // A repeater's row writes its id, whose last segment is its key, so an update's morph follows it (#857).
@@ -2679,7 +2694,9 @@ impl<'r> RenderContext<'r> {
             self.tag_written = false;
             let enabled = self.enabled;
             self.enabled = enabled && configured.is_enabled();
-            let required = std::mem::replace(&mut self.required, component.is_required(state));
+            let required = component.is_required(state)
+                || given::nearest::<FormRules>(&self.given).is_some_and(|rules| rules.require(component, state));
+            let required = std::mem::replace(&mut self.required, required);
             if let Some(FormPart::Button(_)) = component.form_part()
                 && let Some(action) = self.inner_form_action()
             {
@@ -3273,7 +3290,7 @@ impl<'r> RenderContext<'r> {
             }
             let path = below(self.path.as_str(), first);
             control = control_at(
-                (Some(&self.configured), self.feedback),
+                (Some(&self.configured), self.feedback, given::nearest(&self.given)),
                 Child::borrowed(component, found),
                 &path,
                 rest,

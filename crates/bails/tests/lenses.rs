@@ -128,6 +128,22 @@ fn lenses_compose() {
     assert_eq!(order.customer.nickname.as_deref(), Some("Ani"));
 }
 
+#[test]
+fn a_lens_tells_what_its_place_is_called() {
+    let mut order = order();
+    let quantity = lens!(Order => lines[3].quantity);
+    let street = lens!(Order => customer).then(lens!(Customer => address?.street));
+
+    assert_eq!(quantity.place(&order).as_deref(), Some("lines[1].quantity"));
+    assert_eq!(street.place(&order).as_deref(), Some("customer.address.street"));
+    assert_eq!(lens!(Order => lines[7]).place(&order).as_deref(), Some("lines[0]"));
+
+    order.lines.reverse();
+    assert_eq!(quantity.place(&order).as_deref(), Some("lines[0].quantity"));
+    order.lines.clear();
+    assert_eq!(quantity.place(&order), None, "the item is gone");
+}
+
 #[template("templates/order.html")]
 struct OrderView;
 

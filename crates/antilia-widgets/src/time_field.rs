@@ -352,6 +352,10 @@ where
     L: Binding<S, K, Value = T>,
     T: Convert + Send + Sync,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.required
     }

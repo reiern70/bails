@@ -2,6 +2,7 @@
 //! re-exports them.
 
 mod asset;
+mod constrained;
 mod expand;
 mod lens;
 
@@ -239,4 +240,29 @@ pub fn asset(input: TokenStream) -> TokenStream {
 pub fn lens(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as lens::LensInput);
     lens::expand(&input).into()
+}
+
+/// Lets a form's fields read the constraints the `validator` crate's `#[validate(…)]` puts on the fields of a struct
+/// (#1587): implements `bails::form::Constrained`.
+///
+/// ```ignore
+/// #[derive(Validate, Constrained)]
+/// struct Signup {
+///     #[validate(length(min = 1, max = 40))]
+///     name: String,
+///     #[validate(required, range(min = 18))]
+///     age: Option<u8>,
+///     #[validate(nested)]
+///     address: Address,
+/// }
+/// ```
+///
+/// It reads `required`, the `max` and `equal` of the `length` of a `String` or a `str`, the bounds of the `range` of a
+/// number of Rust's own, and `nested`, whose type derives it too; the others are checked by the server alone.
+#[proc_macro_derive(Constrained, attributes(validate))]
+pub fn constrained(input: TokenStream) -> TokenStream {
+    let input = syn::parse_macro_input!(input as syn::DeriveInput);
+    constrained::expand(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }

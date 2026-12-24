@@ -50,6 +50,11 @@ jobs:
       - run: scripts/check-layers.sh
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # A form that checks the constraints of a type, through the validator crate, a feature off by default (#1587).
+      - run: cargo clippy -p bails --all-targets --features validator --locked -- -D warnings
+      - run: cargo test -p bails --features validator --locked --test constraints
+      - run: cargo test -p bails --features validator --locked --lib constraints
+      - run: cargo test -p bails --features validator --locked --doc constraints
       # The rich text's sanitizer on ammonia, a feature off by default (#422).
       - run: cargo clippy -p antilia-widgets --all-targets --features ammonia --locked -- -D warnings
       - run: cargo test -p antilia-widgets --features ammonia --locked --test rich_text

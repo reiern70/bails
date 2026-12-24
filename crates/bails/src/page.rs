@@ -405,6 +405,10 @@ impl<S, D, L: Lens<S>> Lens<Loaded<S, D>> for InState<L> {
     fn get_mut<'s>(&self, page: &'s mut Loaded<S, D>) -> Option<&'s mut L::Target> {
         self.0.get_mut(&mut page.state)
     }
+
+    fn place(&self, page: &Loaded<S, D>) -> Option<String> {
+        self.0.place(&page.state)
+    }
 }
 
 impl<S, D, B: Binding<S, Computed>> Binding<Loaded<S, D>, Computed> for InState<B> {
@@ -677,6 +681,13 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
 impl<S, D, C: Component<S>> Field<Loaded<S, D>> for InState<C> {
     fn always_required(&self) -> bool {
         matches!(self.0.form_part(), Some(FormPart::Field(field)) if field.always_required())
+    }
+
+    fn bound_to(&self, page: &Loaded<S, D>) -> Option<String> {
+        match self.0.form_part() {
+            Some(FormPart::Field(field)) => field.bound_to(&page.state),
+            _ => None,
+        }
     }
 
     fn update<'a>(

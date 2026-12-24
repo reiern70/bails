@@ -1046,6 +1046,10 @@ where
     T: Binding<S, K, Value = String>,
     V: Lens<S, Target = CodeView>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.text.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.required
     }

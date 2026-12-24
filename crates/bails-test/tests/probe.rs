@@ -159,6 +159,13 @@ impl Field<()> for Wrapper {
         matches!(self.part(), FormPart::Field(field) if self.forwards && field.always_required())
     }
 
+    fn bound_to(&self, state: &()) -> Option<String> {
+        match self.part() {
+            FormPart::Field(field) if self.forwards => field.bound_to(state),
+            _ => None,
+        }
+    }
+
     fn takes_files(&self) -> bool {
         matches!(self.part(), FormPart::Field(field) if self.forwards && field.takes_files())
     }

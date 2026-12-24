@@ -6,9 +6,9 @@ use std::future::ready;
 use std::marker::PhantomData;
 
 use super::{
-    Bounds, Checked, Checks, ChoiceGroup, ChoiceGroups, Convert, Converter, DisabledValues, DisabledWhen, Field,
-    FormPart, INVALID_CLASS, MessageText, NeverDisabled, OptionalChoice, RESERVED_NAMES, TypeConverter, Unchecked,
-    Ungrouped, ValidationError, Validator, bounds, option_groups::DisabledOrGrouped,
+    Bounds, Checked, Checks, ChoiceGroup, ChoiceGroups, Constraint, Convert, Converter, DisabledValues, DisabledWhen,
+    Field, FormPart, FormRules, INVALID_CLASS, MessageText, NeverDisabled, OptionalChoice, RESERVED_NAMES,
+    TypeConverter, Unchecked, Ungrouped, ValidationError, Validator, bounds, option_groups::DisabledOrGrouped,
 };
 use crate::{
     Binding, BoxFuture, Component, Error, ErrorKind, Markup, Model, PageContext, Place, RenderContext, Result,
@@ -144,8 +144,20 @@ impl<L, T, C> TextInput<L, T, C> {
         }
     }
 
-    /// Writes the bounds of the validators into the next element, whose value is `text` (#1159).
-    fn write_bounds(&self, markup: &Markup, cx: &mut RenderContext<'_>, text: &str)
+    /// What the form's rules ask of the place in the state (#1587).
+    fn constraints<S, K>(&self, state: &S, cx: &RenderContext<'_>) -> Vec<Constraint>
+    where
+        L: Binding<S, K, Value = T>,
+    {
+        // A converter of the field's own may show the value in another unit, or as another text, than the rules'.
+        cx.given::<FormRules>()
+            .filter(|_| self.own_text)
+            .and_then(|rules| Some(rules.of(&self.lens.bound_to(state)?)))
+            .unwrap_or_default()
+    }
+
+    /// Writes the bounds of the validators and of `constraints` into the next element, whose value is `text` (#1159).
+    fn write_bounds(&self, markup: &Markup, cx: &mut RenderContext<'_>, text: &str, constraints: &[Constraint])
     where
         C: Converter<T>,
     {
@@ -161,15 +173,18 @@ impl<L, T, C> TextInput<L, T, C> {
                     step: step.filter(|_| self.own_text),
                 }
             })
+            .chain(constraints.iter().map(Constraint::bounds))
             .collect();
         bounds::write(markup, cx, text, self.converter.whole(), bounds.into_iter());
     }
 
-    /// Writes the lengths and the pattern of the text into the next element (#1396).
-    fn write_text_bounds(&self, markup: &Markup, cx: &mut RenderContext<'_>) {
+    /// Writes the lengths and the pattern of the text, and the lengths of `constraints`, into the next element (#1396).
+    fn write_text_bounds(&self, markup: &Markup, cx: &mut RenderContext<'_>, constraints: &[Constraint]) {
         // A converter of the field's own may show a text of another length than the value's.
         let validators = self.validators.iter().filter(|_| self.own_text);
-        let bounds = validators.map(|validator| validator.text_bounds());
+        let bounds = validators
+            .map(|validator| validator.text_bounds())
+            .chain(constraints.iter().map(Constraint::text_bounds));
         bounds::write_text(markup, cx, self.max_length, bounds);
     }
 
@@ -364,13 +379,14 @@ where
         }
         let name = control_name(cx, markup)?;
         let text = self.input.text(state, cx);
+        let constraints = self.input.constraints(state, cx);
         cx.set_bails_attribute("name", &name);
         cx.set_attribute("value", &text);
         let kind = markup.element().and_then(|element| element.attribute("type"));
         if kind.is_none_or(|kind| LIMITED_INPUTS.iter().any(|limited| kind.eq_ignore_ascii_case(limited))) {
-            self.input.write_text_bounds(markup, cx);
+            self.input.write_text_bounds(markup, cx, &constraints);
         }
-        self.input.write_bounds(markup, cx, &text);
+        self.input.write_bounds(markup, cx, &text, &constraints);
         mark(cx, self.input.required);
         cx.open_tag(markup);
         cx.close_tag(markup);
@@ -387,6 +403,10 @@ where
     L: Binding<S, K, Value = T>,
     C: Converter<T>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.input.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.input.required
     }
@@ -479,8 +499,9 @@ where
         expect_element(markup, &["textarea"], "a TextArea")?;
         let name = control_name(cx, markup)?;
         let text = self.input.text(state, cx);
+        let constraints = self.input.constraints(state, cx);
         cx.set_bails_attribute("name", &name);
-        self.input.write_text_bounds(markup, cx);
+        self.input.write_text_bounds(markup, cx, &constraints);
         mark(cx, self.input.required);
         cx.open_tag(markup);
         // The browser drops a line break right after the start tag, so a text that starts with one gets another.
@@ -502,6 +523,10 @@ where
     L: Binding<S, K, Value = T>,
     C: Converter<T>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.input.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.input.required
     }
@@ -583,7 +608,7 @@ where
         true
     }
 
-    fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         expect_element(markup, &["input"], "a PasswordField")?;
         let kind = markup.element().and_then(|element| element.attribute("type"));
         if !kind.is_some_and(|kind| kind.eq_ignore_ascii_case("password")) {
@@ -597,8 +622,9 @@ where
         }
         let name = control_name(cx, markup)?;
         cx.set_bails_attribute("name", &name);
+        let constraints = self.input.constraints(state, cx);
         cx.set_attribute("value", "");
-        self.input.write_text_bounds(markup, cx);
+        self.input.write_text_bounds(markup, cx, &constraints);
         mark(cx, self.input.required);
         cx.open_tag(markup);
         cx.close_tag(markup);
@@ -615,6 +641,10 @@ where
     L: Binding<S, K, Value = T>,
     T: Convert,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.input.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.input.required
     }
@@ -721,6 +751,10 @@ where
     L: Binding<S, K, Value = bool>,
     W: Checks<bool>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.required
     }
@@ -972,6 +1006,10 @@ where
     W: Checks<T>,
     G: ChoiceGroups<T>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.required
     }

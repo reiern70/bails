@@ -315,6 +315,10 @@ where
     M: Model<S, Value = Vec<U>>,
     U: Convert,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.required
     }

@@ -214,6 +214,10 @@ where
     G: ChoiceGroups<T>,
     W: Checks<T>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.choice.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.choice.required
     }

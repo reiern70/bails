@@ -142,6 +142,10 @@ where
     W: Checks<T>,
     G: ChoiceGroups<T>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.choice.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.choice.required
     }
@@ -309,6 +313,10 @@ where
     W: Checks<C>,
     G: ChoiceGroups<T>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.choice.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.choice.required
     }

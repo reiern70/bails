@@ -56,6 +56,7 @@ tracing.workspace = true
 unic-langid.workspace = true
 url.workspace = true
 uuid = { workspace = true, optional = true }
+validator = { workspace = true, optional = true }
 
 # Cloudflare Workers and other wasm32-unknown-unknown hosts take their random bytes from Web Crypto (#752).
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
@@ -88,6 +89,8 @@ regex = ["dep:regex"]
 strip-comments = ["bails-macros/strip-comments"]
 # Form fields of UUIDs: `uuid::Uuid` (#909).
 uuid = ["dep:uuid"]
+# The constraints of a type that derives the `validator` crate's `Validate`, checked by a form (#1587).
+validator = ["dep:validator"]
 
 [dev-dependencies]
 # Without a version, so that publishing leaves it out: bails-test depends on bails.
@@ -96,6 +99,7 @@ bails-test = { path = "../bails-test" }
 rust_decimal = { workspace = true, features = ["serde-with-str"] }
 tokio = { workspace = true, features = ["test-util", "time"] }
 trybuild.workspace = true
+validator = { workspace = true, features = ["derive"] }
 
 [lints]
 workspace = true

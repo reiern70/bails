@@ -914,6 +914,10 @@ where
     G: ChoiceGroups<T>,
     D: DisabledWhen<S, T>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.list.required
     }
@@ -1127,6 +1131,10 @@ where
     G: ChoiceGroups<T>,
     D: DisabledWhen<S, T>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.list.required
     }

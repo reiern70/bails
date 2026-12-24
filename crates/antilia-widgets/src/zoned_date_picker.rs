@@ -280,6 +280,10 @@ where
     F: Fn(&S) -> Z + Send + Sync,
     Z: TimeZone + Display + Send + 'static,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.lens.bound_to(state)
+    }
+
     fn always_required(&self) -> bool {
         self.required
     }

@@ -3614,6 +3614,10 @@ where
     T: Binding<S, K, Value = String>,
     V: Lens<S, Target = RichTextState>,
 {
+    fn bound_to(&self, state: &S) -> Option<String> {
+        self.text.bound_to(state)
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],

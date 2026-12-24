@@ -236,6 +236,7 @@
 //! | `count-out-of-range` | `$min`, `$max` | Topics takes between 2 and 4 choices. |
 //! | `too-small`, `too-large` | `$min`, `$max` | Name must be at least 18. |
 //! | `out-of-range` | `$min`, `$max` | Name must be between 1 and 9. |
+//! | `not-more-than`, `not-less-than` | `$min`, `$max` | Name must be more than 0. |
 //! | `off-step` | `$step`, `$min` | Name must go in steps of 5 from 1. |
 //! | `no-match` | `$pattern` | Name is not in the expected form. |
 //! | `not-an-email` | | Name must be an email address, such as `name@example.com`. |
@@ -288,6 +289,8 @@ mod bounds;
 #[cfg(feature = "regex")]
 mod browser_pattern;
 mod choices;
+#[cfg(feature = "validator")]
+mod constraints;
 mod convert;
 mod disabled;
 mod editable;
@@ -304,6 +307,7 @@ mod outside;
 mod panel;
 mod process;
 pub(crate) mod room;
+mod rules;
 mod text_choices;
 mod unshown;
 mod uploaded;
@@ -320,12 +324,14 @@ use crate::component::{child_of, for_each_child_of, no_such_event};
 use crate::handle::{Address, Handle, Named};
 use crate::handler::{Awaited, EventHandler};
 use crate::{
-    BoxFuture, Child, Children, Component, Event, EventContext, Head, Markup, PageContext, RenderContext, Result,
-    WithChildren,
+    BoxFuture, Child, Children, Component, Event, EventContext, Given, Head, Markup, PageContext, RenderContext,
+    Result, WithChildren,
 };
 
 pub use bounds::{Bounds, TextBounds};
 pub use choices::{CHOICE_CLASS, CheckBoxMultipleChoice, LabelPosition, RadioChoice};
+#[cfg(feature = "validator")]
+pub use constraints::Constraints;
 pub use convert::{Convert, Converter, TypeConverter};
 #[doc(hidden)]
 pub use disabled::DisabledValues;
@@ -351,6 +357,7 @@ pub use optional_choice::OptionalChoice;
 pub(crate) use outside::{Outside, find as outside_button, path as outside_path, write_submits};
 pub use panel::FieldPanel;
 pub(crate) use panel::{AroundParts, Reading};
+pub use rules::{Constrained, Constraint, FormRules, Rules};
 pub use text_choices::{ChoiceKey, TextChoices};
 pub(crate) use unshown::{Told, note_shown, warn_unshown};
 pub use uploaded::UploadedFile;
@@ -514,6 +521,13 @@ pub trait Field<S>: Send + Sync {
     /// [`Component::is_required`].
     fn always_required(&self) -> bool {
         false
+    }
+
+    /// The [place](crate::Lens::place) of the state the field writes, when its lens knows it (#1587): a form's error
+    /// [at that place](ValidationError::at_place) is then the field's. `None` by default.
+    fn bound_to(&self, state: &S) -> Option<String> {
+        let _ = state;
+        None
     }
 
     /// Whether the form keeps what the field was sent when it refuses the submit, so the field shows it again, and
@@ -896,6 +910,10 @@ impl<S, C: Children<S>> Component<S> for Form<S, C> {
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Form(self))
+    }
+
+    fn provide(&self, state: &S, given: &mut Given<'_>) {
+        FormRules::give(&self.validators, state, given);
     }
 }
 
