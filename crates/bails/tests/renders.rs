@@ -524,6 +524,15 @@ impl Browser {
         }
     }
 
+    /// The same browser, which brings the cookie `pair` too.
+    fn with_cookie(&self, pair: &str) -> Self {
+        let mine = self.cookie.lock().unwrap().clone().expect("a session");
+        Self {
+            app: self.app.clone(),
+            cookie: Mutex::new(Some(format!("{mine}; {pair}"))),
+        }
+    }
+
     async fn send(&self, request: http::request::Builder, body: String) -> Answer {
         let mut request = request.header(HOST, "app.test");
         let cookie = self.cookie.lock().unwrap().clone();
@@ -842,6 +851,46 @@ async fn the_events_a_page_sends_at_once_as_it_is_left_are_all_kept() {
         }
         assert_eq!(count, EVENTS, "{kind:?}");
         assert_eq!(runs.count(), EVENTS as usize, "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_asked_for_again_before_the_events_sent_as_it_was_left_come_waits_for_those_its_cookie_names() {
+    for kind in KINDS {
+        let (browser, _, _) = app(kind, WAIT);
+        let page = browser.get("/renders").await;
+        let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
+        let url = format!("/renders?s={}", without_renders(&state));
+        let form = |id| {
+            [
+                ("bails-state", state.as_str()),
+                ("bails-token", token.as_str()),
+                ("bails-leaving", "1"),
+                ("bails-leaving-id", id),
+            ]
+        };
+        let ajax = [("bails-ajax", "1")];
+        let again = browser.with_cookie("bails-leaving=one.two");
+        let (one, two) = (form("one"), form("two"));
+
+        let (count, ()) = tokio::join!(again.count(&url), async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            browser.post("/renders?e=bump.click", &one, &ajax).await;
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            browser.post("/renders?e=bump.click", &two, &ajax).await;
+        });
+        assert_eq!(count, 2, "{kind:?}");
+
+        // Those that came hold nothing any more, and one that never comes holds the page a moment only.
+        let asked = Instant::now();
+        assert_eq!(again.count(&url).await, 2, "{kind:?}");
+        assert!(asked.elapsed() < Duration::from_millis(500), "{kind:?}");
+        assert_eq!(
+            browser.with_cookie("bails-leaving=lost").count(&url).await,
+            2,
+            "{kind:?}"
+        );
+        assert!(asked.elapsed() < Duration::from_secs(5), "{kind:?}");
     }
 }
 

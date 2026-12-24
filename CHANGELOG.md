@@ -30,6 +30,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **A page left with several editors changed keeps the text of each (#1704).** What each sends as the page is left ran at
   the same time over the same version of the page, so a reload could show all but one of them without the last typing.
   Such events now run one after the other.
+- **A page loaded again right after typing shows the last of it, also when it reaches the server before the text does
+  (#1704).** The client names what it sent as the page is left in the cookie `bails-leaving`, for ten seconds, and the
+  server waits for it, up to a second. The cookie holds random ids alone.
 - The guide reads as one site, with a search: `docs/` is an mdBook, with a start page by where the reader comes from
   (#33). New pages: forms and validation, sessions and signing in, and deploying a first application.
 - **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and
