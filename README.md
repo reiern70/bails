@@ -155,7 +155,8 @@ The JavaScript client's TypeScript sources and tests are in [`client/`](client/)
 `crates/bails/assets/client.js`, so building Bails needs no Node. The same holds for the browser side of the widgets,
 in [`widgets/`](widgets/), whose build is committed in `crates/antilia-widgets/assets/`.
 
-The minimum supported Rust version is 1.88 (edition 2024); CI builds on it. `bails-rocket` alone needs 1.95.
+The minimum supported Rust version is 1.88 (edition 2024); CI builds on it. `bails-actix` needs 1.89 and
+`bails-rocket` 1.95.
 
 ```sh
 cargo fmt --all --check

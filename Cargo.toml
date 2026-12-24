@@ -26,11 +26,11 @@ frameworks = { path = "examples/frameworks" }
 # The bar on top of every example the site serves, and the look a visitor chose for all of them (#222).
 site-bar = { path = "examples/site-bar" }
 # The actix-web adapter (#679): actix-web, and its WebSockets without actors; a server built by hand maps actix-web's
-# configuration with actix-service (#746).
-actix-http = { version = "3", default-features = false, features = ["ws"] }
+# configuration with actix-service (#746). No version whose HTTP/1.1 lets a request be smuggled (#1676).
+actix-http = { version = "3.21.3", default-features = false, features = ["ws"] }
 actix-service = "2"
 actix-tls = { version = "3", default-features = false }
-actix-web = { version = "4", default-features = false }
+actix-web = { version = "4.18.2", default-features = false }
 actix-ws = "0.4"
 # The Poem adapter (#680), with Poem's WebSockets.
 poem = { version = "3", default-features = false }
