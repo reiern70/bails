@@ -260,6 +260,9 @@ async fn the_features_of_the_page_s_own_bring_menus_actions_and_toggles_where_th
     tab.wait_for("window.kit !== undefined").await;
     let kept = tab.value(&format!("{editor} textarea")).await;
     assert!(kept.contains(r#""name":"order""#), "{kept}");
+    // Both editors sent their last text as the page was left, at once (#1704).
+    let kept = tab.value(&format!("{} textarea", by_path("bare"))).await;
+    assert!(kept.contains(r#"<var name="customer">"#), "{kept}");
     assert!(browser.take_violations().is_empty());
     browser.close().await;
 }

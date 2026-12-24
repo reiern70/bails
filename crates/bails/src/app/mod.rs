@@ -223,8 +223,8 @@ use tabs::Tabs;
 
 use crate::access::{self, AccessRule, Requested, SignInPage};
 use crate::ajax::{
-    AJAX_HEADER, BESIDE_FIELD, DOWNLOAD_PATH, ERROR_PATH, FORK_FIELD, LEAVING_FIELD, LINK_KEY_SEPARATOR, STATE_FIELD,
-    TAB_FIELD, TOKEN_FIELD, UPLOAD_PATH,
+    AJAX_HEADER, BESIDE_FIELD, DOWNLOAD_PATH, ERROR_PATH, FORK_FIELD, LEAVING_FIELD, LEAVING_ID_FIELD,
+    LINK_KEY_SEPARATOR, STATE_FIELD, TAB_FIELD, TOKEN_FIELD, UPLOAD_PATH,
 };
 use crate::announce::AppListener;
 use crate::asset::{Asset, AssetNeeds, Assets, Bundle, Minifier};
@@ -4076,7 +4076,7 @@ impl Inner {
             let _leaving = match brought.as_deref() {
                 Some(token) if exchange.ajax && field(LEAVING_FIELD) == Some("1") => {
                     let token = StateToken::new(security::without_render(token));
-                    Some(self.leave(exchange, &token).await)
+                    Some(self.leave(exchange, &token, field(LEAVING_ID_FIELD)).await)
                 }
                 _ => None,
             };

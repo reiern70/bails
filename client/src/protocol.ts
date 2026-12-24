@@ -240,6 +240,21 @@ export const BESIDE_FIELD = 'bails-beside';
 /** The field, with the value `1`, of an event sent as the page is left (#1219): it spends no render and saves the page's version in place. */
 export const LEAVING_FIELD = 'bails-leaving';
 
+/** The field of such an event that holds its random id (#1704), which {@link LEAVING_COOKIE} names until it is answered. */
+export const LEAVING_ID_FIELD = 'bails-leaving-id';
+
+/**
+ * The cookie that names the events sent as the page is left that no answer came for yet (#1704), their ids with a `.`
+ * between them: the page, asked for again, brings it, and the server waits for those it has not got.
+ */
+export const LEAVING_COOKIE = 'bails-leaving';
+
+/** How long that cookie lasts, in seconds: a page asked for again right after. */
+export const LEAVING_COOKIE_AGE = 10;
+
+/** The most ids it names, the newest. */
+export const LEAVING_COOKIE_IDS = 16;
+
 /** The most bytes the browser lets the requests that outlive a page hold together, with room for their headers. */
 export const LEAVING_LIMIT = 60_000;
 

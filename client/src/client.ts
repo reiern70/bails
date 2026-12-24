@@ -48,7 +48,11 @@ import {
 	WARNING_META,
 	HEAD_ATTRIBUTE,
 	LABEL_CLASSES,
+	LEAVING_COOKIE,
+	LEAVING_COOKIE_AGE,
+	LEAVING_COOKIE_IDS,
 	LEAVING_FIELD,
+	LEAVING_ID_FIELD,
 	LEAVING_LIMIT,
 	LIMITS_PARAM,
 	LINK_KEY_SEPARATOR,
@@ -99,7 +103,7 @@ import {
 import { PushConnection, type OpenEvents, type OpenSocket } from './push.ts';
 import { removeElements } from './removal.ts';
 import { Selectors } from './selectors.ts';
-import { TabGuard, tabEnvironment, tabId, type TabEnvironment, type Verdict } from './tabs.ts';
+import { TabGuard, randomId, tabEnvironment, tabId, type TabEnvironment, type Verdict } from './tabs.ts';
 import { Topic, Topics, type DropReason, type Subscriber, type Unsubscribe } from './topics.ts';
 import { Busy, Indicators, LocalVeils, veilDrops } from './veil.ts';
 
@@ -1004,6 +1008,8 @@ export class Client {
 		}
 		const form = bodyOf(this.#document, sent, [meta(this.#document, STATE_FIELD), meta(this.#document, TOKEN_FIELD), this.#tabId()]);
 		form.append(LEAVING_FIELD, '1');
+		const id = randomId(this.#environment.window.crypto);
+		form.append(LEAVING_ID_FIELD, id);
 		// URL-encoded, so a character is a byte.
 		const body = form.toString();
 		// Past the browser's limit a request that outlives the page is refused: a plain one may still get there.
@@ -1012,6 +1018,7 @@ export class Client {
 		this.#leavingBytes += counted;
 		const ended = (): void => {
 			this.#leavingBytes -= counted;
+			this.#tellLeaving(id, false);
 		};
 		this.#environment
 			.fetch(url, {
@@ -1026,7 +1033,31 @@ export class Client {
 				keepalive
 			})
 			.then(ended, ended);
+		this.#tellLeaving(id, true);
 		return true;
+	}
+
+	/**
+	 * Names the event `id`, sent as the page is left, in the cookie the page brings when it is asked for again (#1704), or
+	 * takes it out: that request may reach the server first. The other tabs' ids stay in it.
+	 */
+	#tellLeaving(id: string, sent: boolean): void {
+		try {
+			const pair = this.#document.cookie.split(';').find((each) => each.trim().startsWith(`${LEAVING_COOKIE}=`));
+			const told = pair ? pair.slice(pair.indexOf('=') + 1).trim().split('.') : [];
+			const ids = told.filter((each) => each !== '' && each !== id);
+			if (!sent && ids.length === told.length) {
+				return;
+			}
+			if (sent) {
+				ids.push(id);
+			}
+			const age = ids.length > 0 ? LEAVING_COOKIE_AGE : 0;
+			const secure = this.#document.location?.protocol === 'https:' ? '; Secure' : '';
+			this.#document.cookie = `${LEAVING_COOKIE}=${ids.slice(-LEAVING_COOKIE_IDS).join('.')}; Path=${this.#base() || '/'}; Max-Age=${age}; SameSite=Lax${secure}`;
+		} catch {
+			// A page without cookies, as in a sandboxed frame: the server waits only for the events it has.
+		}
 	}
 
 	/** Registers the function the answers' calls name `name`; the client waits for the promise it returns, if any (#1604). */
