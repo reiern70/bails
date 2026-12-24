@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{Asks, Exchange, Failure, Inner, answering, base, html_response, panics, prefix, push, routes, security};
 use crate::ajax::{ERROR_PAGE_HEADER, ERROR_PATH};
 use crate::current::{self, Scope};
-use crate::headers::CspNonce;
+use crate::headers::{AnsweredPages, CspNonce};
 use crate::session::SessionCell;
 use crate::{Body, Error, ErrorKind, HtmlWriter, Mode, Result};
 
@@ -133,6 +133,8 @@ struct SealedError<'a> {
     details: Option<&'a str>,
     /// The language the request's path began with (#184).
     language: Option<String>,
+    /// The mount of the page the request reached, whose policy the error's page follows (#1592).
+    page: Option<u64>,
 }
 
 /// The error a mounted page shows (#1029), in the extensions of the request the page is made for.
@@ -173,6 +175,7 @@ impl Inner {
         kind: ErrorKind,
         details: &str,
         language: Option<&prefix::UrlLanguage>,
+        page: Option<routes::MountId>,
     ) {
         if self.ajax_errors != AjaxErrors::Page {
             return;
@@ -182,6 +185,7 @@ impl Inner {
             kind: KINDS.iter().position(|known| *known == kind).unwrap_or_default() as u8,
             details: (self.mode == Mode::Development).then(|| up_to(details, MAX_DETAILS)),
             language: language.map(|language| language.0.to_string()),
+            page: page.map(|page| page.0),
         };
         let payload = postcard::to_allocvec(&error).expect("an error is written in memory");
         let url = format!(
@@ -217,6 +221,11 @@ impl Inner {
             let error = Error::new(ErrorKind::NotFound, "the URL holds no error of this application");
             return self.refused(&Asks::of_parts(parts), parts, error);
         };
+        if let Some(page) = error.page
+            && let Some(pages) = parts.extensions.get::<AnsweredPages>()
+        {
+            pages.reach(routes::MountId(page));
+        }
         let shown = ShownError {
             status,
             kind,
@@ -372,6 +381,9 @@ impl Inner {
             };
             if response.status() != StatusCode::OK {
                 return Ok(response);
+            }
+            if let Some(pages) = exchange.parts.extensions.get::<AnsweredPages>() {
+                pages.show_error(route.mount_id());
             }
             Ok(self.finish(exchange, response, true).await)
         };
@@ -545,9 +557,10 @@ mod tests {
             kind: 2,
             details: Some("the database is away"),
             language: Some("es".into()),
+            page: Some(42),
         };
         let written = postcard::to_allocvec(&error).unwrap();
-        let kept = crate::fixtures::kept("ajax-error-1.bin", &written);
+        let kept = crate::fixtures::kept("ajax-error-2.bin", &written);
         assert_eq!(
             written, kept,
             "a change to the error needs a new `ERROR_AAD`, and a fixture of its own"

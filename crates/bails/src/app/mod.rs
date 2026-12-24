@@ -229,7 +229,7 @@ use crate::current::{self, Answering, Scope};
 use crate::form::room::{Room, UploadRoom};
 use crate::form::{FileParts, TempStore};
 use crate::head::{GlobalHeadItem, HeadDecorator, PageHead};
-use crate::headers::{Csp, CspNonce, REPORT_PATH, SecurityHeaders};
+use crate::headers::{AnsweredPages, Csp, CspNonce, PagePolicy, REPORT_PATH, SecurityHeaders};
 use crate::https::{self, Https, OverHttps};
 use crate::lifecycle::{
     ApplicationListener, Begun, ComponentListener, Mapped, Named, OverSocket, PageListener, RequestListener, Resolved,
@@ -577,6 +577,8 @@ pub struct AppBuilder {
     /// Whether each Ajax answer that updates components is announced (#1404).
     announce_ajax_answers: bool,
     security_headers: SecurityHeaders,
+    /// What the pages of these types add to the policy for themselves (#1592).
+    page_policies: HashMap<TypeId, PagePolicy>,
     head: PageHead,
     bundling: Option<bool>,
     /// Whether head items take their assets' minified forms (#323); by default in production.
@@ -710,6 +712,7 @@ impl Default for AppBuilder {
             forward_panics: false,
             announce_ajax_answers: false,
             security_headers: SecurityHeaders::default(),
+            page_policies: HashMap::new(),
             head: PageHead::default(),
             bundling: None,
             minifying: None,
@@ -749,6 +752,10 @@ impl AppBuilder {
     pub fn mount<P: DataPage>(mut self, path: &str) -> Self {
         self.routes
             .mount::<P>(path, Target::Page(Box::new(PageType::<P>::new())));
+        let policy = P::policy();
+        if !policy.is_empty() {
+            self.page_policies.insert(TypeId::of::<P>(), policy);
+        }
         self
     }
 
@@ -2404,6 +2411,7 @@ impl AppBuilder {
                 forward_panics: self.forward_panics,
                 announce_ajax_answers: self.announce_ajax_answers,
                 security_headers: self.security_headers,
+                page_policies: self.page_policies,
                 head: self.head,
                 csp_reports: CspReports::default(),
                 access: access::Guard::new(self.access_rule, sign_in),
@@ -2486,6 +2494,12 @@ where
             if let Some(nonce) = &nonce {
                 request.extensions_mut().insert(nonce.clone());
             }
+            // The pages whose own policies the answer follows (#1592).
+            let pages = (!inner.page_policies.is_empty()).then(AnsweredPages::default);
+            request.extensions_mut().remove::<AnsweredPages>();
+            if let Some(pages) = &pages {
+                request.extensions_mut().insert(pages.clone());
+            }
             // An application in development mode answers only the machines near it (#272).
             let mut response = match inner.development.check(request.extensions()) {
                 Some(refused) => refused,
@@ -2498,8 +2512,10 @@ where
                     },
                 },
             };
-            inner
-                .security_headers
+            pages
+                .and_then(|pages| inner.headers_of(&pages))
+                .as_ref()
+                .unwrap_or(&inner.security_headers)
                 .apply(response.headers_mut(), transport, nonce.as_ref(), secure);
             Ok(response)
         })
@@ -2634,6 +2650,8 @@ pub(crate) struct Inner {
     pub(crate) announce_ajax_answers: bool,
     /// The security headers of every answer (#188).
     security_headers: SecurityHeaders,
+    /// What the pages of these types add to the policy for themselves (#1592).
+    page_policies: HashMap<TypeId, PagePolicy>,
     /// The application's head items and decorators (#182).
     pub(crate) head: PageHead,
     /// The reports of violations of the Content Security Policy taken, when the policy asks for them (#183).
@@ -2977,6 +2995,8 @@ struct Asks {
     html: bool,
     /// The answer's nonce, for the error page (#183).
     nonce: Option<CspNonce>,
+    /// The page the request reached, for the page of its Ajax error (#1592).
+    pages: Option<AnsweredPages>,
 }
 
 impl Asks {
@@ -2993,11 +3013,32 @@ impl Asks {
             ajax: headers.get(AJAX_HEADER).is_some_and(|value| value == "1"),
             html: accepts_html(headers),
             nonce: extensions.get::<CspNonce>().cloned(),
+            pages: extensions.get::<AnsweredPages>().cloned(),
         }
     }
 }
 
 impl Inner {
+    /// The security headers of an answer that follows the policies of `pages` (#1592): the sources of each, and the
+    /// framing of the page reached; `None` when they add nothing to the application's.
+    fn headers_of(&self, pages: &AnsweredPages) -> Option<SecurityHeaders> {
+        let policy = |mount| self.page_policies.get(&self.routes.page_by_mount(mount)?.type_id());
+        let reached = pages.reached();
+        let own = reached.and_then(policy);
+        let error = pages.error().and_then(policy);
+        if own.is_none() && error.is_none() {
+            return None;
+        }
+        let mut headers = self.security_headers.clone();
+        if let Some(own) = own {
+            headers = headers.with_page(own, true);
+        }
+        if let Some(error) = error {
+            headers = headers.with_page(error, reached.is_none());
+        }
+        Some(headers)
+    }
+
     /// How often the files of templates and assets are looked at, in development (#255); `None` in production.
     /// The language `path` begins with, one of the texts' as they are written, and the path without it, when the
     /// application takes a language prefix (#184); `None` otherwise.
@@ -3276,6 +3317,11 @@ impl Inner {
             true => None,
             false => self.routes.find(parts.uri.path()),
         };
+        if let Some((route, _)) = &mounted
+            && let Some(pages) = parts.extensions.get::<AnsweredPages>()
+        {
+            pages.reach(route.mount_id());
+        }
         let resource = mounted.as_ref().is_some_and(|(route, _)| {
             route.is_resource()
                 || form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
@@ -4153,7 +4199,11 @@ impl Inner {
             headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             if exchange.ajax && !exchange.resource {
                 let language = exchange.parts.extensions.get::<prefix::UrlLanguage>();
-                self.with_error_page(&mut response, error.kind(), &details, language);
+                let page = self
+                    .routes
+                    .find(exchange.parts.uri.path())
+                    .map(|(route, _)| route.mount_id());
+                self.with_error_page(&mut response, error.kind(), &details, language, page);
             }
             response
         } else {
@@ -4285,7 +4335,8 @@ impl Inner {
             headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
             headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             if asks.ajax {
-                self.with_error_page(&mut response, kind, details, None);
+                let page = asks.pages.as_ref().and_then(AnsweredPages::reached);
+                self.with_error_page(&mut response, kind, details, None, page);
             }
             return response;
         }

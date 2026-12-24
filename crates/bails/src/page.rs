@@ -26,6 +26,7 @@ use crate::app::routes::{Route, Routes};
 use crate::client_info::ClientInfo;
 use crate::form::{FeedbackPanel, Field, FormHandler, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError};
 use crate::given::Gift;
+use crate::headers::PagePolicy;
 use crate::session::SessionCell;
 use crate::{
     Announcement, Answer, Binding, BoxFuture, Child, Component, Computed, Event, EventContext, Head, Language, Lens,
@@ -115,6 +116,12 @@ pub trait Page: Send + Sync + 'static {
     /// Whether the page takes no events (#1381), as [`DataPage::stateless`]: `false` by default.
     fn stateless() -> bool {
         false
+    }
+
+    /// What the page adds to the application's Content Security Policy for itself, and who may frame it (#1592), asked
+    /// once, as it is mounted: nothing by default. See [`PagePolicy`].
+    fn policy() -> PagePolicy {
+        PagePolicy::new()
     }
 }
 
@@ -294,6 +301,12 @@ pub trait DataPage: Send + Sync + 'static {
     fn stateless() -> bool {
         false
     }
+
+    /// What the page adds to the application's Content Security Policy for itself, and who may frame it (#1592), asked
+    /// once, as it is mounted: nothing by default. See [`PagePolicy`].
+    fn policy() -> PagePolicy {
+        PagePolicy::new()
+    }
 }
 
 /// A [`Page`] is a [`DataPage`] that loads nothing, whose tree reads the state alone.
@@ -324,6 +337,10 @@ impl<P: Page> DataPage for P {
 
     fn stateless() -> bool {
         P::stateless()
+    }
+
+    fn policy() -> PagePolicy {
+        P::policy()
     }
 
     fn template() -> Option<&'static Markup> {

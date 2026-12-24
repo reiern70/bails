@@ -198,6 +198,21 @@ impl Csp {
         }
     }
 
+    /// Adds `source` to `directive` for a page (#1592), when the policy restricts what it governs; `'none'` gives way.
+    pub(super) fn add(&mut self, directive: Directive, source: &str) {
+        let governed = std::iter::once(&directive)
+            .chain(directive.fallbacks())
+            .any(|directive| self.sources(*directive).is_some());
+        if !governed {
+            return;
+        }
+        let sources = self.sources_mut(directive);
+        sources.retain(|other| !other.eq_ignore_ascii_case("'none'"));
+        if !sources.iter().any(|other| other == source) {
+            sources.push(source.to_owned());
+        }
+    }
+
     /// Sends the policy as `Content-Security-Policy-Report-Only`: the browser lets through what the policy refuses, and
     /// only reports it, to the console and to the policy's report URLs ([`log_reports`](Self::log_reports),
     /// [`report_uri`](Self::report_uri)). For trying a policy out on a running application before enforcing it.
@@ -393,7 +408,7 @@ impl fmt::Display for Csp {
 }
 
 /// Panics when `source` cannot be a source of `directive`.
-fn check_source(directive: Directive, source: &str) {
+pub(super) fn check_source(directive: Directive, source: &str) {
     assert!(
         is_token(source),
         "`{source}` cannot be a source of {directive}: a source holds no white space, `;`, `,` or control, and is ASCII"

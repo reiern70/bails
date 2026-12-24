@@ -151,6 +151,35 @@
 //! `frame-ancestors`, so the framing stays enforced: by `X-Frame-Options`, and for the sites by a
 //! `Content-Security-Policy` that holds `frame-ancestors` alone.
 //!
+//! # A page's own policy
+//!
+//! A page that needs one more source, such as a partner's payment frame, adds it for itself with
+//! [`Page::policy`](crate::Page::policy) (#1592), and says there who may frame it; the other pages stay strict:
+//!
+//! ```
+//! # use bails::{Component, Page, PageContext, Result};
+//! use bails::headers::{Directive, Framing, PagePolicy};
+//!
+//! struct PaymentPage;
+//!
+//! impl Page for PaymentPage {
+//!     # type Params = ();
+//!     # type State = ();
+//!     # async fn init(_: (), _: &PageContext<'_>) -> Result<()> { Ok(()) }
+//!     # fn build(_: &()) -> Box<dyn Component<()>> { unimplemented!() }
+//!     fn policy() -> PagePolicy {
+//!         PagePolicy::new()
+//!             .allow(Directive::FrameSrc, "https://pay.example")
+//!             .framing(Framing::Sites(vec!["https://portal.partner.example".into()]))
+//!     }
+//! }
+//! ```
+//!
+//! It adds to each policy the application sends, the one that [only reports](SecurityHeaders::csp_report_only) too; it
+//! cannot take a source away or turn a policy off, and an application without a policy stays without one. The error
+//! pages of a request that reached the page follow its policy, with what the mounted page of the error adds to it for
+//! itself; so does the page of an [Ajax error](crate::app::AjaxErrors::Page).
+//!
 //! # Reports
 //!
 //! Browsers send the reports of the policy's violations two ways. Firefox and Safari post each one to the URIs of the
@@ -223,6 +252,7 @@
 //! that sends its own name in `Host`, such as `localhost:3000`, does not stop the header.
 
 mod csp;
+mod page;
 
 use std::fmt;
 use std::time::Duration;
@@ -236,6 +266,8 @@ use http::{HeaderMap, HeaderName, HeaderValue, Request, Uri};
 
 pub use csp::{Csp, Directive};
 pub(crate) use csp::{CspNonce, REPORT_PATH};
+pub(crate) use page::AnsweredPages;
+pub use page::PagePolicy;
 
 /// The `Reporting-Endpoints` header (#202): the groups of the Reporting API, each with its URL.
 const REPORTING_ENDPOINTS: HeaderName = HeaderName::from_static("reporting-endpoints");
@@ -338,14 +370,8 @@ impl SecurityHeaders {
     /// code, found at startup.
     pub fn framing(mut self, framing: impl Into<Option<Framing>>) -> Self {
         let framing = framing.into();
-        if let Some(Framing::Sites(sites)) = &framing {
-            for site in sites {
-                assert!(
-                    is_site(site),
-                    "`{site}` is not a site that may frame the pages: write its origin, `https://partner.example`, \
-                     with a port or `*.` before the host if need be, and no path"
-                );
-            }
+        if let Some(framing) = &framing {
+            framing.check();
         }
         self.framing = framing;
         self
@@ -431,6 +457,19 @@ impl SecurityHeaders {
         for csp in self.csp.iter_mut().chain(&mut self.csp_trial) {
             csp.allow_form_targets(origins);
         }
+    }
+
+    /// The headers with what `page` adds to the policies (#1592), and, when it is `framed`, its framing.
+    pub(crate) fn with_page(mut self, page: &PagePolicy, framed: bool) -> Self {
+        for csp in self.csp.iter_mut().chain(&mut self.csp_trial) {
+            for (directive, source) in &page.sources {
+                csp.add(*directive, source);
+            }
+        }
+        if framed && let Some(framing) = &page.framing {
+            self.framing = Some(framing.clone());
+        }
+        self
     }
 
     /// The policies of HTML answers, the one that only reports beside the other last.
@@ -673,6 +712,20 @@ pub enum Framing {
 }
 
 impl Framing {
+    /// Panics when a site of [`Sites`](Self::Sites) is not an origin.
+    fn check(&self) {
+        let Self::Sites(sites) = self else {
+            return;
+        };
+        for site in sites {
+            assert!(
+                is_site(site),
+                "`{site}` is not a site that may frame the pages: write its origin, `https://partner.example`, with a \
+                 port or `*.` before the host if need be, and no path"
+            );
+        }
+    }
+
     fn frame_options(&self) -> &'static str {
         match self {
             Self::SameOrigin | Self::Sites(_) => "SAMEORIGIN",
