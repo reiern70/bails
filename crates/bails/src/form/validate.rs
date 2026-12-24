@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use super::bounds::{TextBounds, on_step};
-use super::{Bounds, Rules};
+use super::{Bounds, Dependencies, Rules};
 use crate::handle::{self, Address, Handle};
 use crate::model::Lens;
 use crate::text::Scope;
@@ -162,15 +162,18 @@ pub(crate) enum Spot {
 }
 
 impl Spot {
-    fn of(component: impl handle::Named) -> Self {
+    pub(super) fn of(component: impl handle::Named) -> Self {
         match component.address() {
             Address::Path(path) => Self::Path(path),
             Address::Handle(handle) => Self::Handle { handle, near: None },
         }
     }
 
-    /// The same component, of a validator whose paths are from the component at `prefix`.
-    fn within(&mut self, prefix: &str) {
+    /// The same component, of a validator whose paths are from the component at `prefix`, the form itself when empty.
+    pub(super) fn within(&mut self, prefix: &str) {
+        if prefix.is_empty() {
+            return;
+        }
         let separator = ComponentPath::SEPARATOR;
         match self {
             Self::Path(path) => *path = format!("{prefix}{separator}{path}"),
@@ -475,6 +478,14 @@ pub trait Validator<T: ?Sized>: Send + Sync {
         let _ = state;
         None
     }
+
+    /// For a form's validator, the fields it reads (#1580): the form asks it once those passed, whatever its other
+    /// fields did; see [`Depending`](super::Depending), which names them for any validator. None by default: it is then
+    /// asked once every field of the form passed. A field's own validators need none.
+    fn depends_on(&self, state: &T) -> Dependencies {
+        let _ = state;
+        Dependencies::default()
+    }
 }
 
 impl<T: ?Sized, F> Validator<T> for F
@@ -583,15 +594,25 @@ impl Later {
 }
 
 /// Asks `validator` about `value`, the component its error names [within](ValidationError::within) `prefix`, also when
-/// it [awaits](Awaiting): for a form that holds the validators of a part of it, as a wizard's of a step.
+/// it [awaits](Awaiting): for a form that holds the validators of a part of it, as a wizard's of a step; an empty
+/// `prefix` is the form itself. It is `Ok`, and `validator` not asked, while the fields it
+/// [depends on](Validator::depends_on), whose paths are from `prefix` too, did not pass (#1580).
 pub fn validate_within<T: ?Sized>(
     validator: &dyn Validator<T>,
     value: &T,
     cx: &PageContext<'_>,
     prefix: &str,
 ) -> Result<(), ValidationError> {
-    let prefix = prefix.to_owned();
-    validate_changing(validator, value, cx, move |error| error.within(&prefix))
+    let within = prefix.to_owned();
+    let change = move |error: ValidationError| error.within(&within);
+    let Some(checking) = cx.checking() else {
+        return validate_changing(validator, value, cx, change);
+    };
+    let checking = checking.within(prefix);
+    if !checking.admits(validator.depends_on(value)) {
+        return Ok(());
+    }
+    validate_changing(validator, value, &cx.with_checking(&checking.inside()), change)
 }
 
 /// Asks `validator` about `value`, its error changed by `change`, also when it [awaits](Awaiting) (#1552): for a field
@@ -1544,6 +1565,9 @@ impl Validator<Option<String>> for CreditCard {
 /// error is about the second field: `not-equal`, with the first one's label as `$other`, when [`other`](Self::other) or
 /// [`other_text`](Self::other_text) names it, else `not-the-same`, which does not name it.
 ///
+/// It [depends on](Validator::depends_on) the two fields (#1580): those bound to its places, else the one its error is
+/// about and the one [`other`](Self::other) names. A place that no field of the form is bound to is compared as it is.
+///
 /// ```
 /// # use bails::{Form, form::Equal};
 /// # struct Signup { email: String, repeat: String }
@@ -1620,6 +1644,16 @@ where
             None => ValidationError::new("not-the-same"),
         };
         Err(error.at(self.at.clone()))
+    }
+
+    fn depends_on(&self, state: &S) -> Dependencies {
+        let mut first: Vec<Spot> = self.first.place(state).map(Spot::Place).into_iter().collect();
+        if let Some(Named::Label(other)) = &self.other {
+            first.push(other.clone());
+        }
+        let mut second: Vec<Spot> = self.second.place(state).map(Spot::Place).into_iter().collect();
+        second.push(Spot::of(self.at.clone()));
+        Dependencies::new().found_by(first).found_by(second)
     }
 }
 

@@ -122,7 +122,9 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bails::form::{FeedbackPanel, FormHandler, FormPart, Submitter, ValidationError, Validator, validate_within};
+use bails::form::{
+    FeedbackPanel, FormHandler, FormPart, Submitter, ValidationError, Validator, validate_changing, validate_within,
+};
 use bails::{
     Announcement, Args, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext,
     Form, Head, Lens, Link, Markup, Model, PageContext, RenderContext, Result, Template, WithChildren,
@@ -736,14 +738,21 @@ impl<S, C: Children<S>> Wizard<S, C> {
         }
     }
 
-    /// The errors of the validators of `steps`, their paths from the form.
-    fn validate(&self, steps: &[&str], state: &S, cx: &PageContext<'_>) -> Vec<ValidationError> {
+    /// The errors of the validators of `steps`, their paths from the form. The submit brings the fields of `shown` alone,
+    /// so those of the other steps are asked once these passed, whatever fields they depend on.
+    fn validate(&self, steps: &[&str], shown: &str, state: &S, cx: &PageContext<'_>) -> Vec<ValidationError> {
         self.validators
             .iter()
             .filter(|(step, _)| steps.contains(&step.as_ref()))
             .filter_map(|(step, validator)| {
                 let within = format!("{BODY}{}{step}", ComponentPath::SEPARATOR);
-                validate_within(validator.as_ref(), state, cx, &within).err()
+                if step == shown {
+                    validate_within(validator.as_ref(), state, cx, &within).err()
+                } else if cx.fields_passed() {
+                    validate_changing(validator.as_ref(), state, cx, move |error| error.within(&within)).err()
+                } else {
+                    None
+                }
             })
             .collect()
     }
@@ -1083,7 +1092,11 @@ impl<S, C: Children<S>> FormHandler<S> for WizardForm<'_, S, C> {
         } else {
             vec![steps[current].key]
         };
-        self.wizard.validate(&checked, state, cx)
+        self.wizard.validate(&checked, steps[current].key, state, cx)
+    }
+
+    fn checks_dependents(&self) -> bool {
+        true
     }
 
     /// Finish before the last step checks the steps up to the one shown: those after it are optional.
@@ -1094,7 +1107,7 @@ impl<S, C: Children<S>> FormHandler<S> for WizardForm<'_, S, C> {
         match self.wizard.current(&steps, state) {
             Some(current) if button == Some(WizardButton::Finish.id()) && current + 1 < steps.len() => {
                 let checked: Vec<&str> = steps[..=current].iter().map(|step| step.key).collect();
-                self.wizard.validate(&checked, state, cx)
+                self.wizard.validate(&checked, steps[current].key, state, cx)
             }
             _ => self.validate(state, cx),
         }
