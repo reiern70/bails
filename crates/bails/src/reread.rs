@@ -44,8 +44,8 @@ use bails_template::shape::{self, Shape, ShapeKind};
 use bails_template::template::{AssetKind, Comments, HeadPiece, Kind, Piece, Settings, Slot, Whitespace};
 
 use crate::markup::{
-    Attribute, Element, ElementKind, Enclosure, HeadPart, LabelFor, Message, MessageAttribute, MessagePart, Node,
-    PageAttribute, PathAttribute, TemplateInfo,
+    Attribute, Element, ElementKind, Enclosure, HeadPart, HeadPlace, LabelFor, Message, MessageAttribute, MessagePart,
+    Node, PageAttribute, PathAttribute, TemplateInfo,
 };
 use crate::{Error, ErrorKind, Markup, Mode, Result};
 
@@ -603,6 +603,10 @@ impl Builder {
             Piece::Child => None,
             Piece::Nonce => Some(Node::Nonce),
             Piece::Body => Some(Node::Body),
+            Piece::HeadItems(place) => Some(Node::HeadItems(HeadPlace::new(
+                place.name.as_deref().map(leak_str),
+                leak_str(&format!("{}:{}:{}", place.label, place.line, place.column)),
+            ))),
         }
     }
 
@@ -731,7 +735,8 @@ fn plain_head(piece: &HeadPiece) -> HeadPart {
                     | Piece::LabelFor(_)
                     | Piece::LabelText(_)
                     | Piece::Child
-                    | Piece::Body => None,
+                    | Piece::Body
+                    | Piece::HeadItems(_) => None,
                 })
                 .collect();
             HeadPart::Markup {

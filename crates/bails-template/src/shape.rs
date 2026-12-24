@@ -87,7 +87,8 @@ fn add(body: &[Piece], around: &mut Vec<Vec<String>>, found: &mut Vec<Shape>) {
             | Piece::LabelText(_)
             | Piece::Child
             | Piece::Nonce
-            | Piece::Body => {}
+            | Piece::Body
+            | Piece::HeadItems(_) => {}
         }
     }
 }

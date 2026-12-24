@@ -976,6 +976,16 @@ impl Statics {
             Piece::Child => None,
             Piece::Nonce => Some(quote!(::bails::markup::Node::Nonce)),
             Piece::Body => Some(quote!(::bails::markup::Node::Body)),
+            Piece::HeadItems(place) => {
+                let location = format!("{}:{}:{}", place.label, place.line, place.column);
+                let name = match &place.name {
+                    Some(name) => quote!(::core::option::Option::Some(#name)),
+                    None => quote!(::core::option::Option::None),
+                };
+                Some(quote! {
+                    ::bails::markup::Node::HeadItems(::bails::markup::HeadPlace::new(#name, #location))
+                })
+            }
         }
     }
 
