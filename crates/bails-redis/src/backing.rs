@@ -9,10 +9,9 @@ use bails::{BoxFuture, Error, ErrorKind};
 use bytes::Bytes;
 use redis::Script;
 use redis::aio::{ConnectionLike, ConnectionManager};
-use redis::cluster::ClusterClient;
 use redis::cluster_async::ClusterConnection;
 
-use crate::{LONGEST_TTL, cannot_connect, checked_prefix};
+use crate::{LONGEST_TTL, cannot_connect, checked_prefix, tls};
 
 /// The prefix of the backing's keys, unless the application names another.
 pub const DEFAULT_BACKING_PREFIX: &str = "bails:backing";
@@ -146,7 +145,7 @@ impl<C> fmt::Debug for RedisBacking<C> {
 impl RedisBacking<ConnectionManager> {
     /// A backing on one Redis node, at `url`, through a connection that reconnects by itself.
     pub async fn connect(url: impl redis::IntoConnectionInfo) -> bails::Result<Self> {
-        let client = redis::Client::open(url).map_err(cannot_connect)?;
+        let client = tls::client(url).map_err(cannot_connect)?;
         let connection = ConnectionManager::new(client).await.map_err(cannot_connect)?;
         Ok(Self::new(connection))
     }
@@ -157,7 +156,7 @@ impl RedisBacking<ClusterConnection> {
     pub async fn connect_cluster<T: redis::IntoConnectionInfo>(
         nodes: impl IntoIterator<Item = T>,
     ) -> bails::Result<Self> {
-        let client = ClusterClient::new(nodes).map_err(cannot_connect)?;
+        let client = tls::cluster(nodes).map_err(cannot_connect)?;
         let connection = client.get_async_connection().await.map_err(cannot_connect)?;
         Ok(Self::new(connection))
     }

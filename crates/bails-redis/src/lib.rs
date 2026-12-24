@@ -18,6 +18,29 @@
 //! # }
 //! ```
 //!
+//! # Encrypted connections
+//!
+//! **A `redis://` URL is not encrypted** (#1671): the password, the sessions and the pages' states cross the network as
+//! they are. For TLS, turn on the feature `tls` of this crate and write the URL with `rediss://`, with two `s`, and the
+//! port on which the server speaks TLS:
+//!
+//! ```toml
+//! bails-redis = { version = "0.1", features = ["tls"] }
+//! ```
+//!
+//! ```text
+//! rediss://user:password@redis.example.com:6380
+//! ```
+//!
+//! It never falls back: without the feature, or when the server speaks no TLS, a `rediss://` URL does not connect. The
+//! server's certificate and name are checked against the certificates the system trusts; for an authority of your own,
+//! add its certificate to the system's, or name its file in the environment variable `SSL_CERT_FILE`. The same holds
+//! for the stores, the backings, the clusters and [`RedisPushBus`].
+//!
+//! TLS goes through `rustls`, with the provider of cryptography the process installed, or else `ring`, which the first
+//! `rediss://` URL installs. `ring` has no post-quantum key exchange; an application that wants one
+//! installs another provider, such as `rustls`' own of `aws-lc-rs`, before it connects.
+//!
 //! # The keys
 //!
 //! For a session `<session>`, with the prefix `bails`:
@@ -90,7 +113,6 @@ use bails::state::{
 use bails::{BoxFuture, Error, ErrorKind};
 use bytes::Bytes;
 use redis::aio::{ConnectionLike, ConnectionManager};
-use redis::cluster::ClusterClient;
 use redis::cluster_async::ClusterConnection;
 use redis::{AsyncCommands, IntoConnectionInfo, Script};
 // Only the tests in Docker use it, but a dev-dependency cannot be optional.
@@ -99,6 +121,7 @@ use testcontainers_modules as _;
 
 mod backing;
 mod push;
+mod tls;
 
 pub use backing::{DEFAULT_BACKING_PREFIX, RedisBacking};
 pub use push::{DEFAULT_CHANNEL, RedisPushBus};
@@ -398,10 +421,11 @@ impl<C> fmt::Debug for RedisStore<C> {
 }
 
 impl RedisStore<ConnectionManager> {
-    /// A store on one Redis node, at `url` (such as `redis://127.0.0.1:6379` or `rediss://` with TLS), through a
-    /// connection that reconnects by itself.
+    /// A store on one Redis node, at `url`, such as `redis://127.0.0.1:6379`, through a connection that reconnects
+    /// by itself. With the feature `tls`, a `rediss://` URL connects with TLS: see
+    /// [the crate](crate#encrypted-connections).
     pub async fn connect(url: impl IntoConnectionInfo) -> bails::Result<Self> {
-        let client = redis::Client::open(url).map_err(cannot_connect)?;
+        let client = tls::client(url).map_err(cannot_connect)?;
         let connection = ConnectionManager::new(client).await.map_err(cannot_connect)?;
         Ok(Self::new(connection))
     }
@@ -410,7 +434,7 @@ impl RedisStore<ConnectionManager> {
 impl RedisStore<ClusterConnection> {
     /// A store on a Redis cluster, which it finds through `nodes`: one or more of its nodes' URLs.
     pub async fn connect_cluster<T: IntoConnectionInfo>(nodes: impl IntoIterator<Item = T>) -> bails::Result<Self> {
-        let client = ClusterClient::new(nodes).map_err(cannot_connect)?;
+        let client = tls::cluster(nodes).map_err(cannot_connect)?;
         let connection = client.get_async_connection().await.map_err(cannot_connect)?;
         Ok(Self::new(connection))
     }

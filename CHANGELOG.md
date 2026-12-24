@@ -10,6 +10,12 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Unreleased
 
+- **Security**: the connections to the stores can be encrypted (#1671). `bails-sqlx` and `bails-redis` were built without
+  TLS, so PostgreSQL and MySQL were reached in the clear, and a `rediss://` URL, which the documentation named, did not
+  connect. Both have a feature `tls` now, off by default. To do, when a store is on another machine: turn it on, and use
+  `?sslmode=verify-full`, `?ssl-mode=VERIFY_IDENTITY` or `rediss://`. No default changed, but a SQL store logs a warning
+  when its URL chooses no mode of TLS and its host is another machine. Crudifier and the applications it writes for
+  PostgreSQL and MySQL have TLS built in, and so use it when the server offers it.
 - **Security**: a logout ends the session though another of its requests is still answered (#1660). That request wrote
   the session back as it ended, or renewed it under a new id, so whoever had the cookie stayed signed in. Now it keeps
   nothing of what it did to the session, on any server that shares the store. The same holds for a session whose time
@@ -21,6 +27,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   long as something waited for it, the access rule was not asked again, so it kept getting pushes after its right was
   taken away or its session ended. While a check is on its way, what waits stays; a session that is gone gets nothing of
   it.
+- **A page left with several editors changed keeps the text of each (#1704).** What each sends as the page is left ran at
+  the same time over the same version of the page, so a reload could show all but one of them without the last typing.
+  Such events now run one after the other.
 - The guide reads as one site, with a search: `docs/` is an mdBook, with a start page by where the reader comes from
   (#33). New pages: forms and validation, sessions and signing in, and deploying a first application.
 - **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and

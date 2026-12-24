@@ -805,6 +805,47 @@ async fn a_page_asked_for_again_waits_for_the_event_sent_as_it_was_left() {
 }
 
 #[tokio::test]
+async fn the_events_a_page_sends_at_once_as_it_is_left_are_all_kept() {
+    const EVENTS: u32 = 4;
+    for kind in KINDS {
+        let (browser, runs, lights) = app(kind, WAIT);
+        let page = browser.get("/renders").await;
+        let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
+        let url = format!("/renders?s={}", without_renders(&state));
+        let form = [
+            ("bails-state", state.as_str()),
+            ("bails-token", token.as_str()),
+            ("bails-leaving", "1"),
+        ];
+        // The first is held as it saves, so the others come while it runs, and the page is asked for again.
+        lights.arm();
+
+        let (left, count, ()) = tokio::join!(
+            futures_util::future::join_all((0..EVENTS).map(|_| browser.post(
+                "/renders?e=bump.click",
+                &form,
+                &[("bails-ajax", "1")]
+            ))),
+            async {
+                lights.holding().await;
+                browser.count(&url).await
+            },
+            async {
+                lights.holding().await;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                lights.release();
+            },
+        );
+
+        for left in left {
+            assert_eq!(left.status, StatusCode::OK, "{kind:?}: {}", left.body);
+        }
+        assert_eq!(count, EVENTS, "{kind:?}");
+        assert_eq!(runs.count(), EVENTS as usize, "{kind:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_page_left_again_and_again_shows_the_last_of_it_under_each_of_its_urls() {
     for kind in KINDS {
         let (browser, _, _) = app(kind, WAIT);

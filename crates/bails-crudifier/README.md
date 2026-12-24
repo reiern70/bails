@@ -137,6 +137,11 @@ audit log.
 
 It reads PostgreSQL, MySQL and MariaDB by a `mysql://` URL, and SQLite by a `sqlite://path/to/file.db` one.
 
+To a database on another machine, require TLS in the URL, for `cargo bails admin` and for `DATABASE_URL`:
+`?sslmode=verify-full` on PostgreSQL, `?ssl-mode=VERIFY_IDENTITY` on MySQL and MariaDB. Without it the connection goes
+on unencrypted, and without an error, when the server offers no TLS. An application written before this was so needs
+the feature `tls-rustls-ring-native-roots` of `sqlx` in its `Cargo.toml`.
+
 | Setting | What it is |
 |---|---|
 | `DATABASE_URL` | The database |
