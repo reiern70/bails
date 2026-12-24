@@ -296,6 +296,18 @@ impl Inner {
         Ok(Turn::Runs(version))
     }
 
+    /// Spends the one-time URL `id` of a download that an event of the page `instance`, which has no session, ordered
+    /// (#1652), as a render of that page, for `ttl`: whether it was not spent before.
+    pub(crate) async fn spend_download(&self, instance: InstanceId, id: u64, ttl: Duration) -> Result<bool> {
+        let render = RenderKey {
+            session: crate::state::stateless(instance),
+            instance,
+            version: 0,
+            render: id,
+        };
+        Ok(matches!(self.spend_for(render, ttl).await?, Spent::First(_)))
+    }
+
     /// Notes that the event whose render the request [spent](Self::spend_stateless) is done: it sent the browser to `url`,
     /// or, with none, answered with the page itself.
     pub(crate) async fn answered_stateless(&self, exchange: &Exchange, url: Option<&str>) -> Result<()> {

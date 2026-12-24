@@ -8,18 +8,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use http::Response;
 
 use super::document::NoEvents;
+use super::downloads::ScriptlessDownload;
 use super::pages::{
     Asked, Opens, Updating, base_url, by_handles, first_version, keep_for_next, load, sent, tell, unsaved, updated,
 };
 use super::push::Mark;
 use super::renders::{forgotten, is_in_time, new_render};
-use super::routes::{EVENT_PARAM, MountId, Route, STATE_PARAM, push_param};
+use super::routes::{EVENT_PARAM, MountId, RESOURCE_PARAM, Route, STATE_PARAM, UrlParams, push_param};
 use super::security::{self, AnswerLinkKeys, LINK_NONCE_LEN, LinkKeys, MAX_STATELESS_PARAMS, StatelessToken};
+use super::updates::Wanted;
 use super::url_params::Written;
 use super::{Exchange, Inner, compressed_json};
 use crate::ajax::{Call, LINK_KEY_SEPARATOR};
 use crate::component::EventUrls;
-use crate::event::Requested;
+use crate::download::Ordered;
+use crate::event::{ByHandle, Requested};
 use crate::form::{Feedback, Message};
 use crate::hooks::Kept;
 use crate::lifecycle::EventInfo;
@@ -29,6 +32,9 @@ use crate::{
     Body, ComponentPath, DataPage, Error, ErrorKind, Event, InstanceId, Loaded, Mode, PageContext, Result, SessionKey,
     StatelessEvents, StoredState,
 };
+
+/// Why a request to a page without a session is refused.
+pub(super) const NOT_OWN_PAGE: &str = "the request does not say that a page of the application sent it";
 
 /// The key of no session, which none has: what a page without a session signs its links and its forms' limits for.
 pub(super) fn no_session() -> SessionKey {
@@ -142,7 +148,13 @@ impl EventUrls for StatelessUrls<'_> {
     }
 
     fn resource_url(&self, path: &ComponentPath, name: &str) -> String {
-        self.asked.resource_url(path, name)
+        let Some(events) = self.writing() else {
+            return self.asked.resource_url(path, name);
+        };
+        let mut url = self.base.to_owned();
+        push_param(&mut url, STATE_PARAM, &[&events.token]);
+        push_param(&mut url, RESOURCE_PARAM, &[path.as_ref(), ".", name]);
+        url
     }
 
     fn state_token(&self) -> Option<&str> {
@@ -249,6 +261,20 @@ impl Inner {
     /// The keys of the links of the page `instance`, which takes events without a session (#1611): for the session the
     /// browser has once it got the answer, or for none.
     pub(super) fn stateless_link_keys(&self, exchange: &Exchange, instance: InstanceId) -> LinkKeys {
+        match self.has_session(exchange) {
+            true => exchange.session.link_keys(instance),
+            false => LinkKeys::new(&self.secret, &no_session(), instance),
+        }
+    }
+
+    /// The key of the session the browser has once it got the answer, or of none.
+    fn stateless_session(&self, exchange: &Exchange) -> SessionKey {
+        let key = self.has_session(exchange).then(|| exchange.session.key()).flatten();
+        key.unwrap_or_else(no_session)
+    }
+
+    /// Whether the browser has a session once it got the answer: it brought one, or the request starts one.
+    fn has_session(&self, exchange: &Exchange) -> bool {
         let starts = || {
             let mut session = exchange.session.lock();
             // The page that is rendered makes these: they start no session.
@@ -260,10 +286,18 @@ impl Inner {
             session.keep_calls(calls);
             starts
         };
-        if exchange.new_session() && !starts() {
-            return LinkKeys::new(&self.secret, &no_session(), instance);
+        !exchange.new_session() || starts()
+    }
+}
+
+impl StatelessToken {
+    /// The parameters the page `P` at `route` is made again from (#1611): the token's, or else those of the request's
+    /// URL.
+    pub(super) fn page_params<P: DataPage>(&self, route: &Route, (path, query): UrlParams<'_>) -> Result<P::Params> {
+        match &self.params {
+            Some(params) => route.encoded_params(params),
+            None => route.params(path, query),
         }
-        exchange.session.link_keys(instance)
     }
 }
 
@@ -291,7 +325,8 @@ pub(super) struct Handled<P: DataPage> {
     /// The calls the handler made.
     pub(super) kept_calls: Vec<Call>,
     pub(super) pushes: Vec<(Audience, Push)>,
-    pub(super) orders_download: bool,
+    /// The download the handler ordered.
+    pub(super) download: Option<Ordered>,
     pub(super) compression: Option<crate::Compression>,
 }
 
@@ -322,25 +357,27 @@ pub(super) async fn answer<P: DataPage>(
         made_calls,
         kept_calls,
         pushes,
-        orders_download,
+        download,
         compression,
     } = handled;
-    if orders_download {
-        return Err(Error::new(
-            ErrorKind::Internal,
-            format!(
-                "the handler of `{}` on `{target}` orders a download, which needs a session, but the page `{}` takes \
-                 events without one",
-                event.name(),
-                type_name::<P>()
-            ),
-        ));
-    }
     if rejected {
         // A form refused its input after writing some of it: the state goes back.
         page = Loaded::new(super::pages::open::<P>(app, route, &stored.state)?.0, page.into_data());
     }
     let changed = super::pages::seal::<P>(app, route, &page.state, &seen, &mut feedback, None)? != stored.state;
+    // Whether the page's URL does not give the state the event left.
+    let state_lost = changed && (P::stateless_events() == StatelessEvents::Lost || P::params(&page.state).is_none());
+    if state_lost && redirect.is_none() && download.as_ref().is_some_and(Ordered::is_of_component) {
+        return Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "the handler of `{}` on `{target}` changes the state and orders a download of a component's resource, \
+                 which is made from the page's URL, but the page `{}` says that what its events leave is lost",
+                event.name(),
+                type_name::<P>()
+            ),
+        ));
+    }
     let at = (stored.key.instance, stored.key.version);
     tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
         listener.event_handled(info, &EventInfo::new(&target, event.name(), false), changed);
@@ -364,11 +401,25 @@ pub(super) async fn answer<P: DataPage>(
 
     let base = base_url::<P>(app, route, exchange, &page.state)?;
     let anew = renders_anew || exchange.session.lock().moved();
+    let mut download = download.filter(|_| !anew);
     // What the page's URL alone would not show.
-    let lost = !feedback.tells_nothing()
-        || !kept_calls.is_empty()
-        || changed && (P::stateless_events() == StatelessEvents::Lost || P::params(&page.state).is_none());
+    let lost = !feedback.tells_nothing() || !kept_calls.is_empty() || state_lost;
     app.completing(exchange).await?;
+    if let Some(mut download) = download.take_if(|_| !exchange.ajax) {
+        // Without the client, the answer is the file, and the browser stays on the page.
+        let urls = StatelessUrls::of::<P>(app, route, exchange, &base, at.0, &page.state)?;
+        if download.unfound().is_some() {
+            let cx = PageContext::new(exchange, &app.routes, P::template());
+            let page = load::<P>(page.state, &cx).await?;
+            by_handles::<P>(Wanted::default(), &ByHandle::default(), Some(&mut download), &page, &cx)?;
+        }
+        let url = download.url(&base, urls.state_token().unwrap_or_default());
+        app.answered_stateless(exchange, Some(&base)).await?;
+        app.push_all(pushes);
+        let mut response = app.redirect(exchange, &base)?;
+        response.extensions_mut().insert(ScriptlessDownload::new(url, at.0));
+        return Ok(response);
+    }
     let kept = renders_anew || !lost;
     app.answered_stateless(exchange, kept.then_some(base.as_str())).await?;
     app.push_all(pushes);
@@ -384,7 +435,7 @@ pub(super) async fn answer<P: DataPage>(
             if fresh.is_none() {
                 page = load::<P>(page.state, &cx()).await?;
             }
-            if let Some(wanted) = by_handles::<P>(wanted, &by_handle, None, &page, &cx())? {
+            if let Some(wanted) = by_handles::<P>(wanted, &by_handle, download.as_mut(), &page, &cx())? {
                 let urls = StatelessUrls::of::<P>(app, route, exchange, &base, at.0, &page.state)?;
                 let updating = Updating {
                     stored: &stored,
@@ -399,6 +450,11 @@ pub(super) async fn answer<P: DataPage>(
                 let answer = updated::<P>(app, route, exchange, &page, asked, updating, |answer| {
                     answer.state = urls.state_token().map(str::to_owned);
                     answer.url = Some(base.clone());
+                    if let Some(download) = &download {
+                        let state = urls.state_token().unwrap_or_default();
+                        let session = app.stateless_session(exchange);
+                        answer.download = Some(app.download_order(exchange, &session, at.0, download, &base, state)?);
+                    }
                     Ok(())
                 })
                 .await?;

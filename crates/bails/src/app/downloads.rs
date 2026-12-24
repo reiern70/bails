@@ -21,7 +21,9 @@ use http_body_util::Empty;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 
+use super::renders::new_render;
 use super::routes::{self, RESOURCE_PARAM, push_param, with_param};
+use super::stateless::{NOT_OWN_PAGE, no_session};
 use super::{Exchange, Failure, Inner, answering, panics, prefix, security};
 use crate::ajax::{DOWNLOAD_COOKIE_PREFIX, DownloadOrder, KEY_PARAM, TICKET_PARAM};
 use crate::current::{self, Scope};
@@ -30,7 +32,7 @@ use crate::headers;
 use crate::lifecycle::{Begun, Resolved};
 use crate::session::{SessionCell, now_millis};
 use crate::state::{hex, random_bytes};
-use crate::{Body, Error, ErrorKind, InstanceId, Mode, Result};
+use crate::{Body, Error, ErrorKind, InstanceId, Mode, Result, SessionKey};
 
 /// How long a download's URL is good for: long enough for the client to fetch it at once, short enough that a URL
 /// left in a log is of no use.
@@ -47,7 +49,8 @@ const TICKET_FORMAT: u8 = 1;
 struct Ticket {
     /// When it expires, in milliseconds since the Unix epoch.
     expires: u64,
-    /// What the session marks as spent once it is used.
+    /// What the session marks as spent once it is used: a render's id, which the store spends when there is no session
+    /// (#1652), then random bytes.
     id: [u8; 16],
     /// The key of the cookie that tells how it went, for the modes that need one.
     key: [u8; 8],
@@ -87,22 +90,22 @@ const COOKIE_VALUE: &AsciiSet = &NON_ALPHANUMERIC
 impl Inner {
     /// What an Ajax answer tells the client of the download `ordered` (#179), whose component's resource is read from
     /// the version `state` of the page instance `instance` at `base`: its one-time URL, the mode, the component that
-    /// hears how it went, and the key of the cookie that tells it, for the modes that need one.
+    /// hears how it went, and the key of the cookie that tells it, for the modes that need one. The URL is good for
+    /// `session` alone.
     pub(crate) fn download_order(
         &self,
         exchange: &Exchange,
+        session: &SessionKey,
         instance: InstanceId,
         ordered: &Ordered,
         base: &str,
         state: &str,
     ) -> Result<DownloadOrder> {
-        let session = exchange
-            .session
-            .key()
-            .ok_or_else(|| Error::new(ErrorKind::Internal, "a download is ordered within a session"))?;
+        let mut id: [u8; 16] = random_bytes();
+        id[..8].copy_from_slice(&new_render().to_be_bytes());
         let ticket = Ticket {
             expires: now_millis().saturating_add(TICKET_TTL.as_millis() as u64),
-            id: random_bytes(),
+            id,
             key: random_bytes(),
             instance: instance.0,
             mode: ordered.mode,
@@ -113,7 +116,7 @@ impl Inner {
         let mut url = with_param(
             &exchange.based(crate::ajax::DOWNLOAD_PATH),
             TICKET_PARAM,
-            &security::seal_ticket(&self.secret, &session, &payload),
+            &security::seal_ticket(&self.secret, session, &payload),
         );
         let key = (ticket.mode != DownloadMode::Blob).then(|| hex(&ticket.key));
         if let Some(key) = &key {
@@ -207,9 +210,10 @@ impl Inner {
         } else {
             DownloadMode::Blob
         };
-        let ticket = opened
-            .map_err(Failure::from)
-            .and_then(|()| self.spend_ticket(exchange, key.as_deref()));
+        let ticket = match opened {
+            Ok(()) => self.spend_ticket(exchange, key.as_deref()).await,
+            Err(error) => Err(error.into()),
+        };
         let answered = match ticket {
             Ok(ticket) => {
                 mode = ticket.mode;
@@ -251,25 +255,37 @@ impl Inner {
     /// The ticket of the request's URL, spent by its session: `403` when the request brought no session, or brought
     /// another session's ticket, a ticket changed, or another key than the ticket's; `410` when it expired, was spent
     /// before, or is of a format this server does not know.
-    fn spend_ticket(&self, exchange: &Exchange, key: Option<&str>) -> Result<Ticket, Failure> {
+    ///
+    /// The ticket of a page without a session (#1652) is of none: it is good for a request that brings none and comes from
+    /// a page of the application, and the store spends it.
+    async fn spend_ticket(&self, exchange: &Exchange, key: Option<&str>) -> Result<Ticket, Failure> {
         let forbidden = |why: &str| Failure::from(Error::new(ErrorKind::Forbidden, why.to_owned()));
         let sealed = form_urlencoded::parse(exchange.parts.uri.query().unwrap_or_default().as_bytes())
             .find(|(name, _)| name == TICKET_PARAM)
             .map(|(_, ticket)| ticket.into_owned())
             .ok_or_else(|| Failure::from(Error::new(ErrorKind::BadRequest, "the request brought no ticket")))?;
-        if exchange.new_session() {
-            return Err(forbidden("the request brought no session"));
+        let session = (!exchange.new_session()).then(|| exchange.session.key()).flatten();
+        let payload = match &session {
+            Some(session) => security::open_ticket(&self.secret, session, &sealed)
+                .ok_or_else(|| forbidden("the ticket is another session's, or was changed"))?,
+            None => security::open_ticket(&self.secret, &no_session(), &sealed)
+                .ok_or_else(|| forbidden("the request brought no session"))?,
+        };
+        if session.is_none() && !security::is_own_page(&exchange.parts, &self.origins) {
+            return Err(forbidden(NOT_OWN_PAGE));
         }
-        let session = exchange
-            .session
-            .key()
-            .ok_or_else(|| forbidden("the request brought no session"))?;
-        let payload = security::open_ticket(&self.secret, &session, &sealed)
-            .ok_or_else(|| forbidden("the ticket is another session's, or was changed"))?;
         let ticket = read_ticket(&payload)?;
         let now = now_millis();
         check_ticket(&ticket, key, now)?;
-        if !exchange.session.lock().spend(ticket.id, ticket.expires, now) {
+        let first = match session {
+            Some(_) => exchange.session.lock().spend(ticket.id, ticket.expires, now),
+            None => {
+                let (id, _) = ticket.id.split_first_chunk().expect("it has 16 bytes");
+                self.spend_download(InstanceId(ticket.instance), u64::from_be_bytes(*id), TICKET_TTL)
+                    .await?
+            }
+        };
+        if !first {
             return Err(Error::new(ErrorKind::Expired, "the download's URL was used before").into());
         }
         Ok(ticket)

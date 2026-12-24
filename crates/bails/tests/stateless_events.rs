@@ -9,9 +9,8 @@ use bails::access::{Access, AccessContext};
 use bails::form::{FeedbackPanel, Level, UploadedFile};
 use bails::lifecycle::{PageInfo, PageListener};
 use bails::{
-    Answer as Body, App, AppBuilder, Button, Component, ComponentExt, Download, EventContext, FileField, Form, Label,
-    Link, Mode, Page, PageContext, Resource, ResourceContext, Result, SealedStore, SealingKey, StatelessEvents,
-    TextField, lens, template,
+    App, AppBuilder, Button, Component, ComponentExt, EventContext, FileField, Form, Label, Link, Mode, Page,
+    PageContext, Result, SealedStore, SealingKey, StatelessEvents, TextField, lens, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
@@ -52,16 +51,6 @@ struct Tally {
     holds: Holds,
     name: String,
     file: Option<UploadedFile>,
-}
-
-struct Report;
-
-impl Resource for Report {
-    type Params = ();
-
-    async fn respond(_: (), _: &ResourceContext<'_>) -> Result<Body> {
-        Ok(Body::bytes("text/plain", "report"))
-    }
 }
 
 /// Who signed in.
@@ -172,9 +161,6 @@ impl<const KEPT: bool> Page for Board<KEPT> {
                 ran(cx);
                 panic!("the handler fails");
             }),
-            order: Link::new(|_: &mut Tally, cx| {
-                cx.download(Download::mounted::<Report>(())).expect("it is mounted");
-            }),
             form: Form::new(board_view::Form {
                 name: TextField::new(lens!(Tally => name)).required(),
                 save: Button::new(|tally: &mut Tally, cx| {
@@ -191,7 +177,6 @@ fn builder(seen: &Seen, mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<Board<true>>("/kept")
         .mount::<Board<false>>("/lost")
-        .mount_resource::<Report>("/report")
         .session::<Visitor>()
         .extension(seen.clone())
         .page_listener(seen.clone())
@@ -373,15 +358,6 @@ async fn a_component_that_needs_a_stored_page_fails_the_render_and_names_itself(
         assert_eq!(tester.take_set_cookies().len(), 1);
         tester.assert_contains("name=\"bails-token\"");
     }
-}
-
-#[tokio::test]
-async fn a_download_a_handler_orders_fails_and_says_why() {
-    let (mut tester, _) = opened("/kept", false).await;
-    tester.click("order").await;
-    tester
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
-        .assert_contains("orders a download, which needs a session");
 }
 
 // Who may send an event, and how often.

@@ -114,6 +114,7 @@ mod session_end;
 mod showcase;
 mod socket;
 mod stateless_events;
+mod stateless_resources;
 mod submit;
 mod suspend_calls;
 mod table;
