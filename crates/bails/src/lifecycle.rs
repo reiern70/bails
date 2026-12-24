@@ -10,7 +10,8 @@
 //! [`UrlListener`] with [`AppBuilder::url_listener`](crate::AppBuilder::url_listener), a [`PageListener`] with
 //! [`AppBuilder::page_listener`](crate::AppBuilder::page_listener), a [`ComponentListener`] with
 //! [`AppBuilder::component_listener`](crate::AppBuilder::component_listener), a [`SessionListener`] with
-//! [`AppBuilder::session_listener`](crate::AppBuilder::session_listener) and an [`ApplicationListener`] with
+//! [`AppBuilder::session_listener`](crate::AppBuilder::session_listener), a [`ConnectionListener`] with
+//! [`AppBuilder::connection_listener`](crate::AppBuilder::connection_listener) and an [`ApplicationListener`] with
 //! [`AppBuilder::application_listener`](crate::AppBuilder::application_listener). Each has a default for every
 //! method, which does nothing; several may be added, and they run in the order they were added. An application that
 //! adds none pays nothing for them. The example `examples/lifecycle` is each of them at once, and its page shows what
@@ -419,6 +420,44 @@
 //! browser dropped. And as a sealed session lives in each request that brings it, a logout sent by two requests at
 //! once ends it twice.
 //!
+//! # Connections
+//!
+//! A [`ConnectionListener`] hears which pages have a connection for [pushes](crate::push) open to this server (#1596),
+//! over server-sent events and WebSockets alike, as Wicket's `onConnect` and `onClose` of a `WebSocketBehavior`: a chat
+//! shows who is there, a document who has it open, a lock is freed when its page goes. Only a page that subscribes to a
+//! topic has a connection. Each comes with its [`PageConnection`]: the session's key, the page's type, route and key,
+//! and its topics.
+//!
+//! - [`opened`](ConnectionListener::opened): a page connected that was not connected before.
+//! - [`topics_changed`](ConnectionListener::topics_changed): a page connected again with other topics, as the client
+//!   does when an event showed or hid a component that subscribes.
+//! - [`ended`](ConnectionListener::ended), once for each `opened`, with its [`ConnectionEnd`].
+//!
+//! They hear pages, not single connections. One that breaks and comes back within the application's
+//! [`push_grace`](crate::AppBuilder::push_grace), 15 seconds by default, is not told of at all, nor is a reload of the
+//! page's stored version. So a page that is closed is told gone once that time is up, and a page the server knows will
+//! not come back at once. The server finds a connection that broke without a word, as of a computer that lost its
+//! network, when a heartbeat fails, so within about the [`push_heartbeat`](crate::AppBuilder::push_heartbeat) more. A
+//! login renews the session and its key, so its pages are heard anew under the new one, and end under the old one.
+//!
+//! The time is watched by the task the server's adapter runs ([`App::sweeping`]); an application served otherwise calls
+//! [`App::sweep_connections`]. The listeners hear a page's changes in order, one at a time. A panic in one is caught and
+//! logged, and the listeners after it still hear.
+//!
+//! [`Pusher::connection_count`](crate::push::Pusher::connection_count) and
+//! [`Pusher::connections`](crate::push::Pusher::connections) tell the connections of a topic, a session or a page open
+//! now.
+//!
+//! ## Connections on several servers
+//!
+//! What is heard and counted is this server's: each server behind a load balancer hears the pages connected to it, and
+//! a page whose connection comes back to another server is opened there, and left here once its time is up. For the
+//! whole application, each server's listener writes what it hears into a store the servers share, a row for each server
+//! and [page key](PageConnection::page_key), with a time it renews, so the rows of a server that crashed, which tells
+//! nothing, run out. A shared [`PushBus`](crate::push::PushBus) carries only pushes: it could carry each server's counts
+//! to the others too, but it keeps nothing for a server that starts later, and does not say which servers are there, so
+//! Bails does not add them up.
+//!
 //! # The application
 //!
 //! An [`ApplicationListener`] hears the application start, at the end of
@@ -452,6 +491,7 @@ use crate::component::{ChangeKind, unescape};
 use crate::current::is_credential;
 use crate::head::check_attribute_url;
 use crate::html::escape;
+use crate::push::{PageKey, Topic};
 use crate::session::{self, SessionType};
 use crate::{
     Answer, App, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Forgotten, InstanceId, Language, Mode, Resource,
@@ -1150,6 +1190,162 @@ impl fmt::Debug for SessionEvent<'_> {
         f.debug_struct("SessionEvent")
             .field("key", &self.key)
             .field("language", &self.language)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A listener of the pages' connections for pushes to this server: see [Connections](self#connections).
+///
+/// Its methods run as the server takes or loses a connection, which waits for them: they are not `async`, and should be
+/// short. They may push, with the application's [`Pusher`](crate::push::Pusher).
+///
+/// ```
+/// use std::collections::HashMap;
+/// use std::sync::{Arc, Mutex};
+///
+/// use bails::App;
+/// use bails::lifecycle::{ConnectionEnd, ConnectionListener, PageConnection};
+/// use bails::push::PageKey;
+///
+/// /// The pages that show the chat, on this server.
+/// #[derive(Clone, Default)]
+/// struct Present(Arc<Mutex<HashMap<PageKey, PageConnection>>>);
+///
+/// impl ConnectionListener for Present {
+///     fn opened(&self, page: &PageConnection) {
+///         if page.topics().iter().any(|topic| topic.as_str() == "chat") {
+///             self.0.lock().unwrap().insert(page.page_key().clone(), page.clone());
+///         }
+///     }
+///
+///     fn ended(&self, page: &PageConnection, _end: ConnectionEnd) {
+///         self.0.lock().unwrap().remove(page.page_key());
+///     }
+/// }
+///
+/// let present = Present::default();
+/// let app = App::builder().connection_listener(present.clone()).build();
+/// ```
+pub trait ConnectionListener: Send + Sync + 'static {
+    /// A page connected to this server, once the [access rule](crate::access#pushes) allowed it.
+    fn opened(&self, page: &PageConnection) {
+        let _ = page;
+    }
+
+    /// The page connected again with other topics than `previous`, those it had; [`PageConnection::topics`] are the new
+    /// ones.
+    fn topics_changed(&self, page: &PageConnection, previous: &[Topic]) {
+        let _ = (page, previous);
+    }
+
+    /// The page is connected no longer, as `end` says: once for each [`opened`](Self::opened).
+    fn ended(&self, page: &PageConnection, end: ConnectionEnd) {
+        let _ = (page, end);
+    }
+}
+
+/// Why a page is connected no longer: see [`ConnectionListener::ended`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ConnectionEnd {
+    /// The browser closed the page or went to another, or its connection broke, and it did not connect again within the
+    /// application's [`push_grace`](crate::AppBuilder::push_grace): the server cannot tell which.
+    Left,
+    /// Its session ended, or a login gave it a new key, under which its pages connect again.
+    SessionEnded,
+    /// The [access rule](crate::access#pushes) no longer allows it.
+    Refused,
+    /// The session has more pages connected than its [limit](crate::AppBuilder::push_limits), and this was the oldest.
+    Limit,
+    /// The application sent it a push that ends its connection ([`Push::end`](field@crate::push::Push::end)).
+    Pushed,
+    /// The application [stopped](App::stop); the page may connect to another server.
+    Stopped,
+}
+
+/// A page's connection for pushes, as a [`ConnectionListener`] hears it and
+/// [`Pusher::connections`](crate::push::Pusher::connections) gives it. A clone is cheap.
+#[derive(Clone)]
+pub struct PageConnection {
+    session: SessionKey,
+    page: PageKey,
+    type_id: TypeId,
+    name: &'static str,
+    route: Arc<str>,
+    topics: Arc<[Topic]>,
+    socket: bool,
+}
+
+impl PageConnection {
+    /// Of the page `page` of `session`, of the type and the route of `mounted`; its `topics` are sorted.
+    pub(crate) fn new(
+        session: SessionKey,
+        page: PageKey,
+        mounted: (TypeId, &'static str, Arc<str>),
+        topics: Arc<[Topic]>,
+        socket: bool,
+    ) -> Self {
+        let (type_id, name, route) = mounted;
+        Self {
+            session,
+            page,
+            type_id,
+            name,
+            route,
+            topics,
+            socket,
+        }
+    }
+
+    /// The key of the page's session, as [`PageContext::session_key`](crate::PageContext::session_key) gives it.
+    pub fn session_key(&self) -> &SessionKey {
+        &self.session
+    }
+
+    /// The key of the page, one tab's, which a [`Pusher`](crate::push::Pusher) pushes to it by.
+    pub fn page_key(&self) -> &PageKey {
+        &self.page
+    }
+
+    /// The name of the page's type: `shop::OrderPage`.
+    pub fn page(&self) -> &'static str {
+        self.name
+    }
+
+    /// Whether the page is a `P`.
+    pub fn is<P: DataPage>(&self) -> bool {
+        self.type_id == TypeId::of::<P>()
+    }
+
+    /// The path the page is mounted at, as written: `/orders/{id}`.
+    pub fn route(&self) -> &str {
+        &self.route
+    }
+
+    /// The topics the page subscribes to, sorted.
+    pub fn topics(&self) -> &[Topic] {
+        &self.topics
+    }
+
+    pub(crate) fn shared_topics(&self) -> Arc<[Topic]> {
+        Arc::clone(&self.topics)
+    }
+
+    /// Whether it is connected by [WebSocket](crate::socket), not by server-sent events; as it ends, whether it last
+    /// was.
+    pub fn over_socket(&self) -> bool {
+        self.socket
+    }
+}
+
+impl fmt::Debug for PageConnection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PageConnection")
+            .field("session", &self.session)
+            .field("page", &self.name)
+            .field("route", &self.route)
+            .field("topics", &self.topics)
+            .field("over_socket", &self.socket)
             .finish_non_exhaustive()
     }
 }
