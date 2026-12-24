@@ -58,6 +58,7 @@ import {
 	PROTOCOL_VERSION,
 	PUSH_ATTRIBUTE,
 	PUSH_EVENT,
+	LISTENS_ATTRIBUTE,
 	SESSION_PATH,
 	SOCKET_HEADER,
 	SHORTEST_TIMER_INTERVAL,
@@ -109,7 +110,8 @@ export const REFUSED_WAIT = 60_000;
 
 /**
  * The events the client listens for, which an element sends from itself and the elements inside it; an element names
- * one with `data-bails-on-<event>`. Not `select` nor `close`: a widget's script fires events of those names (#186).
+ * one with `data-bails-on-<event>`. It listens for others only where {@link LISTENS_ATTRIBUTE} names them (#1605), as a
+ * widget's script fires events of names the browser has too, `select` and `close`.
  */
 export const EVENTS = [
 	'click',
@@ -134,6 +136,9 @@ export const EVENTS = [
 
 /** The events the client listens for that do not bubble, which an element sends from itself alone (#186). */
 export const TARGET_EVENTS = ['focus', 'blur', 'mouseenter', 'mouseleave'];
+
+/** The events whose listeners on the document the browser takes as passive, unless told otherwise. */
+const PASSIVE_EVENTS = ['wheel', 'mousewheel', 'touchstart', 'touchmove'];
 
 /** The events of the keys a veil takes (#736). */
 const KEY_EVENTS = ['keydown', 'keypress', 'keyup'];
@@ -469,6 +474,8 @@ export class Client {
 	#stopped = false;
 	/** The timers of the page's elements (#186), each element's by their events. */
 	readonly #timers = new Map<Element, Map<string, Ticking>>();
+	/** The events listened for by their names (#1605), with whether an element prevents their default action. */
+	readonly #listened = new Map<string, { prevents: boolean; stop: () => void }>();
 	/**
 	 * The elements that sent what the browser tells of itself (#186), by id, or themselves when they have none: each
 	 * sends it once while the page is shown, so an answer that renders it again does not make it send again.
@@ -620,6 +627,7 @@ export class Client {
 		for (const type of EVENTS) {
 			this.#document.addEventListener(type, handle);
 		}
+		this.#syncListened();
 		const popup = (event: Event): void => {
 			closePopup(window, event as MouseEvent);
 			const opened = openPopup(window, event as MouseEvent);
@@ -644,6 +652,7 @@ export class Client {
 				loaded = true;
 				remember(this.#document);
 				this.#selectors.sync();
+				this.#syncListened();
 				this.#whenChecked(() => {
 					this.#pageCalls();
 					this.#subscribe();
@@ -673,6 +682,10 @@ export class Client {
 			for (const type of EVENTS) {
 				this.#document.removeEventListener(type, handle);
 			}
+			for (const { stop } of this.#listened.values()) {
+				stop();
+			}
+			this.#listened.clear();
 			this.#document.removeEventListener('click', popup);
 			window.clearInterval(this.#popupTimer);
 			this.#popupTimer = undefined;
@@ -932,7 +945,7 @@ export class Client {
 	 * Sends `event` as the page's elements send theirs, for a script such as a widget's: to the URL of the attribute
 	 * `data-bails-on-<event>` of `element` or the closest element around it that has one, with `fields` after the
 	 * tokens, through the same queue, held by the element's throttle and in its channel (#186). The event may have any
-	 * name of ASCII letters, digits and `-`: the client listens for none of its own, so only scripts send it.
+	 * name of ASCII letters, digits and `-`.
 	 *
 	 * @returns whether the client took the event: not when no element has the attribute, as when the component is
 	 *          disabled, or when the page is going away
@@ -1081,21 +1094,25 @@ export class Client {
 	 * Sends the call of the closest element, from the event's target up, with the event's attribute; one that takes the
 	 * events of its children that match its selector, only for them (#186). An event that does not bubble goes from its
 	 * target alone, or a child its selector matches. The element's attributes say whether the browser's default action
-	 * is prevented and how far the event goes: to the calls of the elements around it too, with `bubble`.
+	 * is prevented and how far the event goes: to the calls of the elements around it too, with `bubble`. An event
+	 * `listened` for by its name goes only from elements that name it (#1605), and also when a script prevented its
+	 * default action, as one that accepts a drop does.
 	 */
-	#handle(event: Event): void {
+	#handle(event: Event, listened = false): void {
 		const type = event.type;
 		if (type === 'keydown') {
 			this.#enter(event as KeyboardEvent);
 		}
 		const target = event.target;
-		if (!isElement(target) || event.defaultPrevented || postsPage(event)) {
+		if (!isElement(target) || (event.defaultPrevented && !listened) || postsPage(event)) {
 			return;
 		}
-		const attribute = EVENT_ATTRIBUTE_PREFIX + type;
-		const bubbles = !TARGET_EVENTS.includes(type);
-		let source = bubbles ? sourceOf(event, target, attribute) : target.closest(`[${attribute}]`);
-		for (; source; source = source.parentElement?.closest(`[${attribute}]`) ?? null) {
+		// An HTML element's attributes have lower-case names.
+		const attribute = EVENT_ATTRIBUTE_PREFIX + (listened ? type.toLowerCase() : type);
+		const sends = listened ? `[${attribute}][${LISTENS_ATTRIBUTE}~="${type}"]` : `[${attribute}]`;
+		const bubbles = listened ? event.bubbles : !TARGET_EVENTS.includes(type);
+		let source = bubbles ? sourceOf(event, target, sends) : target.closest(sends);
+		for (; source; source = source.parentElement?.closest(sends) ?? null) {
 			const call = callOf(source, type);
 			const child = call.sel ? childOf(target, source, call.sel, bubbles) : null;
 			if (call.sel ? !child : !bubbles && source !== target) {
@@ -1199,9 +1216,55 @@ export class Client {
 				this.#timers.delete(element);
 			}
 		}
+		this.#syncListened();
 		// The lazy panels the page shows now load (#771).
 		this.#lazy.scan();
 		this.#selectors.sync();
+	}
+
+	/**
+	 * Listens for the events the page's elements name in their {@link LISTENS_ATTRIBUTE} (#1605), and no longer for those
+	 * none names: while it is captured for one that does not bubble. A listener is passive, as the browser's default for
+	 * its event, unless an element prevents the event's default action.
+	 */
+	#syncListened(): void {
+		if (this.#stopped) {
+			return;
+		}
+		const named = new Map<string, boolean>();
+		for (const element of this.#document.querySelectorAll(`[${LISTENS_ATTRIBUTE}]`)) {
+			for (const type of (element.getAttribute(LISTENS_ATTRIBUTE) ?? '').split(/\s+/)) {
+				if (/^[A-Za-z0-9-]+$/.test(type) && !EVENTS.includes(type) && !TARGET_EVENTS.includes(type)) {
+					const prevents = PASSIVE_EVENTS.includes(type) && callOf(element, type).pd === true;
+					named.set(type, named.get(type) === true || prevents);
+				}
+			}
+		}
+		for (const [type, { prevents, stop }] of this.#listened) {
+			if (named.get(type) !== prevents) {
+				stop();
+				this.#listened.delete(type);
+			}
+		}
+		for (const [type, prevents] of named) {
+			if (this.#listened.has(type)) {
+				continue;
+			}
+			const passive = PASSIVE_EVENTS.includes(type) && !prevents;
+			const captured = (event: Event): void => {
+				if (!event.bubbles) {
+					this.#handle(event, true);
+				}
+			};
+			const bubbled = (event: Event): void => this.#handle(event, true);
+			this.#document.addEventListener(type, captured, { capture: true, passive });
+			this.#document.addEventListener(type, bubbled, { passive });
+			const stop = (): void => {
+				this.#document.removeEventListener(type, captured, true);
+				this.#document.removeEventListener(type, bubbled);
+			};
+			this.#listened.set(type, { prevents, stop });
+		}
 	}
 
 	/**
@@ -2956,13 +3019,13 @@ function isForm(target: EventTarget | null): target is HTMLFormElement {
  * The element with the event's attribute that `target` sends `event` to: the closest one around it. A submit goes to
  * the one around the button that submitted the form, which may be a form inside it, rendered as a `<div>` (#142).
  */
-function sourceOf(event: Event, target: Element, attribute: string): Element | null {
+function sourceOf(event: Event, target: Element, sends: string): Element | null {
 	const submitter = event.type === 'submit' ? (event as SubmitEvent).submitter : null;
-	const inner = submitter?.closest(`[${attribute}]`);
+	const inner = submitter?.closest(sends);
 	if (inner && target.contains(inner)) {
 		return inner;
 	}
-	return target.closest(`[${attribute}]`);
+	return target.closest(sends);
 }
 
 /** Whether `event` is the submit of a button that posts the page whole (#471), which the browser makes. */
