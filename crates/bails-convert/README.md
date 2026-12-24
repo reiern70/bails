@@ -74,6 +74,9 @@ templates/home.html:20:1: #[template] refuses it: </td> closes <span> of line 19
 - Whatever `#[template]` refuses in the new file, such as an element left open. It tells the first mistake of each file;
   the compiler tells the next.
 
+- In pages: who may see what. A right the command sees keeps its page or component closed behind a `todo!()`; those given
+  outside the classes of the pages it does not see, and
+  [the document](https://github.com/reiern70/bails/blob/main/docs/converting-an-application.md) says which.
 - In pages: the logic; components that are not listed above, as a `DataTable` or a `Fragment`, which are a container that
   panics when it is shown; ids that Java does not write as a string; validators, behaviors and other calls, as a
   `// TODO` with the call.

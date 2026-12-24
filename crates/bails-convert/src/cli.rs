@@ -1,5 +1,6 @@
 //! The command line of `cargo bails-convert`.
 
+use std::collections::HashSet;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
@@ -169,8 +170,11 @@ fn report_pages(pages: &Pages, out: Option<&Path>) -> String {
     for (file, note) in &pages.failed {
         line(&mut lines, file, note, "no skeleton: ");
     }
-    for file in &pages.files {
-        for (about, note) in &file.notes {
+    // Two pages may say the same of a class both extend.
+    let mut said = HashSet::new();
+    let notes = pages.files.iter().flat_map(|file| &file.notes);
+    for (about, note) in pages.notes.iter().chain(notes) {
+        if said.insert((about, note.line, note.column, &note.message)) {
             line(&mut lines, about, note, "");
         }
     }

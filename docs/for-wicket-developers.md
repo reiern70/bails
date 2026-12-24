@@ -2502,7 +2502,7 @@ Wicket Extensions' rating panel, captcha and thumbnail resource have no counterp
 - The session and the request cycle as sinks of events, as their `onEvent`: Bails' announcements reach the components,
   the page's root and the application; the lifecycle hooks of requests, pages, rendering, sessions and the application
   are `RequestListener`, `PageListener`, `ComponentListener`, `SessionListener` and `ApplicationListener` (#181).
-- A tool that writes the skeleton of a page from its Java class,
-  [#35](https://github.com/reiern70/bails/issues/35); `cargo bails-convert` converts the templates and the texts.
+- A tool that converts the logic of a page: `cargo bails-convert` converts the templates and the texts, and writes a
+  skeleton of each page from its Java class ([#35](https://github.com/reiern70/bails/issues/35)).
   [Moving a Wicket application to Bails](migrating-from-wicket.md) does the rest by hand, page by page, with both
   applications side by side.

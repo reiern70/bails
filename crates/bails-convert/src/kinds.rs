@@ -103,6 +103,32 @@ pub fn instead(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether the annotation `name` says who may see or do something, by its name: one too many keeps something closed until
+/// it is looked at, and one too few leaves it open.
+pub fn restricts(name: &str) -> bool {
+    const PARTS: &[&str] = &[
+        "Admin",
+        "Allowed",
+        "Authenticated",
+        "Authority",
+        "Authoriz",
+        "Deny",
+        "Forbid",
+        "Permission",
+        "Requires",
+        "Restrict",
+        "Role",
+        "Secur",
+    ];
+    let name = name.rsplit('.').next().unwrap_or(name);
+    PARTS.iter().any(|part| name.contains(part)) || name == "PreFilter"
+}
+
+/// Whether Wicket's own class `name` is one that pages and panels extend.
+pub fn is_base(name: &str) -> bool {
+    matches!(name, "WebPage" | "GenericWebPage" | "Page" | "Panel" | "GenericPanel")
+}
+
 /// The class a page, a panel or a border of Wicket extends, as what it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -171,6 +197,35 @@ mod tests {
             assert!(known(name).is_none() && instead(name).is_some(), "{name}");
         }
         assert_eq!((known("Clock"), instead("Clock")), (None, None));
+    }
+
+    #[test]
+    fn an_annotation_that_restricts_is_known_by_its_name() {
+        for name in [
+            "RolesAllowed",
+            "jakarta.annotation.security.RolesAllowed",
+            "Secured",
+            "PreAuthorize",
+            "PostAuthorize",
+            "DenyAll",
+            "RequiresRoles",
+            "RequiresPermissions",
+            "RequiresAuthentication",
+            "AuthorizeAction",
+            "AuthorizeInstantiation",
+            "AdminOnly",
+        ] {
+            assert!(restricts(name), "{name}");
+        }
+        for name in [
+            "Override",
+            "PermitAll",
+            "SpringBean",
+            "MountPath",
+            "RequiredArgsConstructor",
+        ] {
+            assert!(!restricts(name), "{name}");
+        }
     }
 
     #[test]

@@ -345,9 +345,19 @@ What the command cannot tell, it says, with the file, line and column, and never
 | renderHead of `MainPage` | See [Header contributions](for-wicket-developers.md#header-contributions) |
 | no skeleton: it extends `Border`, which is neither a page nor a panel | Write it by hand, as in [Reusing components](reusing-components.md) |
 
-- A page with `@AuthorizeInstantiation` gets an `access` that is a `todo!()`: nobody opens it until you have written who
-  may. Rights the application gives elsewhere, as in its `init()` or its authorization strategy, are not seen: look for
-  them yourself.
+- **Rights** are never converted. Where the command sees one, the page or the component stays closed behind a `todo!()`
+  that names each, until you have written who may:
+  - An annotation that restricts, as `@AuthorizeInstantiation`, `@RolesAllowed`, `@Secured`, `@PreAuthorize`, `@DenyAll`
+    or `@RequiresRoles`, makes the page's `access`. It is seen on the page, on the classes it extends, on their
+    constructors and in the `package-info.java` of their packages. On a component's class it makes its `visible_when`.
+  - `isVisible`, `onConfigure`, `setVisible`, `setVisibilityAllowed`, `remove`, and an `if`, `else`, `switch`, loop, `? :`
+    or early `return` that a component is made or added under, make its `visible_when`. `isEnabled` and `setEnabled` make
+    its `enabled_when`.
+  - An annotation is known by its name, or by those it has itself. One that is not known is a note.
+- **Rights it does not see** you have to look for yourself. It says only that they are there when a file names
+  `MetaDataRoleAuthorizationStrategy`, `setAuthorizationStrategy` or another authorization strategy, when a Java file
+  cannot be read, and when a page extends a class that is not in the folders. It says nothing of those in `web.xml`, in
+  a filter or the configuration of Spring Security, in a request cycle listener, or in a service the page calls.
 - A base class with `<wicket:child/>` and a panel each become a function that makes their components, for any page's
   state.
 - The command never writes over a file. If one of its files is there it writes none, so to write a skeleton anew, remove

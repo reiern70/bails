@@ -149,7 +149,7 @@ On top of the core, and apart from it:
   (`scripts/check-layers.sh`).
 - `bails-crudifier`: Crudifier, the command `cargo bails admin`, which writes the admin application of a database.
 - `bails-convert`: the command `cargo bails-convert`, which converts the templates and the texts of a Wicket
-  application ([its README](crates/bails-convert/README.md)).
+  application and writes a skeleton of its pages ([its README](crates/bails-convert/README.md)).
 
 The JavaScript client's TypeScript sources and tests are in [`client/`](client/). Its build is committed as
 `crates/bails/assets/client.js`, so building Bails needs no Node. The same holds for the browser side of the widgets,

@@ -366,3 +366,315 @@ fn the_skeleton_of_the_document_is_the_one_written() {
     let written = folder.read("src/ticket.rs");
     assert!(written.ends_with(&format!("impl Page for {}", shown[0])), "{written}");
 }
+
+/// What the command says and writes of `files`, each a class of the package `shop` by its name; a template holds `ids`.
+struct Shop {
+    folder: Folder,
+    said: String,
+}
+
+impl Shop {
+    fn of(name: &str, files: &[(&str, &str)]) -> Self {
+        let folder = Folder::new(name);
+        for (file, holds) in files {
+            folder.write(&format!("java/shop/{file}"), holds);
+        }
+        folder.templates("src");
+        let said = folder.pages(Some("src")).unwrap().join("\n");
+        Self { folder, said }
+    }
+
+    /// The page `TwoPage` with a link `del` that `constructor` makes, in a class whose other members are `more`.
+    fn link(name: &str, constructor: &str, more: &str) -> String {
+        let java = format!("class TwoPage extends WebPage {{\nTwoPage() {{\n{constructor}\n}}\n{more}\n}}");
+        let html = r##"<a wicket:id="del" href="#">x</a>"##;
+        let shop = Self::of(name, &[("TwoPage.java", &java), ("TwoPage.html", html)]);
+        shop.two()
+    }
+
+    fn two(&self) -> String {
+        self.folder.read("src/two.rs")
+    }
+
+    /// What the `access` of `TwoPage` says.
+    fn access(&self) -> String {
+        let two = self.two();
+        two.split_once("fn access(")
+            .map_or_else(String::new, |(_, access)| access.to_owned())
+    }
+}
+
+/// What the closures given to `call` say in `rust`.
+fn closed(rust: &str, call: &str) -> String {
+    let call = format!(".{call}(");
+    let calls = rust.split(&call).skip(1);
+    let todos = calls.map(|call| call.split("\")").next().unwrap());
+    todos.collect::<Vec<_>>().join("\n")
+}
+
+#[track_caller]
+fn has(text: &str, parts: &[&str]) {
+    for part in parts {
+        assert!(text.contains(part), "no {part}: {text}");
+    }
+}
+
+const TWO: (&str, &str) = ("TwoPage.html", "<p>x</p>");
+
+/// A class without a template of its own restricts the pages that extend it.
+#[test]
+fn a_restriction_of_a_parent_without_a_template_is_asked() {
+    let parent = "@RolesAllowed(\"ADMIN\") @Audited\nabstract class RolePage extends WebPage {}";
+    let two = ("TwoPage.java", "class TwoPage extends RolePage {}");
+    let shop = Shop::of("parent", &[("RolePage.java", parent), two, TWO]);
+    has(&shop.access(), &["RolePage.java:1: `@RolesAllowed` of `RolePage`"]);
+    has(&shop.said, &["RolePage.java:1:24: `@Audited` of `RolePage`"]);
+}
+
+#[test]
+fn whatever_restricts_a_page_is_its_access() {
+    for annotation in [
+        "RolesAllowed(\"A\")",
+        "Secured(\"A\")",
+        "PreAuthorize(\"hasRole('A')\")",
+        "DenyAll",
+        "RequiresRoles(\"A\")",
+        "RequiresPermissions(\"a\")",
+        "javax.annotation.security.RolesAllowed(\"A\")",
+        "Bosses",
+    ] {
+        let java = format!("@{annotation} class TwoPage extends WebPage {{}}");
+        // An annotation of the application's own, by what it is annotated with itself.
+        let own = ("Bosses.java", "@RolesAllowed(\"BOSS\") public @interface Bosses {}");
+        let shop = Shop::of("restricts", &[("TwoPage.java", &java), own, TWO]);
+        let name = annotation.split('(').next().unwrap();
+        has(&shop.access(), &[&format!("TwoPage.java:1: `@{name}` of `TwoPage`")]);
+    }
+    let java = "class TwoPage extends WebPage { @Secured(\"A\") TwoPage() {} @Secured(\"B\") void save() {} }";
+    let shop = Shop::of("restricts", &[("TwoPage.java", java), TWO]);
+    has(&shop.access(), &["`@Secured` of the constructor of `TwoPage`"]);
+    has(&shop.said, &["TwoPage.java:1:60: `@Secured` of save"]);
+}
+
+#[test]
+fn a_restriction_of_a_package_is_that_of_its_pages() {
+    let package = ("package-info.java", "@AuthorizeInstantiation(\"ADMIN\")\npackage shop;");
+    let two = ("TwoPage.java", "package shop; class TwoPage extends WebPage {}");
+    let shop = Shop::of("package", &[package, two, TWO]);
+    let expected = "package-info.java:1: `@AuthorizeInstantiation` of the package of `TwoPage`";
+    has(&shop.access(), &[expected]);
+    // A panel of a restricted package, in a page of another.
+    let shop = Shop::of(
+        "package-panel",
+        &[
+            (
+                "boss/package-info.java",
+                "@AuthorizeInstantiation(\"ADMIN\") package shop.boss;",
+            ),
+            (
+                "boss/PayPanel.java",
+                "package shop.boss; class PayPanel extends Panel {}",
+            ),
+            ("boss/PayPanel.html", "<wicket:panel>x</wicket:panel>"),
+            (
+                "TwoPage.java",
+                "package shop; import shop.boss.PayPanel; class TwoPage extends WebPage { TwoPage() { add(new PayPanel(\"pay\")); } }",
+            ),
+            ("TwoPage.html", "<p wicket:id=\"pay\"></p>"),
+        ],
+    );
+    has(&closed(&shop.two(), "visible_when"), &["of the package of `PayPanel`"]);
+}
+
+#[test]
+fn every_restriction_of_a_page_and_its_parents_is_named() {
+    let shop = Shop::of(
+        "all",
+        &[
+            (
+                "RolePage.java",
+                "@AuthorizeInstantiation(\"A\") class RolePage extends WebPage {}",
+            ),
+            (
+                "TwoPage.java",
+                "@AuthorizeInstantiation(\"B\") class TwoPage extends RolePage {}",
+            ),
+            TWO,
+        ],
+    );
+    has(&shop.access(), &["of `TwoPage`", "of `RolePage`"]);
+}
+
+#[test]
+fn every_reason_to_hide_or_disable_a_component_is_named() {
+    let link = "@AuthorizeAction(action = Action.RENDER, roles = \"A\") class DelLink extends Link<Void> {
+        DelLink(String id) { super(id); setVisible(isBoss()); }
+        public boolean isVisible() { return a(); }
+        protected void onConfigure() { b(); }
+        public boolean isEnabled() { return c(); }
+    }";
+    let two = "class TwoPage extends WebPage { TwoPage() {
+        DelLink del = new DelLink(\"del\") { public boolean isVisible() { return super.isVisible() && d(); } };
+        add(del.setVisibilityAllowed(isAdmin()));
+        del.setEnabled(isOpen());
+        del.setEnabled(isDay());
+    } }";
+    let html = "<a wicket:id=\"del\" href=\"#\">x</a>";
+    let shop = Shop::of(
+        "reasons",
+        &[("DelLink.java", link), ("TwoPage.java", two), ("TwoPage.html", html)],
+    );
+    has(
+        &closed(&shop.two(), "visible_when"),
+        &[
+            "TwoPage.java:2: isVisible of",
+            "DelLink.java:3: isVisible of",
+            "DelLink.java:4: onConfigure of",
+            "TwoPage.java:3: `setVisibilityAllowed(isAdmin())`",
+            "DelLink.java:2: `setVisible(isBoss())`",
+            "DelLink.java:1: `@AuthorizeAction` of",
+        ],
+    );
+    has(
+        &closed(&shop.two(), "enabled_when"),
+        &[
+            "DelLink.java:5: isEnabled of",
+            "`setEnabled(isOpen())`",
+            "`setEnabled(isDay())`",
+        ],
+    );
+}
+
+/// A component that is not always there says when; each of these showed it to all once.
+#[test]
+fn a_component_made_or_added_under_a_condition_is_not_shown() {
+    let made = "new Link<Void>(\"del\") { public void onClick() { if (x) return; } }";
+    let field = format!("Link<Void> del = {made};");
+    let method = format!("void boss() {{ add({made}); }}");
+    for (constructor, more, line, word) in [
+        (format!("if (isAdmin()) {{\nadd({made}); }}"), "", 3, "if"),
+        (format!("if (isAdmin())\nadd({made});"), "", 3, "if"),
+        (format!("if (a) {{ b(); }}\nelse {{ add({made}); }}"), "", 4, "else"),
+        (format!("switch (role) {{ case 1: add({made}); }}"), "", 3, "switch"),
+        (format!("if (!isAdmin()) return;\nadd({made});"), "", 3, "return"),
+        (format!("if (!isAdmin()) {{ return; }}\nadd({made});"), "", 3, "return"),
+        (format!("add(isAdmin() ? {made} : null);"), "", 3, "?"),
+        (format!("{field}\nif (isAdmin()) add(del);"), "", 4, "if"),
+        (
+            format!("{field}\nif (isAdmin()) add(del.setOutputMarkupId(true));"),
+            "",
+            4,
+            "if",
+        ),
+        (format!("{field}\nadd(isAdmin() ? del : null);"), "", 4, "?"),
+        ("if (isAdmin()) add(del);".to_owned(), field.as_str(), 3, "if"),
+        ("if (isAdmin()) this.add(this.del);".to_owned(), field.as_str(), 3, "if"),
+        ("if (isAdmin()) boss();".to_owned(), method.as_str(), 3, "if"),
+        (
+            "if (isAdmin()) more(); } void more() { boss();".to_owned(),
+            method.as_str(),
+            3,
+            "if",
+        ),
+        (format!("user.ifPresent(u -> add({made}));"), "", 3, "ifPresent"),
+    ] {
+        let two = Shop::link("condition", &constructor, more);
+        let when = if word == "return" { "after" } else { "under" };
+        let expected = format!("TwoPage.java:{line}: `del` is added {when} this `{word}`");
+        assert!(
+            closed(&two, "visible_when").contains(&expected),
+            "{constructor}\n{more}\n{two}"
+        );
+    }
+    // Those around it too, each.
+    let two = Shop::link("condition", &format!("if (a)\nif (b)\nadd({made});"), "");
+    has(&closed(&two, "visible_when"), &["TwoPage.java:3:", "TwoPage.java:4:"]);
+    // One taken out again.
+    for (taken, more) in [
+        ("if (!isAdmin()) remove(del);", ""),
+        ("if (!isAdmin()) remove(\"del\");", ""),
+        ("if (!isAdmin()) del.remove();", ""),
+        ("if (!isAdmin()) del.replaceWith(other);", ""),
+    ] {
+        let two = Shop::link("condition", &format!("{field} add(del);\n{taken}"), more);
+        has(&closed(&two, "visible_when"), &["TwoPage.java:4: `re"]);
+    }
+}
+
+#[test]
+fn a_component_that_is_always_there_is_shown() {
+    let made = "new Link<Void>(\"del\") { public void onClick() { if (x) { return; } y(); } }";
+    for constructor in [
+        format!("if (a) {{ b(); }} add({made});"),
+        format!("if (a) b(); add({made});"),
+        format!("if (a) {{ b(); }} else {{ c(); }}\nadd({made});"),
+        format!("int a = b ? 1 : 2; add({made});"),
+        format!("for (int i = 0; i < 3; i++) {{ b(i); }} add({made});"),
+        format!("Class<? extends Page> a = b(c ? 1 : 2, d); add(new Label(\"no\", a ? \"b\" : \"c\"), {made});"),
+        format!("List<?> a = b(); Map<String, ?> c = d(); add({made});"),
+        format!("run(() -> {{ if (a) return; b(); }}); add({made});"),
+        format!("if (a) throw new AbortWithHttpErrorCodeException(404); add({made});"),
+    ] {
+        let two = Shop::link("always", &constructor, "");
+        assert_eq!(closed(&two, "visible_when"), "", "{constructor}\n{two}");
+    }
+}
+
+/// Rights that no class of a page tells are said once for each file that gives them.
+#[test]
+fn rights_given_elsewhere_are_a_note() {
+    let two = ("TwoPage.java", "class TwoPage extends WebPage {}");
+    for (java, at) in [
+        (
+            "import a.MetaDataRoleAuthorizationStrategy;\nclass App { void init() {\nMetaDataRoleAuthorizationStrategy.authorize(TwoPage.class, \"A\"); } }",
+            "3:1: `MetaDataRoleAuthorizationStrategy`",
+        ),
+        (
+            "class App { void init() {\ngetSecuritySettings().setAuthorizationStrategy(s); } }",
+            "2:23: `setAuthorizationStrategy`",
+        ),
+        (
+            "class App implements IAuthorizationStrategy {}",
+            "1:22: `IAuthorizationStrategy`",
+        ),
+    ] {
+        let shop = Shop::of("elsewhere", &[("App.java", java), two, TWO]);
+        has(
+            &shop.said,
+            &[&format!("App.java:{at}: the rights it gives are in no skeleton")],
+        );
+    }
+}
+
+/// What a page extends says what it may, and may not be there or not be read.
+#[test]
+fn a_parent_that_is_not_read_is_a_note() {
+    let two = ("TwoPage.java", "class TwoPage extends RolePage {}");
+    let shop = Shop::of("away", &[two, TWO]);
+    has(
+        &shop.said,
+        &["TwoPage.java:1:7: it extends `RolePage`, which is not in these folders"],
+    );
+    let shop = Shop::of(
+        "unread",
+        &[
+            ("RolePage.java", "@DenyAll class RolePage extends WebPage { ( }"),
+            two,
+            TWO,
+        ],
+    );
+    has(
+        &shop.said,
+        &["RolePage.java:1:", "what it says, of rights too, is in no skeleton"],
+    );
+    // A layout without components has no file, and what it does is said still.
+    let base = "class BasePage extends WebPage {\n@Override protected void onConfigure() { check(); } }";
+    let html = "<wicket:child/>";
+    let two = ("TwoPage.java", "class TwoPage extends BasePage {}");
+    let extends = ("TwoPage.html", "<wicket:extend>x</wicket:extend>");
+    let shop = Shop::of(
+        "layout",
+        &[("BasePage.java", base), ("BasePage.html", html), two, extends],
+    );
+    has(&shop.said, &["BasePage.java:2:26: onConfigure of `BasePage`"]);
+}

@@ -31,6 +31,18 @@ const MAX_IDS: usize = 1000;
 /// The most classes that one extends, each the next, that are looked at.
 const MAX_LINE: usize = 100;
 
+/// The most reasons that are told of one component, or of a page, to be hidden or closed.
+const MAX_REASONS: usize = 20;
+
+/// Adds `said` to `reasons`, once.
+fn tell(reasons: &mut Vec<String>, said: String) {
+    if reasons.len() < MAX_REASONS && !reasons.contains(&said) {
+        reasons.push(said);
+    } else if reasons.len() == MAX_REASONS {
+        reasons.push("and others, more than are named here".to_owned());
+    }
+}
+
 /// The skeletons of an application.
 #[derive(Debug, Default)]
 pub struct Pages {
@@ -38,6 +50,8 @@ pub struct Pages {
     pub files: Vec<File>,
     /// The templates without a skeleton, or their classes, with why.
     pub failed: Vec<(PathBuf, Note)>,
+    /// What is left to do about files without a skeleton of their own.
+    pub notes: Vec<(PathBuf, Note)>,
     /// The modules to declare where the folder written into is one.
     pub modules: Vec<String>,
     /// How many of their templates are not in the folder written into, where `#[template]` reads them.
@@ -97,7 +111,7 @@ pub(crate) struct Plan {
     /// What `init` is to do; none when it has nothing to.
     pub init: Option<String>,
     /// What `access` is to say, of a class that says who may open the page.
-    pub access: Option<String>,
+    pub access: Vec<String>,
     /// Where Wicket has the page, and Bails.
     pub mounts: Vec<(String, String)>,
     /// What else is to do.
@@ -122,8 +136,8 @@ pub(crate) struct Node {
     /// Whether the button leaves the input of its form alone.
     pub skips_validation: bool,
     /// What `visible_when` is to say, and `enabled_when`.
-    pub visible: Option<String>,
-    pub enabled: Option<String>,
+    pub visible: Vec<String>,
+    pub enabled: Vec<String>,
     /// What is left to do by hand.
     pub todos: Vec<String>,
 }
@@ -251,6 +265,42 @@ impl Classes {
         }
     }
 
+    /// Whether `annotation`, on something of `class`, says who may see or do it, by its name or by its own annotations.
+    fn restricts<'j>(&'j self, class: Class<'j>, annotation: &str) -> bool {
+        kinds::restricts(annotation)
+            || self.find(class, annotation).is_some_and(|own| {
+                let own = &self.read(own).classes[own.1].annotations;
+                own.iter().any(|(name, _)| kinds::restricts(name))
+            })
+    }
+
+    /// The annotations of the package of `class`, and their file.
+    fn package(&self, class: Class<'_>) -> Option<(&Java, &[(String, Place)])> {
+        let java = self.files.get(&format!("{}package-info", split(class.0).0))?;
+        Some((java, &java.read.as_ref().ok()?.package))
+    }
+
+    /// The annotations of the packages of `line` that restrict what is in them.
+    fn packages(&self, line: &[Class<'_>]) -> Vec<String> {
+        let mut said = Vec::new();
+        for class in line {
+            let Some((_, annotations)) = self.package(*class) else {
+                continue;
+            };
+            for (name, place) in annotations.iter().filter(|(name, _)| self.restricts(*class, name)) {
+                let class = &self.read(*class).classes[class.1].name;
+                tell(
+                    &mut said,
+                    format!(
+                        "package-info.java:{}: `@{name}` of the package of `{class}`",
+                        place.line
+                    ),
+                );
+            }
+        }
+        said
+    }
+
     /// The file of `class` and the line of `place`, as a `todo!()` names it.
     fn at(&self, class: Class<'_>, place: Place) -> String {
         format!("{}.java:{}", split(class.0).1, place.line)
@@ -317,6 +367,32 @@ pub fn convert(folders: &[PathBuf], out: Option<&Path>) -> Result<Pages, String>
     }
     finder.find_mounts();
 
+    for java in classes.files.values() {
+        match &java.read {
+            Err(note) if !pages.failed.iter().any(|(file, _)| *file == java.file) => {
+                let message = format!("{}: what it says, of rights too, is in no skeleton", note.message);
+                pages.notes.push((
+                    java.file.clone(),
+                    Note {
+                        message,
+                        ..note.clone()
+                    },
+                ));
+            }
+            Ok(syntax::File {
+                strategy: Some((name, place)),
+                ..
+            }) => {
+                let message = format!(
+                    "`{name}`: the rights it gives are in no skeleton: write them into the `access` of the pages and the \
+                     `visible_when` and `enabled_when` of the components"
+                );
+                pages.notes.push((java.file.clone(), place.note(message)));
+            }
+            _ => {}
+        }
+    }
+
     let mut plans = BTreeMap::new();
     let mut notes = BTreeMap::new();
     for (path, (class, role)) in &finder.roles {
@@ -377,6 +453,8 @@ pub fn convert(folders: &[PathBuf], out: Option<&Path>) -> Result<Pages, String>
             todos: 0,
         });
     }
+    // Those of layouts without components, which have no file.
+    pages.notes.extend(notes.into_values().flatten());
     pages.files.sort_by(|a, b| a.to.cmp(&b.to));
     Ok(pages)
 }
@@ -529,6 +607,14 @@ impl<'j> Planner<'_, 'j> {
         let class = self.class;
         let java = classes.read(class);
         let name = java.classes[class.1].name.as_str();
+        if let (_, Some(first)) = classes.line(class)
+            && !kinds::is_base(first)
+        {
+            let message = format!(
+                "it extends `{first}`, which is not in these folders: what that does, of rights too, is not in the skeleton"
+            );
+            self.note(class, java.classes[class.1].place, message);
+        }
         let part = match role {
             _ if template.child.is_some() => Part::Layout,
             Role::Page => Part::Page,
@@ -710,8 +796,8 @@ impl<'j> Planner<'_, 'j> {
             children: Vec::new(),
             required: false,
             skips_validation: false,
-            visible: None,
-            enabled: None,
+            visible: Vec::new(),
+            enabled: Vec::new(),
             todos: Vec::new(),
         };
         let (class, at) = match self.creation(&slot.id, origins) {
@@ -876,9 +962,24 @@ impl<'j> Planner<'_, 'j> {
                 Some(Known::Feedback) => What::Feedback,
             }
         };
-        node.visible = has("isVisible").or_else(|| has("onConfigure"));
-        node.enabled = has("isEnabled");
+        for (class, method) in methods.all() {
+            let gate = match method.name.as_str() {
+                "isVisible" | "onConfigure" => &mut node.visible,
+                "isEnabled" => &mut node.enabled,
+                _ => continue,
+            };
+            tell(
+                gate,
+                format!("{}: {} of {of}", classes.at(class, method.place), method.name),
+            );
+        }
         self.calls(class, creation, &mut node);
+        for class in &line {
+            for call in classes.read(*class).hides(class.1) {
+                self.gate(*class, call, &mut node);
+            }
+        }
+        self.conditions(class, creation, origins, &mut node);
         self.others(&methods, &of, &mut node);
 
         let mut inner: Vec<Origin<'j>> = vec![(class, Parent::Under(at))];
@@ -977,19 +1078,9 @@ impl<'j> Planner<'_, 'j> {
             match call.name.as_str() {
                 "setRequired" if is_field && file.is_word(call, "true") => node.required = true,
                 "setDefaultFormProcessing" if is_button && file.is_word(call, "false") => node.skips_validation = true,
-                "setVisible" | "setVisibilityAllowed" | "setEnabled" => {
+                name if syntax::GATES.contains(&name) => {
                     if !file.is_word(call, "true") {
-                        let said = format!(
-                            "{}: `{}`",
-                            self.finder.classes.at(class, call.place),
-                            file.excerpt(call)
-                        );
-                        let place = if call.name == "setEnabled" {
-                            &mut node.enabled
-                        } else {
-                            &mut node.visible
-                        };
-                        place.get_or_insert(said);
+                        self.gate(class, call, node);
                     }
                 }
                 "setOutputMarkupId" | "setOutputMarkupPlaceholderTag" => {}
@@ -1008,6 +1099,70 @@ impl<'j> Planner<'_, 'j> {
         node.todos.append(&mut todos);
     }
 
+    /// Says that `call`, in `class`, hides or disables the component.
+    fn gate(&self, class: Class<'j>, call: &syntax::Call, node: &mut Node) {
+        let classes = self.finder.classes;
+        let said = format!(
+            "{}: `{}`",
+            classes.at(class, call.place),
+            classes.read(class).excerpt(call)
+        );
+        let gate = if call.name == "setEnabled" {
+            &mut node.enabled
+        } else {
+            &mut node.visible
+        };
+        tell(gate, said);
+    }
+
+    /// Says the conditions that `creation` is made or added under, those of what it is in left out.
+    fn conditions(&self, class: Class<'j>, creation: &Creation, origins: &[Origin<'j>], node: &mut Node) {
+        let classes = self.finder.classes;
+        let file = classes.read(class);
+        let found = |creation: &Creation| {
+            let own = file.conditions(creation).into_iter();
+            let mut found: Vec<(Class<'j>, &str, Place)> = own.map(|(word, place)| (class, word, place)).collect();
+            // A method of one class may be called by another of its line.
+            let mut callers = vec![class];
+            callers.extend(
+                origins
+                    .iter()
+                    .map(|(origin, _)| *origin)
+                    .filter(|origin| *origin != class),
+            );
+            for name in file.made_in(creation) {
+                for caller in &callers {
+                    let called = classes.read(*caller).called(caller.1, name).into_iter();
+                    found.extend(called.map(|(word, place)| (*caller, word, place)));
+                }
+            }
+            found
+        };
+        let around = match creation.parent {
+            Parent::Under(parent) => found(&file.creations[parent]),
+            Parent::Root | Parent::Unknown => Vec::new(),
+        };
+        for (class, word, place) in found(creation) {
+            if !around.contains(&(class, word, place)) {
+                let when = if word == "return" { "after" } else { "under" };
+                let at = classes.at(class, place);
+                tell(
+                    &mut node.visible,
+                    format!("{at}: `{}` is added {when} this `{word}`", node.id),
+                );
+            }
+        }
+    }
+
+    /// Notes the annotations of `method` that say who may call it.
+    fn restricted(&mut self, class: Class<'j>, method: &Method, todos: &mut Vec<String>) {
+        for (annotation, place) in &method.annotations {
+            if self.finder.classes.restricts(class, annotation) {
+                self.todo(class, *place, format!("`@{annotation}` of {}", method.name), todos);
+            }
+        }
+    }
+
     /// What the class of a component does that its kind has no place for.
     fn others(&mut self, methods: &Methods<'_, 'j>, of: &str, node: &mut Node) {
         const PLACED: &[&str] = &["isVisible", "isEnabled", "onConfigure", "onInitialize", "populateItem"];
@@ -1018,6 +1173,7 @@ impl<'j> Planner<'_, 'j> {
             if matches!(node.what, What::Part { .. }) && matches!(method.owner, Owner::Class(_)) {
                 continue;
             }
+            self.restricted(class, method, &mut todos);
             let placed = PLACED.contains(&name)
                 || match &node.what {
                     What::Link(_) => name == "onClick",
@@ -1038,13 +1194,24 @@ impl<'j> Planner<'_, 'j> {
         let classes = self.finder.classes;
         for class in methods.line {
             for (annotation, place) in &classes.read(*class).classes[class.1].annotations {
-                if annotation.contains("Authorize") {
+                if classes.restricts(*class, annotation) {
                     let said = format!("{}: `@{annotation}` of {of}", classes.at(*class, *place));
-                    node.visible.get_or_insert(said);
+                    tell(&mut node.visible, said);
                 } else if !HARMLESS.contains(&annotation.as_str()) && !matches!(node.what, What::Part { .. }) {
                     self.todo(*class, *place, format!("`@{annotation}` of {of}"), &mut todos);
                 }
             }
+        }
+        // The page itself is asked for its own package.
+        let near = split(self.class.0).0;
+        let far: Vec<Class<'j>> = methods
+            .line
+            .iter()
+            .copied()
+            .filter(|class| split(class.0).0 != near)
+            .collect();
+        for said in classes.packages(&far) {
+            tell(&mut node.visible, said);
         }
         node.todos.append(&mut todos);
     }
@@ -1092,8 +1259,14 @@ impl<'j> Planner<'_, 'j> {
         };
         for class in line {
             for method in &self.finder.classes.read(*class).methods {
-                let own = method.owner == Owner::Class(class.1) && method.overrides;
-                if own && !placed.contains(&method.name.as_str()) {
+                if method.owner != Owner::Class(class.1) {
+                    continue;
+                }
+                // Who may open a page is asked by its `access`.
+                if part != Part::Page || method.name != self.name(*class) {
+                    self.restricted(*class, method, todos);
+                }
+                if method.overrides && !placed.contains(&method.name.as_str()) {
                     let message = format!("{} of `{}`", method.name, self.name(*class));
                     self.todo(*class, method.place, message, todos);
                 }
@@ -1231,25 +1404,57 @@ impl<'j> Planner<'_, 'j> {
         })
     }
 
-    /// What `access` of a page is to say: who may open it, when its class or one it extends says so.
-    fn access(&mut self, line: &[Class<'j>], part: Part, todos: &mut Vec<String>) -> Option<String> {
-        let mut access = None;
+    /// What `access` of a page is to say: who may open it, when its class, one it extends or their packages say so.
+    fn access(&mut self, line: &[Class<'j>], part: Part, todos: &mut Vec<String>) -> Vec<String> {
+        let mut access = Vec::new();
         let classes = self.finder.classes;
         for class in line {
-            for (annotation, place) in &classes.read(*class).classes[class.1].annotations {
-                if annotation.contains("Authorize") {
+            let file = classes.read(*class);
+            for (annotation, place) in &file.classes[class.1].annotations {
+                let message = format!("`@{annotation}` of `{}`", self.name(*class));
+                if classes.restricts(*class, annotation) {
                     if part == Part::Page {
-                        let said = format!(
-                            "{}: `@{annotation}` of `{}`",
-                            classes.at(*class, *place),
-                            self.name(*class)
-                        );
-                        access.get_or_insert(said);
+                        tell(&mut access, format!("{}: {message}", classes.at(*class, *place)));
+                    } else {
+                        self.note(*class, *place, format!("{message}: ask it where this is used"));
                     }
-                } else if !HARMLESS.contains(&annotation.as_str()) && *class == line[0] {
-                    let message = format!("`@{annotation}` of `{}`", self.name(*class));
+                } else if *class == line[0] && !HARMLESS.contains(&annotation.as_str()) {
                     self.todo(*class, *place, message, todos);
+                } else if !HARMLESS.contains(&annotation.as_str()) {
+                    self.note(*class, *place, message);
                 }
+            }
+            if part == Part::Page {
+                let name = self.name(*class);
+                let constructors = file.methods.iter();
+                let constructors =
+                    constructors.filter(|method| method.owner == Owner::Class(class.1) && method.name == name);
+                for (annotation, place) in constructors.flat_map(|method| &method.annotations) {
+                    if classes.restricts(*class, annotation) {
+                        let at = classes.at(*class, *place);
+                        tell(
+                            &mut access,
+                            format!("{at}: `@{annotation}` of the constructor of `{name}`"),
+                        );
+                    }
+                }
+            }
+            let Some((java, annotations)) = classes.package(*class) else {
+                continue;
+            };
+            for (annotation, place) in annotations {
+                let message = format!("`@{annotation}` of the package of `{}`", self.name(*class));
+                let message = match (classes.restricts(*class, annotation), part) {
+                    (true, Part::Page) => continue,
+                    (true, _) => format!("{message}: ask it where this is used"),
+                    (false, _) => message,
+                };
+                self.notes.push((java.file.clone(), place.note(message)));
+            }
+        }
+        if part == Part::Page {
+            for said in classes.packages(line) {
+                tell(&mut access, said);
             }
         }
         access

@@ -6,9 +6,10 @@ they are signed in on both.
 
 [Bails for Wicket developers](for-wicket-developers.md) maps each Wicket idea to Bails, and [Converting a Wicket
 application, step by step](converting-an-application.md) converts a small one whole, from its templates to its tests:
-start there to see what the work is like. This page is about moving a large one while it runs. A command [converts the
-templates](#templates); no tool converts texts or pages yet ([#35](https://github.com/reiern70/bails/issues/35)), and
-the tables below say how to do it by hand.
+start there to see what the work is like. This page is about moving a large one while it runs. A command converts
+the [templates](#templates) and the [texts](#texts), and [writes a skeleton of each
+page](converting-an-application.md#5-write-the-skeletons-of-the-pages), whose logic is left to you; the tables below say
+how to do it by hand.
 
 1. [Choose the order](#the-order)
 2. [Put both applications behind one proxy](#side-by-side)

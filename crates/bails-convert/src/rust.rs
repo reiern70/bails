@@ -158,7 +158,7 @@ pub fn declaration(name: &str, is_folder: bool) -> String {
         return format!("pub mod {module};");
     }
     let file = if is_folder { "/mod.rs" } else { ".rs" };
-    format!("#[path = \"{name}{file}\"]\npub mod {module};")
+    format!("#[path = {}]\npub mod {module};", string(&format!("{name}{file}")))
 }
 
 /// `text` without what a comment, a string or a terminal takes for more than itself.
@@ -407,9 +407,9 @@ impl Writer<'_> {
             "    fn build(_state: &{state}) -> Box<dyn Component<{state}>> {{\n        {todos}Box::new({tree})\n    }}\n",
             state = self.state,
         ));
-        if let Some(access) = &plan.access {
+        if !plan.access.is_empty() {
             self.used.insert("Access");
-            let todo = self.todo(access);
+            let todo = self.todo(&plan.access.join("; "));
             out.push_str(&format!(
                 "\n    fn access(_params: Option<&{params}>, _cx: &AccessContext<'_>) -> Access {{\n        {todo}\n    }}\n"
             ));
@@ -666,7 +666,8 @@ impl Writer<'_> {
             }
         };
         for (call, message) in [("visible_when", &node.visible), ("enabled_when", &node.enabled)] {
-            if let Some(message) = message {
+            if !message.is_empty() {
+                let message = &message.join("; ");
                 self.used.insert("ComponentExt");
                 calls.push(format!(
                     "{call}({})",
@@ -726,6 +727,11 @@ mod tests {
         assert_eq!(declaration("order", false), "pub mod order;");
         assert_eq!(declaration("type", true), "pub mod r#type;");
         assert_eq!(declaration("shop-2", false), "#[path = \"shop-2.rs\"]\npub mod shop_2;");
+        assert_eq!(
+            declaration("a\"b", false),
+            "#[path = \"a\\\"b.rs\"]\npub mod a_b;",
+            "the name of a file ends no string"
+        );
         assert_eq!(declaration("main", true), "#[path = \"main/mod.rs\"]\npub mod main;");
     }
 

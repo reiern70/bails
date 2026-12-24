@@ -41,6 +41,21 @@ const MODIFIERS: &[&str] = &[
 /// The methods that put a component into another.
 pub const ADDS: &[&str] = &["add", "addOrReplace", "queue", "replace"];
 
+/// The words before what may not run.
+const CONDITIONS: &[&str] = &["catch", "else", "for", "if", "switch", "while"];
+/// The methods that run what they are given only sometimes.
+const SOMETIMES: &[&str] = &["forEach", "ifPresent", "ifPresentOrElse"];
+/// The methods that hide or disable a component, or take it out.
+pub const GATES: &[&str] = &[
+    "setVisible",
+    "setVisibilityAllowed",
+    "setEnabled",
+    "remove",
+    "replaceWith",
+];
+/// The most conditions that are told of one component, and the most calls that may be on it, when it is not sure.
+const MAX_TOLD: usize = 20;
+
 /// What a token is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -117,6 +132,10 @@ pub struct Method {
     pub params: Vec<(String, String)>,
     /// Whether it says `@Override`.
     pub overrides: bool,
+    /// Its annotations.
+    pub annotations: Vec<(String, Place)>,
+    /// The last `return` before its end so far, under a condition: what follows may not run.
+    returned: Option<usize>,
     /// The method whose body it is in, that of a class inside it.
     outer: Option<usize>,
     /// The first place where it does more than make components: a condition, a loop, a call of something else.
@@ -161,12 +180,26 @@ pub struct Creation {
     pub parent: Parent,
     /// The calls on it, as the page is made.
     pub calls: Vec<usize>,
+    /// The conditions it is made or added under, each the closest.
+    conditions: Vec<usize>,
+    /// The methods that add it, besides the one that makes it.
+    added_in: Vec<usize>,
     /// The parentheses of its arguments.
     parens: (usize, usize),
     /// The variable it is given to.
     var: Option<String>,
     /// The call it is an argument of.
     call: Option<usize>,
+}
+
+/// What says that something may not run.
+#[derive(Debug)]
+struct Condition {
+    /// The word: `if`, `else`, `?`, or a method's name.
+    word: String,
+    place: Place,
+    /// The condition around it, or the `return` before it.
+    outer: Option<usize>,
 }
 
 /// The component another is added to.
@@ -205,6 +238,8 @@ pub struct Call {
     inside: Option<usize>,
     /// Whether it is a statement of the method's own, not an argument nor in a lambda.
     statement: bool,
+    /// The conditions it is made under: the closest around it, and the last `return` before it.
+    conditions: [Option<usize>; 2],
     parens: (usize, usize),
 }
 
@@ -238,6 +273,17 @@ pub struct File {
     pub imports: Vec<String>,
     /// Whether it names a class that loads data for each request.
     pub loads: bool,
+    /// The annotations of the package, in its `package-info.java`.
+    pub package: Vec<(String, Place)>,
+    /// The first name of what gives rights elsewhere than in the classes.
+    pub strategy: Option<(String, Place)>,
+    conditions: Vec<Condition>,
+    /// The conditions by their `?`.
+    ternaries: HashMap<usize, usize>,
+    /// The condition a method is called under, by its class and its name.
+    called: HashMap<(usize, String), usize>,
+    /// The calls with which the objects of a class hide themselves, by the class.
+    hides: HashMap<usize, Vec<usize>>,
     /// The creations with an id, by their class and the id in Bails.
     ids: HashMap<(usize, String), Vec<usize>>,
     /// The variables and the fields that hold one, with their class.
@@ -277,6 +323,11 @@ struct Level {
     assigned: bool,
     /// The class whose body comes next.
     class_next: Option<usize>,
+    /// The condition the statement being read is under, and the one all of them are.
+    condition: Option<usize>,
+    around: Option<usize>,
+    /// The `return` of the statement being read.
+    returns: Option<Place>,
 }
 
 impl File {
@@ -378,6 +429,23 @@ impl File {
         Some((name, next))
     }
 
+    /// The annotations between `from` and `to`, each with its place.
+    fn annotations(&self, from: usize, to: usize) -> Vec<(String, Place)> {
+        let mut annotations = Vec::new();
+        let mut at = from;
+        while at < to {
+            if let Some((name, next)) = self.annotation(at) {
+                if name != "interface" {
+                    annotations.push((name, self.tokens[at].place));
+                }
+                at = next;
+            } else {
+                at += 1;
+            }
+        }
+        annotations
+    }
+
     /// Reads the declarations, the creations and the calls.
     fn structure(&mut self) {
         let mut levels = vec![Level {
@@ -390,6 +458,9 @@ impl File {
             start: 0,
             assigned: false,
             class_next: None,
+            condition: None,
+            around: None,
+            returns: None,
         }];
         // The creations by the bracket that opens their arguments, and that of their anonymous class.
         let mut made: HashMap<usize, usize> = HashMap::new();
@@ -415,10 +486,20 @@ impl File {
                     } else if let Within::Call(call) = within {
                         given.insert(end, self.gives(call));
                     }
+                    let name = self.word(at.saturating_sub(1)).unwrap_or_default();
+                    let condition = if SOMETIMES.contains(&name) && level.class.is_some() {
+                        let name = name.to_owned();
+                        Some(self.condition(name, self.tokens[at - 1].place, level.condition))
+                    } else {
+                        level.condition
+                    };
                     levels.push(Level {
                         within,
                         end,
                         own: false,
+                        condition,
+                        around: condition,
+                        returns: None,
                         ..level
                     });
                 }
@@ -426,8 +507,22 @@ impl File {
                     within: Within::Brackets,
                     end: self.pairs[at],
                     own: false,
+                    around: level.condition,
+                    returns: None,
                     ..level
                 }),
+                Kind::Mark('?') if self.is_ternary(at) => {
+                    let condition = self.condition("?".to_owned(), self.tokens[at].place, level.condition);
+                    self.ternaries.insert(at, condition);
+                    if let Some(level) = levels.last_mut() {
+                        level.condition = Some(condition);
+                    }
+                }
+                Kind::Mark(',') if matches!(level.within, Within::Call(_) | Within::Brackets) => {
+                    if let Some(level) = levels.last_mut() {
+                        level.condition = level.around;
+                    }
+                }
                 Kind::Mark('{') => {
                     let next = self.body(at, &level, bodies.get(&at).copied());
                     levels.push(next);
@@ -440,6 +535,9 @@ impl File {
                     if let Some(around) = levels.last_mut() {
                         around.start = at + 1;
                         around.class_next = None;
+                        if level.within == Within::Block && around.within == Within::Block {
+                            around.condition = around.around;
+                        }
                     }
                 }
                 Kind::Mark(mark @ ('=' | ';')) => {
@@ -453,12 +551,29 @@ impl File {
                         level.assigned = mark == '=';
                         if mark == ';' {
                             level.start = at + 1;
+                            level.condition = level.around;
+                            if let (Some(place), Some(method)) = (level.returns.take(), level.method) {
+                                let outer = self.methods[method].returned;
+                                let returned = self.condition("return".to_owned(), place, outer);
+                                self.methods[method].returned = Some(returned);
+                            }
                         }
                     }
                 }
                 _ => {}
             }
         }
+    }
+
+    fn condition(&mut self, word: String, place: Place, outer: Option<usize>) -> usize {
+        self.conditions.push(Condition { word, place, outer });
+        self.conditions.len() - 1
+    }
+
+    /// Whether the `?` at `at` asks something, and is no type argument.
+    fn is_ternary(&self, at: usize) -> bool {
+        at.checked_sub(1)
+            .is_some_and(|before| !self.is(before, '<') && !self.is(before, ',') && !self.is(before, '@'))
     }
 
     fn import(&mut self, at: usize) {
@@ -481,6 +596,21 @@ impl File {
     ) {
         let word = self.word(at).unwrap_or_default().to_owned();
         let after_dot = at > 0 && self.is(at - 1, '.');
+        if self.strategy.is_none()
+            && word.ends_with("AuthorizationStrategy")
+            && self.word(level.start) != Some("import")
+        {
+            self.strategy = Some((word.clone(), self.tokens[at].place));
+        }
+        if !matches!(level.within, Within::File | Within::Declarations)
+            && CONDITIONS.contains(&word.as_str())
+            && !after_dot
+        {
+            let condition = self.condition(word.clone(), self.tokens[at].place, level.condition);
+            if let Some(level) = levels.last_mut() {
+                level.condition = Some(condition);
+            }
+        }
         match word.as_str() {
             "class" if after_dot => {
                 if let Some(method) = level.method
@@ -495,6 +625,13 @@ impl File {
                 self.class_read(at, level, levels);
             }
             "new" => self.creation(at, level, made, bodies),
+            "package" if level.within == Within::File => self.package = self.annotations(level.start, at),
+            "return" if level.own && level.condition.is_some() => {
+                if let Some(level) = levels.last_mut() {
+                    level.returns = Some(self.tokens[at].place);
+                }
+                self.does_more(at, level);
+            }
             "LoadableDetachableModel" | "IDataProvider" | "SortableDataProvider" => self.loads = true,
             more if level.own && DOES_MORE.contains(&more) => self.does_more(at, level),
             _ => {}
@@ -512,16 +649,7 @@ impl File {
         let Some(name) = self.word(at + 1).map(str::to_owned) else {
             return;
         };
-        let mut annotations = Vec::new();
-        let mut before = level.start;
-        while before < at {
-            if let Some((name, next)) = self.annotation(before) {
-                annotations.push((name, self.tokens[before].place));
-                before = next;
-            } else {
-                before += 1;
-            }
-        }
+        let annotations = self.annotations(level.start, at);
         let mut next = self.type_arguments(at + 2).1;
         let mut extends = None;
         while next < self.tokens.len() && !self.is(next, '{') && !self.is(next, ';') {
@@ -589,10 +717,20 @@ impl File {
             method: level.method,
             parent: Parent::Unknown,
             calls: Vec::new(),
+            conditions: self.under(level).into_iter().flatten().collect(),
+            added_in: Vec::new(),
             parens: (open, close),
             var,
             call,
         });
+    }
+
+    /// The conditions what `level` holds is under.
+    fn under(&self, level: &Level) -> [Option<usize>; 2] {
+        [
+            level.condition,
+            level.method.and_then(|method| self.methods[method].returned),
+        ]
     }
 
     /// The type arguments whose `>` is at `end`, as `String` of `TextField<String> name = …`.
@@ -651,6 +789,7 @@ impl File {
             method: level.method,
             inside: level.inside,
             statement: level.own,
+            conditions: self.under(level),
             parens: (at, self.pairs[at]),
         });
         Some(self.calls.len() - 1)
@@ -676,8 +815,15 @@ impl File {
             start: at + 1,
             assigned: false,
             class_next: None,
+            around: level.condition,
+            returns: None,
             ..level.clone()
         };
+        if creation.is_some() || level.class_next.is_some() {
+            // What is around the object is told of itself.
+            next.condition = None;
+            next.around = None;
+        }
         if creation.is_some() {
             next.within = Within::Declarations;
             next.inside = creation;
@@ -702,27 +848,26 @@ impl File {
     /// Reads the method whose body starts at `at`, if it is one's.
     fn method(&mut self, at: usize, level: &Level) -> Option<usize> {
         let class = level.class?;
-        let mut overrides = false;
         let mut next = level.start;
         while !self.is(next, '(') {
             if next >= at {
                 return None;
             }
             next = match self.annotation(next) {
-                Some((name, after)) => {
-                    overrides |= name == "Override";
-                    after
-                }
+                Some((_, after)) => after,
                 None => next + 1,
             };
         }
         let name = self.word(next.checked_sub(1)?)?.to_owned();
+        let annotations = self.annotations(level.start, next);
         self.methods.push(Method {
             name,
             place: self.tokens[next - 1].place,
             owner: level.inside.map_or(Owner::Class(class), Owner::Creation),
             params: self.params(next),
-            overrides,
+            overrides: annotations.iter().any(|(name, _)| name == "Override"),
+            annotations,
+            returned: None,
             outer: level.method,
             more: None,
             names_class: None,
@@ -829,6 +974,18 @@ impl File {
             let only = *near.next()?;
             near.next().is_none().then_some(only)
         };
+        // All it may hold, when that is not sure.
+        let may_hold = |class: usize, var: &str, method: Option<usize>| -> Vec<usize> {
+            let all = vars.get(&(class, var)).map_or(&[][..], Vec::as_slice);
+            let all = &all[..all.len().min(MAX_DEPTH)];
+            let near = all.iter().filter(|at| self.creations[**at].method == method);
+            let near: Vec<usize> = near.copied().collect();
+            if near.is_empty() { all.to_vec() } else { near }
+        };
+        let mut conditions = vec![Vec::new(); self.creations.len()];
+        let mut added_in = vec![Vec::new(); self.creations.len()];
+        let mut removed = Vec::new();
+        let mut hides: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut parents = vec![Parent::Unknown; self.creations.len()];
         let mut calls = vec![Vec::new(); self.creations.len()];
         let mut more = Vec::new();
@@ -850,6 +1007,24 @@ impl File {
             } else if let Some(creation) = call.inside.filter(|_| on_itself) {
                 calls[creation].push(at);
             }
+            let gates = GATES.contains(&call.name.as_str());
+            if gates && component.is_none() {
+                if let On::Variable(var) = &call.on {
+                    for creation in may_hold(call.class, var, call.method) {
+                        if calls[creation].len() < MAX_TOLD {
+                            calls[creation].push(at);
+                        }
+                    }
+                } else if call.on == On::This && call.inside.is_none() && call.name.starts_with("set") {
+                    let hides = hides.entry(call.class).or_default();
+                    if hides.len() <= MAX_TOLD && !self.is_word(call, "true") {
+                        hides.push(at);
+                    }
+                }
+            }
+            if call.name == "remove" && call.method.is_none_or(of_class) {
+                removed.push(at);
+            }
             if call.statement
                 && component.is_none()
                 && !(call.on == On::This && makes_components(&call.name))
@@ -859,6 +1034,20 @@ impl File {
             }
             if !ADDS.contains(&call.name.as_str()) {
                 continue;
+            }
+            for (var, asked) in self.variables(call) {
+                for creation in may_hold(call.class, var, call.method) {
+                    let told: &mut Vec<usize> = &mut conditions[creation];
+                    for condition in call.conditions.into_iter().chain([asked]).flatten() {
+                        if told.len() < MAX_TOLD && !told.contains(&condition) {
+                            told.push(condition);
+                        }
+                    }
+                    let methods: &mut Vec<usize> = &mut added_in[creation];
+                    if methods.len() < MAX_TOLD {
+                        methods.extend(call.method);
+                    }
+                }
             }
             let Some(parent) = self.added_to(call, &held) else {
                 continue;
@@ -888,10 +1077,35 @@ impl File {
                 parents[at] = parent;
             }
         }
-        for ((creation, parent), calls) in self.creations.iter_mut().zip(parents).zip(calls) {
+        let taken: Vec<(usize, usize)> = removed
+            .iter()
+            .flat_map(|at| {
+                let call = &self.calls[*at];
+                let vars = self.variables(call);
+                let held = vars
+                    .into_iter()
+                    .flat_map(|(var, _)| may_hold(call.class, var, call.method));
+                held.map(|creation| (creation, *at)).collect::<Vec<_>>()
+            })
+            .collect();
+        for (creation, call) in taken {
+            if calls[creation].len() < MAX_TOLD {
+                calls[creation].push(call);
+            }
+        }
+        for (((creation, parent), calls), (conditions, methods)) in self
+            .creations
+            .iter_mut()
+            .zip(parents)
+            .zip(calls)
+            .zip(conditions.into_iter().zip(added_in))
+        {
             creation.parent = parent;
             creation.calls = calls;
+            creation.conditions.extend(conditions);
+            creation.added_in = methods;
         }
+        self.hides = hides;
         for (at, creation) in self.creations.iter().enumerate() {
             if let Some(id) = &creation.id {
                 self.ids.entry((creation.class, names::id(id))).or_default().push(at);
@@ -899,10 +1113,130 @@ impl File {
                     .extend(creation.var.iter().map(|var| (creation.class, var.clone())));
             }
         }
+        // `remove("id")`.
+        for at in removed {
+            let call = &self.calls[at];
+            let Some(id) = self.text(call.parens.0 + 1) else {
+                continue;
+            };
+            for creation in self
+                .ids
+                .get(&(call.class, names::id(id)))
+                .into_iter()
+                .flatten()
+                .take(MAX_DEPTH)
+            {
+                let calls = &mut self.creations[*creation].calls;
+                if calls.len() < MAX_TOLD {
+                    calls.push(at);
+                }
+            }
+        }
+        self.find_called();
         for (method, place) in more {
             let first = &mut self.methods[method].more;
             *first = Some(first.map_or(place, |first| first.min(place)));
         }
+    }
+
+    /// The variables whose components `call` is given, each with the `?` that chooses it.
+    fn variables(&self, call: &Call) -> Vec<(&str, Option<usize>)> {
+        let mut variables = Vec::new();
+        let mut asked = None;
+        let mut starts = true;
+        let mut at = call.parens.0 + 1;
+        while at < call.parens.1 {
+            let after_this = self.is(at.saturating_sub(1), '.') && self.word(at.saturating_sub(2)) == Some("this");
+            match self.tokens[at].kind {
+                Kind::Word if (starts || after_this) && !self.is(at + 1, '(') => {
+                    variables.extend(self.word(at).map(|var| (var, asked)))
+                }
+                Kind::Mark('?') => asked = self.ternaries.get(&at).copied(),
+                Kind::Mark(',') => asked = None,
+                _ => {}
+            }
+            starts = matches!(self.tokens[at].kind, Kind::Mark(',' | '?' | ':' | '='));
+            // A component in parentheses, or after a cast.
+            let opens = self.is(at, '(') || self.is(at, '{') || self.is(at, '[');
+            if opens {
+                at = self.pairs[at];
+                starts = true;
+            }
+            at += 1;
+        }
+        variables
+    }
+
+    /// Finds the methods that are called under a condition, or by one that is.
+    fn find_called(&mut self) {
+        let mut callees: HashMap<(usize, &str), Vec<&str>> = HashMap::new();
+        let mut left = Vec::new();
+        for call in self.calls.iter().filter(|call| call.on == On::This) {
+            if let Some(condition) = call.conditions.into_iter().flatten().next() {
+                left.push((call.class, call.name.as_str(), condition));
+            }
+            if let Some(method) = call.method {
+                let caller = (call.class, self.methods[method].name.as_str());
+                callees.entry(caller).or_default().push(&call.name);
+            }
+        }
+        let mut called = HashMap::new();
+        left.reverse();
+        while let Some((class, name, condition)) = left.pop() {
+            if called.contains_key(&(class, name.to_owned())) {
+                continue;
+            }
+            called.insert((class, name.to_owned()), condition);
+            let next = callees.remove(&(class, name)).unwrap_or_default();
+            left.extend(next.into_iter().map(|name| (class, name, condition)));
+        }
+        self.called = called;
+    }
+
+    /// The condition a method `name` is called under in `class`.
+    pub fn called(&self, class: usize, name: &str) -> Vec<(&str, Place)> {
+        let called = self.called.get(&(class, name.to_owned()));
+        self.told(called.into_iter().copied())
+    }
+
+    /// The conditions `creation` is made or added under, as the word of each and its place.
+    pub fn conditions(&self, creation: &Creation) -> Vec<(&str, Place)> {
+        self.told(creation.conditions.iter().copied())
+    }
+
+    /// `conditions` and those around them, no more than are told.
+    fn told(&self, conditions: impl Iterator<Item = usize>) -> Vec<(&str, Place)> {
+        let mut told = Vec::new();
+        for condition in conditions {
+            let mut next = Some(condition);
+            while let Some(condition) = next.map(|at| &self.conditions[at]).filter(|_| told.len() < MAX_TOLD) {
+                let one = (condition.word.as_str(), condition.place);
+                if told.contains(&one) {
+                    break;
+                }
+                told.push(one);
+                next = condition.outer;
+            }
+        }
+        told
+    }
+
+    /// The names of the methods that make and add `creation`.
+    pub fn made_in(&self, creation: &Creation) -> Vec<&str> {
+        let methods = creation.method.iter().chain(&creation.added_in);
+        let mut names: Vec<&str> = methods.map(|method| self.methods[*method].name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// The calls with which the objects of `class` hide or disable themselves.
+    pub fn hides(&self, class: usize) -> impl Iterator<Item = &Call> {
+        self.hides
+            .get(&class)
+            .into_iter()
+            .flatten()
+            .map(|call| &self.calls[*call])
     }
 
     /// What `call` adds its arguments to; `None` when that is no component, as the target of an Ajax request.
