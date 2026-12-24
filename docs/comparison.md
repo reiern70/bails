@@ -6,7 +6,7 @@ written by the people who write Bails, so it is partial by nature; corrections, 
 
 **The versions compared.** Wicket's source is read at `72bd2c7547` of its `master`, 12.0.0-SNAPSHOT (November 2026); the
 Wicket output shown and the benchmarks are of the release 11.0.0. What is said of Wicket holds for both, unless the text
-names one. Bails is its `main` of December 2026, before its first release.
+names one. Bails is its `main` of December 2026.
 
 [Bails for Wicket developers](for-wicket-developers.md) maps Wicket's classes to Bails one by one, and [Who Bails is
 for](audience.md) says when to take it up.

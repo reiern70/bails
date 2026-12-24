@@ -10,6 +10,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Unreleased
 
+- The guide reads as one site, with a search: `docs/` is an mdBook, with a start page by where the reader comes from
+  (#33). New pages: forms and validation, sessions and signing in, and deploying a first application.
 - `bails-convert`: the command `cargo bails-convert templates` converts the HTML templates of a Wicket application, and
   lists what is left to do by hand (#35). `docs/converting-an-application.md` converts a small application with it, step
   by step.

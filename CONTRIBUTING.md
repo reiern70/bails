@@ -125,7 +125,10 @@ common interfaces with the trait each one is in Bails, or the issue that will br
    node widgets/scripts/build.mjs --check                           # node widgets/scripts/build.mjs after a change to widgets/src
    (cd widgets && npm ci && npm run check && npm test)
    cargo test -p bails-browser-tests --locked -- --ignored          # needs Chrome or Chromium
+   mdbook build && scripts/check-book.py                            # after a change to docs/; mdBook 0.5.4
    ```
+
+   A new page of `docs/` goes into `docs/SUMMARY.md` as well, and one with Rust into `examples/guide`, which compiles it.
 
    The [README](README.md#crates) says what each needs, and how to test the stores on PostgreSQL, MySQL, MariaDB and
    Redis in Docker.
