@@ -948,7 +948,7 @@ fn refuse_html_only(nodes: &[Node]) -> Result<(), Error> {
             continue;
         };
         let local = element.name.rsplit(':').next().unwrap_or_default();
-        if element.is(HEAD) || local.eq_ignore_ascii_case("script") {
+        if element.is(HEAD) || element.is(HEAD_ITEMS) || local.eq_ignore_ascii_case("script") {
             return Err(Error {
                 offset: element.start,
                 message: format!(
@@ -4384,6 +4384,7 @@ mod tests {
             ("<a><script/></a>", "no <script>"),
             ("<a><svg:script/></a>", "no <svg:script>"),
             ("<a><bails:head></bails:head></a>", "no <bails:head>"),
+            ("<a><bails:head-items place=\"b\"/></a>", "no <bails:head-items>"),
             ("<a><b bails:for=\"c\"/><c bails:id=\"c\"/></a>", "no bails:for"),
             ("<a bails:page=\"home\"/>", "no bails:page"),
         ] {

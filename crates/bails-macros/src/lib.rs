@@ -203,7 +203,8 @@ use proc_macro::TokenStream;
 /// or an image, which a resource answers with by `ResourceContext::xml`. Its names are told by case, every element is
 /// closed, `<link>` too, every attribute has a quoted value, `bails:keep-whitespace=""`, and it has one element with all
 /// the others in it, after an XML declaration if it has one; a template of several, for a slot in another, goes in a
-/// `<bails:panel>`. It has no `<script>`, `<bails:head>`, `bails:for` nor `bails:page`, and extends layouts of XML alone:
+/// `<bails:panel>`. It has no `<script>`, `<bails:head>`, `<bails:head-items>`, `bails:for` nor
+/// `bails:page`, and extends layouts of XML alone:
 ///
 /// ```xml
 /// <?xml version="1.0" encoding="UTF-8"?>
