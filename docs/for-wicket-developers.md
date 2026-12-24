@@ -1612,6 +1612,10 @@ development reads again (#255, see [Layouts](layouts.md)). Inline items, as `OnD
 `JavaScriptHeaderItem.forScript`, have no equivalent, as the server sends no code: a script module registers its
 functions, and `Bails.onNodeAdded` starts what an Ajax answer brings.
 
+A style sheet the visitor chooses, such as a theme, gets a name, `HeadItem::style(url).named("theme")`: an Ajax answer
+that brings another one of that name replaces the page's once it has loaded, and one that brings a `<meta>` the page has
+gives it the new content (#1606).
+
 What a Wicket application adds to every page with `getHeaderContributorListeners().add(…)`, a Bails application adds
 with `AppBuilder::head`: a style sheet, a script, an icon or a `<meta>`, before the components' items or after them,
 to every page or to those of a type or mounted under a path, and to their Ajax answers. A header response decorator,
