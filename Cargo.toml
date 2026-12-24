@@ -149,3 +149,8 @@ url = "2.5"
 [workspace.lints.rust]
 missing_docs = "warn"
 unsafe_code = "forbid"
+
+# Full debug information makes `target/` tens of gigabytes; lines are enough for a backtrace. The tests take this too.
+# For a debugger: `CARGO_PROFILE_DEV_DEBUG=full cargo build`.
+[profile.dev]
+debug = "line-tables-only"
