@@ -113,6 +113,14 @@ where
         <C as Children<S>>::all_deaf()
     }
 
+    fn loadless() -> bool {
+        <C as Children<S>>::all_loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        <C as Children<S>>::all_loadless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let order = self.order(state);
         set_click(markup, cx);
@@ -241,6 +249,14 @@ impl<S, C: Children<S>> Component<S> for SortHeader<S, C> {
 
     fn is_deaf(&self) -> bool {
         <C as Children<S>>::all_deaf()
+    }
+
+    fn loadless() -> bool {
+        <C as Children<S>>::all_loadless()
+    }
+
+    fn is_loadless(&self) -> bool {
+        <C as Children<S>>::all_loadless()
     }
 
     fn provide(&self, _state: &S, given: &mut Given<'_>) {
