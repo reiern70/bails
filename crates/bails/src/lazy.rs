@@ -13,6 +13,14 @@
 //! The component's data loads only for its content: what it reads while it renders is read by the request of its
 //! content alone. Its events, its children and its resources are its own, as if it were not wrapped.
 //!
+//! A content that takes long, as a report computed in the background, is not worth a request that waits for it (#1588):
+//! [`ready_when`](LazyPanel::ready_when) says whether it is ready, and while it is not, the placeholder stays and the
+//! client asks again after an [interval](LazyPanel::ask_every). All the waiting panels of a page ask in one `GET`, at
+//! the shortest of their intervals, which makes no version and does not renew the session; the content of each loads
+//! once it is ready. It stops when the panel or the page goes, waits while the browser hides the page, and when the
+//! asking fails, as once the session ended, the placeholders show the failure.
+//! [`on_content_loaded`](LazyPanel::on_content_loaded) hears that a content came.
+//!
 //! The client styles the placeholder through the CSSOM: no inline style or script is written. The spinner turns
 //! unless the user prefers reduced motion. A page restyles it with `!important` on the classes `bails-lazy`,
 //! `bails-lazy-veil`, `bails-lazy-spinner` and `bails-lazy-status`.
@@ -29,13 +37,15 @@
 //! Without the JavaScript client, the placeholder stays.
 
 use std::borrow::Cow;
+use std::time::Duration;
 
+use crate::ajax::SHORTEST_TIMER_INTERVAL;
 use crate::asset::Asset;
 use crate::component::Child;
 use crate::form::{FeedbackPanel, FormPart};
 use crate::{
-    Announcement, Answer, BoxFuture, Component, Event, EventContext, Given, Head, Markup, Params, RenderContext,
-    ResourceBody, ResourceContext, Result,
+    Announcement, Answer, BoxFuture, Component, ComponentExt, Decorated, Event, EventContext, Given, Head, Markup,
+    PageContext, Params, RenderContext, ResourceBody, ResourceContext, Result,
 };
 
 /// The attribute of a lazy panel's placeholder that holds the URL of its content: `data-bails-lazy`.
@@ -60,6 +70,57 @@ pub const LAZY_SPINNER_ATTRIBUTE: &str = "data-bails-lazy-spinner";
 /// 300.
 pub const LAZY_DELAY_ATTRIBUTE: &str = "data-bails-lazy-delay";
 
+/// The attribute of a placeholder whose content is not ready yet (#1588): the milliseconds after which the client asks
+/// again whether it is.
+pub const LAZY_WAIT_ATTRIBUTE: &str = "data-bails-lazy-wait";
+
+/// The name of the resource that says which of a page's lazy panels have their content ready (#1588), Bails' own.
+pub const LAZY_READY_RESOURCE: &str = "bails-lazy-ready";
+
+/// The query parameter that names each further panel a request for [`LAZY_READY_RESOURCE`] asks for.
+pub const LAZY_READY_FIELD: &str = "bails-lazy";
+
+/// How many panels a request for [`LAZY_READY_RESOURCE`] asks for at most; the client asks for the others next.
+pub const LAZY_READY_PANELS: usize = 100;
+
+/// How often the client asks whether a content is ready, unless [`LazyPanel::ask_every`] says otherwise.
+pub const DEFAULT_LAZY_INTERVAL: Duration = Duration::from_secs(1);
+
+/// The event the client sends from a lazy panel's element once its content came (#1588).
+pub const CONTENT_LOADED_EVENT: &str = "content-loaded";
+
+/// The answer to a request for [`LAZY_READY_RESOURCE`]: the paths of the panels whose content is ready.
+#[derive(serde::Serialize)]
+pub(crate) struct ReadyPanels<'a> {
+    pub(crate) ready: Vec<&'a str>,
+}
+
+/// Whether the content of a [`LazyPanel`] is ready (#1588): a function of the state and the request, or
+/// [`AlwaysReady`].
+pub trait ContentReady<S>: Send + Sync {
+    /// Whether the content can be rendered now.
+    fn is_ready(&self, state: &S, cx: &PageContext<'_>) -> bool;
+}
+
+/// The content of a [`LazyPanel`] that was given no [`ready_when`](LazyPanel::ready_when).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AlwaysReady;
+
+impl<S> ContentReady<S> for AlwaysReady {
+    fn is_ready(&self, _state: &S, _cx: &PageContext<'_>) -> bool {
+        true
+    }
+}
+
+impl<S, F> ContentReady<S> for F
+where
+    F: Fn(&S, &PageContext<'_>) -> bool + Send + Sync,
+{
+    fn is_ready(&self, state: &S, cx: &PageContext<'_>) -> bool {
+        self(state, cx)
+    }
+}
+
 /// The spinner of a [`LazyPanel`]'s placeholder.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Spinner {
@@ -83,15 +144,20 @@ impl Spinner {
     }
 }
 
+/// The longest wait a browser's timer takes, in milliseconds.
+const LONGEST_WAIT: u128 = 2_147_483_647;
+
 /// A component whose content loads by Ajax once the page shows (#771): see the [module](self).
-pub struct LazyPanel<C> {
+pub struct LazyPanel<C, R = AlwaysReady> {
     inner: C,
+    ready: R,
+    interval: Duration,
     spinner: Spinner,
     loading: Cow<'static, str>,
     failure: Cow<'static, str>,
     retry: Cow<'static, str>,
     styles: Vec<&'static Asset>,
-    delay: Option<std::time::Duration>,
+    delay: Option<Duration>,
 }
 
 impl<C> LazyPanel<C> {
@@ -99,6 +165,8 @@ impl<C> LazyPanel<C> {
     pub fn new(inner: C) -> Self {
         Self {
             inner,
+            ready: AlwaysReady,
+            interval: DEFAULT_LAZY_INTERVAL,
             spinner: Spinner::default(),
             loading: Cow::Borrowed("Loading…"),
             failure: Cow::Borrowed("The content could not be loaded."),
@@ -106,6 +174,102 @@ impl<C> LazyPanel<C> {
             styles: Vec::new(),
             delay: None,
         }
+    }
+}
+
+impl<C, R> LazyPanel<C, R> {
+    /// The content loads only once `ready` gives `true` (#1588), as Wicket's `AjaxLazyLoadPanel.isContentReady`: until
+    /// then the placeholder stays, and the client asks again [every so often](Self::ask_every). `ready` gets the
+    /// page's state and what the page sees of the request.
+    ///
+    /// It runs whenever the panel renders or is asked for, after the page's own data loaded, so it answers at once
+    /// from what is known: it does not wait for the content. Asking stores no change of the state, so the work that
+    /// makes the content ready leaves its mark elsewhere, as in a cache or a table of jobs.
+    ///
+    /// ```
+    /// use std::sync::atomic::{AtomicBool, Ordering};
+    /// use std::time::Duration;
+    ///
+    /// use bails::{Label, LazyPanel, PageContext};
+    ///
+    /// static DONE: AtomicBool = AtomicBool::new(false);
+    ///
+    /// struct Report;
+    ///
+    /// let report = LazyPanel::new(Label::new(|_: &Report| "The report"))
+    ///     .ready_when(|_: &Report, _: &PageContext<'_>| DONE.load(Ordering::Relaxed))
+    ///     .ask_every(Duration::from_secs(5));
+    /// ```
+    pub fn ready_when<S, F>(self, ready: F) -> LazyPanel<C, F>
+    where
+        F: Fn(&S, &PageContext<'_>) -> bool + Send + Sync,
+    {
+        LazyPanel {
+            inner: self.inner,
+            ready,
+            interval: self.interval,
+            spinner: self.spinner,
+            loading: self.loading,
+            failure: self.failure,
+            retry: self.retry,
+            styles: self.styles,
+            delay: self.delay,
+        }
+    }
+
+    /// How often the client asks whether the content is [ready](Self::ready_when), [`DEFAULT_LAZY_INTERVAL`] unless
+    /// set. The waiting panels of a page ask together, at the shortest of their intervals.
+    ///
+    /// # Panics
+    ///
+    /// When `interval` is shorter than [`SHORTEST_TIMER_INTERVAL`], as a [timer](crate::ajax::Timer)'s.
+    pub fn ask_every(mut self, interval: Duration) -> Self {
+        assert!(
+            interval >= SHORTEST_TIMER_INTERVAL,
+            "a lazy panel asks every {} ms at least, not every {} ms: each time is a request to the server",
+            SHORTEST_TIMER_INTERVAL.as_millis(),
+            interval.as_millis()
+        );
+        self.interval = interval;
+        self
+    }
+
+    /// Runs `handler` once the content came and the page shows it (#1588), as Wicket's
+    /// `AjaxLazyLoadPanel.onContentLoaded`: the client sends the event [`CONTENT_LOADED_EVENT`] from the panel's
+    /// element, by Ajax as any other but without the veil, so the handler may change the state and
+    /// [add](EventContext::add) components. It runs each time the content loads, as when the panel renders again: a
+    /// handler that adds the panel itself loads it without end.
+    ///
+    /// ```
+    /// use bails::{Label, LazyPanel};
+    ///
+    /// struct Page {
+    ///     shown: bool,
+    /// }
+    ///
+    /// let report = LazyPanel::new(Label::new(|_: &Page| "The report")).on_content_loaded(|page: &mut Page, cx| {
+    ///     page.shown = true;
+    ///     cx.add("status");
+    /// });
+    /// ```
+    pub fn on_content_loaded<S, F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        Self: Component<S>,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.on(CONTENT_LOADED_EVENT, handler)
+    }
+
+    /// [`on_content_loaded`](Self::on_content_loaded) with a handler that gives a future: see
+    /// [`handler`](crate::handler).
+    pub fn on_content_loaded_async<S, F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        Self: Component<S>,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        self.on_async(CONTENT_LOADED_EVENT, handler)
     }
 
     /// Shows `spinner` while the content loads.
@@ -117,7 +281,7 @@ impl<C> LazyPanel<C> {
     /// Shows the veil and the spinner once the content took `delay` to load (#800), as the page's veil, so that a quick
     /// load flashes nothing: [`Veil::DEFAULT_DELAY`](crate::ajax::Veil::DEFAULT_DELAY) unless set, at most 999 999
     /// milliseconds, zero for at once.
-    pub fn veil_delay(mut self, delay: std::time::Duration) -> Self {
+    pub fn veil_delay(mut self, delay: Duration) -> Self {
         self.delay = Some(delay);
         self
     }
@@ -152,11 +316,11 @@ impl<C> LazyPanel<C> {
     }
 }
 
-impl<C: crate::WithChildren> crate::WithChildren for LazyPanel<C> {
+impl<C: crate::WithChildren, R> crate::WithChildren for LazyPanel<C, R> {
     type Children = C::Children;
 }
 
-impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
+impl<S, C: Component<S>, R: ContentReady<S>> Component<S> for LazyPanel<C, R> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if cx.loads_lazily() {
             return self.inner.render(markup, state, cx);
@@ -168,6 +332,10 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
         cx.set_attribute(LAZY_RETRY_ATTRIBUTE, &self.retry);
         if let Some(delay) = self.delay {
             cx.set_attribute(LAZY_DELAY_ATTRIBUTE, &delay.as_millis().min(999_999).to_string());
+        }
+        if cx.page_context().is_some_and(|page| !self.ready.is_ready(state, page)) {
+            let wait = self.interval.as_millis().min(LONGEST_WAIT);
+            cx.set_attribute(LAZY_WAIT_ATTRIBUTE, &wait.to_string());
         }
         cx.set_attribute("aria-busy", "true");
         cx.append_attribute("class", "bails-lazy", " ");
@@ -214,7 +382,7 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
 
     /// Its content loads with it, in its own request.
     fn loaders(&self, state: &S, loads: &mut crate::load::Loads<'_>) {
-        if loads.lazily() {
+        if loads.lazily() && loads.takes_content(|cx| self.ready.is_ready(state, cx)) {
             self.inner.loaders(state, loads);
         } else {
             loads.skip_children();

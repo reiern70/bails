@@ -115,6 +115,10 @@ pub struct Loads<'a> {
     pending: Vec<BoxFuture<'a, Result<Done>>>,
     lazily: bool,
     stopped: bool,
+    /// Whether the walk only asks the lazy panels if their content is ready (#1588), and loads nothing.
+    asks: bool,
+    /// Whether the content of the lazy panel that renders lazily now is ready; `None` until one said so.
+    ready: Option<bool>,
 }
 
 impl<'a> Loads<'a> {
@@ -153,6 +157,14 @@ impl<'a> Loads<'a> {
         self.lazily
     }
 
+    /// Whether the content of the lazy panel that renders lazily now loads with it (#1588): `ready` says that it can,
+    /// and the request is for the content, not only whether it is ready.
+    pub(crate) fn takes_content(&mut self, ready: impl FnOnce(&PageContext<'_>) -> bool) -> bool {
+        let ready = ready(self.cx);
+        self.ready = Some(ready);
+        ready && !self.asks
+    }
+
     /// Leaves the component's children out: they do not render now.
     pub fn skip_children(&mut self) {
         self.stopped = true;
@@ -168,6 +180,9 @@ pub(crate) enum Focus<'p> {
     Paths(&'p [ComponentPath]),
     /// Those at or below a lazy panel, which renders lazily now, and those on the way to it.
     Lazy(&'p ComponentPath),
+    /// The lazy panels at these paths, which only say whether their content is ready (#1588), and those on the way to
+    /// them.
+    Ready(&'p [ComponentPath]),
 }
 
 /// Where a component is as to the components whose loaders run.
@@ -183,7 +198,7 @@ impl<'p> Near<'p> {
     fn root(focus: Focus<'p>) -> Self {
         let targets = match focus {
             Focus::Page => &[],
-            Focus::Paths(paths) => paths,
+            Focus::Paths(paths) | Focus::Ready(paths) => paths,
             Focus::Lazy(path) => std::slice::from_ref(path),
         };
         Self {
@@ -218,18 +233,59 @@ impl<'p> Near<'p> {
 }
 
 /// Runs, concurrently, the loaders of the visible components in `focus` of the tree at `root`, after forgetting what
-/// this request loaded before: the state may have changed since, and the data with it.
-pub(crate) async fn run<S>(root: &dyn Component<S>, state: &S, cx: &PageContext<'_>, focus: Focus<'_>) -> Result<()> {
+/// this request loaded before: the state may have changed since, and the data with it. Gives whether the content of the
+/// lazy panel in focus is ready (#1588), `true` without one.
+pub(crate) async fn run<S>(root: &dyn Component<S>, state: &S, cx: &PageContext<'_>, focus: Focus<'_>) -> Result<bool> {
+    let mut waits = false;
+    let pending = walk_all(root, state, cx, focus, &mut |_, ready| waits |= !ready)?;
+    let mut values = Erased::new();
+    for done in try_join_all(pending).await? {
+        done(&mut values);
+    }
+    if let Some(scope) = crate::current::answered() {
+        *scope.loaded().0.lock().unwrap_or_else(PoisonError::into_inner) = values;
+    }
+    Ok(!waits)
+}
+
+/// Those of `paths` that are visible lazy panels of the tree at `root` whose content is ready (#1588). It loads nothing.
+pub(crate) fn ready<S>(
+    root: &dyn Component<S>,
+    state: &S,
+    cx: &PageContext<'_>,
+    paths: &[ComponentPath],
+) -> Result<Vec<ComponentPath>> {
+    let mut found = Vec::new();
+    walk_all(root, state, cx, Focus::Ready(paths), &mut |path, ready| {
+        if ready {
+            found.push(path.clone());
+        }
+    })?;
+    Ok(found)
+}
+
+/// Asks the visible components in `focus` of the tree at `root` for their loaders, and gives what they load, not begun.
+/// `heard` gets whether the content of each lazy panel that renders lazily now is ready.
+fn walk_all<'a, S>(
+    root: &dyn Component<S>,
+    state: &S,
+    cx: &'a PageContext<'a>,
+    focus: Focus<'_>,
+    heard: &mut dyn FnMut(&ComponentPath, bool),
+) -> Result<Vec<BoxFuture<'a, Result<Done>>>> {
     let mut loads = Loads {
         cx,
         asked: Erased::new(),
         pending: Vec::new(),
         lazily: false,
         stopped: false,
+        asks: matches!(focus, Focus::Ready(_)),
+        ready: None,
     };
     let lazy = match focus {
-        Focus::Lazy(path) => Some(path),
-        Focus::Page | Focus::Paths(_) => None,
+        Focus::Lazy(path) => std::slice::from_ref(path),
+        Focus::Ready(paths) => paths,
+        Focus::Page | Focus::Paths(_) => &[],
     };
     let near = Near::root(focus);
     walk(
@@ -239,36 +295,35 @@ pub(crate) async fn run<S>(root: &dyn Component<S>, state: &S, cx: &PageContext<
         &ComponentPath::root(),
         (&near, lazy),
         &mut loads,
+        heard,
     )?;
-    let Loads { pending, .. } = loads;
-    let mut values = Erased::new();
-    for done in try_join_all(pending).await? {
-        done(&mut values);
-    }
-    if let Some(scope) = crate::current::answered() {
-        *scope.loaded().0.lock().unwrap_or_else(PoisonError::into_inner) = values;
-    }
-    Ok(())
+    Ok(loads.pending)
 }
 
 /// Asks `component`, at `path`, and those inside it for their loaders: `near` says where it is as to the components
-/// whose loaders run, and `lazy` is the lazy panel that renders lazily now.
+/// whose loaders run, `lazy` are the lazy panels that render lazily now, and `heard` gets whether the content
+/// of each is ready.
 fn walk<S>(
     component: &dyn Component<S>,
     markup: &Markup,
     state: &S,
     path: &ComponentPath,
-    (near, lazy): (&Near<'_>, Option<&ComponentPath>),
+    (near, lazy): (&Near<'_>, &[ComponentPath]),
     loads: &mut Loads<'_>,
+    heard: &mut dyn FnMut(&ComponentPath, bool),
 ) -> Result<()> {
     let on_way = !near.below.is_empty();
     if !(near.within || on_way) || !crate::configure::visible(component, path.as_str(), state) {
         return Ok(());
     }
     if near.within {
-        loads.lazily = lazy == Some(path);
+        loads.lazily = lazy.contains(path);
         loads.stopped = false;
+        loads.ready = None;
         component.loaders(state, loads);
+        if let Some(ready) = loads.ready.take() {
+            heard(path, ready);
+        }
         if loads.stopped && !on_way {
             return Ok(());
         }
@@ -286,7 +341,15 @@ fn walk<S>(
             .child(id)
             .map_err(|error| Error::new(ErrorKind::Internal, format!("below `{path}`: {error}")))?;
         let near = children.get(id).unwrap_or(&elsewhere);
-        walk(child.component(), child.markup(), state, &path, (near, lazy), loads)
+        walk(
+            child.component(),
+            child.markup(),
+            state,
+            &path,
+            (near, lazy),
+            loads,
+            heard,
+        )
     };
     if !near.within {
         // On the way to the targets, it builds only the children on the way (#851), all at once (#1012): a list builds

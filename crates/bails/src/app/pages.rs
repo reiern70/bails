@@ -267,6 +267,17 @@ pub(crate) trait PageHandler: Send + Sync {
         token: StateToken,
         target: ComponentPath,
     ) -> BoxFuture<'a, Result<Response<Body>>>;
+
+    /// Which of the lazy panels at `targets` have their content ready (#1588), of the version's state with its data
+    /// loaded. It renders nothing, makes no version and spends no render.
+    fn lazy_ready<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        stored: StoredState,
+        targets: Vec<ComponentPath>,
+    ) -> BoxFuture<'a, Result<Response<Body>>>;
 }
 
 /// The [`PageHandler`] of page `P`.
@@ -1065,7 +1076,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
             tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
                 listener.loaded(info)
             });
-            let root = built::<P>(
+            crate::configure::forget();
+            let root = P::build(&page);
+            // A content that is not ready any more leaves its placeholder in place, which goes on asking (#1588).
+            let ready = crate::load::run(
+                root.as_ref(),
                 &page,
                 &PageContext::new(exchange, &app.routes, P::template()),
                 Focus::Lazy(&target),
@@ -1094,7 +1109,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 components: &app.component_listeners,
                 forward_panics: app.forward_panics,
                 poll: app.poll_interval,
-                lazy: Some(&target),
+                lazy: ready.then_some(&target),
                 recording: recording.as_ref(),
             };
             let mut wanted = Wanted::default();
@@ -1117,6 +1132,41 @@ impl<P: DataPage> PageHandler for PageType<P> {
             answer.head = app
                 .head
                 .ajax(std::mem::take(&mut answer.head), route, app.mode, &forms)?;
+            let compression = app
+                .page_compression
+                .get(&TypeId::of::<P>())
+                .copied()
+                .unwrap_or(app.compression);
+            Ok(compressed_json(&answer, compression, &exchange.parts.headers))
+        })
+    }
+
+    fn lazy_ready<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        stored: StoredState,
+        targets: Vec<ComponentPath>,
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        Box::pin(async move {
+            let (state, ..) = open::<P>(app, route, &stored.state)?;
+            let own = P::params(&state);
+            if let Some(answer) = admit::<P>(app, route, exchange, own.as_ref(), Requested::ComponentResource)? {
+                return Ok(answer);
+            }
+            let cx = PageContext::new(exchange, &app.routes, P::template());
+            let page = load::<P>(state, &cx).await?;
+            let at = (stored.key.instance, stored.key.version);
+            tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
+                listener.loaded(info)
+            });
+            crate::configure::forget();
+            let ready = crate::load::ready(P::build(&page).as_ref(), &page, &cx, &targets)?;
+            crate::configure::forget();
+            let answer = crate::lazy::ReadyPanels {
+                ready: ready.iter().map(ComponentPath::as_str).collect(),
+            };
             let compression = app
                 .page_compression
                 .get(&TypeId::of::<P>())
@@ -3271,6 +3321,17 @@ impl PageHandler for () {
         _: ComponentPath,
         _: Event,
         _: EventRender,
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        unreachable!("a route of the routes' tests")
+    }
+
+    fn lazy_ready<'a>(
+        &'a self,
+        _: &'a Inner,
+        _: &'a Route,
+        _: &'a Exchange,
+        _: StoredState,
+        _: Vec<ComponentPath>,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         unreachable!("a route of the routes' tests")
     }
