@@ -48,6 +48,8 @@ cargo add tokio --features macros,net,rt-multi-thread
 cargo add --dev bails-test
 ```
 
+The [tutorial](docs/tutorial.md) goes on from there, from a first page to a small CRUD application on SQLite.
+
 `main` is ahead of 0.1.0; [the changelog](CHANGELOG.md) says what is not released yet. To use it, depend on the
 repository: `bails = { git = "https://github.com/reiern70/bails" }`, and the same for each other crate of Bails.
 

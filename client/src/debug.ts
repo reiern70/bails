@@ -195,6 +195,12 @@ function componentOf(url: string): string | null {
 /** Logs the Ajax calls the client makes into `console`, each as it goes, then its answer or its failure. */
 export function startLog(events: Events, console: Console): void {
 	const { Topic } = events;
+	events.subscribe(Topic.AJAX_CALL_QUEUED, (_: TopicEvent, attrs: Attributes, channel: string) => {
+		console.log(`Bails ▸ ${label(attrs)} waits${channel === '' ? '' : ` in the channel ${channel}`}`);
+	});
+	events.subscribe(Topic.AJAX_CALL_DROPPED, (_: TopicEvent, attrs: Attributes, reason: string) => {
+		console.log(`Bails ▸ ${label(attrs)} is dropped: ${reason}`);
+	});
 	events.subscribe(Topic.AJAX_CALL_BEFORE_SEND, (_: TopicEvent, attrs: Attributes) => {
 		console.groupCollapsed(`Bails ▸ ${label(attrs)} → ${cutTokens(attrs.u)}${attrs.socket ? ' (socket)' : ''}`);
 		console.log('fields', shownFields(attrs));

@@ -20,6 +20,16 @@ export type Subscriber = (event: TopicEvent, ...args: never[]) => unknown;
 export const Topic = Object.freeze({
 	/** An Ajax call is made, when its event happens: `(event, attrs)`. */
 	AJAX_CALL_INIT: '/ajax/call/init',
+	/**
+	 * The call waits its turn, as another one is before it: `(event, attrs, channel)`, the name of its channel, empty for
+	 * the page's queue (#1608).
+	 */
+	AJAX_CALL_QUEUED: '/ajax/call/queued',
+	/**
+	 * The call will never go: `(event, attrs, reason)`, a {@link DropReason} (#1608). Its `done` comes right after, but
+	 * for a call its throttle held, which had no `init` and has no `done`. One that a precondition cancels is not dropped.
+	 */
+	AJAX_CALL_DROPPED: '/ajax/call/dropped',
 	/** The call is about to be sent, when its turn comes: `(event, attrs)`. */
 	AJAX_CALL_BEFORE: '/ajax/call/before',
 	/** The call's preconditions passed: `(event, attrs)`; a subscriber that returns `false` cancels it. */
@@ -74,6 +84,19 @@ export const Topic = Object.freeze({
 	 */
 	TAB_DUPLICATE: '/tab/duplicate'
 });
+
+/**
+ * Why a call never goes (#1608). The first three are Wicket's, the others Bails' own:
+ *
+ * - `drop`: a newer call of its channel took its place.
+ * - `active`: a call of its channel waited or was on its way.
+ * - `throttle`: a newer event took its place while the throttle held it.
+ * - `newer`: a newer `input` or `change` of the same control, or a newer push of the same topic, took its place.
+ * - `failure`: the call before it failed.
+ * - `gone`: its timer stopped, or its form left the page, while it waited.
+ * - `leave`: the page goes away.
+ */
+export type DropReason = 'drop' | 'active' | 'throttle' | 'newer' | 'failure' | 'gone' | 'leave';
 
 /** The topic whose subscribers get every topic published. */
 export const ALL_TOPICS = '*';

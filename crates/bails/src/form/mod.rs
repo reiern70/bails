@@ -197,7 +197,15 @@
 //! A form inside another is submitted by its own buttons, and then processes only itself, with the forms inside it,
 //! not the form around it. With the JavaScript client, the submit goes to the form around the button that submitted
 //! it, and Enter in a field of the inner form submits the inner form, with its first button, as a browser does a form
-//! of its own. Without the client, the inner form's buttons post the outer `<form>` to the inner form's `submit`, with
+//! of its own.
+//!
+//! A form that [takes the submits of the forms inside it](Form::takes_inner_submits) is processed in their place
+//! (#1609): a submit of one of them, at any depth, by its button or Enter, is a submit of the outermost form around it
+//! that does, with all its fields, so a panel with a form and a button of its own saves the whole page it is in. The
+//! handlers run as when that form is submitted, after the inner button's. An [independent](Form::independent) form
+//! wins: it, and the forms inside it, submit none of the forms around it.
+//!
+//! Without the client, the inner form's buttons post the outer `<form>` to the inner form's `submit`, with
 //! their `formaction`; Enter in a field is the browser's: it submits the outer `<form>` with its first button, so the
 //! form that button belongs to processes it, or the outer form when it has none.
 //!
@@ -372,7 +380,7 @@ pub use validate::{
 
 pub(crate) use file_fields::GRANT_SEPARATOR;
 pub use process::update_field;
-pub(crate) use process::{submit, validate};
+pub(crate) use process::{Sent, submit, validate};
 pub(crate) use uploaded::{
     FileLimits, Spool, Stop, TempStore, UploadedFiles, human_size as uploaded_human_size, keys as file_keys,
 };
@@ -457,6 +465,12 @@ pub trait FormHandler<S>: Send + Sync {
     /// Whether a submit of a form around it leaves it out, with the forms inside it: it is then processed only when
     /// it is submitted itself (#163); see [Forms inside forms](self#forms-inside-forms). `false` by default.
     fn independent(&self) -> bool {
+        false
+    }
+
+    /// Whether a submit of a form inside it is a submit of this one (#1609); see [`Form::takes_inner_submits`]. `false`
+    /// by default.
+    fn takes_inner_submits(&self) -> bool {
         false
     }
 
@@ -618,6 +632,7 @@ pub struct Form<S, C = ()> {
     validating: Option<Handler<S>>,
     validators: Vec<Box<dyn Validator<S>>>,
     independent: bool,
+    takes_inner_submits: bool,
     sent_twice: SentTwice,
     default_button: Option<Address>,
 }
@@ -632,6 +647,7 @@ impl<S, C> Form<S, C> {
             validating: None,
             validators: Vec::new(),
             independent: false,
+            takes_inner_submits: false,
             sent_twice: SentTwice::default(),
             default_button: None,
         }
@@ -682,6 +698,29 @@ impl<S, C> Form<S, C> {
     /// ```
     pub fn independent(mut self) -> Self {
         self.independent = true;
+        self
+    }
+
+    /// The same form, which a submit of a form inside it, at any depth, submits (#1609): by a button of the inner form,
+    /// or Enter in its fields. The outermost form around it that says so is processed, with every form inside it: all
+    /// their fields are converted and checked first, and nothing is written when one is refused; then the inner button's
+    /// handler runs, and those of the forms, the innermost first. By default the inner form is processed alone.
+    ///
+    /// An [independent](Self::independent) form inside wins: a submit of it, or of a form inside it, goes no further out
+    /// than it. A button that [skips validation](Button::skip_validation) runs its handler alone, as in any form, and
+    /// what becomes of a submit [sent twice](Self::sent_twice) is for the inner form, the one sent, to say. A check
+    /// [as the user types](Self::validating) is no submit: it stays with its own form.
+    ///
+    /// ```
+    /// # use bails::Form;
+    /// # struct Person;
+    /// # fn person<C>(children: C) -> Form<Person, C> {
+    /// // The «Save» of the address panel inside saves the person.
+    /// Form::new(children).takes_inner_submits()
+    /// # }
+    /// ```
+    pub fn takes_inner_submits(mut self) -> Self {
+        self.takes_inner_submits = true;
         self
     }
 
@@ -941,6 +980,10 @@ impl<S, C: Children<S>> FormHandler<S> for Form<S, C> {
 
     fn independent(&self) -> bool {
         self.independent
+    }
+
+    fn takes_inner_submits(&self) -> bool {
+        self.takes_inner_submits
     }
 
     fn sent_twice(&self) -> SentTwice {

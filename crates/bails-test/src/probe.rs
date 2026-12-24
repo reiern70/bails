@@ -29,7 +29,8 @@ use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, Ren
 /// [`Probe::TIMERS`] for [`timers`](Component::timers), a panel for [`feedback_panel`](Component::feedback_panel), and [`Probe::BODY`] for the
 /// [`resource_body`](Component::resource_body) of every name; as a form part:
 ///
-/// - [`Probe::Form`]: `true` for [`independent`](FormHandler::independent) and
+/// - [`Probe::Form`]: `true` for [`independent`](FormHandler::independent),
+///   [`takes_inner_submits`](FormHandler::takes_inner_submits) and
 ///   [`validates_as_typed`](FormHandler::validates_as_typed), and [`SentTwice::Runs`] for
 ///   [`sent_twice`](FormHandler::sent_twice);
 /// - [`Probe::Field`]: `true` for [`takes_files`](Field::takes_files) and [`always_required`](Field::always_required),
@@ -109,6 +110,7 @@ impl Probe {
         match (self, wrapper.form_part()) {
             (Probe::Form, Some(FormPart::Form(form))) => {
                 self.check("FormHandler::independent", form.independent(), true);
+                self.check("FormHandler::takes_inner_submits", form.takes_inner_submits(), true);
                 self.check("FormHandler::sent_twice", form.sent_twice(), SentTwice::Runs);
                 self.check("FormHandler::validates_as_typed", form.validates_as_typed(), true);
             }
@@ -303,6 +305,10 @@ impl<S> FormHandler<S> for Probe {
     }
 
     fn independent(&self) -> bool {
+        true
+    }
+
+    fn takes_inner_submits(&self) -> bool {
         true
     }
 

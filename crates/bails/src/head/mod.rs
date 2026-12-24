@@ -44,6 +44,12 @@
 //! rest, such as the page's `<title>`, is markup the page writes among the items, in the order first asked, once per
 //! template however many times it renders. An Ajax answer brings only the items.
 //!
+//! The page's template, or its layout, can say where the items are written (#1579): `<bails:head-items/>`, in its
+//! `<head>`, is where they go instead of before `</head>`, the client's script before them, so the page keeps markup of
+//! its own, such as a style sheet that overrides the components', after them. `<bails:head-items place="scripts"/>`,
+//! anywhere in the page, names a place, where an item goes that names it ([`HeadItem::at_place`]) or that a decorator
+//! sends there ([`HeadItem::set_place`]).
+//!
 //! ```
 //! use bails::{Component, Head, Markup, RenderContext, Result};
 //!
@@ -73,12 +79,14 @@
 mod data;
 mod decorate;
 mod item;
+mod place;
 
 pub use data::{Eagerness, ImportMap, LinkCondition, SpeculationRule, SpeculationRules};
 pub use decorate::{GlobalHeadItem, HeadContext, HeadDecorator, HeadItems};
 pub(crate) use decorate::{PageHead, WrittenHead};
 pub(crate) use item::check_attribute_url;
 pub use item::{CrossOrigin, HeadItem, HeadKind, LinkRel, Preload};
+pub(crate) use place::{place_shown, write_place};
 
 #[cfg(doc)]
 use crate::ajax::HEAD_ATTRIBUTE;
@@ -93,6 +101,8 @@ pub struct Head<'r> {
     /// The markup of the templates' `<bails:head>`s (#36): each with its key, and how many items were asked for before
     /// it, so the page writes it among them in the order first asked.
     markup: Vec<HeadMarkup>,
+    /// The places the page's templates have for its items, in order (#1579); `None` for that of the items without one.
+    places: Vec<Option<&'static str>>,
     /// Where the application's resources are mounted; none outside an application.
     routes: Option<&'r Routes>,
     /// The locale of the page or Ajax answer being rendered (#245).
@@ -193,6 +203,15 @@ impl<'r> Head<'r> {
             let after = self.items.len();
             self.markup.push(HeadMarkup { key, html, after });
         }
+    }
+
+    /// Knows from now on that the page has the place `name` for its items (#1579); `false` when it knew.
+    pub(crate) fn add_place(&mut self, name: Option<&'static str>) -> bool {
+        let new = !self.places.contains(&name);
+        if new {
+            self.places.push(name);
+        }
+        new
     }
 
     /// The items, each key once, in the order first asked; but for those that conflict (see [`add`](Self::add)).

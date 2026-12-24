@@ -5,3 +5,8 @@
 #[cfg(doctest)]
 #[doc = include_str!(concat!(env!("OUT_DIR"), "/reusing-components.md"))]
 pub mod reusing_components {}
+
+/// `docs/tutorial.md`.
+#[cfg(doctest)]
+#[doc = include_str!(concat!(env!("OUT_DIR"), "/tutorial.md"))]
+pub mod tutorial {}

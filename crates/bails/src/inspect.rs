@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::ajax::DebugComponent;
 
+pub use crate::app::SessionChange;
 pub use crate::visit::{same_type, without_parameters};
 
 /// Takes what the application renders for the requests whose extensions hold it.

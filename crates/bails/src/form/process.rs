@@ -173,7 +173,47 @@ impl<S> Forms<'_, S> {
         call_part(self.form, self.markup, at, state, &inner.segments, cx, &called).await;
         Ok(())
     }
+
+    /// Sends `event`, which the form `index` was sent and which was taken, to that form's Ajax behavior; not to the
+    /// processed form's, which the dispatch sends it to.
+    async fn answer(&self, index: usize, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()>
+    where
+        S: Send,
+    {
+        if index == 0 {
+            return Ok(());
+        }
+        let inner = &self.all[index];
+        let called = Called {
+            path: self.path(index)?,
+            scope: &inner.scope,
+            given: &inner.given,
+            press: Press::Taken,
+            runs: Runs::Event(event),
+        };
+        let at = self.base.as_str().to_owned();
+        call_part(self.form, self.markup, at, state, &inner.segments, cx, &called).await;
+        Ok(())
+    }
 }
+
+/// A submit, and what the browser submitted.
+pub(crate) struct Sent<'a, S> {
+    pub(crate) event: &'a Event,
+    /// The button outside the form that pressed it, if one did.
+    pub(crate) outside: Option<&'a Outside<'a, S>>,
+    /// The path of the form submitted: the processed one, or one inside it, when that one
+    /// [takes the submits](FormHandler::takes_inner_submits) of the forms inside it (#1609).
+    pub(crate) form: &'a ComponentPath,
+}
+
+impl<S> Clone for Sent<'_, S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S> Copy for Sent<'_, S> {}
 
 /// An input refused: the component the message is about, its templates, why, and what the field was sent, as its
 /// message's `$input` shows it.
@@ -194,18 +234,18 @@ struct Kept {
     values: Vec<String>,
 }
 
-/// Processes `event`, a submit, for `form`, whose element is `markup` and whose handler is `handler`, with the forms
+/// Processes `sent`, a submit, for `form`, whose element is `markup` and whose handler is `handler`, with the forms
 /// inside it that are not [independent](FormHandler::independent) (#163); `cx` acts for the form. When the input is
 /// refused, `cx` is [rejected](EventContext::reject) and the caller puts the state back.
 pub(crate) async fn submit<S: Send + Sync>(
     form: &dyn Component<S>,
     markup: &Markup,
     handler: &dyn FormHandler<S>,
-    (event, outside): (&Event, Option<&Outside<'_, S>>),
+    sent: Sent<'_, S>,
     state: &mut S,
     cx: &mut EventContext<'_>,
 ) -> Result<()> {
-    process(form, markup, handler, (event, outside), state, cx, Purpose::Submit).await
+    process(form, markup, handler, sent, state, cx, Purpose::Submit).await
 }
 
 /// Processes `event`, the input of a field of a [validating](super::Form::validating) form (#186), for `form`, whose
@@ -221,14 +261,24 @@ pub(crate) async fn validate<S: Send + Sync>(
     state: &mut S,
     cx: &mut EventContext<'_>,
 ) -> Result<()> {
-    process(form, markup, handler, (event, None), state, cx, Purpose::Validate).await
+    let path = cx.path().clone();
+    let sent = Sent {
+        event,
+        outside: None,
+        form: &path,
+    };
+    process(form, markup, handler, sent, state, cx, Purpose::Validate).await
 }
 
 async fn process<S: Send + Sync>(
     form: &dyn Component<S>,
     markup: &Markup,
     handler: &dyn FormHandler<S>,
-    (event, outside): (&Event, Option<&Outside<'_, S>>),
+    Sent {
+        event,
+        outside,
+        form: submitted,
+    }: Sent<'_, S>,
     state: &mut S,
     cx: &mut EventContext<'_>,
     purpose: Purpose,
@@ -278,11 +328,19 @@ async fn process<S: Send + Sync>(
     {
         segments.drain(..prefix);
     }
+    // The form submitted, the processed one or one inside it (#1609).
+    let own: Vec<&str> = submitted.segments().skip(base.depth()).collect();
+    let Some(submitted) = forms.all.iter().position(|form| form.segments == own) else {
+        return Err(Error::new(
+            ErrorKind::Forbidden,
+            format!("the form at `{submitted}` is not one that the form at `{base}` processes"),
+        ));
+    };
     // The button is the submitted form's own: a button of a form inside it submits that form. A check as the user
     // types has none.
     let button = parts.iter().find(|part| {
         purpose == Purpose::Submit
-            && part.form == 0
+            && part.form == submitted
             && matches!(part.kind, Kind::Button { .. })
             && sent.get(&part.name).is_some()
     });
@@ -315,13 +373,17 @@ async fn process<S: Send + Sync>(
         markup,
         base: &base,
     };
-    if purpose == Purpose::Submit && event.is_sent_twice() && handler.sent_twice() == SentTwice::Refused {
+    let mut sent_twice = SentTwice::default();
+    forms.check(submitted, state, cx, &mut |handler, _, _| {
+        sent_twice = handler.sent_twice();
+    })?;
+    if purpose == Purpose::Submit && event.is_sent_twice() && sent_twice == SentTwice::Refused {
         // The errors the first submit left stay, with the input it refused.
         let input = cx.keep_errors(&base);
         if input.is_none() {
             let refusal = Refusal {
-                path: base.clone(),
-                scope: form_scope.clone(),
+                path: forms.path(submitted)?,
+                scope: forms.all[submitted].scope.clone(),
                 error: ValidationError::new("already-sent"),
                 input: None,
                 labels: Vec::new(),
@@ -333,13 +395,18 @@ async fn process<S: Send + Sync>(
         if let Some(button) = &button {
             press(button, state, cx, Press::Refused).await?;
         }
-        handler.refuse(state, cx).await;
+        let mut refused = vec![false; forms.all.len()];
+        forms.mark(&mut refused, submitted);
+        for &index in forms.innermost_first.iter().filter(|&&index| refused[index]) {
+            forms.run(index, state, cx, Press::Refused).await?;
+        }
         return Ok(());
     }
 
     if let Some(button) = button.as_ref().filter(|button| !button.validates) {
         let Some(takes) = kept_input(button, state) else {
-            return press(button, state, cx, Press::Taken).await;
+            press(button, state, cx, Press::Taken).await?;
+            return forms.answer(submitted, event, state, cx).await;
         };
         let reader = Reader {
             root: form,
@@ -382,9 +449,12 @@ async fn process<S: Send + Sync>(
         forms.mark(&mut fields_refused, part.form);
         forms.mark(&mut refused, part.form);
     }
-    // A button outside the form has no path from it.
+    // From the form it submits; a button outside the form has no path from it.
     let pressed = match (&button, outside) {
-        (Some(button), None) => Some(button.segments.join(&ComponentPath::SEPARATOR.to_string())),
+        (Some(button), None) => {
+            let within = forms.all[submitted].segments.len();
+            Some(button.segments[within..].join(&ComponentPath::SEPARATOR.to_string()))
+        }
         _ => None,
     };
     // Each form's own checks, once its fields passed, those of the forms inside it too.
@@ -392,7 +462,7 @@ async fn process<S: Send + Sync>(
         if fields_refused[index] {
             continue;
         }
-        let pressed = pressed.as_deref().filter(|_| index == 0);
+        let pressed = pressed.as_deref().filter(|_| index == submitted);
         let mut errors = Vec::new();
         let later = Later::default();
         forms.check(index, state, cx, &mut |handler, state, cx| {
@@ -522,7 +592,7 @@ async fn process<S: Send + Sync>(
     for &index in &forms.innermost_first {
         forms.run(index, state, cx, Press::Taken).await?;
     }
-    Ok(())
+    forms.answer(submitted, event, state, cx).await
 }
 
 /// The fields of `parts`, by their index, with the places of the state they are bound to (#1587).
@@ -1391,6 +1461,8 @@ enum Runs<'a> {
     Button,
     /// The [behavior](Component::form_submitter) of this event (#1154).
     Behavior(&'a str),
+    /// The component's own answer to this event.
+    Event(&'a Event),
 }
 
 /// Finds the component at `segments` from `component`, as [`with_part`] does, and runs the handler `called` names;
@@ -1413,6 +1485,11 @@ fn call_part<'a, S: Send>(
                 (Runs::Behavior(event), _) => {
                     if let Some(behavior) = component.form_submitter(event) {
                         run_button(&*behavior, state, cx, called.press).await;
+                    }
+                }
+                (Runs::Event(event), _) => {
+                    if let Err(error) = component.on_event(event, state, cx).await {
+                        cx.fail(error);
                     }
                 }
                 _ => {}

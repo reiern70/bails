@@ -43,7 +43,7 @@ use crate::component::shown;
 use crate::download::Ordered;
 use crate::event::{ByHandle, Removal, Sought};
 use crate::form::{
-    Feedback, FormPart, Message, MessagesOf, NEXT_PAGE_MESSAGES, Outside, PagePanels, Panels, PlainFeedback, SentTwice,
+    Feedback, FormPart, Message, MessagesOf, NEXT_PAGE_MESSAGES, PagePanels, Panels, PlainFeedback, Sent, SentTwice,
     TextFeedback, has_messages, outside_button, outside_path, warn_unshown,
 };
 use crate::given::Given;
@@ -530,12 +530,13 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 false => error,
             };
             // An event refused here, for a target that is not there, is hidden or is disabled, spends nothing (#176).
-            let sent_twice = match (
-                locate(root.as_ref(), Markup::empty(), &target, &segments, &page),
+            let mut takes = None;
+            let (sent_twice, processed) = match (
+                locate(root.as_ref(), Markup::empty(), &target, &segments, &page, &mut takes),
                 &render,
             ) {
-                (Ok(sent_twice), _) if event.name() == "submit" => sent_twice,
-                (Ok(_), _) => SentTwice::Answered,
+                (Ok(sent_twice), _) if event.name() == "submit" => (sent_twice, takes),
+                (Ok(_), _) => (SentTwice::Answered, None),
                 // The submit before this one took the form away (#1043).
                 (Err(_), EventRender::Next(_, token)) => {
                     app.save_unsaved(exchange).await;
@@ -544,6 +545,17 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 (Err(error), _) => return Err(gone(error)),
             };
             let outside = outside_button(root.as_ref(), &page, &target, &event).map_err(gone)?;
+            // The form that takes the submit of the one inside it, whose other fields read what they load too (#1609).
+            let processed = processed.map_or_else(
+                || Ok(target.clone()),
+                |depth| ComponentPath::parse(target.prefix(depth)),
+            );
+            let processed = processed.map_err(|error| Error::new(ErrorKind::Internal, error.to_string()))?;
+            if processed != target {
+                targets.push(processed.clone());
+                crate::configure::forget();
+                crate::load::run(root.as_ref(), &page, &cx, Focus::Paths(&targets)).await?;
+            }
             // The components the page holds before the event, which the event may remove (#766): as its version keeps
             // them, or found by walking the tree (#842).
             let before = match &seen.heard {
@@ -620,7 +632,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 &before_feedback,
                 before_outcome.as_ref(),
             );
-            let mut cx = EventContext::new(exchange, &app.routes, target.clone(), &event, &exchange.texts)
+            let mut cx = EventContext::new(exchange, &app.routes, processed.clone(), &event, &exchange.texts)
                 .for_page(stored.key.instance, &app.hub, app.push.sockets)
                 .of_version(came_from)
                 .with_room(room);
@@ -637,9 +649,13 @@ impl<P: DataPage> PageHandler for PageType<P> {
             dispatch(
                 root.as_ref(),
                 Markup::empty(),
-                &target,
-                &segments,
-                (&event, outside.as_ref()),
+                &processed,
+                &segments[..processed.depth()],
+                Sent {
+                    event: &event,
+                    outside: outside.as_ref(),
+                    form: &target,
+                },
                 &mut page,
                 &mut cx,
             )
@@ -1493,10 +1509,11 @@ fn dispatch<'a, S: Send + Sync>(
     markup: &'a Markup,
     path: &'a ComponentPath,
     rest: &'a [&'a str],
-    (event, outside): (&'a Event, Option<&'a Outside<'a, S>>),
+    sent: Sent<'a, S>,
     state: &'a mut S,
     cx: &'a mut EventContext<'_>,
 ) -> BoxFuture<'a, Result<()>> {
+    let event = sent.event;
     let here = path.prefix(path.depth() - rest.len());
     if !crate::configure::usable(component, here, state) {
         let error = Error::new(
@@ -1509,7 +1526,7 @@ fn dispatch<'a, S: Send + Sync>(
     match rest.split_first() {
         None => match component.form_part() {
             Some(FormPart::Form(form)) if event.name() == "submit" => Box::pin(async move {
-                crate::form::submit(component, markup, form, (event, outside), state, cx).await?;
+                crate::form::submit(component, markup, form, sent, state, cx).await?;
                 if cx.is_rejected() {
                     return Ok(());
                 }
@@ -1537,18 +1554,7 @@ fn dispatch<'a, S: Send + Sync>(
                     cx.in_form(path.depth() - rest.len() - 1);
                 }
                 cx.scope_mut().down(markup, child.markup());
-                Box::pin(async move {
-                    dispatch(
-                        child.component(),
-                        child.markup(),
-                        path,
-                        rest,
-                        (event, outside),
-                        state,
-                        cx,
-                    )
-                    .await
-                })
+                Box::pin(async move { dispatch(child.component(), child.markup(), path, rest, sent, state, cx).await })
             }
             None => Box::pin(ready(Err(Error::new(
                 ErrorKind::NotFound,
@@ -1560,20 +1566,32 @@ fn dispatch<'a, S: Send + Sync>(
 
 /// Walks from `component` down the `rest` of the path, as [`dispatch`] does, to the target of an event, without sending
 /// it: every component on the way, and the target, must be there, visible and enabled, before the event spends its
-/// render (#176). Gives what becomes of a submit sent twice to the target, a form (#1043).
+/// render (#176). Gives what becomes of a submit sent twice to the target, a form (#1043), and puts in `takes` the depth
+/// of the outermost form around it that [takes its submits](crate::form::FormHandler::takes_inner_submits), no
+/// independent form between them (#1609).
 fn locate<S: Send + Sync>(
     component: &dyn Component<S>,
     markup: &Markup,
     path: &ComponentPath,
     rest: &[&str],
     state: &S,
+    takes: &mut Option<usize>,
 ) -> Result<SentTwice> {
-    let here = path.prefix(path.depth() - rest.len());
+    let depth = path.depth() - rest.len();
+    let here = path.prefix(depth);
     if !crate::configure::usable(component, here, state) {
         return Err(Error::new(
             ErrorKind::Forbidden,
             format!("the component at `{path}`, or one of its parents, is hidden or disabled"),
         ));
+    }
+    if let Some(FormPart::Form(form)) = component.form_part() {
+        if form.independent() {
+            *takes = None;
+        }
+        if takes.is_none() && !rest.is_empty() && form.takes_inner_submits() {
+            *takes = Some(depth);
+        }
     }
     match rest.split_first() {
         None => Ok(match component.form_part() {
@@ -1582,7 +1600,7 @@ fn locate<S: Send + Sync>(
         }),
         Some((id, rest)) => match crate::configure::asking(markup, here, || component.child(markup, state, id)) {
             Some(child) if !shown(component, here, markup, child.markup(), state) => Err(hidden_enclosure(path)),
-            Some(child) => locate(child.component(), child.markup(), path, rest, state),
+            Some(child) => locate(child.component(), child.markup(), path, rest, state, takes),
             None => Err(Error::new(ErrorKind::NotFound, format!("no component at `{path}`"))),
         },
     }
@@ -2623,6 +2641,7 @@ fn draw<P: DataPage>(
         .with_panels(&panels)
         .with_page(PageContext::new(exchange, &app.routes, P::template()))
         .with_nonce(exchange.nonce())
+        .with_head_places()
         .whole_page();
     cx.render_root(root.as_ref(), page)?;
     if let Some(broken) = urls.broken::<P>() {
@@ -2790,14 +2809,15 @@ type TabMetas<'a> = (&'a str, &'a str, bool);
 /// page for the sessions that end on their own (#577), the calls the page makes once loaded (#63), its public
 /// id and where a second tab that shows it goes (#180), whether its events bring the tab's id (#576), its veil (#462), whether its updates replace (#852), the
 /// JavaScript client's `<script>`, and the `head` items of the application (#182) and of its components (#60) with the
-/// markup of its templates' `<bails:head>`s (#36), written, into the page's `<head>`: before `</head>`; without one,
+/// markup of its templates' `<bails:head>`s (#36), written, into the page's `<head>`: where its `<bails:head-items/>`
+/// is (#1579), or before `</head>`; without one,
 /// after the doctype, where the browser puts them into the head it makes. The items moved to the end of the `<body>`
 /// go before its last `</body>`, or at the end of the page without one. The client's script is not deferred, so the
 /// page's scripts after it find `window.Bails`. The client's script and the head items carry `nonce`, the answer's,
 /// under a Content Security Policy (#183); the client reads its own, the page's, for the items Ajax answers bring.
 #[allow(clippy::too_many_arguments)]
 fn with_meta<'t>(
-    mut html: String,
+    html: String,
     state: impl Into<Option<&'t str>>,
     stateful: Option<&str>,
     request_token: impl Into<Option<&'t str>>,
@@ -2843,10 +2863,15 @@ fn with_meta<'t>(
     if let Some(debug) = debug {
         meta.push_raw(debug);
     }
+    let (mut html, place) = head.fill_places(html);
+    let mut end = place.unwrap_or_else(|| head_end(&html));
     if !head.import_map.is_empty() {
         // Before the first module, which may be the template's own; else first among the items (#1386).
-        match first_module(&html[..head_end(&html)]) {
-            Some(at) => html.insert_str(at, &head.import_map),
+        match first_module(&html[..end]) {
+            Some(at) => {
+                html.insert_str(at, &head.import_map);
+                end += head.import_map.len();
+            }
             None => meta.push_raw(&head.import_map),
         }
     }
@@ -2855,7 +2880,8 @@ fn with_meta<'t>(
         let end = rfind_ignoring_case(&html, "</body>").unwrap_or(html.len());
         html.insert_str(end, &head.body);
     }
-    with_head_markup(html, meta.as_str())
+    html.insert_str(end, meta.as_str());
+    html
 }
 
 /// The error page `html`, whose `<html>` subscribes with `token`, and which catches up from `mark` (#291); as it is

@@ -173,6 +173,7 @@ pub(crate) mod routes;
 mod running;
 pub(crate) mod sealed_urls;
 pub(crate) mod security;
+mod session_change;
 mod session_end;
 pub(crate) mod sites;
 pub(crate) mod socket;
@@ -215,6 +216,8 @@ use pages::PageType;
 use panics::Panic;
 use resources::ResourceType;
 use routes::{EVENT_PARAM, MountId, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
+#[doc(hidden)]
+pub use session_change::SessionChange;
 pub use tabs::DuplicateTabs;
 use tabs::Tabs;
 

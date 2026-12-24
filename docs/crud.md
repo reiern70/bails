@@ -8,8 +8,10 @@ in the application's own form, its inputs. The showcase's CRUD demo, [`examples/
 table of SQLite:
 
 ```sh
-cargo run --example crud
+cargo run --example showcase
 ```
+
+Then open <http://127.0.0.1:3000/crud>.
 
 This page follows that example: the record, its table, the page, the form, and what the panel guards.
 

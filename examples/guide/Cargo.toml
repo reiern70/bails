@@ -10,10 +10,13 @@ publish.workspace = true
 
 # What the pages' code uses.
 [dev-dependencies]
+axum.workspace = true
 bails.workspace = true
+bails-axum.workspace = true
 bails-test.workspace = true
 serde.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+sqlx = { workspace = true, features = ["derive", "sqlite"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
 
 [lints]
 workspace = true
