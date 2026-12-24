@@ -94,6 +94,7 @@ the rentals of one customer.
 ![The rentals of one customer](../../docs/images/crudifier/related-rows.png)
 
 **Roles.** People sign in, and a role says what they may read, create, edit and delete, table by table.
+Where a table refers to one they may not read, they see the key, not the name.
 
 **The audit log.** Every change is kept: who made it, when, and the values before and after.
 

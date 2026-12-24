@@ -422,6 +422,30 @@ pub async fn check_labels(prices: Arc<dyn Ops>) {
     assert_eq!(ok(&mut t, op("matching", "currency", None, "%")).await, json!([]));
 }
 
+/// The prices [`check_labels`] saved, whose request may not read the currencies, have no name of one (#1659), not in a
+/// record, nor in a facet, nor by what a search of the facet's values finds.
+pub async fn check_unread_labels(prices: Arc<dyn Ops>) {
+    let mut t = tester(prices);
+    assert_eq!(
+        ok(&mut t, op("find", "tea", None, "")).await["record"],
+        json!({"code": "tea", "currency": "USD", "currency_name": null, "amount": 3})
+    );
+    assert_eq!(
+        ok(&mut t, op("rows", "currency", None, "")).await,
+        json!(["cake", "free", "odd", "tea"]),
+        "the order tells nothing of the names: it is the key's"
+    );
+    assert_eq!(
+        ok(&mut t, op("facet", "currency", None, "")).await,
+        json!([["CHF", null, 1], ["USD", null, 1], ["XXX", null, 1]])
+    );
+    assert_eq!(ok(&mut t, op("matching", "currency", None, "FRAN")).await, json!([]));
+    assert_eq!(
+        ok(&mut t, op("matching", "currency", None, "us")).await,
+        json!([["USD", null, 1]])
+    );
+}
+
 /// Every statement on the cast matches both its key's columns.
 pub async fn check_composite(cast: Arc<dyn Ops>) {
     let mut t = tester(cast);

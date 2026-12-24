@@ -9,6 +9,9 @@ use crate::ChoiceProvider;
 /// What labels a record of a lookup.
 type LabelOf<R> = dyn Fn(&R) -> String + Send + Sync;
 
+/// Whether a request may read the records of a lookup.
+type ReadWhen = dyn Fn(&PageContext<'_>) -> bool + Send + Sync;
+
 /// The choices of an auto-complete of the records of `P`, each a [`Reference`] labelled by the lookup's function: for
 /// what the user typed, the record whose id it is, if any, then those the records' search finds for it, at most as
 /// many as the auto-complete shows. A key the browser sends is a record's id; one of no record, or of a record out of
@@ -46,6 +49,7 @@ type LabelOf<R> = dyn Fn(&R) -> String + Send + Sync;
 pub struct Lookup<P: CrudProvider> {
     records: P,
     label: Box<LabelOf<P::Row>>,
+    read_when: Option<Box<ReadWhen>>,
 }
 
 impl<P: CrudProvider> Lookup<P> {
@@ -54,7 +58,22 @@ impl<P: CrudProvider> Lookup<P> {
         Self {
             records,
             label: Box::new(label),
+            read_when: None,
         }
+    }
+
+    /// The same lookup, whose records only the requests `allowed` gives `true` for read (#1659), as those of a user
+    /// who may read their table. For any other it searches none and labels each reference by its id: the only choice
+    /// for what the user types is the record with that very id, if there is one in the records' scope, so that a
+    /// reference can be kept, or written by who knows the key.
+    pub fn read_when(mut self, allowed: impl Fn(&PageContext<'_>) -> bool + Send + Sync + 'static) -> Self {
+        self.read_when = Some(Box::new(allowed));
+        self
+    }
+
+    /// Whether the request of `cx` reads its records.
+    fn is_read(&self, cx: &PageContext<'_>) -> bool {
+        self.read_when.as_ref().is_none_or(|allowed| allowed(cx))
     }
 
     /// The records it looks over.
@@ -67,17 +86,21 @@ impl<P: CrudProvider> Lookup<P> {
         Some(Reference::new(record.id()?, (self.label)(record)))
     }
 
-    /// The reference to the record whose id is `id`, as the records hold it now; `None` when there is none.
+    /// The reference to the record whose id is `id`, as the records hold it now; `None` when there is none. For a
+    /// request that may [not read them](Self::read_when), it is labelled by its id.
     ///
     /// # Errors
     ///
     /// The records' own, when they cannot be read.
     pub async fn find(&self, id: &IdOf<P>, cx: &PageContext<'_>) -> Result<Option<Reference<IdOf<P>>>> {
-        Ok(self
-            .records
-            .find(id, cx)
-            .await?
-            .and_then(|Versioned { record, .. }| self.reference(&record)))
+        let found = self.records.find(id, cx).await?;
+        Ok(found.and_then(|Versioned { record, .. }| {
+            if self.is_read(cx) {
+                self.reference(&record)
+            } else {
+                record.id().map(|id| Reference::new(id.clone(), id.to_string()))
+            }
+        }))
     }
 }
 
@@ -100,6 +123,10 @@ where
             let id = term.parse::<IdOf<P>>().ok();
             if let Some(id) = id {
                 found.extend(self.find(&id, cx).await?);
+            }
+            if !self.is_read(cx) {
+                found.truncate(max);
+                return Ok(found);
             }
             let mut filter = P::Filter::default();
             filter.search(term);

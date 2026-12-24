@@ -14,6 +14,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   lists what is left to do by hand (#35). `docs/converting-an-application.md` converts a small application with it, step
   by step.
 - **Crudifier** reads MySQL and MariaDB (#1253) and SQLite (#1252) besides PostgreSQL.
+- **Crudifier**, security: a user who may not read a table no longer sees what names its rows, such as a customer's
+  name, through the references of the tables they may read (#1659): not in the lists, their filters and facets, the
+  forms and their search, nor the page of a row's details; they see the key instead. An application generated before
+  needs its pages written again: `cargo bails admin --update`, then build and deploy it. Applications that write their
+  own pages have `Join::read_when` in `bails-sqlx` and `Lookup::read_when` in `antilia-widgets`.
 - **Antilia Widgets**: `TabsAt`, `DesktopAt`, `CodeEditorAt`, `RichTextEditorAt` and `SplitPanelAt` take a `Handle`
   (#1524, #1533); the CRUD dialog keeps open and says so when the database refuses a write (#1531); the notifications show the
   feedback of every Ajax answer by themselves (#1528); the rich text editor takes features of the page's own, with

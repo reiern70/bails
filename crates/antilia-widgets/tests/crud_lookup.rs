@@ -53,6 +53,10 @@ struct Order {
     customer: Option<Reference<u64>>,
 }
 
+/// In the requests of a user who may not read the customers.
+#[derive(Clone)]
+struct NoCustomers;
+
 #[template("templates/crud_lookup.html")]
 struct OrderView;
 
@@ -79,7 +83,8 @@ impl Page for OrderPage {
             form: Form::new(order_view::Form {
                 customer: Autocomplete::new(
                     lens!(Order => customer),
-                    Lookup::new(CUSTOMERS.clone(), |customer: &Customer| customer.name.clone()),
+                    Lookup::new(CUSTOMERS.clone(), |customer: &Customer| customer.name.clone())
+                        .read_when(|cx| cx.extension::<NoCustomers>().is_none()),
                 )
                 .max_choices(3),
                 save: Button::new(|_: &mut Order, _| {}),
@@ -89,16 +94,19 @@ impl Page for OrderPage {
 }
 
 async fn tester() -> Tester {
+    let mut tester = Tester::new(app());
+    tester.start::<OrderPage>(()).await;
+    tester
+}
+
+fn app() -> App {
     let texts = Texts::builder().widget_texts(&["en"]).build().expect("the texts read");
-    let app = App::builder()
+    App::builder()
         .mount::<OrderPage>("/order")
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
-        .build();
-    let mut tester = Tester::new(app);
-    tester.start::<OrderPage>(()).await;
-    tester
+        .build()
 }
 
 /// The token of the page's state.
@@ -170,4 +178,19 @@ async fn a_lookup_writes_the_record_chosen_as_a_reference_and_refuses_one_out_of
         field.contains(r#"aria-invalid="true""#),
         "the id of a record out of the scope is no choice: {field}"
     );
+}
+
+#[tokio::test]
+async fn who_may_not_read_the_records_chooses_one_by_its_id_and_sees_no_label() {
+    let mut tester = Tester::new(app()).with_extension(NoCustomers);
+    tester.start::<OrderPage>(()).await;
+
+    assert_eq!(choices(&mut tester, "ana").await, "[]", "nothing is searched");
+    assert_eq!(choices(&mut tester, "1").await, r#"[{"id":"1","label":"1"}]"#);
+    assert_eq!(choices(&mut tester, "4").await, "[]", "out of the scope");
+
+    tester.form("form").fill("customer", "3").submit().await;
+    tester.assert_text("chosen", "3 3").assert_not_contains("Juana");
+    tester.form("form").fill("customer", "4").submit().await;
+    tester.assert_text("chosen", "3 3");
 }
