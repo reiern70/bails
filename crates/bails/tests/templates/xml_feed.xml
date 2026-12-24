@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet href="feed.css"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title><bails:message key="title"/></title>
+    <link bails:id="site">https://example.com/</link>
+    <atom:link bails:id="page" rel="alternate"/>
+    <image bails:href="/logo.png"/>
+    <description bails:enclosure="about">About: <b bails:id="about"/></description>
+    <bails:remove><item/></bails:remove>
+    <item bails:id="items"><title bails:id="title"/><pubDate>  <![CDATA[a < b & c]]></pubDate></item>
+  </channel>
+</rss>

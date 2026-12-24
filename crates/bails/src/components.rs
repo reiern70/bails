@@ -642,7 +642,8 @@ impl<S, C: Children<S>> Component<S> for PageLink<S, C> {
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        if !markup.element().is_some_and(|element| element.is("a")) {
+        // In XML any element may have the link, as the `<link>` of an Atom feed (#1591).
+        if !cx.is_xml() && !markup.element().is_some_and(|element| element.is("a")) {
             return Err(Error::new(
                 ErrorKind::Internal,
                 format!("the page link `{}` at {} needs an <a>", cx.path(), markup.location()),

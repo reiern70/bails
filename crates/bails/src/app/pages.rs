@@ -1164,6 +1164,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 &exchange.texts,
                 &app.uploads,
             )
+            .with_language_prefix(app.language_prefix)
             .at(target.clone())
             .arrived(body, app.body_limit as u64);
             // A `POST` may change the state, and so the components the page holds (#766).

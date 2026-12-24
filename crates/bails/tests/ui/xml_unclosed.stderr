@@ -1,0 +1,5 @@
+error: xml_unclosed.xml:3:1: </rss> closes <br> of line 2, column 3: close it first
+ --> tests/ui/xml_unclosed.rs:1:19
+  |
+1 | #[bails::template("xml_unclosed.xml")]
+  |                   ^^^^^^^^^^^^^^^^^^

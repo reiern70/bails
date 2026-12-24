@@ -11,6 +11,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::{Data, DeriveInput, Fields, Ident, LitStr, Token};
 
 use bails_template::forms;
+use bails_template::html::Syntax;
 use bails_template::layouts::{self, Read};
 use bails_template::shape::{self, Shape};
 use bails_template::template::{
@@ -21,6 +22,7 @@ use bails_template::template::{
 /// `whitespace = "compress"` (#184), and `comments = "keep"` or `comments = "strip"` (#322).
 struct Arguments {
     path: LitStr,
+    /// When the template does not say, compressed in HTML and kept in XML (#1591).
     whitespace: Whitespace,
     /// `None` when the template does not say: the application's default then, [`comments`].
     comments: Option<Comments>,
@@ -61,9 +63,13 @@ impl Parse for Arguments {
         if !input.is_empty() {
             return Err(input.error(SETTINGS));
         }
+        let whitespace = whitespace.unwrap_or(match Syntax::of(&path.value()) {
+            Syntax::Html => Whitespace::Compress,
+            Syntax::Xml => Whitespace::Keep,
+        });
         Ok(Self {
             path,
-            whitespace: whitespace.unwrap_or_default(),
+            whitespace,
             comments,
         })
     }
@@ -1635,6 +1641,7 @@ mod tests {
     #[test]
     fn a_template_says_what_it_does_with_its_white_space_and_its_comments() {
         assert_eq!(arguments(quote!("a.html")).unwrap(), (Whitespace::Compress, None));
+        assert_eq!(arguments(quote!("a.xml")).unwrap(), (Whitespace::Keep, None));
         assert_eq!(arguments(quote!("a.html",)).unwrap(), (Whitespace::Compress, None));
         assert_eq!(
             arguments(quote!("a.html", comments = "strip")).unwrap(),
