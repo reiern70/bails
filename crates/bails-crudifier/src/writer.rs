@@ -75,6 +75,9 @@ pub struct WriteOptions {
     /// Whether the application has an MCP server.
     #[serde(default)]
     pub mcp: bool,
+    /// Whether users save views of the lists, which the application keeps in a table it creates (#1766).
+    #[serde(default = "default_views")]
+    pub views: bool,
     /// The crate of the pages of each table, by the names of the crate's folder and of the table, `schema.table`;
     /// [`place`](Self::place) names those of tables without one. None for a project of one crate, as they were before
     /// (#1512).
@@ -104,6 +107,10 @@ fn default_theme() -> String {
     THEMES[0].to_owned()
 }
 
+fn default_views() -> bool {
+    true
+}
+
 impl Default for WriteOptions {
     fn default() -> Self {
         Self {
@@ -111,6 +118,7 @@ impl Default for WriteOptions {
             bails: Source::default(),
             theme: default_theme(),
             mcp: false,
+            views: default_views(),
             crates: Some(BTreeMap::new()),
         }
     }
@@ -658,6 +666,8 @@ struct Page<'a> {
     pickers: Vec<Picker>,
     /// The column without a field that a new row must have a value of, if there is one: no row is created then.
     unwritable: Option<&'a str>,
+    /// Whether users save views of its lists.
+    views: bool,
 }
 
 /// A panel of a page that picks the rows of a large table another field's facet is narrowed to (#897), in the place
@@ -904,6 +914,7 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
                 Ok(page) => pages.push(Page {
                     qualified,
                     shared,
+                    views: options.views,
                     ..page
                 }),
                 Err(why) => note(None, format!("left out: {why}")),
@@ -929,10 +940,7 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         .flat_map(|(_, pages)| pages)
         .flat_map(|p| &p.fields)
         .any(|f| f.mapping.rust == RustType::Json);
-    files.insert(
-        "src/main.rs".to_owned(),
-        main_rs(database.engine, &options.name.replace('-', "_"), options.mcp),
-    );
+    files.insert("src/main.rs".to_owned(), main_rs(database.engine, options));
     for (path, text) in FIXED {
         let shared = crates.is_some() && path.starts_with("src/");
         let folder = if shared { crates::SHARED } else { "" };
@@ -944,6 +952,13 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
             text.push_str(HELD);
         }
         files.insert(format!("{folder}{path}"), text);
+    }
+    if options.views {
+        let folder = if crates.is_some() { crates::SHARED } else { "" };
+        files.insert(
+            format!("{folder}src/views.rs"),
+            database.engine.code(include_str!("fixed/views.rs")),
+        );
     }
     match &crates {
         Some(crates) => crates.write(options, plan, &schemas, has_json, &mut files),
@@ -1105,6 +1120,7 @@ fn page<'a>(
             details: Vec::new(),
             pickers: Vec::new(),
             unwritable: None,
+            views: false,
         });
     }
     let mut key = Vec::new();
@@ -1152,6 +1168,7 @@ fn page<'a>(
         details: Vec::new(),
         pickers: Vec::new(),
         unwritable,
+        views: false,
     })
 }
 
@@ -1453,7 +1470,7 @@ fn cargo_toml(engine: Engine, options: &WriteOptions) -> String {
         "[package]\nname = {}\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.94\"\npublish = false\n\n[dependencies]\n",
         lit(&options.name)
     );
-    toml.push_str(&dependency("antilia-widgets", ""));
+    toml.push_str(&dependency("antilia-widgets", widgets_features(options)));
     toml.push_str(&dependency("bails", ""));
     toml.push_str(&dependency("bails-axum", ""));
     toml.push_str(&dependency("bails-crudifier", &crudifier_features(engine)));
@@ -1487,17 +1504,31 @@ uuid = { version = \"1\", features = [\"serde\"] }
     toml
 }
 
-fn main_rs(engine: Engine, crate_name: &str, mcp: bool) -> String {
-    let router = if mcp {
+/// The features of the widgets: those of the store of the saved views.
+fn widgets_features(options: &WriteOptions) -> &'static str {
+    if options.views { ", features = [\"sqlx\"]" } else { "" }
+}
+
+fn main_rs(engine: Engine, options: &WriteOptions) -> String {
+    let crate_name = options.name.replace('-', "_");
+    let (created, views) = if options.views {
+        (
+            "the audit log and the table of the saved views unless they are",
+            format!("    {crate_name}::views::create(&pool).await.map_err(std::io::Error::other)?;\n"),
+        )
+    } else {
+        ("the audit log unless it is", String::new())
+    };
+    let router = if options.mcp {
         format!("{crate_name}::mcp::from_env(&pool, &rights, &drift).map_err(std::io::Error::other)?")
     } else {
         "axum::Router::new()".to_owned()
     };
     format!(
         "//! Serves the admin application at `BAILS_ADDR`, `127.0.0.1:3000` by default, on the database `DATABASE_URL`, to the
-//! users of `BAILS_ADMIN_USERS` with the roles of `admin.toml`; it creates the audit log unless it is there, and warns
-//! of the tables changed since `schema.json`, which get no pages. `BAILS_MODE=production` shows no details of an error
-//! and answers requests from anywhere, behind a proxy that serves HTTPS; `BAILS_HOST` is then the host the browsers use
+//! users of `BAILS_ADMIN_USERS` with the roles of `admin.toml`; it creates {created}
+//! there, and warns of the tables changed since `schema.json`, which get no pages. `BAILS_MODE=production` shows no
+//! details of an error and answers requests from anywhere, behind a proxy that serves HTTPS; `BAILS_HOST` is then the host the browsers use
 //! and `BAILS_PROXIES` the proxy's address, so that wrong passwords count for who sent them and not for the proxy.
 
 use std::net::{{IpAddr, SocketAddr}};
@@ -1512,7 +1543,7 @@ async fn main() -> std::io::Result<()> {{
     let pool = {crate_name}::connect(&url).map_err(std::io::Error::other)?;
     let rights = {crate_name}::access::Rights::from_env(include_str!(\"../admin.toml\")).map_err(std::io::Error::other)?;
     {crate_name}::audit::create(&pool).await.map_err(std::io::Error::other)?;
-    let drift = {crate_name}::drift(&pool).await.map_err(std::io::Error::other)?;
+{views}    let drift = {crate_name}::drift(&pool).await.map_err(std::io::Error::other)?;
     for change in &drift {{
         eprintln!(\"warning: {{change}}\");
     }}
@@ -1589,6 +1620,9 @@ pub mod layout;
         rs.push_str("pub mod mcp;\n");
     }
     rs.push_str("pub mod shown;\npub mod sign_in;\n");
+    if options.views {
+        rs.push_str("pub mod views;\n");
+    }
     for (schema, _) in schemas {
         let _ = writeln!(rs, "pub mod {};", schema.module);
     }
@@ -1603,6 +1637,9 @@ pub mod layout;
         .extension(audit::records(pool.clone()))
 ",
     );
+    if options.views {
+        rs.push_str("        .extension(views::Views::new(pool.clone()))\n");
+    }
     for (_, pages) in schemas {
         mounts(pages.iter(), &mut rs);
     }
@@ -2853,6 +2890,7 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
         page.shared,
         lit(&page.rights_name())
     );
+    views(page, scoped, &mut rs);
     if let Some(f) = scoped {
         let ident = f.ident;
         let refers = f.refers.as_ref().expect("a scoped field refers to a row");
@@ -3403,6 +3441,24 @@ pub fn records(pool: {pool}) -> Records {{
     );
 }
 
+/// The views users save of the list of `page`, or of that of its rows that refer by `scoped` to one row, if they may.
+fn views(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut String) {
+    if !page.views {
+        return;
+    }
+    let route = match scoped {
+        Some(f) => format!("{}/{}", page.path(), f.ident),
+        None => page.path(),
+    };
+    let _ = writeln!(
+        rs,
+        "            .views({}::views::of({}, {}))",
+        page.shared,
+        lit(&route),
+        lit(&page.rights_name())
+    );
+}
+
 /// The page of `page`, whose rows are only listed.
 fn list_page_items(page: &Page<'_>, rs: &mut String) {
     let record = &page.plan.type_name;
@@ -3464,6 +3520,7 @@ impl DataPage for Page {{
         page.shared,
         kind = page.kind(),
     );
+    views(page, None, rs);
     filters_and_columns(page, None, rs);
     rs.push_str("            }),\n        })\n    }\n}\n");
 }
@@ -4154,6 +4211,7 @@ mod tests {
                 "src/shown.rs",
                 "src/sign_in.html",
                 "src/sign_in.rs",
+                "src/views.rs",
                 "texts/de.ftl",
                 "texts/de/audit.ftl",
                 "texts/de/menu.ftl",
@@ -4361,6 +4419,29 @@ mod tests {
                 .iter()
                 .any(|n| n.column.as_deref() == Some("api_key") && n.message.contains("secret"))
         );
+    }
+
+    #[test]
+    fn a_project_without_saved_views_has_nothing_of_them() {
+        let database = database();
+        let of = |views, crates| {
+            let options = WriteOptions {
+                views,
+                crates,
+                ..WriteOptions::default()
+            };
+            write(&database, &plan(&database), &options)
+        };
+        for crates in [None, Some(BTreeMap::new())] {
+            let with = of(true, crates.clone());
+            assert!(with.files["src/main.rs"].contains("admin::views::create(&pool)"));
+            assert!(with.files.values().any(|text| text.contains(".views(")));
+            let without = of(false, crates);
+            assert!(without.files.keys().all(|path| !path.ends_with("views.rs")));
+            for (path, text) in &without.files {
+                assert!(!text.contains("views::") && !text.contains("views,"), "{path}: {text}");
+            }
+        }
     }
 
     #[test]

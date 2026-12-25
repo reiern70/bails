@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 use super::{
     BUILT, DRIFT, JSON_TEXT, KEYS, Page, VISIT, WriteOptions, connect_rs, connect_uses, crudifier_features,
-    engine_features, lit, menu_rs, mounts, source, texts_rs,
+    engine_features, lit, menu_rs, mounts, source, texts_rs, widgets_features,
 };
 use crate::model::Engine;
 use crate::names::Scope;
@@ -217,6 +217,7 @@ bails-test.workspace = true
         for (name, features) in BAILS {
             let features = match name {
                 "bails-crudifier" => crudifier_features(self.engine),
+                "antilia-widgets" => widgets_features(options).to_owned(),
                 _ => engine_features(self.engine, features),
             };
             let _ = writeln!(toml, "{name} = {{ {}{features} }}", source(options, name));
@@ -287,11 +288,12 @@ use std::str::FromStr;
 
 {}
 
-pub use {shared}::{{MENU, TABLES, THEME, TITLE, Visit, access, audit, home, layout, pages, shown, sign_in, zone}};
+pub use {shared}::{{MENU, TABLES, THEME, TITLE, Visit, access, audit, home, layout, pages, shown, sign_in, {}zone}};
 
 ",
             self.engine.title(),
-            connect_uses(self.engine)
+            connect_uses(self.engine),
+            if options.views { "views, " } else { "" }
         );
         if options.mcp {
             rs.push_str("pub mod mcp;\n\n");
@@ -379,21 +381,27 @@ pub mod shown;
 pub mod sign_in;
 ",
     );
+    if options.views {
+        rs.push_str("pub mod views;\n");
+    }
     for (schema, _) in schemas {
         let _ = writeln!(rs, "pub mod {};", schema.module);
     }
     rs.push_str(KEYS);
     rs.push_str(&engine.code(
         "
-/// `app` with the pages of no table, and the records of the audit log in the database of `pool`.
+/// `app` with the pages of no table, and what they and the lists keep in the database of `pool`.
 pub fn mount(app: bails::AppBuilder, pool: &sqlx::PgPool) -> bails::AppBuilder {
     app.mount::<home::Page>(\"/\")
         .mount::<sign_in::Page>(\"/sign-in\")
         .mount::<audit::Page>(\"/audit\")
         .extension(audit::records(pool.clone()))
-}
 ",
     ));
+    if options.views {
+        rs.push_str("        .extension(views::Views::new(pool.clone()))\n");
+    }
+    rs.push_str("}\n");
     rs.push_str(VISIT);
     menu_rs(options, schemas, &mut rs);
     if has_json {

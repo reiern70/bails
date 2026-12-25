@@ -2,7 +2,7 @@
 //! the tests of the application bails-crudifier wrote for it (#1253).
 
 use shop_admin::access::Rights;
-use shop_admin::{audit, connect};
+use shop_admin::{audit, connect, views};
 use sqlx::mysql::MySqlPool;
 use sqlx::{AssertSqlSafe, Executor};
 
@@ -42,5 +42,9 @@ pub async fn shop(name: &str) -> MySqlPool {
     }
     audit::create(&pool).await.unwrap();
     audit::create(&pool).await.expect("the log is there already");
+    views::create(&pool).await.unwrap();
+    views::create(&pool)
+        .await
+        .expect("the table of the views is there already");
     pool
 }

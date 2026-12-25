@@ -86,6 +86,7 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .permits(|write| shop_admin_shared::access::permits("sales.payment", write))
+            .views(shop_admin_shared::views::of("/sales/payment", "sales.payment"))
             .key_fields(["paid_at", "payment_id"])
             .json_rows(|rows| rows)
             .table(|table| {

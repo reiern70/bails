@@ -86,6 +86,7 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .permits(|write| shop_admin_shared::access::permits("sales.coupon", write))
+            .views(shop_admin_shared::views::of("/sales/coupon", "sales.coupon"))
             .key_fields(["coupon_id"])
             .json_rows(|rows| rows)
             .table(|table| {

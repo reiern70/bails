@@ -8,7 +8,7 @@ use std::str::FromStr;
 
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 
-pub use shop_admin_shared::{MENU, TABLES, THEME, TITLE, Visit, access, audit, home, layout, pages, shown, sign_in, zone};
+pub use shop_admin_shared::{MENU, TABLES, THEME, TITLE, Visit, access, audit, home, layout, pages, shown, sign_in, views, zone};
 
 pub mod mcp;
 

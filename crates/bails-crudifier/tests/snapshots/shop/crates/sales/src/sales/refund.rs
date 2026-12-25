@@ -86,6 +86,7 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .permits(|write| shop_admin_shared::access::permits("sales.refund", write))
+            .views(shop_admin_shared::views::of("/sales/refund", "sales.refund"))
             .json_rows(|rows| rows)
             .table(|table| {
                 table

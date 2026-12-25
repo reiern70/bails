@@ -21,7 +21,7 @@ use antilia_widgets::table::{ACTION_EVENT, NEXT_PAGE_ACTION, SELECT_ACTION, SORT
 use bails::{Component, ComponentPath, DataPage, Loaded, Mode, PageContext};
 use bails_test::{StatusCode, Tester};
 use shop_admin::access::Rights;
-use shop_admin::{audit, builder, connect, home, public, sales, sign_in};
+use shop_admin::{audit, builder, connect, home, public, sales, sign_in, views};
 use sqlx::postgres::PgPool;
 use sqlx::{AssertSqlSafe, Executor, Row};
 
@@ -76,6 +76,8 @@ async fn anonymous_shop(name: &str) -> (Tester, PgPool) {
     .await
     .unwrap();
     audit::create(&pool).await.unwrap();
+    views::create(&pool).await.unwrap();
+    views::create(&pool).await.expect("the table of the views is there already");
     let tester = Tester::new(builder(&pool, rights(), &[], Mode::Development).build());
     (tester, pool)
 }
@@ -1253,4 +1255,95 @@ async fn a_page_says_the_comments_of_its_table_and_its_columns() {
 #[test]
 fn every_language_has_every_text() {
     shop_admin::texts().check().unwrap();
+}
+
+/// The link of the list shown that asks to `ask` the view `id`, if it has one.
+fn view_link(tester: &Tester, ask: &str, id: &str) -> Option<String> {
+    let html = tester.html();
+    let mut links = html.split("href=\"").skip(1).filter_map(|rest| rest.split('"').next());
+    let link = links.find(|link| link.contains(&format!("view-{ask}-{id}")))?;
+    Some(link.replace("&amp;", "&"))
+}
+
+/// Opens the view `id` of the list shown, or deletes it, by its link.
+async fn ask_view(tester: &mut Tester, ask: &str, id: &str) {
+    let link = view_link(tester, ask, id).expect("the list has the view");
+    tester.get(&link).await;
+    tester.assert_status(StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_view_is_saved_for_its_user_or_shared_and_shows_its_reader_no_more_than_the_list_does() {
+    let (mut ana, pool) = shop("crudifier_shop_views").await;
+    sqlx::raw_sql(
+        "insert into language (name) values ('Spanish');
+         insert into film (title, language_id, rental_rate) values ('Coco', 2, 1);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    // A name that no other text of the page holds.
+    sqlx::raw_sql("update language set name = 'Latin' where language_id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let user = async |name: &str, roles: &str| {
+        let rights = Rights::new(roles, &format!("{name}:{name}:secret")).unwrap();
+        let mut tester = Tester::new(builder(&pool, rights, &[], Mode::Development).build());
+        tester.start::<sign_in::Page>(()).await;
+        let form = tester.form("sign_in").fill("name", name).fill("password", "secret");
+        form.submit().await;
+        tester.start::<public::film::Page>(public::film::Opened::default()).await;
+        tester
+    };
+    ana.start::<public::film::Page>(public::film::Opened::default()).await;
+    ana.assert_contains(">Alien<").assert_contains(">Coco<");
+    ana.form("crud:facets:form")
+        .select_many("groups:language_id:values", &["1"])
+        .submit_with("apply")
+        .await;
+    ana.assert_contains("Latin");
+    ana.assert_contains(">Alien<").assert_not_contains(">Coco<");
+    ana.form("crud:saved:form").fill("name", "Mine").submit_with("save").await;
+    ana.form("crud:saved:form")
+        .fill("name", "Ours")
+        .check("shared", true)
+        .submit_with("save")
+        .await;
+    ana.assert_contains(">Mine</a>").assert_contains(">Ours</a>");
+    let id = async |name: &str| {
+        texts(&pool, &format!("select id from bails_view where view_name = '{name}'"))
+            .await
+            .remove(0)
+    };
+    let (mine, ours) = (id("Mine").await, id("Ours").await);
+
+    // A reader of the films alone sees the view shared, and the key of its language, not its name.
+    let mut dan = user("dan", "[roles.dan]\n\"public.film\" = [\"read\"]").await;
+    dan.assert_status(StatusCode::OK)
+        .assert_contains(">Ours</a>")
+        .assert_not_contains(">Mine</a>");
+    ask_view(&mut dan, "open", &ours).await;
+    dan.assert_contains(">Alien<")
+        .assert_not_contains(">Coco<")
+        .assert_not_contains("Latin");
+    // Another's view is not theirs to delete; their own is.
+    assert_eq!(view_link(&dan, "delete", &ours), None);
+    dan.form("crud:saved:form").fill("name", "Dan's").submit_with("save").await;
+    let names = "select view_name from bails_view order by view_name";
+    assert_eq!(texts(&pool, names).await, ["Dan's", "Mine", "Ours"]);
+    ask_view(&mut dan, "delete", &id("Dan''s").await).await;
+    assert_eq!(texts(&pool, names).await, ["Mine", "Ours"]);
+    let open = view_link(&dan, "open", &ours).unwrap();
+    for (ask, id) in [("open", &mine), ("delete", &ours)] {
+        dan.get(&open.replace(&format!("view-open-{ours}"), &format!("view-{ask}-{id}")))
+            .await;
+        dan.assert_status(StatusCode::FORBIDDEN);
+    }
+    assert_eq!(texts(&pool, names).await, ["Mine", "Ours"]);
+
+    // Who may not read the films gets no page, and so no view of them.
+    let eve = user("eve", "[roles.eve]\n\"public.actor\" = [\"read\"]").await;
+    eve.assert_status(StatusCode::FORBIDDEN).assert_not_contains("Ours");
 }

@@ -180,6 +180,13 @@ impl Draft {
                 .map(|refers| Reference::new(cut(refers.id), cut(refers.label))),
         }
     }
+
+    /// Labels the row it refers to by its key: its label is of a table that who reads the draft may not read.
+    pub(super) fn unlabel(&mut self) {
+        if let Some(refers) = &mut self.refers {
+            refers.label.clone_from(&refers.id);
+        }
+    }
 }
 
 /// The draft that asks `criterion`, the label of the row it refers to being `label`, as a click on a bar of the
