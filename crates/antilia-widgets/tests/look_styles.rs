@@ -180,7 +180,7 @@ impl DataPage for LooksPage {
             restyle: Link::new(|page: &mut View, cx| {
                 page.styled.look = Look::DAISYUI;
                 let widget = page.styled.widget.clone();
-                cx.add(widget.as_str());
+                cx.add_path(&widget);
             }),
         })
     }

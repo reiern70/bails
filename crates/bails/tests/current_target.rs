@@ -35,9 +35,9 @@ fn counted(count: u32) {
     let target = current::target();
     FOUND.lock().unwrap().push(target.is_some());
     if let Some(target) = target {
-        target.update("count");
+        target.update_path("count");
         target.call("counter.changed", vec![count.into()]);
-        target.focus("bump");
+        target.focus_path("bump");
     }
 }
 
@@ -77,7 +77,7 @@ impl Page for TargetPage {
                 .on_topic(NEWS, |counter: &mut Counter, _cx, ()| {
                     counter.pushed += 1;
                     if let Some(target) = current::target() {
-                        target.update("pushed");
+                        target.update_path("pushed");
                     }
                 })
                 .with_markup_id(),

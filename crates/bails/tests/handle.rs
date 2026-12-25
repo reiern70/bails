@@ -70,7 +70,7 @@ impl Page for HandledPage {
                     }
                 },
             ),
-            focus_left: Link::new(move |_: &mut Counts, cx| cx.focus("left:count")),
+            focus_left: Link::new(move |_: &mut Counts, cx| cx.focus_path("left:count")),
             focus_both: Link::new(move |_: &mut Counts, cx| cx.focus(&panel)),
             own: Link::new(|_: &mut Counts, cx| cx.add_self()).with_markup_id(),
             lost: Link::new(move |_: &mut Counts, cx| cx.add(&nowhere)),
