@@ -547,7 +547,7 @@ where
         Box::new(field.on_filter(
             &bails::ajax::Filter::new(),
             move |state: &mut T, cx: &mut EventContext<'_>| {
-                let table = ancestor(cx.path(), 3);
+                let table = searched_table(cx);
                 searched(state, cx, &table);
             },
         ))
@@ -572,10 +572,15 @@ where
         search: Form::new(crud_view::prefix::Search { caption, text, find })
             .independent()
             .on_submit(move |state: &mut T, cx: &mut EventContext<'_>| {
-                let table = ancestor(cx.path(), 2);
+                let table = searched_table(cx);
                 searched(state, cx, &table);
             }),
     })
+}
+
+/// The path of the table whose [`navigation_search`], or the field in it, handles the event.
+fn searched_table(cx: &mut EventContext<'_>) -> ComponentPath {
+    cx.around("search").parent().unwrap_or_default()
 }
 
 /// The element of [`navigation_search`].
@@ -1293,7 +1298,8 @@ where
             crud.filtering
                 .insert(by, filters::draft_of(&criterion, label.as_deref()));
             crud.charted.shown = charts::Shown::Table;
-            charts::shown_again(cx, &ancestor(cx.path(), 2));
+            let crud = cx.around(TABLE);
+            charts::shown_again(cx, &crud);
             Ok(())
         };
         let rows = self.panel.chart.as_ref().is_some_and(|chart| chart.rows);
@@ -1831,7 +1837,7 @@ where
             .table
             .toolbar_action(new, move |state_: &mut T, cx: &mut EventContext<'_>| {
                 if permits(Write::Create) {
-                    let crud = ancestor(cx.path(), 1);
+                    let crud = cx.around(TABLE);
                     open_new(&*state, &fill, state_, cx, &crud);
                 }
             });
@@ -2087,7 +2093,7 @@ where
             TEXT_FIELD_MAX_LENGTH,
             self.search_look.clone(),
             move |state: &mut T, cx: &mut EventContext<'_>, table: &ComponentPath| {
-                searched(state, cx, &ancestor(table, 1));
+                searched(state, cx, &table.parent().unwrap_or_default());
             },
         )
     }
@@ -2110,12 +2116,12 @@ where
             .independent()
             // The search keeps the records it finds, from the first page; the table loads them.
             .on_submit(move |state: &mut T, cx: &mut EventContext<'_>| {
-                let crud = ancestor(cx.path(), 2);
+                let crud = cx.around(TOOLBAR);
                 searched(state, cx, &crud);
             }),
             new: look::dressed(
                 Link::new(move |state: &mut T, cx: &mut EventContext<'_>| {
-                    let crud = ancestor(cx.path(), 2);
+                    let crud = cx.around(TOOLBAR);
                     open_new(&*new, &fill, state, cx, &crud);
                 }),
                 &[Part::BUTTON, Part::BUTTON_PRIMARY],
@@ -2597,15 +2603,6 @@ fn path_below(crud: &ComponentPath, ids: &[&str]) -> ComponentPath {
     path
 }
 
-/// The path `up` segments above `path`.
-fn ancestor(path: &ComponentPath, up: usize) -> ComponentPath {
-    let mut path = path.clone();
-    for _ in 0..up {
-        path = path.parent().unwrap_or_default();
-    }
-    path
-}
-
 /// Whether the component being rendered, or one in it, has an error message.
 fn has_errors(cx: &RenderContext<'_>) -> bool {
     let depth = cx.path().depth();
@@ -2891,7 +2888,7 @@ where
             Some((act, _)) if !self.0.permitted(act.write()) => Box::pin(ready(Err(not_permitted()))),
             Some((act, key)) => Box::pin(async move {
                 cx.keep_page();
-                let crud = ancestor(cx.path(), 1);
+                let crud = cx.around(TABLE);
                 self.0.act(act, &key, state, cx, &crud).await
             }),
             None => self.0.table.on_event(event, state, cx),
@@ -2989,7 +2986,7 @@ where
             cancel: look::dressed(
                 Link::new(move |state_: &mut T, cx: &mut EventContext<'_>| {
                     // `<panel>:edit:form:cancel`
-                    let crud = ancestor(cx.path(), 3);
+                    let crud = cx.around(EDIT);
                     if let Some(panel) = state.get_mut(state_) {
                         close_edit(panel, cx, &crud);
                     }
@@ -3057,7 +3054,7 @@ where
             return self.form.on_event(event, state, cx);
         }
         Box::pin(async move {
-            let crud = ancestor(cx.path(), 2);
+            let crud = cx.around(EDIT);
             self.crud.save(state, cx, &crud).await
         })
     }
@@ -3633,7 +3630,7 @@ where
             no: look::dressed(
                 Link::new(move |state_: &mut T, cx: &mut EventContext<'_>| {
                     // `<panel>:delete:confirm:no`
-                    let crud = ancestor(cx.path(), 3);
+                    let crud = cx.around(DELETE);
                     if let Some(panel) = state.get_mut(state_) {
                         panel.deleting = None;
                         panel.delete.close(cx, below(&crud, &[DELETE]));
@@ -3692,7 +3689,7 @@ where
             return self.form.on_event(event, state, cx);
         }
         Box::pin(async move {
-            let crud = ancestor(cx.path(), 2);
+            let crud = cx.around(DELETE);
             self.crud.remove(state, cx, &crud).await
         })
     }

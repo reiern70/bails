@@ -15,7 +15,7 @@ use bails::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{CrudState, Within, ancestor};
+use super::{CrudState, Within};
 use crate::chart::{Chart, ChartKind, Point};
 use crate::look::{self, Part};
 
@@ -325,7 +325,7 @@ where
                         // The table's first page, of all the rows or of a group's.
                         crud.table.set_page(0);
                     }
-                    let crud = ancestor(cx.path(), 2);
+                    let crud = cx.around(VIEWS);
                     if cx.is_ajax() {
                         cx.add(crud.as_str());
                     }
@@ -407,7 +407,8 @@ where
                     }
                 }
                 if cx.is_ajax() {
-                    cx.add(ancestor(cx.path(), 1).as_str());
+                    let charted = cx.around("form");
+                    cx.add(&charted);
                 }
             }),
             chart,
