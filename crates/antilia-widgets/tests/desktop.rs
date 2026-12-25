@@ -142,25 +142,22 @@ impl Page for OfficePage {
                 DesktopAt::new(&DESKTOP).retitle(cx, "note-1");
             }),
             open: Container::empty().on("click", |office: &mut Office, cx| {
-                office.desktop.activate("help");
-                DesktopAt::new(&DESKTOP).activate(cx, "help");
+                DesktopAt::new(&DESKTOP).activate(cx, &mut office.desktop, "help");
             }),
             retitle_nowhere: Container::empty().on("click", |_: &mut Office, cx| {
                 DesktopAt::new(&ABSENT).retitle(cx, "users");
             }),
-            activate_nowhere: Container::empty().on("click", |_: &mut Office, cx| {
-                DesktopAt::new(&ABSENT).activate(cx, "help");
+            activate_nowhere: Container::empty().on("click", |office: &mut Office, cx| {
+                DesktopAt::new(&ABSENT).activate(cx, &mut office.desktop, "help");
             }),
             close_note: Container::empty().on("click", |office: &mut Office, cx| {
-                office.desktop.close("note-1");
-                DesktopAt::new(&DESKTOP).close(cx, "note-1");
+                DesktopAt::new(&DESKTOP).close(cx, &mut office.desktop, "note-1");
             }),
             close_users: Container::empty().on("click", |office: &mut Office, cx| {
-                office.desktop.close("users");
-                DesktopAt::new("desktop").close(cx, "users");
+                DesktopAt::new("desktop").close(cx, &mut office.desktop, "users");
             }),
-            close_nowhere: Container::empty().on("click", |_: &mut Office, cx| {
-                DesktopAt::new(&ABSENT).close(cx, "help");
+            close_nowhere: Container::empty().on("click", |office: &mut Office, cx| {
+                DesktopAt::new(&ABSENT).close(cx, &mut office.desktop, "help");
             }),
             again: Container::empty().on("click", |office: &mut Office, cx| {
                 office.counted += 1;

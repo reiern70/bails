@@ -360,7 +360,8 @@ impl DesktopState {
         self.windows.iter().find(|window| window.key == key)
     }
 
-    /// Brings window `key` to the front: opened again when closed, restored when minimized, its pane shown.
+    /// Brings window `key` to the front: opened again when closed, restored when minimized, its pane shown. For a page's
+    /// `init`; a handler calls [`DesktopAt::activate`], which tells the browser too.
     pub fn activate(&mut self, key: &str) {
         let index = match self.windows.iter().position(|window| window.key == key) {
             Some(index) => index,
@@ -385,7 +386,8 @@ impl DesktopState {
     }
 
     /// Closes window `key`: one the launcher opened leaves the state, one of the page's own is marked closed, to be
-    /// opened again from the menu of the taskbar. The window behind it comes to the front.
+    /// opened again from the menu of the taskbar. The window behind it comes to the front. For a page's `init`; a
+    /// handler calls [`DesktopAt::close`], which tells the browser too.
     pub fn close(&mut self, key: &str) {
         if self.launched.iter().any(|launched| launched.key == key) {
             self.launched.retain(|launched| launched.key != key);
@@ -2184,19 +2186,21 @@ impl DesktopAt {
         cx.add_inside(self.desktop.clone(), TASKBAR);
     }
 
-    /// Brings window `key` to the front in the browser, opened again when closed, restored when minimized, its pane
-    /// shown, as [`DesktopState::activate`] does in the state, which the handler calls too.
-    pub fn activate(&self, cx: &mut EventContext<'_>, key: &str) {
+    /// Brings window `key` to the front in `desktop`, the state of this desktop, and in the browser: opened again when
+    /// closed, restored when minimized, its pane shown. One call for both, so that the two agree (#1734).
+    pub fn activate(&self, cx: &mut EventContext<'_>, desktop: &mut DesktopState, key: &str) {
+        desktop.activate(key);
         let key = key.to_owned();
         cx.call_on(self.desktop.clone(), ACTIVATE_CALL, move |id| {
             vec![id.into(), key.as_str().into()]
         });
     }
 
-    /// Closes window `key` in the browser, without asking, as [`DesktopState::close`] does in the state, which the
-    /// handler calls too: one the launcher opened leaves the page, one of the page's own is hidden. The window behind
-    /// it comes to the front, and the taskbar is rendered again. [`Desktop::on_change`] does not run for it.
-    pub fn close(&self, cx: &mut EventContext<'_>, key: &str) {
+    /// Closes window `key` in `desktop`, the state of this desktop, and in the browser, without asking: one the launcher
+    /// opened leaves the page, one of the page's own is hidden. The window behind it comes to the front, and the taskbar
+    /// is rendered again. [`Desktop::on_change`] does not run for it. One call for both, so that the two agree (#1734).
+    pub fn close(&self, cx: &mut EventContext<'_>, desktop: &mut DesktopState, key: &str) {
+        desktop.close(key);
         cx.add_inside(self.desktop.clone(), TASKBAR);
         let key = key.to_owned();
         cx.call_on(self.desktop.clone(), CLOSE_CALL, move |id| {

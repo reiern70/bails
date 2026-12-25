@@ -415,8 +415,7 @@ impl DataPage for DesktopPage {
                         .size(ButtonSize::Small)
                 })
                 .on("click", |page: &mut View, cx: &mut EventContext<'_>| {
-                    page.desktop.activate(KEYBOARD);
-                    DesktopAt::new(&DESKTOP).activate(cx, KEYBOARD);
+                    DesktopAt::new(&DESKTOP).activate(cx, &mut page.desktop, KEYBOARD);
                     cx.add(&STATES);
                 }),
             })
