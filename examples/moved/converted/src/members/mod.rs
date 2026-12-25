@@ -1,2 +1,2 @@
 pub mod join;
-pub mod members;
+pub mod members_page;

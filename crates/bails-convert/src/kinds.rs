@@ -79,6 +79,14 @@ pub fn known(name: &str) -> Option<Known> {
     })
 }
 
+/// Whether Wicket's component `name` reads its rows from a provider of data, for each request.
+pub fn has_provider(name: &str) -> bool {
+    matches!(
+        name,
+        "DataTable" | "DefaultDataTable" | "AjaxFallbackDefaultDataTable" | "DataView" | "GridView"
+    )
+}
+
 /// The validator that Wicket's field `name` has without the page adding it, as Bails calls it.
 pub fn checks(name: &str) -> Option<&'static str> {
     Some(match name {

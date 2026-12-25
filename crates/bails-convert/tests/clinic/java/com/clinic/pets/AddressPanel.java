@@ -6,6 +6,7 @@ import org.apache.wicket.markup.html.panel.Panel;
 public class AddressPanel extends Panel {
     public AddressPanel(String id) {
         super(id);
+        setOutputMarkupId(true);
     }
 
     @Override

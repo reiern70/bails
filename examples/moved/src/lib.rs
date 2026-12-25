@@ -9,9 +9,6 @@
 //! What stands for the database, [`Books`], [`Guestbook`] and [`Members`], is given to the application, and its pages
 //! find it with `cx.extension`.
 
-// The converter names the module of `BooksPage`, in the package `books`, `books::books`.
-#![allow(clippy::module_inception)]
-
 mod base;
 mod books;
 mod guests;
@@ -25,13 +22,13 @@ use bails::table::TableTextsExt;
 use bails::{App, Error, ErrorKind, Mode, Result, Texts};
 
 pub use books::book::{BookPage, BookParams};
-pub use books::books::BooksPage;
+pub use books::books_page::BooksPage;
 pub use books::store::Books;
 pub use guests::guestbook::GuestbookPage;
 pub use guests::store::{Entry, Guestbook};
 pub use home::HomePage;
 pub use members::join::JoinPage;
-pub use members::members::MembersPage;
+pub use members::members_page::MembersPage;
 pub use members::store::{Branch, Card, Member, Members};
 pub use sign_in::SignInPage;
 

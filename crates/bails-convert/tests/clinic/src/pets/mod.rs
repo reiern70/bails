@@ -1,3 +1,3 @@
 pub mod address_panel;
 pub mod pet;
-pub mod pets;
+pub mod pets_page;

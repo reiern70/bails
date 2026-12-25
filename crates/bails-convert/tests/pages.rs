@@ -12,13 +12,13 @@ use bails_test::Tester;
 // As the command says to declare them; `rustfmt` leaves them as they are written.
 #[rustfmt::skip]
 #[allow(dead_code, reason = "some are only compiled")]
-#[allow(clippy::module_inception, clippy::type_complexity, reason = "it is written by the command")]
+#[allow(clippy::type_complexity, reason = "it is written by the command")]
 #[path = "clinic/src/mod.rs"]
 mod clinic;
 
 use clinic::main_page::{MainPage, MainParams};
 use clinic::pets::pet::{PetPage, PetParams};
-use clinic::pets::pets::PetsPage;
+use clinic::pets::pets_page::PetsPage;
 
 /// A folder of the test's own, removed at its end.
 struct Folder(PathBuf);
@@ -752,5 +752,201 @@ fn what_a_field_does_by_itself_is_not_lost() {
             "Wicket's `UrlTextField` checks its value: add the validator `Url`",
             "write a `TextField` of a `chrono::NaiveDate`",
         ],
+    );
+}
+
+/// The page `TwoPage` whose members are `members`, with `html`, among `files`.
+fn page(name: &str, members: &str, html: &str, files: &[(&str, &str)]) -> Shop {
+    let java = format!("class TwoPage extends WebPage {{\n{members}\n}}");
+    let own = [("TwoPage.java", java.as_str()), ("TwoPage.html", html)];
+    Shop::of(name, &[&own, files].concat())
+}
+
+const TOTAL: &str = r#"<p wicket:id="total"></p>"#;
+
+/// What no state holds is loaded for each request, wherever the class finds it (#1738).
+#[test]
+fn a_page_that_shows_what_a_service_gives_loads_it() {
+    let provider = (
+        "Orders.java",
+        "class Orders extends SortableDataProvider<Order, String> {}",
+    );
+    let base = (
+        "RolePage.java",
+        "class RolePage extends WebPage { Shop shop() { return ShopApplication.get().shop(); } }",
+    );
+    for members in [
+        "@SpringBean Shop shop;\nTwoPage() { add(new Label(\"total\", () -> shop.total())); }",
+        "TwoPage() { add(new Label(\"total\", ShopApplication.get().total())); }",
+        "TwoPage() { add(new Label(\"total\", shop().total())); }\nShop shop() { return ((ShopApplication) getApplication()).shop(); }",
+        "TwoPage() { Order order = shop().order();\nadd(new Label(\"total\", order.total())); }\nShop shop() { return ShopApplication.get().shop(); }",
+        "@Inject Shop shop;\nTwoPage() { add(new Label(\"total\", new Model<String>() { public String getObject() { return shop.total(); } })); }",
+        "@Inject Shop shop;\nTwoPage() { add(new Label(\"total\", this::total)); }\nString total() { return shop.total(); }",
+        "TwoPage() { add(new Label(\"total\", getSession().getId())); }",
+        "TwoPage() { add(new DataView<>(\"total\", orders)); }",
+        "TwoPage() { add(new Grid(\"total\", new Orders())); }",
+    ] {
+        let two = page("service", members, TOTAL, &[provider]).two();
+        has(
+            &two,
+            &["impl DataPage for TwoPage", "what `TwoPage` shows: TwoPage.java:"],
+        );
+    }
+    let two = "class TwoPage extends RolePage { TwoPage() { add(new Label(\"total\", shop().total())); } }";
+    let shop = Shop::of("inherited", &[base, ("TwoPage.java", two), ("TwoPage.html", TOTAL)]);
+    has(&shop.two(), &["impl DataPage for TwoPage"]);
+    for members in [
+        "int total;\nTwoPage() { add(new Label(\"total\", () -> total)); }",
+        "@Inject Shop shop;\nTwoPage() { add(new Label(\"total\", \"9\")); shop.open(); }",
+        "@Inject Shop shop;\nTwoPage() { add(new Label(\"total\", new ResourceModel(\"total\"))); }",
+        "@Inject Shop shop;\nTwoPage() { more(\"9\"); }\nvoid more(String shop) { add(new Label(\"total\", Model.of(shop))); }",
+        "TwoPage() { add(new Link<Void>(\"total\") { public void onClick() { ShopApplication.get().close(); } }); }",
+    ] {
+        let two = page("own", members, TOTAL, &[]).two();
+        has(&two, &["impl Page for TwoPage"]);
+    }
+}
+
+/// A page loads what its panels show, and is told what a layout does.
+#[test]
+fn what_a_panel_shows_is_loaded_by_its_page() {
+    let inner = "class InnerPanel extends Panel { @Inject Shop shop;\nInnerPanel(String id) { super(id); add(new Label(\"total\", shop.total())); } }";
+    let outer =
+        "class OuterPanel extends Panel { OuterPanel(String id) { super(id); add(new InnerPanel(\"inner\")); } }";
+    let panel = format!("<wicket:panel>{TOTAL}</wicket:panel>");
+    let around = r#"<wicket:panel><p wicket:id="inner"></p></wicket:panel>"#;
+    let files = [
+        ("InnerPanel.java", inner),
+        ("InnerPanel.html", panel.as_str()),
+        ("OuterPanel.java", outer),
+        ("OuterPanel.html", around),
+    ];
+    let html = r#"<p wicket:id="outer"></p>"#;
+    let members = "TwoPage() { add(new OuterPanel(\"outer\")); }";
+    let shop = page("panels", members, html, &files);
+    has(
+        &shop.two(),
+        &[
+            "impl DataPage for TwoPage",
+            "what `TwoPage` shows: InnerPanel.java:2: the Label `total`",
+        ],
+    );
+    let html = format!("{html}<wicket:child/>");
+    let shop = page("layout-loads", members, &html, &files);
+    has(
+        &shop.said,
+        &[
+            "TwoPage.java:1:7: its components get the state of the page alone",
+            "InnerPanel.java:2: the Label `total`",
+        ],
+    );
+}
+
+#[test]
+fn the_arguments_of_a_panel_are_named() {
+    let panel = "class BookPanel extends Panel { BookPanel(String id) { this(id, 1, null); }\nBookPanel(String id, long book, IModel<Shop> shop) { super(id); } }";
+    let shop = page(
+        "arguments",
+        "TwoPage() { add(new BookPanel(\"book\", MONTH, Model.of(here))); }",
+        r#"<p wicket:id="book"></p>"#,
+        &[
+            ("BookPanel.java", panel),
+            ("BookPanel.html", "<wicket:panel>x</wicket:panel>"),
+        ],
+    );
+    let takes = "BookPanel.java:2:1: the constructor of `BookPanel` takes `long book`, `IModel shop`";
+    let given = "the BookPanel `book` is given `MONTH, Model.of(here)`";
+    has(&shop.said, &[takes, given]);
+    has(&shop.two(), &[given]);
+    has(
+        &shop.folder.read("src/book_panel.rs"),
+        &["takes `long book`, `IModel shop`"],
+    );
+}
+
+/// The closures of a component get the state, which does not know who the user is.
+#[test]
+fn what_the_user_may_see_is_to_be_a_need() {
+    let user = "boolean isBoss() { return ShopSession.get().getRoles().hasRole(\"BOSS\"); }";
+    let link = |more: &str| format!("new Link<Void>(\"del\") {{ public void onClick() {{}} {more} }}");
+    for (constructor, call) in [
+        (
+            format!("add({});", link("public boolean isVisible() { return isBoss(); }")),
+            "visible_when",
+        ),
+        (
+            format!(
+                "add({});",
+                link("protected void onConfigure() { setVisible(getSession().isSignedIn()); }")
+            ),
+            "visible_when",
+        ),
+        (format!("add({}.setVisible(isBoss()));", link("")), "visible_when"),
+        (format!("if (isBoss()) add({});", link("")), "visible_when"),
+        (format!("add({}.setEnabled(isBoss()));", link("")), "enabled_when"),
+    ] {
+        let two = Shop::link("needs", &constructor, user);
+        has(
+            &closed(&two, call),
+            &[&format!("write `.needs(…)` in the place of `{call}`")],
+        );
+    }
+    let two = Shop::link("needs", &format!("add({}.setVisible(isDay()));", link("")), user);
+    assert!(!two.contains(".needs("), "{two}");
+}
+
+#[test]
+fn a_component_with_a_markup_id_has_a_handle() {
+    let members = "TwoPage() {
+        WebMarkupContainer list = new WebMarkupContainer(\"list\");
+        list.setOutputMarkupId(true);
+        add(list);
+        list.add(new ListView<String>(\"rows\", rows) { protected void populateItem(ListItem<String> item) {
+            item.setOutputMarkupId(true);
+            item.add(new Label(\"total\", \"1\").setOutputMarkupId(true));
+        } });
+        add(new Label(\"total\", \"2\").setOutputMarkupPlaceholderTag(true));
+        add(new Label(\"none\", \"3\").setOutputMarkupId(false));
+    }";
+    let html = r#"<div wicket:id="list"><p wicket:id="rows"><b wicket:id="total"></b></p></div><p wicket:id="total"></p><p wicket:id="none"></p>"#;
+    let shop = page("handles", members, html, &[]);
+    let two = shop.two();
+    has(
+        &two,
+        &[
+            "pub const LIST: Handle = Handle::new();",
+            ".handle(LIST)",
+            "pub const TOTAL: Handle",
+            ".handle(TOTAL)",
+            "pub const TOTAL_2: Handle",
+            ".handle(TOTAL_2)",
+            ".with_placeholder()",
+        ],
+    );
+    assert_eq!(two.matches("Handle::new()").count(), 3, "{two}");
+    assert_eq!(two.matches("with_placeholder").count(), 1, "{two}");
+    has(&shop.said, &["TwoPage.java:7:18: `setOutputMarkupId(true)` of a row"]);
+}
+
+/// Clippy refuses a module with the name of the one it is in.
+#[test]
+fn a_page_with_the_name_of_its_folder_keeps_its_page() {
+    let folder = Folder::new("inception");
+    for name in ["books/BooksPage", "books/BookPage"] {
+        let class = name.split('/').next_back().unwrap();
+        folder.write(
+            &format!("java/{name}.java"),
+            &format!("class {class} extends WebPage {{}}"),
+        );
+        folder.write(&format!("java/{name}.html"), "<p></p>");
+    }
+    // Another package, for the folder to stay.
+    folder.write("java/HomePage.java", "class HomePage extends WebPage {}");
+    folder.write("java/HomePage.html", "<p></p>");
+    folder.pages(Some("src")).unwrap();
+    assert_eq!(folder.read("src/books/mod.rs"), "pub mod book;\npub mod books_page;\n");
+    has(
+        &folder.read("src/books/books_page.rs"),
+        &["#[template(\"books.html\")]"],
     );
 }

@@ -326,8 +326,8 @@ It compiles as it is. Each `todo!()` stands for logic, which is not converted: i
 Java class to read, and it panics when it is reached, so nothing left to do is passed over in silence. To finish a page:
 
 1. Declare the modules the command prints and run `cargo fmt`, then `cargo check`.
-2. Write the state first: the fields it needs besides those of the form, and what `init` reads. A `DataPage`, which the
-   command writes for a class that loads its models, has its data to write too.
+2. Write the state first: the fields it needs besides those of the form, and what `init` reads. A `DataPage` has
+   its data to write too: the `todo!()` of its `load` names the components that show it.
 3. Go through the `todo!()` and the `// TODO` of the file, with the Java class beside it. The next steps do so for the
    help desk; they write its three pages in one file, with shorter names.
 4. When none is left, go through the [checklist](#checklist-for-each-page).
@@ -344,9 +344,20 @@ What the command cannot tell, it says, with the file, line and column, and never
 | Wicket's `EmailTextField` checks its value: add the validator `Email` | Add it: the field has it there without the page saying so |
 | the `CheckBox` `chosen` is a field of a row | Write its [lens](reusing-components.md), by the key of the row |
 | `add(StringValidator.maximumLength(80))` | Add the [validator](forms.md) of Bails |
+| the constructor of `BookPanel` takes `long book`, and where the panel is used: is given `id` | Give its function what it needs of it, as in [step 12](#12-a-whole-application-and-what-it-took) |
 | renderHead of `MainPage` | See [Header contributions](for-wicket-developers.md#header-contributions) |
 | no skeleton: it extends `Border`, which is neither a page nor a panel | Write it by hand, as in [Reusing components](reusing-components.md) |
 
+- **Data**: a page is a `DataPage` when its class names a `LoadableDetachableModel` or a data provider, when it has a
+  `DataTable` or a `DataView`, or when a label, a list, a choice, a link or a panel is given something of a service: a
+  field with `@SpringBean` or `@Inject`, the application, the session, or a method or a variable that gets it from them.
+  So is a page with a panel that does. A service it finds in another way, as in a static field, it does not see. What a
+  layout shows of them is a note, as each page that extends it loads that.
+- **Handles**: a component with `setOutputMarkupId(true)` carries a [`Handle`](../crates/bails/src/handle.rs), a constant
+  of its file, for the handlers to add: `cx.add(&LIST)`. With `setOutputMarkupPlaceholderTag(true)` it has
+  `with_placeholder()` too. A list, or the item of a row, is a note: give the handle to what the list is in.
+- **Modules**: a file has the name of its template, but `books/BooksPage` is `books/books_page.rs`, as Clippy refuses a
+  module with the name of the one it is in.
 - **Rights** are never converted. Where the command sees one, the page or the component stays closed behind a `todo!()`
   that names each, until you have written who may:
   - An annotation that restricts, as `@AuthorizeInstantiation`, `@RolesAllowed`, `@Secured`, `@PreAuthorize`, `@DenyAll`
@@ -354,7 +365,8 @@ What the command cannot tell, it says, with the file, line and column, and never
     constructors and in the `package-info.java` of their packages. On a component's class it makes its `visible_when`.
   - `isVisible`, `onConfigure`, `setVisible`, `setVisibilityAllowed`, `remove`, and an `if`, `else`, `switch`, loop, `? :`
     or early `return` that a component is made or added under, make its `visible_when`. `isEnabled` and `setEnabled` make
-    its `enabled_when`.
+    its `enabled_when`. When one of them asks the session or the roles, the `todo!()` says to write `.needs(…)` in its
+    place: a closure gets the page's state, which does not know the user.
   - An annotation is known by its name, or by those it has itself. One that is not known is a note.
 - **Rights it does not see** you have to look for yourself. It says only that they are there when a file names
   `MetaDataRoleAuthorizationStrategy`, `setAuthorizationStrategy` or another authorization strategy, when a Java file
@@ -752,15 +764,16 @@ When it was moved, in December 2026, the work was:
 | Pages and panels | 10 skeletons, 454 lines with 40 `todo!()` | 334 lines written, 231 removed |
 | Services, session and rights, application, `main` | | 377 lines in 6 files, for 11 classes of Java |
 
-So the templates and the texts are done when the converters are, and the work is in the pages. What the skeletons do not
-tell, in the order it came up:
+So the templates and the texts are done when the converters are, and the work is in the pages. The skeletons have got
+closer since: they are a `DataPage` where one is needed, have the handles, and say where an argument or a `.needs(…)` is
+missing. What was left to know, in the order it came up:
 
 | In Wicket | In Bails |
 |---|---|
-| The page shows a panel or a `DataTable` that reads a service, or a `Label` whose model does | Make it a `DataPage`, though its skeleton is a `Page`: the command knows one by its `LoadableDetachableModel`s alone. What the panel shows is loaded in the page's `load` |
+| The page shows a panel or a `DataTable` that reads a service, or a `Label` whose model does | It is a `DataPage`: what the panel shows is loaded in the page's `load`, whose `todo!()` names each component that shows it |
 | A panel's constructor takes an argument | So does its function. For what it shows, let it take where that is in the page: `recommend_panel(shown: fn(&S) -> &Recommended)` |
 | A component of the layout is visible by the user or their roles | [`.needs(…)`](signing-in.md#who-may-see-what) in the place of the `visible_when`: a layout's closures get the page's state, which knows no session |
-| `setOutputMarkupId(true)` and `target.add(book)` | A `Handle` for `book`; the skeleton leaves the first out. For the layout's feedback panel, a `pub const` that every page adds |
+| `setOutputMarkupId(true)` and `target.add(book)` | The `Handle` that the skeleton has for `book`, `cx.add(&BOOK)`. That of the layout's feedback panel is in the layout's module, for every page to add |
 | `renderHead` with the CSS of the class | Copy the file, and ask for it in the template: `<bails:head><link rel="stylesheet" bails:asset="library.css"></bails:head>` |
 | A style sheet with `.feedbackPanelERROR`, `.feedbackPanelSUCCESS` and the `.error` of a label | `.bails-feedback-error`, `.bails-feedback-success`, and `.bails-invalid`, which is of the field and not of its label |
 | `EnumChoiceRenderer` | [`choice_texts!`](../crates/bails/src/form/text_choices.rs), with the keys the converter made: `static BRANCHES: "Branch" = Branch { Centre => "CENTRE", … }` for `Branch.CENTRE` |
@@ -779,8 +792,8 @@ this way does more than it did without JavaScript, where an `AjaxLink` and an `A
 2. Its texts are converted to `texts/<language>/`, in each language the application has, and every line about them is
    dealt with.
 3. `Params` holds what it read from `PageParameters`, and it is mounted at the same URL.
-4. It is a `DataPage` if it showed a `LoadableDetachableModel`, else a `Page`. Its `State` holds only what the user is
-   doing: no service, and no data that others change.
+4. It is a `DataPage` if it showed a `LoadableDetachableModel` or what a service gives, else a `Page`. Its `State` holds
+   only what the user is doing: no service, and no data that others change.
 5. Each `onClick`, `onSubmit` and behavior is a closure or a handler, and what each added to the `AjaxRequestTarget` is a
    `cx.add`.
 6. Its `isVisible` and `isEnabled` are `visible_when` and `enabled_when`, and its

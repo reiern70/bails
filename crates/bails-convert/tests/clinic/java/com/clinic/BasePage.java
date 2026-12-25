@@ -10,7 +10,7 @@ public abstract class BasePage extends WebPage {
     protected BasePage() {
         WebMarkupContainer menu = new WebMarkupContainer("menu");
         menu.add(new BookmarkablePageLink<Void>("pets", PetsPage.class));
-        add(menu);
+        add(menu.setOutputMarkupPlaceholderTag(true));
         add(new SearchPanel("search"));
         add(new Label("clinic", "The \u00e1nimo clinic"));
     }
