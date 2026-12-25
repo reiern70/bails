@@ -242,7 +242,23 @@ async fn it_writes_the_baseline_of_the_shop_s_migrations() {
         .run(&new)
         .await
         .expect("the baseline runs on an empty database");
-    assert_eq!(read_schema(&new, &ReadOptions::default()).await.unwrap(), shop);
+    let mut baseline = read_schema(&new, &ReadOptions::default()).await.unwrap();
+    // PostgreSQL writes the casts of a list of varchars in another way once its dump is restored. Both are read alike,
+    // which a test of the conditions checks.
+    let kind = baseline
+        .relations
+        .iter_mut()
+        .flat_map(|r| &mut r.checks)
+        .find(|c| c.name == "coupon_kind_check")
+        .expect("the coupon's kind is checked");
+    assert_eq!(
+        kind.definition,
+        "CHECK (((kind)::text = ANY (ARRAY[('gift'::character varying)::text, ('sale'::character varying)::text])))"
+    );
+    kind.definition =
+        "CHECK (((kind)::text = ANY ((ARRAY['gift'::character varying, 'sale'::character varying])::text[])))"
+            .to_owned();
+    assert_eq!(baseline, shop);
     migrator.run(&new).await.expect("it is recorded");
     new.close().await;
 
