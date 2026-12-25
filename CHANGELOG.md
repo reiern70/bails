@@ -148,6 +148,7 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   longer takes some forty times the memory of its body (#1674).
 - The browser's offset from UTC, as `ClientInfo` gives it, is within eighteen hours for `-32768` too, which passed the
   limit, or panicked in a debug build (#1672).
+- The showcase's page of links opens a popup window, closes it by its own link and counts its closings (#1755).
 
 - **The rich text editor deletes no other user's file (#1661).** A user could write the address of another's image or
   file into a text of their own, save it, open it again and take it out, which had the store delete it. A store is now

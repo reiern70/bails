@@ -21,7 +21,7 @@ use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
     AddressBookPage, AskingInDevelopment, AutocompletePage, BeanGridPage, ButtonsPage, CodeEditorPage, DatePickerPage,
     DesktopPage, DoubleSubmitPage, DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage,
-    LANGUAGES, LabelsPage, LazyPanelPage, LinksPage, ListsPage, LoggedOutPage, LooksPage, LooksParams,
+    LANGUAGES, LabelsPage, LazyPanelPage, LinksPage, LinksWindowPage, ListsPage, LoggedOutPage, LooksPage, LooksParams,
     MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, NotificationsParams, PalettePage, PanelsPage,
     PartialUpdatesPage, Place, PopoversPage, ProgressBarPage, Protections, ResizablePage, ResumableUploadPage,
     RichTextEditorPage, ScrollbarPage, SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, TreePage, UploadPage,
@@ -3315,6 +3315,44 @@ async fn a_link_runs_its_handler_via_ajax_or_loading_the_page_and_leads_to_pages
     tester.click("to_tabs").await;
     tester.assert_page::<TabsPage>();
     assert_eq!(tester.params::<TabsPage>().case.as_deref(), Some("months_case"));
+}
+
+#[tokio::test]
+async fn a_link_opens_a_window_whose_link_closes_it_and_the_page_counts_its_closings() {
+    let mut tester = showcase();
+    tester.start::<LinksPage>(()).await;
+    tester
+        .assert_attribute("open_window", "href", "/links/window")
+        .assert_attribute("open_window", "target", "links-window")
+        .assert_attribute(
+            "open_window",
+            "data-bails-popup",
+            "popup,width=480,height=320,resizable,scrollbars",
+        )
+        .assert_attribute("open_window", "data-bails-popup-closed", "/links/window-closed")
+        .assert_text("closings", "No window was closed yet.");
+    tester.fire("closings", "window-closed").await;
+    tester
+        .assert_updated("closings")
+        .assert_text("closings", "The window was closed once.");
+    tester.fire("closings", "window-closed").await;
+    tester.assert_text("closings", "The window was closed 2 times.");
+
+    for (language, title, close) in [
+        ("en", "A window of its own", "Close the window"),
+        ("de", "Ein eigenes Fenster", "Das Fenster schließen"),
+        ("es", "Una ventana propia", "Cerrar la ventana"),
+        ("fr", "Une fenêtre à part", "Fermer la fenêtre"),
+    ] {
+        let mut tester = showcase();
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.start::<LinksWindowPage>(()).await;
+        tester
+            .assert_contains(&format!("<title>{title}</title>"))
+            .assert_text("close", close)
+            .assert_attribute("close", "href", "/links")
+            .assert_attribute("close", "data-bails-popup-close", "");
+    }
 }
 
 #[tokio::test]

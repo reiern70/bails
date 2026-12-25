@@ -444,6 +444,7 @@ demo-labels-explanation-1 = Un Label muestra un valor del estado de la página e
 demo-labels-explanation-2 = Un Label de un Text muestra un texto de los paquetes en el idioma de la página, con argumentos, su plural según las reglas del idioma; uno de un Number, un Date o un DateTime lo escribe como lo hace la configuración regional de la página: cambie el idioma arriba. Sus atributos también siguen al estado: el estado de la incidencia fija su clase y su descripción emergente.
 demo-links-explanation-1 = Un Link ejecuta un manejador en el servidor cuando se pulsa. Un manejador que nombra los componentes a actualizar actualiza solo esos vía Ajax, como «Contar vía Ajax»; uno que no nombra ninguno, «Contar cargando la página», hace que el navegador cargue entera la nueva versión de la página. Sin JavaScript ambos se siguen como enlaces simples a la versión de la página, y la página se carga con la cuenta.
 demo-links-explanation-2 = Un enlace a una página por su tipo y sus parámetros escribe su URL para guardar, los estilos en daisyUI; un manejador envía el navegador a una página con cx.redirect, las pestañas de los meses, o a otro sitio con cx.redirect_to_site, solo de un origen que la aplicación lista: aquí github.com, así que el sitio no listado se rechaza. Un enlace desactivado no tiene dirección, y el servidor no ejecuta ningún manejador suyo.
+demo-links-explanation-3 = Un enlace abre su página en una ventana emergente con opens_popup; un Popup da el nombre, el tamaño y las barras de la ventana: un segundo clic muestra otra vez la misma ventana. En ella, un PageLink con closes_popup cierra la ventana. El publishes_closed del Popup nombra un tema que el navegador publica en la página que abrió la ventana en cuanto se cierra, la cierre quien la cierre: un script se suscribe a él y envía el evento que el servidor cuenta. Sin JavaScript la página de la ventana se abre como una cualquiera, y su enlace lleva de vuelta aquí.
 demo-forms-explanation-1 = Un Form envía sus campos, con JavaScript vía Ajax o sin él como lo hace el navegador, y el servidor los procesa en el orden de Wicket: cada campo lee su entrada y la convierte al tipo de su lugar en el estado, un String, un Option<u32>, un NaiveDate, un Decimal leído como lo escribe la configuración regional de la página, un bool, una opción de una lista o varias, un UploadedFile; luego se ejecuta el manejador del botón. Aquí guarda lo enviado, que la página muestra abajo.
 demo-forms-explanation-2 = Una entrada que no se convierte, una edad de «abc», se rechaza: el estado queda como estaba, el campo muestra lo escrito, marcado como no válido, y el mensaje dice por qué, aquí en una notificación. «Restablecer» se salta los campos: su manejador se ejecuta sin leerlos. El formulario envía un archivo como multipart, y el servidor lo guarda mientras la página lo usa.
 demo-validation-explanation-1 = Un campo comprueba su entrada en el servidor una vez convertida: obligatorio, un Length, un Range, un Pattern, o cualquier función del valor, como aquí los nombres de usuario ocupados; los validadores propios de un Form comprueban el estado con la entrada de todos los campos escrita en él, como las dos contraseñas, que deben coincidir. Un error es un texto de los paquetes, primero el del campo, form-username-no-match, luego el general, no-match, en el idioma de la página.
@@ -927,6 +928,17 @@ links-guarded = Saludar
 links-guarded-clicked = ¡Hola desde el servidor!
 links-disable = Desactivarlo
 links-enable = Activarlo
+links-popup-title = Una ventana emergente
+links-popup-hint = Un enlace abre una ventana de 480 por 320 píxeles. Se cierre como se cierre, esta página se entera.
+links-open-window = Abrir la ventana
+links-closings = { $closings ->
+    [0] Aún no se ha cerrado ninguna ventana.
+    [1] La ventana se ha cerrado una vez.
+   *[other] La ventana se ha cerrado { $closings } veces.
+}
+links-window-title = Una ventana propia
+links-window-text = Ciérrela con el enlace o como cualquier otra ventana: la página que la abrió se entera en ambos casos.
+links-close-window = Cerrar la ventana
 
 # Los formularios y campos.
 forms-profile-title = Un perfil

@@ -1,18 +1,20 @@
 //! The links, `/links`.
 
+use bails::popup::{Bar, Popup};
 use bails::{
-    Args, Component, ComponentExt, Constant, Container, Handle, Label, Link, Page, PageContext, Result, Text, current,
-    template,
+    Args, Component, ComponentExt, Constant, Container, Handle, Label, Link, Page, PageContext, PageLink, Result, Text,
+    current, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Demo, REPOSITORY};
 use crate::frame::{Frame, Framed, NOTIFICATIONS, demo, text};
-use crate::{Chosen, LooksPage, LooksParams, TabsPage};
+use crate::{Chosen, LinksWindowPage, LooksPage, LooksParams, TabsPage};
 
 const COUNTS: Handle = Handle::new();
 const GUARDED: Handle = Handle::new();
 const SWITCH: Handle = Handle::new();
+const CLOSINGS: Handle = Handle::new();
 
 #[template("links.html")]
 struct LinksView;
@@ -23,6 +25,7 @@ pub struct Links {
     pub by_ajax: u32,
     pub by_page: u32,
     pub disabled: bool,
+    pub closings: u32,
 }
 
 impl Framed for Links {
@@ -37,6 +40,15 @@ impl Framed for Links {
 
 /// The site [`LinksPage`] sends the browser to, which the application lists.
 pub const GITHUB: &str = "https://github.com";
+
+/// The window the page opens; `links.js` subscribes to the topic of its closing.
+fn window() -> Popup {
+    Popup::new("links-window")
+        .size(480, 320)
+        .with(Bar::Resize)
+        .with(Bar::Scroll)
+        .publishes_closed("/links/window-closed")
+}
 
 fn looks_in_daisy_ui() -> LooksParams {
     LooksParams {
@@ -125,6 +137,15 @@ impl Page for LinksPage {
                 }),
             })
             .handle(SWITCH),
+            open_window: PageLink::to::<LinksWindowPage>(Constant(())).opens_popup(window()),
+            closings: Label::text("links-closings", |links: &Links| {
+                Args::new().with("closings", links.closings)
+            })
+            .on("window-closed", |links: &mut Links, cx| {
+                links.closings = links.closings.saturating_add(1);
+                cx.add(&CLOSINGS);
+            })
+            .handle(CLOSINGS),
         })
     }
 }
