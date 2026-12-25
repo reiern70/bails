@@ -144,6 +144,68 @@
 	font-size: 14px;
 }
 
+.fields-demo__labels {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+	gap: 12px 24px;
+	align-items: start;
+}
+
+.fields-demo__label {
+	max-width: 100%;
+	color: inherit;
+	font: inherit;
+}
+
+.fields-demo__label.bails-editable-label {
+	border-bottom: 1px dashed var(--muted);
+}
+
+.fields-demo__label.bails-editable-label-empty {
+	color: var(--muted);
+}
+
+.fields-demo__notes {
+	white-space: pre-line;
+}
+
+.fields-demo__group {
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	font-size: 14px;
+}
+
+.fields-demo__group legend {
+	margin-bottom: 4px;
+	padding: 0;
+}
+
+.fields-demo__budget {
+	display: flex;
+	gap: 8px;
+}
+
+.basics-demo__field .fields-demo__budget input,
+.basics-demo__field .fields-demo__budget select {
+	flex: 1;
+	min-width: 0;
+}
+
+.fields-demo__table {
+	width: 100%;
+	border-collapse: collapse;
+}
+
+.fields-demo__table th,
+.fields-demo__table td {
+	padding: 6px 8px 6px 0;
+	border-bottom: 1px solid var(--border-color);
+	font-weight: inherit;
+	text-align: left;
+}
+
 .validation-demo__members {
 	margin: 0;
 	padding-left: 18px;

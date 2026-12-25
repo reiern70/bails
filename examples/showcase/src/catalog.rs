@@ -116,7 +116,7 @@ const fn shown(id: &'static str, category: Category, path: &'static str, source:
 }
 
 /// Every demo, in order.
-pub const DEMOS: [Demo; 42] = [
+pub const DEMOS: [Demo; 43] = [
     scripted("address-book", Category::Examples, "/address-book", "address_book.rs"),
     shown("shop", Category::Examples, "/shop", "shop.rs"),
     shown("json-grid", Category::Data, "/dynamic-data-table", "json_grid.rs"),
@@ -174,6 +174,7 @@ pub const DEMOS: [Demo; 42] = [
     shown("labels", Category::Basics, "/labels", "labels.rs"),
     shown("links", Category::Basics, "/links", "links.rs"),
     shown("forms", Category::Basics, "/forms", "forms.rs"),
+    shown("fields", Category::Basics, "/fields", "fields.rs"),
     shown("validation", Category::Basics, "/validation", "validation.rs"),
     shown("lists", Category::Basics, "/lists", "lists.rs"),
     shown("panels", Category::Basics, "/panels", "panels.rs"),
@@ -292,6 +293,7 @@ impl Demo {
             "labels" => 2,
             "links" => 2,
             "forms" => 2,
+            "fields" => 2,
             "validation" => 2,
             "lists" => 2,
             "panels" => 2,

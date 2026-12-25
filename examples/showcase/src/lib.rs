@@ -19,6 +19,7 @@ mod dropdown;
 mod errors;
 #[cfg(test)]
 mod event_loads;
+mod fields;
 mod forms;
 mod frame;
 mod grid_options;
@@ -97,6 +98,7 @@ pub use desktop::{DesktopPage, Office};
 pub use double_submit::{DoubleSubmitPage, Protections};
 pub use downloads::DownloadsPage;
 pub use dropdown::DropdownPage;
+pub use fields::FieldsPage;
 pub use forms::FormsPage;
 pub use home::HomePage;
 pub use json_grid::JsonGridPage;
@@ -325,6 +327,10 @@ pub fn texts() -> Texts {
         .add_template("forms", "de", include_str!("../texts/de/forms.ftl"))
         .add_template("forms", "es", include_str!("../texts/es/forms.ftl"))
         .add_template("forms", "fr", include_str!("../texts/fr/forms.ftl"))
+        .add_template("fields", "en", include_str!("../texts/en/fields.ftl"))
+        .add_template("fields", "de", include_str!("../texts/de/fields.ftl"))
+        .add_template("fields", "es", include_str!("../texts/es/fields.ftl"))
+        .add_template("fields", "fr", include_str!("../texts/fr/fields.ftl"))
         .add_template("validation", "en", include_str!("../texts/en/validation.ftl"))
         .add_template("validation", "de", include_str!("../texts/de/validation.ftl"))
         .add_template("validation", "es", include_str!("../texts/es/validation.ftl"))
@@ -490,6 +496,7 @@ fn builder_of(mode: Mode, folder: &Path, products: Products) -> AppBuilder {
         .mount::<PopoversPage>("/popovers")
         .mount::<LinksPage>("/links")
         .mount::<FormsPage>("/forms")
+        .mount::<FieldsPage>("/fields")
         .mount::<ValidationPage>("/validation")
         .mount::<ListsPage>("/lists")
         .mount::<PanelsPage>("/panels")
