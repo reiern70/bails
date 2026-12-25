@@ -85,7 +85,7 @@ impl Page for AnswerPage {
             append_inside: Link::new(|board: &mut Board, cx| {
                 board.books.push("omega".into());
                 cx.insert_inside("shelf", "books:omega", None, None);
-                cx.add_inside("", "total");
+                cx.add_beside("total");
             }),
             shelve_inside_nowhere: Link::new(|board: &mut Board, cx| {
                 board.books.push("omega".into());

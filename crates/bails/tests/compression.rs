@@ -28,8 +28,8 @@ struct Rows {
 
 fn grow(rows: &mut Rows, cx: &mut EventContext<'_>, by: u32) {
     rows.rows += by;
-    // By its path: the size of the answers is measured, and a handle writes an attribute in development.
-    cx.add("rows");
+    // Without a handle: the size of the answers is measured, and a handle writes an attribute in development.
+    cx.add_beside("rows");
 }
 
 fn view() -> Box<dyn Component<Rows>> {
@@ -51,7 +51,7 @@ fn view() -> Box<dyn Component<Rows>> {
         }),
         tiny: Link::new(|rows: &mut Rows, cx| {
             rows.rows = 1;
-            cx.add("rows");
+            cx.add_beside("rows");
         }),
     })
 }

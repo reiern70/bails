@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 
 const DELIVERY_NOTE: Handle = Handle::new();
 const FORM_NAME: Handle = Handle::new();
+const INK: Handle = Handle::new();
+const PEN: Handle = Handle::new();
 
 const TEXTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/texts");
 
@@ -93,24 +95,28 @@ impl Page for ShopPage {
     fn build(_state: &Shop) -> Box<dyn Component<Shop>> {
         Box::new(ShopView {
             title: Text("label").on("click", |_shop: &mut Shop, cx| {
-                for path in ["form:name", "delivery:note", "items:pen:name", "count"] {
-                    cx.add(path);
+                for component in [&FORM_NAME, &DELIVERY_NOTE, &PEN] {
+                    cx.add(component);
                 }
+                cx.add_beside("count");
             }),
             form: Container::new(shop_view::Form {
-                name: Text("label").with_markup_id(),
+                name: Text("label").handle(FORM_NAME),
             }),
             delivery: ParcelPanel {
                 street: Text("label"),
-                note: Text("label").with_markup_id(),
+                note: Text("label").handle(DELIVERY_NOTE),
                 confirm: Link::new(|shop: &mut Shop, cx: &mut EventContext<'_>| {
                     shop.message = cx.text("done").expect("the panel's text");
                 }),
             },
             items: ListView::new(
                 |shop: &Shop| shop.items.clone(),
-                |item: String| shop_view::Items {
-                    name: Named("label", item).with_markup_id(),
+                |item: String| {
+                    let handle = if item == "pen" { PEN } else { INK };
+                    shop_view::Items {
+                        name: Named("label", item).handle(handle),
+                    }
                 },
             ),
             count: Count.with_markup_id(),

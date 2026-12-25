@@ -57,7 +57,7 @@ type View = Loaded<BeanGrid, Shown>;
 impl Settings for BeanGrid {
     const GRID: Handle = USERS;
     const COLUMNS_KEY: &'static str = COLUMNS_KEY;
-    const OVERLAYS: &'static [&'static str] = &["users:edit", "users:delete"];
+    const OVERLAYS: &'static [&'static str] = &["edit", "delete"];
 
     fn options(&self) -> &GridOptions {
         &self.options
