@@ -103,6 +103,15 @@ create table rating_fee (
     fee decimal(4,2) not null
 );
 
+-- A photograph no form writes, which every row must have.
+create table badge (
+    badge_id int not null auto_increment primary key,
+    name varchar(40) not null,
+    photo blob not null,
+    flags bit(8),
+    place point
+);
+
 create table import_log (
     line text,
     read_at datetime default current_timestamp

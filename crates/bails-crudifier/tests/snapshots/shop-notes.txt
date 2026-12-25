@@ -1,6 +1,9 @@
-public.film.special_features: left out: arrays (text[]) have no field yet
+public.film.special_features: shown, not written: arrays (text[]) have no field yet
 public.film.fulltext: left out: tsvector has no field yet
+sales.badge.photo: shown, not written: bytea has no field yet
+sales.badge.valid: shown, not written: ranges (daterange) have no field yet
 public.film_list: listed, not written: a view
+sales.badge.photo: no row can be created: it must have a value, and has no field
 sales.import_log: listed, not written: it has no primary key
 sales.revenue: listed, not written: a view
 public.film: left to the database: film_free, CHECK (((rental_rate > (0)::numeric) OR (title <> 'Free'::text)))

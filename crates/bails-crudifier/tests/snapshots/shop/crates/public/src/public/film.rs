@@ -154,6 +154,9 @@ impl DataPage for Page {
                         .sortable("rating")
                         .hideable()
                         .movable(),
+                    special_features: Column::new(fields!(Film: special_features))
+                        .hideable()
+                        .movable(),
                     title_length: Column::new(fields!(Film: title_length))
                         .sortable("title_length")
                         .hideable()
@@ -179,6 +182,7 @@ impl DataPage for Page {
                         .drawn_as_field(),
                     rating: antilia_widgets::Dropdown::new(lens!(Film => rating), |_: &Film| shop_admin_shared::public::MpaaRating::choices())
                         .renderer((shop_admin_shared::public::MpaaRating::choice_name, shop_admin_shared::public::MpaaRating::choice_name)),
+                    special_features: bails::Label::new(|record: &Film| record.special_features.clone().unwrap_or_default()),
                 }),
             })
             .describe(label),
@@ -367,6 +371,9 @@ pub mod by_language_id {
                             .sortable("rating")
                             .hideable()
                             .movable(),
+                        special_features: Column::new(fields!(Film: special_features))
+                            .hideable()
+                            .movable(),
                         title_length: Column::new(fields!(Film: title_length))
                             .sortable("title_length")
                             .hideable()
@@ -387,6 +394,7 @@ pub mod by_language_id {
                             .drawn_as_field(),
                         rating: antilia_widgets::Dropdown::new(lens!(Film => rating), |_: &Film| shop_admin_shared::public::MpaaRating::choices())
                             .renderer((shop_admin_shared::public::MpaaRating::choice_name, shop_admin_shared::public::MpaaRating::choice_name)),
+                        special_features: bails::Label::new(|record: &Film| record.special_features.clone().unwrap_or_default()),
                     }),
                 })
                 .describe(label),

@@ -1205,3 +1205,35 @@ async fn the_pages_say_what_their_events_need_of_the_rows() {
     let mut tester = watched::<audit::Page>(&pool, ()).await;
     assert_asked(&mut tester, "crud", "changed_at", None).await;
 }
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_value_whose_type_has_no_field_is_shown_and_left_as_it_is() {
+    let (mut tester, pool) = shop("crudifier_shop_shown").await;
+    sqlx::raw_sql(
+        "update film set special_features = '{Trailers,Commentaries}';
+         insert into sales.badge (name, photo, valid) values ('Ana', '\\x010203', '[2026-01-01,2027-01-01)');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    tester.start::<public::film::Page>(public::film::Opened::default()).await;
+    tester.assert_status(StatusCode::OK).assert_contains(">{Trailers,Commentaries}<");
+    tester.start::<sales::badge::Page>(sales::badge::Opened::default()).await;
+    // Its photograph is required, and no form writes it.
+    tester
+        .assert_status(StatusCode::OK).assert_contains(">3 B<").assert_contains(">[2026-01-01,2027-01-01)<")
+        .assert_contains(EDIT_ACTION)
+        .assert_invisible("crud:toolbar:new");
+
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", "1")])
+        .await;
+    tester.assert_contains("<output");
+    tester
+        .form("crud:edit:form")
+        .fill("fields:name", "Ana Lopez")
+        .submit_with("save")
+        .await;
+    assert_eq!(texts(&pool, "select concat_ws(' ', name, photo::text, valid) from sales.badge").await, ["Ana Lopez \\x010203 [2026-01-01,2027-01-01)"]);
+}

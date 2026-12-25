@@ -325,6 +325,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   `OneOf`, of a list of values, and `Digits`, of a decimal's, and `Range::more_than` and `Range::less_than`, whose bound is
   refused; their messages are `not-one-of` and `too-many-digits`, which an application that writes every message itself has
   to add. `cargo bails admin --update` gives an application written before its validators.
+- **The generated application shows the values whose type has no field (#1764).** Arrays, ranges and the other types a
+  database writes as text are read as their first 500 characters, and the binary ones as their size, in the list and in the
+  dialog, and never written; a `tsvector` stays out. A table with such a column that must have a value, and has no default,
+  offers no «New», nor a `create` tool of the MCP server, and the generator's report says why. In `bails-sqlx`,
+  `Table::shown` reads a column so, as `ShownAs` says.
 - **The showcase shows `TimeField` and `ZonedDatePicker`** (#1782), on its page of the date and time pickers: a time of
   day alone, and a moment on the clock of the time zone chosen.
 

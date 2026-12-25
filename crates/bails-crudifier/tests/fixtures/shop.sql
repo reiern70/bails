@@ -101,6 +101,14 @@ create table rating_fee (
     fee numeric(4,2) not null
 );
 
+-- A photograph no form writes, which every row must have.
+create table sales.badge (
+    badge_id serial primary key,
+    name text not null,
+    photo bytea not null,
+    valid daterange
+);
+
 create table sales.import_log (
     line text,
     read_at timestamp without time zone default now()

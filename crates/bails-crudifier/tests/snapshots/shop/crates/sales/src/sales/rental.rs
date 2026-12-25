@@ -226,6 +226,10 @@ impl DataPage for Page {
                         .sortable("rating")
                         .hideable()
                         .movable(),
+                    special_features: Column::new(fields!(shop_admin_shared::public::film::Film: special_features))
+                        .header("picker0-special_features")
+                        .hideable()
+                        .movable(),
                     title_length: Column::new(fields!(shop_admin_shared::public::film::Film: title_length))
                         .header("picker0-title_length")
                         .sortable("title_length")

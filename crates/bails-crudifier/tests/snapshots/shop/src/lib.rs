@@ -93,6 +93,7 @@ pub fn texts() -> bails::Texts {
         .add_template("public-language", "en", include_str!("../texts/en/public-language.ftl"))
         .add_template("public-rating_fee", "en", include_str!("../texts/en/public-rating_fee.ftl"))
         .add_template("sales-note", "en", include_str!("../texts/en/sales-note.ftl"))
+        .add_template("sales-badge", "en", include_str!("../texts/en/sales-badge.ftl"))
         .add_template("sales-coupon", "en", include_str!("../texts/en/sales-coupon.ftl"))
         .add_template("sales-import_log", "en", include_str!("../texts/en/sales-import_log.ftl"))
         .add_template("sales-payment", "en", include_str!("../texts/en/sales-payment.ftl"))

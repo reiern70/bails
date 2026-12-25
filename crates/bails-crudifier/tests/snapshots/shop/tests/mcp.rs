@@ -191,6 +191,11 @@ async fn the_tools_are_those_of_the_role_s_rights_and_of_the_writes_allowed() {
     let names = tools(address, ADMIN).await;
     assert!(names.contains(&"create_public_film".to_owned()), "{names:?}");
     assert!(names.contains(&"edit_public_film".to_owned()), "{names:?}");
+    assert!(names.contains(&"edit_sales_badge".to_owned()), "{names:?}");
+    assert!(
+        !names.contains(&"create_sales_badge".to_owned()),
+        "its photograph is required, and no tool writes it"
+    );
     assert!(!names.iter().any(|name| name.starts_with("delete_")), "{names:?}");
     let names = tools(address, READER).await;
     assert!(!names.iter().any(|name| name.starts_with("create_")), "{names:?}");

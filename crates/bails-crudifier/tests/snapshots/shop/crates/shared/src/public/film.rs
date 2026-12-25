@@ -25,6 +25,8 @@ pub struct Film {
     pub length: Option<i16>,
     /// The column "rating".
     pub rating: Option<crate::public::MpaaRating>,
+    /// The column "special_features".
+    pub special_features: Option<String>,
     /// The column "title_length".
     pub title_length: Option<i32>,
 }
@@ -48,6 +50,7 @@ impl FromRow<'_, PgRow> for Film {
             rental_rate: row.try_get("rental_rate")?,
             length: row.try_get("length")?,
             rating: row.try_get("rating")?,
+            special_features: bails_sqlx::records::cut(row.try_get("bails_shown_8")?),
             title_length: row.try_get("title_length")?,
         })
     }
@@ -94,6 +97,7 @@ pub fn records(pool: PgPool) -> Records {
         .sort("rental_rate", "rental_rate")
         .sort("length", "length")
         .sort("rating", "rating")
+        .shown("special_features", bails_sqlx::records::ShownAs::Text, "bails_shown_8")
         .sort("title_length", "title_length")
         .filter("film_id", "film_id", Filtered::Number)
         .filter("title", "title", Filtered::Text)

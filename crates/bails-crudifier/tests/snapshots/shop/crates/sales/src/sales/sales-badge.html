@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head><title><bails:message key="page-title">Badge</bails:message></title></bails:head>
+</head>
+<body>
+<bails:extend layout="../../../shared/src/layout.html">
+<h1><bails:message key="page-title">Badge</bails:message></h1>
+<div bails:id="crud">
+  <table bails:id="columns">
+    <td bails:id="badge_id" class="number">{{badge_id}}</td>
+    <td bails:id="name" class="text">{{name}}</td>
+    <td bails:id="photo" class="number">{{photo}}</td>
+    <td bails:id="valid" class="text">{{valid}}</td>
+  </table>
+  <div bails:id="form" class="admin-form">
+    <div class="field"><label><bails:message key="name">Name</bails:message>
+      <input type="text" bails:id="name"></label></div>
+    <div class="field"><span><bails:message key="photo">Photo</bails:message></span>
+      <output bails:id="photo"></output></div>
+    <div class="field"><span><bails:message key="valid">Valid</bails:message></span>
+      <output bails:id="valid"></output></div>
+  </div>
+</div>
+</bails:extend>
+</body>
+</html>

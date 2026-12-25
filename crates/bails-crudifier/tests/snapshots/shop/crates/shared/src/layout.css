@@ -157,6 +157,13 @@ h2 {
 	font-weight: 600;
 }
 
+/* A value only shown, of a type without a field. */
+.field > output {
+	max-height: 8rem;
+	overflow: auto;
+	overflow-wrap: anywhere;
+}
+
 .field label > :is(.antilia-input, .antilia-textarea) {
 	margin-top: 0.2em;
 }
