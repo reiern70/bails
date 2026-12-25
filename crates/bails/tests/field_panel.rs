@@ -3,11 +3,14 @@
 
 use bails::form::{FeedbackPanel, Range, ValidationError};
 use bails::{
-    App, Button, Component, ComponentExt, DropDownChoice, FieldPanel, Form, Label, Mode, Page, PageContext, Place,
-    Result, TextField, lens, template,
+    App, Button, Component, ComponentExt, DropDownChoice, FieldPanel, Form, Handle, Label, Mode, Page, PageContext,
+    Place, Result, TextField, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const STAY_FROM: Handle = Handle::new();
+const SUMMARY: Handle = Handle::new();
 
 #[template("templates/stay.html")]
 struct StayView;
@@ -98,7 +101,7 @@ impl Page for StayPage {
             summary: Label::new(|stay: &Stay| {
                 format!("{:?} {:?} {:?} {}", stay.from, stay.price, stay.born, stay.saved)
             })
-            .with_markup_id(),
+            .handle(SUMMARY),
             stay: Form::new(stay_view::Stay {
                 from: day(lens!(Stay => from))
                     .required()
@@ -106,8 +109,9 @@ impl Page for StayPage {
                         Some(Day(.., year)) if *year < 2000 => Err(ValidationError::text("too long ago")),
                         _ => Ok(()),
                     })
-                    .on_update("change", |_: &mut Stay, cx| cx.add("summary"))
-                    .on_update_error(|_: &mut Stay, cx| cx.add("stay:from")),
+                    .on_update("change", |_: &mut Stay, cx| cx.add(&SUMMARY))
+                    .on_update_error(|_: &mut Stay, cx| cx.add(&STAY_FROM))
+                    .handle(STAY_FROM),
                 from_messages: FeedbackPanel::within("from"),
                 price: FieldPanel::new(
                     lens!(Stay => price),

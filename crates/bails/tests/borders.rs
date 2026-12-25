@@ -3,13 +3,16 @@
 
 use bails::form::FeedbackPanel;
 use bails::{
-    Answer, App, Border, BorderTemplate, Button, Component, ComponentExt, Form, Label, Link, Mode, Page, PageContext,
-    Result, TextField, Texts, Variation, lens, template,
+    Answer, App, Border, BorderTemplate, Button, Component, ComponentExt, Form, Handle, Label, Link, Mode, Page,
+    PageContext, Result, TextField, Texts, Variation, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
+
+const ORDER: Handle = Handle::new();
+const SAVED: Handle = Handle::new();
 
 #[template("templates/borders/frame.html")]
 struct FrameView;
@@ -48,13 +51,13 @@ impl Page for OrderPage {
     fn build(_order: &Order) -> Box<dyn Component<Order>> {
         Box::new(OrderView {
             saved: Label::new(|order: &Order| format!("{} {} {}", order.name, order.saved, order.cleared))
-                .with_markup_id(),
+                .handle(SAVED),
             order: Form::new(order_view::Order {
                 frame: Border::new(FrameView {
                     toggle: Link::new(|order: &mut Order, cx| {
                         order.open = !order.open;
                         // With the label outside the border, which names a field of its body.
-                        cx.add("order");
+                        cx.add(&ORDER);
                     }),
                     title: Label::new(|_: &Order| "Who & where"),
                     note: FeedbackPanel::new(),
@@ -65,18 +68,19 @@ impl Page for OrderPage {
                         .visible_when(|order: &Order| order.mail.is_some()),
                     clear: Link::new(|order: &mut Order, cx| {
                         order.cleared += 1;
-                        cx.add("saved");
+                        cx.add(&SAVED);
                     })
                     .with_resource("count", |_, order: &mut Order, _| Answer::json(&order.cleared))
                     .on_announce(|_: &Ping, order: &mut Order, cx| {
                         order.cleared += 1;
-                        cx.add("saved");
+                        cx.add(&SAVED);
                     }),
                 })
                 .body_visible_when(|order: &Order| order.open)
                 .with_markup_id(),
                 save: Button::new(|order: &mut Order, _| order.saved += 1),
-            }),
+            })
+            .handle(ORDER),
             ping: Link::new(|_: &mut Order, cx| cx.announce(Ping)),
             plain: Border::new(FrameView {
                 toggle: Link::new(|_: &mut Order, _| {}),

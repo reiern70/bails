@@ -250,8 +250,7 @@ impl<S, C, L> ArrangedColumns<S, C, L> {
         *kept = arranged.ok_or_else(|| Error::new(ErrorKind::BadRequest, "the table's columns are not arranged so"))?;
         cx.keep_page();
         if moves {
-            let path = cx.path().clone();
-            cx.add(path);
+            cx.add_self();
         }
         if let Some(handler) = if moves { &self.on_move } else { &self.on_resize } {
             handler(state, cx);

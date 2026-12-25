@@ -134,6 +134,7 @@ macro_rules! table {
                     click: Link::new(move |page: &mut View, cx| {
                         let id = page.data()[index].id;
                         *page.by_customer.entry(id).or_default() += 1;
+                        // By its path: finding a handle would build every row (#1747).
                         cx.add(format!("table:rows:{index}:clicks"));
                     }),
                 },

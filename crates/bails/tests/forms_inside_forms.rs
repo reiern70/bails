@@ -4,11 +4,13 @@
 
 use bails::form::{FeedbackPanel, Length, ValidationError};
 use bails::{
-    App, Button, Component, ComponentExt, Constant, EventContext, Form, Label, Link, Mode, Page, PageContext, Result,
-    TextField, lens, template,
+    App, Button, Component, ComponentExt, Constant, EventContext, Form, Handle, Label, Link, Mode, Page, PageContext,
+    Result, TextField, lens, template,
 };
 use bails_test::{FormTester, Tester};
 use serde::{Deserialize, Serialize};
+
+const FEEDBACK: Handle = Handle::new();
 
 #[template("templates/person_address.html")]
 struct PersonView;
@@ -53,7 +55,7 @@ fn refused(cx: &mut EventContext<'_>) {
     let path = cx.path().to_string();
     cx.info(format!("refused@{path}"));
     cx.add(&path);
-    cx.add("feedback");
+    cx.add(&FEEDBACK);
 }
 
 struct PersonPage;
@@ -144,7 +146,7 @@ fn view(takes: bool) -> Box<dyn Component<Person>> {
         log: Label::new(|person: &Person| person.log.join(" ")),
         summary: Label::new(|person: &Person| format!("{}|{}|{}", person.name, person.street, person.town)),
         show: Link::new(|person: &mut Person, _| person.note_shown = true),
-        feedback: FeedbackPanel::new(),
+        feedback: FeedbackPanel::new().handle(FEEDBACK),
         person: taking(
             Form::new(person_view::Person {
                 name: TextField::new(lens!(Person => name)).required(),
@@ -164,7 +166,7 @@ fn view(takes: bool) -> Box<dyn Component<Person>> {
             .on_submit(|person: &mut Person, cx| ran(person, cx, "person"))
             .on_error(|_: &mut Person, cx| {
                 cx.info(format!("refused@{}", cx.path()));
-                cx.add("feedback");
+                cx.add(&FEEDBACK);
             }),
             takes,
         ),

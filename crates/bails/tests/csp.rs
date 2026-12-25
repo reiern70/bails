@@ -9,8 +9,8 @@ use bails::app::{AjaxErrors, PeerAddress};
 use bails::headers::{Csp, Directive, Framing, PagePolicy, SecurityHeaders};
 use bails::https::Https;
 use bails::{
-    App, AppBuilder, Component, ComponentExt, Error, ErrorKind, ErrorPage, Head, Label, Link, Markup, Mode, Page,
-    PageContext, RenderContext, Result, template,
+    App, AppBuilder, Component, ComponentExt, Error, ErrorKind, ErrorPage, Handle, Head, Label, Link, Markup, Mode,
+    Page, PageContext, RenderContext, Result, template,
 };
 use bytes::Bytes;
 use http::header::{
@@ -21,6 +21,9 @@ use http::{HeaderMap, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const NOTE: Handle = Handle::new();
+const THEME: Handle = Handle::new();
 
 // The application.
 
@@ -64,12 +67,12 @@ impl Page for PolicyPage {
 
     fn build(_state: &Notes) -> Box<dyn Component<Notes>> {
         Box::new(PolicyView {
-            note: Label::new(|notes: &Notes| notes.count).with_markup_id(),
-            theme: Theme.with_markup_id(),
+            note: Label::new(|notes: &Notes| notes.count).handle(NOTE),
+            theme: Theme.handle(THEME),
             more: Link::new(|notes: &mut Notes, cx| {
                 notes.count += 1;
-                cx.add("note");
-                cx.add("theme");
+                cx.add(&NOTE);
+                cx.add(&THEME);
             }),
         })
     }

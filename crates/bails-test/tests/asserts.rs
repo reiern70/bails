@@ -1,9 +1,13 @@
 //! What the tester asserts of controls, of the level of messages and of redirects (#1142).
 
 use bails::form::{FeedbackPanel, Form, Level, TextField};
-use bails::{App, Component, ComponentExt, Constant, Container, Link, Mode, Page, PageContext, Result, lens, template};
+use bails::{
+    App, Component, ComponentExt, Constant, Container, Handle, Link, Mode, Page, PageContext, Result, lens, template,
+};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const MESSAGES: Handle = Handle::new();
 
 #[template("tests/templates/asserts.html")]
 struct AssertsView;
@@ -37,7 +41,7 @@ impl Page for OrderPage {
 
     fn build(_state: &Order) -> Box<dyn Component<Order>> {
         Box::new(AssertsView {
-            messages: FeedbackPanel::new(),
+            messages: FeedbackPanel::new().handle(MESSAGES),
             on: Link::new(|_: &mut Order, _| {}),
             off: Link::new(|_: &mut Order, _| {}).enabled_when(Constant(false)),
             twice: Link::new(|_: &mut Order, cx| cx.redirect::<OrderPage>(Step { step: 2 }).unwrap()),
@@ -45,7 +49,7 @@ impl Page for OrderPage {
                 cx.success("Saved");
                 cx.error("Too late");
                 cx.error("Too many");
-                cx.add("messages");
+                cx.add(&MESSAGES);
             }),
             order: Form::new(asserts_view::Order {
                 locked: TextField::new(lens!(Order => locked)),

@@ -6,13 +6,15 @@ use std::time::Duration;
 use bails::push::Timer;
 use bails::slowdown::{AnswerDelay, EXEMPT_PARAM, Slowdown, UploadSpeed};
 use bails::{
-    Answer, App, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Resource, ResourceBody,
+    Answer, App, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Resource, ResourceBody,
     ResourceContext, Result, current, template,
 };
 use bails_test::Tester;
 use http::Method;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
+
+const COUNT: Handle = Handle::new();
 
 #[template("templates/slowdown.html")]
 struct SlowdownView;
@@ -34,7 +36,7 @@ impl Page for SlowdownPage {
 
     fn build(_clicks: &Clicks) -> Box<dyn Component<Clicks>> {
         Box::new(SlowdownView {
-            count: Label::new(|clicks: &Clicks| clicks.count).with_markup_id(),
+            count: Label::new(|clicks: &Clicks| clicks.count).handle(COUNT),
             slowdown: Label::new(|_: &Clicks| {
                 let slowdown = current::slowdown().unwrap_or_default();
                 format!("{} {}", slowdown.delay.name(), slowdown.upload.name())
@@ -47,7 +49,7 @@ impl Page for SlowdownPage {
             }),
             count_up: Link::new(|clicks: &mut Clicks, cx| {
                 clicks.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
         })
     }

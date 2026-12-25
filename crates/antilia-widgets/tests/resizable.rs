@@ -3,9 +3,12 @@
 
 use antilia_widgets::{Resizable, ResizableSize, ResizeAxis, WidgetTextsExt};
 use bails::text::Texts;
-use bails::{App, Component, ComponentExt, Container, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{App, Component, ComponentExt, Container, Handle, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const PLACE: Handle = Handle::new();
+const SIZES: Handle = Handle::new();
 
 #[template("templates/resizable.html")]
 struct ResizablesView;
@@ -42,7 +45,7 @@ impl Page for ResizablesPage {
                 .max_height(480)
                 .on_resize(|desk: &mut Desk, _size, cx| {
                     desk.heard += 1;
-                    cx.add("sizes");
+                    cx.add(&SIZES);
                 }),
             side: Resizable::new(
                 Container::new(resizables_view::Side {
@@ -63,7 +66,7 @@ impl Page for ResizablesPage {
                 .min_width(180)
                 .min_height(100),
             })
-            .with_markup_id(),
+            .handle(PLACE),
             locked: Resizable::new(
                 Container::empty().enabled_when(|_: &Desk| false),
                 ResizeAxis::Vertical,
@@ -81,7 +84,7 @@ impl Page for ResizablesPage {
             fix: Container::empty().on("click", |desk: &mut Desk, _cx| desk.is_fixed = true),
             toggle: Container::empty().on("click", |desk: &mut Desk, cx| {
                 desk.hidden = !desk.hidden;
-                cx.add("place");
+                cx.add(&PLACE);
             }),
             sizes: Label::new(|desk: &Desk| {
                 let pixels = |value: Option<u32>| value.map_or_else(|| "-".to_owned(), |value| value.to_string());
@@ -94,7 +97,7 @@ impl Page for ResizablesPage {
                     desk.heard
                 )
             })
-            .with_markup_id(),
+            .handle(SIZES),
         })
     }
 }

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use axum::Router;
 use bails::{
-    App, BoxFuture, Button, Component, ComponentExt, Container, Form, Label, Link, MemoryStore, Mode, Page,
+    App, BoxFuture, Button, Component, ComponentExt, Container, Form, Handle, Label, Link, MemoryStore, Mode, Page,
     PageContext, RenderKey, Result, SessionId, Spend, StateKey, StateStore, StateToken, StoredState, TextField, lens,
     template,
 };
@@ -16,6 +16,10 @@ use bails_browser_tests::{Browser, Server, Tab};
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const COUNT: Handle = Handle::new();
+const SAVED: Handle = Handle::new();
+const SEARCH: Handle = Handle::new();
 
 #[template("board.html")]
 struct BoardView;
@@ -41,10 +45,10 @@ impl Page for BoardPage {
 
     fn build(_board: &Board) -> Box<dyn Component<Board>> {
         Box::new(BoardView {
-            count: Label::new(|board: &Board| board.count).with_markup_id(),
+            count: Label::new(|board: &Board| board.count).handle(COUNT),
             increment: Link::new(|board: &mut Board, cx| {
                 board.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             })
             .with_markup_id(),
             // Adds a component that is not there: the answer is an error.
@@ -53,8 +57,8 @@ impl Page for BoardPage {
                 .on("dblclick", |board: &mut Board, cx| {
                     board.count = 0;
                     board.query.clear();
-                    cx.add("count");
-                    cx.add("search");
+                    cx.add(&COUNT);
+                    cx.add(&SEARCH);
                     cx.focus("search:query");
                     cx.call("highlight", vec![json!("bails-count"), json!(300)]);
                     cx.call("scrollToTop", Vec::new());
@@ -66,19 +70,19 @@ impl Page for BoardPage {
                     .on("input", |board: &mut Board, cx| {
                         board.query = cx.params().get("q").unwrap_or_default().to_owned();
                         // The whole box again, the field the user types into with it.
-                        cx.add("search");
+                        cx.add(&SEARCH);
                     })
                     .with_markup_id(),
                 found: Label::new(|board: &Board| format!("Looking for {:?}.", board.query)).with_markup_id(),
             })
-            .with_markup_id(),
+            .handle(SEARCH),
             form: Form::new(board_view::Form {
                 name: TextField::new(lens!(Board => name)),
                 save: Button::new(|board: &mut Board, _| board.saves += 1).with_markup_id(),
             })
-            .on("submit", |_board: &mut Board, cx| cx.add("saved")),
+            .on("submit", |_board: &mut Board, cx| cx.add(&SAVED)),
             saved: Label::new(|board: &Board| format!("Saved {} times, the last as {:?}.", board.saves, board.name))
-                .with_markup_id(),
+                .handle(SAVED),
         })
     }
 }

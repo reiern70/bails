@@ -7,13 +7,15 @@
 use antilia_widgets::{Chips, DatePicker, Dropdown, MultiDropdown, WidgetTextsExt, WidgetsExt};
 use bails::form::{Length, ValidationError};
 use bails::{
-    App, Button, Component, ComponentExt, FeedbackPanel, Form, HeadKind, Label, Mode, Page, PageContext, Result, Texts,
-    lens, template,
+    App, Button, Component, ComponentExt, FeedbackPanel, Form, Handle, HeadKind, Label, Mode, Page, PageContext,
+    Result, Texts, lens, template,
 };
 use bails_test::Tester;
 use chrono::{NaiveDate, NaiveDateTime};
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
+
+const RETURNS_SHOWN: Handle = Handle::new();
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Country {
@@ -84,7 +86,7 @@ impl Page for TripPage {
                     trip.changes
                 )
             })
-            .with_markup_id(),
+            .handle(RETURNS_SHOWN),
             tags_shown: Label::new(|trip: &Trip| trip.tags.join(", ")),
             colors_shown: Label::new(|trip: &Trip| trip.colors.join(", ")),
             messages: FeedbackPanel::new(),
@@ -102,7 +104,7 @@ impl Page for TripPage {
                 leaves: DatePicker::new(lens!(Trip => leaves)).required().min(first_day()),
                 returns: DatePicker::new(lens!(Trip => returns)).on_update("change", |trip: &mut Trip, cx| {
                     trip.changes += 1;
-                    cx.add("returns-shown");
+                    cx.add(&RETURNS_SHOWN);
                 }),
                 tags: Chips::new(lens!(Trip => tags))
                     .suggestions(|_: &Trip| vec!["beach".to_owned(), "mountain".to_owned(), "city".to_owned()])

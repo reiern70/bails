@@ -7,11 +7,13 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use bails::{
-    App, Child, Component, ComponentExt, Container, Decorated, EventContext, Given, Label, Link, Markup, Mode, Page,
-    PageContext, RenderContext, Result, WithChildren, template,
+    App, Child, Component, ComponentExt, Container, Decorated, EventContext, Given, Handle, Label, Link, Markup, Mode,
+    Page, PageContext, RenderContext, Result, WithChildren, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const OUTER_INNER_MAYBE: Handle = Handle::new();
 
 #[template("templates/given.html")]
 struct GivenView;
@@ -169,7 +171,9 @@ fn view() -> impl Component<Board> {
                                 }),
                             ),
                             after_innermost: shown(),
-                            maybe: shown().visible_when(|board: &Board| board.maybe),
+                            maybe: shown()
+                                .visible_when(|board: &Board| board.maybe)
+                                .handle(OUTER_INNER_MAYBE),
                             beside: shown(),
                         }),
                     ),
@@ -199,7 +203,7 @@ fn view() -> impl Component<Board> {
         two_again: again(&["outer:inner:innermost:deepest", "outer:sibling:cousin"]),
         maybe_on: Link::new(|board: &mut Board, cx: &mut EventContext<'_>| {
             board.maybe = true;
-            cx.add("outer:inner:maybe");
+            cx.add(&OUTER_INNER_MAYBE);
         }),
         ghost_again: again(&["outer:hidden:ghost", "outside"]),
         own_again: again(&["outer:own"]),

@@ -7,11 +7,15 @@ use std::sync::Mutex;
 
 use bails::hooks::HookContext;
 use bails::{
-    App, Component, ComponentExt, Constant, Container, Label, Link, ListView, Mode, Page, PageContext, RenderContext,
-    RepeatingView, Result, template,
+    App, Component, ComponentExt, Constant, Container, Handle, Label, Link, ListView, Mode, Page, PageContext,
+    RenderContext, RepeatingView, Result, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const LIST: Handle = Handle::new();
+const NOTE: Handle = Handle::new();
+const PANEL: Handle = Handle::new();
 
 #[template("templates/hooks/page.html")]
 struct HooksView;
@@ -73,19 +77,19 @@ impl<const T: usize> Page for SwapPage<T> {
             panel: Container::new(hooks_view::Panel {
                 slot: RepeatingView::new().child(id, shown),
             })
-            .with_markup_id(),
+            .handle(PANEL),
             swap: Link::new(|swap: &mut Swap, cx| {
                 swap.second = !swap.second;
-                cx.add("panel");
+                cx.add(&PANEL);
             }),
             hide: Link::new(|swap: &mut Swap, cx| {
                 swap.hidden = !swap.hidden;
-                cx.add("note");
+                cx.add(&NOTE);
             }),
             note: Label::new(|_: &Swap| "note")
                 .visible_when(|swap: &Swap| !swap.hidden)
                 .with_placeholder()
-                .with_markup_id()
+                .handle(NOTE)
                 .on_initialize(|_: &Swap, cx: &mut HookContext<'_>| heard::<T>(format!("initialized {}", cx.path())))
                 .on_remove(|_: &Swap, cx: &mut HookContext<'_>| heard::<T>(format!("removed {}", cx.path()))),
         })
@@ -221,18 +225,18 @@ impl Page for TurnedPage {
                     },
                 ),
             })
-            .with_markup_id(),
+            .handle(LIST),
             next: Link::new(|turned: &mut Turned, cx| {
                 turned.page += 1;
-                cx.add("list");
+                cx.add(&LIST);
             }),
             back: Link::new(|turned: &mut Turned, cx| {
                 turned.page -= 1;
-                cx.add("list");
+                cx.add(&LIST);
             }),
             start: Link::new(|turned: &mut Turned, cx| {
                 turned.page = 0;
-                cx.add("list");
+                cx.add(&LIST);
             }),
         })
     }

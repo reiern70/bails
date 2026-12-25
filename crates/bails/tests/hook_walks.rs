@@ -59,6 +59,7 @@ where
         }),
         count: Link::new(|clicks: &mut Clicks, cx| {
             clicks.clicks += 1;
+            // By its path: finding a handle would build every row (#1747).
             cx.add("clicks");
         }),
         clicks: Label::new(|clicks: &Clicks| clicks.clicks).with_markup_id(),

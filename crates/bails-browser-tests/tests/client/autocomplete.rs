@@ -19,8 +19,8 @@ use antilia_widgets::{
 };
 use axum::Router;
 use bails::{
-    App, BoxFuture, Button, Component, ComponentExt, Error, ErrorKind, EventContext, ExpiredPages, Form, Label, Link,
-    Mode, Page, PageContext, Result, Texts, TrustedHtml, lens, template,
+    App, BoxFuture, Button, Component, ComponentExt, Error, ErrorKind, EventContext, ExpiredPages, Form, Handle, Label,
+    Link, Mode, Page, PageContext, Result, Texts, TrustedHtml, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path, eventually};
@@ -29,6 +29,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::Forgetful;
 use crate::markup_contract;
+
+const FORM_GUEST: Handle = Handle::new();
+const SAID: Handle = Handle::new();
 
 #[template("autocomplete_page.html")]
 struct AutocompleteView;
@@ -162,9 +165,9 @@ impl Page for AutocompletePage {
                 visit.locked = true;
                 cx.keep_page();
             }),
-            again: Link::new(|_: &mut Visit, cx| cx.add("form:guest")),
+            again: Link::new(|_: &mut Visit, cx| cx.add(&FORM_GUEST)),
             open: Link::new(|visit: &mut Visit, cx| visit.dialog.open(cx, "dialog")),
-            said: Label::new(|visit: &Visit| visit.said.clone()).with_markup_id(),
+            said: Label::new(|visit: &Visit| visit.said.clone()).handle(SAID),
             first: Form::new(autocomplete_view::First {
                 room: Dropdown::new(lens!(Visit => room), |_: &Visit| {
                     ["Single", "Double"].map(str::to_owned).to_vec()
@@ -174,14 +177,15 @@ impl Page for AutocompletePage {
                 guest: Autocomplete::new(lens!(Visit => guest), People)
                     .on_update("change", |visit: &mut Visit, cx| {
                         visit.said = format!("guest {}", name(visit.guest.as_ref()));
-                        cx.add("said");
+                        cx.add(&SAID);
                     })
-                    .enabled_when(|visit: &Visit| !visit.locked),
+                    .enabled_when(|visit: &Visit| !visit.locked)
+                    .handle(FORM_GUEST),
                 companions: MultiAutocomplete::new(lens!(Visit => companions), People)
                     .max_choices(20)
                     .on_update("change", |visit: &mut Visit, cx| {
                         visit.said = format!("companions {}", names(&visit.companions));
-                        cx.add("said");
+                        cx.add(&SAID);
                     }),
                 host: Autocomplete::new(lens!(Visit => host), People).configure(|options| options.min_length = Some(2)),
                 send: Button::new(|visit: &mut Visit, _| {
@@ -228,7 +232,7 @@ impl Page for OptionsPage {
 
     fn build(_order: &Order) -> Box<dyn Component<Order>> {
         Box::new(OptionsView {
-            said: Label::new(|order: &Order| order.said.clone()).with_markup_id(),
+            said: Label::new(|order: &Order| order.said.clone()).handle(SAID),
             form: Form::new(options_view::Form {
                 every: Autocomplete::new(lens!(Order => every), People)
                     .max_choices(3)
@@ -238,13 +242,13 @@ impl Page for OptionsPage {
                     People,
                     |order: &mut Order, person: Person, cx: &mut EventContext<'_>| {
                         order.said = format!("picked {}", person.name);
-                        cx.add("said");
+                        cx.add(&SAID);
                     },
                 ),
                 query: SearchAutocomplete::new(lens!(Order => query), People).on_choose(
                     |order: &mut Order, person: Person, cx: &mut EventContext<'_>| {
                         order.said = format!("chose {} as {}", person.name, order.query);
-                        cx.add("said");
+                        cx.add(&SAID);
                     },
                 ),
                 contact: Autocomplete::new(lens!(Order => contact), People)
@@ -257,7 +261,7 @@ impl Page for OptionsPage {
                     )
                     .on_action(|order: &mut Order, action: &str, person, cx: &mut EventContext<'_>| {
                         order.said = format!("{action} {}", person.name);
-                        cx.add("said");
+                        cx.add(&SAID);
                     }),
                 send: Button::new(|order: &mut Order, _| {
                     order.said = format!("sent {} / {}", name(order.every.as_ref()), order.query);

@@ -10,8 +10,8 @@
 use antilia_widgets::{Dialog, DialogState, Dropdown, MultiDropdown, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::{
-    App, Button, Component, ComponentExt, ExpiredPages, Form, Label, Link, Mode, Page, PageContext, Result, Texts,
-    lens, template,
+    App, Button, Component, ComponentExt, ExpiredPages, Form, Handle, Label, Link, Mode, Page, PageContext, Result,
+    Texts, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path, eventually};
@@ -20,6 +20,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::Forgetful;
 use crate::markup_contract;
+
+const FORM_COUNTRY: Handle = Handle::new();
+const SAID: Handle = Handle::new();
 
 #[template("dropdown_page.html")]
 struct DropdownView;
@@ -101,23 +104,24 @@ impl Page for DropdownPage {
                 choices.locked = true;
                 cx.keep_page();
             }),
-            again: Link::new(|_: &mut Choices, cx| cx.add("form:country")),
+            again: Link::new(|_: &mut Choices, cx| cx.add(&FORM_COUNTRY)),
             open: Link::new(|choices: &mut Choices, cx| choices.dialog.open(cx, "dialog")),
-            said: Label::new(|choices: &Choices| choices.said.clone()).with_markup_id(),
+            said: Label::new(|choices: &Choices| choices.said.clone()).handle(SAID),
             form: Form::new(dropdown_view::Form {
                 country: Dropdown::new(lens!(Choices => country), countries)
                     .groups(|country: &String| continent(country))
                     .required()
                     .on_update("change", |choices: &mut Choices, cx| {
                         choices.said = format!("country {}", choices.country);
-                        cx.add("said");
+                        cx.add(&SAID);
                     })
-                    .enabled_when(|choices: &Choices| !choices.locked),
+                    .enabled_when(|choices: &Choices| !choices.locked)
+                    .handle(FORM_COUNTRY),
                 toppings: MultiDropdown::new(lens!(Choices => toppings), toppings).on_update(
                     "change",
                     |choices: &mut Choices, cx| {
                         choices.said = format!("toppings {}", choices.toppings.join(", "));
-                        cx.add("said");
+                        cx.add(&SAID);
                     },
                 ),
                 sauce: Dropdown::new(lens!(Choices => sauce), sauces),
@@ -126,7 +130,7 @@ impl Page for DropdownPage {
                     .configure(|options| options.filter_threshold = Some(1))
                     .on_update("change", |choices: &mut Choices, cx| {
                         choices.said = format!("drink {}", choices.drink);
-                        cx.add("said");
+                        cx.add(&SAID);
                     }),
                 send: Button::new(|choices: &mut Choices, _| {
                     choices.said = format!(

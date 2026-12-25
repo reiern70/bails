@@ -8,11 +8,13 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use bails::push::{Push, TopicOf};
 use bails::socket::{COOKIE_PATH, SOCKET_PATH};
-use bails::{App, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, ComponentExt, Container, Handle, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Exchange, Server, Tab, by_id};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const NOTES_HANDLE: Handle = Handle::new();
 
 const NOTES: TopicOf<Option<Note>> = TopicOf::new("notes");
 
@@ -67,9 +69,9 @@ impl Page for NotesPage {
             .on_topic(NOTES, |notes: &mut Notes, cx, note| {
                 notes.count += 1;
                 notes.last = note.map_or_else(|| "someone".to_owned(), |note| note.from);
-                cx.add("notes");
+                cx.add(&NOTES_HANDLE);
             })
-            .with_markup_id(),
+            .handle(NOTES_HANDLE),
             post: Link::new(|_: &mut Notes, cx| {
                 cx.push(NOTES, Push::new().fire_of(NOTES, &note("Ana")).unwrap());
                 cx.keep_page();

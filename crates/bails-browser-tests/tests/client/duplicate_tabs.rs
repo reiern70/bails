@@ -6,13 +6,16 @@
 
 use axum::Router;
 use bails::{
-    App, Component, ComponentExt, DuplicateTabs, ExpiredPages, Label, Link, Mode, Page, PageContext, Result, template,
+    App, Component, ComponentExt, DuplicateTabs, ExpiredPages, Handle, Label, Link, Mode, Page, PageContext, Result,
+    template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab};
 use serde::{Deserialize, Serialize};
 
 use crate::board::{Forgetful, moment};
+
+const COUNT: Handle = Handle::new();
 
 #[template("duplicate_tabs.html")]
 struct CounterView;
@@ -24,10 +27,10 @@ struct Count {
 
 fn counter() -> Box<dyn Component<Count>> {
     Box::new(CounterView {
-        count: Label::new(|count: &Count| count.count).with_markup_id(),
+        count: Label::new(|count: &Count| count.count).handle(COUNT),
         increment: Link::new(|count: &mut Count, cx| {
             count.count += 1;
-            cx.add("count");
+            cx.add(&COUNT);
         })
         .with_markup_id(),
     })

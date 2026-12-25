@@ -11,14 +11,17 @@ use bails::lazy::{
 };
 use bails::load::{Load, Loader};
 use bails::{
-    App, Button, Component, ComponentExt, Container, Form, Label, LazyPanel, Mode, Page, PageContext, Result, Spinner,
-    TextField, lens, template,
+    App, Button, Component, ComponentExt, Container, Form, Handle, Label, LazyPanel, Mode, Page, PageContext, Result,
+    Spinner, TextField, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use http::header::HeaderName;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+const COUNT: Handle = Handle::new();
+const HEARD: Handle = Handle::new();
 
 #[template("templates/lazy_panels.html")]
 struct LazyView;
@@ -40,10 +43,10 @@ impl Page for LazyPage {
 
     fn build(_counter: &Counter) -> Box<dyn Component<Counter>> {
         Box::new(LazyView {
-            count: Label::new(|counter: &Counter| counter.count).with_markup_id(),
+            count: Label::new(|counter: &Counter| counter.count).handle(COUNT),
             increment: Container::empty().on("click", |counter: &mut Counter, cx| {
                 counter.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             report: LazyPanel::new(Label::new(|counter: &Counter| format!("Report {} <&>", counter.count)))
                 .spinner(Spinner::Dots)
@@ -261,7 +264,7 @@ impl Page for ReadyPage {
 
     fn build(_job: &Job) -> Box<dyn Component<Job>> {
         Box::new(ReadyView {
-            heard: Label::new(|job: &Job| job.heard).with_markup_id(),
+            heard: Label::new(|job: &Job| job.heard).handle(HEARD),
             finish: Container::empty().on("click", |job: &mut Job, cx| {
                 job.done = true;
                 cx.session::<Visits>().unwrap().0 += 1;
@@ -271,7 +274,7 @@ impl Page for ReadyPage {
                 .ask_every(Duration::from_secs(5))
                 .on_content_loaded(|job: &mut Job, cx| {
                     job.heard += 1;
-                    cx.add("heard");
+                    cx.add(&HEARD);
                 }),
             other: LazyPanel::new(Label::new(|_: &Job| "Other")).ready_when(|_: &Job, _: &PageContext<'_>| false),
             plain: LazyPanel::new(Label::new(|_: &Job| "Plain")),

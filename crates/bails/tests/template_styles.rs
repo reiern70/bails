@@ -2,12 +2,16 @@
 
 use bails::asset::Asset;
 use bails::{
-    App, AppBuilder, Component, ComponentExt, Label, Language, Link, Markup, Mode, Page, PageContext, RenderContext,
-    Result, Style, Template, Texts, Variation, Varied, template,
+    App, AppBuilder, Component, ComponentExt, Handle, Label, Language, Link, Markup, Mode, Page, PageContext,
+    RenderContext, Result, Style, Template, Texts, Variation, Varied, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
+
+const NOTE_TEXT: Handle = Handle::new();
+const CARD_LABEL: Handle = Handle::new();
+const COUNT: Handle = Handle::new();
 
 #[template("templates/styles/frame.html")]
 struct Frame;
@@ -50,21 +54,21 @@ impl Page for BoardPage {
             layout: Frame {
                 user: Label::new(|_: &Board| "Ana"),
             },
-            count: Label::new(|board: &Board| board.count.to_string()).with_markup_id(),
+            count: Label::new(|board: &Board| board.count.to_string()).handle(COUNT),
             more: Link::new(|board: &mut Board, cx| {
                 board.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             dark: Link::new(|_: &mut Board, cx| cx.set_style(Some(Style::new("dark").unwrap()))),
             bump: Link::new(|board: &mut Board, cx| {
                 board.count += 1;
-                cx.add("card:label");
+                cx.add(&CARD_LABEL);
             }),
             // The card in the variation `compact`, and the note inside it.
             card: Varied::new(
                 Variation::new("compact").unwrap(),
                 Card {
-                    label: Label::new(|board: &Board| board.count.to_string()).with_markup_id(),
+                    label: Label::new(|board: &Board| board.count.to_string()).handle(CARD_LABEL),
                     note: Note {
                         text: Label::new(|_: &Board| "inside"),
                     },
@@ -202,34 +206,44 @@ impl Page for ShelfPage {
         Box::new(ShelfView {
             more: Link::new(|board: &mut Board, cx| {
                 board.count += 1;
-                for card in ["inherited", "own", "spanish", "plain"] {
-                    cx.add(format!("{card}:note:text"));
-                }
+                cx.add(&NOTE_TEXT);
             }),
             inherited: Varied::new(
                 compact(),
                 Card {
                     label: count(),
-                    note: Note { text: count() },
+                    note: Note {
+                        text: count().handle(NOTE_TEXT),
+                    },
                 },
             ),
             own: Varied::new(
                 compact(),
                 Card {
                     label: count(),
-                    note: Varied::new(Variation::new("wide").unwrap(), Note { text: count() }),
+                    note: Varied::new(
+                        Variation::new("wide").unwrap(),
+                        Note {
+                            text: count().handle(NOTE_TEXT),
+                        },
+                    ),
                 },
             ),
             spanish: Varied::new(
                 compact(),
                 Card {
                     label: count(),
-                    note: Note { text: count() }.language(|_: &Board| Language::parse("es")),
+                    note: Note {
+                        text: count().handle(NOTE_TEXT),
+                    }
+                    .language(|_: &Board| Language::parse("es")),
                 },
             ),
             plain: Card {
                 label: count(),
-                note: Note { text: count() },
+                note: Note {
+                    text: count().handle(NOTE_TEXT),
+                },
             },
         })
     }
@@ -248,7 +262,7 @@ async fn a_component_inherits_the_variation_around_it_unless_it_sets_its_own() {
     ];
     for (card, id, class) in cards {
         tester.assert_contains(&format!(
-            "<em id=\"{id}\" class=\"{class}\" bails:id=\"text\" bails:path=\"{card}:note:text\">0</em>"
+            "<em id=\"{id}\" class=\"{class}\" bails:id=\"text\" bails:path=\"{card}:note:text\" bails:handle=\"{}\">0</em>", NOTE_TEXT.name()
         ));
     }
 

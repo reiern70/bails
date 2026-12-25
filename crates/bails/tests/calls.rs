@@ -5,11 +5,13 @@
 
 use bails::ajax::Call;
 use bails::{
-    App, Component, ComponentExt, Label, Link, Markup, Mode, Page, PageContext, RenderContext, Result, template,
+    App, Component, ComponentExt, Handle, Label, Link, Markup, Mode, Page, PageContext, RenderContext, Result, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const COUNT: Handle = Handle::new();
 
 #[template("templates/calls.html")]
 struct CallsView;
@@ -54,12 +56,12 @@ impl Page for SavesPage {
 
     fn build(_saves: &Saves) -> Box<dyn Component<Saves>> {
         Box::new(CallsView {
-            count: Label::new(|saves: &Saves| saves.count).with_markup_id(),
+            count: Label::new(|saves: &Saves| saves.count).handle(COUNT),
             version: Version,
             // Keeps the page: the answer makes the calls, in the order they were asked for.
             save: Link::new(|saves: &mut Saves, cx| {
                 saves.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
                 cx.call("highlight", vec![json!("bails-count")]);
                 cx.call_on_next_page("notify", vec![json!("Saved.")]);
                 cx.call("scrollToTop", Vec::new());
@@ -73,7 +75,7 @@ impl Page for SavesPage {
             done: Link::new(|saves: &mut Saves, cx| {
                 saves.count += 1;
                 cx.call_on_next_page("notify", vec![json!("Saved, and done.")]);
-                cx.add("count");
+                cx.add(&COUNT);
                 cx.redirect::<DonePage>(()).expect("the page is mounted");
             }),
             login: Link::new(|_saves: &mut Saves, cx| {

@@ -580,8 +580,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
         }
         cx.keep_page();
         if !self.json {
-            let path = cx.path().to_string();
-            cx.add(path);
+            cx.add_self();
         }
         if name == SELECT_EVENT
             && let Some(handler) = &self.on_select
@@ -600,8 +599,7 @@ pub(crate) fn not_found<S>(
     state: &mut S,
     cx: &mut EventContext<'_>,
 ) {
-    let path = cx.path().to_string();
-    cx.add(path);
+    cx.add_self();
     if let Some(handler) = handler {
         handler(state, action, key, cx);
     }

@@ -7,10 +7,12 @@ use std::time::Duration;
 
 use antilia_widgets::{Look, LookExt, ProgressBar, ProgressOptions, WidgetsExt};
 use bails::ajax::{TIMER_EVENT, Timer};
-use bails::{App, Component, ComponentExt, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Handle, Link, Mode, Page, PageContext, Result, template};
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const UPLOAD: Handle = Handle::new();
 
 #[template("templates/progress_bar.html")]
 struct UploadView;
@@ -33,10 +35,10 @@ impl Page for UploadPage {
     fn build(_upload: &Upload) -> Box<dyn Component<Upload>> {
         Box::new(UploadView {
             upload: ProgressBar::of(|upload: &Upload| Some(upload.done))
-                .with_markup_id()
+                .handle(UPLOAD)
                 .on_timer(Timer::every(Duration::from_secs(1)), |upload: &mut Upload, cx| {
                     upload.done += 25.0;
-                    cx.add("upload");
+                    cx.add(&UPLOAD);
                 }),
             paid: ProgressBar::new(|_: &Upload| {
                 ProgressOptions::new(Some(74.6))
@@ -48,7 +50,7 @@ impl Page for UploadPage {
             bootstrap: ProgressBar::of(|_: &Upload| Some(-5.0)).look(|_: &Upload| Look::BOOTSTRAP),
             reset: Link::new(|upload: &mut Upload, cx| {
                 upload.done = 0.0;
-                cx.add("upload");
+                cx.add(&UPLOAD);
             }),
         })
     }
@@ -121,10 +123,11 @@ async fn page() -> Tester {
     tester
 }
 
-/// The outer HTML of the bar at `path`, without the paths of development.
+/// The outer HTML of the bar at `path`, without the paths and the handle of development.
 fn written(tester: &Tester, path: &str) -> String {
     let html = tester.element(path).expect("the bar is there").html().to_owned();
     html.replace(&format!(r#" bails:path="{path}""#), "")
+        .replace(&format!(r#" bails:handle="{}""#, UPLOAD.name()), "")
 }
 
 #[tokio::test]

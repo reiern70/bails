@@ -6,9 +6,13 @@ use std::time::Duration;
 
 use bails::ajax::{TIMER_ATTRIBUTE, Timer};
 use bails::behavior::Behavior;
-use bails::{App, Component, ComponentExt, EventContext, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{
+    App, Component, ComponentExt, EventContext, Handle, Label, Link, Mode, Page, PageContext, Result, template,
+};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const PROGRESS: Handle = Handle::new();
 
 #[template("templates/timed.html")]
 struct TimedView;
@@ -36,10 +40,10 @@ impl Page for TimedPage {
                     Timer::every(Duration::from_millis(500)).when(|job: &Job| job.progress < 100),
                     |job: &mut Job, cx| {
                         job.progress += 50;
-                        cx.add("progress");
+                        cx.add(&PROGRESS);
                     },
                 )
-                .with_markup_id(),
+                .handle(PROGRESS),
             seen: Label::new(|job: &Job| job.seen).self_updating(Timer::every(Duration::from_secs(2))),
             // Changes what `seen` shows without rendering it again: its next tick does.
             bump: Link::new(|job: &mut Job, cx| {

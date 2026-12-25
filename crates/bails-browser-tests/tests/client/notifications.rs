@@ -17,7 +17,7 @@ use axum::middleware::{Next, from_fn};
 use axum::response::Response;
 use bails::form::Level;
 use bails::html::TrustedHtml;
-use bails::{App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Container, Handle, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
 use chromiumoxide::layout::Point;
@@ -25,6 +25,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::markup_contract;
 use crate::no_client::take_refused_scripts;
+
+const COUNT: Handle = Handle::new();
+const NOTIFICATIONS: Handle = Handle::new();
+const PAGE: Handle = Handle::new();
+const PAGE_COUNT: Handle = Handle::new();
+const PAGE_NOTIFICATIONS: Handle = Handle::new();
 
 #[template("notices.html")]
 struct NoticesView;
@@ -69,39 +75,40 @@ impl Page for NoticesPage {
                 notifications: Notifications::new()
                     .feedback()
                     .timeout(timeout)
-                    .kind(Kind::new("note", "Note").icon("M9 21h6v-2H9v2z")),
-                count: Label::new(|notices: &Notices| notices.count).with_markup_id(),
+                    .kind(Kind::new("note", "Note").icon("M9 21h6v-2H9v2z"))
+                    .handle(PAGE_NOTIFICATIONS),
+                count: Label::new(|notices: &Notices| notices.count).handle(PAGE_COUNT),
                 feedback: Link::new(|notices: &mut Notices, cx| {
                     notices.count += 1;
                     cx.info(format!("Feedback {}.", notices.count));
-                    cx.add("page:notifications");
+                    cx.add(&PAGE_NOTIFICATIONS);
                 }),
                 notify: Link::new(|notices: &mut Notices, cx| {
                     notices.count += 1;
                     cx.notify(Level::Success, format!("Notice {}.", notices.count));
                     // By Ajax: an event that updates nothing loads the page's next version.
-                    cx.add("page:count");
+                    cx.add(&PAGE_COUNT);
                 }),
                 fail: Link::new(|_: &mut Notices, cx| {
                     cx.error("Broken.");
-                    cx.add("page:notifications");
+                    cx.add(&PAGE_NOTIFICATIONS);
                 }),
                 many: Link::new(|_: &mut Notices, cx| {
                     for at in 1..=7 {
                         cx.notify(Level::Info, format!("Many {at}."));
                     }
-                    cx.add("page:count");
+                    cx.add(&PAGE_COUNT);
                 }),
                 noted: Link::new(|notices: &mut Notices, cx| {
                     notices.count += 1;
                     cx.notify_with(Notification::new(Level::Info, format!("Noted {}.", notices.count)).kind("note"));
-                    cx.add("page:count");
+                    cx.add(&PAGE_COUNT);
                 }),
                 tip: Link::new(|notices: &mut Notices, cx| {
                     notices.count += 1;
                     let html = TrustedHtml::trust(format!("Tip <kbd>{}</kbd>.", notices.count));
                     cx.notify_with(Notification::markup(Level::Info, html).kind("note"));
-                    cx.add("page:count");
+                    cx.add(&PAGE_COUNT);
                 }),
                 close_all: Link::new(|_: &mut Notices, cx| {
                     cx.notify(Level::Info, "After.");
@@ -110,18 +117,18 @@ impl Page for NoticesPage {
                 whole: Link::new(|notices: &mut Notices, cx| {
                     notices.count += 1;
                     cx.info(format!("Whole {}.", notices.count));
-                    cx.add("page");
+                    cx.add(&PAGE);
                 }),
                 open: Link::new(|notices: &mut Notices, cx| notices.dialog.open(cx, "page:dialog")),
                 dialog: Dialog::new(bails::lens!(Notices => dialog)).with_children(notices_view::page::Dialog {
                     inside: Link::new(|notices: &mut Notices, cx| {
                         notices.count += 1;
                         cx.notify(Level::Success, format!("Notice {}.", notices.count));
-                        cx.add("page:count");
+                        cx.add(&PAGE_COUNT);
                     }),
                 }),
             })
-            .with_markup_id(),
+            .handle(PAGE),
         })
     }
 }
@@ -142,16 +149,16 @@ impl Page for ContractPage {
 
     fn build(_notices: &Notices) -> Box<dyn Component<Notices>> {
         Box::new(ContractView {
-            notifications: Notifications::new().feedback(),
-            count: Label::new(|notices: &Notices| notices.count).with_markup_id(),
+            notifications: Notifications::new().feedback().handle(NOTIFICATIONS),
+            count: Label::new(|notices: &Notices| notices.count).handle(COUNT),
             greet: Link::new(|_: &mut Notices, cx| {
                 cx.info("Hello <b>you</b>.");
-                cx.add("notifications");
+                cx.add(&NOTIFICATIONS);
             }),
             save: Link::new(|notices: &mut Notices, cx| {
                 notices.count += 1;
                 cx.notify_with(Notification::new(Level::Success, "The order <b>A-1</b> was saved.").title("Saved"));
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             placed: Link::new(|_: &mut Notices, cx| {
                 cx.info("Hello <b>you</b>.");

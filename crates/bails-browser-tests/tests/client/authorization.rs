@@ -4,10 +4,14 @@
 
 use axum::Router;
 use bails::access::{Access, AccessContext, AccessRule, Shown};
-use bails::{App, Component, ComponentExt, EventContext, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{
+    App, Component, ComponentExt, EventContext, Handle, Label, Link, Mode, Page, PageContext, Result, template,
+};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_path};
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
 
 #[derive(Default, Serialize, Deserialize)]
 struct Visit {
@@ -64,14 +68,14 @@ impl Page for OrderPage {
         Box::new(OrderView {
             id: Label::new(|order: &Order| order.id),
             tab: Label::new(|order: &Order| order.tab.clone().unwrap_or_default()),
-            count: Label::new(|order: &Order| order.count),
+            count: Label::new(|order: &Order| order.count).handle(COUNT),
             add: Link::new(|order: &mut Order, cx| {
                 order.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             purge: Link::new(|order: &mut Order, cx| {
                 order.count = 0;
-                cx.add("count");
+                cx.add(&COUNT);
             })
             .needs("admin"),
             demote: Link::new(|_: &mut Order, cx| {

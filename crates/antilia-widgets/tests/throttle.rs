@@ -8,9 +8,11 @@ use antilia_widgets::{ThrottleButton, ThrottlePanel, ThrottleState, WidgetTextsE
 use bails::push::Timer;
 use bails::slowdown::{AnswerDelay, EXEMPT_PARAM, Slowdown, UploadSpeed};
 use bails::text::Texts;
-use bails::{App, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, lens, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Result, lens, template};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
 
 #[template("templates/throttle.html")]
 struct ThrottleView;
@@ -40,10 +42,10 @@ impl Page for ThrottlePage {
         Box::new(ThrottleView {
             throttle: ThrottleButton::new(lens!(Lab => throttle)),
             panel: ThrottlePanel::new(lens!(Lab => panel)),
-            count: Label::new(|lab: &Lab| lab.count).with_markup_id(),
+            count: Label::new(|lab: &Lab| lab.count).handle(COUNT),
             count_up: Link::new(|lab: &mut Lab, cx| {
                 lab.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
         })
     }

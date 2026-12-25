@@ -6,13 +6,15 @@
 use antilia_widgets::{TimeField, WidgetTextsExt, WidgetsExt, ZonedDatePicker};
 use axum::Router;
 use bails::{
-    App, Button, Component, ComponentExt, FeedbackPanel, Form, Label, Mode, Page, PageContext, Result, Texts, lens,
-    template,
+    App, Button, Component, ComponentExt, FeedbackPanel, Form, Handle, Label, Mode, Page, PageContext, Result, Texts,
+    lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
 use chrono::{DateTime, FixedOffset, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
+
+const SAID: Handle = Handle::new();
 
 #[template("time_field_page.html")]
 struct TimesView;
@@ -48,21 +50,21 @@ impl Page for TimesPage {
 
     fn build(_times: &Times) -> Box<dyn Component<Times>> {
         Box::new(TimesView {
-            said: Label::new(|times: &Times| times.said.clone()).with_markup_id(),
+            said: Label::new(|times: &Times| times.said.clone()).handle(SAID),
             messages: FeedbackPanel::new().with_markup_id(),
             form: Form::new(times_view::Form {
                 opens: TimeField::new(lens!(Times => opens)).minute_step(15).on_update(
                     "change",
                     |times: &mut Times, cx| {
                         times.said = format!("opens {}", shown(times.opens));
-                        cx.add("said");
+                        cx.add(&SAID);
                     },
                 ),
                 starts: ZonedDatePicker::new(lens!(Times => starts), zone).on_update(
                     "change",
                     |times: &mut Times, cx| {
                         times.said = format!("starts {}", shown(times.starts));
-                        cx.add("said");
+                        cx.add(&SAID);
                     },
                 ),
                 send: Button::new(|times: &mut Times, _| {

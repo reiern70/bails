@@ -8,9 +8,13 @@ use antilia_widgets::rich_text::{
     RichTextFeature, RichTextFormat, RichTextState,
 };
 use bails::text::Texts;
-use bails::{App, Button, Component, ComponentExt, Form, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{
+    App, Button, Component, ComponentExt, Form, Handle, Label, Mode, Page, PageContext, Result, lens, template,
+};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const KNOWN: Handle = Handle::new();
 
 #[template("templates/rich_text_markdown.html")]
 struct NotesView;
@@ -67,19 +71,19 @@ impl Page for NotesPage {
                     .options(json.clone())
                     .on_cleaned(|notes: &mut Notes, cx, report: &CleaningReport| {
                         notes.heard.push(format!("cleaned {report}"));
-                        cx.add("known");
+                        cx.add(&KNOWN);
                     })
-                    .on_change(|_: &mut Notes, cx| cx.add("known")),
+                    .on_change(|_: &mut Notes, cx| cx.add(&KNOWN)),
                 own: RichTextEditor::new(lens!(Notes => own), lens!(Notes => own_state))
                     .options(json)
                     .json_sanitizer(NoDocuments),
                 save: Button::new(|notes: &mut Notes, cx: &mut bails::EventContext<'_>| {
                     notes.heard.push("submit".to_owned());
-                    cx.add("known");
+                    cx.add(&KNOWN);
                 }),
             }),
             known: Label::new(|notes: &Notes| format!("{} | {:?} | {:?}", notes.notes, notes.own, notes.heard))
-                .with_markup_id(),
+                .handle(KNOWN),
         })
     }
 }

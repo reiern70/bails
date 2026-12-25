@@ -4,12 +4,15 @@
 //! out in production; `lang` and `dir` are still Bails' own (#252).
 
 use bails::{
-    App, AppBuilder, Component, ComponentExt, Label, Link, Markup, Mode, Page, PageContext, RenderContext, Result,
-    Texts, template,
+    App, AppBuilder, Component, ComponentExt, Handle, Label, Link, Markup, Mode, Page, PageContext, RenderContext,
+    Result, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
+
+const SAID: Handle = Handle::new();
+const STYLER: Handle = Handle::new();
 
 #[template("templates/html_attributes.html")]
 struct HomeView;
@@ -56,17 +59,17 @@ impl Page for HomePage {
                     if home.dark { "dark" } else { "light" }
                 },
             )))
-            .with_markup_id(),
-            said: Label::new(|home: &Home| home.said.clone()).with_markup_id(),
+            .handle(STYLER),
+            said: Label::new(|home: &Home| home.said.clone()).handle(SAID),
             // By Ajax: the answer updates the text alone, the page's `<html>` stays as it is.
             darker: Link::new(|home: &mut Home, cx| {
                 home.dark = true;
-                cx.add("said");
+                cx.add(&SAID);
             }),
             // The styler updated by Ajax: its calls do nothing.
             again: Link::new(|home: &mut Home, cx| {
                 home.dark = !home.dark;
-                cx.add("styler");
+                cx.add(&STYLER);
             }),
             // The page loaded anew, whose `<html>` shows the change.
             anew: Link::new(|_: &mut Home, cx| cx.add("")),

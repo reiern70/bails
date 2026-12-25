@@ -12,8 +12,8 @@ use axum::Router;
 use bails::ajax::AjaxAttributes;
 use bails::form::{FeedbackPanel, FileType, FilesField, UploadedFile};
 use bails::{
-    App, Button, Component, ComponentExt, FileField, Form, Label, Mode, Page, PageContext, TextField, UploadProgress,
-    lens, template,
+    App, Button, Component, ComponentExt, FileField, Form, Handle, Label, Mode, Page, PageContext, TextField,
+    UploadProgress, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_path};
@@ -21,6 +21,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::no_client::{text_of, without_client};
 use crate::uploads::throttle;
+
+const GOT: Handle = Handle::new();
+const SAID: Handle = Handle::new();
+const STARS_HANDLE: Handle = Handle::new();
 
 /// How many times the claim page's star was clicked, kept out of its state: a call beside an upload changes none (#811).
 static STARS: AtomicUsize = AtomicUsize::new(0);
@@ -53,7 +57,7 @@ impl Page for ClaimPage {
 
     fn build(_state: &Claim) -> Box<dyn Component<Claim>> {
         Box::new(ClaimView {
-            got: Label::new(|claim: &Claim| claim.got.clone()).with_markup_id(),
+            got: Label::new(|claim: &Claim| claim.got.clone()).handle(GOT),
             messages: FeedbackPanel::new(),
             form: Form::new(claim_view::Form {
                 title: TextField::new(lens!(Claim => title)),
@@ -77,23 +81,23 @@ impl Page for ClaimPage {
                     );
                     claim.got = got.join(" | ");
                     // The page stays, so that what its scripts heard stays too.
-                    cx.add("got");
+                    cx.add(&GOT);
                 }),
                 cancel: Label::new(|_: &Claim| "Cancel".to_owned())
                     .on("click", |claim: &mut Claim, cx| {
                         claim.said = "cancelled".to_owned();
-                        cx.add("said");
+                        cx.add(&SAID);
                     })
                     .ajax_attributes("click", AjaxAttributes::new().cancels_upload()),
             }),
             star: Label::new(|_: &Claim| "Star".to_owned())
                 .on("click", |_: &mut Claim, cx| {
                     STARS.fetch_add(1, Ordering::SeqCst);
-                    cx.add("stars");
+                    cx.add(&STARS_HANDLE);
                 })
                 .ajax_attributes("click", AjaxAttributes::new().beside_upload()),
-            said: Label::new(|claim: &Claim| claim.said.clone()).with_markup_id(),
-            stars: Label::new(|_: &Claim| STARS.load(Ordering::SeqCst).to_string()).with_markup_id(),
+            said: Label::new(|claim: &Claim| claim.said.clone()).handle(SAID),
+            stars: Label::new(|_: &Claim| STARS.load(Ordering::SeqCst).to_string()).handle(STARS_HANDLE),
         })
     }
 }

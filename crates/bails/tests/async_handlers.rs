@@ -2,12 +2,15 @@
 
 use bails::form::FeedbackPanel;
 use bails::{
-    App, BoxFuture, Button, Component, ComponentExt, Error, ErrorKind, EventContext, Form, Label, Link, Mode, Page,
-    PageContext, Result, TextField, lens, template,
+    App, BoxFuture, Button, Component, ComponentExt, Error, ErrorKind, EventContext, Form, Handle, Label, Link, Mode,
+    Page, PageContext, Result, TextField, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const LOG: Handle = Handle::new();
+const MESSAGES: Handle = Handle::new();
 
 #[template("templates/async_handlers.html")]
 struct PersonView;
@@ -28,8 +31,8 @@ fn log(
             person.log.push(format!("{entry}("));
             tokio::task::yield_now().await;
             person.log.push(format!("{})", cx.path()));
-            cx.add("log");
-            cx.add("messages");
+            cx.add(&LOG);
+            cx.add(&MESSAGES);
         })
     }
 }
@@ -46,8 +49,8 @@ impl Page for PersonPage {
 
     fn build(_person: &Person) -> Box<dyn Component<Person>> {
         Box::new(PersonView {
-            log: Label::new(|person: &Person| person.log.concat()).with_markup_id(),
-            messages: FeedbackPanel::new().with_markup_id(),
+            log: Label::new(|person: &Person| person.log.concat()).handle(LOG),
+            messages: FeedbackPanel::new().handle(MESSAGES),
             load: Link::new_async(log("load")),
             broken: Link::new_async(|person: &mut Person, cx: &mut EventContext<'_>| {
                 Box::pin(async move {
@@ -66,7 +69,7 @@ impl Page for PersonPage {
                     Box::pin(async move {
                         tokio::task::yield_now().await;
                         cx.warning("Nothing was saved.");
-                        cx.add("messages");
+                        cx.add(&MESSAGES);
                     })
                 }),
             })

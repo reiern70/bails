@@ -5,8 +5,8 @@
 
 use bails::form::{FeedbackPanel, TEXT_AREA_MAX_LENGTH, TEXT_FIELD_MAX_LENGTH};
 use bails::{
-    App, Button, Component, ComponentExt, DropDownChoice, Form, Label, ListView, Mode, Page, PageContext, Result,
-    TextArea, TextField, Texts, keys, lens, template,
+    App, Button, Component, ComponentExt, DropDownChoice, Form, Handle, Label, ListView, Mode, Page, PageContext,
+    Result, TextArea, TextField, Texts, keys, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
@@ -15,6 +15,10 @@ use http::header::{CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN};
 use http_body_util::Full;
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const FORM: Handle = Handle::new();
+const FORM_CODE: Handle = Handle::new();
+const MESSAGES: Handle = Handle::new();
 
 // A profile, with text fields of each kind of input, a text area, a choice and fields that take more or less.
 
@@ -46,7 +50,7 @@ impl Page for ProfilePage {
 
     fn build(_state: &Profile) -> Box<dyn Component<Profile>> {
         Box::new(ProfileView {
-            messages: FeedbackPanel::new(),
+            messages: FeedbackPanel::new().handle(MESSAGES),
             saved: Label::new(|profile: &Profile| profile.saved),
             form: Form::new(profile_view::Form {
                 name: TextField::new(lens!(Profile => name)).required(),
@@ -60,24 +64,26 @@ impl Page for ProfilePage {
                 token: TextField::new(lens!(Profile => token)),
                 code: TextField::new(lens!(Profile => code))
                     .max_length(6)
-                    .on_update("change", |_: &mut Profile, cx| cx.add("messages"))
+                    .on_update("change", |_: &mut Profile, cx| cx.add(&MESSAGES))
                     .on_update_error(|_: &mut Profile, cx| {
-                        cx.add("form:code");
-                        cx.add("messages");
-                    }),
+                        cx.add(&FORM_CODE);
+                        cx.add(&MESSAGES);
+                    })
+                    .handle(FORM_CODE),
                 save: Button::new(|profile: &mut Profile, cx| {
                     profile.saved += 1;
                     cx.success("Saved.");
                 }),
             })
             .on_error(|_: &mut Profile, cx| {
-                cx.add("form");
-                cx.add("messages");
+                cx.add(&FORM);
+                cx.add(&MESSAGES);
             })
             .validating(|_: &mut Profile, cx| {
-                cx.add("form");
-                cx.add("messages");
-            }),
+                cx.add(&FORM);
+                cx.add(&MESSAGES);
+            })
+            .handle(FORM),
         })
     }
 }
@@ -360,7 +366,8 @@ impl Page for NotebookPage {
                 }),
                 save: Button::new(|_: &mut Notebook, cx| cx.success("Saved.")),
             })
-            .on_error(|_: &mut Notebook, cx| cx.add("form")),
+            .on_error(|_: &mut Notebook, cx| cx.add(&FORM))
+            .handle(FORM),
         })
     }
 }
@@ -464,7 +471,7 @@ impl Page for LetterPage {
 
     fn build(_state: &Letter) -> Box<dyn Component<Letter>> {
         Box::new(LetterView {
-            messages: FeedbackPanel::new(),
+            messages: FeedbackPanel::new().handle(MESSAGES),
             form: Form::new(letter_view::Form {
                 to: TextField::new(lens!(Letter => to)).required(),
                 text: TextArea::new(lens!(Letter => text)),
@@ -472,9 +479,10 @@ impl Page for LetterPage {
             })
             .on_error(|_: &mut Letter, cx| {
                 cx.error(format!("Not sent: {}", "z".repeat(4_000)));
-                cx.add("form");
-                cx.add("messages");
-            }),
+                cx.add(&FORM);
+                cx.add(&MESSAGES);
+            })
+            .handle(FORM),
         })
     }
 }

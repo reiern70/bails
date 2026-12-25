@@ -103,7 +103,7 @@ impl DataPage for ClubPage {
                     .validating(|member: &mut Member, cx| {
                         // Dropped with the input: the check writes nothing into the record.
                         member.note = "checked".to_owned();
-                        cx.add(cx.path().clone());
+                        cx.add_self();
                     }),
                     extra: Form::new(members_view::members::form::Extra {
                         note: TextField::new(lens!(Member => note)),
@@ -154,7 +154,7 @@ impl DataPage for CheckedPage {
             .validating(|page: &mut View, cx| {
                 // Dropped with the input, as what the fields write.
                 page.members = CrudState::default();
-                cx.add(cx.path().clone());
+                cx.add_self();
             })
             .with_children(checked_view::Members {
                 columns: Columns::new(checked_view::members::Columns {

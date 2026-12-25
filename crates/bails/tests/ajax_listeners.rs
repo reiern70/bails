@@ -11,11 +11,15 @@ use bails::form::FeedbackPanel;
 use bails::push::TopicOf;
 use bails::{
     AjaxAnswerContext, AjaxRequestListener, AjaxResponse, App, AppBuilder, Component, ComponentExt, ComponentPath,
-    Container, Label, Link, Mode, Page, PageContext, Result, template,
+    Container, Handle, Label, Link, Mode, Page, PageContext, Result, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
+const FEEDBACK: Handle = Handle::new();
+const NEWS_HANDLE: Handle = Handle::new();
 
 const NEWS: TopicOf<()> = TopicOf::new("news");
 
@@ -44,20 +48,20 @@ impl Page for ListenedPage {
 
     fn build(_basket: &Basket) -> Box<dyn Component<Basket>> {
         Box::new(ListenedView {
-            feedback: FeedbackPanel::new(),
-            count: Label::new(|basket: &Basket| basket.count).with_markup_id(),
+            feedback: FeedbackPanel::new().handle(FEEDBACK),
+            count: Label::new(|basket: &Basket| basket.count).handle(COUNT),
             news: Container::new(listened_view::News {
                 heard: Label::new(|basket: &Basket| basket.heard),
             })
             .on_topic(NEWS, |basket: &mut Basket, cx, ()| {
                 basket.heard += 1;
-                cx.add("news");
+                cx.add(&NEWS_HANDLE);
             })
-            .with_markup_id(),
+            .handle(NEWS_HANDLE),
             add: Link::new(|basket: &mut Basket, cx| {
                 basket.count += 1;
                 cx.success("Added.");
-                cx.add("count");
+                cx.add(&COUNT);
                 cx.call("highlight", Vec::new());
             })
             .ajax_call_listener("confirm-add")
@@ -69,7 +73,7 @@ impl Page for ListenedPage {
             }),
             away: Link::new(|basket: &mut Basket, cx| {
                 basket.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
                 cx.redirect::<UnlistenedPage>(()).expect("the page is mounted");
             }),
             // Adds nothing: the browser loads the page's new version.
@@ -91,10 +95,10 @@ impl Page for UnlistenedPage {
 
     fn build(_count: &u32) -> Box<dyn Component<u32>> {
         Box::new(UnlistenedView {
-            count: Label::new(|count: &u32| *count).with_markup_id(),
+            count: Label::new(|count: &u32| *count).handle(COUNT),
             more: Link::new(|count: &mut u32, cx| {
                 *count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
         })
     }
@@ -143,7 +147,7 @@ impl AjaxRequestListener for Feedback {
             cx.event(),
             cx.path()
         ));
-        cx.add("feedback");
+        cx.add(&FEEDBACK);
     }
 
     fn on_after_respond(&self, cx: &AjaxAnswerContext<'_>, answer: &mut AjaxResponse) {
@@ -222,7 +226,7 @@ async fn a_page_without_the_component_a_listener_adds_leaves_it_out() {
         log.take(),
         [
             "before click to more on unlistened: updates [\"count\"], messages [], count Some(1)",
-            "second sees [\"count\", \"feedback\"]",
+            "second sees [\"count\"]",
             "after click: updates [\"bails-count\"], calls [\"second\"]",
         ]
     );

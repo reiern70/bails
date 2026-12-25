@@ -20,8 +20,8 @@ use bails::push::{PUSH_EVENT, Push, TOPIC_FIELD, TopicOf};
 use bails::state::SESSION_COOKIE;
 use bails::{
     AjaxAnswerContext, Answer, App, AppBuilder, BoxFuture, Component, ComponentExt, Container, DataPage, ErrorPage,
-    Label, Link, Loaded, Markup, Mode, Page, PageContext, Params, RenderContext, Resource, ResourceContext, Result,
-    template,
+    Handle, Label, Link, Loaded, Markup, Mode, Page, PageContext, Params, RenderContext, Resource, ResourceContext,
+    Result, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
@@ -31,6 +31,8 @@ use serde_json::json;
 use tracing::field::{self, Field};
 use tracing::span;
 use tracing::{Event, Level, Metadata};
+
+const COUNT: Handle = Handle::new();
 
 const NEWS: TopicOf<()> = TopicOf::new("news");
 
@@ -88,7 +90,7 @@ impl Page for PanicsPage {
             panic!("the page failed to build: {why}");
         }
         Box::new(PanicsView {
-            count: Label::new(|tally: &Tally| tally.count).with_markup_id(),
+            count: Label::new(|tally: &Tally| tally.count).handle(COUNT),
             news: Container::new(panics_view::News {
                 heard: Label::new(|tally: &Tally| tally.heard),
             })
@@ -99,7 +101,7 @@ impl Page for PanicsPage {
             files: Files,
             more: Link::new(|tally: &mut Tally, cx| {
                 tally.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             boom: Link::new(|tally: &mut Tally, cx| {
                 tally.count += 100;
@@ -114,12 +116,12 @@ impl Page for PanicsPage {
             who: Link::new(|tally: &mut Tally, cx| {
                 cx.session::<Visit>().expect("the session").user = Some("ana".into());
                 tally.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             // The application's listener panics for its answers.
             listened: Link::new(|tally: &mut Tally, cx| {
                 tally.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             form: Form::new(panics_view::Form {
                 text: TextField::new(lens!(Tally => text)),

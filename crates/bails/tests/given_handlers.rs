@@ -10,13 +10,16 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use bails::{
     Answer, App, BoxFuture, Button, Child, Component, ComponentExt, Container, DataPage, Event, EventContext, Form,
-    Given, Label, Link, Loaded, Markup, Mode, Page, PageContext, RenderContext, ResourceContext, Result, TextField,
-    WithChildren, lens, template,
+    Given, Handle, Label, Link, Loaded, Markup, Mode, Page, PageContext, RenderContext, ResourceContext, Result,
+    TextField, WithChildren, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+const LOG: Handle = Handle::new();
+const OUTER_INNER_SHOWN: Handle = Handle::new();
 
 #[template("templates/given_handlers.html")]
 struct DeskView;
@@ -134,7 +137,7 @@ fn given(cx: &EventContext<'_>) -> String {
 /// Notes what the handler `what` read, and has the log shown again.
 fn read(desk: &mut Desk, cx: &mut EventContext<'_>, what: &str) {
     desk.read.push(format!("{what}: {}", given(cx)));
-    cx.add("log");
+    cx.add(&LOG);
 }
 
 /// A link that notes what its handler reads, as `what`.
@@ -161,9 +164,10 @@ fn view() -> impl Component<Desk> {
                             read(desk, cx, "before");
                             desk.metric = !desk.metric;
                             read(desk, cx, "after");
-                            cx.add("outer:inner:shown");
+                            cx.add(&OUTER_INNER_SHOWN);
                         }),
-                        shown: Label::new(|desk: &Desk| if desk.metric { "mm" } else { "in" }).with_markup_id(),
+                        shown: Label::new(|desk: &Desk| if desk.metric { "mm" } else { "in" })
+                            .handle(OUTER_INNER_SHOWN),
                         typed: TextField::new(lens!(Desk => typed))
                             .on_update("change", |desk: &mut Desk, cx| read(desk, cx, "typed")),
                         form: Form::new(inner::Form {
@@ -227,7 +231,7 @@ fn view() -> impl Component<Desk> {
             cx.keep_page();
         }),
         run: Label::new(|desk: &Desk| desk.run),
-        log: Label::new(|desk: &Desk| desk.read.join(" | ")).with_markup_id(),
+        log: Label::new(|desk: &Desk| desk.read.join(" | ")).handle(LOG),
     }
 }
 
@@ -495,7 +499,7 @@ impl DataPage for ShelfPage {
                     page.read.push(format!("weigh: {unit}"));
                 }),
             })),
-            log: Label::new(|page: &Weighed| page.read.join(" | ")),
+            log: Label::new(|page: &Weighed| page.read.join(" | ")).handle(LOG),
         })
     }
 }

@@ -9,12 +9,14 @@ use antilia_widgets::{
 };
 use axum::Router;
 use bails::text::Texts;
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_path};
 use serde::{Deserialize, Serialize};
 
 use crate::no_client::text_of;
+
+const SAID: Handle = Handle::new();
 
 #[template("editor_sends.html")]
 struct SendsView;
@@ -46,7 +48,7 @@ impl Page for SendsPage {
                     ..CodeEditorOptions::default()
                 })
                 .saved(lens!(Sending => saved))
-                .on_blur(|_: &mut Sending, cx| cx.add("said")),
+                .on_blur(|_: &mut Sending, cx| cx.add(&SAID)),
             rich: RichTextEditor::new(lens!(Sending => rich), lens!(Sending => state))
                 .options(RichTextEditorOptions {
                     sends: EditorSends {
@@ -58,8 +60,8 @@ impl Page for SendsPage {
                     },
                     ..RichTextEditorOptions::default()
                 })
-                .on_change(|_: &mut Sending, cx| cx.add("said")),
-            said: Label::new(|state: &Sending| format!("{}|{}", state.code, state.rich)).with_markup_id(),
+                .on_change(|_: &mut Sending, cx| cx.add(&SAID)),
+            said: Label::new(|state: &Sending| format!("{}|{}", state.code, state.rich)).handle(SAID),
         })
     }
 }

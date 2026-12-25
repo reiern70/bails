@@ -5,11 +5,15 @@
 use std::sync::Mutex;
 
 use bails::push::{Push, TopicOf};
-use bails::{App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, RepeatingView, Result};
+use bails::{
+    App, Component, ComponentExt, Container, Handle, Label, Link, Mode, Page, PageContext, RepeatingView, Result,
+};
 use bails::{current, template};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const PANEL: Handle = Handle::new();
 
 const NEWS: TopicOf<()> = TopicOf::new("news");
 
@@ -64,10 +68,10 @@ impl Page for TargetPage {
             panel: Container::new(target_view::Panel {
                 slot: RepeatingView::new().child(id, shown),
             })
-            .with_markup_id(),
+            .handle(PANEL),
             swap: Link::new(|counter: &mut Counter, cx| {
                 counter.second = !counter.second;
-                cx.add("panel");
+                cx.add(&PANEL);
             }),
             pushed: Label::new(|counter: &Counter| counter.pushed)
                 .on_topic(NEWS, |counter: &mut Counter, _cx, ()| {

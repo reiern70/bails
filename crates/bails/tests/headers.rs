@@ -13,8 +13,8 @@ use bails::headers::{Framing, Hsts, OpenerPolicy, ReferrerPolicy, SecurityHeader
 use bails::push::{PUSH_ATTRIBUTE, PUSH_PATH, TOKEN_PARAM, TopicOf};
 use bails::socket::{COOKIE_PATH, SOCKET_PATH, Upgrades};
 use bails::{
-    Answer, App, AppBuilder, Component, ComponentExt, Label, Link, Page, PageContext, Resource, ResourceContext,
-    Result, template,
+    Answer, App, AppBuilder, Component, ComponentExt, Handle, Label, Link, Page, PageContext, Resource,
+    ResourceContext, Result, template,
 };
 use bytes::Bytes;
 use http::header::{
@@ -26,6 +26,8 @@ use http::{HeaderMap, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const COUNT: Handle = Handle::new();
 
 const NEWS: TopicOf<()> = TopicOf::new("news");
 
@@ -59,10 +61,10 @@ impl Page for CounterPage {
                 .with_resource("total", |_params, counter: &mut Counter, _cx| {
                     Answer::json(&counter.count)
                 })
-                .with_markup_id(),
+                .handle(COUNT),
             increment: Link::new(|counter: &mut Counter, cx| {
                 counter.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
         })
     }

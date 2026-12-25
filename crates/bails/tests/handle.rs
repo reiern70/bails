@@ -8,6 +8,8 @@ use bails::{
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 
+const NAMES: Handle = Handle::new();
+
 #[template("templates/handled.html")]
 struct HandledView;
 
@@ -165,10 +167,10 @@ impl Page for NamingPage {
         let twice = Handle::new();
         let in_row = Handle::new();
         Box::new(NamingView {
-            top: Link::new(|_: &mut Counts, cx| cx.add("names")).handle(top),
+            top: Link::new(|_: &mut Counts, cx| cx.add(&NAMES)).handle(top),
             first: Label::new(|_: &Counts| "").handle(twice),
             second: Label::new(|_: &Counts| "").handle(twice),
-            names: Names(vec![top, twice, Handle::new()]),
+            names: Names(vec![top, twice, Handle::new()]).handle(NAMES),
             rows: ListView::new(
                 |_: &Counts| vec![1_u64, 2],
                 move |_key: u64| naming_view::Rows {

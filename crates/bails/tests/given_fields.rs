@@ -5,11 +5,15 @@
 
 use bails::form::{Converter, Field, FieldPanel, FormPart, Range, ValidationError, Validator};
 use bails::{
-    App, BoxFuture, Child, Component, ComponentExt, Container, DataPage, FeedbackPanel, Form, Given, InState, Label,
-    Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, TextArea, TextField, WithChildren, lens, template,
+    App, BoxFuture, Child, Component, ComponentExt, Container, DataPage, FeedbackPanel, Form, Given, Handle, InState,
+    Label, Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, TextArea, TextField, WithChildren, lens,
+    template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const AROUND_FORM: Handle = Handle::new();
+const LOG: Handle = Handle::new();
 
 #[template("templates/given_fields.html")]
 struct SheetView;
@@ -145,10 +149,10 @@ fn view() -> impl Component<Sheet> {
                 form: Form::new(around::Form {
                     unit: TextField::new(lens!(Sheet => unit)),
                     length: Length(|sheet: &mut Sheet| &mut sheet.length)
-                        .on_update("change", |_: &mut Sheet, cx| cx.add("log")),
+                        .on_update("change", |_: &mut Sheet, cx| cx.add(&LOG)),
                     count: TextField::new(lens!(Sheet => count))
                         .validator(WithinLimit)
-                        .on_update("change", |_: &mut Sheet, cx| cx.add("log")),
+                        .on_update("change", |_: &mut Sheet, cx| cx.add(&LOG)),
                     near: Giving {
                         give: |_: &Sheet, given| given.give(Unit(7)),
                         inner: Container::new(form::Near {
@@ -162,10 +166,11 @@ fn view() -> impl Component<Sheet> {
                     },
                     feedback: FeedbackPanel::new(),
                 })
-                .validating(|_: &mut Sheet, cx| cx.add("around:form")),
+                .validating(|_: &mut Sheet, cx| cx.add(&AROUND_FORM))
+                .handle(AROUND_FORM),
             }),
         },
-        outside: Length(|sheet: &mut Sheet| &mut sheet.outside).on_update("change", |_: &mut Sheet, cx| cx.add("log")),
+        outside: Length(|sheet: &mut Sheet| &mut sheet.outside).on_update("change", |_: &mut Sheet, cx| cx.add(&LOG)),
         log: Label::new(|sheet: &Sheet| {
             let Sheet {
                 unit,
@@ -178,7 +183,7 @@ fn view() -> impl Component<Sheet> {
             } = sheet;
             format!("{unit} {length} {count} {near} {size} {own} {outside}")
         })
-        .with_markup_id(),
+        .handle(LOG),
     }
 }
 
@@ -345,14 +350,15 @@ fn board_view() -> impl Component<Board> {
                     feedback: FeedbackPanel::new(),
                 })
                 .validator(FormWithinLimit(|board| board.width, "width"))
-                .validating(|_: &mut Board, cx| cx.add("around:form"))
+                .validating(|_: &mut Board, cx| cx.add(&AROUND_FORM))
                 .on_submit(|_: &mut Board, cx| {
-                    cx.add("around:form");
-                    cx.add("log");
-                }),
+                    cx.add(&AROUND_FORM);
+                    cx.add(&LOG);
+                })
+                .handle(AROUND_FORM),
             }),
         },
-        log: Label::new(|board: &Board| format!("{} {} {}", board.width, board.note, board.height)).with_markup_id(),
+        log: Label::new(|board: &Board| format!("{} {} {}", board.width, board.note, board.height)).handle(LOG),
     }
 }
 

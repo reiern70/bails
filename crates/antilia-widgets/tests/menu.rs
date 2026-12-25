@@ -12,10 +12,16 @@ use std::collections::BTreeSet;
 use antilia_widgets::menu::{Design, Orientation};
 use antilia_widgets::{Look, LookExt, Menu, MenuIcon, MenuItem, StateItem, WidgetTextsExt, WidgetsExt, font_awesome};
 use bails::{
-    App, AppBuilder, Component, ComponentExt, Container, Label, Mode, Page, PageContext, Result, Texts, template,
+    App, AppBuilder, Component, ComponentExt, Container, Handle, Label, Mode, Page, PageContext, Result, Texts,
+    template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const MENU: Handle = Handle::new();
+const NOTE: Handle = Handle::new();
+const OPEN: Handle = Handle::new();
+const SAVED: Handle = Handle::new();
 
 const TEXTS: &str = "
 home = Home
@@ -110,7 +116,7 @@ fn notes_view(menu: Menu<Notes>) -> Box<dyn Component<Notes>> {
     let export = |format: &'static str| {
         MenuItem::event(format, move |notes: &mut Notes, cx| {
             notes.exported.push(format.to_owned());
-            cx.add("note");
+            cx.add(&NOTE);
         })
     };
     Box::new(NotesView {
@@ -122,14 +128,14 @@ fn notes_view(menu: Menu<Notes>) -> Box<dyn Component<Notes>> {
                     MenuItem::event("new", |notes: &mut Notes, cx| {
                         notes.note = "New note".into();
                         notes.saved = false;
-                        cx.add("note");
-                        cx.add("saved");
-                        cx.add("menu");
+                        cx.add(&NOTE);
+                        cx.add(&SAVED);
+                        cx.add(&MENU);
                     }),
                     // Saving does not update the menu: it shows «Save» enabled until the page renders it again.
                     MenuItem::event("save", |notes: &mut Notes, cx| {
                         notes.saved = true;
-                        cx.add("saved");
+                        cx.add(&SAVED);
                     })
                     .enabled_when(|notes: &Notes| !notes.saved),
                     MenuItem::separator(),
@@ -142,10 +148,10 @@ fn notes_view(menu: Menu<Notes>) -> Box<dyn Component<Notes>> {
                     "admin",
                     [
                         MenuItem::link("users", "/users"),
-                        MenuItem::event("purge", |_: &mut Notes, cx| cx.add("note")),
+                        MenuItem::event("purge", |_: &mut Notes, cx| cx.add(&NOTE)),
                         MenuItem::event("demote", |notes: &mut Notes, cx| {
                             notes.admin = false;
-                            cx.add("menu");
+                            cx.add(&MENU);
                         }),
                     ],
                 )
@@ -154,11 +160,12 @@ fn notes_view(menu: Menu<Notes>) -> Box<dyn Component<Notes>> {
             .item(
                 MenuItem::event("promote", |notes: &mut Notes, cx| {
                     notes.admin = true;
-                    cx.add("menu");
+                    cx.add(&MENU);
                 })
                 .visible_when(|notes: &Notes| !notes.admin),
             )
-            .item(MenuItem::link("help", "https://example.com/help").icon(MenuIcon::svg_trusted(HELP_ICON))),
+            .item(MenuItem::link("help", "https://example.com/help").icon(MenuIcon::svg_trusted(HELP_ICON)))
+            .handle(MENU),
         note: Label::new(|notes: &Notes| {
             if notes.exported.is_empty() {
                 notes.note.clone()
@@ -166,8 +173,8 @@ fn notes_view(menu: Menu<Notes>) -> Box<dyn Component<Notes>> {
                 format!("{} ({})", notes.note, notes.exported.join(", "))
             }
         })
-        .with_markup_id(),
-        saved: Label::new(|notes: &Notes| if notes.saved { "yes" } else { "no" }).with_markup_id(),
+        .handle(NOTE),
+        saved: Label::new(|notes: &Notes| if notes.saved { "yes" } else { "no" }).handle(SAVED),
         sections: Menu::new()
             .orientation(Orientation::Vertical)
             .design(Design::Pills)
@@ -199,7 +206,7 @@ fn notes_view(menu: Menu<Notes>) -> Box<dyn Component<Notes>> {
                     MenuItem::link("family", "/notes?tag=family").current_when(|notes: &Notes| notes.tag == "family"),
                 ],
             ))
-            .item(MenuItem::event("archive", |_: &mut Notes, cx| cx.add("note")))
+            .item(MenuItem::event("archive", |_: &mut Notes, cx| cx.add(&NOTE)))
             .enabled_when(|notes: &Notes| !notes.locked),
     })
 }
@@ -298,14 +305,14 @@ impl Page for NotebooksPage {
                             |books: &mut Notebooks, id, cx| {
                                 books.open = id.to_owned();
                                 books.books.retain(|(book, _)| book != "b2" || id != "b1");
-                                cx.add("open");
+                                cx.add(&OPEN);
                             },
                         )
                         .tooltip("notebook-tip")],
                     )
                     .label(|books: &Notebooks| format!("{} notebooks", books.books.len())),
                 ),
-            open: Label::new(|books: &Notebooks| books.open.clone()).with_markup_id(),
+            open: Label::new(|books: &Notebooks| books.open.clone()).handle(OPEN),
         })
     }
 }

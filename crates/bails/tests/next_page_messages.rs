@@ -4,9 +4,14 @@
 //! in the panels it updates.
 
 use bails::form::{FeedbackPanel, Level};
-use bails::{App, Component, EventContext, Link, Markup, Mode, Page, PageContext, RenderContext, Result, template};
+use bails::{
+    App, Component, ComponentExt, EventContext, Handle, Link, Markup, Mode, Page, PageContext, RenderContext, Result,
+    template,
+};
 use bails_test::Tester;
 use serde_json::json;
+
+const MESSAGES: Handle = Handle::new();
 
 #[template("templates/next_page_messages.html")]
 struct MessagesView;
@@ -53,12 +58,12 @@ impl Page for MessagesPage {
 
     fn build(_state: &()) -> Box<dyn Component<()>> {
         Box::new(MessagesView {
-            messages: FeedbackPanel::new(),
+            messages: FeedbackPanel::new().handle(MESSAGES),
             page_only: FeedbackPanel::new().without_next_page(),
             left: Left,
             save: Link::new(|_: &mut (), cx| {
                 cx.message_on_next_page(Level::Success, "Saved.");
-                cx.add("messages");
+                cx.add(&MESSAGES);
             }),
             quiet: Link::new(|_: &mut (), cx| {
                 cx.info("Of this page.");

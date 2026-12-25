@@ -10,8 +10,8 @@ use antilia_widgets::tabs::{Closing, Design, Orientation, TabsAt};
 use antilia_widgets::{Tabs, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::{
-    App, Component, ComponentExt, Container, Label, Link, ListView, Mode, Page, PageContext, Result, Texts, lens,
-    template,
+    App, Component, ComponentExt, Container, Handle, Label, Link, ListView, Mode, Page, PageContext, Result, Texts,
+    lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
@@ -20,6 +20,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::Forgetful;
 use crate::markup_contract;
+
+const TABS: Handle = Handle::new();
+const TABS_BILLING_PLAN: Handle = Handle::new();
 
 /// The JavaScript expression of the element of the panel of tab `key`.
 fn panel(key: &str) -> String {
@@ -127,7 +130,7 @@ impl Page for RefusedPage {
                 refused.hidden = true;
                 cx.keep_page();
             }),
-            again: Link::new(|_: &mut Refused, cx| cx.add("tabs")),
+            again: Link::new(|_: &mut Refused, cx| cx.add(&TABS)),
             tabs: Tabs::new("tab", lens!(Refused => tab))
                 .lazy()
                 .with_children(refused_view::Tabs {
@@ -141,7 +144,8 @@ impl Page for RefusedPage {
                     history: Container::new(refused_view::tabs::History {
                         visits: Label::new(|_: &Refused| 3),
                     }),
-                }),
+                })
+                .handle(TABS),
         })
     }
 }
@@ -459,10 +463,10 @@ impl Page for SettingsPage {
                     name: Label::new(|_: &Settings| "Ana"),
                 }),
                 billing: Container::new(settings_view::tabs::Billing {
-                    plan: Label::new(|settings: &Settings| settings.plan.clone()).with_markup_id(),
+                    plan: Label::new(|settings: &Settings| settings.plan.clone()).handle(TABS_BILLING_PLAN),
                     upgrade: Link::new(|settings: &mut Settings, cx| {
                         settings.plan = "Pro".into();
-                        cx.add("tabs:billing:plan");
+                        cx.add(&TABS_BILLING_PLAN);
                     }),
                 }),
             }),

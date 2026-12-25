@@ -10,14 +10,16 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use bails::{
-    App, Component, ComponentExt, Container, Label, Language, Link, Markup, Mode, Page, PageContext, RenderContext,
-    Result, Texts, template,
+    App, Component, ComponentExt, Container, Handle, Label, Language, Link, Markup, Mode, Page, PageContext,
+    RenderContext, Result, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
 use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Metadata, span};
+
+const FORM: Handle = Handle::new();
 
 const TEXTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/message_attributes");
 
@@ -67,14 +69,14 @@ impl Page for SearchPage {
                 query: Container::empty(),
                 go: Container::empty(),
             })
-            .with_markup_id(),
+            .handle(FORM),
             count: Label::new(|_: &Search| "3".to_owned()),
             filters: FiltersPanel {
                 kind: Container::empty(),
             },
             mine: Container::empty().set_attribute("title", |_: &Search| "Mine".to_owned()),
             own: OwnTitle,
-            refresh: Link::new(|_: &mut Search, cx| cx.add("form")),
+            refresh: Link::new(|_: &mut Search, cx| cx.add(&FORM)),
             english: Link::new(|_: &mut Search, cx| cx.set_language(Language::parse("en"))),
         })
     }

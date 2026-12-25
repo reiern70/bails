@@ -12,6 +12,9 @@ use bails::{
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 
+const DESKTOP_USERS: Handle = Handle::new();
+const TOLD: Handle = Handle::new();
+
 const DESKTOP: Handle = Handle::new();
 
 /// What no component carries.
@@ -75,13 +78,14 @@ impl Page for OfficePage {
                 })
                 .on_change(|office: &mut Office, cx| {
                     office.heard += 1;
-                    cx.add("told");
+                    cx.add(&TOLD);
                 })
                 .with_children(office_view::Desktop {
                     notes: Container::empty(),
                     users: Container::new(office_view::desktop::Users {
                         count: Label::new(|office: &Office| office.counted.to_string()),
-                    }),
+                    })
+                    .handle(DESKTOP_USERS),
                     help: Container::empty(),
                     opened: ListView::new(
                         |office: &Office| {
@@ -135,7 +139,7 @@ impl Page for OfficePage {
                     windows.join("; ")
                 )
             })
-            .with_markup_id(),
+            .handle(TOLD),
             name: Container::empty().on("click", |office: &mut Office, cx| {
                 office.named = true;
                 DesktopAt::new("desktop").retitle(cx, "users");
@@ -161,7 +165,7 @@ impl Page for OfficePage {
             }),
             again: Container::empty().on("click", |office: &mut Office, cx| {
                 office.counted += 1;
-                cx.add("desktop:users");
+                cx.add(&DESKTOP_USERS);
             }),
         })
     }

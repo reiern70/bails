@@ -902,8 +902,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         }
         cx.keep_page();
         if !self.json {
-            let path = cx.path().to_string();
-            cx.add(path);
+            cx.add_self();
         }
         if name == SELECT_EVENT
             && let Some(handler) = &self.on_select
@@ -926,8 +925,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
             .ok_or_else(|| Error::new(ErrorKind::Internal, "the state of the tree grid is not there"))?
             .sort_by(key);
         cx.keep_page();
-        let path = cx.path().to_string();
-        cx.add(path);
+        cx.add_self();
         Ok(())
     }
 

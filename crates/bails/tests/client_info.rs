@@ -4,10 +4,15 @@
 
 use bails::ajax::Call;
 use bails::client_info::{CLIENT_INFO_EVENT, ClientInfo, Size};
-use bails::{AjaxAnswerContext, App, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{
+    AjaxAnswerContext, App, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Result, template,
+};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const COUNT: Handle = Handle::new();
+const ZONE: Handle = Handle::new();
 
 #[template("templates/client_info.html")]
 struct ClientInfoView;
@@ -38,18 +43,20 @@ impl Page for VisitPage {
 
     fn build(_visit: &Visit) -> Box<dyn Component<Visit>> {
         Box::new(ClientInfoView {
-            zone: Label::new(|visit: &Visit| visit.zone.clone()).on_client_info(|visit: &mut Visit, cx| {
-                visit.zone = cx.client_info().map(|client| summary(&client)).unwrap_or_default();
-                cx.add("zone");
-            }),
+            zone: Label::new(|visit: &Visit| visit.zone.clone())
+                .on_client_info(|visit: &mut Visit, cx| {
+                    visit.zone = cx.client_info().map(|client| summary(&client)).unwrap_or_default();
+                    cx.add(&ZONE);
+                })
+                .handle(ZONE),
             told: Label::new(|visit: &Visit| visit.told.clone()),
-            count: Label::new(|visit: &Visit| visit.count).with_markup_id(),
+            count: Label::new(|visit: &Visit| visit.count).handle(COUNT),
             save: Link::new(|visit: &mut Visit, cx| {
                 visit.count += 1;
                 cx.call("highlight", vec![json!("count")]);
                 cx.prepend_call("remember", vec![json!(visit.count)]);
                 cx.prepend_call("fade", vec![]);
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             login: Link::new(|_: &mut Visit, cx| cx.renew_session()),
             logout: Link::new(|_: &mut Visit, cx| cx.end_session()),

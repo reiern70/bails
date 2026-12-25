@@ -69,7 +69,7 @@ impl DataPage for CreatePage {
                 .on_announce(|changed: &Changed<Product>, page: &mut View, cx| {
                     if let Changed::Added { key, record } = changed {
                         page.added = format!("{key} {}", record.name);
-                        cx.add(cx.path().clone());
+                        cx.add_self();
                     }
                 }),
             ask: Link::new(|_: &mut View, cx: &mut EventContext<'_>| cx.announce(Create::<Product>::new())),

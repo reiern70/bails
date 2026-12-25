@@ -5,13 +5,15 @@
 use bails::state::SESSION_COOKIE;
 use bails::stats::{RequestKind, RequestStats, StatsSnapshot};
 use bails::{
-    Answer, App, AppBuilder, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Resource, ResourceContext,
-    Result, template,
+    Answer, App, AppBuilder, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Resource,
+    ResourceContext, Result, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
 
 #[template("templates/stats_counter.html")]
 struct CounterView;
@@ -35,10 +37,10 @@ impl Page for CounterPage {
 
     fn build(_count: &Count) -> Box<dyn Component<Count>> {
         Box::new(CounterView {
-            count: Label::new(|count: &Count| count.0).with_markup_id(),
+            count: Label::new(|count: &Count| count.0).handle(COUNT),
             add: Link::new(|count: &mut Count, cx| {
                 count.0 += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             remember: Link::new(|_count: &mut Count, cx| {
                 let noted = cx
@@ -47,7 +49,7 @@ impl Page for CounterPage {
                 if let Err(error) = noted {
                     cx.fail(error);
                 }
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             leave: Link::new(|_count: &mut Count, cx| cx.end_session()),
         })

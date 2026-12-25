@@ -10,12 +10,15 @@ use bails::lifecycle::RequestListener;
 use bails::load::{Load, Loader};
 use bails::table::{DataTable, LinkColumn, PanelColumn, PropertyColumn, TableRows, TableState, TableTextsExt};
 use bails::{
-    AjaxAnswer, App, Button, Component, ComponentExt, ComponentPath, Constant, DataPage, Form, InState, Keyed, Label,
-    Link, Loaded, Mode, PageContext, Result, TextField, Texts, lens, template,
+    AjaxAnswer, App, Button, Component, ComponentExt, ComponentPath, Constant, DataPage, Form, Handle, InState, Keyed,
+    Label, Link, Loaded, Mode, PageContext, Result, TextField, Texts, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const HEARD: Handle = Handle::new();
+const ORDERS: Handle = Handle::new();
 
 #[derive(Clone)]
 struct Order {
@@ -140,7 +143,7 @@ fn table<const T: usize>() -> DataTable<View, Order, String> {
         .column(
             LinkColumn::new("open", |page: &mut View, order: &Order, cx| {
                 page.heard = format!("{} of {}", order.id, page.data().rows().len());
-                cx.add("heard");
+                cx.add(&HEARD);
             })
             .text("open"),
         );
@@ -197,13 +200,13 @@ impl<const T: usize> DataPage for OrdersPage<T> {
                 find: Button::new(|page: &mut View, cx| {
                     let text = page.text.clone();
                     page.orders.set_filter(text);
-                    cx.add("orders");
+                    cx.add(&ORDERS);
                 }),
             }),
             tell: Link::new(|_: &mut View, cx| cx.announce(Told)),
-            orders: table::<T>(),
+            orders: table::<T>().handle(ORDERS),
             heard: Label::new(InState(lens!(Shown => heard)))
-                .with_markup_id()
+                .handle(HEARD)
                 .on_announce(|_: &Told, page: &mut View, cx| {
                     page.heard = format!("heard {}", page.data().rows().len());
                     cx.add_self();

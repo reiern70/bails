@@ -2,12 +2,17 @@
 
 use bails::asset::Asset;
 use bails::{
-    App, AppBuilder, Component, ComponentExt, Label, Language, Link, Markup, Mode, Page, PageContext, RenderContext,
-    Result, Template, Texts, template,
+    App, AppBuilder, Component, ComponentExt, Handle, Label, Language, Link, Markup, Mode, Page, PageContext,
+    RenderContext, Result, Template, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
+const NOTE: Handle = Handle::new();
+const OFFER: Handle = Handle::new();
+const TOTAL: Handle = Handle::new();
 
 #[template("templates/languages/layout.html")]
 struct Layout;
@@ -44,15 +49,15 @@ impl Page for ShopPage {
             layout: Layout {
                 user: Label::new(|_: &Shop| "Ana"),
             },
-            count: Label::new(|shop: &Shop| shop.count.to_string()).with_markup_id(),
+            count: Label::new(|shop: &Shop| shop.count.to_string()).handle(COUNT),
             more: Link::new(|shop: &mut Shop, cx| {
                 shop.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             spanish: Link::new(|shop: &mut Shop, cx| {
                 shop.count += 1;
                 cx.set_language(Language::parse("es"));
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             card: Card { label: Flag },
             pick: shop_view::Item {
@@ -93,17 +98,17 @@ struct Quote {
 
 struct QuotePage;
 
-/// An offer whose link updates its note and its total, at `path`.
-fn offer(path: &'static str) -> impl Component<Quote> + 'static {
+/// An offer whose link updates its note and its total.
+fn offer() -> impl Component<Quote> + 'static {
     Offer {
-        note: Label::new(|quote: &Quote| quote.count.to_string()).with_markup_id(),
-        more: Link::new(move |quote: &mut Quote, cx| {
+        note: Label::new(|quote: &Quote| quote.count.to_string()).handle(NOTE),
+        more: Link::new(|quote: &mut Quote, cx| {
             quote.count += 1;
-            cx.add(format!("{path}:note"));
-            cx.add(format!("{path}:tally:total"));
+            cx.add(&NOTE);
+            cx.add(&TOTAL);
         }),
         tally: Tally {
-            total: Label::new(|quote: &Quote| quote.count.to_string()).with_markup_id(),
+            total: Label::new(|quote: &Quote| quote.count.to_string()).handle(TOTAL),
         },
     }
 }
@@ -121,11 +126,13 @@ impl Page for QuotePage {
 
     fn build(_quote: &Quote) -> Box<dyn Component<Quote>> {
         Box::new(QuoteView {
-            offer: offer("offer").language(|quote: &Quote| quote.customer.as_deref().and_then(Language::parse)),
-            plain: offer("plain"),
+            offer: offer()
+                .language(|quote: &Quote| quote.customer.as_deref().and_then(Language::parse))
+                .handle(OFFER),
+            plain: offer(),
             reset: Link::new(|quote: &mut Quote, cx| {
                 quote.customer = Some("en".to_owned());
-                cx.add("offer:tally:total");
+                cx.add_inside(&OFFER, "tally:total");
             }),
         })
     }
@@ -177,7 +184,10 @@ async fn a_request_takes_the_form_of_its_language() {
     english.start::<ShopPage>(()).await;
     english.assert_status(StatusCode::OK);
     english.assert_contains("<h1 class=\"shop-en\">The shop</h1>");
-    english.assert_contains("<p id=\"count-en\" bails:id=\"count\" bails:path=\"count\">0</p>");
+    english.assert_contains(&format!(
+        "<p id=\"count-en\" bails:id=\"count\" bails:path=\"count\" bails:handle=\"{}\">0</p>",
+        COUNT.name()
+    ));
     english.assert_contains("<nav class=\"menu\" bails:id=\"user\" bails:path=\"user\">Ana</nav>");
     english.assert_contains("<p class=\"card-en\">A card");
     english.assert_contains("<b class=\"item-en\" bails:id=\"name\" bails:path=\"pick:name\">tea</b>");
@@ -188,7 +198,10 @@ async fn a_request_takes_the_form_of_its_language() {
     spanish.start::<ShopPage>(()).await;
     spanish.assert_contains("<h1 class=\"shop-es\">La tienda</h1>");
     spanish.assert_contains("<small>Ofertas</small>");
-    spanish.assert_contains("<span id=\"count-es\" bails:id=\"count\" bails:path=\"count\">0</span>");
+    spanish.assert_contains(&format!(
+        "<span id=\"count-es\" bails:id=\"count\" bails:path=\"count\" bails:handle=\"{}\">0</span>",
+        COUNT.name()
+    ));
     spanish.assert_contains("<button type=\"button\"");
     spanish.assert_contains("<nav class=\"menu\" bails:id=\"user\"");
     spanish.assert_contains("<p class=\"card-es\">Una tarjeta");
@@ -260,9 +273,15 @@ async fn a_component_in_a_language_of_its_own_takes_the_forms_of_it_with_those_i
     english.assert_status(StatusCode::OK);
     english.assert_contains("<h2 class=\"offer-es\">Oferta</h2>");
     english.assert_contains("<i class=\"tally-es\">Total</i>");
-    english.assert_contains("<span id=\"total-es\" bails:id=\"total\" bails:path=\"offer:tally:total\">0</span>");
+    english.assert_contains(&format!(
+        "<span id=\"total-es\" bails:id=\"total\" bails:path=\"offer:tally:total\" bails:handle=\"{}\">0</span>",
+        TOTAL.name()
+    ));
     english.assert_contains("<h2 class=\"offer-en\">Offer</h2>");
-    english.assert_contains("<p id=\"total-en\" bails:id=\"total\" bails:path=\"plain:tally:total\">0</p>");
+    english.assert_contains(&format!(
+        "<p id=\"total-en\" bails:id=\"total\" bails:path=\"plain:tally:total\" bails:handle=\"{}\">0</p>",
+        TOTAL.name()
+    ));
 }
 
 #[tokio::test]

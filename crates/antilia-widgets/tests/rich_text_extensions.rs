@@ -7,9 +7,11 @@ use antilia_widgets::rich_text::{
 };
 use antilia_widgets::{RichTextFeature, RichTextPolicy, WidgetTextsExt};
 use bails::text::Texts;
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const HEARD: Handle = Handle::new();
 
 fn keys() -> RichTextExtension {
     RichTextExtension::new("kbd")
@@ -89,7 +91,7 @@ impl Page for ExtensionsPage {
                 })
                 .on_extension_event("outline", |articles: &mut Articles, cx, value: &serde_json::Value| {
                     articles.heard.push(value.to_string());
-                    cx.add("heard");
+                    cx.add(&HEARD);
                 }),
             notes: RichTextEditor::new(lens!(Articles => notes), lens!(Articles => notes_state)).options(
                 RichTextEditorOptions {
@@ -98,7 +100,7 @@ impl Page for ExtensionsPage {
                     ..RichTextEditorOptions::default()
                 },
             ),
-            heard: Label::new(|articles: &Articles| articles.heard.join(" | ")).with_markup_id(),
+            heard: Label::new(|articles: &Articles| articles.heard.join(" | ")).handle(HEARD),
         })
     }
 }

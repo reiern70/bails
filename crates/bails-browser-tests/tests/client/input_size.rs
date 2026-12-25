@@ -5,11 +5,16 @@
 use axum::Router;
 use bails::form::FeedbackPanel;
 use bails::{
-    App, Button, Component, ComponentExt, Form, Label, Mode, Page, PageContext, Result, TextField, lens, template,
+    App, Button, Component, ComponentExt, Form, Handle, Label, Mode, Page, PageContext, Result, TextField, lens,
+    template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
 use serde::{Deserialize, Serialize};
+
+const FORM: Handle = Handle::new();
+const MESSAGES: Handle = Handle::new();
+const SAVED: Handle = Handle::new();
 
 #[template("input_size.html")]
 struct InputSizeView;
@@ -34,7 +39,7 @@ impl Page for InputSizePage {
 
     fn build(_person: &Person) -> Box<dyn Component<Person>> {
         Box::new(InputSizeView {
-            messages: FeedbackPanel::new(),
+            messages: FeedbackPanel::new().handle(MESSAGES),
             form: Form::new(input_size_view::Form {
                 name: TextField::new(lens!(Person => name)).required(),
                 age: TextField::new(lens!(Person => age)),
@@ -42,16 +47,17 @@ impl Page for InputSizePage {
                 save: Button::new(|person: &mut Person, cx| {
                     person.saves += 1;
                     cx.success("Saved.");
-                    cx.add("messages");
-                    cx.add("saved");
+                    cx.add(&MESSAGES);
+                    cx.add(&SAVED);
                 })
                 .with_markup_id(),
             })
             .on_error(|_: &mut Person, cx| {
-                cx.add("form");
-                cx.add("messages");
-            }),
-            saved: Label::new(|person: &Person| format!("Saved {} times.", person.saves)).with_markup_id(),
+                cx.add(&FORM);
+                cx.add(&MESSAGES);
+            })
+            .handle(FORM),
+            saved: Label::new(|person: &Person| format!("Saved {} times.", person.saves)).handle(SAVED),
         })
     }
 }

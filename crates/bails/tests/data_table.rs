@@ -10,8 +10,8 @@ use bails::table::{
     DataTable, LinkColumn, PanelColumn, PropertyColumn, TableRows, TableState, TableTextsExt, TextFilter, Toolbar,
 };
 use bails::{
-    App, Component, ComponentExt, Constant, DataPage, Error, ErrorKind, Form, InState, Keyed, Label, Loaded, Mode,
-    PageContext, Result, Texts, lens, template,
+    App, Component, ComponentExt, Constant, DataPage, Error, ErrorKind, Form, Handle, InState, Keyed, Label, Loaded,
+    Mode, PageContext, Result, Texts, lens, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
@@ -20,6 +20,8 @@ use http::{Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const GREETED: Handle = Handle::new();
 
 // The database: a thousand people in four cities.
 
@@ -163,7 +165,7 @@ impl DataPage for DirectoryPage {
             .column(
                 LinkColumn::new("greet", |page: &mut View, person: &Person, cx| {
                     page.greeted = Some(person.name.clone());
-                    cx.add("greeted");
+                    cx.add(&GREETED);
                 })
                 .text("hello")
                 .filter_buttons(),
@@ -171,7 +173,7 @@ impl DataPage for DirectoryPage {
             .top_toolbars([Toolbar::Navigation, Toolbar::Headers, Toolbar::Filters]);
         Box::new(DirectoryView {
             form: Form::new(directory_view::Form { people }),
-            greeted: Label::new(InState(lens!(Directory => greeted?))).with_markup_id(),
+            greeted: Label::new(InState(lens!(Directory => greeted?))).handle(GREETED),
         })
     }
 }

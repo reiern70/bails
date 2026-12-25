@@ -2,12 +2,14 @@
 
 use antilia_widgets::{Breadcrumb, Crumb, WidgetTextsExt, WidgetsExt};
 use bails::head::HeadItem;
-use bails::{App, AppBuilder, Component, ComponentExt, Mode, Page, PageContext, Result, Texts, template};
+use bails::{App, AppBuilder, Component, ComponentExt, Handle, Mode, Page, PageContext, Result, Texts, template};
 use bails_test::Tester;
 use http::StatusCode;
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+const TRAIL: Handle = Handle::new();
 
 const OPENING: &str = r#"<script type="application/ld+json""#;
 
@@ -51,12 +53,16 @@ impl<const STATELESS: bool> Page for TrailPage<STATELESS> {
         let trail = Breadcrumb::new(crumbs).max_items(2).structured_data();
         Box::new(TrailView {
             trail: if STATELESS {
-                Box::new(trail) as Box<dyn Component<Trail>>
+                Box::new(trail.handle(TRAIL)) as Box<dyn Component<Trail>>
             } else {
-                Box::new(trail.on_crumb(|trail: &mut Trail, _, cx| {
-                    trail.kind = "links".to_owned();
-                    cx.add("trail");
-                }))
+                Box::new(
+                    trail
+                        .on_crumb(|trail: &mut Trail, _, cx| {
+                            trail.kind = "links".to_owned();
+                            cx.add(&TRAIL);
+                        })
+                        .handle(TRAIL),
+                )
             },
             plain: Breadcrumb::new(crumbs).enabled_when(|_: &Trail| false),
         })

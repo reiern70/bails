@@ -16,12 +16,15 @@ use bails::data::{Identifiable, InRequest, MemoryCrud, Versioned};
 use bails::form::ValidationError;
 use bails::table::TableTextsExt;
 use bails::{
-    App, Button, Component, ComponentExt, Container, DataPage, EventContext, Form, InState, Label, Link, Loaded, Mode,
-    PageContext, Result, TextField, Texts, lens, template,
+    App, Button, Component, ComponentExt, Container, DataPage, EventContext, Form, Handle, InState, Label, Link,
+    Loaded, Mode, PageContext, Result, TextField, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const CHANGES: Handle = Handle::new();
+const SENT: Handle = Handle::new();
 
 // The shop: 25 products, the 13th of which the users may not see.
 
@@ -113,7 +116,7 @@ fn crud_built(
 ) -> Box<dyn Component<View>> {
     let mut shop = ShopView {
         notifications: Notifications::new(),
-        changes: Label::new(|page: &View| page.changes.join("; ")).with_markup_id(),
+        changes: Label::new(|page: &View| page.changes.join("; ")).handle(CHANGES),
         suggest: Link::new(|_: &mut View, cx| cx.announce(Suggest)),
         products: Crud::new(PRODUCTS, InState(lens!(Shop => products)), |page: &View| {
             &page.data().products
@@ -134,7 +137,7 @@ fn crud_built(
                 name: TextField::new(lens!(Product => name)).required().on_announce(
                     |_: &Suggest, product: &mut Product, cx| {
                         product.name = format!("Suggested for {}", product.id);
-                        cx.add(cx.path().clone());
+                        cx.add_self();
                     },
                 ),
                 price: TextField::new(lens!(Product => price)),
@@ -148,7 +151,7 @@ fn crud_built(
         .on_search(|page: &mut View, cx| {
             let found = format!("searched {}", page.products.table().filter());
             page.changes.push(found);
-            cx.add("changes");
+            cx.add(&CHANGES);
         }),
     };
     if let Some(permits) = permits {
@@ -195,7 +198,7 @@ fn crud_built(
             Changed::Deleted { key } => format!("deleted {key}"),
             _ => return,
         });
-        cx.add("changes");
+        cx.add(&CHANGES);
     }))
 }
 
@@ -461,10 +464,10 @@ impl DataPage for ShopInFormPage {
                 }),
                 send: Button::new(|page: &mut OrderView, cx: &mut EventContext<'_>| {
                     page.sent = Some(page.note.clone());
-                    cx.add("sent");
+                    cx.add(&SENT);
                 }),
             }),
-            sent: Label::new(|page: &OrderView| page.sent.clone().unwrap_or_default()).with_markup_id(),
+            sent: Label::new(|page: &OrderView| page.sent.clone().unwrap_or_default()).handle(SENT),
         })
     }
 }

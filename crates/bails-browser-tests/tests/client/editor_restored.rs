@@ -8,12 +8,16 @@ use antilia_widgets::{
 };
 use axum::Router;
 use bails::text::Texts;
-use bails::{App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, lens, template};
+use bails::{
+    App, Component, ComponentExt, Container, Handle, Label, Link, Mode, Page, PageContext, Result, lens, template,
+};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_path};
 use serde::{Deserialize, Serialize};
 
 use crate::no_client::text_of;
+
+const SAID: Handle = Handle::new();
 
 #[template("editor_restored.html")]
 struct RestoredView;
@@ -59,23 +63,22 @@ impl Page for RestoredPage {
                     notes: Container::new(restored_view::desktop::Notes {
                         saved: CodeEditor::new(lens!(Restored => code), lens!(Restored => view))
                             .saved(lens!(Restored => saved))
-                            .on_change(|_: &mut Restored, cx| cx.add("said")),
+                            .on_change(|_: &mut Restored, cx| cx.add(&SAID)),
                         plain: CodeEditor::new(lens!(Restored => plain), lens!(Restored => plain_view))
-                            .on_change(|_: &mut Restored, cx| cx.add("said")),
+                            .on_change(|_: &mut Restored, cx| cx.add(&SAID)),
                         rich: RichTextEditor::new(lens!(Restored => rich), lens!(Restored => state))
                             .saved(lens!(Restored => rich_saved))
                             .on_save(|state: &mut Restored, cx| {
                                 state.rich_saved.clone_from(&state.rich);
                                 RichTextEditorAt::new("desktop:notes:rich").saved(cx, &state.rich_saved);
                             })
-                            .on_change(|_: &mut Restored, cx| cx.add("said")),
+                            .on_change(|_: &mut Restored, cx| cx.add(&SAID)),
                     }),
                 }),
             open: Link::new(|state: &mut Restored, cx| {
                 DesktopAt::new("desktop").activate(cx, &mut state.desktop, "notes");
             }),
-            said: Label::new(|state: &Restored| format!("{}|{}|{}", state.code, state.plain, state.rich))
-                .with_markup_id(),
+            said: Label::new(|state: &Restored| format!("{}|{}|{}", state.code, state.plain, state.rich)).handle(SAID),
         })
     }
 }

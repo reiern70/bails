@@ -9,11 +9,13 @@ use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query};
 use bails::table::TableTextsExt;
 use bails::{
-    App, Component, ComponentExt, DataPage, InState, Keyed, Label, Link, Loaded, Mode, PageContext, Result, Texts,
-    lens, template,
+    App, Component, ComponentExt, DataPage, Handle, InState, Keyed, Label, Link, Loaded, Mode, PageContext, Result,
+    Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const EDITED: Handle = Handle::new();
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Person {
@@ -91,7 +93,7 @@ fn name_cell(person: &Person) -> impl Component<View> + use<> {
     CellName {
         edit: Link::new(move |page: &mut View, cx| {
             page.edited = Some(format!("{id}"));
-            cx.add("edited");
+            cx.add(&EDITED);
         }),
         name: Label::new(move |_: &View| name.clone()),
     }
@@ -137,7 +139,7 @@ impl<const SHOWN: bool, const JSON: bool, const INFINITE: bool> DataPage for Cel
             } else {
                 table.component_cells("name", name_cell)
             },
-            edited: Label::new(InState(lens!(Shown => edited?))).with_markup_id(),
+            edited: Label::new(InState(lens!(Shown => edited?))).handle(EDITED),
         })
     }
 }

@@ -1,10 +1,14 @@
 //! An element the state renames or leaves out (#1141).
 
 use bails::{
-    App, Component, ComponentExt, Container, Label, Link, ListView, Mode, Page, PageContext, Result, template,
+    App, Component, ComponentExt, Container, Handle, Label, Link, ListView, Mode, Page, PageContext, Result, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const MORE: Handle = Handle::new();
+const NEXT: Handle = Handle::new();
+const TITLE: Handle = Handle::new();
 
 #[template("templates/element_shapes.html")]
 struct ShapesView;
@@ -32,19 +36,19 @@ impl Page for ShapesPage {
         Box::new(ShapesView {
             title: Label::new(|shapes: &Shapes| format!("<{}>", shapes.level))
                 .element_name(|shapes: &Shapes| (shapes.level == 3).then_some("h3"))
-                .with_markup_id(),
+                .handle(TITLE),
             next: Container::empty()
                 .element_name(|shapes: &Shapes| if shapes.last { "span" } else { "a" })
-                .with_markup_id(),
+                .handle(NEXT),
             more: Link::new(|shapes: &mut Shapes, cx| {
                 shapes.level = 3;
                 shapes.last = true;
-                cx.add("title");
-                cx.add("next");
-                cx.add("more");
+                cx.add(&TITLE);
+                cx.add(&NEXT);
+                cx.add(&MORE);
             })
             .element_name(|shapes: &Shapes| shapes.last.then_some("button"))
-            .with_markup_id(),
+            .handle(MORE),
             rows: ListView::new(
                 |_: &Shapes| vec![1, 2],
                 |_: i32| shapes_view::Rows {

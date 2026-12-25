@@ -7,8 +7,8 @@
 
 use bails::ajax::{AJAX_HEADER, AjaxResponse, DownloadMode};
 use bails::{
-    Answer, App, ComponentExt, Container, DataPage, Download, Error, ErrorKind, Label, Link, Loaded, Mode, PageContext,
-    Resource, ResourceContext, Result, template,
+    Answer, App, ComponentExt, Container, DataPage, Download, Error, ErrorKind, Handle, Label, Link, Loaded, Mode,
+    PageContext, Resource, ResourceContext, Result, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
@@ -17,6 +17,8 @@ use http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const OUTCOME: Handle = Handle::new();
 
 // The page.
 
@@ -45,11 +47,11 @@ fn export(mode: DownloadMode) -> impl bails::Component<View> {
     })
     .on_downloaded(|page: &mut View, cx| {
         page.outcome = "done".into();
-        cx.add("outcome");
+        cx.add(&OUTCOME);
     })
     .on_download_failed(|page: &mut View, cx, failure| {
         page.outcome = format!("failed {} {}", failure.status(), failure.text());
-        cx.add("outcome");
+        cx.add(&OUTCOME);
     })
 }
 
@@ -132,7 +134,7 @@ impl DataPage for ExportsPage {
                 page.broken = true;
                 cx.keep_page();
             }),
-            outcome: Label::new(|page: &View| page.outcome.clone()).with_markup_id(),
+            outcome: Label::new(|page: &View| page.outcome.clone()).handle(OUTCOME),
         })
     }
 }

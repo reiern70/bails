@@ -11,11 +11,16 @@ use bails::configure::Configure;
 use bails::form::{Awaiting, Depending, ValidationError};
 use bails::lifecycle::{ComponentInfo, ConfigureListener, Configuring};
 use bails::{
-    App, Args, Button, CheckBox, Component, ComponentExt, Container, Form, Label, Link, Mode, Page, PageContext,
-    PasswordField, Result, TextArea, TextField, Texts, lens, template,
+    App, Args, Button, CheckBox, Component, ComponentExt, Container, Form, Handle, Label, Link, Mode, Page,
+    PageContext, PasswordField, Result, TextArea, TextField, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const DONE: Handle = Handle::new();
+const LOG: Handle = Handle::new();
+const PAGE_CODE: Handle = Handle::new();
+const SAID: Handle = Handle::new();
 
 mod markup_contract;
 
@@ -105,7 +110,7 @@ impl Page for OrderPage {
                 })
                 .on_finish(|order: &mut Order, cx| {
                     order.done = true;
-                    cx.add("done");
+                    cx.add(&DONE);
                 })
                 .with_children(order_view::Wizard {
                     customer: Container::new(order_view::wizard::Customer {
@@ -126,7 +131,7 @@ impl Page for OrderPage {
                         }),
                     }),
                 }),
-            done: Label::new(|order: &Order| if order.done { "Ordered." } else { "Not yet." }).with_markup_id(),
+            done: Label::new(|order: &Order| if order.done { "Ordered." } else { "Not yet." }).handle(DONE),
         })
     }
 }
@@ -459,7 +464,7 @@ impl Page for OrderInFormPage {
     fn build(_order: &Order) -> Box<dyn Component<Order>> {
         Box::new(OrderInFormView {
             page: Form::new(order_in_form_view::Page {
-                code: TextField::new(lens!(Order => city)),
+                code: TextField::new(lens!(Order => city)).handle(PAGE_CODE),
                 wizard: Wizard::new(lens!(Order => wizard))
                     .plain()
                     .button(
@@ -467,7 +472,7 @@ impl Page for OrderInFormPage {
                         OwnButton::new("elsewhere", |order: &mut Order, cx| {
                             order.city = cx.input("street").unwrap_or_default().to_owned();
                             "customer".clone_into(&mut order.wizard.step);
-                            cx.add("page:code");
+                            cx.add(&PAGE_CODE);
                         })
                         .keep_input(),
                     )
@@ -897,16 +902,16 @@ impl Page for TripPage {
                 )
                 .on_step_changed(|trip: &mut Trip, cx, from, to| {
                     trip.said = format!("{from} to {to}");
-                    cx.add("said");
+                    cx.add(&SAID);
                 })
                 .on_cancel(|trip: &mut Trip, cx| {
                     trip.name.clear();
                     "Cancelled.".clone_into(&mut trip.said);
-                    cx.add("said");
+                    cx.add(&SAID);
                 })
                 .on_finish(|trip: &mut Trip, cx| {
                     trip.said = format!("{} goes to {}.", trip.name, trip.city);
-                    cx.add("said");
+                    cx.add(&SAID);
                 })
                 .with_children(trip_view::Wizard {
                     who: Container::new(trip_view::wizard::Who {
@@ -922,7 +927,7 @@ impl Page for TripPage {
                         summary: Label::new(|trip: &Trip| format!("{}, {}", trip.name, trip.city)),
                     }),
                 }),
-            said: Label::new(|trip: &Trip| trip.said.clone()).with_markup_id(),
+            said: Label::new(|trip: &Trip| trip.said.clone()).handle(SAID),
         })
     }
 }
@@ -1221,7 +1226,7 @@ impl Page for KeptPage {
                     OwnButton::new("add", |state: &mut Kept, cx| {
                         state.lines += 1;
                         state.log = format!("{:?} {:?}", cx.input("zip"), cx.input("body:where:city"));
-                        cx.add("log");
+                        cx.add(&LOG);
                     })
                     .keep_input(),
                 )
@@ -1254,7 +1259,7 @@ impl Page for KeptPage {
                 let kept = serde_json::to_string(&state.wizard.kept).expect("JSON");
                 format!("{}|{}|{}|{kept}", state.lines, state.log, state.zip)
             })
-            .with_markup_id(),
+            .handle(LOG),
         })
     }
 }
@@ -1467,7 +1472,7 @@ impl<const ALL: bool> Page for RuledPage<ALL> {
                 .on_cancel(|state: &mut Ruled, _| "Cancelled.".clone_into(&mut state.said))
                 .on_finish(|state: &mut Ruled, cx| {
                     state.said = format!("{} goes to {}.", state.name, state.city);
-                    cx.add("said");
+                    cx.add(&SAID);
                 })
                 .with_children(trip_view::Wizard {
                     who: Container::new(trip_view::wizard::Who {
@@ -1483,7 +1488,7 @@ impl<const ALL: bool> Page for RuledPage<ALL> {
                         summary: Label::new(|state: &Ruled| state.name.clone()),
                     }),
                 }),
-            said: Label::new(|state: &Ruled| state.said.clone()).with_markup_id(),
+            said: Label::new(|state: &Ruled| state.said.clone()).handle(SAID),
         })
     }
 }
@@ -1610,7 +1615,7 @@ impl InDialog {
         said.clone_into(&mut self.said);
         self.wizard = WizardState::new();
         self.dialog.close(cx, "dialog");
-        cx.add("said");
+        cx.add(&SAID);
     }
 }
 
@@ -1638,7 +1643,7 @@ impl<const OWN: bool> Page for InDialogPage<OWN> {
                 .on_close(|state: &mut InDialog, cx| {
                     "Closed.".clone_into(&mut state.said);
                     state.wizard = WizardState::new();
-                    cx.add("said");
+                    cx.add(&SAID);
                 })
                 .with_children(in_dialog_view::Dialog {
                     wizard: wizard
@@ -1656,7 +1661,7 @@ impl<const OWN: bool> Page for InDialogPage<OWN> {
                             }),
                         }),
                 }),
-            said: Label::new(|state: &InDialog| state.said.clone()).with_markup_id(),
+            said: Label::new(|state: &InDialog| state.said.clone()).handle(SAID),
         })
     }
 }
@@ -1817,7 +1822,7 @@ impl Page for ConfiguredPage {
                 })
                 .on_finish(|order: &mut Order, cx| {
                     order.done = true;
-                    cx.add("done");
+                    cx.add(&DONE);
                 })
                 .with_children(order_view::Wizard {
                     customer: Container::new(order_view::wizard::Customer {
@@ -1837,7 +1842,7 @@ impl Page for ConfiguredPage {
                         summary: Label::new(|order: &Order| order.message.clone()),
                     }),
                 }),
-            done: Label::new(|order: &Order| if order.done { "Ordered." } else { "Not yet." }).with_markup_id(),
+            done: Label::new(|order: &Order| if order.done { "Ordered." } else { "Not yet." }).handle(DONE),
         })
     }
 }

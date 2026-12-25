@@ -6,10 +6,12 @@
 use antilia_widgets::theme_editor::{EditedTheme, Property, Rgba, ThemeEditor, VARIABLE_PREFIX, draft_class};
 use antilia_widgets::{Shade, Theme, WidgetTextsExt, WidgetsExt};
 use bails::{
-    App, Component, ComponentExt, ComponentPath, Label, Mode, Page, PageContext, Result, Texts, lens, template,
+    App, Component, ComponentExt, ComponentPath, Handle, Label, Mode, Page, PageContext, Result, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const EDITS: Handle = Handle::new();
 
 #[derive(Default, Serialize, Deserialize)]
 struct Studio {
@@ -42,9 +44,9 @@ impl Page for StudioPage {
                 })
                 .on_edit(|studio: &mut Studio, cx| {
                     studio.edits += 1;
-                    cx.add("edits");
+                    cx.add(&EDITS);
                 }),
-            edits: Label::new(|studio: &Studio| studio.edits.to_string()).with_markup_id(),
+            edits: Label::new(|studio: &Studio| studio.edits.to_string()).handle(EDITS),
         })
     }
 }
@@ -573,9 +575,9 @@ impl Page for CompactPage {
                 .compact()
                 .on_edit(|studio: &mut Studio, cx| {
                     studio.edits += 1;
-                    cx.add("edits");
+                    cx.add(&EDITS);
                 }),
-            edits: Label::new(|studio: &Studio| studio.edits.to_string()).with_markup_id(),
+            edits: Label::new(|studio: &Studio| studio.edits.to_string()).handle(EDITS),
         })
     }
 }

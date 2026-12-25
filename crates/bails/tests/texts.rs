@@ -4,12 +4,15 @@
 //! and for the templates' `<bails:message>`s.
 
 use bails::{
-    App, Args, Component, ComponentExt, Container, EventContext, Label, Language, Link, ListView, Markup, Mode, Page,
-    PageContext, RenderContext, Result, Texts, template,
+    App, Args, Component, ComponentExt, Container, EventContext, Handle, Label, Language, Link, ListView, Markup, Mode,
+    Page, PageContext, RenderContext, Result, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
+
+const DELIVERY_NOTE: Handle = Handle::new();
+const FORM_NAME: Handle = Handle::new();
 
 const TEXTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/texts");
 
@@ -207,17 +210,17 @@ impl Page for QuotePage {
     fn build(_state: &Quote) -> Box<dyn Component<Quote>> {
         Box::new(ShopView {
             title: Text("label").on("click", |quote: &mut Quote, cx| {
-                cx.add("form:name");
-                cx.add("delivery:note");
+                cx.add(&FORM_NAME);
+                cx.add(&DELIVERY_NOTE);
                 quote.customer = None;
             }),
             form: Container::new(shop_view::Form {
-                name: Text("label").with_markup_id(),
+                name: Text("label").handle(FORM_NAME),
             })
             .language(|_quote: &Quote| Language::parse("es")),
             delivery: ParcelPanel {
                 street: Text("label"),
-                note: Text("label").with_markup_id(),
+                note: Text("label").handle(DELIVERY_NOTE),
                 confirm: Link::new(|quote: &mut Quote, cx: &mut EventContext<'_>| {
                     quote.message = cx.text("done").expect("the panel's text");
                 }),

@@ -4,11 +4,13 @@
 use bails::asset::{Asset, Bundle};
 use bails::head::Preload;
 use bails::{
-    App, AppBuilder, Children, Component, ComponentExt, Head, HeadItem, Link, Markup, Mode, Page, PageContext,
+    App, AppBuilder, Children, Component, ComponentExt, Handle, Head, HeadItem, Link, Markup, Mode, Page, PageContext,
     RenderContext, Result, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const MORE: Handle = Handle::new();
 
 static LOOK: Asset = Asset::new(
     "shop/look.css",
@@ -103,9 +105,12 @@ impl Page for ShopPage {
             look: Look,
             toggle: Link::new(|shop: &mut Shop, cx| {
                 shop.more = true;
-                cx.add("more");
+                cx.add(&MORE);
             }),
-            more: More.visible_when(|shop: &Shop| shop.more).with_placeholder(),
+            more: More
+                .visible_when(|shop: &Shop| shop.more)
+                .with_placeholder()
+                .handle(MORE),
             printed: Printed.visible_when(|_: &Shop| false).with_placeholder(),
         })
     }

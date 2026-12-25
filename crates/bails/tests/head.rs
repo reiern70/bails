@@ -10,11 +10,15 @@ use bails::head::{
     SpeculationRules,
 };
 use bails::{
-    Answer, App, AppBuilder, Children, Component, ComponentExt, ComponentPath, ErrorKind, Head, HeadItem, Label, Link,
-    ListView, Markup, Mode, Page, PageContext, RenderContext, Resource, ResourceContext, Result, template,
+    Answer, App, AppBuilder, Children, Component, ComponentExt, ComponentPath, ErrorKind, Handle, Head, HeadItem,
+    Label, Link, ListView, Markup, Mode, Page, PageContext, RenderContext, Resource, ResourceContext, Result, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const FIRST: Handle = Handle::new();
+const MAP: Handle = Handle::new();
+const NOTE: Handle = Handle::new();
 
 mod common;
 
@@ -83,17 +87,20 @@ impl Page for BoardPage {
 
     fn build(_board: &Board) -> Box<dyn Component<Board>> {
         Box::new(HeadView {
-            first: Chart.with_markup_id(),
+            first: Chart.handle(FIRST),
             second: Chart.set_attribute("class", |_: &Board| "wide"),
             rows: ListView::new(|_: &Board| vec![1_u32, 2], |_: u32| head_view::Rows { chart: Chart }),
             toggle: Link::new(|board: &mut Board, cx| {
                 board.map = true;
-                cx.add("map");
+                cx.add(&MAP);
             }),
-            map: Map.visible_when(|board: &Board| board.map).with_placeholder(),
-            again: Link::new(|_: &mut Board, cx| cx.add("first")),
-            note: Label::new(|board: &Board| format!("The map is shown: {}", board.map)).with_markup_id(),
-            touch: Link::new(|_: &mut Board, cx| cx.add("note")),
+            map: Map
+                .visible_when(|board: &Board| board.map)
+                .with_placeholder()
+                .handle(MAP),
+            again: Link::new(|_: &mut Board, cx| cx.add(&FIRST)),
+            note: Label::new(|board: &Board| format!("The map is shown: {}", board.map)).handle(NOTE),
+            touch: Link::new(|_: &mut Board, cx| cx.add(&NOTE)),
         })
     }
 }
@@ -117,9 +124,12 @@ impl Page for HeadlessPage {
             chart: Chart,
             toggle: Link::new(|board: &mut Board, cx| {
                 board.map = true;
-                cx.add("map");
+                cx.add(&MAP);
             }),
-            map: Map.visible_when(|board: &Board| board.map).with_placeholder(),
+            map: Map
+                .visible_when(|board: &Board| board.map)
+                .with_placeholder()
+                .handle(MAP),
         })
     }
 }

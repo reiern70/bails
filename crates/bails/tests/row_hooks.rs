@@ -8,11 +8,13 @@ use std::sync::Mutex;
 use bails::hooks::{HookContext, KeptRow, RowHooks};
 use bails::table::{DataTable, LinkColumn, PropertyColumn, TableRows, TableState, TableTextsExt};
 use bails::{
-    App, Component, DataPage, InState, Keyed, Link, Loaded, Mode, PageContext, RepeatingView, Result, Texts, lens,
-    template,
+    App, Component, ComponentExt, DataPage, Handle, InState, Keyed, Link, Loaded, Mode, PageContext, RepeatingView,
+    Result, Texts, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const PEOPLE_TABLE: Handle = Handle::new();
 
 #[template("templates/hooks/rows.html")]
 struct RowsView;
@@ -105,11 +107,12 @@ impl<const T: usize> DataPage for GridPage<T> {
             .column(
                 LinkColumn::new("delete", |_: &mut View, person: &Person, cx| {
                     PEOPLE[T].lock().unwrap().retain(|(id, _)| *id != person.id);
-                    cx.add("slot:people");
+                    cx.add(&PEOPLE_TABLE);
                 })
                 .text("delete"),
             )
-            .row_hooks(hooks);
+            .row_hooks(hooks)
+            .handle(PEOPLE_TABLE);
         let slot = if page.dropped {
             RepeatingView::new()
         } else {
@@ -123,7 +126,7 @@ impl<const T: usize> DataPage for GridPage<T> {
                     people.push((2, "Two"));
                     people.sort_unstable();
                 }
-                cx.add("slot:people");
+                cx.add(&PEOPLE_TABLE);
             }),
             drop: Link::new(|page: &mut View, _| page.dropped = !page.dropped),
         })

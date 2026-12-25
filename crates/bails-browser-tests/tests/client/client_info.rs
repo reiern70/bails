@@ -4,10 +4,13 @@
 
 use axum::Router;
 use bails::push::TopicOf;
-use bails::{App, ComponentExt, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
+const ZONE: Handle = Handle::new();
 
 const VISITS: TopicOf<()> = TopicOf::new("visits");
 
@@ -32,26 +35,28 @@ impl Page for VisitPage {
 
     fn build(_visit: &Visit) -> Box<dyn bails::Component<Visit>> {
         Box::new(ClientInfoView {
-            zone: Label::new(|visit: &Visit| visit.zone.clone()).on_client_info(|visit: &mut Visit, cx| {
-                let client = cx.client_info().unwrap_or_default();
-                visit.zone = format!(
-                    "{} {}",
-                    client.time_zone().unwrap_or("none"),
-                    client.languages().join(",")
-                );
-                cx.add("zone");
-            }),
+            zone: Label::new(|visit: &Visit| visit.zone.clone())
+                .on_client_info(|visit: &mut Visit, cx| {
+                    let client = cx.client_info().unwrap_or_default();
+                    visit.zone = format!(
+                        "{} {}",
+                        client.time_zone().unwrap_or("none"),
+                        client.languages().join(",")
+                    );
+                    cx.add(&ZONE);
+                })
+                .handle(ZONE),
             // Subscribed to a topic, the page opens its socket, when the application takes them.
             count: Label::new(|visit: &Visit| visit.count)
                 .on_topic(VISITS, |_: &mut Visit, _, ()| {})
-                .with_markup_id(),
+                .handle(COUNT),
             save: Link::new(|visit: &mut Visit, cx| {
                 visit.count += 1;
                 cx.prepend_call("seen", vec![serde_json::json!("before")]);
                 cx.call("seen", vec![serde_json::json!("after")]);
-                cx.add("count");
+                cx.add(&COUNT);
                 // Renders the element that asked again: it does not ask again.
-                cx.add("zone");
+                cx.add(&ZONE);
             })
             .with_markup_id(),
         })

@@ -4,7 +4,7 @@
 use axum::Router;
 use bails::form::FeedbackPanel;
 use bails::{
-    App, Button, Component, ComponentExt, Form, Label, Link, Mode, Page, PageContext, Result, StatelessEvents,
+    App, Button, Component, ComponentExt, Form, Handle, Label, Link, Mode, Page, PageContext, Result, StatelessEvents,
     TextField, lens, template,
 };
 use bails_axum::RouterExt;
@@ -12,6 +12,8 @@ use bails_browser_tests::{Browser, Server, Tab, by_path};
 use serde::{Deserialize, Serialize};
 
 use crate::no_client::text_of;
+
+const COUNT: Handle = Handle::new();
 
 #[template("stateless_events.html")]
 struct VisitView;
@@ -60,11 +62,11 @@ impl Page for VisitPage {
                     cx.info("saved");
                 }),
             }),
-            count: Label::new(|visit: &Visit| visit.count).with_markup_id(),
+            count: Label::new(|visit: &Visit| visit.count).handle(COUNT),
             said: Label::new(|visit: &Visit| visit.said.clone()),
             add: Link::new(|visit: &mut Visit, cx| {
                 visit.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
         })
     }

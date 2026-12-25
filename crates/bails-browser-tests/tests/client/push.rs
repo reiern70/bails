@@ -16,11 +16,13 @@ use axum::http::{Method, StatusCode};
 use axum::middleware::{Next, from_fn};
 use bails::access::{Access, AccessContext, AccessRule};
 use bails::push::{PUSH_PATH, Push, TopicOf};
-use bails::{App, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, SessionKey, template};
+use bails::{App, ComponentExt, Container, Handle, Label, Link, Mode, Page, PageContext, Result, SessionKey, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, eventually};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const NOTES_HANDLE: Handle = Handle::new();
 
 const NOTES: TopicOf<Option<Note>> = TopicOf::new("notes");
 const OTHERS: TopicOf<()> = TopicOf::new("others");
@@ -64,9 +66,9 @@ impl Page for NotesPage {
             .on_topic(NOTES, |notes: &mut Notes, cx, note| {
                 notes.count += 1;
                 notes.last = note.map_or_else(|| "someone".to_owned(), |note| note.from);
-                cx.add("notes");
+                cx.add(&NOTES_HANDLE);
             })
-            .with_markup_id(),
+            .handle(NOTES_HANDLE),
             post: Link::new(|_: &mut Notes, cx| {
                 cx.push(NOTES, Push::new().fire_of(NOTES, &note("Ana")).unwrap());
                 // The page stays as it is: the push updates it, as every other page.
@@ -75,7 +77,7 @@ impl Page for NotesPage {
             .with_markup_id(),
             bump: Link::new(|notes: &mut Notes, cx| {
                 notes.count += 10;
-                cx.add("notes");
+                cx.add(&NOTES_HANDLE);
             })
             .with_markup_id(),
             logout: Link::new(|_: &mut Notes, cx| cx.end_session()).with_markup_id(),

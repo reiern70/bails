@@ -10,7 +10,7 @@ use std::time::Duration;
 use bails::ajax::{AJAX_HEADER, DebugComponent, DebugRender};
 use bails::app::PeerAddress;
 use bails::{
-    App, AppBuilder, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template,
+    App, AppBuilder, Component, ComponentExt, Container, Handle, Label, Link, Mode, Page, PageContext, Result, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
@@ -19,6 +19,9 @@ use http::{Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const COUNT: Handle = Handle::new();
+const GROUP: Handle = Handle::new();
 
 #[template("templates/debug_counter.html")]
 struct CounterView;
@@ -42,10 +45,10 @@ impl Page for CounterPage {
 
     fn build(_count: &Count) -> Box<dyn Component<Count>> {
         Box::new(CounterView {
-            count: Label::new(|count: &Count| count.0).with_markup_id(),
+            count: Label::new(|count: &Count| count.0).handle(COUNT),
             add: Link::new(|count: &mut Count, cx| {
                 count.0 += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             remember: Link::new(|_count: &mut Count, cx| {
                 let noted = cx
@@ -54,7 +57,7 @@ impl Page for CounterPage {
                 if let Err(error) = noted {
                     cx.fail(error);
                 }
-                cx.add("count");
+                cx.add(&COUNT);
             }),
         })
     }
@@ -388,11 +391,11 @@ impl Page for PanelPage {
                 }),
                 off: Link::new(|_: &mut Count, _| {}).enabled_when(|_: &Count| false),
             })
-            .with_markup_id(),
+            .handle(GROUP),
             hidden: Label::new(|_: &Count| "x").visible_when(|_: &Count| false),
             reason: Label::new(|_: &Count| "x").visible_when(|_: &Count| false),
             beside: Label::new(|_: &Count| "x"),
-            renew: Link::new(|_: &mut Count, cx| cx.add("group")),
+            renew: Link::new(|_: &mut Count, cx| cx.add(&GROUP)),
         })
     }
 }

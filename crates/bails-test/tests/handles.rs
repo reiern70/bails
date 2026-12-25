@@ -8,6 +8,8 @@ use bails::{
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 
+const PANEL: Handle = Handle::new();
+
 #[template("tests/templates/handles.html")]
 struct HandlesView;
 
@@ -71,7 +73,7 @@ impl Page for OrderPage {
             .handle(MORE),
             swap: Link::new(|order: &mut Order, cx| {
                 order.hidden = !order.hidden;
-                cx.add("panel");
+                cx.add(&PANEL);
             })
             .handle(SWAP),
             panel: Container::new(handles_view::Panel {
@@ -79,7 +81,7 @@ impl Page for OrderPage {
                     .handle(INNER)
                     .visible_when(|order: &Order| !order.hidden),
             })
-            .with_markup_id(),
+            .handle(PANEL),
             order: Form::new(handles_view::Order {
                 name: TextField::new(lens!(Order => name)).handle(NAME),
                 gift: CheckBox::new(lens!(Order => gift)).handle(GIFT),

@@ -3,9 +3,13 @@
 //! the form's other buttons still send it by Ajax.
 
 use bails::ajax::PAGE_SUBMIT_ATTRIBUTE;
-use bails::{App, Button, Component, ComponentExt, Form, Label, Mode, Page, PageContext, Result, TextField, template};
+use bails::{
+    App, Button, Component, ComponentExt, Form, Handle, Label, Mode, Page, PageContext, Result, TextField, template,
+};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const SAID: Handle = Handle::new();
 
 #[template("templates/page_submit.html")]
 struct UploadView;
@@ -34,10 +38,10 @@ impl Page for UploadPage {
                     .posts_page(),
                 send: Button::new(|upload: &mut Upload, cx| {
                     upload.said = format!("sent {}", upload.name);
-                    cx.add("said");
+                    cx.add(&SAID);
                 }),
             }),
-            said: Label::new(|upload: &Upload| upload.said.clone()).with_markup_id(),
+            said: Label::new(|upload: &Upload| upload.said.clone()).handle(SAID),
         })
     }
 }

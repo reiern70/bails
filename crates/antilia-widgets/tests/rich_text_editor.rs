@@ -17,6 +17,8 @@ use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+const KNOWN: Handle = Handle::new();
+
 const ARTICLE: Handle = Handle::new();
 
 /// What no component carries.
@@ -59,12 +61,12 @@ impl Page for EditorsPage {
         let heard = |what: &'static str| {
             move |articles: &mut Articles, cx: &mut bails::EventContext<'_>| {
                 articles.heard.push(what.to_owned());
-                cx.add("known");
+                cx.add(&KNOWN);
             }
         };
         let cleaned = |articles: &mut Articles, cx: &mut bails::EventContext<'_>, report: &CleaningReport| {
             articles.heard.push(format!("cleaned {report}"));
-            cx.add("known");
+            cx.add(&KNOWN);
         };
         Box::new(EditorsView {
             messages: FeedbackPanel::new(),
@@ -84,14 +86,14 @@ impl Page for EditorsPage {
                     .on_blur(heard("blur"))
                     .on_paste_cleaned(|articles: &mut Articles, cx, report: &CleaningReport| {
                         articles.heard.push(format!("paste lost {report} ({:?})", report.attributes()));
-                        cx.add("known");
+                        cx.add(&KNOWN);
                     })
                     .saved(lens!(Articles => saved))
                     .on_save(|articles: &mut Articles, cx| {
                         articles.saved = articles.article.clone();
                         RichTextEditorAt::new(&ARTICLE).saved(cx, &articles.saved);
                         articles.heard.push("save".to_owned());
-                        cx.add("known");
+                        cx.add(&KNOWN);
                     })
                     .handle(ARTICLE),
                 notes: RichTextEditor::new(lens!(Articles => notes), lens!(Articles => notes_state))
@@ -126,7 +128,7 @@ impl Page for EditorsPage {
                     .on_cleaned(cleaned),
                 save: Button::new(|articles: &mut Articles, cx| {
                     articles.heard.push("submit".to_owned());
-                    cx.add("known");
+                    cx.add(&KNOWN);
                 }),
             }),
             locked: RichTextEditor::new(lens!(Articles => locked), lens!(Articles => locked_state))
@@ -156,7 +158,7 @@ impl Page for EditorsPage {
                     state.selected,
                 )
             })
-            .with_markup_id(),
+            .handle(KNOWN),
             by_path: Link::new(|_: &mut Articles, cx| RichTextEditorAt::new("form:notes").saved(cx, "")),
             nowhere: Link::new(|_: &mut Articles, cx| RichTextEditorAt::new(&ABSENT).saved(cx, "")),
         })

@@ -3,11 +3,14 @@
 use bails::form::{Count, FeedbackPanel, ValidationError, Validator};
 use bails::{
     App, Button, Check, CheckBox, CheckBoxMultipleChoice, CheckGroup, Component, ComponentExt, DropDownChoice, Form,
-    Label, ListChoice, ListMultipleChoice, Mode, Page, PageContext, Radio, RadioChoice, RadioGroup, Result, lens,
-    template,
+    Handle, Label, ListChoice, ListMultipleChoice, Mode, Page, PageContext, Radio, RadioChoice, RadioGroup, Result,
+    lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const MESSAGES: Handle = Handle::new();
+const SUMMARY: Handle = Handle::new();
 
 #[template("templates/choice_validators.html")]
 struct TalkView;
@@ -72,14 +75,14 @@ impl Page for TalkPage {
         let choices = |_: &Talk| strings(&["", "a", "b", "c"]);
         let several = |_: &Talk| strings(&["a", "b", "c"]);
         Box::new(TalkView {
-            messages: FeedbackPanel::new(),
+            messages: FeedbackPanel::new().handle(MESSAGES),
             summary: Label::new(|talk: &Talk| {
                 format!(
                     "{} {:?} {:?} {:?} {}",
                     talk.online, talk.track, talk.topics, talk.tools, talk.saved
                 )
             })
-            .with_markup_id(),
+            .handle(SUMMARY),
             talk: Form::new(talk_view::Talk {
                 online: CheckBox::new(lens!(Talk => online)).validator(|online: &bool| {
                     if *online {
@@ -96,8 +99,8 @@ impl Page for TalkPage {
                         assert_ne!(track, "");
                         not("c")(track)
                     })
-                    .on_update("change", |_: &mut Talk, cx| cx.add("summary"))
-                    .on_update_error(|_: &mut Talk, cx| cx.add("messages")),
+                    .on_update("change", |_: &mut Talk, cx| cx.add(&SUMMARY))
+                    .on_update_error(|_: &mut Talk, cx| cx.add(&MESSAGES)),
                 room: ListChoice::new(lens!(Talk => room), choices).validator(InContext),
                 length: RadioChoice::new(lens!(Talk => length), choices).validator(not("b")),
                 level: RadioGroup::new(

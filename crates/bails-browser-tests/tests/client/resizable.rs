@@ -3,10 +3,13 @@
 use antilia_widgets::{Resizable, ResizableSize, ResizeAxis, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::text::Texts;
-use bails::{App, Component, ComponentExt, Container, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{App, Component, ComponentExt, Container, Handle, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab};
 use serde::{Deserialize, Serialize};
+
+const PANE: Handle = Handle::new();
+const TOLD: Handle = Handle::new();
 
 #[template("resizable.html")]
 struct BoxView;
@@ -37,7 +40,7 @@ impl Page for BoxPage {
                 Container::new(box_view::Pane {
                     press: Container::empty().on("click", |state: &mut Boxed, cx| {
                         state.presses += 1;
-                        cx.add("told");
+                        cx.add(&TOLD);
                     }),
                 }),
                 ResizeAxis::Vertical,
@@ -45,13 +48,14 @@ impl Page for BoxPage {
             )
             .step(7)
             .resizable_when(|state: &Boxed| !state.locked)
-            .on_resize(|_: &mut Boxed, _, cx| cx.add("told")),
+            .on_resize(|_: &mut Boxed, _, cx| cx.add(&TOLD))
+            .handle(PANE),
             lock: Container::empty().on("click", |state: &mut Boxed, cx| {
                 state.locked = !state.locked;
-                cx.add("pane");
+                cx.add(&PANE);
             }),
             told: Label::new(|state: &Boxed| format!("{:?} high, {} presses", state.size.height, state.presses))
-                .with_markup_id(),
+                .handle(TOLD),
         })
     }
 }

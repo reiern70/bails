@@ -31,8 +31,8 @@ use bails::head::{
 };
 use bails::headers::{Csp, Directive, SecurityHeaders};
 use bails::{
-    Answer, App, AppBuilder, Children, Component, ComponentExt, Head, HeadItem, Link, Markup, Mode, Page, PageContext,
-    RenderContext, Resource, ResourceContext, Result, template,
+    Answer, App, AppBuilder, Children, Component, ComponentExt, Handle, Head, HeadItem, Link, Markup, Mode, Page,
+    PageContext, RenderContext, Resource, ResourceContext, Result, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab};
@@ -40,6 +40,9 @@ use bytes::Bytes;
 use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const FIRST: Handle = Handle::new();
+const MAP: Handle = Handle::new();
 
 #[template("head.html")]
 struct HeadView;
@@ -129,11 +132,14 @@ impl Page for BoardPage {
             second: Drawn("chart"),
             show: Link::new(|board: &mut Board, cx| {
                 board.map = true;
-                cx.add("map");
+                cx.add(&MAP);
                 cx.call("drawMap", vec![json!("bails-map")]);
             })
             .with_markup_id(),
-            map: Drawn("map").visible_when(|board: &Board| board.map).with_placeholder(),
+            map: Drawn("map")
+                .visible_when(|board: &Board| board.map)
+                .with_placeholder()
+                .handle(MAP),
         })
     }
 }
@@ -413,11 +419,11 @@ impl Page for ThemedPage {
 
     fn build(_board: &Board) -> Box<dyn Component<Board>> {
         Box::new(HeadView {
-            first: Themed(Drawn("chart")).with_markup_id(),
+            first: Themed(Drawn("chart")).handle(FIRST),
             second: Drawn("chart"),
             show: Link::new(|board: &mut Board, cx| {
                 board.map = true;
-                cx.add("first");
+                cx.add(&FIRST);
             })
             .with_markup_id(),
             map: Drawn("map").visible_when(|_: &Board| false).with_placeholder(),

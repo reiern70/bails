@@ -10,11 +10,15 @@ use std::time::Duration;
 use bails::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, Channel, EventPropagation, LISTENS_ATTRIBUTE, Throttle};
 use bails::{
     AjaxAttributesContext, AjaxRequestListener, App, AppBuilder, Children, Component, ComponentExt, Container,
-    EventContext, Label, Link, Markup, Mode, Page, PageContext, RenderContext, Result, template,
+    EventContext, Handle, Label, Link, Markup, Mode, Page, PageContext, RenderContext, Result, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const ADD: Handle = Handle::new();
+const COUNT: Handle = Handle::new();
+const HEARD: Handle = Handle::new();
 
 #[template("templates/tuned.html")]
 struct TunedView;
@@ -37,28 +41,28 @@ impl Page for TunedPage {
 
     fn build(_tally: &Tally) -> Box<dyn Component<Tally>> {
         Box::new(TunedView {
-            count: Label::new(|tally: &Tally| tally.count).with_markup_id(),
-            heard: Label::new(|tally: &Tally| tally.heard.clone()).with_markup_id(),
+            count: Label::new(|tally: &Tally| tally.count).handle(COUNT),
+            heard: Label::new(|tally: &Tally| tally.heard.clone()).handle(HEARD),
             add: Link::new(|tally: &mut Tally, cx| {
                 tally.count += 1;
-                cx.add("count");
-                cx.add("add");
+                cx.add(&COUNT);
+                cx.add(&ADD);
             })
             // The link's own click, and a behavior's.
             .ajax_attributes("click", AjaxAttributes::new().channel(Channel::active("save")))
             .ajax_attributes("click", AjaxAttributes::new().timeout(Duration::from_secs(2)))
             .on("dblclick", |tally: &mut Tally, cx| {
                 tally.count += 2;
-                cx.add("count");
+                cx.add(&COUNT);
             })
             .ajax_attributes(
                 "dblclick",
                 AjaxAttributes::new().throttle_with(Throttle::new(Duration::from_millis(500)).id("twice")),
             )
-            .with_markup_id(),
+            .handle(ADD),
             plain: Link::new(|tally: &mut Tally, cx| {
                 tally.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             off: Link::new(|_: &mut Tally, _cx| {})
                 .ajax_attributes("click", AjaxAttributes::new().prevent_default())
@@ -66,7 +70,7 @@ impl Page for TunedPage {
             keys: Container::empty()
                 .on("keydown keyup", |tally: &mut Tally, cx| {
                     tally.heard = cx.event().to_owned();
-                    cx.add("heard");
+                    cx.add(&HEARD);
                 })
                 .ajax_attributes(
                     "keydown keyup",
@@ -77,7 +81,7 @@ impl Page for TunedPage {
             rows: Container::empty()
                 .on("click", |tally: &mut Tally, cx| {
                     tally.heard = cx.child().unwrap_or("none").to_owned();
-                    cx.add("heard");
+                    cx.add(&HEARD);
                 })
                 .ajax_attributes("click", AjaxAttributes::new().child_selector("li")),
             pick: Link::new(
@@ -85,8 +89,8 @@ impl Page for TunedPage {
                     (Ok(row), Ok(tags)) => {
                         tally.count += 1;
                         tally.heard = format!("{row:?} [{}]", tags.join(","));
-                        cx.add("count");
-                        cx.add("heard");
+                        cx.add(&COUNT);
+                        cx.add(&HEARD);
                     }
                     (Err(error), _) | (_, Err(error)) => {
                         tally.count += 100;
@@ -274,10 +278,10 @@ impl Page for HeardPage {
                 "shown.bs.modal item:moved_on",
                 |tally: &mut Tally, cx| {
                     tally.heard = cx.event().to_owned();
-                    cx.add("heard");
+                    cx.add(&HEARD);
                 },
             ),
-            heard: Label::new(|tally: &Tally| tally.heard.clone()).with_markup_id(),
+            heard: Label::new(|tally: &Tally| tally.heard.clone()).handle(HEARD),
             often: Container::empty().on("scroll", ignore),
             tuned: Container::empty()
                 .on("scroll", ignore)

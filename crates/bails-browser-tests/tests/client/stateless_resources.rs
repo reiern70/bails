@@ -3,14 +3,17 @@
 
 use axum::Router;
 use bails::{
-    Answer, App, Component, ComponentExt, Container, Download, DownloadMode, Label, LazyPanel, Link, Mode, Page,
-    PageContext, Result, StatelessEvents, template,
+    Answer, App, Component, ComponentExt, Container, Download, DownloadMode, Handle, Label, LazyPanel, Link, Mode,
+    Page, PageContext, Result, StatelessEvents, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, by_path, saved};
 use serde::{Deserialize, Serialize};
 
 use crate::no_client::text_of;
+
+const COUNT: Handle = Handle::new();
+const HEARD: Handle = Handle::new();
 
 #[template("stateless_resources.html")]
 struct SheetView;
@@ -28,13 +31,13 @@ struct SheetPage;
 fn export(mode: DownloadMode) -> impl Component<Asked> {
     Link::new(move |sheet: &mut Asked, cx| {
         sheet.count += 1;
-        cx.add("count");
+        cx.add(&COUNT);
         cx.download(Download::resource("rows", "csv").mode(mode))
             .expect("the rows' resource");
     })
     .on_downloaded(|sheet: &mut Asked, cx| {
         sheet.heard += 1;
-        cx.add("heard");
+        cx.add(&HEARD);
     })
 }
 
@@ -59,12 +62,12 @@ impl Page for SheetPage {
 
     fn build(_sheet: &Asked) -> Box<dyn Component<Asked>> {
         Box::new(SheetView {
-            count: Label::new(|sheet: &Asked| sheet.count).with_markup_id(),
-            heard: Label::new(|sheet: &Asked| sheet.heard).with_markup_id(),
+            count: Label::new(|sheet: &Asked| sheet.count).handle(COUNT),
+            heard: Label::new(|sheet: &Asked| sheet.heard).handle(HEARD),
             report: LazyPanel::new(Container::new(sheet_view::Report {
                 more: Link::new(|sheet: &mut Asked, cx| {
                     sheet.count += 10;
-                    cx.add("count");
+                    cx.add(&COUNT);
                 }),
                 total: Label::new(|sheet: &Asked| format!("total {}", sheet.count)),
             })),

@@ -3,11 +3,13 @@
 
 use bails::form::FeedbackPanel;
 use bails::{
-    App, Button, Check, CheckGroup, CheckGroupSelector, Component, ComponentExt, Form, Label, ListView, Mode, Page,
-    PageContext, Radio, RadioGroup, Result, TextField, lens, template,
+    App, Button, Check, CheckGroup, CheckGroupSelector, Component, ComponentExt, Form, Handle, Label, ListView, Mode,
+    Page, PageContext, Radio, RadioGroup, Result, TextField, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const SUMMARY: Handle = Handle::new();
 
 #[template("templates/groups.html")]
 struct TripView;
@@ -49,7 +51,7 @@ impl Page for TripPage {
                     trip.cabin, trip.flight, trip.extras, trip.note, trip.saved
                 )
             })
-            .with_markup_id(),
+            .handle(SUMMARY),
             trip: Form::new(trip_view::Trip {
                 cabin: RadioGroup::new(
                     lens!(Trip => cabin),
@@ -72,7 +74,7 @@ impl Page for TripPage {
                     },
                 )
                 .required()
-                .on_update("change", |_: &mut Trip, cx| cx.add("summary")),
+                .on_update("change", |_: &mut Trip, cx| cx.add(&SUMMARY)),
                 all: CheckGroupSelector::of("extras"),
                 extras: CheckGroup::new(
                     lens!(Trip => extras),
@@ -88,7 +90,7 @@ impl Page for TripPage {
                         ),
                     },
                 )
-                .on_update("change", |_: &mut Trip, cx| cx.add("summary")),
+                .on_update("change", |_: &mut Trip, cx| cx.add(&SUMMARY)),
                 save: Button::new(|trip: &mut Trip, _| trip.saved += 1),
             }),
         })

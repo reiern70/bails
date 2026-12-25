@@ -6,11 +6,14 @@ use bails::table::{
     DataTable, PanelColumn, PropertyColumn, TableRows, TableState, TableTextsExt, TagAttributes, Toolbar,
 };
 use bails::{
-    App, Component, ComponentExt, Constant, DataPage, EventContext, InState, Keyed, Label, Link, Loaded, Mode,
+    App, Component, ComponentExt, Constant, DataPage, EventContext, Handle, InState, Keyed, Label, Link, Loaded, Mode,
     PageContext, Result, Text, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const INVOICES_HANDLE: Handle = Handle::new();
+const PICKED: Handle = Handle::new();
 
 #[derive(Clone)]
 struct Invoice {
@@ -168,7 +171,7 @@ impl DataPage for InvoicesPage {
                     .header_component(PickHeader {
                         all: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
                             page.picked = "all".into();
-                            cx.add("picked");
+                            cx.add(&PICKED);
                         }),
                     })
                     .col_attributes(last),
@@ -186,12 +189,13 @@ impl DataPage for InvoicesPage {
                 }),
                 raise: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
                     page.raised += 1;
-                    cx.add("invoices");
+                    cx.add(&INVOICES_HANDLE);
                 }),
-            });
+            })
+            .handle(INVOICES_HANDLE);
         Box::new(InvoicesView {
             invoices: table,
-            picked: Label::new(InState(lens!(Shown => picked))).with_markup_id(),
+            picked: Label::new(InState(lens!(Shown => picked))).handle(PICKED),
         })
     }
 }

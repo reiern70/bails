@@ -5,14 +5,17 @@
 use axum::Router;
 use bails::ajax::{Filter, PageVeil};
 use bails::{
-    App, Component, ComponentExt, Container, Form, Label, Link, Mode, Page, PageContext, Result, TextField, lens,
-    template,
+    App, Component, ComponentExt, Container, Form, Handle, Label, Link, Mode, Page, PageContext, Result, TextField,
+    lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_path};
 use serde::{Deserialize, Serialize};
 
 use crate::board::moment;
+
+const CALLS: Handle = Handle::new();
+const ROWS: Handle = Handle::new();
 
 const VEILED: &str = "document.querySelector('.bails-veil') !== null";
 const SPINNER: &str = "document.querySelector('.bails-veil > .bails-veil-spinner') !== null";
@@ -49,19 +52,19 @@ impl Page for VeilsPage {
     fn build(_state: &Search) -> Box<dyn Component<Search>> {
         let count = |search: &mut Search, cx: &mut bails::EventContext<'_>| {
             search.calls += 1;
-            cx.add("calls");
+            cx.add(&CALLS);
         };
         Box::new(View {
             veil: PageVeil::new(),
             slow: Link::new(count),
-            calls: Label::new(|search: &Search| search.calls).with_markup_id(),
+            calls: Label::new(|search: &Search| search.calls).handle(CALLS),
             search: Form::new(view::Search {
                 filter: TextField::new(lens!(Search => text))
                     .on_filter(&Filter::new().veil("rows").veil("delete"), |_: &mut Search, cx| {
-                        cx.add("rows")
+                        cx.add(&ROWS)
                     }),
             }),
-            rows: Label::new(rows).with_markup_id(),
+            rows: Label::new(rows).handle(ROWS),
             delete: Link::new(count).with_markup_id(),
             panel: Container::new(view::Panel {
                 inside: Link::new(count),

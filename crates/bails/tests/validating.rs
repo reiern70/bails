@@ -8,11 +8,14 @@ use std::time::Duration;
 use bails::ajax::{AJAX_ATTRIBUTE, AjaxAttributes};
 use bails::form::{FeedbackPanel, Length, Range, ValidationError};
 use bails::{
-    App, Button, CheckBox, Component, ComponentExt, DropDownChoice, FileField, Form, Label, Mode, Page, PageContext,
-    Result, TextArea, TextField, UploadedFile, lens, template,
+    App, Button, CheckBox, Component, ComponentExt, DropDownChoice, FileField, Form, Handle, Label, Mode, Page,
+    PageContext, Result, TextArea, TextField, UploadedFile, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const LEFT: Handle = Handle::new();
+const SIGNUP: Handle = Handle::new();
 
 #[template("templates/validating.html")]
 struct ValidatingView;
@@ -65,10 +68,11 @@ impl Page for ValidatingPage {
             .validating(|signup: &mut Signup, cx| {
                 // Dropped with the input: the check takes nothing.
                 signup.saved += 100;
-                cx.add("signup");
-            }),
-            note: TextArea::new(lens!(Signup => note)).on_change(|_: &mut Signup, cx| cx.add("left")),
-            left: Label::new(|signup: &Signup| format!("{} left", 100 - signup.note.len())).with_markup_id(),
+                cx.add(&SIGNUP);
+            })
+            .handle(SIGNUP),
+            note: TextArea::new(lens!(Signup => note)).on_change(|_: &mut Signup, cx| cx.add(&LEFT)),
+            left: Label::new(|signup: &Signup| format!("{} left", 100 - signup.note.len())).handle(LEFT),
             slow: TextField::new(lens!(Signup => slow))
                 .on_change(|_: &mut Signup, _| {})
                 .ajax_attributes("input", AjaxAttributes::new().debounce(Duration::from_millis(500))),
@@ -76,7 +80,7 @@ impl Page for ValidatingPage {
                 vec!["Free".to_owned(), "Pro".to_owned()]
             })
             .on_change(|_: &mut Signup, _| {}),
-            news: CheckBox::new(lens!(Signup => news)).on_change(|_: &mut Signup, cx| cx.add("left")),
+            news: CheckBox::new(lens!(Signup => news)).on_change(|_: &mut Signup, cx| cx.add(&LEFT)),
         })
     }
 }

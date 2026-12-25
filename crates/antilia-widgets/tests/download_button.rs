@@ -2,12 +2,14 @@
 
 use antilia_widgets::{ButtonOptions, DownloadButton, WidgetsExt};
 use bails::{
-    Answer, App, Component, ComponentExt, Container, Download, Error, ErrorKind, Label, Mode, Page, PageContext,
-    Result, template,
+    Answer, App, Component, ComponentExt, Container, Download, Error, ErrorKind, Handle, Label, Mode, Page,
+    PageContext, Result, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const HEARD: Handle = Handle::new();
 
 #[template("templates/download_button.html")]
 struct ExportsView;
@@ -60,11 +62,11 @@ impl Page for ExportsPage {
                 })
                 .on_completed(|exports: &mut Exports, cx| {
                     exports.heard.push_str("completed");
-                    cx.add("heard");
+                    cx.add(&HEARD);
                 }),
             plain: export(),
             off: export().enabled_when(|_: &Exports| false),
-            heard: Label::new(|exports: &Exports| exports.heard.clone()).with_markup_id(),
+            heard: Label::new(|exports: &Exports| exports.heard.clone()).handle(HEARD),
         })
     }
 }

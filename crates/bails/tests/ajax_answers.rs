@@ -6,11 +6,13 @@ use std::time::Duration;
 use bails::ajax::Timer;
 use bails::push::TopicOf;
 use bails::{
-    AjaxAnswer, App, AppBuilder, Button, Component, ComponentExt, Form, Label, Link, Mode, Page, PageContext, Result,
-    TextField, lens, template,
+    AjaxAnswer, App, AppBuilder, Button, Component, ComponentExt, Form, Handle, Label, Link, Mode, Page, PageContext,
+    Result, TextField, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const OTHER: Handle = Handle::new();
 
 const STOCK: TopicOf<()> = TopicOf::new("stock");
 
@@ -64,10 +66,10 @@ impl Page for CartPage {
                     cx.add_self();
                 })
                 .on_announce(|_: &Told, _cart: &mut Cart, cx| cx.add_self())
-                .with_markup_id(),
+                .handle(OTHER),
             add: Link::new(|cart: &mut Cart, cx| {
                 cart.items += 1;
-                cx.add("other");
+                cx.add(&OTHER);
             }),
             // Adds nothing itself: a listener of what it announces does.
             told: Link::new(|cart: &mut Cart, cx| {
@@ -77,18 +79,18 @@ impl Page for CartPage {
             // Adds nothing: the browser loads the page's new version.
             nothing: Link::new(|cart: &mut Cart, _cx| cart.items += 1),
             away: Link::new(|_: &mut Cart, cx| {
-                cx.add("other");
+                cx.add(&OTHER);
                 cx.redirect::<CartPage>(()).expect("the page is mounted");
             }),
             form: Form::new(answered_view::Form {
                 name: TextField::new(lens!(Cart => name)).required(),
                 save: Button::new(|cart: &mut Cart, cx| {
                     cart.items += 1;
-                    cx.add("other");
+                    cx.add(&OTHER);
                 }),
             })
             // A refused submit keeps the page only when its handler adds components.
-            .on_error(|_: &mut Cart, cx| cx.add("other")),
+            .on_error(|_: &mut Cart, cx| cx.add(&OTHER)),
         })
     }
 }
@@ -126,7 +128,7 @@ fn calls(tester: &Tester) -> Vec<String> {
 async fn a_listener_adds_itself_to_an_answer_that_updates_components() {
     let mut tester = page(true).await;
     tester.click("add").await;
-    assert_eq!(updated(&tester), ["bails-other", "bails-count"]);
+    assert_eq!(updated(&tester), ["bails-count", "bails-other"]);
     // The application's listeners hear it first, as for any announcement to the page.
     assert_eq!(calls(&tester), [r#"heard["click"]"#, r#"answered["click","add"]"#]);
     tester.assert_text("count", "1");
@@ -136,12 +138,12 @@ async fn a_listener_adds_itself_to_an_answer_that_updates_components() {
 async fn a_submit_is_answered_too_and_a_refused_one() {
     let mut tester = page(true).await;
     tester.form("form").fill("name", "Ana").submit_with("save").await;
-    assert_eq!(updated(&tester), ["bails-other", "bails-count"]);
+    assert_eq!(updated(&tester), ["bails-count", "bails-other"]);
     assert_eq!(calls(&tester)[1], r#"answered["submit","form"]"#);
 
     let mut tester = page(true).await;
     tester.form("form").submit_with("save").await;
-    assert_eq!(updated(&tester), ["bails-other", "bails-count"]);
+    assert_eq!(updated(&tester), ["bails-count", "bails-other"]);
 }
 
 #[tokio::test]
@@ -166,7 +168,7 @@ async fn an_event_over_the_page_s_socket_is_answered_too() {
     tester.connect().await;
     assert!(tester.events_by_socket());
     tester.click("add").await;
-    assert_eq!(updated(&tester), ["bails-other", "bails-count"]);
+    assert_eq!(updated(&tester), ["bails-count", "bails-other"]);
     assert_eq!(calls(&tester), [r#"heard["click"]"#, r#"answered["click","add"]"#]);
     tester.assert_text("count", "1");
 }

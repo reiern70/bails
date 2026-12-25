@@ -3,11 +3,13 @@
 //! was saved, the next click loads that version (#176).
 
 use axum::Router;
-use bails::{App, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server};
 
 use crate::board::{BoardTest, moment};
+
+const CALLS: Handle = Handle::new();
 
 const BUSY: &str = "document.documentElement.classList.contains('bails-busy')";
 const VEILED: &str = "document.querySelector('.bails-veil') !== null";
@@ -134,9 +136,9 @@ impl Page for KeysPage {
         Box::new(KeysView {
             slow: Link::new(|calls: &mut u32, cx| {
                 *calls += 1;
-                cx.add("calls");
+                cx.add(&CALLS);
             }),
-            calls: Label::new(|calls: &u32| *calls).with_markup_id(),
+            calls: Label::new(|calls: &u32| *calls).handle(CALLS),
         })
     }
 }

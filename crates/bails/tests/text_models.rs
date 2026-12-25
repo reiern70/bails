@@ -6,12 +6,16 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use bails::{
-    App, Args, Component, ComponentExt, Container, Label, Language, Link, ListView, Mode, Page, PageContext, Result,
-    Text, Texts, template,
+    App, Args, Component, ComponentExt, Container, Handle, Label, Language, Link, ListView, Mode, Page, PageContext,
+    Result, Text, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
+const FORM: Handle = Handle::new();
+const GREETING: Handle = Handle::new();
 
 const TEXTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/text_models");
 
@@ -58,16 +62,16 @@ impl Page for BookPage {
 
     fn build(_state: &Book) -> Box<dyn Component<Book>> {
         Box::new(BookView {
-            count: Label::text("count", |book: &Book| Args::new().with("count", book.entries)).with_markup_id(),
+            count: Label::text("count", |book: &Book| Args::new().with("count", book.entries)).handle(COUNT),
             form: Container::new(book_view::Form {
                 count: Label::text("count", |book: &Book| Args::new().with("count", book.entries)),
                 save: Container::empty()
                     .set_attribute("value", |book: &Book| Text::new("save").with("count", book.entries)),
             })
-            .with_markup_id(),
+            .handle(FORM),
             remove: Link::new(|book: &mut Book, cx| {
                 book.entries = 0;
-                cx.add("count");
+                cx.add(&COUNT);
             })
             .set_attribute("title", |book: &Book| {
                 Text::new("hint").with("name", book.owner.as_str())
@@ -91,16 +95,16 @@ impl Page for BookPage {
                 },
             ),
             greeting: Label::new(|book: &Book| book.greeting.clone().unwrap_or_else(|| Text::new("nobody")))
-                .with_markup_id(),
+                .handle(GREETING),
             more: Link::new(|book: &mut Book, cx| {
                 book.entries += 1;
-                cx.add("count");
-                cx.add("form");
+                cx.add(&COUNT);
+                cx.add(&FORM);
             }),
             greet: Link::new(|book: &mut Book, cx| {
                 let name = book.owner.clone();
                 book.greeting = Some(Text::new("greeting").with("name", name));
-                cx.add("greeting");
+                cx.add(&GREETING);
             }),
             french: Link::new(|_: &mut Book, cx| cx.set_language(Language::parse("fr"))),
         })

@@ -5,11 +5,14 @@
 mod common;
 
 use bails::{
-    App, Button, Component, ComponentExt, ComponentPath, EventContext, Form, HeadItem, Label, Language, Link, Markup,
-    Mode, Page, PageContext, RenderContext, Result, Template, TextField, Texts, lens, template,
+    App, Button, Component, ComponentExt, ComponentPath, EventContext, Form, Handle, HeadItem, Label, Language, Link,
+    Markup, Mode, Page, PageContext, RenderContext, Result, Template, TextField, Texts, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const PERSON: Handle = Handle::new();
+const PERSON_FORM: Handle = Handle::new();
 
 #[template("templates/fragments/people.html")]
 struct PeopleView;
@@ -32,7 +35,7 @@ fn person(people: &People) -> Box<dyn Component<People>> {
             edit: Link::new(|people: &mut People, cx: &mut EventContext<'_>| {
                 people.editing = true;
                 people.draft = people.name.clone().unwrap_or_default();
-                cx.add("person");
+                cx.add(&PERSON);
             }),
         }),
         (Some(_), true) => Box::new(people_view::Edit {
@@ -41,13 +44,14 @@ fn person(people: &People) -> Box<dyn Component<People>> {
                 save: Button::new(|people: &mut People, cx: &mut EventContext<'_>| {
                     people.name = Some(people.draft.clone());
                     people.editing = false;
-                    cx.add("person");
+                    cx.add(&PERSON);
                 }),
                 reset: Link::new(|people: &mut People, cx: &mut EventContext<'_>| {
                     people.draft = people.name.clone().unwrap_or_default();
-                    cx.add("person:form");
+                    cx.add(&PERSON_FORM);
                 }),
-            }),
+            })
+            .handle(PERSON_FORM),
         }),
     }
 }
@@ -64,10 +68,10 @@ impl Page for PeoplePage {
 
     fn build(people: &People) -> Box<dyn Component<People>> {
         Box::new(PeopleView {
-            person: person(people).with_markup_id(),
+            person: person(people).handle(PERSON),
             add: Link::new(|people: &mut People, cx: &mut EventContext<'_>| {
                 people.name = Some("Ana".into());
-                cx.add("person");
+                cx.add(&PERSON);
             }),
         })
     }
@@ -217,7 +221,10 @@ async fn an_ajax_answer_swaps_one_fragment_for_another_in_a_slot() {
     assert_eq!(answer.updates[0].id, "bails-person");
     let html = &answer.updates[0].html;
     assert!(
-        html.starts_with("<p bails:id=\"person\" id=\"bails-person\" bails:path=\"person\"><form "),
+        html.starts_with(&format!(
+            "<p bails:id=\"person\" id=\"bails-person\" bails:path=\"person\" bails:handle=\"{}\"><form ",
+            PERSON.name()
+        )),
         "{html}"
     );
     assert!(html.contains("Type the new name."), "{html}");

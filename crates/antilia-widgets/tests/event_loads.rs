@@ -15,11 +15,13 @@ use bails::data::{Criterion, DataProvider, Filters, Identifiable, InRequest, Mem
 use bails::load::{Load, Loader};
 use bails::table::TableTextsExt;
 use bails::{
-    App, Component, ComponentExt, ComponentPath, Container, DataPage, EventContext, InState, Keyed, Label, Loaded,
-    Mode, PageContext, Result, TextField, Texts, lens, template,
+    App, Component, ComponentExt, ComponentPath, Container, DataPage, EventContext, Handle, InState, Keyed, Label,
+    Loaded, Mode, PageContext, Result, TextField, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const OPENED: Handle = Handle::new();
 
 #[derive(Clone, Serialize)]
 struct Order {
@@ -251,7 +253,7 @@ impl DataPage for LoadsPage {
                     name: Column::new(fields!(Taxon: name)).sortable("name"),
                 })
                 .sorted(|a: &Taxon, b: &Taxon, _key: &str| a.name.cmp(b.name)),
-            opened: Label::new(InState(lens!(Shown => opened))).with_markup_id(),
+            opened: Label::new(InState(lens!(Shown => opened))).handle(OPENED),
         })
     }
 }
@@ -270,7 +272,7 @@ fn orders() -> AntiliaTable<View, Order, String, loads_view::Orders<Column<Order
         .rows_per_page([10, 20])
         .action("open", |page: &mut View, order: &Order, cx: &mut EventContext<'_>| {
             page.opened = format!("{} of {}", order.id, page.data().orders.rows().len());
-            cx.add("opened");
+            cx.add(&OPENED);
         })
 }
 

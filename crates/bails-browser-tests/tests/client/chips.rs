@@ -8,12 +8,16 @@
 use antilia_widgets::{Chips, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::{
-    App, Button, Component, ComponentExt, Form, Label, Link, Mode, Page, PageContext, Result, Texts, lens, template,
+    App, Button, Component, ComponentExt, Form, Handle, Label, Link, Mode, Page, PageContext, Result, Texts, lens,
+    template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path, eventually};
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const FORM_TAGS: Handle = Handle::new();
+const SAID: Handle = Handle::new();
 
 #[template("chips_page.html")]
 struct ChipsView;
@@ -44,8 +48,8 @@ impl Page for ChipsPage {
                 post.locked = true;
                 cx.keep_page();
             }),
-            again: Link::new(|_: &mut Post, cx| cx.add("form:tags")),
-            said: Label::new(|post: &Post| post.said.clone()).with_markup_id(),
+            again: Link::new(|_: &mut Post, cx| cx.add(&FORM_TAGS)),
+            said: Label::new(|post: &Post| post.said.clone()).handle(SAID),
             form: Form::new(chips_view::Form {
                 tags: Chips::new(lens!(Post => tags))
                     .suggestions(|_: &Post| {
@@ -55,16 +59,17 @@ impl Page for ChipsPage {
                     })
                     .on_update("change", |post: &mut Post, cx| {
                         post.said = format!("tags {}", post.tags.join(" | "));
-                        cx.add("said");
+                        cx.add(&SAID);
                     })
-                    .enabled_when(|post: &Post| !post.locked),
+                    .enabled_when(|post: &Post| !post.locked)
+                    .handle(FORM_TAGS),
                 topics: Chips::new(lens!(Post => topics))
                     .suggestions(|_: &Post| ["news", "sport", "music"].map(str::to_owned).to_vec())
                     .only_suggestions()
                     .max_values(2)
                     .on_update("change", |post: &mut Post, cx| {
                         post.said = format!("topics {}", post.topics.join(" | "));
-                        cx.add("said");
+                        cx.add(&SAID);
                     }),
                 send: Button::new(|post: &mut Post, _| {
                     post.said = format!("sent {} / {}", post.tags.join(" | "), post.topics.join(" | "));

@@ -7,12 +7,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use bails::lazy::LAZY_ATTRIBUTE;
 use bails::load::{Load, Loader};
 use bails::{
-    App, Component, ComponentExt, Container, Label, LazyPanel, Link, Mode, Page, PageContext, Result, template,
+    App, Component, ComponentExt, Container, Handle, Label, LazyPanel, Link, Mode, Page, PageContext, Result, template,
 };
 use bails_test::Tester;
 use http::header::HeaderName;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+const PANEL: Handle = Handle::new();
 
 #[template("templates/loadable/page.html")]
 struct LoadableView;
@@ -72,13 +74,13 @@ impl<const T: usize> Page for LoadablePage<T> {
                 total: label::<T, ORDERS>(),
                 again: label::<T, ORDERS>(),
             })
-            .with_markup_id(),
+            .handle(PANEL),
             hidden: label::<T, SECRET>().visible_when(|_: &Shown| false),
             report: LazyPanel::new(label::<T, REPORT>()),
             other: label::<T, OTHER>(),
             next: Link::new(|shown: &mut Shown, cx| {
                 shown.customer += 1;
-                cx.add("panel");
+                cx.add(&PANEL);
             }),
         })
     }

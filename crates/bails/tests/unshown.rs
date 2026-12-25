@@ -7,13 +7,17 @@ use std::sync::{Arc, Mutex};
 
 use bails::form::{FeedbackPanel, Level};
 use bails::{
-    App, Button, Component, Form, Link, Mode, Page, PageContext, Result, Text, TextField, Texts, lens, template,
+    App, Button, Component, ComponentExt, Form, Handle, Link, Mode, Page, PageContext, Result, Text, TextField, Texts,
+    lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use tracing::field::{self, Field};
 use tracing::{Event, Metadata, span};
+
+const FORM: Handle = Handle::new();
+const MESSAGES: Handle = Handle::new();
 
 #[template("templates/unshown.html")]
 struct GuestView;
@@ -44,18 +48,19 @@ impl Page for GuestPage {
                 save: Button::new(|_: &mut Guest, _| {}),
             })
             .on_error(|guest: &mut Guest, cx| {
-                cx.add("form");
+                cx.add(&FORM);
                 if guest.added {
-                    cx.add("messages");
+                    cx.add(&MESSAGES);
                 }
-            }),
+            })
+            .handle(FORM),
             tell: Link::new(|guest: &mut Guest, cx| {
                 cx.message(Level::Info, Text::new("told"));
                 cx.message(Level::Error, "Refused.");
-                cx.add("messages");
+                cx.add(&MESSAGES);
                 guest.added = true;
             }),
-            messages: FeedbackPanel::new().at_least(Level::Error),
+            messages: FeedbackPanel::new().at_least(Level::Error).handle(MESSAGES),
         })
     }
 }

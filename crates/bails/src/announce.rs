@@ -47,7 +47,7 @@
 //!             .on_announce(|saved: &Saved, shop: &mut Shop, cx| {
 //!                 shop.saved += 1;
 //!                 cx.info(format!("{} saved.", saved.name));
-//!                 cx.add(cx.path().clone());
+//!                 cx.add_self();
 //!             }),
 //!         })
 //!     }
@@ -308,7 +308,7 @@ impl<'h, S> Announcement<'h, S> {
     ///     fn on_announcement(&self, announcement: &mut Announcement<'_, Vec<String>>) {
     ///         announcement.hear(|saved: &Saved, names: &mut Vec<String>, cx: &mut EventContext<'_>| {
     ///             names.push(saved.0.clone());
-    ///             cx.add(cx.path().clone());
+    ///             cx.add_self();
     ///             Ok(())
     ///         });
     ///     }

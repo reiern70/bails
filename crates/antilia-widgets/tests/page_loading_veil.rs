@@ -2,9 +2,11 @@
 
 use antilia_widgets::page_loading_veil::{CSS_CLASS, NO_SCRIPT_MEDIA};
 use antilia_widgets::{PageLoadingVeil, WidgetsExt};
-use bails::{App, Component, ComponentExt, Container, Label, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Container, Handle, Label, Mode, Page, PageContext, Result, template};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const PANEL: Handle = Handle::new();
 
 #[template("templates/page_loading_veil.html")]
 struct VeiledView;
@@ -31,10 +33,10 @@ impl Page for VeiledPage {
                 inner_veil: PageLoadingVeil,
                 count: Label::new(|counter: &Counter| counter.count.to_string()),
             })
-            .with_markup_id(),
+            .handle(PANEL),
             add: Container::empty().on("click", |counter: &mut Counter, cx| {
                 counter.count += 1;
-                cx.add("panel");
+                cx.add(&PANEL);
             }),
         })
     }

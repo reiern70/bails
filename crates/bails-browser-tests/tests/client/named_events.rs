@@ -2,10 +2,14 @@
 //! element, held by its throttle, and one a script dispatches, each heard by the name its element gives.
 
 use axum::Router;
-use bails::{App, Component, ComponentExt, Container, EventContext, Label, Mode, Page, PageContext, Result, template};
+use bails::{
+    App, Component, ComponentExt, Container, EventContext, Handle, Label, Mode, Page, PageContext, Result, template,
+};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
 use serde::{Deserialize, Serialize};
+
+const HEARD: Handle = Handle::new();
 
 #[template("named_events.html")]
 struct NamedView;
@@ -17,7 +21,7 @@ struct Heard {
 
 fn hear(heard: &mut Heard, cx: &mut EventContext<'_>) {
     heard.names.push(cx.event().to_owned());
-    cx.add("heard");
+    cx.add(&HEARD);
 }
 
 struct NamedPage;
@@ -32,7 +36,7 @@ impl Page for NamedPage {
 
     fn build(_heard: &Heard) -> Box<dyn Component<Heard>> {
         Box::new(NamedView {
-            heard: Label::new(|heard: &Heard| heard.names.join(" ")).with_markup_id(),
+            heard: Label::new(|heard: &Heard| heard.names.join(" ")).handle(HEARD),
             more: Container::empty().on("toggle", hear),
             r#box: Container::empty().on("scroll", hear).with_markup_id(),
             own: Container::empty().on("itemMoved shown.bs.modal item:moved_on", hear),
