@@ -167,6 +167,7 @@ mod content_hash;
 pub mod cookie;
 pub mod current;
 pub mod data;
+pub mod dom;
 pub mod download;
 pub mod error;
 pub mod event;

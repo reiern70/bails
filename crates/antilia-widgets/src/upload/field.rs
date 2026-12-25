@@ -13,6 +13,7 @@ use bails::{
 
 use super::grant::Grant;
 use super::picker::{Design, UPLOAD_ICON};
+use super::resource::UPLOADED_EVENT;
 use super::tus::{self, StartParams, keys};
 use super::{FileType, Upload, UploadId, UploadRecord, Uploads, now};
 use crate::look::{Look, Part};
@@ -78,10 +79,11 @@ type FailedHandler<S> = dyn Fn(&mut S, &str, &str, &mut EventContext<'_>) + Send
 /// What hears of an upload canceled: its state, the file's name, and the event's context.
 type CanceledHandler<S> = dyn Fn(&mut S, &str, &mut EventContext<'_>) + Send + Sync;
 
-/// The events the module sends as an upload ends.
-const UPLOADED_EVENT: &str = "uploaded";
-const FAILED_EVENT: &str = "failed";
-const CANCELED_EVENT: &str = "canceled";
+/// The event the module sends when an upload failed.
+pub const FAILED_EVENT: &str = "failed";
+
+/// The event the module sends when an upload was canceled.
+pub const CANCELED_EVENT: &str = "canceled";
 
 /// The most files a submit gives a field that takes any number of them.
 const MOST_FILES: usize = 1000;

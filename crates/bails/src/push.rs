@@ -69,9 +69,11 @@
 
 use std::borrow::Cow;
 use std::fmt;
+use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::ajax::{AjaxResponse, Call};
@@ -156,11 +158,134 @@ impl Topic {
 
 const TOPIC_RULE: &str = "1 to 200 ASCII letters, digits and `-`, `_`, `.`, `:`, `/` and `@`";
 
-fn is_topic(name: &str) -> bool {
-    (1..=200).contains(&name.len())
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:/@".contains(&byte))
+const fn is_topic(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.len() > 200 {
+        return false;
+    }
+    let mut at = 0;
+    while at < bytes.len() {
+        if !(bytes[at].is_ascii_alphanumeric() || matches!(bytes[at], b'-' | b'_' | b'.' | b':' | b'/' | b'@')) {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// A topic whose pushes bring a `T` (#1708), declared once, for what pushes to it and for what subscribes to it:
+///
+/// ```
+/// use bails::push::{Audience, Push, TopicOf};
+/// use bails::{ComponentExt, Container};
+/// use serde::{Deserialize, Serialize};
+///
+/// #[derive(Serialize, Deserialize)]
+/// struct Stock {
+///     left: u32,
+/// }
+///
+/// const STOCK: TopicOf<Stock> = TopicOf::new("stock");
+///
+/// struct Shop {
+///     left: u32,
+/// }
+///
+/// let left = Container::empty().on_topic(STOCK, |shop: &mut Shop, cx, stock| {
+///     shop.left = stock.left;
+///     cx.add_self();
+/// });
+///
+/// let push = Push::new().fire_of(STOCK, &Stock { left: 3 })?;
+/// let audience = Audience::from(STOCK);
+/// # let _ = (left, push, audience);
+/// # Ok::<(), bails::Error>(())
+/// ```
+///
+/// A topic that only says that something changed is a `TopicOf<()>`. It goes wherever a topic's name does too, such as
+/// [`ComponentExt::subscribe`](crate::ComponentExt::subscribe).
+pub struct TopicOf<T> {
+    name: Cow<'static, str>,
+    data: PhantomData<fn() -> T>,
+}
+
+impl<T> TopicOf<T> {
+    /// The topic `name`.
+    ///
+    /// # Panics
+    ///
+    /// When `name` is no topic's: a mistake of the code, which a constant's declaration tells as the crate compiles.
+    ///
+    /// ```compile_fail
+    /// const NEWS: bails::push::TopicOf<()> = bails::push::TopicOf::new("the news");
+    /// # let _ = NEWS;
+    /// ```
+    pub const fn new(name: &'static str) -> Self {
+        assert!(
+            is_topic(name),
+            "a topic's name is 1 to 200 ASCII letters, digits and `-`, `_`, `.`, `:`, `/` and `@`"
+        );
+        Self {
+            name: Cow::Borrowed(name),
+            data: PhantomData,
+        }
+    }
+
+    /// The topic of `id` alone, such as a user's: `user:42` for `42` of `user`.
+    ///
+    /// # Panics
+    ///
+    /// As [`Topic::new`], when `id` holds characters no topic's name has, or is too long.
+    pub fn at(&self, id: impl fmt::Display) -> Self {
+        Self {
+            name: Topic::new(format!("{}:{id}", self.name)).0,
+            data: PhantomData,
+        }
+    }
+
+    /// The topic's name.
+    pub fn as_str(&self) -> &str {
+        &self.name
+    }
+}
+
+impl<T> Clone for TopicOf<T> {
+    fn clone(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            data: PhantomData,
+        }
+    }
+}
+
+impl<T> fmt::Debug for TopicOf<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("TopicOf").field(&self.name).finish()
+    }
+}
+
+impl<T> From<TopicOf<T>> for Topic {
+    fn from(topic: TopicOf<T>) -> Self {
+        Self(topic.name)
+    }
+}
+
+impl<T> From<TopicOf<T>> for Cow<'static, str> {
+    fn from(topic: TopicOf<T>) -> Self {
+        topic.name
+    }
+}
+
+impl<T> From<TopicOf<T>> for Audience {
+    fn from(topic: TopicOf<T>) -> Self {
+        Self::Topic(topic.into())
+    }
+}
+
+/// What a push gave the topic of a `T`, as the browser sent it back.
+pub(crate) fn read<T: DeserializeOwned>(data: &serde_json::Value) -> Result<T> {
+    T::deserialize(data)
+        .map_err(|error| Error::new(ErrorKind::BadRequest, "the data of a push is not its topic's").with_source(error))
 }
 
 impl fmt::Display for Topic {
@@ -359,6 +484,23 @@ impl Push {
             data,
         });
         self
+    }
+
+    /// The same push, which also fires `topic` with `data`, for the handlers given with
+    /// [`on_topic`](crate::ComponentExt::on_topic).
+    ///
+    /// # Errors
+    ///
+    /// When `data` cannot be written as JSON.
+    pub fn fire_of<T: Serialize>(self, topic: TopicOf<T>, data: &T) -> Result<Self> {
+        let data = serde_json::to_value(data).map_err(|error| {
+            Error::new(
+                ErrorKind::Internal,
+                format!("the data of a push to `{}` is no JSON", topic.as_str()),
+            )
+            .with_source(error)
+        })?;
+        Ok(self.fire(topic, data))
     }
 
     /// A push that reloads the page.
