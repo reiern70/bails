@@ -5,12 +5,14 @@ use antilia_widgets::desktop::DesktopAt;
 use antilia_widgets::{Desktop, DesktopState, DesktopWindow, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::{
-    App, Button, Component, ComponentExt, Container, Form, Label, Link, ListView, Mode, Page, PageContext, Result,
-    TextField, Texts, lens, template,
+    App, Button, Component, ComponentExt, Container, Form, Handle, Label, Link, ListView, Mode, Page, PageContext,
+    Result, TextField, Texts, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, by_path};
 use serde::{Deserialize, Serialize};
+
+const TOLD: Handle = Handle::new();
 
 #[template("desktop.html")]
 struct OfficeView;
@@ -39,14 +41,14 @@ impl Page for OfficePage {
                 DesktopAt::new("desktop").close(cx, &mut office.desktop, "users");
             }),
             told: Label::new(|office: &Office| format!("{} heard {}", office.saved.join(","), office.heard))
-                .with_markup_id(),
+                .handle(TOLD),
             desktop: Desktop::new(lens!(Office => desktop))
                 .window(DesktopWindow::new("users").at(10, 10).size(300, 200))
                 .kind(DesktopWindow::new("note").at(60, 60).size(300, 200))
                 .launched("opened")
                 .on_change(|office: &mut Office, cx| {
                     office.heard += 1;
-                    cx.add("told");
+                    cx.add(&TOLD);
                 })
                 .with_children(office_view::Desktop {
                     users: Container::empty(),
@@ -62,7 +64,7 @@ impl Page for OfficePage {
                                     let text = std::mem::take(&mut office.text);
                                     office.saved.push(text);
                                     DesktopAt::new("desktop").close(cx, &mut office.desktop, &key);
-                                    cx.add("told");
+                                    cx.add(&TOLD);
                                 }),
                             }),
                         },
