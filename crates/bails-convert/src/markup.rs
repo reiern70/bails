@@ -66,6 +66,25 @@ pub fn convert(source: &str, layout: Option<&str>) -> Result<Converted, Note> {
     Ok(Converted { html, notes })
 }
 
+/// How many elements of `source` are open inside each other at most; why its tags cannot be read, if they cannot.
+pub(crate) fn depth(source: &str) -> Result<usize, Note> {
+    let mut events = Vec::new();
+    read(source, 0, &mut events).map_err(|e| note(source, e.offset, e.message))?;
+    let mut open = 0usize;
+    let mut most = 0;
+    for event in &events {
+        match event {
+            Event::Start(tag) if !tag.void && !tag.self_closing => {
+                open += 1;
+                most = most.max(open);
+            }
+            Event::End { .. } => open = open.saturating_sub(1),
+            Event::Start(_) | Event::Code { .. } => {}
+        }
+    }
+    Ok(most)
+}
+
 fn note(source: &str, offset: usize, message: String) -> Note {
     let (line, column) = html::line_column(source, offset);
     Note { line, column, message }

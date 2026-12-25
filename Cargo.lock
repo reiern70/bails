@@ -783,8 +783,13 @@ dependencies = [
 name = "bails-convert"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "bails",
  "bails-template",
+ "bails-test",
  "fluent-syntax",
+ "serde",
+ "tokio",
 ]
 
 [[package]]

@@ -1,7 +1,8 @@
 //! Writes the doc tests of the guide's pages: each Rust block of a page, with the blocks before it hidden above it, so
 //! a page reads as one program and repeats nothing. A block that names what a later one defines is marked `ignore`, and
-//! compiled with that one. A block with a `main` is not taken into those after it, and one of `#[tokio::test]`s, from a
-//! module of its own, runs them.
+//! compiled with that one. One marked `ignore,generated` shows what a command writes, and is no part of the program. A
+//! block with a `main` is not taken into those after it, and one of `#[tokio::test]`s, from a module of its own, runs
+//! them.
 
 use std::path::Path;
 use std::{env, fs};
