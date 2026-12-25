@@ -482,6 +482,13 @@ mod tests {
             words("CHECK (((a)::text = ANY ((ARRAY['x'::character varying, 'it''s'::character varying])::text[])))"),
             Some(texts(&["x", "it's"]))
         );
+        // The same condition, as PostgreSQL writes it once a dump of it is restored.
+        assert_eq!(
+            words(
+                "CHECK (((a)::text = ANY (ARRAY[('x'::character varying)::text, ('it''s'::character varying)::text])))"
+            ),
+            Some(texts(&["x", "it's"]))
+        );
         assert_eq!(
             words("CHECK (((a = 'x'::text) OR (a = 'y'::text)))"),
             Some(texts(&["x", "y"]))
