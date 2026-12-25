@@ -25,7 +25,7 @@ public class MainPage extends BasePage {
         add(new Label("title", new ResourceModel("visits.title")));
         add(new MultiLineLabel("notes", () -> visits.notes(day)).setVisible(false));
         add(new DataTable<Visit, String>("table", columns(), visits.of(day), MOST));
-        add(new StaffPanel("staff"));
+        add(new StaffPanel("staff", MOST));
         add(new Clock("clock"));
     }
 

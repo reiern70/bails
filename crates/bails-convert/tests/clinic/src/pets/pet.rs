@@ -3,12 +3,16 @@
 
 use bails::{
     Button, Component, ComponentExt, Container, DropDownChoice, EventContext, FeedbackPanel, Form,
-    Page, PageContext, Result, TextArea, TextField, lens, template,
+    Handle, Page, PageContext, Result, TextArea, TextField, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
 #[template("pet.html")]
 pub struct PetView;
+
+// The components that a handler may render again, with `cx.add(&…)`.
+pub const HOME: Handle = Handle::new();
+pub const HOLIDAYS: Handle = Handle::new();
 
 /// The parameters of the page's URL.
 #[derive(Serialize, Deserialize)]
@@ -59,8 +63,10 @@ impl Page for PetPage {
                 }),
                 // TODO PetPage.java:29: the TextField `chip` does not say the type of its value, here a text: give its field of the state its type
                 chip: TextField::new(lens!(PetState => chip)),
-                home: super::address_panel::address_panel(lens!(PetState => home)),
-                holidays: super::address_panel::address_panel(lens!(PetState => holidays)),
+                home: super::address_panel::address_panel(lens!(PetState => home))
+                    .handle(HOME),
+                holidays: super::address_panel::address_panel(lens!(PetState => holidays))
+                    .handle(HOLIDAYS),
                 save: Button::new(|_: &mut PetState, _: &mut EventContext<'_>| {})
                     .on_error(|_: &mut PetState, _: &mut EventContext<'_>| {
                         todo!("PetPage.java:44: onError of the Button `save`")

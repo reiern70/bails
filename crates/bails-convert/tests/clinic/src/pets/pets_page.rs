@@ -2,13 +2,16 @@
 //! `com/clinic/pets/PetsPage.java`: each `todo!()` names the Java it stands for.
 
 use bails::{
-    CheckBox, Component, ComponentExt, Container, DataPage, EventContext, InState, Label, Link,
-    ListView, Loaded, PageContext, PageLink, Result, lens, template,
+    CheckBox, Component, ComponentExt, Container, DataPage, EventContext, Handle, InState, Label,
+    Link, ListView, Loaded, PageContext, PageLink, Result, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
 #[template("pets.html")]
 pub struct PetsView;
+
+// The components that a handler may render again, with `cx.add(&…)`.
+pub const LIST: Handle = Handle::new();
 
 /// What the page keeps between requests.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -38,7 +41,7 @@ impl DataPage for PetsPage {
     }
 
     async fn load(_state: &PetsState, _cx: &PageContext<'_>) -> Result<PetsData> {
-        todo!("what the models of `PetsPage` load")
+        todo!("what `PetsPage` shows: PetsPage.java:19: the ListView `pets`")
     }
 
     fn build(_state: &Shown) -> Box<dyn Component<Shown>> {
@@ -71,7 +74,8 @@ impl DataPage for PetsPage {
                         }),
                     },
                 ),
-            }),
+            })
+            .handle(LIST),
         })
     }
 }

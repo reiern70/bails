@@ -37,7 +37,7 @@ impl DataPage for BookPage {
         Box::new(BookView {
             layout: super::super::base::base_page(),
             book: recommend_panel(|page: &Loaded<BookParams, Recommended>| page.data()),
-            all: PageLink::to::<super::books::BooksPage>(|_: &Loaded<BookParams, Recommended>| ()),
+            all: PageLink::to::<super::books_page::BooksPage>(|_: &Loaded<BookParams, Recommended>| ()),
         })
     }
 }

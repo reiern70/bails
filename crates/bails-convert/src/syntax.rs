@@ -53,6 +53,28 @@ pub const GATES: &[&str] = &[
     "remove",
     "replaceWith",
 ];
+/// The methods that give a component an id for the updates of a handler; the second keeps its place while it is hidden.
+pub const MARKS: [&str; 2] = ["setOutputMarkupId", "setOutputMarkupPlaceholderTag"];
+/// The annotations of a field that is given a service.
+const GIVEN: &[&str] = &["Autowired", "EJB", "Inject", "Resource", "SpringBean"];
+/// The methods whose answer depends on the user or their session.
+const ASKS_USER: &[&str] = &[
+    "getRoles",
+    "getSession",
+    "getUserPrincipal",
+    "getWebSession",
+    "hasAllRoles",
+    "hasAnyRole",
+    "hasAuthority",
+    "hasPermission",
+    "hasRole",
+    "isActionAuthorized",
+    "isAuthenticated",
+    "isInstantiationAuthorized",
+    "isPermitted",
+    "isSignedIn",
+    "isUserInRole",
+];
 /// The most conditions that are told of one component, and the most calls that may be on it, when it is not sure.
 const MAX_TOLD: usize = 20;
 
@@ -142,6 +164,10 @@ pub struct Method {
     pub more: Option<Place>,
     /// The class it names first, as `Home` in `return Home.class`.
     pub names_class: Option<String>,
+    /// The token of its name.
+    named: usize,
+    /// The brackets of its body.
+    body: (usize, usize),
 }
 
 /// A field of a class.
@@ -159,6 +185,21 @@ pub struct Field {
     pub is_static: bool,
     /// Whether it has an annotation, as one a container fills has.
     pub annotated: bool,
+    /// Whether that annotation says that it is given a service.
+    pub is_service: bool,
+}
+
+/// What a word of the code gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Name<'j> {
+    /// What a variable or a field holds.
+    Variable(&'j str),
+    /// What a method of the class returns, or the object a constructor makes.
+    Method(&'j str),
+    /// Something that is not the page's own: of the application, or read anew for each request.
+    Service,
+    /// Something of the user or their session.
+    User,
 }
 
 /// `new Type<…>(…) { … }`.
@@ -284,6 +325,11 @@ pub struct File {
     called: HashMap<(usize, String), usize>,
     /// The calls with which the objects of a class hide themselves, by the class.
     hides: HashMap<usize, Vec<usize>>,
+    /// The classes whose objects ask for a markup id of their own, and whether for a placeholder too.
+    marked: HashMap<usize, bool>,
+    /// The words that the methods of the classes use, and the values of the variables: the token of the method's or the
+    /// variable's name, and that of the word.
+    uses: Vec<(usize, usize)>,
     /// The creations with an id, by their class and the id in Bails.
     ids: HashMap<(usize, String), Vec<usize>>,
     /// The variables and the fields that hold one, with their class.
@@ -351,6 +397,7 @@ impl File {
         };
         file.structure();
         file.link();
+        file.find_uses();
         Ok(file)
     }
 
@@ -869,6 +916,8 @@ impl File {
             annotations,
             returned: None,
             outer: level.method,
+            named: next - 1,
+            body: (at, self.pairs[at]),
             more: None,
             names_class: None,
         });
@@ -915,10 +964,12 @@ impl File {
         };
         let mut is_static = false;
         let mut annotated = false;
+        let mut is_service = false;
         let mut next = level.start;
         while next < at {
-            if let Some((_, after)) = self.annotation(next) {
+            if let Some((name, after)) = self.annotation(next) {
                 annotated = true;
+                is_service |= GIVEN.contains(&last(&name));
                 next = after;
             } else if let Some(modifier) = self.word(next).filter(|word| MODIFIERS.contains(word)) {
                 is_static |= modifier == "static";
@@ -948,6 +999,7 @@ impl File {
                 place: self.tokens[after].place,
                 is_static,
                 annotated,
+                is_service,
             });
         }
     }
@@ -986,6 +1038,7 @@ impl File {
         let mut added_in = vec![Vec::new(); self.creations.len()];
         let mut removed = Vec::new();
         let mut hides: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut marked: HashMap<usize, bool> = HashMap::new();
         let mut parents = vec![Parent::Unknown; self.creations.len()];
         let mut calls = vec![Vec::new(); self.creations.len()];
         let mut more = Vec::new();
@@ -1006,6 +1059,10 @@ impl File {
                 }
             } else if let Some(creation) = call.inside.filter(|_| on_itself) {
                 calls[creation].push(at);
+            }
+            let itself = call.on == On::This && call.inside.is_none() && call.method.is_some_and(of_class);
+            if itself && MARKS.contains(&call.name.as_str()) && !self.is_word(call, "false") {
+                *marked.entry(call.class).or_default() |= call.name == MARKS[1];
             }
             let gates = GATES.contains(&call.name.as_str());
             if gates && component.is_none() {
@@ -1106,6 +1163,7 @@ impl File {
             creation.added_in = methods;
         }
         self.hides = hides;
+        self.marked = marked;
         for (at, creation) in self.creations.iter().enumerate() {
             if let Some(id) = &creation.id {
                 self.ids.entry((creation.class, names::id(id))).or_default().push(at);
@@ -1137,6 +1195,133 @@ impl File {
             let first = &mut self.methods[method].more;
             *first = Some(first.map_or(place, |first| first.min(place)));
         }
+    }
+
+    /// Finds what the methods and the values of the variables use.
+    fn find_uses(&mut self) {
+        let of_classes = self.methods.iter();
+        let mut methods = of_classes
+            .filter(|method| matches!(method.owner, Owner::Class(_)))
+            .peekable();
+        let mut around: Vec<&Method> = Vec::new();
+        // The variable whose value is being read, and how deep in brackets.
+        let mut value: Option<(usize, usize)> = None;
+        let mut uses = Vec::new();
+        for at in 0..self.tokens.len() {
+            while around.last().is_some_and(|method| method.body.1 < at) {
+                around.pop();
+            }
+            if let Some(method) = methods.next_if(|method| method.body.0 == at) {
+                around.push(method);
+            }
+            match self.tokens[at].kind {
+                Kind::Word if self.named(at).is_some() => {
+                    uses.extend(around.last().map(|method| (method.named, at)));
+                    uses.extend(value.map(|(variable, _)| (variable, at)));
+                }
+                Kind::Mark('=') if !self.is(at + 1, '=') => {
+                    if let Some(variable) = at.checked_sub(1).filter(|before| self.word(*before).is_some()) {
+                        value = Some((variable, 0));
+                    }
+                }
+                Kind::Mark('(' | '[' | '{') => value = value.map(|(variable, depth)| (variable, depth + 1)),
+                Kind::Mark(')' | ']' | '}') => {
+                    value = value.and_then(|(variable, depth)| Some((variable, depth.checked_sub(1)?)));
+                }
+                Kind::Mark(';' | ',') => value = value.filter(|(_, depth)| *depth > 0),
+                _ => {}
+            }
+        }
+        self.uses = uses;
+    }
+
+    /// What the word at `at` gives, unless it is of another object.
+    fn named(&self, at: usize) -> Option<Name<'_>> {
+        let word = self.word(at)?;
+        let is_call = self.is(at + 1, '(');
+        let gets = self.is(at + 1, '.') && self.word(at + 2) == Some("get") && self.is(at + 3, '(');
+        if (is_call && ASKS_USER.contains(&word))
+            || (gets && word.ends_with("Session"))
+            || matches!(word, "SecurityContextHolder" | "SecurityUtils")
+        {
+            return Some(Name::User);
+        }
+        if (is_call && word == "getApplication")
+            || (gets && word.ends_with("Application"))
+            || word == "LoadableDetachableModel"
+        {
+            return Some(Name::Service);
+        }
+        let before = |far: usize| at.checked_sub(far);
+        let own = |far: usize| before(far).is_some_and(|at| matches!(self.word(at), Some("this" | "super")));
+        // `this::name`.
+        if before(1).is_some_and(|at| self.is(at, ':')) && before(2).is_some_and(|at| self.is(at, ':')) {
+            return own(3).then_some(Name::Method(word));
+        }
+        if before(1).is_some_and(|at| self.is(at, '.')) && !own(2) {
+            return None;
+        }
+        Some(if is_call {
+            Name::Method(word)
+        } else {
+            Name::Variable(word)
+        })
+    }
+
+    /// Each method and variable of the file with a name that it uses.
+    pub fn uses(&self) -> impl Iterator<Item = (Name<'_>, Name<'_>)> {
+        let uses = self.uses.iter();
+        uses.filter_map(|(user, used)| Some((self.named(*user)?, self.named(*used)?)))
+    }
+
+    fn names(&self, (open, close): (usize, usize)) -> Vec<Name<'_>> {
+        (open + 1..close).filter_map(|at| self.named(at)).collect()
+    }
+
+    /// The names in the arguments of `creation`, but for the parameters of the methods around it.
+    pub fn names_given(&self, creation: &Creation) -> Vec<Name<'_>> {
+        let mut params = HashSet::new();
+        let mut method = creation.method;
+        while let Some(at) = method {
+            params.extend(self.methods[at].params.iter().map(|(_, name)| name.as_str()));
+            method = self.methods[at].outer;
+        }
+        let mut names = self.names(creation.parens);
+        names.retain(|name| !matches!(name, Name::Variable(name) if params.contains(name)));
+        names
+    }
+
+    /// The names in the body of `method`.
+    pub fn names_in(&self, method: &Method) -> Vec<Name<'_>> {
+        self.names(method.body)
+    }
+
+    /// The names in the arguments of `call`.
+    pub fn names_of(&self, call: &Call) -> Vec<Name<'_>> {
+        self.names(call.parens)
+    }
+
+    /// The names in the parentheses after the word at `place`, as those of an `if`.
+    pub fn names_after(&self, place: Place) -> Vec<Name<'_>> {
+        let found = self.tokens.binary_search_by_key(&place, |token| token.place);
+        let open = found.ok().map(|at| at + 1).filter(|open| self.is(*open, '('));
+        open.map_or_else(Vec::new, |open| self.names((open, self.pairs[open])))
+    }
+
+    /// Whether the objects of `class` ask for a markup id of their own, and for a placeholder too.
+    pub fn marks(&self, class: usize) -> Option<bool> {
+        self.marked.get(&class).copied()
+    }
+
+    /// The first call with which `method` asks for a markup id for what it is given, as the item of a row.
+    pub fn marks_given(&self, method: &Method) -> Option<&Call> {
+        self.calls.iter().find(|call| {
+            let given = |name: &String| method.params.iter().any(|(_, param)| param == name);
+            call.method.is_some_and(|at| self.methods[at].named == method.named)
+                && MARKS.contains(&call.name.as_str())
+                && matches!(&call.on, On::Variable(name) if given(name))
+                && !self.is_word(call, "false")
+        })
     }
 
     /// The variables whose components `call` is given, each with the `?` that chooses it.
@@ -1343,8 +1528,19 @@ impl File {
 
     /// What `call` says, in one line, cut when it is long.
     pub fn excerpt(&self, call: &Call) -> String {
+        self.line(call.parens.0 - 1, call.parens.1)
+    }
+
+    /// The arguments of `creation` after its id, in one line, cut when it is long.
+    pub fn after_id(&self, creation: &Creation) -> Option<String> {
+        let arguments = self.arguments(creation.parens);
+        let (from, _) = arguments.get(1)?;
+        Some(self.line(*from, creation.parens.1 - 1))
+    }
+
+    /// The tokens from `from` to `to` in one line, cut when it is long.
+    fn line(&self, from: usize, to: usize) -> String {
         const LONG: usize = 60;
-        let (from, to) = (call.parens.0 - 1, call.parens.1);
         let text = &self.source[self.tokens[from].start..self.tokens[to].end];
         let mut words = String::new();
         for word in text.split_whitespace() {
@@ -1415,13 +1611,11 @@ impl File {
 /// Whether `name`, a method a component calls on itself, makes components, or changes nothing a page of Bails has.
 fn makes_components(name: &str) -> bool {
     ADDS.contains(&name)
+        || MARKS.contains(&name)
         || ["new", "create", "make", "build", "get", "init"]
             .iter()
             .any(|start| name.starts_with(start))
-        || matches!(
-            name,
-            "super" | "this" | "onInitialize" | "setOutputMarkupId" | "setOutputMarkupPlaceholderTag"
-        )
+        || matches!(name, "super" | "this" | "onInitialize")
 }
 
 /// The part of a dotted name after its last dot.

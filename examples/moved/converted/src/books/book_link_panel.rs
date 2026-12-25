@@ -8,6 +8,7 @@ pub struct BookLinkPanelView;
 
 /// The components of the panel `BookLinkPanel`.
 pub fn book_link_panel<S: Send + Sync + 'static>() -> impl Component<S> {
+    // TODO BookLinkPanel.java:11: the constructor of `BookLinkPanel` takes `IModel book`: what of it does the function take?
     BookLinkPanelView {
         link: PageLink::to::<super::book::BookPage>(|_: &S| -> super::book::BookParams {
             todo!("BookLinkPanel.java:14: the parameters of the BookmarkablePageLink `link`, made in BookLinkPanel")
