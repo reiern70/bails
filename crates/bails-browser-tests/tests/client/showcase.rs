@@ -1278,6 +1278,30 @@ async fn a_link_counts_via_ajax_or_loading_the_page_and_a_disabled_one_runs_noth
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_link_opens_a_window_its_own_link_closes_and_the_page_shows_it_heard() {
+    let (_server, browser, tab) = page("/links").await;
+
+    for heard in ["The window was closed once.", "The window was closed 2 times."] {
+        let window = browser
+            .opened_by(&tab, "document.querySelector('[data-bails-popup]').click()")
+            .await;
+        started(&window).await;
+        assert_eq!(
+            window.eval::<String>("`${location.pathname} ${window.name}`").await,
+            "/links/window links-window"
+        );
+        // The window goes with its click, whose answer would not come.
+        window
+            .run("setTimeout(() => document.querySelector('[data-bails-popup-close]').click())")
+            .await;
+        tab.wait_for(&format!("byPath('closings')?.textContent === {heard:?}"))
+            .await;
+    }
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn a_field_is_checked_as_it_is_typed_keeping_the_focus_and_a_member_signs_up() {
     let (_server, browser, tab) = page("/validation").await;
 

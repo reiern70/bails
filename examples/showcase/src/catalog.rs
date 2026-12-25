@@ -290,7 +290,7 @@ impl Demo {
             "date-picker" => 2,
             "buttons" => 3,
             "labels" => 2,
-            "links" => 2,
+            "links" => 3,
             "forms" => 2,
             "validation" => 2,
             "lists" => 2,

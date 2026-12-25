@@ -444,6 +444,7 @@ demo-labels-explanation-1 = A Label shows a value of the page's state in place o
 demo-labels-explanation-2 = A Label of a Text shows a text of the bundles in the page's language, with arguments, its plural chosen by the language's rules; one of a Number, a Date or a DateTime writes it as the page's locale does: change the language above. Its attributes follow the state too: the ticket's status sets its class and its tooltip.
 demo-links-explanation-1 = A Link runs a handler on the server when it is clicked. A handler that names the components to update updates just them via Ajax, as «Count via Ajax» does; one that names none, «Count, loading the page», has the browser load the page's new version whole. Without JavaScript both are followed as plain links to the page's version, and the page loads with the count.
 demo-links-explanation-2 = A link to a page by its type and parameters writes its bookmarkable URL, the looks in daisyUI; a handler sends the browser to a page with cx.redirect, the tabs of the months, or to another site with cx.redirect_to_site, only of an origin the application lists: github.com here, so the site not listed is refused. A disabled link has no address, and the server runs no handler of it.
+demo-links-explanation-3 = A link opens its page in a popup window with opens_popup, a Popup giving the window's name, size and bars: a second click shows the same window again. In it, a PageLink with closes_popup closes the window. The Popup's publishes_closed names a topic the browser publishes in the page that opened the window once it closed, whoever closed it: a script subscribes to it and sends the event the server counts. Without JavaScript the window's page opens as an ordinary one, and its link leads back here.
 demo-forms-explanation-1 = A Form posts its fields, with JavaScript via Ajax or without it as the browser does, and the server processes them in Wicket's order: each field reads its input and converts it into the type of its place in the state, a String, an Option<u32>, a NaiveDate, a Decimal read as the page's locale writes it, a bool, one choice of a list or several, an UploadedFile; then the button's handler runs. Here it keeps what was saved, which the page shows below.
 demo-forms-explanation-2 = Input that does not convert, an age of «abc», is refused: the state stays as it was, the field shows what was typed, marked invalid, and the message says why, in a notification here. «Reset» skips the fields: its handler runs without reading them. The form sends a file as multipart, and the server keeps it while the page uses it.
 demo-validation-explanation-1 = A field checks its input on the server once converted: required, a Length, a Range, a Pattern, or any function of the value, as the user names taken here; a Form's own validators check the state with every field's input written into it, as the two passwords, which must be the same. An error is a text of the bundles, the field's own first, form-username-no-match, then the general one, no-match, in the page's language.
@@ -927,6 +928,17 @@ links-guarded = Say hello
 links-guarded-clicked = Hello from the server!
 links-disable = Disable it
 links-enable = Enable it
+links-popup-title = A popup window
+links-popup-hint = A link opens a window of 480 by 320 pixels. However it is closed, this page hears it.
+links-open-window = Open the window
+links-closings = { $closings ->
+    [0] No window was closed yet.
+    [1] The window was closed once.
+   *[other] The window was closed { $closings } times.
+}
+links-window-title = A window of its own
+links-window-text = Close it with the link or as any other window: the page that opened it hears both.
+links-close-window = Close the window
 
 # The Forms and fields demo.
 forms-profile-title = A profile

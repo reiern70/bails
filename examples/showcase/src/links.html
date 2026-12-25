@@ -3,6 +3,7 @@
 <head>
 <bails:head>
 <link rel="stylesheet" bails:asset="css/BasicsPage.css">
+<script type="module" bails:asset="links.js"></script>
 </bails:head>
 </head>
 <body>
@@ -42,6 +43,14 @@
 <a class="ant-button ant-button--primary" bails:id="guarded"><bails:message key="links-guarded">Say hello</bails:message></a>
 <a class="ant-button" bails:id="switch"><span bails:id="switch_text">Disable it</span></a>
 </p>
+</section>
+<section class="basics-demo__card">
+<h3><bails:message key="links-popup-title">A popup window</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="links-popup-hint">A link opens a window of 480 by 320 pixels. However it is closed, this page hears it.</bails:message></p>
+<p class="basics-demo__row">
+<a class="ant-button ant-button--primary" bails:id="open_window"><bails:message key="links-open-window">Open the window</bails:message></a>
+</p>
+<p class="basics-demo__output" id="links-closings" bails:id="closings">No window was closed yet.</p>
 </section>
 </div>
 </bails:extend>
