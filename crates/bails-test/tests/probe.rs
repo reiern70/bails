@@ -100,6 +100,10 @@ impl Component<()> for Wrapper {
         }
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        Component::<()>::child_ids(&self.inner, markup).filter(|_| self.shows)
+    }
+
     fn feedback_panel(&self) -> Option<&FeedbackPanel> {
         Component::<()>::feedback_panel(&self.inner).filter(|_| self.shows)
     }

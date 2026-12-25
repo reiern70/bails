@@ -13,6 +13,9 @@ pub(crate) const MAX_COMPONENTS: usize = 1000;
 /// The most characters of a type's name.
 const MAX_TEXT: usize = 300;
 
+/// The ids a component's children can have; `None` when it does not know.
+pub(crate) type ChildIds = Option<Vec<&'static str>>;
+
 /// The components rendered so far for one answer.
 #[derive(Default)]
 pub(crate) struct Recording(Mutex<Recorded>);
@@ -20,6 +23,9 @@ pub(crate) struct Recording(Mutex<Recorded>);
 #[derive(Default)]
 struct Recorded {
     components: Vec<DebugComponent>,
+    /// The ids the children of each can have, by its path, as [`Component::child_ids`](crate::Component::child_ids)
+    /// gives them (#1737).
+    child_ids: Vec<(String, ChildIds)>,
     /// Those being rendered, the outermost first.
     open: Vec<Open>,
 }
@@ -37,8 +43,9 @@ impl Recording {
     }
 
     /// The component at `path` starts, before its rules are asked.
-    pub(crate) fn start(&self, path: &str, type_name: &str, location: &str) {
+    pub(crate) fn start(&self, path: &str, type_name: &str, location: &str, child_ids: ChildIds) {
         let mut recorded = self.lock();
+        recorded.child_ids.push((path.to_owned(), child_ids));
         let at = recorded.components.len();
         recorded.components.push(component(path, type_name, location));
         recorded.open.push(Open {
@@ -83,15 +90,22 @@ impl Recording {
     }
 
     /// The component at `path` is not rendered, as the enclosure around it is hidden.
-    pub(crate) fn hidden(&self, path: &str, type_name: &str, location: &str, enabled: bool) {
+    pub(crate) fn hidden(&self, path: &str, type_name: &str, location: &str, enabled: bool, child_ids: ChildIds) {
         let mut component = component(path, type_name, location);
         component.enabled = enabled;
-        self.lock().components.push(component);
+        let mut recorded = self.lock();
+        recorded.child_ids.push((path.to_owned(), child_ids));
+        recorded.components.push(component);
     }
 
     /// Everything rendered so far, in order, with the types' whole names (#1599).
     pub(crate) fn components(&self) -> Vec<DebugComponent> {
         self.lock().components.clone()
+    }
+
+    /// The ids the children of each component rendered so far can have, by its path (#1737).
+    pub(crate) fn child_ids(&self) -> Vec<(String, ChildIds)> {
+        self.lock().child_ids.clone()
     }
 
     /// What was rendered, in order, at most [`MAX_COMPONENTS`].
@@ -151,14 +165,14 @@ mod tests {
     #[test]
     fn a_component_s_own_time_leaves_out_those_inside_it() {
         let recording = Recording::default();
-        recording.start("a", "A", "a.html:1:1");
+        recording.start("a", "A", "a.html:1:1", None);
         recording.configured(true, true);
-        recording.start("a:b", "B", "a.html:2:1");
+        recording.start("a:b", "B", "a.html:2:1", None);
         recording.configured(true, false);
         std::thread::sleep(Duration::from_millis(5));
         recording.finish();
         recording.finish();
-        recording.hidden("c", "C", "a.html:3:1", true);
+        recording.hidden("c", "C", "a.html:3:1", true, None);
 
         let render = recording.into_render();
 

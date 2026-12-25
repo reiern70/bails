@@ -266,6 +266,10 @@ impl<S: Send + Sync + 'static> Component<S> for ThemeEditor<S> {
         self.view.for_each_child(markup, state, visit)
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.view.child_ids(markup)
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,
@@ -1391,6 +1395,10 @@ impl<S: Send + Sync> Component<S> for Sample<S> {
             Some(preview) => preview.for_each_child(markup, state, visit),
             None => Ok(()),
         }
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.preview.as_ref()?.child_ids(markup)
     }
 
     fn for_each_closed_child(

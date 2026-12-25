@@ -185,6 +185,10 @@ where
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Field(self))
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
+    }
 }
 
 impl<S, L, M, R, D, T, K, W> Field<S> for RadioChoice<L, M, R, D, K, W>
@@ -405,6 +409,10 @@ where
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Field(self))
+    }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
     }
 }
 

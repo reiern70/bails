@@ -683,6 +683,11 @@ where
         }
         visit_parts(table_markup(), &self.parts(), visit)
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        let parts = table_markup().children().map(Markup::id);
+        Some(parts.chain([CAPTION]).collect())
+    }
 }
 
 impl<S, R: Keyed, F> RowPresence<S> for DataTable<S, R, F> {
