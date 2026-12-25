@@ -118,7 +118,9 @@ common interfaces with the trait each one is in Bails, or the issue that will br
    cargo clippy --workspace --all-targets --locked -- -D warnings
    cargo test --workspace --locked
    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
-   cargo +1.88 build --workspace --all-targets --locked             # the minimum supported Rust version
+   # The minimum supported Rust version, without the crates that need a later one (the job `msrv` lists them).
+   cargo +1.88 build --workspace --exclude … --all-targets --locked
+   cargo +1.94 build -p bails-sqlx -p bails-crudifier --all-targets --locked
    cargo test -p bails-sqlx --features sqlite,postgres,mysql --locked
    BAILS_REDIS_URL=redis://127.0.0.1:6379 cargo test -p bails-redis --locked -- --include-ignored
    (cd client && npm ci && npm run check && npm test)              # npm run build after a change to its sources

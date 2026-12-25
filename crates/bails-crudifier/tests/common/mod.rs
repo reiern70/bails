@@ -44,11 +44,13 @@ pub async fn shop_at(name: &str) -> (String, PgPool, Option<Box<dyn std::any::An
         .connect(&url)
         .await
         .expect("PostgreSQL answers");
-    sqlx::raw_sql(&format!("drop database if exists {name} with (force)"))
-        .execute(&admin)
-        .await
-        .unwrap();
-    sqlx::raw_sql(&format!("create database {name}"))
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "drop database if exists {name} with (force)"
+    )))
+    .execute(&admin)
+    .await
+    .unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("create database {name}")))
         .execute(&admin)
         .await
         .unwrap();

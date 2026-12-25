@@ -3,7 +3,7 @@ name = "bails-crudifier"
 description = "Generates an admin application on Bails from a PostgreSQL, MySQL, MariaDB or SQLite database"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+rust-version = "1.94"
 license.workspace = true
 repository.workspace = true
 keywords = ["bails", "admin", "crud", "database", "generator"]
@@ -15,7 +15,7 @@ name = "cargo-bails"
 [features]
 default = ["mysql", "sqlite", "tls"]
 # The databases of MySQL and MariaDB, besides PostgreSQL's.
-mysql = ["sqlx/mysql"]
+mysql = ["sqlx/mysql", "sqlx/mysql-rsa"]
 # The databases of SQLite.
 sqlite = ["sqlx/sqlite"]
 # TLS to PostgreSQL, MySQL and MariaDB, for the URLs that require it (#1671).

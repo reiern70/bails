@@ -155,8 +155,10 @@ The JavaScript client's TypeScript sources and tests are in [`client/`](client/)
 `crates/bails/assets/client.js`, so building Bails needs no Node. The same holds for the browser side of the widgets,
 in [`widgets/`](widgets/), whose build is committed in `crates/antilia-widgets/assets/`.
 
-The minimum supported Rust version is 1.88 (edition 2024); CI builds on it. `bails-actix` needs 1.89 and
-`bails-rocket` 1.95.
+The minimum supported Rust version is 1.88 (edition 2024); CI builds on it. `bails-actix` needs 1.89,
+`bails-rocket` 1.95, and `bails-sqlx` and `bails-crudifier` 1.94, as `sqlx` does. So does what uses them: the applications
+Crudifier writes, `antilia-widgets` with its feature `sqlx`, which is off by default, and here the showcase, the guide's
+examples and the examples' site.
 
 ```sh
 cargo fmt --all --check

@@ -203,7 +203,10 @@ where
         "ALTER TABLE old_render ADD COLUMN rendered BIGINT".to_owned(),
     ];
     for statement in statements {
-        sqlx::raw_sql(&statement).execute(pool).await.expect(&statement);
+        sqlx::raw_sql(sqlx::AssertSqlSafe(statement.as_str()))
+            .execute(pool)
+            .await
+            .expect(&statement);
     }
 }
 
@@ -558,7 +561,10 @@ async fn postgres(schema: &str) -> (impl Drop, sqlx::PgPool) {
         .connect(&format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres"))
         .await
         .expect("PostgreSQL answers");
-    sqlx::query(schema).execute(&pool).await.expect("the table is created");
+    sqlx::query(sqlx::AssertSqlSafe(schema))
+        .execute(&pool)
+        .await
+        .expect("the table is created");
     (container, pool)
 }
 
@@ -631,7 +637,7 @@ async fn the_records_of_postgres_write_their_changes_into_an_audit_log() {
              rank BIGINT NOT NULL)"
         );
         let (_container, pool) = postgres(&schema).await;
-        sqlx::query(&audit_log_table::<bails_sqlx::Postgres>("audit"))
+        sqlx::query(sqlx::AssertSqlSafe(audit_log_table::<bails_sqlx::Postgres>("audit")))
             .execute(&pool)
             .await
             .expect("the log is created");
@@ -704,7 +710,7 @@ async fn check_views_on_mysql(url: &str) {
         .connect(url)
         .await
         .expect("the database answers");
-    sqlx::query(&saved_view_table::<MySql>("saved_view"))
+    sqlx::query(sqlx::AssertSqlSafe(saved_view_table::<MySql>("saved_view")))
         .execute(&pool)
         .await
         .expect("the table is created");
@@ -871,7 +877,7 @@ async fn mysql(server: &str, name: &str, statements: &[&str]) -> MySqlPool {
         .connect(&format!("{server}/test"))
         .await
         .expect("the server answers");
-    sqlx::raw_sql(&format!("CREATE DATABASE {name}"))
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
         .execute(&admin)
         .await
         .expect("the database is created");
@@ -882,7 +888,10 @@ async fn mysql(server: &str, name: &str, statements: &[&str]) -> MySqlPool {
         .await
         .expect("the server answers");
     for statement in statements {
-        sqlx::raw_sql(statement).execute(&pool).await.expect(statement);
+        sqlx::raw_sql(sqlx::AssertSqlSafe(*statement))
+            .execute(&pool)
+            .await
+            .expect(statement);
     }
     pool
 }
@@ -1047,7 +1056,11 @@ async fn the_records_of_mysql_tell_texts_apart_by_their_bytes() {
     let pool = mysql(&format!("mysql://root@127.0.0.1:{port}"), "records_bytes", &[]).await;
     let sql = format!("SELECT {}", MySql::same(&MySql::text("'pear'"), "?"));
     for (value, same) in [(Some("pear"), true), (Some("Pear"), false), (None, false)] {
-        let read: bool = sqlx::query_scalar(&sql).bind(value).fetch_one(&pool).await.unwrap();
+        let read: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(value)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(read, same, "{value:?}");
     }
 }

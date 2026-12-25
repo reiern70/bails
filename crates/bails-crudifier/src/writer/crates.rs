@@ -39,7 +39,7 @@ const DEPENDENCIES: [(&str, &str); 10] = [
     ("serde_json", "\"1\""),
     (
         "sqlx",
-        "{ version = \"0.8\", default-features = false, features = [\"chrono\", \"derive\", \"json\", \"postgres\", \"runtime-tokio\", \"rust_decimal\", \"tls-rustls-ring-native-roots\", \"uuid\"] }",
+        "{ version = \"0.9.1\", default-features = false, features = [\"chrono\", \"derive\", \"json\", \"postgres\", \"runtime-tokio\", \"rust_decimal\", \"tls-rustls-ring-native-roots\", \"uuid\"] }",
     ),
     (
         "tokio",
@@ -354,7 +354,7 @@ fn rust_name(package: &str) -> String {
 /// The start of the manifest of `package`, up to its dependencies.
 fn manifest(package: &str) -> String {
     format!(
-        "[package]\nname = {}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\n",
+        "[package]\nname = {}\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.94\"\npublish = false\n\n[dependencies]\n",
         lit(package)
     )
 }

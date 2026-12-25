@@ -132,11 +132,11 @@ pub(super) async fn log(
     table: &Table,
     change: Change<'_>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "insert into {} (changed_at, changed_by, changed_table, changed_key, action, before, after) \
          values (cast(current_timestamp as text), $1, $2, $3, $4, $5, $6)",
         crate::audit::LOG
-    ))
+    )))
     .bind(format!("mcp:{role}"))
     .bind(table.sql)
     .bind(change.key)

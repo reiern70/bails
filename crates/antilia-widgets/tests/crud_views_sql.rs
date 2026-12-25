@@ -30,7 +30,7 @@ async fn database() -> SqlitePool {
         .connect("sqlite::memory:")
         .await
         .expect("SQLite opens");
-    sqlx::query(&saved_view_table::<Sqlite>("saved_view"))
+    sqlx::query(sqlx::AssertSqlSafe(saved_view_table::<Sqlite>("saved_view")))
         .execute(&pool)
         .await
         .expect("the table is created");

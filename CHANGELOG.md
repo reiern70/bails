@@ -10,6 +10,23 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Unreleased
 
+- **Security**: the database crates are on `sqlx` 0.9, which takes the patched `libsqlite3-sys` (RUSTSEC-2026-0459) and `rsa`
+  (RUSTSEC-2023-0071) (#1686). `bails-sqlx` and `bails-crudifier` need **Rust 1.94** for it, and so do the applications
+  Crudifier writes and `antilia-widgets` with its feature `sqlx`; the other crates stay at their versions, 1.88 for
+  most. To do, in an application that uses `bails-sqlx`:
+  - ask for `sqlx = "0.9.1"` in place of 0.8, then run `cargo update -p libsqlite3-sys`: `sqlx` still accepts the old
+    version, and a `Cargo.lock` that has it keeps it.
+  - wrap the SQL that is no literal in `sqlx::AssertSqlSafe(…)`, once you checked that no value of a request is written
+    into it: `sqlx::query(AssertSqlSafe(saved_view_table::<Sqlite>("saved_view")))`.
+  - the argument types of `sqlx` have no lifetime any more, which an `Encode` of your own may name.
+  - `hostaddr` in a PostgreSQL URL is the address alone, and TLS checks the name of the host, as `libpq` does: a URL
+    with `sslmode=verify-full` and no host but `hostaddr` needs the host's name too.
+  - on MySQL and MariaDB the collation of a connection is the server's default for `utf8mb4`, in place of
+    `utf8mb4_unicode_ci`: name one with `?collation=` if your statements compare or sort by it.
+
+  An application Crudifier wrote moves with `cargo bails admin --update`, which writes its manifests too, and then
+  `cargo update -p libsqlite3-sys`. `sqlx` 0.9.1 runs no migrations while a `.sql` in `migrations/` is not named as one:
+  move `mark-applied.sql`, which `--with-migrations` wrote there, out of it. It is in `migrations/baseline/` now.
 - **Names a typo cannot get into** (#1708), all optional; text is still taken everywhere. `bails::dom` has the DOM's events,
   `.on(dom::CLICK, …)`. `push::TopicOf<T>` is a topic with the type of its data, one constant for `Push::fire_of` and for
   the new `ComponentExt::on_topic`. `text_key!("count")` is a text's key that `Texts::check` looks for, as it does for

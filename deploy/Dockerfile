@@ -1,8 +1,9 @@
 # The examples' site (deploy/site, #175) as one static binary on an empty image. deploy.sh builds it on the developer's
 # machine for linux/amd64, the instance's platform, and sends it to the instance with docker save and docker load: the
-# instance, with its 2 GB, never compiles. The builder is pinned by its digest, the tag kept to be read; it is Rust's
-# minimum supported version, on Alpine, whose musl links the binary statically, SQLite with it.
-FROM rust:1.88-alpine@sha256:9dfaae478ecd298b6b5a039e1f2cc4fc040fc818a2de9aa78fa714dea036574d AS build
+# instance, with its 2 GB, never compiles. The builder is pinned by its digest, the tag kept to be read; it is the
+# minimum Rust version of the site, whose sqlx needs it (#1686), on Alpine, whose musl links the binary statically, SQLite
+# with it.
+FROM rust:1.94-alpine@sha256:77237dd363a0b127bb5ef532c2d64c0deb380b738e43a9c4bdac73398d6d0a08 AS build
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY . .

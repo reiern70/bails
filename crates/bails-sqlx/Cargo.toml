@@ -3,7 +3,7 @@ name = "bails-sqlx"
 description = "Keeps Bails' page states and sessions in a SQL database: SQLite, PostgreSQL, or MySQL and MariaDB"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+rust-version = "1.94"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -14,7 +14,8 @@ categories = ["web-programming", "database"]
 # A feature per dialect; none by default, so an application builds only the driver it uses.
 sqlite = ["sqlx/sqlite"]
 postgres = ["sqlx/postgres"]
-mysql = ["sqlx/mysql"]
+# With the encryption of the password that MySQL asks for on a connection without TLS, which sqlx 0.9 has apart (#1686).
+mysql = ["sqlx/mysql", "sqlx/mysql-rsa"]
 # TLS to PostgreSQL, MySQL and MariaDB, through rustls, trusting the certificates the system does (#1671). Without it, or
 # another of sqlx's own TLS features, the connections are not encrypted, and a URL that asks for TLS does not connect.
 tls = ["sqlx/tls-rustls-ring-native-roots"]
