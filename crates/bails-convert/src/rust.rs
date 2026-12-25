@@ -154,11 +154,20 @@ pub fn declaration(name: &str, is_folder: bool) -> String {
     let found = module.strip_prefix("r#").unwrap_or(&module);
     // `mod main;` in `main.rs` would find that file too.
     let twice = is_folder && matches!(name, "main" | "lib");
+    // The folders of Java may have capitals, which Rust warns of.
+    let allows = if name.contains(char::is_uppercase) {
+        "#[allow(non_snake_case)]\n"
+    } else {
+        ""
+    };
     if found == name && !twice {
-        return format!("pub mod {module};");
+        return format!("{allows}pub mod {module};");
     }
     let file = if is_folder { "/mod.rs" } else { ".rs" };
-    format!("#[path = {}]\npub mod {module};", string(&format!("{name}{file}")))
+    format!(
+        "{allows}#[path = {}]\npub mod {module};",
+        string(&format!("{name}{file}"))
+    )
 }
 
 /// `text` without what a comment, a string or a terminal takes for more than itself.
@@ -423,10 +432,13 @@ impl Writer<'_> {
         let plan = self.plan;
         let mut out = self.view() + &self.state_struct();
         "S".clone_into(&mut self.state);
+        let tree = self.tree();
         let takes = if plan.has_state {
             self.used.insert("Lens");
+            // What only fields of Java are in, no component reads yet.
+            let unused = if tree.contains("state.clone()") { "" } else { "_" };
             format!(
-                "\n    state: impl Lens<S, Target = {}State> + Clone + 'static,\n",
+                "\n    {unused}state: impl Lens<S, Target = {}State> + Clone + 'static,\n",
                 plan.stem
             )
         } else {
@@ -448,7 +460,6 @@ impl Writer<'_> {
             ident(&plan.name),
         ));
         out.push_str(&deeper(&Self::comments(&plan.todos)));
-        let tree = self.tree();
         out.push_str(&deeper(&tree));
         out.push_str("\n}\n");
         out
@@ -731,6 +742,10 @@ mod tests {
             declaration("a\"b", false),
             "#[path = \"a\\\"b.rs\"]\npub mod a_b;",
             "the name of a file ends no string"
+        );
+        assert_eq!(
+            declaration("kittenCaptcha", true),
+            "#[allow(non_snake_case)]\npub mod kittenCaptcha;"
         );
         assert_eq!(declaration("main", true), "#[path = \"main/mod.rs\"]\npub mod main;");
     }
