@@ -63,6 +63,8 @@ pub struct Table {
     pub about: &'static str,
     /// Whether its records are only listed: a view's, or a table's without a key.
     pub read_only: bool,
+    /// Whether records are created: no column without a tool's argument must have a value.
+    pub creates: bool,
     /// Its columns, but those that look like secrets.
     pub columns: &'static [Column],
 }
@@ -330,6 +332,7 @@ impl Server {
             && self.rights.role_allows(role, table.name, Right::Read)
             && self.rights.role_allows(role, table.name, right)
             && (verb == Verb::List || !table.read_only)
+            && (verb != Verb::Create || table.creates)
             && (right == Right::Read || self.writes.contains(&right))
     }
 

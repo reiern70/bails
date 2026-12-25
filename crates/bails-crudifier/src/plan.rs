@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{Database, Relation};
 use crate::names::{Scope, camel_case, snake_case};
-use crate::types::{Mapping, map};
+use crate::types::{Mapping, map, shown};
 
 /// The generated project's layout.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,8 +62,15 @@ pub struct FieldPlan {
     pub column: String,
     /// The field's name.
     pub ident: String,
-    /// How it is read and written, or why it has no field yet and is left out of the record.
+    /// How it is read and written, or only shown, or why it is left out of the record.
     pub mapping: Result<Mapping, String>,
+}
+
+impl FieldPlan {
+    /// Whether a value of it is written: its type has a field.
+    fn is_field(&self) -> bool {
+        self.mapping.as_ref().is_ok_and(|mapping| mapping.shown.is_none())
+    }
 }
 
 /// Something the generator left out or made read-only, and why.
@@ -230,10 +237,16 @@ fn relation_plan(
         .columns
         .iter()
         .map(|c| {
-            let mapping = map(&c.data_type, database);
-            if let Err(why) = &mapping {
-                notes.push(note(Some(&c.name), format!("left out: {why}")));
-            }
+            let mapping = map(&c.data_type, database).or_else(|why| {
+                let shown = shown(&c.data_type);
+                let how = if shown.is_some() {
+                    "shown, not written"
+                } else {
+                    "left out"
+                };
+                notes.push(note(Some(&c.name), format!("{how}: {why}")));
+                shown.ok_or(why)
+            });
             FieldPlan {
                 column: c.name.clone(),
                 ident: idents.claim(snake_case(&c.name)),
@@ -244,7 +257,7 @@ fn relation_plan(
     let unmapped_key = relation.primary_key.as_ref().and_then(|key| {
         key.columns
             .iter()
-            .find(|k| fields.iter().any(|f| &&f.column == k && f.mapping.is_err()))
+            .find(|k| fields.iter().any(|f| &&f.column == k && !f.is_field()))
     });
     let read_only = if !relation.kind.is_table() {
         Some("a view".to_owned())
@@ -414,7 +427,7 @@ mod tests {
                 Some(RustType::Text),
                 Some(RustType::Text),
                 Some(RustType::Enum("public".to_owned(), "mpaa_rating".to_owned())),
-                None,
+                Some(RustType::Text),
                 Some(RustType::Decimal)
             ]
         );
@@ -442,7 +455,11 @@ mod tests {
         assert_eq!(
             notes,
             [
-                ("film", Some("features"), "left out: arrays (text[]) have no field yet"),
+                (
+                    "film",
+                    Some("features"),
+                    "shown, not written: arrays (text[]) have no field yet"
+                ),
                 ("Film", None, "listed read-only: it has no primary key"),
                 ("tagged", Some("tags"), "left out: tsvector has no field yet"),
                 ("tagged", None, "listed read-only: its key column tags has no field"),

@@ -16,5 +16,6 @@ length = Length
 length-label = { length }
 rating = Rating
 rating-label = { rating }
+special_features = Special features
 title_length = Title length
 sales-rental-film_id = Rental (Film id)

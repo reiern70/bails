@@ -3,6 +3,7 @@
 /// The page of each table.
 pub mod sales {
     pub mod note;
+    pub mod badge;
     pub mod coupon;
     pub mod import_log;
     pub mod payment;
@@ -16,6 +17,8 @@ pub fn mount(app: bails::AppBuilder, pool: &sqlx::PgPool) -> bails::AppBuilder {
     app
         .mount::<sales::note::Page>("/sales/note")
         .extension(sales::note::records(pool.clone()))
+        .mount::<sales::badge::Page>("/sales/badge")
+        .extension(sales::badge::records(pool.clone()))
         .mount::<sales::coupon::Page>("/sales/coupon")
         .extension(sales::coupon::records(pool.clone()))
         .mount::<sales::import_log::Page>("/sales/import_log")
@@ -35,6 +38,7 @@ pub fn mount(app: bails::AppBuilder, pool: &sqlx::PgPool) -> bails::AppBuilder {
 /// The pages that those of other tables open, by their routes, of a row by its key as text.
 pub const PAGES: &[(&str, shop_admin_shared::pages::Open)] = &[
     ("/sales/note", |cx, key| cx.redirect::<sales::note::Page>(sales::note::Opened::of(&key))),
+    ("/sales/badge", |cx, key| cx.redirect::<sales::badge::Page>(sales::badge::Opened::of(&key))),
     ("/sales/coupon", |cx, key| cx.redirect::<sales::coupon::Page>(sales::coupon::Opened::of(&key))),
     ("/sales/payment", |cx, key| cx.redirect::<sales::payment::Page>(sales::payment::Opened::of(&key))),
     ("/sales/refund", |cx, key| cx.redirect::<sales::refund::Page>(sales::refund::Opened::of(&key))),

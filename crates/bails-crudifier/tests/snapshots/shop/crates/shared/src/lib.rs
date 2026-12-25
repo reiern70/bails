@@ -72,6 +72,7 @@ pub const MENU: &[(&str, &[(&str, &str)])] = &[
         "sales",
         &[
             ("/sales/note", "Note"),
+            ("/sales/badge", "Badge"),
             ("/sales/coupon", "Coupon"),
             ("/sales/import_log", "Import log"),
             ("/sales/payment", "Payment"),
@@ -92,6 +93,7 @@ pub const TABLES: &[(&str, &str)] = &[
     ("/public/language", "public.language"),
     ("/public/rating_fee", "public.rating_fee"),
     ("/sales/note", "sales.Note"),
+    ("/sales/badge", "sales.badge"),
     ("/sales/coupon", "sales.coupon"),
     ("/sales/import_log", "sales.import_log"),
     ("/sales/payment", "sales.payment"),

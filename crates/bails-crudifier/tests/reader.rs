@@ -30,6 +30,7 @@ async fn it_reads_the_tables_and_views_of_every_schema_but_partitions() {
             ("public", "language", RelationKind::Table),
             ("public", "rating_fee", RelationKind::Table),
             ("sales", "Note", RelationKind::Table),
+            ("sales", "badge", RelationKind::Table),
             ("sales", "coupon", RelationKind::Table),
             ("sales", "import_log", RelationKind::Table),
             ("sales", "payment", RelationKind::PartitionedTable),
@@ -267,8 +268,10 @@ async fn it_plans_the_shop() {
     assert_eq!(
         notes,
         [
-            "public.film.special_features: left out: arrays (text[]) have no field yet",
+            "public.film.special_features: shown, not written: arrays (text[]) have no field yet",
             "public.film.fulltext: left out: tsvector has no field yet",
+            "sales.badge.photo: shown, not written: bytea has no field yet",
+            "sales.badge.valid: shown, not written: ranges (daterange) have no field yet",
             "sales.import_log: listed read-only: it has no primary key",
         ]
     );
