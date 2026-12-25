@@ -34,6 +34,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 use std::future::ready;
+use std::panic::Location;
 use std::sync::Arc;
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
@@ -49,7 +50,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::icon::Icon;
 use crate::look::{Look, Part, WidgetLook};
-use crate::shared::{child_id, visible};
+use crate::shared::{child_id, visible, warn_unknown};
 use crate::{assets, modules};
 
 /// The event the module sends with what the user changed: the fields `windows`, `panes`, `pane`, `front`,
@@ -688,7 +689,8 @@ impl<S, L, C> Desktop<S, L, C> {
         }
     }
 
-    /// The same desktop, whose window of the key of `window` is as `window` says.
+    /// The same desktop, whose window of the key of `window` is as `window` says. A key no window has is
+    /// logged as a warning (#1707).
     pub fn window(mut self, window: DesktopWindow) -> Self {
         self.windows.retain(|known| known.key != window.key);
         self.windows.push(window);
@@ -696,11 +698,15 @@ impl<S, L, C> Desktop<S, L, C> {
     }
 
     /// The same desktop, whose launcher opens windows of the kind `kind`, keyed by its key and a number; a key that
-    /// is no id of letters, digits, `_` and `-` is left out.
+    /// is no id of letters, digits, `_` and `-` is left out, and logged as a warning (#1707).
+    #[track_caller]
     pub fn kind(mut self, kind: DesktopWindow) -> Self {
         if is_id(&kind.key) {
             self.kinds.retain(|known| known.key != kind.key);
             self.kinds.push(kind);
+        } else {
+            let problem = "the key of a kind has letters, digits, `_` and `-` alone, so it is left out";
+            warn_unknown(Location::caller().file(), "kind", &kind.key, problem);
         }
         self
     }
@@ -1271,6 +1277,14 @@ where
                     markup.location()
                 ),
             ));
+        }
+        for window in self.windows.iter().filter(|window| markup.find(&window.key).is_none()) {
+            warn_unknown(
+                markup.location(),
+                "window",
+                &window.key,
+                "the desktop has no such window",
+            );
         }
         let kept = self.kept(state);
         let look = self.look.get(state, cx);

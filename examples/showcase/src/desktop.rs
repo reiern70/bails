@@ -70,6 +70,9 @@ const NOTES_ICON: Icon = Icon::svg(concat!(
 /// The kind of the bean grids the launcher opens.
 const BEAN_KIND: &str = "bean-grid";
 
+/// The key of the window of the keyboard.
+const KEYBOARD: &str = "keyboard";
+
 /// The size the windows of the grids start with, in pixels.
 const GRID: (u32, u32) = (900, 460);
 
@@ -79,7 +82,7 @@ const BEAN_AT: (u32, u32) = (56, 56);
 const KEYBOARD_AT: (u32, u32) = (560, 16);
 
 /// The size the window of the keys starts with, in pixels.
-const KEYBOARD: (u32, u32) = (640, 620);
+const KEYBOARD_SIZE: (u32, u32) = (640, 620);
 
 /// The smallest size of the windows of the grids and of the drop-downs, in pixels.
 const LEAST: (u32, u32) = (320, 160);
@@ -234,7 +237,7 @@ impl Office {
                 .with("shown", named(desktop.shown_pane()).unwrap_or_default()),
         ));
         let mut keys: Vec<&str> = desktop.windows.iter().map(|window| window.key.as_str()).collect();
-        for key in ["json", "bean", "dropdowns", "keyboard"] {
+        for key in ["json", "bean", "dropdowns", KEYBOARD] {
             if !keys.contains(&key) {
                 keys.push(key);
             }
@@ -343,7 +346,7 @@ impl DataPage for DesktopPage {
             y: Some(y),
             width: Some(width),
             height: Some(height),
-            minimized: key == "keyboard",
+            minimized: key == KEYBOARD,
             pane: pane.to_owned(),
             ..WindowState::default()
         };
@@ -351,7 +354,7 @@ impl DataPage for DesktopPage {
             window("json", JSON_AT, GRID, ""),
             window("bean", BEAN_AT, GRID, ""),
             window("dropdowns", JSON_AT, (DROPDOWNS_WIDTH, GRID.1), &dropdowns),
-            window("keyboard", KEYBOARD_AT, KEYBOARD, "0"),
+            window(KEYBOARD, KEYBOARD_AT, KEYBOARD_SIZE, "0"),
         ];
         Ok(Office {
             frame: Frame::of(cx),
@@ -412,8 +415,8 @@ impl DataPage for DesktopPage {
                         .size(ButtonSize::Small)
                 })
                 .on("click", |page: &mut View, cx: &mut EventContext<'_>| {
-                    page.desktop.activate("keyboard");
-                    DesktopAt::new(&DESKTOP).activate(cx, "keyboard");
+                    page.desktop.activate(KEYBOARD);
+                    DesktopAt::new(&DESKTOP).activate(cx, KEYBOARD);
                     cx.add(&STATES);
                 }),
             })
@@ -448,11 +451,11 @@ impl DataPage for DesktopPage {
                         .pane("1"),
                 )
                 .window(
-                    DesktopWindow::new("keyboard")
+                    DesktopWindow::new(KEYBOARD)
                         .title("desktop-keyboard")
                         .icon(font_awesome::KEYBOARD)
                         .at(KEYBOARD_AT.0, KEYBOARD_AT.1)
-                        .size(KEYBOARD.0, KEYBOARD.1)
+                        .size(KEYBOARD_SIZE.0, KEYBOARD_SIZE.1)
                         .min_size(320, 200)
                         .closable(true)
                         .minimized(true)
