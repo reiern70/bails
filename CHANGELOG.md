@@ -47,10 +47,6 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **A name that a widget does not have is logged as a warning (#1707)**, once: of a step, a tab, a window, an action or
   a column that a call such as `Wizard::validator` or `AntiliaTable::confirm` gives. The page shows as before; the call
   still does nothing, so the validator never runs and the question is never asked.
-- **Breaking: one call opens or closes a window of a `Desktop` in the page's state and in the browser (#1734)**:
-  `DesktopAt::activate` and `close` take the `DesktopState` too, so the two no longer disagree when a handler forgets
-  one. To do: `DesktopAt::new(&DESKTOP).activate(cx, &mut page.desktop, "help")` takes the place of both lines, and the
-  handler's own `page.desktop.activate("help")` goes. `DesktopState::activate` and `close` stay for a page's `init`.
 - **A page left with several editors changed keeps the text of each (#1704).** What each sends as the page is left ran at
   the same time over the same version of the page, so a reload could show all but one of them without the last typing.
   Such events now run one after the other.
@@ -69,6 +65,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **Security**: `set_attribute` and `append_attribute` write no URL that runs code (#1673): `javascript:` and `vbscript:`
   where the browser follows or loads a URL, and `data:` in a script or for the page of a frame. Such a URL fails the
   render in development, and is left out with a warning in production. Other URLs are written as before.
+- **Breaking: one call opens or closes a window of a `Desktop` in the page's state and in the browser (#1734)**:
+  `DesktopAt::activate` and `close` take the `DesktopState` too, so the two no longer disagree when a handler forgets
+  one. To do: `DesktopAt::new(&DESKTOP).activate(cx, &mut page.desktop, "help")` takes the place of both lines, and the
+  handler's own `page.desktop.activate("help")` goes. `DesktopState::activate` and `close` stay for a page's `init`.
 - `bails-convert`: the command `cargo bails-convert templates` converts the HTML templates of a Wicket application, and
   lists what is left to do by hand (#35). `docs/converting-an-application.md` converts a small application with it, step
   by step.
