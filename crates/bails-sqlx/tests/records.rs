@@ -119,9 +119,9 @@ async fn the_records_in_a_table_of_sqlite_pass_the_suite() {
         (Counted::Milliseconds, "unixepoch(day) * 1000"),
         (Counted::JulianDays, "julianday(day)"),
     ] {
-        sqlx::raw_sql(&format!(
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "CREATE TABLE days AS SELECT id, day FROM event; UPDATE event SET day = {number} WHERE rank <> 4"
-        ))
+        )))
         .execute(&pool_events)
         .await
         .expect("the days are numbers");
@@ -431,7 +431,10 @@ async fn memory(schema: &str) -> sqlx::SqlitePool {
         .connect("sqlite::memory:")
         .await
         .expect("SQLite opens");
-    sqlx::query(schema).execute(&pool).await.expect("the table is created");
+    sqlx::query(sqlx::AssertSqlSafe(schema))
+        .execute(&pool)
+        .await
+        .expect("the table is created");
     pool
 }
 
@@ -597,7 +600,10 @@ async fn audited_notes(versioned: bool) -> sqlx::SqlitePool {
         format!("CREATE TABLE note (id INTEGER PRIMARY KEY, {version}text TEXT NOT NULL, rank BIGINT NOT NULL)"),
         audit_log_table::<Sqlite>("audit"),
     ] {
-        sqlx::query(&sql).execute(&pool).await.expect("the tables are created");
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .execute(&pool)
+            .await
+            .expect("the tables are created");
     }
     pool
 }

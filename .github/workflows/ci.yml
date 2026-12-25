@@ -60,8 +60,8 @@ jobs:
       - run: cargo test -p antilia-widgets --features ammonia --locked --test rich_text
       - run: cargo test -p antilia-widgets --features ammonia --locked --doc rich_text
       # The saved views of CRUD panels in a table, through bails-sqlx, a feature off by default (#903).
-      - run: cargo clippy -p antilia-widgets --all-targets --features sqlx --locked -- -D warnings
-      - run: cargo test -p antilia-widgets --features sqlx --locked --test crud_views_sql
+      - run: cargo clippy -p antilia-widgets --all-targets --features sqlx,bails-sqlx/sqlite --locked -- -D warnings
+      - run: cargo test -p antilia-widgets --features sqlx,bails-sqlx/sqlite --locked --test crud_views_sql
       # Poem's compression leaving Bails-compressed answers alone, a feature off by default (#773).
       - run: cargo clippy -p bails-poem --all-targets --features compression --locked -- -D warnings
       - run: cargo test -p bails-poem --features compression --locked
@@ -235,8 +235,39 @@ jobs:
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --workspace --exclude bails-actix --exclude bails-rocket --all-targets --locked
+      # Without the crates that need a later version, each named in its Cargo.toml: those of actix-web and Rocket, and
+      # those of sqlx (#1686), which the job below builds.
+      - run: >-
+          cargo build --workspace --all-targets --locked
+          --exclude bails-actix --exclude bails-rocket
+          --exclude bails-sqlx --exclude bails-crudifier --exclude bails-browser-tests
+          --exclude bails-site --exclude guide --exclude showcase
+
+  msrv-database:
+    name: Build the database crates on their minimum Rust version
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v5
+      - name: Read the minimum version from bails-sqlx
+        id: msrv
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' crates/bails-sqlx/Cargo.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@v2
       - run: cargo build -p bails-sqlx --all-targets --features sqlite,postgres,mysql,tls,uuid,chrono --locked
+      - run: >-
+          cargo build --all-targets --locked
+          -p bails-crudifier -p bails-browser-tests -p bails-site -p guide -p showcase
+      - run: cargo build -p antilia-widgets --all-targets --features sqlx,bails-sqlx/sqlite --locked
+      # The project the generator writes, whose manifests name the same version.
+      - run: cargo build --workspace --all-targets --locked
+        working-directory: crates/bails-crudifier/tests/snapshots/shop
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/crudifier-shop
 
   client:
     name: The JavaScript client's types, tests and build

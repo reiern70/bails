@@ -2,6 +2,7 @@
 name = "shop-admin"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.94"
 publish = false
 
 [dependencies]
@@ -39,7 +40,7 @@ chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 rust_decimal = { version = "1", features = ["serde-with-str"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "postgres", "runtime-tokio", "rust_decimal", "tls-rustls-ring-native-roots", "uuid"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "derive", "json", "postgres", "runtime-tokio", "rust_decimal", "tls-rustls-ring-native-roots", "uuid"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 toml = "0.8"
 uuid = { version = "1", features = ["serde"] }

@@ -329,7 +329,7 @@ impl Field<'_> {
         if self.engine == Engine::Sqlite {
             return self.read_stored();
         }
-        // The driver of MySQL takes a text or an enum of a binary collation for bytes.
+        // The driver of MySQL takes a text or an enum of the character set `binary` for bytes.
         let texts = self.engine == Engine::MySql;
         let get = |unchecked: bool| if unchecked { "try_get_unchecked" } else { "try_get" };
         let text = texts && matches!(self.mapping.rust, RustType::Text | RustType::Enum(..));
@@ -1313,7 +1313,7 @@ fn engine_features(engine: Engine, dependencies: &str) -> String {
 fn cargo_toml(engine: Engine, options: &WriteOptions) -> String {
     let dependency = |name: &str, features: &str| format!("{name} = {{ {}{features} }}\n", source(options, name));
     let mut toml = format!(
-        "[package]\nname = {}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\n",
+        "[package]\nname = {}\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.94\"\npublish = false\n\n[dependencies]\n",
         lit(&options.name)
     );
     toml.push_str(&dependency("antilia-widgets", ""));
@@ -1332,7 +1332,7 @@ chrono-tz = { version = \"0.10\", default-features = false, features = [\"std\"]
 rust_decimal = { version = \"1\", features = [\"serde-with-str\"] }
 serde = { version = \"1\", features = [\"derive\"] }
 serde_json = \"1\"
-sqlx = { version = \"0.8\", default-features = false, features = [\"chrono\", \"derive\", \"json\", \"postgres\", \"runtime-tokio\", \"rust_decimal\", \"tls-rustls-ring-native-roots\", \"uuid\"] }
+sqlx = { version = \"0.9.1\", default-features = false, features = [\"chrono\", \"derive\", \"json\", \"postgres\", \"runtime-tokio\", \"rust_decimal\", \"tls-rustls-ring-native-roots\", \"uuid\"] }
 tokio = { version = \"1\", features = [\"macros\", \"net\", \"rt-multi-thread\"] }
 toml = \"0.8\"
 uuid = { version = \"1\", features = [\"serde\"] }

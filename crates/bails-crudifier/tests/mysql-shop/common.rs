@@ -3,8 +3,8 @@
 
 use shop_admin::access::Rights;
 use shop_admin::{audit, connect};
-use sqlx::Executor;
 use sqlx::mysql::MySqlPool;
+use sqlx::{AssertSqlSafe, Executor};
 
 /// The users: Ana, an administrator, and Rita, a reader, of the roles of the project's `admin.toml`.
 pub fn rights() -> Rights {
@@ -23,7 +23,7 @@ pub async fn shop(name: &str) -> MySqlPool {
         format!("drop database if exists {name}"),
         format!("create database {name} character set utf8mb4"),
     ] {
-        admin.execute(sql.as_str()).await.unwrap();
+        admin.execute(AssertSqlSafe(sql)).await.unwrap();
     }
     admin.close().await;
     let (server, _) = url.rsplit_once('/').expect("the URL names a database");

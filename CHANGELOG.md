@@ -10,6 +10,26 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Unreleased
 
+- **Security**: the database crates are on `sqlx` 0.9, which takes the patched `libsqlite3-sys` (RUSTSEC-2026-0459) and `rsa`
+  (RUSTSEC-2023-0071) (#1686). `bails-sqlx` and `bails-crudifier` need **Rust 1.94** for it, and so do the applications
+  Crudifier writes and `antilia-widgets` with its feature `sqlx`; the other crates stay at their versions, 1.88 for
+  most. To do, in an application that uses `bails-sqlx`:
+  - ask for `sqlx = "0.9.1"` in place of 0.8. The feature `sqlite` of `bails-sqlx` asks for the patched `libsqlite3-sys`,
+    so the `Cargo.lock` of an application on 0.8 moves to it. `sqlx` alone still accepts the old one: run
+    `cargo update -p libsqlite3-sys` if you use its SQLite without `bails-sqlx`, or if Cargo finds no version of
+    `libsqlite3-sys` because the lock has `sqlx` 0.9 with the old one already. Another crate that links SQLite, as
+    `rusqlite` does, has to take `libsqlite3-sys` 0.39 or 0.40 too.
+  - wrap the SQL that is no literal in `sqlx::AssertSqlSafe(…)`, once you checked that no value of a request is written
+    into it: `sqlx::query(AssertSqlSafe(saved_view_table::<Sqlite>("saved_view")))`.
+  - the argument types of `sqlx` have no lifetime any more, which an `Encode` of your own may name.
+  - `hostaddr` in a PostgreSQL URL is the address alone, and TLS checks the name of the host, as `libpq` does: a URL
+    with `sslmode=verify-full` and no host but `hostaddr` needs the host's name too.
+  - on MySQL and MariaDB the collation of a connection is the server's default for `utf8mb4`, in place of
+    `utf8mb4_unicode_ci`: name one with `?collation=` if your statements compare or sort by it.
+
+  An application Crudifier wrote moves with `cargo bails admin --update`, which writes its manifests too. `sqlx` 0.9.1
+  runs no migrations while a `.sql` in `migrations/` is not named as one: move `mark-applied.sql`, which
+  `--with-migrations` wrote there, out of it. It is in `migrations/baseline/` now.
 - **Breaking, in tests: `Tester::assert_invisible` fails for a component the page cannot have (#1737).** It passed for any
   path the page shows nothing at, so also for one with a typo, or an id that was renamed, and a test that a button is
   hidden from a visitor then checked nothing. The failure tells the ids there are beside it. A row that is not there, a
