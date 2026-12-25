@@ -225,7 +225,10 @@ JavaScript. Rust 1.88 or later (edition 2024). Licensed under the Apache License
   `MarkdownPreview::following` and the target of `ThemeChoice` and `LookChoice` (#1377). `cx.add_inside`, `cx.call_on`
   and `cx.call_on_inside` add a component inside another and call a function of the page's script with the id of a
   component's element; `RenderContext::path_of`, `path_near`, `id_of` and `element_id` find them while a component
-  renders. Paths and ids work everywhere as before.
+  renders. Paths and ids work everywhere as before. `cx.add_child("confirm")`, `cx.add_beside("error")` and
+  `cx.around("form")` name a component by where the one whose event runs is: its child, one beside it, and the one around
+  it whose child `form` it is in, as a part of a widget reaches the widget (#1748); `ComponentPath::around` gives the last
+  of a path.
 - **Component visitor** (#1378): `cx.visit_children(&handle, |found, visit| …)` visits the components below one, as
   Wicket's `visitChildren`, once the handler is done: the visitor tells them by type (`found.is::<AddressPanel>()`), by
   handle or as the fields of a form, whether the page shows them and they take events, and adds, focuses or calls a

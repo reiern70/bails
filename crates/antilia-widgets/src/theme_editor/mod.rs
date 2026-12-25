@@ -296,33 +296,12 @@ impl<S: Send + Sync + 'static> Component<S> for ThemeEditor<S> {
     }
 }
 
-/// The path of the editor of a component of its form: the part of `path` before the last `form`, the editor's form,
-/// since no part of the editor's form below it is named so.
-fn editor_of(path: &ComponentPath) -> ComponentPath {
-    let segments: Vec<&str> = path.segments().collect();
-    let end = segments.iter().rposition(|segment| *segment == FORM).unwrap_or(0);
-    let mut editor = ComponentPath::root();
-    for segment in &segments[..end] {
-        // The segments come from a path, so each is one.
-        let _ = editor.push(segment);
-    }
-    editor
-}
-
-/// The path of the part `id` of the component at `parent`.
-fn part(parent: &ComponentPath, id: &str) -> String {
-    parent
-        .child(id)
-        .map(|path| path.as_str().to_owned())
-        .unwrap_or_default()
-}
-
 /// Adds to the answer what every edit changes, the style sheet's link, the warnings and the export, and `more` of the
 /// editor's parts, then runs the application's handler.
 fn edited<S>(state: &mut S, cx: &mut EventContext<'_>, on_edit: Option<&Handler<S>>, more: &[&str]) {
-    let editor = editor_of(cx.path());
+    let editor = cx.around(FORM);
     for id in [SHEET, CONTRAST, EXPORT].iter().chain(more) {
-        cx.add(part(&editor, id));
+        cx.add_inside(&editor, id);
     }
     if let Some(handler) = on_edit {
         handler(state, cx);
@@ -353,13 +332,15 @@ fn assemble<S: Send + Sync + 'static>(
         .renderer(ThemeLabels)
         .required()
         .on_update("change", move |state: &mut S, cx: &mut EventContext<'_>| {
-            restarted(&editor_of(cx.path()), state, cx, on_edit.as_ref());
+            let editor = cx.around(FORM);
+            restarted(&editor, state, cx, on_edit.as_ref());
         })
     };
     let again = {
         let on_edit = on_edit.clone();
         Button::new(move |state: &mut S, cx: &mut EventContext<'_>| {
-            restarted(&editor_of(cx.path()), state, cx, on_edit.as_ref());
+            let editor = cx.around(FORM);
+            restarted(&editor, state, cx, on_edit.as_ref());
         })
     };
     let probe = Probe {
@@ -378,7 +359,7 @@ fn assemble<S: Send + Sync + 'static>(
         )
     };
     let apply = Button::new(|_: &mut S, cx: &mut EventContext<'_>| {
-        let editor = editor_of(cx.path());
+        let editor = cx.around(FORM);
         cx.add(editor.as_str());
     });
     let form = Form::new(editor_view::Form {
@@ -396,7 +377,7 @@ fn assemble<S: Send + Sync + 'static>(
         apply: dressed(apply, &[Part::BUTTON, Part::BUTTON_PRIMARY]),
     })
     .on_error(|_: &mut S, cx: &mut EventContext<'_>| {
-        let editor = editor_of(cx.path());
+        let editor = cx.around(FORM);
         cx.add(editor.as_str());
     });
     let text = |file: File| {
@@ -457,7 +438,7 @@ fn assemble_compact<S: Send + Sync + 'static>(
         )
     };
     let apply = Button::new(|_: &mut S, cx: &mut EventContext<'_>| {
-        let editor = editor_of(cx.path());
+        let editor = cx.around(FORM);
         cx.add(editor.as_str());
     });
     let css = {
@@ -482,7 +463,7 @@ fn assemble_compact<S: Send + Sync + 'static>(
             apply: dressed(apply, &[Part::BUTTON, Part::BUTTON_PRIMARY]),
         })
         .on_error(|_: &mut S, cx: &mut EventContext<'_>| {
-            let editor = editor_of(cx.path());
+            let editor = cx.around(FORM);
             cx.add(editor.as_str());
         }),
         contrast: hidden(),
@@ -685,15 +666,12 @@ fn named<S: Send + Sync + 'static>(
         &[Part::THEME_EDITOR_CLASS],
     )
     .on_change(move |state: &mut S, cx: &mut EventContext<'_>| {
-        let form = cx.path().parent().unwrap_or_default();
-        cx.add(part(&form, error));
+        cx.add_beside(error);
         edited(state, cx, on_edit.as_ref(), &[]);
     })
     .on_update_error(move |_: &mut S, cx: &mut EventContext<'_>| {
-        let field = cx.path().clone();
-        let form = field.parent().unwrap_or_default();
-        cx.add(part(&form, error));
-        cx.add(field.as_str());
+        cx.add_beside(error);
+        cx.add_self();
     })
 }
 
@@ -715,15 +693,13 @@ fn row<S: Send + Sync + 'static>(theme: &Edited<S>, property: Property, on_edit:
             property,
         }
         .on_change(move |state: &mut S, cx: &mut EventContext<'_>| {
-            let row = cx.path().parent().unwrap_or_default();
             edited(state, cx, on_edit.as_ref(), &[]);
-            cx.add(part(&row, VALUE));
-            cx.add(part(&row, ERROR));
+            cx.add_beside(VALUE);
+            cx.add_beside(ERROR);
         })
         .ajax_attributes("input", AjaxAttributes::new().debounce(PICKER_DEBOUNCE))
         .on_update_error(|_: &mut S, cx: &mut EventContext<'_>| {
-            let row = cx.path().parent().unwrap_or_default();
-            cx.add(part(&row, ERROR));
+            cx.add_beside(ERROR);
         })
     };
     let value: Box<dyn Component<S>> = match property.slot() {
@@ -761,11 +737,10 @@ where
 {
     let left = on_edit.clone();
     let update = move |state: &mut S, cx: &mut EventContext<'_>, on_edit: Option<&Handler<S>>| {
-        let row = cx.path().parent().unwrap_or_default();
         edited(state, cx, on_edit, &[]);
-        cx.add(part(&row, PICKER));
-        cx.add(part(&row, ERROR));
-        cx.add(part(&row, VALUE));
+        cx.add_beside(PICKER);
+        cx.add_beside(ERROR);
+        cx.add_beside(VALUE);
     };
     dressed(field, &[Part::THEME_EDITOR_FIELD])
         .on_change(move |state: &mut S, cx: &mut EventContext<'_>| update(state, cx, on_edit.as_ref()))
@@ -773,9 +748,8 @@ where
             update(state, cx, left.as_ref());
         })
         .on_update_error(|_: &mut S, cx: &mut EventContext<'_>| {
-            let row = cx.path().parent().unwrap_or_default();
-            cx.add(part(&row, ERROR));
-            cx.add(part(&row, VALUE));
+            cx.add_beside(ERROR);
+            cx.add_beside(VALUE);
         })
 }
 
@@ -1611,18 +1585,6 @@ mod tests {
             };
             probe.assert_forwarded_by(&sample, &EditedTheme::default());
         }
-    }
-
-    #[test]
-    fn the_editor_of_a_part_is_before_its_last_form() {
-        let path = |text: &str| ComponentPath::parse(text).unwrap();
-        assert_eq!(
-            editor_of(&path("page:editor:form:properties:primary:value")),
-            path("page:editor")
-        );
-        assert_eq!(editor_of(&path("form:editor:form:restart:start")), path("form:editor"));
-        assert_eq!(editor_of(&path("editor:form:apply")), path("editor"));
-        assert_eq!(editor_of(&path("form:apply")), ComponentPath::root());
     }
 
     #[test]

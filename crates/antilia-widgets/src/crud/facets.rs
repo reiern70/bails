@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use super::filters::{self as typed, ColumnFilter};
 use super::picks::{Pick, Picked};
-use super::{CrudState, MasterKey, MasterOf, TABLE, ancestor, below, within};
+use super::{CrudState, MasterKey, MasterOf, TABLE, below, within};
 use crate::collapsible::{OPEN_FIELD, TOGGLE_EVENT};
 use crate::look::{self, Part};
 use crate::{ChoiceProvider, FindAutocomplete, input, modules, table};
@@ -414,7 +414,8 @@ impl Faceting {
                     typed::apply(crud, &columns);
                 }
                 let whole = apply.get(state).is_some_and(CrudState::shows_groups);
-                refreshed(cx, &ancestor(cx.path(), 2), whole);
+                let crud = cx.around(FACETS);
+                refreshed(cx, &crud, whole);
             }),
         })
     }
@@ -473,7 +474,8 @@ impl Faceting {
                             }
                         }
                         let whole = state.get(shown).is_some_and(CrudState::shows_groups);
-                        refreshed(cx, &ancestor(cx.path(), 4), whole);
+                        let crud = cx.around(CHIPS);
+                        refreshed(cx, &crud, whole);
                     })
                 },
             }
@@ -489,7 +491,8 @@ impl Faceting {
                     typed::clear(crud, &columns);
                 }
                 let whole = state.get(shown).is_some_and(CrudState::shows_groups);
-                refreshed(cx, &ancestor(cx.path(), 2), whole);
+                let crud = cx.around(CHIPS);
+                refreshed(cx, &crud, whole);
             })
         };
         let any = {
@@ -563,7 +566,7 @@ fn refreshed(cx: &mut EventContext<'_>, crud: &ComponentPath, whole: bool) {
         super::refresh(cx, crud, true);
     } else if cx.is_ajax() {
         cx.add(below(crud, &[FACETS, "form"]));
-        cx.add(below(crud, &[CHIPS]));
+        cx.add_inside(crud, CHIPS);
         table::reload(cx, &below(crud, &[TABLE]));
     }
 }
@@ -759,7 +762,8 @@ where
                     narrow(crud, &facets);
                 }
                 let whole = state.get(shown).is_some_and(CrudState::shows_groups);
-                refreshed(cx, &ancestor(cx.path(), 5), whole);
+                let crud = cx.around(FACETS);
+                refreshed(cx, &crud, whole);
             });
         let open = {
             let state = Arc::clone(&self.state);
@@ -804,9 +808,10 @@ where
                     .and_then(|crud| crud.faceting.values.get(&*facet.key))
                     .cloned()
                     .unwrap_or_default();
+                let from = cx.around(FACETS);
                 cx.announce(Pick {
                     picker: picker.to_string(),
-                    from: ancestor(cx.path(), 5),
+                    from,
                     facet: facet.key.to_string(),
                     caption: facet.caption.to_string(),
                     chosen,
@@ -891,7 +896,8 @@ where
                     narrow(crud, &facets);
                 }
                 let whole = state.get(shown).is_some_and(CrudState::shows_groups);
-                refreshed(cx, &ancestor(cx.path(), 5), whole);
+                let crud = cx.around(FACETS);
+                refreshed(cx, &crud, whole);
             },
         )
         .max_choices(SEARCHED)
