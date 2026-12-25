@@ -104,6 +104,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   `Decorated` with a handle, and in place of `if own { label.handle(OWN) } else { label }` box both, or end each branch
   with what takes the component. A component of your own that holds others may say `handleless` and `is_handleless`, as
   `loadless`; without them it is walked as before.
+- **A list of widgets builds no rows to find a handle** (#1757): the components of `antilia-widgets` say `handleless`
+  as Bails' own do, a wrapper or a container as what it holds, and an `AntiliaTable` as the types of its component cells.
 - **`FileBacking` costs far less** (#1679): it keeps the versions of a page in one file, not one file each, so small
   pages take about a tenth of the CPU for a write, and a third of the disk. It writes the files of an older version anew when
   it opens; going back to 0.1.0 does not find the pages written since. `Queued` no longer writes a version forgotten

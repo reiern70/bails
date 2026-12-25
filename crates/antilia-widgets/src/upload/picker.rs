@@ -461,6 +461,14 @@ where
         self.field.is_loadless()
     }
 
+    fn handleless() -> bool {
+        <F as Component<S>>::handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        self.field.is_handleless()
+    }
+
     fn carries(&self, handle: bails::Handle) -> bool {
         self.field.carries(handle)
     }

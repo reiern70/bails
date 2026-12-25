@@ -31,6 +31,14 @@ impl<S> Component<S> for PageLoadingVeil {
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, _markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         cx.append_html_attribute("class", CSS_CLASS, " ")
     }

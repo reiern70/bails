@@ -1629,6 +1629,10 @@ impl<S> Component<S> for Slot<'_, S> {
         self.placed.content.component().is_loadless()
     }
 
+    fn is_handleless(&self) -> bool {
+        self.placed.content.component().is_handleless()
+    }
+
     fn carries(&self, handle: bails::Handle) -> bool {
         self.placed.content.component().carries(handle)
     }
@@ -1911,6 +1915,14 @@ where
     }
 
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 
