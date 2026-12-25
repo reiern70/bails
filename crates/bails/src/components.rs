@@ -31,7 +31,7 @@ use crate::html::escape_owned;
 use crate::load::{Loader, Loads};
 use crate::path::{find_each, key_search};
 use crate::popup::{POPUP_ATTRIBUTE, POPUP_CLOSE_ATTRIBUTE, POPUP_CLOSED_ATTRIBUTE, Popup};
-use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
+use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic, TopicOf};
 use crate::{
     Announcement, Answer, Args, BoxFuture, Child, Children, Component, ComponentPath, Constant, DataPage,
     DownloadFailure, Error, ErrorKind, Event, EventContext, Head, Markup, Model, Params, RenderContext,
@@ -1832,6 +1832,18 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_push(topic, handler)
     }
 
+    /// [`on_push`](Self::on_push) for a topic whose data has a type (#1708), which `handler` gets it as: see
+    /// [`TopicOf`]. Data that is no `T`, which the browser could send, is refused as a bad request, and `handler` does
+    /// not run.
+    fn on_topic<T, F>(self, topic: TopicOf<T>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        T: serde::de::DeserializeOwned + 'static,
+        F: Fn(&mut S, &mut EventContext<'_>, T) + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_topic(topic, handler)
+    }
+
     /// Runs `handler` once the file of a download the component's handler ordered came (#179,
     /// [`EventContext::download`]): saved, or taken by the browser. The client sends the event [`DOWNLOADED_EVENT`]
     /// from the component's element by Ajax, as [`on`](Self::on) sends its events, and the handler changes the state
@@ -2809,6 +2821,22 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         F: Fn(&mut S, &mut EventContext<'_>, &serde_json::Value) + Send + Sync + 'static,
     {
         self.topic(Topic::new(topic), Some(Box::new(handler)))
+    }
+
+    /// [`on_push`](Self::on_push) for a topic whose data has a type: see [`ComponentExt::on_topic`].
+    pub fn on_topic<T, F>(self, topic: TopicOf<T>, handler: F) -> Self
+    where
+        S: 'static,
+        T: serde::de::DeserializeOwned + 'static,
+        F: Fn(&mut S, &mut EventContext<'_>, T) + Send + Sync + 'static,
+    {
+        self.on_push(
+            topic,
+            move |state: &mut S, cx: &mut EventContext<'_>, data| match crate::push::read(data) {
+                Ok(data) => handler(state, cx, data),
+                Err(error) => cx.fail(error),
+            },
+        )
     }
 
     /// Subscribes to `topic`, with `handler` in place of what the component had for it.

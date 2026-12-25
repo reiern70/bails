@@ -130,7 +130,7 @@ use bytes::Bytes;
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 
-pub use field::{GRANT_SUFFIX, UploadField, pause_uploads, resume_uploads};
+pub use field::{CANCELED_EVENT, FAILED_EVENT, GRANT_SUFFIX, UploadField, pause_uploads, resume_uploads};
 pub use picker::{CHOSEN_EVENT, ChosenFile, Design, FILES_FIELD, FilePicker, MOST_CHOSEN};
 pub use progress::{UploadProgressBar, fail_upload};
 pub use resource::{ReceivedFile, UPLOADED_EVENT, UploadToResourceField, cancel_upload, start_upload};

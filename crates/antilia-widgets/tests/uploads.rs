@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use antilia_widgets::upload::{
-    Design, FileType, GRANT_SUFFIX, Owner, Upload, UploadField, UploadId, UploadRecord, UploadStore, Uploads,
-    pause_uploads, resume_uploads,
+    CANCELED_EVENT, Design, FAILED_EVENT, FileType, GRANT_SUFFIX, Owner, UPLOADED_EVENT, Upload, UploadField, UploadId,
+    UploadRecord, UploadStore, Uploads, pause_uploads, resume_uploads,
 };
 use antilia_widgets::upload::{DiskStore, UploadsExt};
 use antilia_widgets::{WidgetTextsExt, WidgetsExt};
@@ -1797,7 +1797,7 @@ async fn the_field_tells_its_handlers_of_each_upload_finished_failed_or_canceled
     let setup = setup("heard", Uploads::new);
     let mut tester = Tester::new(setup.app.clone());
     tester.start::<HeardPage>(()).await;
-    for event in ["uploaded", "failed", "canceled"] {
+    for event in [UPLOADED_EVENT, FAILED_EVENT, CANCELED_EVENT] {
         let url = tester.event_url("form:photos", event);
         tester.assert_attribute("form:photos", &format!("data-bails-on-{event}"), &url);
         tester.assert_no_attribute("form:notes", &format!("data-bails-on-{event}"));
@@ -1808,7 +1808,7 @@ async fn the_field_tells_its_handlers_of_each_upload_finished_failed_or_canceled
     tester
         .fire_with(
             "form:photos",
-            "uploaded",
+            UPLOADED_EVENT,
             &[
                 ("id", &beach),
                 ("name", "beach.png"),
@@ -1821,12 +1821,12 @@ async fn the_field_tells_its_handlers_of_each_upload_finished_failed_or_canceled
     tester
         .fire_with(
             "form:photos",
-            "failed",
+            FAILED_EVENT,
             &[("name", "C:\\photos\\sea.png"), ("error", "antilia-upload-too-large")],
         )
         .await;
     tester
-        .fire_with("form:photos", "canceled", &[("name", "sky.png")])
+        .fire_with("form:photos", CANCELED_EVENT, &[("name", "sky.png")])
         .await;
     let told = [
         "uploaded beach.png 33",
@@ -1841,10 +1841,10 @@ async fn the_field_tells_its_handlers_of_each_upload_finished_failed_or_canceled
     let long = "a".repeat(65);
     let mut refused: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
     for id in [unfinished.as_str(), other.as_str(), "../../etc/passwd", ""] {
-        refused.push(("uploaded", vec![("id", id)]));
+        refused.push((UPLOADED_EVENT, vec![("id", id)]));
     }
     for error in ["", "<b>", "Too-Large", long.as_str()] {
-        refused.push(("failed", vec![("name", "sea.png"), ("error", error)]));
+        refused.push((FAILED_EVENT, vec![("name", "sea.png"), ("error", error)]));
     }
     for (event, fields) in refused {
         tester.start::<HeardPage>(()).await;

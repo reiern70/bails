@@ -128,10 +128,10 @@ const HAS_ACTIONS_CLASS: &str = "antilia-autocomplete-has-actions";
 const INFO_CLASS: &str = "antilia-autocomplete-info";
 
 /// The event the module sends as an action without a tooltip is clicked, with the params `action` and `id`.
-const ACTION_EVENT: &str = "action";
+pub const ACTION_EVENT: &str = "action";
 
-/// The event the module sends as a choice is taken, with the field's input and the choice's key as [`CHOSEN`].
-const CHOOSE_EVENT: &str = "choose";
+/// The event the module sends as a choice is taken, with the field's input and the choice's key.
+pub const CHOOSE_EVENT: &str = "choose";
 
 /// The parameter of [`CHOOSE_EVENT`] that holds the key of the choice taken.
 const CHOSEN: &str = "antilia-chosen";

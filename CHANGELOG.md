@@ -10,6 +10,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Unreleased
 
+- **Names a typo cannot get into** (#1708), all optional; text is still taken everywhere. `bails::dom` has the DOM's events,
+  `.on(dom::CLICK, …)`. `push::TopicOf<T>` is a topic with the type of its data, one constant for `Push::fire_of` and for
+  the new `ComponentExt::on_topic`. `text_key!("count")` is a text's key that `Texts::check` looks for, as it does for
+  the templates'. `antilia-widgets` exports the events `ACTION_EVENT` and `CHOOSE_EVENT` of `autocomplete`, and
+  `FAILED_EVENT` and `CANCELED_EVENT` of `upload`.
 - **Security**: the connections to the stores can be encrypted (#1671). `bails-sqlx` and `bails-redis` were built without
   TLS, so PostgreSQL and MySQL were reached in the clear, and a `rediss://` URL, which the documentation named, did not
   connect. Both have a feature `tls` now, off by default. To do, when a store is on another machine: turn it on, and use
