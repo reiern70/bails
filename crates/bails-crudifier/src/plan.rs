@@ -353,6 +353,7 @@ mod tests {
                     vec![column("title", "text", TypeKind::Base)],
                 ),
             ],
+            domains: Vec::new(),
             enums: vec![EnumType {
                 schema: "public".to_owned(),
                 name: "mpaa_rating".to_owned(),

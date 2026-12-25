@@ -282,6 +282,35 @@ fn boxes_stepper() -> impl Component<Order> {
 }
 ```
 
+### A part a handler renders again
+
+The links of `stepper` change the state and name no component, so the browser loads the page anew: right for a number
+that other parts of the page show too. One that shows nowhere else can render alone. In a page's own code the handler
+names it by a [`Handle`](updates.md#which-component-a-handler-names), `cx.add(&COUNT)`. The part of a piece that many
+pages use is better named by where it is from the component that was clicked:
+
+```rust
+/// The same number, for a page that shows it nowhere else: a click renders the count alone.
+fn quiet_boxes_stepper() -> impl Component<Order> {
+    Stepper {
+        less: Link::new(|order: &mut Order, cx: &mut EventContext<'_>| {
+            order.boxes = order.boxes.saturating_sub(1);
+            cx.add_beside("count");
+        }),
+        count: Label::new(|order: &Order| order.boxes).with_markup_id(),
+        more: Link::new(|order: &mut Order, cx: &mut EventContext<'_>| {
+            order.boxes += 1;
+            cx.add_beside("count");
+        }),
+    }
+}
+```
+
+`add_beside` means the `count` next to the link, `add_child` a component inside the one whose event runs, and `add_self`
+that one. A handle made in such a function would be the same in every copy of the piece. In a piece that can hold
+another of its kind, as a panel in a panel, the same part of both could then be equally near to the link, and both would
+be updated. `.with_markup_id()` gives the count the id its update finds it by, which `.handle(…)` does by itself.
+
 A piece that surrounds markup the page writes, as Wicket's `Border`, is a `Border`; [Layouts](layouts.md) shows how
 pages share what is around them.
 

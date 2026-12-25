@@ -239,7 +239,7 @@ impl<S, R, L> InfiniteList<S, R, L> {
     }
 }
 
-/// Renders `list`, named by its path or its [`Handle`](bails::Handle) (#1377), again and scrolls it back to its first
+/// Renders `list`, named by its [`Handle`](bails::Handle) (#1377) or its path, again and scrolls it back to its first
 /// entry, after its filter or sort changed.
 pub fn reload(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized)) {
     let list = list.to_address();
@@ -247,7 +247,7 @@ pub fn reload(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized)) {
     cx.call_on_named(list, TOP_CALL, |id| vec![json!({ "id": id })]);
 }
 
-/// Renders the entry of `key` of `list`, named by its path or its [`Handle`](bails::Handle) (#1377), again, alone, from
+/// Renders the entry of `key` of `list`, named by its [`Handle`](bails::Handle) (#1377) or its path, again, alone, from
 /// the row the page loads anew: after the row changed. The whole list renders again when the key is no segment of a
 /// path.
 pub fn repaint_entry(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized), key: &impl Display) {
@@ -262,7 +262,7 @@ pub fn repaint_entry(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized),
     }
 }
 
-/// Takes the entry of `key` out of `list`, named by its path or its [`Handle`](bails::Handle), after the state lost its
+/// Takes the entry of `key` out of `list`, named by its [`Handle`](bails::Handle) or its path, after the state lost its
 /// row (#1523): the others stay as they are, with their places and count put right. The whole list renders again when
 /// the key is no segment of a path.
 pub fn remove_entry(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized), key: &impl Display) {

@@ -39,6 +39,9 @@ pub struct Database {
     /// The enum types of those schemas, by schema then name; in MySQL and MariaDB one of each column of an enum, named
     /// `table.column`.
     pub enums: Vec<EnumType>,
+    /// The domains of the columns that have checks of their own, by schema then name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub domains: Vec<DomainType>,
 }
 
 impl Database {
@@ -285,6 +288,17 @@ pub struct Check {
     pub columns: Vec<String>,
     /// Its condition as the database writes it, such as `CHECK ((rental_rate >= (0)::numeric))`.
     pub definition: String,
+}
+
+/// A domain with checks of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DomainType {
+    /// The schema it lives in.
+    pub schema: String,
+    /// Its name.
+    pub name: String,
+    /// Its checks, by name, whose conditions name the value `VALUE`.
+    pub checks: Vec<Check>,
 }
 
 /// An enum type.

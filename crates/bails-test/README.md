@@ -3,7 +3,7 @@
 A headless tester for [Bails](https://crates.io/crates/bails) applications, in the spirit of Apache Wicket's
 `WicketTester`. It drives the application in memory, through the same `tower` service a server mounts, as a browser
 does: it keeps the cookies, follows redirects, sends events by Ajax or, with `set_javascript(false)`, as a browser
-without JavaScript, and asserts what a page shows by component path and what an Ajax answer updated.
+without JavaScript, and asserts what a page shows by a component's handle or path and what an Ajax answer updated.
 
 ```rust,ignore
 let mut tester = Tester::new(app(Mode::Development));

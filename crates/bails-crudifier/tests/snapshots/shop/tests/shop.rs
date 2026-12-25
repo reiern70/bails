@@ -284,16 +284,30 @@ async fn what_a_constraint_refuses_is_said_at_its_fields() {
         .start::<public::film::Page>(public::film::Opened::default())
         .await;
     tester.click("crud:toolbar:new").await;
-    tester
-        .form("crud:edit:form")
-        .fill("fields:title", "Rate")
-        .fill("fields:language_id", "1")
-        .fill("fields:rental_rate", "-1")
-        .submit_with("save")
-        .await;
-    tester
-        .assert_contains("The database does not accept this value")
-        .assert_attribute("crud:edit:form:fields:rental_rate", "aria-invalid", "true");
+    for (title, field, value, told) in [
+        ("Free", "rental_rate", "0", "The database does not accept this value"),
+        // What the form refuses, from the checks and the sizes of the columns.
+        ("Rate", "rental_rate", "-1", "must be at least 0"),
+        ("Rate", "rental_rate", "1.234", "takes at most 2 digits before"),
+        ("Rate", "length", "0", "must be at least 1"),
+        ("Rate", "release_year", "1900", "must be between 1901 and 2155"),
+    ] {
+        tester
+            .form("crud:edit:form")
+            .fill("fields:title", title)
+            .fill("fields:language_id", "1")
+            .fill("fields:rental_rate", "1")
+            .fill("fields:length", "90")
+            .fill("fields:release_year", "2017")
+            .fill(&format!("fields:{field}"), value)
+            .submit_with("save")
+            .await;
+        tester.assert_contains(told).assert_attribute(
+            &format!("crud:edit:form:fields:{field}"),
+            "aria-invalid",
+            "true",
+        );
+    }
 
     tester
         .start::<public::film_actor::Page>(public::film_actor::Opened::default())
@@ -370,6 +384,15 @@ async fn a_coupon_is_edited_and_deleted_by_its_uuid() {
         .await;
     tester
         .form("crud:edit:form")
+        .fill("fields:kind", "loan")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_contains("must be one of these: gift, sale.")
+        .assert_attribute("crud:edit:form:fields:kind", "aria-invalid", "true");
+    tester
+        .form("crud:edit:form")
+        .fill("fields:kind", "sale")
         .fill("fields:percent", "25")
         .submit_with("save")
         .await;

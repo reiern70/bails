@@ -125,7 +125,9 @@ impl DataPage for Page {
                 form: Container::new(view::crud::Form {
                     payment_id: bails::TextField::new(lens!(Payment => payment_id)).required().drawn_as_field(),
                     rental_id: bails::TextField::new(lens!(Payment => rental_id)).drawn_as_field(),
-                    amount: bails::TextField::new(lens!(Payment => amount)).localized().required().drawn_as_field(),
+                    amount: bails::TextField::new(lens!(Payment => amount)).localized().required()
+                        .validator(bails::form::Digits::new(5, 2))
+                        .drawn_as_field(),
                     paid_at: antilia_widgets::ZonedDatePicker::new(lens!(Payment => paid_at), |_: &Payment| shop_admin_shared::zone()).required(),
                 }),
             })

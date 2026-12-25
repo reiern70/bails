@@ -3,8 +3,8 @@
 //!
 //! # In a handler
 //!
-//! [`EventContext::visit_children`](crate::EventContext::visit_children) visits what is below the component a handle,
-//! or a path, names, to update or focus some of it:
+//! [`EventContext::visit_children`](crate::EventContext::visit_children) visits what is below the component a
+//! handle names, to update or focus some of it:
 //!
 //! ```
 //! use bails::form::TextField;

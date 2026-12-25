@@ -1214,7 +1214,8 @@ impl<'r> EventContext<'r> {
     /// and [keeps the page](Self::keep_page) (#10, #1373): `cx.add(&greeting)`. Without Ajax the whole page renders
     /// anyway.
     ///
-    /// - It is found wherever it is: of several that carry the handle, those nearest to the component whose event runs.
+    /// - It is found wherever it is: of several that carry the handle, those nearest to the component whose event runs,
+    ///   each of them when they are equally near.
     /// - A component within another one added renders with it, once.
     /// - A component the handler hid renders as its placeholder, so a later update can show it again. One that is
     ///   not on the page, because a component around it is hidden, is left out.
@@ -1248,7 +1249,7 @@ impl<'r> EventContext<'r> {
     /// [Adds](Self::add) the component at `path`, such as `form:name`, for the few places that have only a path: one
     /// made from [`path`](Self::path) or [`around`](Self::around), or one a caller gives (#1784). Prefer
     /// [`add`](Self::add): nothing checks a path when the crate compiles, so it fails only when the event runs, once a
-    /// component is renamed or moved.
+    /// component is renamed or moved. See [when a path is right](Handle#when-a-path-is-right).
     ///
     /// The page's root, the empty path, is [the whole page](Self::add_page). A path that is malformed, names no
     /// component or names one that writes no element of its own is an error of kind

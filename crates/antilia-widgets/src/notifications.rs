@@ -253,8 +253,8 @@ pub trait NotifyExt {
     /// as [`EventContext::call`] does, unless the handler sends the browser elsewhere.
     fn notify_with(&mut self, notification: Notification);
 
-    /// Shows `notification` in the [`Notifications`] `component`, named by its path or its [`Handle`]
-    /// (#1377) as [`EventContext::add`] takes it, in place of the page's: the server writes it in the Ajax answer,
+    /// Shows `notification` in the [`Notifications`] `component`, named by its [`Handle`] (#1377) or its
+    /// path, in place of the page's: the server writes it in the Ajax answer,
     /// which renders that component again (#478).
     fn notify_in(&mut self, component: impl Named, notification: Notification);
 

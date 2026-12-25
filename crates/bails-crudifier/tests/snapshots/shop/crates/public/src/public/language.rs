@@ -119,7 +119,9 @@ impl DataPage for Page {
                         .movable(),
                 }),
                 form: Container::new(view::crud::Form {
-                    name: bails::TextField::new(lens!(Language => name)).required().drawn_as_field(),
+                    name: bails::TextField::new(lens!(Language => name)).required()
+                        .validator(bails::form::Length::max(20))
+                        .drawn_as_field(),
                     last_update: antilia_widgets::ZonedDatePicker::new(lens!(Language => last_update), |_: &Language| shop_admin_shared::zone()).required(),
                 }),
             })

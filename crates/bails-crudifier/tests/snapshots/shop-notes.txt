@@ -3,4 +3,6 @@ public.film.fulltext: left out: tsvector has no field yet
 public.film_list: listed, not written: a view
 sales.import_log: listed, not written: it has no primary key
 sales.revenue: listed, not written: a view
+public.film: left to the database: film_free, CHECK (((rental_rate > (0)::numeric) OR (title <> 'Free'::text)))
+sales.rental: left to the database: rental_dates, CHECK (((returned_at IS NULL) OR (returned_at >= rented_at)))
 sales.coupon.access_token: looks like a secret: the MCP server never gives it

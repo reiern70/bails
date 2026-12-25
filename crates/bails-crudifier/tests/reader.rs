@@ -155,11 +155,20 @@ async fn it_reads_keys_and_constraints() {
     assert_eq!(
         checks,
         [
+            ("film_free", &["title".to_owned(), "rental_rate".to_owned()][..]),
             ("film_length_check", &["length".to_owned()][..]),
             ("film_rental_rate_check", &["rental_rate".to_owned()][..])
         ]
     );
-    assert_eq!(film.checks[1].definition, "CHECK ((rental_rate >= (0)::numeric))");
+    assert_eq!(film.checks[2].definition, "CHECK ((rental_rate >= (0)::numeric))");
+
+    let [year] = database.domains.as_slice() else {
+        panic!("{:?}", database.domains)
+    };
+    assert_eq!(
+        (year.name.as_str(), year.checks[0].name.as_str()),
+        ("year", "year_check")
+    );
 
     let actor = database.relation("public", "actor").unwrap();
     let uniques: Vec<(&str, &[String])> = actor

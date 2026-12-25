@@ -497,7 +497,7 @@ pub struct SplitPanelAt {
 }
 
 impl SplitPanelAt {
-    /// The panel `panel` names, by its path, `cases:notes:split`, or its [`Handle`](bails::Handle) (#1533). Named by
+    /// The panel `panel` names, by its [`Handle`](bails::Handle) (#1533) or its path, `cases:notes:split`. Named by
     /// its path, its element carries no `id` of the template's.
     pub fn new(panel: impl Named) -> Self {
         Self { panel: panel.address() }

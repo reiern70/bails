@@ -856,7 +856,8 @@ where
 }
 
 /// Checks that a value lies in a range: `too-small` with `$min`, `too-large` with `$max`, or, between two,
-/// `out-of-range` with both. The bounds belong to the range, and are the message's arguments as they are any text's
+/// `out-of-range` with both; `not-more-than` with `$min` and `not-less-than` with `$max` where the bound itself is
+/// refused (#1763). The bounds belong to the range, and are the message's arguments as they are any text's
 /// (#244): an integer as it is, a decimal or a date in the request's locale, `0,01` and `31/12/2026` in Spain; a
 /// `DateTime<Utc>` in UTC, unless the field has a time zone (#1543). A type of an application's own is a bound once it
 /// converts into an [`Arg`].
@@ -867,6 +868,8 @@ where
 pub struct Range<T> {
     min: Option<T>,
     max: Option<T>,
+    /// Whether its bounds are refused too.
+    exclusive: bool,
 }
 
 impl<T> Range<T> {
@@ -875,6 +878,7 @@ impl<T> Range<T> {
         Self {
             min: Some(min),
             max: None,
+            exclusive: false,
         }
     }
 
@@ -883,6 +887,7 @@ impl<T> Range<T> {
         Self {
             min: None,
             max: Some(max),
+            exclusive: false,
         }
     }
 
@@ -891,6 +896,31 @@ impl<T> Range<T> {
         Self {
             min: Some(min),
             max: Some(max),
+            exclusive: false,
+        }
+    }
+
+    /// More than `min`, which is refused itself (#1763). The element's `min` is `min` all the same.
+    ///
+    /// ```
+    /// use bails::form::{Range, Validator};
+    ///
+    /// let price = Range::more_than(0.0);
+    /// assert!(price.validate(&0.01).is_ok());
+    /// assert!(price.validate(&0.0).is_err());
+    /// ```
+    pub fn more_than(min: T) -> Self {
+        Self {
+            exclusive: true,
+            ..Self::min(min)
+        }
+    }
+
+    /// Less than `max`, which is refused itself, as [`more_than`](Self::more_than).
+    pub fn less_than(max: T) -> Self {
+        Self {
+            exclusive: true,
+            ..Self::max(max)
         }
     }
 
@@ -922,10 +952,18 @@ impl<T: PartialOrd + Clone + Into<Arg> + Send + Sync> Validator<T> for Range<T> 
     }
 
     fn validate(&self, value: &T) -> Result<(), ValidationError> {
-        let small = self.min.as_ref().is_some_and(|min| value < min);
-        let large = self.max.as_ref().is_some_and(|max| value > max);
+        let edge = |bound: &T| self.exclusive && value == bound;
+        let small = self.min.as_ref().is_some_and(|min| value < min || edge(min));
+        let large = self.max.as_ref().is_some_and(|max| value > max || edge(max));
         if !small && !large {
             return Ok(());
+        }
+        if self.exclusive {
+            return Err(match (&self.min, &self.max) {
+                (Some(min), _) if small => ValidationError::new("not-more-than").with("min", min.clone()),
+                (_, Some(max)) => ValidationError::new("not-less-than").with("max", max.clone()),
+                _ => ValidationError::new("not-less-than"),
+            });
         }
         Err(match (&self.min, &self.max) {
             (Some(min), Some(max)) => ValidationError::new("out-of-range")
@@ -955,6 +993,155 @@ impl<T: PartialOrd + Clone + Into<Arg> + Send + Sync> Validator<Option<T>> for R
         value
             .as_ref()
             .map_or(Ok(()), |value| Validator::<T>::validate(self, value))
+    }
+}
+
+/// Checks that a value is one of a list (#1763): `not-one-of` with `$values`, the first twenty of them.
+///
+/// ```
+/// use bails::form::{OneOf, Validator};
+///
+/// let status = OneOf::new(["open", "closed"]).ignoring_case();
+/// assert!(status.validate("Open").is_ok());
+/// assert!(status.validate("lost").is_err());
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OneOf<T> {
+    values: Vec<T>,
+    ignores_case: bool,
+}
+
+/// How many values the message of a [`OneOf`] names.
+const VALUES_NAMED: usize = 20;
+
+impl<T> OneOf<T> {
+    /// One of `values`.
+    pub fn new(values: impl IntoIterator<Item = T>) -> Self {
+        Self {
+            values: values.into_iter().collect(),
+            ignores_case: false,
+        }
+    }
+
+    fn refusal(&self) -> ValidationError
+    where
+        T: ToString,
+    {
+        let named: Vec<String> = self.values.iter().take(VALUES_NAMED).map(ToString::to_string).collect();
+        let more = if self.values.len() > VALUES_NAMED { ", …" } else { "" };
+        ValidationError::new("not-one-of").with("values", format!("{}{more}", named.join(", ")))
+    }
+}
+
+impl<T: AsRef<str>> OneOf<T> {
+    /// The same list, whose texts may be written in upper or lower case.
+    pub fn ignoring_case(mut self) -> Self {
+        self.ignores_case = true;
+        self
+    }
+}
+
+impl<T: AsRef<str> + ToString + Send + Sync> Validator<str> for OneOf<T> {
+    fn validate(&self, value: &str) -> Result<(), ValidationError> {
+        let found = self
+            .values
+            .iter()
+            .map(AsRef::as_ref)
+            .any(|one| one == value || (self.ignores_case && one.to_lowercase() == value.to_lowercase()));
+        if found { Ok(()) } else { Err(self.refusal()) }
+    }
+}
+
+impl<T: AsRef<str> + ToString + Send + Sync> Validator<String> for OneOf<T> {
+    fn validate(&self, value: &String) -> Result<(), ValidationError> {
+        Validator::<str>::validate(self, value)
+    }
+}
+
+/// An empty optional text is not checked.
+impl<T: AsRef<str> + ToString + Send + Sync> Validator<Option<String>> for OneOf<T> {
+    fn validate(&self, value: &Option<String>) -> Result<(), ValidationError> {
+        value
+            .as_deref()
+            .map_or(Ok(()), |value| Validator::<str>::validate(self, value))
+    }
+}
+
+macro_rules! one_of_integers {
+    ($($integer:ty),*) => {
+        $(
+            impl Validator<$integer> for OneOf<$integer> {
+                fn validate(&self, value: &$integer) -> Result<(), ValidationError> {
+                    if self.values.contains(value) { Ok(()) } else { Err(self.refusal()) }
+                }
+            }
+
+            /// An empty optional value is not checked.
+            impl Validator<Option<$integer>> for OneOf<$integer> {
+                fn validate(&self, value: &Option<$integer>) -> Result<(), ValidationError> {
+                    value
+                        .as_ref()
+                        .map_or(Ok(()), |value| Validator::<$integer>::validate(self, value))
+                }
+            }
+        )*
+    };
+}
+
+one_of_integers!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
+
+/// Checks how many digits a decimal has, as a column `numeric(precision, scale)` of a database takes it (#1763):
+/// `too-many-digits` with `$whole` and `$decimals`, the most it has before and after the decimal point. Zeros at
+/// either end do not count.
+///
+/// ```
+/// use bails::form::{Digits, Validator};
+/// use rust_decimal::Decimal;
+///
+/// let rate = Digits::new(4, 2);
+/// assert!(rate.validate(&Decimal::new(99_99, 2)).is_ok());
+/// assert!(rate.validate(&Decimal::new(100, 0)).is_err());
+/// assert!(rate.validate(&Decimal::new(4_999, 3)).is_err());
+/// ```
+#[cfg(feature = "decimal")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Digits {
+    whole: u32,
+    decimals: u32,
+}
+
+#[cfg(feature = "decimal")]
+impl Digits {
+    /// At most `precision` digits, `scale` of them after the decimal point.
+    pub fn new(precision: u32, scale: u32) -> Self {
+        Self {
+            whole: precision.saturating_sub(scale),
+            decimals: scale,
+        }
+    }
+}
+
+#[cfg(feature = "decimal")]
+impl Validator<rust_decimal::Decimal> for Digits {
+    fn validate(&self, value: &rust_decimal::Decimal) -> Result<(), ValidationError> {
+        let value = value.normalize();
+        let whole = value.trunc().mantissa().unsigned_abs();
+        // A decimal has less than 30 digits.
+        let long = 10_u128.checked_pow(self.whole).is_some_and(|most| whole >= most);
+        if !long && value.scale() <= self.decimals {
+            return Ok(());
+        }
+        Err(ValidationError::new("too-many-digits")
+            .with("whole", self.whole)
+            .with("decimals", self.decimals))
+    }
+}
+
+/// An empty optional value is not checked.
+#[cfg(feature = "decimal")]
+impl Validator<Option<rust_decimal::Decimal>> for Digits {
+    fn validate(&self, value: &Option<rust_decimal::Decimal>) -> Result<(), ValidationError> {
+        value.as_ref().map_or(Ok(()), |value| self.validate(value))
     }
 }
 
@@ -1151,7 +1338,11 @@ impl<T: Steps> StepRange<T> {
     /// Any value `step` apart from the next, counted from [`Steps::origin`]. [`Range::step`] gives one its bounds.
     pub fn new(step: T::Step) -> Self {
         Self {
-            range: Range { min: None, max: None },
+            range: Range {
+                min: None,
+                max: None,
+                exclusive: false,
+            },
             step,
         }
     }
@@ -1744,6 +1935,54 @@ mod tests {
     }
 
     #[test]
+    fn a_range_may_leave_its_bound_out() {
+        assert_eq!(
+            Range::more_than(0).validate(&0),
+            Err(ValidationError::new("not-more-than").with("min", 0))
+        );
+        assert_eq!(Range::more_than(0).validate(&Some(1)), Ok(()));
+        assert_eq!(
+            Range::less_than(9).validate(&9),
+            Err(ValidationError::new("not-less-than").with("max", 9))
+        );
+        assert_eq!(Range::less_than(9).validate(&None::<i32>), Ok(()));
+    }
+
+    #[test]
+    fn a_value_of_a_list_is_one_of_it() {
+        assert_eq!(OneOf::new([10, 20]).validate(&Some(20)), Ok(()));
+        assert_eq!(
+            OneOf::new([10, 20]).validate(&Some(30)),
+            Err(ValidationError::new("not-one-of").with("values", "10, 20"))
+        );
+        let texts = OneOf::new(["a", "b"]);
+        assert_eq!(texts.validate(&Some("b".to_owned())), Ok(()));
+        assert_eq!(texts.validate(&None::<String>), Ok(()));
+        assert!(texts.validate("B").is_err());
+        assert_eq!(texts.ignoring_case().validate("B"), Ok(()));
+    }
+
+    #[cfg(feature = "decimal")]
+    #[test]
+    fn a_decimal_has_the_digits_of_its_column() {
+        let digits = Digits::new(4, 2);
+        for (value, fits) in [
+            ("99.99", true),
+            ("-99.99", true),
+            ("0099.9900", true),
+            ("0", true),
+            ("100", false),
+            ("-100.5", false),
+            ("1.234", false),
+        ] {
+            let value: rust_decimal::Decimal = value.parse().unwrap();
+            assert_eq!(digits.validate(&value).is_ok(), fits, "{value}");
+        }
+        assert!(Digits::new(2, 2).validate(&rust_decimal::Decimal::ONE).is_err());
+        assert!(Digits::new(65, 0).validate(&rust_decimal::Decimal::MAX).is_ok());
+    }
+
+    #[test]
     fn ranges_include_their_bounds() {
         assert_eq!(Range::between(1, 3).validate(&3), Ok(()));
         assert_eq!(
@@ -2009,6 +2248,8 @@ mod tests {
                         "not-json" => args.with("line", "2").with("column", "8"),
                         "not-in-mask" => args.with("example", "##-##"),
                         "not-equal" => args.with("other", "Email"),
+                        "not-one-of" => args.with("values", "a, b"),
+                        "too-many-digits" => args.with("whole", bound).with("decimals", bound),
                         "off-step" => args.with("step", bound).with("min", bound),
                         "file-too-large" => args.with("file", "a.png").with("size", "2 MB"),
                         "files-too-large" | "form-too-large" | "form-files-too-large" => args.with("size", "2 MB"),
@@ -2103,7 +2344,10 @@ mod tests {
             .with("other", "Email")
             .with("line", "2")
             .with("column", "8")
-            .with("step", 5);
+            .with("step", 5)
+            .with("values", "a, b")
+            .with("whole", 2)
+            .with("decimals", 2);
         for key in keys("en") {
             let text = default_message(key, &args).unwrap().unwrap();
             // The one message of a form, which names no field, and the one that is no message.

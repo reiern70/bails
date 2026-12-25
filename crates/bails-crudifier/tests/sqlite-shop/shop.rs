@@ -167,6 +167,7 @@ async fn a_film_is_added_edited_and_refused() {
     for (title, field, value, told) in [
         ("Rate", "fields:rental_rate", "-1", "The database does not accept this value"),
         ("Year", "fields:release_year", "late", "aria-invalid"),
+        ("Length", "fields:length", "0", "must be at least 1"),
         (
             "refused",
             "fields:release_year",

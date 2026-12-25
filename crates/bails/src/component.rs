@@ -4032,7 +4032,7 @@ impl<'r> RenderContext<'r> {
     ///
     /// It applies when the whole page renders, to that render alone. An Ajax answer never replaces `<html>`, so in one
     /// the call does nothing: a handler whose change the page's `<html>` shows loads the page anew, with
-    /// [`EventContext::add`](crate::EventContext::add)`("")`.
+    /// [`EventContext::add_page`](crate::EventContext::add_page).
     ///
     /// `name` is a lowercase ASCII attribute name, letters, digits and hyphens, a letter first: no event handler
     /// (`on…`), whose inline code a page never runs; neither `lang` nor `dir`, which Bails writes from the request's
