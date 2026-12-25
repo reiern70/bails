@@ -138,7 +138,7 @@ pub(crate) fn styles(head: &mut Head<'_>) {
     }
 }
 
-/// Scrolls `component`, given scroll bars and named by its path or its [`Handle`](bails::Handle) (#1377), as `to` says,
+/// Scrolls `component`, given scroll bars and named by its [`Handle`](bails::Handle) (#1377) or its path, as `to` says,
 /// smoothly or at once, once the Ajax answer of the event is applied: also when the event renders the component again.
 ///
 /// # Errors

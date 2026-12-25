@@ -4,10 +4,64 @@ An event's answer lists the components it updates, each as the new outer HTML of
 ([the protocol](ajax-protocol.md#answer)). Wicket's client replaces each such element whole. Bails' client morphs it
 (#840): the element of the page becomes the update's HTML, but the nodes that stay are kept, with what the user and the
 page's scripts did to them. This document says how, what an update keeps and what it does not, what an application
-does to be safe, and how it compares with Wicket.
+does to be safe, and how it compares with Wicket. It begins with [how a handler names the
+components](#which-component-a-handler-names).
 
 The server sends the same HTML either way: the component's whole element, rendered as for the page. Morphing is the
 client's work alone, and it changes nothing of what goes over the wire.
+
+## Which component a handler names
+
+A handler changes the state, and names the components that show the change. The name is a `Handle`: declare it, give it
+to the component, and add it.
+
+```rust
+const TOTAL: Handle = Handle::new();
+
+// Where the page is built.
+total: Label::new(|order: &Order| order.total()).handle(TOTAL),
+more: Link::new(|order: &mut Order, cx| {
+    order.boxes += 1;
+    cx.add(&TOTAL);
+}),
+```
+
+The component is found wherever the page has it, so it may move or get another `bails:id`. A name that is not declared
+does not compile, and neither does `cx.add("total")`. A handle that no component carries, where `.handle(TOTAL)` was
+forgotten, fails the event.
+
+| To render | Call |
+|---|---|
+| A component the page builds | `cx.add(&TOTAL)` |
+| One inside it, such as a row of a list, or a part of a ready-made widget | `cx.add_inside(&ORDERS, "rows:12")` |
+| The component whose event runs, one inside it, or one beside it | `cx.add_self()`, `cx.add_child("confirm")`, `cx.add_beside("error")` |
+| The whole page | `cx.add_page()` |
+| One of which there is only a path | `cx.add_path(path)`: see [below](#when-a-path-is-right) |
+
+`focus`, `remove`, `insert`, `call_on` and `visit_children` take a handle too, and each has a twin that takes a path,
+such as `focus_path`.
+
+Several components may carry one handle, as the rows of a list do, or a panel used twice. Those nearest to the component
+whose event runs are meant: those whose paths have the longest start in common with its own. So the link of a row finds
+its own row. When several are equally near, `add` renders each of them, and `focus` and `insert`, which need one, fail
+the event.
+
+### When a path is right
+
+A component's path is its `bails:id`s from the page's root, joined by `:`, as `form:name`. The compiler does not check
+it: once a component is renamed or moved, a path written in the code is wrong, and the event fails. Use a handle
+wherever the code can give the component one. `add_path` and its like are for the rest:
+
+- **The parts of a widget**, which its own handlers name. Every copy of the widget would carry the same handles. Where
+  one copy is inside another, a part of the outer one and the same part of the inner one can be equally near to the
+  component whose event runs, and both would be updated. A path made from the running component's own names one part of
+  one copy. Where the part is that component, or is inside or beside it, `add_self`, `add_child` and `add_beside` say so
+  without a path; from deeper in the widget, `cx.around("form")` gives the path of the component that has the child
+  `form`, for `add_path` and `add_path_inside`.
+- **A path that is data**: one that a caller gives, or that the state keeps.
+- **The whole page**, for a visitor: `cx.visit_children_path("", …)`.
+
+[Reusing components](reusing-components.md#a-part-a-handler-renders-again) has an example of a widget's part.
 
 ## The order of an answer
 
@@ -19,7 +73,7 @@ The client applies an answer in this order ([the protocol](ajax-protocol.md#answ
 4. `prepend`: the calls made before the updates, while the elements they change are still as they were (#186). The
    updates wait for a promise one returns, as that of an animation (#1604).
 5. `updates`: each element, in order, is morphed into its new HTML.
-6. `focus`: the element the handler asked to focus, `cx.focus(&name)`.
+6. `focus`: the element the handler asked to focus, `cx.focus(&NAME)`.
 7. `append`: the calls made after the updates, `cx.call("name", args)`.
 8. `download`: a file the handler has the browser download (#179).
 
@@ -103,7 +157,7 @@ component's `renderHead` adds script to run after the update. That is what Bails
   `RepeatingView` write theirs (#857).
 - Update the smallest component that changed, not the page's whole body: the less morphed, the less reset.
 - Put markup a script draws or changes into a widget, or start the script again on `Bails.onNodeAdded`.
-- Move the focus with `cx.focus(&name)`, not with a script that runs after the answer.
+- Move the focus with `cx.focus(&NAME)`, not with a script that runs after the answer.
 - Send the fields an update writes again: an event that updates a form sends its fields (a submit, or
   `AjaxAttributes::form_fields()`), so what the user typed reaches the server before the server writes it back.
 - Have markup a script or a library changes, or whose structure changes whole on each update, replaced whole with
@@ -134,7 +188,7 @@ replaced that element, focuses the element with the same id again. `target.focus
 | Inline handlers in the new markup | run | refused by the Content Security Policy |
 | Elements a script draws | `/dom/node/added` starts the script again | widgets: left alone, or replaced whole when their version changes |
 | `/dom/node/removing`, `/dom/node/added` | for each replaced element | for each element removed and added, and for each widget replaced |
-| Focus another element | `target.focusComponent(c)` | `cx.focus(&name)` |
+| Focus another element | `target.focusComponent(c)` | `cx.focus(&NAME)` |
 
 Morphing is what libraries such as idiomorph and morphdom do for htmx, Turbo and Phoenix LiveView, for the same
 reason: a server that renders HTML can update a page without the page forgetting what the user was doing in it.

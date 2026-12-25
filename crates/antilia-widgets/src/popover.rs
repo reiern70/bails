@@ -73,8 +73,8 @@ impl PopoverState {
             }
     }
 
-    /// Opens the popover `popover`, its path or its [`Handle`](bails::Handle) (#1377), pointing at the element of the
-    /// id `trigger`, and adds it to the Ajax answer.
+    /// Opens the popover `popover`, named by its [`Handle`](bails::Handle) (#1377) or its path, pointing at the
+    /// element of the id `trigger`, and adds it to the Ajax answer.
     ///
     /// A handle in place of the id, `open(cx, &help, &button)`, names the component whose element it points at: the one
     /// that carries it nearest to the component whose event runs, as the link of a row points at its own row. The
@@ -89,7 +89,7 @@ impl PopoverState {
         cx.add_named(popover);
     }
 
-    /// Closes the popover `popover`, its path or its [`Handle`](bails::Handle), and adds it to the Ajax answer.
+    /// Closes the popover `popover`, named by its [`Handle`](bails::Handle) or its path, and adds it to the Ajax answer.
     pub fn close(&mut self, cx: &mut EventContext<'_>, popover: impl Named) {
         self.open = false;
         cx.add_named(popover);
