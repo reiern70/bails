@@ -12,10 +12,19 @@
 //!
 //! An answer changes a `<meta>` and swaps a named style sheet (#1606), and the page has the old style until the new one
 //! has loaded.
+//!
+//! A script the network lost, on the page or in an answer, is loaded again without loading the page (#1713).
 
+use std::collections::HashMap;
+use std::io;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
+use axum::body::Body;
+use axum::extract::Request;
+use axum::middleware::{Next, from_fn};
+use axum::response::Response;
 use bails::head::{
     CrossOrigin, GlobalHeadItem, HeadContext, HeadItems, ImportMap, LinkCondition, LinkRel, SpeculationRule,
     SpeculationRules,
@@ -28,6 +37,7 @@ use bails::{
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab};
 use bytes::Bytes;
+use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -457,6 +467,79 @@ async fn an_answer_changes_a_meta_and_swaps_the_theme_without_a_moment_without_s
         tab.eval::<String>("document.querySelector('meta[name=theme-color]').content")
             .await,
         "#000000"
+    );
+    browser.close().await;
+}
+
+/// Cuts off the answers to the first `times` requests for each script of the components.
+fn losing(router: Router, times: u32) -> Router {
+    let asked = Arc::new(Mutex::new(HashMap::<String, u32>::new()));
+    router.layer(from_fn(move |request: Request, next: Next| {
+        let asked = asked.clone();
+        async move {
+            let path = request.uri().path().to_owned();
+            let response = next.run(request).await;
+            if !path.starts_with("/assets/") || !path.ends_with(".js") {
+                return response;
+            }
+            let lost = {
+                let mut asked = asked.lock().unwrap();
+                let count = asked.entry(path).or_default();
+                *count += 1;
+                *count <= times
+            };
+            if !lost {
+                return response;
+            }
+            let (mut parts, _) = response.into_parts();
+            parts.headers.remove("content-length");
+            let cut = stream::once(async { Err::<Bytes, _>(io::Error::other("the network changed")) });
+            Response::from_parts(parts, Body::from_stream(cut))
+        }
+    }))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_scripts_the_network_lost_are_loaded_again_before_the_calls_run() {
+    const NONCE_ALONE: [&str; 0] = [];
+    let policy = Csp::strict().set(Directive::ScriptSrc, NONCE_ALONE).trusted_types();
+    let app = App::builder()
+        .mount::<BoardPage>("/board")
+        .mount_resource::<Asset>("/assets/{file}")
+        .mode(Mode::Production)
+        .security_headers(SecurityHeaders::default().csp(policy))
+        .build();
+    let server = Server::start(losing(Router::new().bails(app), 2)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/board")).await;
+
+    tab.wait_for("window.charts !== undefined").await;
+    tab.run("window.stayed = true;").await;
+    tab.click(&bails_browser_tests::by_id("bails-show")).await;
+
+    tab.wait_for("window.drawn !== undefined").await;
+    assert_eq!(
+        tab.eval::<serde_json::Value>("window.drawn").await,
+        json!({ "id": "bails-map", "width": "321px", "charts": 1 })
+    );
+    assert!(tab.eval::<bool>("window.stayed === true").await, "the page stayed");
+    for script in ["/assets/chart.js", "/assets/map.js"] {
+        let asked = server
+            .exchanges()
+            .iter()
+            .filter(|request| request.is_for(script))
+            .count();
+        assert_eq!(asked, 3, "{script}: lost twice, then loaded");
+    }
+    assert_eq!(
+        items(&tab).await,
+        [
+            "/assets/chart.css",
+            "/assets/chart.js",
+            "/assets/map.css",
+            "/assets/map.js"
+        ]
     );
     browser.close().await;
 }

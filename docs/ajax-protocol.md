@@ -353,7 +353,10 @@ the browser download without leaving the page (#179). The names are constants in
   `media`, `integrity` and `crossorigin` (`"anonymous"` or `"use-credentials"`), and `body` (`true`) for an item at the end of the `<body>`. The client adds
   to the page's `<head>`, or to its `<body>` for `body`, those whose key no element's `data-bails-head` names, as the
   page writes them, with the page's nonce on scripts, style sheets and preload links. It waits until each script and
-  style sheet has loaded, or failed to, before it goes on. It skips an item of a kind it does not know, and one whose
+  style sheet has loaded, or failed to, before it goes on. A script of the page's own origin that the network lost, on
+  the page or in an answer, is asked for again up to four times within some seconds (#1713), at its URL and then with a
+  fragment, as a browser may not fetch a module's URL again once it failed; not one the server answered with an error.
+  Its element is replaced each time, and the answer, and the calls of the page, wait for it. It skips an item of a kind it does not know, and one whose
   URL is not `http` or `https` as the page's address resolves it. Of the elements the page has, it changes two kinds
   alone (#1606):
   - A `<meta>` of the item's key gets the item's `content`; its other attributes stay. One whose name begins with

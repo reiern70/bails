@@ -8,6 +8,7 @@ import { fetchDownload, type Outcome } from './download.ts';
 import { SessionWatch } from './expiry.ts';
 import { readWarning } from './warning.ts';
 import { CONTENT_LOADED_EVENT, LazyPanels } from './lazy.ts';
+import { LostScripts } from './lost.ts';
 import { morph, parse, parsePage, remember, replaces } from './morph.ts';
 import { isWebUrl, trustedData, trustedScriptUrl } from './trusted.ts';
 import {
@@ -468,6 +469,7 @@ export class Client {
 	readonly #busy: Busy;
 	/** The click a veil caught, given back once it is down (#733). */
 	readonly #caught: CaughtClicks;
+	readonly #lost: LostScripts;
 	readonly #indicators: Indicators;
 	readonly #localVeils: LocalVeils;
 	/** The lazy panels' loads (#771). */
@@ -530,6 +532,7 @@ export class Client {
 		this.#nonce = environment.nonce ?? '';
 		this.#document = environment.window.document;
 		this.#caught = new CaughtClicks(this.#document);
+		this.#lost = new LostScripts(this.#document, this.#nonce);
 		this.#busy = new Busy(this.#document, () => this.#veilDelay(), () => this.#caught.lowered());
 		this.#indicators = new Indicators(this.#document);
 		this.#localVeils = new LocalVeils(this.#document, () => this.#veilDelay(), () => this.#caught.lowered());
@@ -570,6 +573,7 @@ export class Client {
 	listen(): () => void {
 		this.#stopped = false;
 		this.#life = new AbortController();
+		this.#lost.start(this.#life.signal);
 		const window = this.#environment.window;
 		this.#guardTabs();
 		const edited = (event: Event): void => {
@@ -2639,7 +2643,7 @@ export class Client {
 				continue;
 			}
 			if (item.kind === 'script' || item.kind === 'style') {
-				loading.push(loaded(element, item.url ?? '', signal));
+				loading.push(loaded(element, item.url ?? '', signal, this.#lost));
 			}
 			const parent = item.body === true ? this.#document.body : this.#document.head;
 			(parent ?? this.#document.documentElement).append(element);
@@ -2793,7 +2797,18 @@ export class Client {
 			console.error('Bails: the calls of the page are not JSON', error);
 			return;
 		}
-		void this.#calls(calls, this.options.timeout);
+		const life = this.#life.signal;
+		const settled = this.#lost.settled();
+		if (settled === null) {
+			void this.#calls(calls, this.options.timeout);
+			return;
+		}
+		// The functions they call are perhaps of scripts that were lost and load now (#1713).
+		void settled.then(() => {
+			if (!life.aborted) {
+				void this.#calls(calls, this.options.timeout);
+			}
+		});
 	}
 
 	/**
@@ -3531,12 +3546,18 @@ function swapped(old: Element, element: HTMLElement, key: string, url: string): 
 }
 
 /** Settles once `element` has loaded, or failed to, which is logged; `signal` takes the listeners away. */
-function loaded(element: HTMLElement, url: string, signal?: AbortSignal): Promise<void> {
+function loaded(element: HTMLElement, url: string, signal?: AbortSignal, lost?: LostScripts): Promise<void> {
 	return new Promise((resolve) => {
 		element.addEventListener('load', () => resolve(), { once: true, signal });
 		element.addEventListener(
 			'error',
 			() => {
+				// One the network lost is asked for again, which logs its failure itself (#1713).
+				const again = lost?.again(element);
+				if (again) {
+					void again.then(() => resolve());
+					return;
+				}
 				console.error(`Bails: ${url} did not load`);
 				resolve();
 			},
