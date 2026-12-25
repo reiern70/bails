@@ -6,8 +6,8 @@ use antilia_widgets::table::{self, Column, TableData};
 use antilia_widgets::{Autocomplete, Dropdown, Tabs, fields};
 use bails::form::{Range, ValidationError};
 use bails::{
-    Component, ComponentExt, Container, DataPage, EventContext, InState, Lens, Link, Loaded, PageContext, Result,
-    TextField, lens, template,
+    Component, ComponentExt, ComponentPath, Container, DataPage, EventContext, InState, Lens, Link, Loaded,
+    PageContext, Result, TextField, lens, template,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,7 @@ pub struct ShopState {
 }
 
 /// The records of the page each tab shows.
+#[derive(Default)]
 pub struct Shelves {
     customers: TableData<Customer>,
     orders: TableData<Order>,
@@ -195,6 +196,37 @@ impl DataPage for ShopPage {
             products: shop.products.rows(&PRODUCTS, PER_PAGE, cx).await?,
             warehouses: TableData::default(),
         })
+    }
+
+    async fn load_for_event(shop: &ShopState, target: &ComponentPath, cx: &PageContext<'_>) -> Result<Option<Shelves>> {
+        let customers = shop
+            .customers
+            .rows_for_event(&CUSTOMERS, PER_PAGE, "tabs:users:crud", target, cx)
+            .await?;
+        if let Some(customers) = customers {
+            return Ok(Some(Shelves {
+                customers,
+                ..Shelves::default()
+            }));
+        }
+        let orders = shop
+            .orders
+            .rows_for_event(&ORDERS, PER_PAGE, "tabs:orders:crud", target, cx)
+            .await?;
+        if let Some(orders) = orders {
+            return Ok(Some(Shelves {
+                orders,
+                ..Shelves::default()
+            }));
+        }
+        let products = shop
+            .products
+            .rows_for_event(&PRODUCTS, PER_PAGE, "tabs:products:crud", target, cx)
+            .await?;
+        Ok(products.map(|products| Shelves {
+            products,
+            ..Shelves::default()
+        }))
     }
 
     fn build(page: &View) -> Box<dyn Component<View>> {

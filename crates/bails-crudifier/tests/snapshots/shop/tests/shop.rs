@@ -13,9 +13,12 @@
 //!
 //! Not written by the generator: the snapshot's test, kept next to what it tests.
 
+use std::cell::Cell;
+use std::marker::PhantomData;
+
 use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
-use antilia_widgets::table::{ACTION_EVENT, SELECT_ACTION};
-use bails::Mode;
+use antilia_widgets::table::{ACTION_EVENT, NEXT_PAGE_ACTION, SELECT_ACTION, SORT_ACTION_PREFIX};
+use bails::{Component, ComponentPath, DataPage, Loaded, Mode, PageContext};
 use bails_test::{StatusCode, Tester};
 use shop_admin::access::Rights;
 use shop_admin::{audit, builder, connect, home, public, sales, sign_in};
@@ -914,4 +917,90 @@ async fn the_style_and_the_language_a_user_chooses_are_kept_for_the_next_session
     other.set_cookie("admin-style", "neon");
     other.start::<sign_in::Page>(()).await;
     other.assert_contains("antilia-theme-browser");
+}
+
+thread_local! {
+    /// Whether the last event had its page say what it needs, rather than load everything.
+    static SAID: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// The page `P`, which tells what its `load_for_event` answers.
+struct Watched<P>(PhantomData<P>);
+
+impl<P: DataPage> DataPage for Watched<P> {
+    type Params = P::Params;
+    type State = P::State;
+    type Data = P::Data;
+
+    async fn init(params: P::Params, cx: &PageContext<'_>) -> bails::Result<P::State> {
+        P::init(params, cx).await
+    }
+
+    async fn load(state: &P::State, cx: &PageContext<'_>) -> bails::Result<P::Data> {
+        P::load(state, cx).await
+    }
+
+    async fn load_for_event(
+        state: &P::State,
+        target: &ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> bails::Result<Option<P::Data>> {
+        let data = P::load_for_event(state, target, cx).await?;
+        SAID.set(Some(data.is_some()));
+        Ok(data)
+    }
+
+    fn build(page: &Loaded<P::State, P::Data>) -> Box<dyn Component<Loaded<P::State, P::Data>>> {
+        P::build(page)
+    }
+}
+
+/// Ana, on the page `P` of the shop of `pool` opened with `params`.
+async fn watched<P: DataPage>(pool: &PgPool, params: P::Params) -> Tester {
+    let app = builder(pool, rights(), &[], Mode::Development).mount::<Watched<P>>("/watched");
+    let mut tester = Tester::new(app.build());
+    sign_in_as(&mut tester, "ana", "secret").await;
+    tester.start::<Watched<P>>(params).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+}
+
+/// Sorts the table of the panel at `path` by `sort`, shows its next page and chooses an action of its row `key`, if
+/// any: only that one needs the rows.
+async fn assert_asked(tester: &mut Tester, path: &str, sort: &str, row: Option<(&str, &str)>) {
+    let sort = format!("{SORT_ACTION_PREFIX}{sort}");
+    let events = [(&*sort, "", true), (NEXT_PAGE_ACTION, "", true)];
+    for (action, key, said) in events.into_iter().chain(row.map(|(action, key)| (action, key, false))) {
+        tester
+            .fire_with(&format!("{path}:table"), ACTION_EVENT, &[("action", action), ("key", key)])
+            .await;
+        tester.assert_status(StatusCode::OK);
+        assert_eq!(SAID.take(), Some(said), "{action} of {path}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn the_pages_say_what_their_events_need_of_the_rows() {
+    let (mut tester, pool) = shop("crudifier_shop_event_loads").await;
+    rentals(&mut tester, &pool).await;
+
+    let mut tester = watched::<sales::rental::Page>(&pool, sales::rental::Opened::default()).await;
+    assert_asked(&mut tester, "crud", "rented_at", Some((EDIT_ACTION, "1"))).await;
+    tester.click("crud:edit:form:cancel").await;
+    tester
+        .form("crud:facets:form")
+        .submit_with("groups:film_id:pick")
+        .await;
+    tester.assert_status(StatusCode::OK).assert_updated("picker0:pick");
+    assert_asked(&mut tester, "picker0:pick:list", "title", Some((SELECT_ACTION, "1"))).await;
+
+    let mut tester = watched::<sales::rental::by_film_id::Page>(&pool, sales::rental::by_film_id::Opened::of(&1)).await;
+    assert_asked(&mut tester, "crud", "rented_at", Some((EDIT_ACTION, "1"))).await;
+
+    let mut tester = watched::<public::film_list::Page>(&pool, ()).await;
+    assert_asked(&mut tester, "crud", "title", None).await;
+
+    let mut tester = watched::<audit::Page>(&pool, ()).await;
+    assert_asked(&mut tester, "crud", "changed_at", None).await;
 }

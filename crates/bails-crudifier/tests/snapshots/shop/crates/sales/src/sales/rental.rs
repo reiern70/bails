@@ -79,6 +79,28 @@ impl DataPage for Page {
         })
     }
 
+    async fn load_for_event(
+        state: &State,
+        target: &bails::ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> bails::Result<Option<Shown>> {
+        if target.segments().next() == Some("picker0") && state.picker0.is_picking() && shop_admin_shared::access::reads("/public/film") {
+            let picker0 = state
+                .picker0
+                .rows_for_event(&shop_admin_shared::public::film::RECORDS, PER_PAGE, "picker0:pick:list", target, cx)
+                .await?;
+            return Ok(picker0.map(|picker0| Shown {
+                rows: TableData::default(),
+                picker0,
+            }));
+        }
+        let rows = state.crud.rows_for_event(&RECORDS, PER_PAGE, "crud", target, cx).await?;
+        Ok(rows.map(|rows| Shown {
+            rows,
+            picker0: TableData::default(),
+        }))
+    }
+
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {
         Box::new(View {
             layout: shop_admin_shared::layout::layout(),
@@ -289,6 +311,30 @@ pub mod by_film_id {
                     .await?,
                 picker0: TableData::default(),
             })
+        }
+
+        async fn load_for_event(
+            state: &State,
+            target: &bails::ComponentPath,
+            cx: &PageContext<'_>,
+        ) -> bails::Result<Option<Shown>> {
+            let key = master(state);
+            let rows = state
+                .crud
+                .detail_rows_for_event(
+                    &RECORDS,
+                    PER_PAGE,
+                    &shop_admin_shared::public::film::RECORDS,
+                    key.as_ref(),
+                    "crud",
+                    target,
+                    cx,
+                )
+                .await?;
+            Ok(rows.map(|rows| Shown {
+                rows,
+                picker0: TableData::default(),
+            }))
         }
 
         fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {

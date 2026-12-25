@@ -14,8 +14,8 @@ use antilia_widgets::table::{
 use antilia_widgets::{Icon, font_awesome};
 use bails::form::ValidationError;
 use bails::{
-    Component, ComponentExt, DataPage, EventContext, Form, Handle, Head, InState, Loaded, Markup, PageContext,
-    RenderContext, Result, lens, template,
+    Component, ComponentExt, ComponentPath, DataPage, EventContext, Form, Handle, Head, InState, Loaded, Markup,
+    PageContext, RenderContext, Result, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -275,6 +275,28 @@ impl GridOptions {
         }
     }
 
+    /// What the event sent to `target` needs of the rows of the grid `users`, whose panel is at `path`; `None` for all
+    /// of them.
+    pub async fn rows_for_event(
+        &self,
+        users: &CrudState<User>,
+        path: &str,
+        target: &ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> Result<Option<TableData<User>>> {
+        let records = UserRecords::shared();
+        if self.infinite {
+            // The panel reads its rows a page at a time, so the reading of the table answers, which leaves the
+            // panel's search to `load`.
+            let table = format!("{path}:table");
+            return self
+                .reading()
+                .load_for_event(&records, users.table(), &table, target, cx)
+                .await;
+        }
+        users.rows_for_event(&records, PER_PAGE, path, target, cx).await
+    }
+
     /// The body's height, if it has one of its own.
     pub fn body_height(&self) -> Option<BodyHeight> {
         let height = u16::try_from(self.height.clamp(0, MOST_HEIGHT))
@@ -376,6 +398,11 @@ impl DataPage for JsonGridPage {
                 .await?,
         })
         .inspect(|shown| progress::shown(shown.users.rows().iter().map(|user| user.id), cx))
+    }
+
+    async fn load_for_event(grid: &JsonGrid, target: &ComponentPath, cx: &PageContext<'_>) -> Result<Option<Shown>> {
+        let users = grid.options.rows_for_event(&grid.users, "users", target, cx).await?;
+        Ok(users.map(|users| Shown { users }))
     }
 
     fn build(page: &View) -> Box<dyn Component<View>> {

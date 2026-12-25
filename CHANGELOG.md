@@ -71,6 +71,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   application's own the same limit.
 - **Antilia Widgets**: `Reading::load_for_event`, `CrudState::rows_for_event` and `tree_grid::needs_nodes` answer
   `load_for_event` for a table, a CRUD panel and a tree grid; `PageContext::event` tells it the event (#1678).
+- **Crudifier**: a sort, a search or another page of a generated page reads its rows once (#1696). An application generated
+  before needs its pages written again: `cargo bails admin --update`.
 - An application that announces its Ajax answers loads a page's data once for an event that `load_for_event` answers, as
   the others do, unless a listener changes the state or the session, or the application has a request listener (#1697).
 - **Antilia Widgets**: `TabsAt`, `DesktopAt`, `CodeEditorAt`, `RichTextEditorAt` and `SplitPanelAt` take a `Handle`

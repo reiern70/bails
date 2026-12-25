@@ -67,6 +67,17 @@ impl DataPage for Page {
         })
     }
 
+    async fn load_for_event(
+        state: &State,
+        target: &bails::ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> bails::Result<Option<Shown>> {
+        let rows = state.crud.rows_for_event(&RECORDS, PER_PAGE, "crud", target, cx).await?;
+        Ok(rows.map(|rows| Shown {
+            rows,
+        }))
+    }
+
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {
         Box::new(View {
             layout: shop_admin_shared::layout::layout(),

@@ -12,8 +12,8 @@ use antilia_widgets::{
     MultiDropdown, Placement, TaskbarSide, font_awesome,
 };
 use bails::{
-    Args, Button, Component, ComponentExt, Container, DataPage, EventContext, Form, Handle, InState, Label, Lens,
-    ListView, Loaded, PageContext, Result, lens, template,
+    Args, Button, Component, ComponentExt, ComponentPath, Container, DataPage, EventContext, Form, Handle, InState,
+    Label, Lens, ListView, Loaded, PageContext, Result, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -372,6 +372,21 @@ impl DataPage for DesktopPage {
             users.insert(key.clone(), shown);
         }
         Ok(Grids { users })
+    }
+
+    async fn load_for_event(office: &Office, target: &ComponentPath, cx: &PageContext<'_>) -> Result<Option<Grids>> {
+        // The grid of a window is at `desktop:<key>:users`; the other windows' grids are not asked.
+        let Some(key) = target.segments().nth(1) else {
+            return Ok(None);
+        };
+        let Some(grid) = office.grids.get(key) else {
+            return Ok(None);
+        };
+        let path = format!("desktop:{key}:users");
+        let users = grid_options().rows_for_event(grid, &path, target, cx).await?;
+        Ok(users.map(|users| Grids {
+            users: BTreeMap::from([(key.to_owned(), users)]),
+        }))
     }
 
     fn build(page: &View) -> Box<dyn Component<View>> {

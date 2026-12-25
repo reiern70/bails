@@ -9,8 +9,8 @@ use antilia_widgets::table::{
 };
 use bails::data::{DataProvider, Query};
 use bails::{
-    Args, Component, ComponentExt, Constant, Container, DataPage, EventContext, Form, Handle, InState, Keyed, Label,
-    Loaded, PageContext, Result, lens, template,
+    Args, Component, ComponentExt, ComponentPath, Constant, Container, DataPage, EventContext, Form, Handle, InState,
+    Keyed, Label, Loaded, PageContext, Result, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -71,6 +71,7 @@ impl Keyed for Country {
     }
 }
 
+#[derive(Default)]
 pub struct Shown {
     pub countries: TableData<Country>,
     pub users: TableData<User>,
@@ -252,6 +253,34 @@ impl DataPage for MasterDetailPage {
                 .load(&Residents, &page.users, cx)
                 .await?,
         })
+    }
+
+    async fn load_for_event(
+        page: &MasterDetail,
+        target: &ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> Result<Option<Shown>> {
+        let records = Countries {
+            chosen: page.users.filter().clone(),
+        };
+        let countries = Reading::new()
+            .per_page(PER_PAGE)
+            .load_for_event(&records, &page.countries, "tables:countries", target, cx)
+            .await?;
+        if let Some(countries) = countries {
+            return Ok(Some(Shown {
+                countries,
+                ..Shown::default()
+            }));
+        }
+        let users = Reading::new()
+            .per_page(PER_PAGE)
+            .load_for_event(&Residents, &page.users, "tables:users", target, cx)
+            .await?;
+        Ok(users.map(|users| Shown {
+            users,
+            ..Shown::default()
+        }))
     }
 
     fn build(page: &View) -> Box<dyn Component<View>> {

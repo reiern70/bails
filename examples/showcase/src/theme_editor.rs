@@ -79,6 +79,7 @@ pub struct ThemeStudio {
 }
 
 /// The users the grids show.
+#[derive(Default)]
 pub struct Grids {
     pub json_users: TableData<User>,
     pub bean_users: TableData<User>,
@@ -145,6 +146,31 @@ impl DataPage for ThemeEditorPage {
             json_users: reading().load(&Users, &studio.json_users, cx).await?,
             bean_users: reading().load(&Users, &studio.bean_users, cx).await?,
         })
+    }
+
+    async fn load_for_event(
+        studio: &ThemeStudio,
+        target: &ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> Result<Option<Grids>> {
+        let json_users = Reading::new()
+            .per_page(10)
+            .load_for_event(&Users, &studio.json_users, "preview:tabs:json_grid:users", target, cx)
+            .await?;
+        if let Some(json_users) = json_users {
+            return Ok(Some(Grids {
+                json_users,
+                ..Grids::default()
+            }));
+        }
+        let bean_users = Reading::new()
+            .per_page(10)
+            .load_for_event(&Users, &studio.bean_users, "preview:tabs:bean_grid:users", target, cx)
+            .await?;
+        Ok(bean_users.map(|bean_users| Grids {
+            bean_users,
+            ..Grids::default()
+        }))
     }
 
     fn build(page: &View) -> Box<dyn Component<View>> {

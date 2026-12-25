@@ -2456,7 +2456,7 @@ fn page_items(page: &Page<'_>, rs: &mut String) {
     }
     let record = &page.plan.type_name;
     let shared = page.shared;
-    let [mut states, mut rows, mut loads, mut panels] = [const { String::new() }; 4];
+    let [mut states, mut rows, mut loads, mut asked, mut none, mut panels] = [const { String::new() }; 6];
     if page.scoped().next().is_some() {
         states.push_str(
             "    /// The row whose rows a page of a row's details lists, by its key as text, once its records gave it.
@@ -2492,6 +2492,28 @@ fn page_items(page: &Page<'_>, rs: &mut String) {
             }},",
             lit(route)
         );
+        let others: String = page
+            .pickers
+            .iter()
+            .filter(|other| other.id != *id)
+            .map(|other| format!("                {}: TableData::default(),\n", other.id))
+            .collect();
+        let _ = writeln!(
+            asked,
+            "        if target.segments().next() == Some({id_lit}) && state.{id}.is_picking() && {shared}::access::reads({route}) {{
+            let {id} = state
+                .{id}
+                .rows_for_event(&{module}::RECORDS, PER_PAGE, \"{id}:pick:list\", target, cx)
+                .await?;
+            return Ok({id}.map(|{id}| Shown {{
+                rows: TableData::default(),
+                {id},
+{others}            }}));
+        }}",
+            id_lit = lit(id),
+            route = lit(route)
+        );
+        let _ = writeln!(none, "            {id}: TableData::default(),");
         panels.push_str(panel);
     }
     let _ = write!(
@@ -2550,6 +2572,17 @@ impl DataPage for Page {{
         Ok(Shown {{
             rows: state.crud.rows(&RECORDS, PER_PAGE, cx).await?,
 {loads}        }})
+    }}
+
+    async fn load_for_event(
+        state: &State,
+        target: &bails::ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> bails::Result<Option<Shown>> {{
+{asked}        let rows = state.crud.rows_for_event(&RECORDS, PER_PAGE, \"crud\", target, cx).await?;
+        Ok(rows.map(|rows| Shown {{
+            rows,
+{none}        }}))
     }}
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
@@ -2880,6 +2913,29 @@ impl DataPage for Page {{
 {rows}        }})
     }}
 
+    async fn load_for_event(
+        state: &State,
+        target: &bails::ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> bails::Result<Option<Shown>> {{
+        let key = master(state);
+        let rows = state
+            .crud
+            .detail_rows_for_event(
+                &RECORDS,
+                PER_PAGE,
+                &{master}::RECORDS,
+                key.as_ref(),
+                \"crud\",
+                target,
+                cx,
+            )
+            .await?;
+        Ok(rows.map(|rows| Shown {{
+            rows,
+{rows}        }}))
+    }}
+
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
         Box::new(View {{
             layout: {shared}::layout::layout(),
@@ -3152,6 +3208,15 @@ impl DataPage for Page {{
         Ok(Shown {{
             rows: state.crud.rows(&RECORDS, PER_PAGE, cx).await?,
         }})
+    }}
+
+    async fn load_for_event(
+        state: &State,
+        target: &bails::ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> bails::Result<Option<Shown>> {{
+        let rows = state.crud.rows_for_event(&RECORDS, PER_PAGE, \"crud\", target, cx).await?;
+        Ok(rows.map(|rows| Shown {{ rows }}))
     }}
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
