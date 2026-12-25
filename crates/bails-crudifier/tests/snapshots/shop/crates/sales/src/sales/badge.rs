@@ -86,6 +86,7 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .permits(|write| write != antilia_widgets::crud::Write::Create && shop_admin_shared::access::permits("sales.badge", write))
+            .views(shop_admin_shared::views::of("/sales/badge", "sales.badge"))
             .json_rows(|rows| rows)
             .table(|table| {
                 table

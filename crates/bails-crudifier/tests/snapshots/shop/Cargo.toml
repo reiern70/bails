@@ -28,7 +28,7 @@ bails-test.workspace = true
 shop-admin-shared = { path = "crates/shared" }
 shop-admin-public = { path = "crates/public" }
 shop-admin-sales = { path = "crates/sales" }
-antilia-widgets = { path = "../../../../../crates/antilia-widgets" }
+antilia-widgets = { path = "../../../../../crates/antilia-widgets", features = ["sqlx"] }
 bails = { path = "../../../../../crates/bails" }
 bails-axum = { path = "../../../../../crates/bails-axum" }
 bails-crudifier = { path = "../../../../../crates/bails-crudifier", default-features = false }

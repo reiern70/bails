@@ -31,6 +31,8 @@ pub struct State {
 pub struct Shown {
     /// The records of the page of the list shown.
     pub rows: TableData<Rental>,
+    /// The groups of the panel's chart, or of its rows, while it shows them.
+    pub groups: bails::data::Groups,
     /// The rows to narrow "film_id" to, while the user picks them.
     pub picker0: TableData<shop_admin_shared::public::film::Film>,
 }
@@ -71,6 +73,7 @@ impl DataPage for Page {
     async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {
         Ok(Shown {
             rows: state.crud.rows(&RECORDS, PER_PAGE, cx).await?,
+            groups: state.crud.groups(&RECORDS, cx).await?,
             picker0: if state.picker0.is_picking() && shop_admin_shared::access::reads("/public/film") {
                 state.picker0.rows(&shop_admin_shared::public::film::RECORDS, PER_PAGE, cx).await?
             } else {
@@ -92,11 +95,13 @@ impl DataPage for Page {
             return Ok(picker0.map(|picker0| Shown {
                 rows: TableData::default(),
                 picker0,
+                groups: bails::data::Groups::default(),
             }));
         }
         let rows = state.crud.rows_for_event(&RECORDS, PER_PAGE, "crud", target, cx).await?;
         Ok(rows.map(|rows| Shown {
             rows,
+            groups: bails::data::Groups::default(),
             picker0: TableData::default(),
         }))
     }
@@ -109,6 +114,7 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .permits(|write| shop_admin_shared::access::permits("sales.rental", write))
+            .views(shop_admin_shared::views::of("/sales/rental", "sales.rental"))
             .table(|table| {
                 table.action("film_id", |_, record: &Rental, cx| {
                     if let Some(to) = &record.film_id {
@@ -130,6 +136,8 @@ impl DataPage for Page {
             ))
             .filter(ColumnFilter::dates("rented_at", "rented_at"))
             .filter(ColumnFilter::dates("returned_at", "returned_at"))
+            .chart(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
+            .grouped(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
                     rental_id: Column::new(fields!(Rental: rental_id))
@@ -242,6 +250,14 @@ impl DataPage for Page {
     }
 }
 
+/// The columns the chart and the groups group the rows by, and the amounts they sum and average.
+fn charting() -> antilia_widgets::crud::Charting {
+    antilia_widgets::crud::Charting::new()
+        .by("film_id", "film_id")
+        .by_date("rented_at", "rented_at")
+        .by_date("returned_at", "returned_at")
+}
+
 /// The page of the rows of the table "rental" whose column "film_id" refers to one row of "film": a detail of it,
 /// at `/sales/rental/film_id?of=<key>`.
 pub mod by_film_id {
@@ -321,6 +337,7 @@ pub mod by_film_id {
                     .crud
                     .detail_rows(&RECORDS, PER_PAGE, &shop_admin_shared::public::film::RECORDS, key.as_ref(), cx)
                     .await?,
+                groups: state.crud.detail_groups(&RECORDS, &shop_admin_shared::public::film::RECORDS, key.as_ref(), cx).await?,
                 picker0: TableData::default(),
             })
         }
@@ -345,6 +362,7 @@ pub mod by_film_id {
                 .await?;
             Ok(rows.map(|rows| Shown {
                 rows,
+                groups: bails::data::Groups::default(),
                 picker0: TableData::default(),
             }))
         }
@@ -358,6 +376,7 @@ pub mod by_film_id {
                 })
                 .rows_per_page(PER_PAGE)
                 .permits(|write| shop_admin_shared::access::permits("sales.rental", write))
+                .views(shop_admin_shared::views::of("/sales/rental/film_id", "sales.rental"))
                 .detail_of(shop_admin_shared::public::film::RECORDS, |page: &Loaded<State, Shown>| master(page))
                 .on_new(|page: &Loaded<State, Shown>, record: &mut Rental| {
                     record.film_id = master(page).map(|key| Reference::new(key, master_label(page)));
@@ -379,6 +398,8 @@ pub mod by_film_id {
                 .filter(ColumnFilter::dates("rented_at", "rented_at"))
                 .filter(ColumnFilter::dates("returned_at", "returned_at"))
                 .collapsible_filters()
+                .chart(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
+                .grouped(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
                 .with_children(view::Crud {
                     columns: Columns::new(view::crud::Columns {
                         rental_id: Column::new(fields!(Rental: rental_id))
@@ -412,5 +433,12 @@ pub mod by_film_id {
                 .describe(|record: &Rental| record.id().map(|id| id.to_string()).unwrap_or_default()),
             })
         }
+    }
+
+    /// The columns the chart and the groups group the rows by, and the amounts they sum and average.
+    fn charting() -> antilia_widgets::crud::Charting {
+        antilia_widgets::crud::Charting::new()
+            .by_date("rented_at", "rented_at")
+            .by_date("returned_at", "returned_at")
     }
 }

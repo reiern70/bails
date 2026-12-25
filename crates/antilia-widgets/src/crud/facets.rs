@@ -252,6 +252,19 @@ impl Chosen {
         }
     }
 
+    /// Chooses the value `criterion` asks of the facet `key`, in place of those it has, as a click on a bar of the
+    /// panel's chart does: its chip shows it, and the facets sent next keep it. A key of no facet changes nothing shown.
+    pub(super) fn choose(&mut self, key: &str, criterion: &Criterion) {
+        let values = match criterion {
+            Criterion::AnyOf(values) => values.clone(),
+            Criterion::Refers(value) => vec![value.clone()],
+            Criterion::Is(yes) => vec![if *yes { YES } else { NO }.to_owned()],
+            _ => return,
+        };
+        self.labels.remove(key);
+        self.values.insert(key.to_owned(), values);
+    }
+
     /// Whether the group of `facet` is open, so it counts its values.
     fn opens(&self, facet: &Facet) -> bool {
         facet.collapsed == self.toggled.contains(&*facet.key)

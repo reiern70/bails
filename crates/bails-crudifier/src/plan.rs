@@ -102,10 +102,19 @@ const ROOT_MODULES: &[&str] = &[
     "shown",
     "access",
     "sign_in",
+    "views",
 ];
 
 /// The table of the generated application's audit log, which it creates: not one of the database's own.
 pub const AUDIT_LOG: &str = "bails_audit";
+
+/// The table of the views users of the generated application save of its lists, which it creates.
+pub const SAVED_VIEWS: &str = "bails_view";
+
+/// Whether `relation` is a table the generated application creates for itself.
+pub fn is_own(relation: &Relation) -> bool {
+    [AUDIT_LOG, SAVED_VIEWS].contains(&relation.name.as_str())
+}
 
 /// The names of the generator's own items and imports in a table's module, and of the prelude, which records and enums
 /// do not take.
@@ -205,7 +214,7 @@ pub fn plan(database: &Database) -> Plan {
             let relations = database
                 .relations
                 .iter()
-                .filter(|r| &r.schema == schema && r.name != AUDIT_LOG)
+                .filter(|r| &r.schema == schema && !is_own(r))
                 .map(|r| relation_plan(r, database, modules.claim(snake_case(&r.name)), &mut types, &mut notes))
                 .collect();
             SchemaPlan {
@@ -468,18 +477,23 @@ mod tests {
     }
 
     #[test]
-    fn it_leaves_out_the_audit_log_of_the_application_it_wrote() {
+    fn it_leaves_out_the_tables_of_the_application_it_wrote() {
         let mut database = database();
-        database.relations.push(relation(
-            AUDIT_LOG,
-            RelationKind::Table,
-            Some("id"),
-            vec![column("id", "int8", TypeKind::Base)],
-        ));
+        for own in [AUDIT_LOG, SAVED_VIEWS] {
+            database.relations.push(relation(
+                own,
+                RelationKind::Table,
+                Some("id"),
+                vec![column("id", "int8", TypeKind::Base)],
+            ));
+        }
         let plan = plan(&database);
         assert!(
-            plan.schemas[0].relations.iter().all(|r| r.name != AUDIT_LOG),
-            "the log is the application's"
+            plan.schemas[0]
+                .relations
+                .iter()
+                .all(|r| ![AUDIT_LOG, SAVED_VIEWS].contains(&r.name.as_str())),
+            "they are the application's"
         );
     }
 }

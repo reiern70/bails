@@ -6,12 +6,13 @@ use std::sync::Arc;
 
 use bails::Keyed;
 use bails::data::filter::Filters;
-use bails::data::{DataProvider, FacetCount, Faceted, Query, SortOrder};
+use bails::data::{DataProvider, FacetCount, Faceted, GroupedProvider, Grouping, Groups, Query, SortOrder};
 use bails::{PageContext, Result};
 use sqlx::{Encode, FromRow, Pool, Type};
 
 use super::{
-    RecordsDialect, RecordsSql, Table, Values, bigint, column_name, counted, failed, filtered, statement, where_clause,
+    RecordsDialect, RecordsSql, Table, Values, bigint, column_name, counted, failed, filtered, grouped, statement,
+    where_clause,
 };
 use crate::Dialect;
 
@@ -214,5 +215,23 @@ where
         let mut values = Values::new();
         let conditions = filtered::<D>(&self.table, filter, &mut values)?;
         counted::<D>(&self.pool, &self.table, key, conditions, values, term, max, rows, cx).await
+    }
+}
+
+impl<D, R> GroupedProvider for SqlList<D, R>
+where
+    D: RecordsDialect,
+    D::Database: RecordsSql,
+    R: Keyed<Key = i64> + for<'r> FromRow<'r, <D::Database as sqlx::Database>::Row> + Send + Sync + 'static,
+    i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    f64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    bool: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+{
+    /// Groups as [`SqlCrud`](super::SqlCrud) does, by a column the table filters by.
+    async fn groups(&self, filter: &Filters, grouping: &Grouping, cx: &PageContext<'_>) -> Result<Groups> {
+        let mut values = Values::new();
+        let conditions = filtered::<D>(&self.table, filter, &mut values)?;
+        grouped::<D>(&self.pool, &self.table, conditions, values, grouping, cx).await
     }
 }

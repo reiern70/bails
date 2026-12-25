@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use bails::data::filter::{Criterion, Filters};
-use bails::data::{DataProvider, FacetCount, Faceted, Query, Sort};
+use bails::data::{DataProvider, FacetCount, Faceted, GroupedProvider, Grouping, Query, Sort};
 use bails::{Answer, App, BoxFuture, Error, ErrorKind, Keyed, Mode, PageContext, Resource, ResourceContext, Result};
 use bails_test::Tester;
 use http::StatusCode;
@@ -64,7 +64,7 @@ pub trait Lines: Send + Sync {
 /// [`Lines`] of a [`DataProvider`] of [`Line`]s filtered by [`Filters`], whose levels it counts as a facet (#1002).
 pub struct Listed<P>(pub P);
 
-impl<P: DataProvider<Row = Line, Filter = Filters> + Faceted> Lines for Listed<P> {
+impl<P: DataProvider<Row = Line, Filter = Filters> + Faceted + GroupedProvider> Lines for Listed<P> {
     fn read<'a>(&'a self, read: &'a Read, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
         Box::pin(async move {
             let mut filters = Filters::new().with_text(&read.search);
@@ -87,7 +87,10 @@ impl<P: DataProvider<Row = Line, Filter = Filters> + Faceted> Lines for Listed<P
                     .collect::<Vec<_>>()
             };
             let matching = self.0.facet_matching("level", &filters, &read.term, 10, 1, cx).await?;
+            let groups = self.0.groups(&filters, &Grouping::new("level"), cx).await?.groups;
+            let groups: Vec<Value> = groups.iter().map(|group| json!([group.value, group.count])).collect();
             Ok(json!({
+                "groups": groups,
                 "facets": counted(self.0.facet("level", &filters, 10, 100, cx).await?),
                 "matching": counted(matching),
                 "count": self.0.count(&filters, cx).await?,
@@ -171,6 +174,11 @@ pub async fn check(lines: Arc<dyn Lines>) {
         all["facets"],
         json!([["info", 2, false], ["error", 1, false], ["warn", 1, false]]),
         "the levels counted, the most held first"
+    );
+    assert_eq!(
+        all["groups"],
+        json!([["info", 2], ["error", 1], ["warn", 1]]),
+        "the rows grouped by their level"
     );
 
     let matching = read(

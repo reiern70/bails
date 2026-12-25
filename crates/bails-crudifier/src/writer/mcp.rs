@@ -58,7 +58,7 @@ const SECRET_CODES: [&str; 6] = ["recovery", "backup", "security", "verification
 
 /// Whether the column `name` looks like a secret, which no tool gives: rather one too many than one too few. It is a
 /// guess by the name; the list the project keeps, in its `src/mcp/tables.rs`, is what counts.
-fn secret(name: &str) -> bool {
+pub(super) fn secret(name: &str) -> bool {
     let words: Vec<String> = words(name).iter().map(|w| w.to_ascii_lowercase()).collect();
     let joined = words.concat();
     SECRETS.iter().any(|s| joined.contains(s))

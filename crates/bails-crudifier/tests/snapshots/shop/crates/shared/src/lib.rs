@@ -8,6 +8,7 @@ pub mod layout;
 pub mod pages;
 pub mod shown;
 pub mod sign_in;
+pub mod views;
 pub mod public;
 pub mod sales;
 
@@ -23,12 +24,13 @@ pub fn reference<K: std::fmt::Display>(key: Option<K>, label: Option<String>) ->
     })
 }
 
-/// `app` with the pages of no table, and the records of the audit log in the database of `pool`.
+/// `app` with the pages of no table, and what they and the lists keep in the database of `pool`.
 pub fn mount(app: bails::AppBuilder, pool: &sqlx::PgPool) -> bails::AppBuilder {
     app.mount::<home::Page>("/")
         .mount::<sign_in::Page>("/sign-in")
         .mount::<audit::Page>("/audit")
         .extension(audit::records(pool.clone()))
+        .extension(views::Views::new(pool.clone()))
 }
 
 /// The session's data: the user signed in and their role; their time zone, the clock the moments are written on, by its
@@ -55,30 +57,31 @@ pub const TITLE: &str = "Shop admin";
 /// The style of its pages until the user chooses one: the name of a theme of Bails Widgets.
 pub const THEME: &str = "browser";
 
-/// The menu: each schema with a page, and the path and the caption of the page of each of its tables.
+/// The menu: the key of the caption of each schema with a page, and the path of the page of each of its tables with the
+/// key of its caption, texts of `menu.ftl`.
 pub const MENU: &[(&str, &[(&str, &str)])] = &[
     (
-        "public",
+        "schema-public",
         &[
-            ("/public/actor", "Actor"),
-            ("/public/film", "Film"),
-            ("/public/film_actor", "Film actor"),
-            ("/public/film_list", "Film list"),
-            ("/public/language", "Language"),
-            ("/public/rating_fee", "Rating fee"),
+            ("/public/actor", "table-public-actor"),
+            ("/public/film", "table-public-film"),
+            ("/public/film_actor", "table-public-film_actor"),
+            ("/public/film_list", "table-public-film_list"),
+            ("/public/language", "table-public-language"),
+            ("/public/rating_fee", "table-public-rating_fee"),
         ],
     ),
     (
-        "sales",
+        "schema-sales",
         &[
-            ("/sales/note", "Note"),
-            ("/sales/badge", "Badge"),
-            ("/sales/coupon", "Coupon"),
-            ("/sales/import_log", "Import log"),
-            ("/sales/payment", "Payment"),
-            ("/sales/refund", "Refund"),
-            ("/sales/rental", "Rental"),
-            ("/sales/revenue", "Revenue"),
+            ("/sales/note", "table-sales-note"),
+            ("/sales/badge", "table-sales-badge"),
+            ("/sales/coupon", "table-sales-coupon"),
+            ("/sales/import_log", "table-sales-import_log"),
+            ("/sales/payment", "table-sales-payment"),
+            ("/sales/refund", "table-sales-refund"),
+            ("/sales/rental", "table-sales-rental"),
+            ("/sales/revenue", "table-sales-revenue"),
         ],
     ),
 ];

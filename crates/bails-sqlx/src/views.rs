@@ -71,7 +71,7 @@ impl ViewsDialect for crate::MySql {
     }
 }
 
-/// The statement that creates the table `table` of [`ViewTable`]: the list's key, the view's id, its owner, its name,
+/// The statement that creates the table `table` of [`ViewTable`], unless it is there: the list's key, the view's id, its owner, its name,
 /// whether it is shared (1) or not (0), and its text, keyed by the list and the id.
 ///
 /// # Panics
@@ -79,7 +79,7 @@ impl ViewsDialect for crate::MySql {
 /// When `table` is not letters, digits and underscores, starting with a letter or an underscore.
 pub fn saved_view_table<D: ViewsDialect>(table: &str) -> String {
     format!(
-        "CREATE TABLE {} (panel VARCHAR({MOST_KEY}) NOT NULL, id VARCHAR({MOST_KEY}) NOT NULL, \
+        "CREATE TABLE IF NOT EXISTS {} (panel VARCHAR({MOST_KEY}) NOT NULL, id VARCHAR({MOST_KEY}) NOT NULL, \
          owned_by VARCHAR({MOST_KEY}) NOT NULL, view_name VARCHAR({MOST_KEY}) NOT NULL, is_shared BIGINT NOT NULL, \
          saved {} NOT NULL, PRIMARY KEY (panel, id))",
         checked(table),

@@ -196,7 +196,13 @@ pub fn reads(route: &str) -> bool {
             .find(|(at, _)| *at == route)
             .map(|(_, table)| *table),
     };
-    let (Some(table), Some(request)) = (table, bails::current::request()) else {
+    table.is_some_and(may_read)
+}
+
+/// Whether the user of the request being answered may read `table`, which did not change since the project was
+/// written.
+pub fn may_read(table: &str) -> bool {
+    let Some(request) = bails::current::request() else {
         return false;
     };
     let changed = request

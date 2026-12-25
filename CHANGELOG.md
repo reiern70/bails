@@ -330,6 +330,25 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   dialog, and never written; a `tsvector` stays out. A table with such a column that must have a value, and has no default,
   offers no «New», nor a `create` tool of the MCP server, and the generator's report says why. In `bails-sqlx`,
   `Table::shown` reads a column so, as `ShownAs` says.
+- **Every text of a generated application is in a file to translate (#1765).** The texts of each table's page are in
+  `texts/{de,es,fr}/<table>.ftl` too, copies of the English ones, and the captions of the menu and the home page in
+  `texts/<language>/menu.ftl`: `MENU` holds their keys. A page says the comment of its table under its title, and its form
+  that of each column under its field, the first 300 characters. `cargo bails admin --update` adds the files, and merges
+  what a new column adds with what was translated.
+- **The lists of a generated application have saved views (#1766).** A user saves how a list is searched, filtered and
+  sorted, and its columns, under a name, for themselves or shared with whoever may read the table: `Crud::views`, kept by
+  `SqlViewStore` in the table `bails_view`, which the application creates when it starts, and which the generator and the
+  drift check leave out as they do `bails_audit`. `cargo bails admin --no-views` writes an application without them;
+  `--update` adds them to one written before, or takes them out with `--no-views`. `bails_sqlx::views::saved_view_table`
+  creates its table unless it is there. In `antilia-widgets`, a view another user shares names the row a filter refers to
+  by its key, not by the label its owner saw.
+- **The lists of a generated application have a chart and groups (#1767).** One whose table or view has a column of few
+  values (an enum, a reference, yes or no, a text) or of dates has the tabs Chart and Groups, with the count of each
+  group's rows and the sum and the average of their amounts: its numbers but keys, references, those that look like secrets
+  and those that name or date, as a number, a rank or a year. The rows of a reference's group are named only to who may
+  read its table. In `bails-sqlx`, `SqlList` groups its rows too. In `antilia-widgets`, `CrudState::detail_groups` reads
+  the groups of a detail panel; a click on a bar chooses its value among the panel's facets, which undid it before when
+  they were sent; and the groups of a yes-or-no column show «Yes» and «No».
 - **The showcase shows `TimeField` and `ZonedDatePicker`** (#1782), on its page of the date and time pickers: a time of
   day alone, and a moment on the clock of the time zone chosen.
 
