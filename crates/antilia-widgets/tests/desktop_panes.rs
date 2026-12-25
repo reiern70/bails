@@ -83,7 +83,12 @@ async fn the_taskbar_has_the_buttons_of_the_panes_the_desktop_says() {
         tester.assert_status(StatusCode::OK);
         let html = tester.html();
         assert_eq!(html.contains(r#"title="Play""#), shown, "{html}");
-        for part in ["data-editable-panes", "add-pane", "rename-pane", "remove-pane"] {
+        for part in [
+            "data-editable-panes",
+            r#"data-action="add-pane""#,
+            r#"data-action="rename-pane""#,
+            r#"data-action="remove-pane""#,
+        ] {
             assert_eq!(html.contains(part), editable, "{part} in {html}");
         }
     }
