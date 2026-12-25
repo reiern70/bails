@@ -23,7 +23,7 @@ use bails_test::{StatusCode, Tester};
 use shop_admin::access::Rights;
 use shop_admin::{audit, builder, connect, home, public, sales, sign_in};
 use sqlx::postgres::PgPool;
-use sqlx::{Executor, Row};
+use sqlx::{AssertSqlSafe, Executor, Row};
 
 /// The users: Ana, an administrator, and Rita, a reader, of the roles of the project's `admin.toml`.
 fn rights() -> Rights {
@@ -55,10 +55,10 @@ async fn anonymous_shop(name: &str) -> (Tester, PgPool) {
     let url = std::env::var("BAILS_CRUDIFIER_PG_URL").expect("BAILS_CRUDIFIER_PG_URL names a PostgreSQL server");
     let admin = connect(&url).unwrap();
     admin
-        .execute(format!("drop database if exists {name} with (force)").as_str())
+        .execute(AssertSqlSafe(format!("drop database if exists {name} with (force)")))
         .await
         .unwrap();
-    admin.execute(format!("create database {name}").as_str()).await.unwrap();
+    admin.execute(AssertSqlSafe(format!("create database {name}"))).await.unwrap();
     admin.close().await;
 
     let (server, _) = url.rsplit_once('/').expect("the URL names a database");
@@ -82,7 +82,7 @@ async fn anonymous_shop(name: &str) -> (Tester, PgPool) {
 
 /// The rows `sql` reads, each its first column as text.
 async fn texts(pool: &PgPool, sql: &str) -> Vec<String> {
-    sqlx::query(sql)
+    sqlx::query(AssertSqlSafe(sql))
         .fetch_all(pool)
         .await
         .unwrap()
@@ -295,7 +295,7 @@ async fn a_film_actor_is_added_at_the_key_the_user_writes_and_deleted_by_it() {
 async fn a_coupon_is_edited_and_deleted_by_its_uuid() {
     let (mut tester, pool) = shop("crudifier_shop_coupon").await;
     let key = "0a1b2c3d-0000-4000-8000-000000000001";
-    sqlx::raw_sql(&format!("insert into sales.coupon values ('{key}', 10)"))
+    sqlx::raw_sql(AssertSqlSafe(format!("insert into sales.coupon values ('{key}', 10)")))
         .execute(&pool)
         .await
         .unwrap();

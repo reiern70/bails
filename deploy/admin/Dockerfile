@@ -38,7 +38,7 @@ COPY reset.sh /usr/local/bin/
 HEALTHCHECK --interval=5s --start-period=5m CMD pg_isready -h 127.0.0.1 -U postgres
 
 # The generator, `cargo bails admin`.
-FROM rust:1.88-alpine@sha256:9dfaae478ecd298b6b5a039e1f2cc4fc040fc818a2de9aa78fa714dea036574d AS crudifier
+FROM rust:1.94-alpine@sha256:77237dd363a0b127bb5ef532c2d64c0deb380b738e43a9c4bdac73398d6d0a08 AS crudifier
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY --from=bails Cargo.toml Cargo.lock LICENSE NOTICE ./

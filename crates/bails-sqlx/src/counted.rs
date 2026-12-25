@@ -40,7 +40,7 @@ mod dates {
     use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, NaiveTime, Utc};
     use sqlx::encode::IsNull;
     use sqlx::error::BoxDynError;
-    use sqlx::sqlite::{Sqlite, SqliteArgumentValue, SqliteTypeInfo};
+    use sqlx::sqlite::{Sqlite, SqliteArgumentsBuffer, SqliteTypeInfo};
     use sqlx::{Encode, Type};
 
     use super::Counted;
@@ -113,8 +113,8 @@ mod dates {
         }
     }
 
-    impl<'q> Encode<'q, Sqlite> for Count {
-        fn encode_by_ref(&self, arguments: &mut Vec<SqliteArgumentValue<'q>>) -> Result<IsNull, BoxDynError> {
+    impl Encode<'_, Sqlite> for Count {
+        fn encode_by_ref(&self, arguments: &mut SqliteArgumentsBuffer) -> Result<IsNull, BoxDynError> {
             match self {
                 Self::Whole(number) => Encode::<Sqlite>::encode_by_ref(number, arguments),
                 Self::Fraction(number) => Encode::<Sqlite>::encode_by_ref(number, arguments),

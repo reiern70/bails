@@ -83,7 +83,7 @@ impl Database {
     }
 
     async fn rows(&self, table: &str) -> i64 {
-        bails_sqlx::sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+        bails_sqlx::sqlx::query_scalar(bails_sqlx::sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
             .fetch_one(&self.pool)
             .await
             .unwrap()

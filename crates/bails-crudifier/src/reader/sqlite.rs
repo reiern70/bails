@@ -216,18 +216,20 @@ async fn read_uniques(connection: &mut SqliteConnection, relation: &mut Relation
 /// is told to.
 async fn count(connection: &mut SqliteConnection, relation: &mut Relation) -> Result<(), sqlx::Error> {
     let table = quoted(&relation.name);
-    let rows: i64 = sqlx::query_scalar(&format!("select count(*) from (select 1 from {table} limit {COUNTED})"))
-        .fetch_one(&mut *connection)
-        .await?;
+    let rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "select count(*) from (select 1 from {table} limit {COUNTED})"
+    )))
+    .fetch_one(&mut *connection)
+    .await?;
     relation.large = rows as f32 > LARGE;
     for column in &mut relation.columns {
         if types::sqlite(&column.data_type.name) != Some(RustType::Text) {
             continue;
         }
         let name = quoted(&column.name);
-        let values: i64 = sqlx::query_scalar(&format!(
+        let values: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "select count(distinct {name}) from (select {name} from {table} limit {COUNTED})"
-        ))
+        )))
         .fetch_one(&mut *connection)
         .await?;
         // As many as the rows grow by are not few.
@@ -249,13 +251,14 @@ async fn read_counted(connection: &mut SqliteConnection, relation: &mut Relation
         }
         let name = quoted(&column.name);
         // A zero often stands for none.
-        let (least, most, numbers, others): (Option<f64>, Option<f64>, i64, i64) = sqlx::query_as(&format!(
-            "select cast(min(n) as real), cast(max(n) as real), count(n), count(v) - count(n) from \
+        let (least, most, numbers, others): (Option<f64>, Option<f64>, i64, i64) =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "select cast(min(n) as real), cast(max(n) as real), count(n), count(v) - count(n) from \
              (select v, case when typeof(v) in ('integer', 'real') then v end as n from \
              (select {name} as v from {table} limit {COUNTED}) where v is not 0)"
-        ))
-        .fetch_one(&mut *connection)
-        .await?;
+            )))
+            .fetch_one(&mut *connection)
+            .await?;
         if let (Some(least), Some(most)) = (least, most)
             && numbers >= others
         {

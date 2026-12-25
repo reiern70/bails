@@ -132,11 +132,11 @@ pub(super) async fn log(
     table: &Table,
     change: Change<'_>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "insert into {} (changed_at, changed_by, changed_table, changed_key, action, before, after) \
          values (cast(current_timestamp as text), $1, $2, $3, $4, $5, $6)",
         crate::audit::LOG
-    ))
+    )))
     .bind(format!("mcp:{role}"))
     .bind(table.sql)
     .bind(change.key)
@@ -204,7 +204,7 @@ fn shown(column: &Column, most: usize) -> String {
 }
 
 /// Adds to `sql` the condition that keeps the record with `key`.
-fn of_key(sql: &mut QueryBuilder<'static, Postgres>, key: &Values) {
+fn of_key(sql: &mut QueryBuilder<Postgres>, key: &Values) {
     for (n, (column, text)) in key.iter().enumerate() {
         sql.push(if n == 0 { " where " } else { " and " });
         sql.push(format!("t.{} = ", column.sql));
@@ -213,7 +213,7 @@ fn of_key(sql: &mut QueryBuilder<'static, Postgres>, key: &Values) {
 }
 
 /// Adds to `sql` the value `text` of `column`.
-fn bind(sql: &mut QueryBuilder<'static, Postgres>, column: &Column, text: &Option<String>) {
+fn bind(sql: &mut QueryBuilder<Postgres>, column: &Column, text: &Option<String>) {
     sql.push("cast(");
     sql.push_bind(text.clone());
     sql.push(format!("::text as {})", column.cast));

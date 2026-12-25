@@ -79,7 +79,7 @@ async fn rows<const N: usize>(
     schemas: &[String],
 ) -> Result<Vec<[Option<String>; N]>, ReadError> {
     let sql = sql.replace("{schemas}", &vec!["?"; schemas.len()].join(", "));
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
     for schema in schemas {
         query = query.bind(schema);
     }

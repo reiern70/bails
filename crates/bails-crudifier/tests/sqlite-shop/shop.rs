@@ -10,8 +10,8 @@ use antilia_widgets::table::ACTION_EVENT;
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
 use shop_admin::{audit, builder, home, shop, sign_in};
-use sqlx::Row;
 use sqlx::sqlite::SqlitePool;
+use sqlx::{AssertSqlSafe, Row};
 
 /// The shop in a new file of the name `name`, and a tester of the application on it, Ana signed in.
 async fn shop(name: &str) -> (Tester, SqlitePool) {
@@ -30,7 +30,7 @@ async fn shop(name: &str) -> (Tester, SqlitePool) {
 
 /// The rows `sql` reads, each its first column as text.
 async fn texts(pool: &SqlitePool, sql: &str) -> Vec<String> {
-    let rows = sqlx::query(sql).fetch_all(pool).await.unwrap();
+    let rows = sqlx::query(AssertSqlSafe(sql)).fetch_all(pool).await.unwrap();
     rows.iter().map(|row| row.get(0)).collect()
 }
 
