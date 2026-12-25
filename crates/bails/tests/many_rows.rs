@@ -56,7 +56,7 @@ impl Page for ManyRowsPage {
             change: Link::new(|board: &mut Board, cx| {
                 board.changes += 1;
                 for path in &board.added {
-                    cx.add(path);
+                    cx.add_path(path);
                 }
                 READ[board.counter].store(0, Ordering::SeqCst);
             }),

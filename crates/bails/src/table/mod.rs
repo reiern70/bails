@@ -476,7 +476,7 @@ impl<S, R, F> DataTable<S, R, F> {
             change(table);
         }
         let table = ancestor(cx.path(), up);
-        cx.add(table);
+        cx.add_path(table);
     }
 
     /// Refuses columns whose ids are no path segments, or come twice.

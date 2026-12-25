@@ -109,7 +109,7 @@ impl Page for RendersPage {
             lost: Link::new(|tally: &mut Tally, cx| {
                 ran(cx);
                 tally.count += 1000;
-                cx.add("nowhere");
+                cx.add_path("nowhere");
             }),
             // The handlers that leave the page as it was (#218): one that changes nothing, one whose answer fails
             // as `lost`'s; and those that make a version all the same: one that tells something, one that renews the
@@ -120,7 +120,7 @@ impl Page for RendersPage {
             }),
             stray: Link::new(|_: &mut Tally, cx| {
                 ran(cx);
-                cx.add("nowhere");
+                cx.add_path("nowhere");
             }),
             note: Link::new(|_: &mut Tally, cx| {
                 ran(cx);

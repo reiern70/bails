@@ -301,7 +301,7 @@ impl<S: Send + Sync + 'static> Component<S> for ThemeEditor<S> {
 fn edited<S>(state: &mut S, cx: &mut EventContext<'_>, on_edit: Option<&Handler<S>>, more: &[&str]) {
     let editor = cx.around(FORM);
     for id in [SHEET, CONTRAST, EXPORT].iter().chain(more) {
-        cx.add_inside(&editor, id);
+        cx.add_path_inside(&editor, id);
     }
     if let Some(handler) = on_edit {
         handler(state, cx);
@@ -310,7 +310,7 @@ fn edited<S>(state: &mut S, cx: &mut EventContext<'_>, on_edit: Option<&Handler<
 
 /// Renders the editor at `editor` again after a new start, and runs the application's handler.
 fn restarted<S>(editor: &ComponentPath, state: &mut S, cx: &mut EventContext<'_>, on_edit: Option<&Handler<S>>) {
-    cx.add(editor.as_str());
+    cx.add_path(editor.as_str());
     if let Some(handler) = on_edit {
         handler(state, cx);
     }
@@ -360,7 +360,7 @@ fn assemble<S: Send + Sync + 'static>(
     };
     let apply = Button::new(|_: &mut S, cx: &mut EventContext<'_>| {
         let editor = cx.around(FORM);
-        cx.add(editor.as_str());
+        cx.add_path(editor.as_str());
     });
     let form = Form::new(editor_view::Form {
         restart: Form::new(editor_view::form::Restart {
@@ -378,7 +378,7 @@ fn assemble<S: Send + Sync + 'static>(
     })
     .on_error(|_: &mut S, cx: &mut EventContext<'_>| {
         let editor = cx.around(FORM);
-        cx.add(editor.as_str());
+        cx.add_path(editor.as_str());
     });
     let text = |file: File| {
         let theme = theme.clone();
@@ -439,7 +439,7 @@ fn assemble_compact<S: Send + Sync + 'static>(
     };
     let apply = Button::new(|_: &mut S, cx: &mut EventContext<'_>| {
         let editor = cx.around(FORM);
-        cx.add(editor.as_str());
+        cx.add_path(editor.as_str());
     });
     let css = {
         let theme = theme.clone();
@@ -464,7 +464,7 @@ fn assemble_compact<S: Send + Sync + 'static>(
         })
         .on_error(|_: &mut S, cx: &mut EventContext<'_>| {
             let editor = cx.around(FORM);
-            cx.add(editor.as_str());
+            cx.add_path(editor.as_str());
         }),
         contrast: hidden(),
         export: Container::new(compact_view::Export {

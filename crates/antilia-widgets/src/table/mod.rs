@@ -840,14 +840,14 @@ impl<R: Keyed> TableData<R> {
 /// that change its page do it.
 pub fn reload(cx: &mut EventContext<'_>, table: &(impl NamedRef + ?Sized)) {
     let table = table.to_address();
-    cx.add(table.clone());
-    cx.call_on(table, TOP_CALL, |id| vec![json!({ "id": id })]);
+    cx.add_named(table.clone());
+    cx.call_on_named(table, TOP_CALL, |id| vec![json!({ "id": id })]);
 }
 
 /// Answers with the child `segment` of the component at `path` alone, which holds what comes after the rows shown, and
 /// has `call` move it to its place (#1010).
 pub(crate) fn add_after(cx: &mut EventContext<'_>, path: &str, segment: &str, call: &str) {
-    cx.insert(format!("{path}{}{segment}", ComponentPath::SEPARATOR), path, None);
+    cx.insert_path(format!("{path}{}{segment}", ComponentPath::SEPARATOR), path, None);
     cx.call(call, vec![json!({ "id": markup_id(path) })]);
 }
 

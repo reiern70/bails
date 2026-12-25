@@ -178,8 +178,7 @@ where
         announcement.hear(|changed: &SlowdownChanged, state: &mut S, cx: &mut EventContext<'_>| {
             self.lens.set(state, changed.slowdown);
             if *cx.path() != changed.from {
-                let path = cx.path().clone();
-                cx.add(&path);
+                cx.add_self();
             }
             Ok(())
         });
@@ -260,9 +259,9 @@ where
                 };
                 throttle.slowdown = slowdown;
                 let trigger = cx.path().markup_id();
-                if let (Ok(settings), Ok(dot)) = (button.child("settings"), button.child("state")) {
+                if let Ok(settings) = button.child("settings") {
                     throttle.settings.open(cx, &settings, trigger);
-                    cx.add(&dot);
+                    cx.add_beside("state");
                 }
             }
         };
@@ -339,9 +338,7 @@ where
             if let Some(throttle) = self.lens.get_mut(state) {
                 throttle.slowdown = changed.slowdown;
             }
-            if let Ok(dot) = cx.path().child("state") {
-                cx.add(&dot);
-            }
+            cx.add_child("state");
             Ok(())
         });
     }

@@ -120,7 +120,7 @@ fn view() -> impl Component<Contact> {
         note_on: Link::new(|contact: &mut Contact, cx: &mut EventContext<'_>| {
             contact.note = Some("After six".into());
             // By its path, as a handle would have the card write an id too.
-            cx.add("card:note");
+            cx.add_path("card:note");
         }),
         badge_on: Link::new(|contact: &mut Contact, cx: &mut EventContext<'_>| {
             contact.badge = true;

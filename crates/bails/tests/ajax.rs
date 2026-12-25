@@ -114,7 +114,7 @@ impl Page for BoardPage {
                 cx.add(&COUNT);
                 cx.add(&PHOTO);
                 cx.add(&WARNING);
-                cx.focus("search");
+                cx.focus_path("search");
                 cx.call("highlight", vec![json!("bails-count"), json!(300)]);
                 cx.call("scrollToTop", Vec::new());
             }),
@@ -160,18 +160,18 @@ impl Page for BoardPage {
             .with_markup_id(),
             shelve: Link::new(|board: &mut Board, cx| {
                 board.books.insert(1, "beta".into());
-                cx.insert("shelf:books:beta", "shelf", Some("shelf:books:gamma"));
+                cx.insert_path("shelf:books:beta", "shelf", Some("shelf:books:gamma"));
             }),
             append: Link::new(|board: &mut Board, cx| {
                 board.books.push("omega".into());
-                cx.insert("shelf:books:omega", "shelf", None);
+                cx.insert_path("shelf:books:omega", "shelf", None);
             }),
             search: Container::empty().on("input", |board: &mut Board, cx| {
                 board.query = cx.params().get("q").unwrap_or_default().to_owned();
                 cx.add(&FOUND);
             }),
             found: Label::new(|board: &Board| format!("Looking for {:?}", board.query)).handle(FOUND),
-            broken: Link::new(|board: &mut Board, cx| cx.add(&board.broken)),
+            broken: Link::new(|board: &mut Board, cx| cx.add_path(&board.broken)),
         })
     }
 }

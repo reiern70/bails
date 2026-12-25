@@ -402,9 +402,9 @@ fn refreshed(cx: &mut EventContext<'_>, crud: &ComponentPath, whole: bool, colla
         super::refresh(cx, crud, true);
     } else if cx.is_ajax() {
         if collapsible {
-            cx.add_inside(crud, FILTERS);
+            cx.add_path_inside(crud, FILTERS);
         } else {
-            cx.add(below(crud, &[FILTERS, "form"]));
+            cx.add_path(below(crud, &[FILTERS, "form"]));
         }
         table::reload(cx, &below(crud, &[super::TABLE]));
     }

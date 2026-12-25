@@ -159,7 +159,7 @@ where
             table.set_page(page);
         }
         let target = ancestor(cx.path(), self.above + up);
-        cx.add(target);
+        cx.add_path(target);
     }
 
     pub(super) fn parts(self, state: &S, texts: NavigationTexts) -> Parts<'a, S> {
