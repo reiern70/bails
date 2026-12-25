@@ -348,6 +348,28 @@ impl Converter<'_> {
                         end = format!("</bails:remove>{end}");
                     }
                 }
+                // One out of any label names its field itself: a label is written around it.
+                let field = tag
+                    .attributes
+                    .iter()
+                    .find(|a| a.name.eq_ignore_ascii_case("for") || self.local(&a.name).as_deref() == Some("for"));
+                if let Some(attribute) = field {
+                    let value = attribute.value.as_deref().unwrap_or("");
+                    if let Some(path) = names::path(value) {
+                        self.remove(attribute);
+                        self.edit(tag.start, tag.start, format!("<label bails:for=\"{path}\">"));
+                        if tag.self_closing {
+                            self.edit(tag.start_tag_end, tag.start_tag_end, "</label>");
+                        } else {
+                            end.push_str("</label>");
+                        }
+                    } else {
+                        self.note(
+                            attribute.offset,
+                            format!("`{value}` is no path from this level down: it is left as it was"),
+                        );
+                    }
+                }
             }
             _ => self.attributes(tag),
         }
@@ -713,6 +735,22 @@ mod tests {
             r#"<label wicket:for="name"><wicket:label key="a"/></label><input wicket:id="name">"#,
             r#"<label bails:for="name"><bails:label><bails:message key="a"/></bails:label></label><input bails:id="name">"#,
         );
+    }
+
+    /// `#[template]` takes a `<bails:label>` only inside a label, and without attributes (#35).
+    #[test]
+    fn a_label_out_of_any_label_gets_one_for_its_field() {
+        quiet(
+            r#"<input type="checkbox" wicket:id="check"/><wicket:label for="check"/>"#,
+            r#"<input type="checkbox" bails:id="check"/><label bails:for="check"><bails:label/></label>"#,
+        );
+        quiet(
+            r#"<wicket:label for="check" key="a.b">N</wicket:label><input wicket:id="check"><wicket:label for="check" key="c"/>"#,
+            r#"<label bails:for="check"><bails:label><bails:message key="a-b"/><bails:remove>N</bails:remove></bails:label></label><input bails:id="check"><label bails:for="check"><bails:label><bails:message key="c"/></bails:label></label>"#,
+        );
+        let converted = convert(r#"<wicket:label for="..:x"/>"#, None).unwrap();
+        assert_eq!(converted.html, r#"<bails:label for="..:x"/>"#);
+        assert!(converted.notes[0].message.contains("no path from this level down"));
     }
 
     #[test]
