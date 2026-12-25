@@ -299,6 +299,12 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   `Saved::Refused(Refusal::default())`, which reads as before; `Saved` is `Clone` but no longer `Copy`. `SqlCrud` finds the
   kind, and the fields of the constraints named with `Table::constraint`, which Crudifier writes: an application it wrote
   gets them with `cargo bails admin --update`.
+- **A `cargo bails` from crates.io writes applications that take Bails from there too, at its own version** (#1778), the
+  new `Source::Release`, in place of the last commit of the repository, which may stop them from building. `--update`
+  moves them to the version of the `cargo bails` that runs it. `--bails-git`, `--bails-rev` and `--bails-path` do as
+  before, and so does a `cargo bails` installed from the repository. `Source::default()` follows the same rule. An
+  application written before stays on the repository: to move it, write `"bails": "Release"` in place of the `bails` of
+  its `.bails-admin/options.json`, then run `cargo bails admin --update`.
 
 ## 0.1.0 (2026-12-23)
 

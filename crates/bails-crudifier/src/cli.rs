@@ -14,7 +14,7 @@ use crate::drift::{self, SNAPSHOT};
 use crate::migrations::{self, Baseline};
 use crate::reader::{ReadError, SchemaPool};
 use crate::update::{self, Updated};
-use crate::writer::Project;
+use crate::writer::{Project, REPOSITORY};
 use crate::{Database, ReadOptions, Source, THEMES, WriteOptions, plan, write};
 
 /// How to call the command, shown by `--help` and after a wrong argument.
@@ -34,7 +34,8 @@ Options:
                            of MySQL and MariaDB, the database of the URL;
                            of SQLite, the file, by its name without the extension]
       --bails-path <PATH>  Take Bails from this checkout, absolute or relative to the project
-      --bails-git <URL>    Take Bails from this git repository [default: https://github.com/reiern70/bails]
+      --bails-git <URL>    Take Bails from this git repository [default: crates.io, at the version of this
+                           cargo-bails, if it came from there; else https://github.com/reiern70/bails]
       --bails-rev <REV>    At this revision of the git repository
       --theme <NAME>       The style of the pages until a user chooses one: browser (light or dark, as the browser
                            prefers), default, blue, red, grey, green, navy, light-blue, magenta, rose, dark, bootstrap
@@ -205,12 +206,10 @@ where
             return Err("--bails-path goes without --bails-git and --bails-rev".to_owned());
         }
         (Some(path), None, None) => Source::Path(path),
-        (None, git, rev) => match Source::default() {
-            Source::Git { url, .. } => Source::Git {
-                url: git.unwrap_or(url),
-                rev,
-            },
-            Source::Path(_) => unreachable!("Bails comes by git by default"),
+        (None, None, None) => Source::default(),
+        (None, git, rev) => Source::Git {
+            url: git.unwrap_or_else(|| REPOSITORY.to_owned()),
+            rev,
         },
     };
     Ok(Command::Admin(Box::new(Admin {
@@ -527,6 +526,14 @@ mod tests {
             a.options.bails,
             Source::Git {
                 url: "https://example.com/b".to_owned(),
+                rev: Some("abc".to_owned())
+            }
+        );
+        let a = admin("admin --from postgres://h/db --bails-rev abc");
+        assert_eq!(
+            a.options.bails,
+            Source::Git {
+                url: REPOSITORY.to_owned(),
                 rev: Some("abc".to_owned())
             }
         );
