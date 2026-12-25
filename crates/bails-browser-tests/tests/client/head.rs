@@ -524,6 +524,14 @@ async fn the_scripts_the_network_lost_are_loaded_again_before_the_calls_run() {
         json!({ "id": "bails-map", "width": "321px", "charts": 1 })
     );
     assert!(tab.eval::<bool>("window.stayed === true").await, "the page stayed");
+    for script in ["/assets/chart.js", "/assets/map.js"] {
+        let asked = server
+            .exchanges()
+            .iter()
+            .filter(|request| request.is_for(script))
+            .count();
+        assert_eq!(asked, 3, "{script}: lost twice, then loaded");
+    }
     assert_eq!(
         items(&tab).await,
         [

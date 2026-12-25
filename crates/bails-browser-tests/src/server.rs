@@ -401,7 +401,8 @@ async fn log_and_hold(shared: Arc<Shared>, request: Request, next: Next) -> Resp
         log[index].answered_headers = parts.headers.clone();
         return Response::from_parts(parts, body);
     }
-    let body = to_bytes(body, usize::MAX).await.unwrap_or_default();
+    let read = to_bytes(body, usize::MAX).await;
+    let body = read.as_ref().map(Bytes::clone).unwrap_or_default();
     let json = parts
         .headers
         .get(CONTENT_TYPE)
@@ -412,5 +413,10 @@ async fn log_and_hold(shared: Arc<Shared>, request: Request, next: Next) -> Resp
         log[index].answered_headers = parts.headers.clone();
         log[index].answer = json.then(|| serde_json::from_slice(&body).ok()).flatten();
     }
-    Response::from_parts(parts, Body::from(body))
+    let body = match read {
+        Ok(body) => Body::from(body),
+        // An answer that breaks off does so for the browser too.
+        Err(error) => Body::from_stream(futures_util::stream::once(async { Err::<Bytes, _>(error) })),
+    };
+    Response::from_parts(parts, body)
 }
