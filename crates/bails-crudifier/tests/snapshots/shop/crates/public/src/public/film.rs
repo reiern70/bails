@@ -103,6 +103,11 @@ impl DataPage for Page {
                 })
             })
             .json_rows(|rows| rows)
+            .table(|table| {
+                table
+                    .export(antilia_widgets::table::Export::csv(RECORDS).file_name("film.csv"))
+                    .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name("film.xlsx"))
+            })
             .filter(ColumnFilter::range("film_id", "film_id"))
             .filter(ColumnFilter::text("title", "title"))
             .facet(antilia_widgets::crud::Facet::values("description", "description"))
@@ -131,11 +136,13 @@ impl DataPage for Page {
                         .hideable()
                         .movable(),
                     language_id: Column::new(fields!(Film: language_id))
+                        .export(|record: &Film| record.language_id.as_ref().map(|language_id| language_id.label.clone()))
                         .sortable("language_id")
                         .hideable()
                         .movable(),
                     rental_rate: Column::new(fields!(Film: rental_rate))
                         .shown(|record: &Film| shop_admin_shared::shown::Shown::shown(&record.rental_rate))
+                        .export(|record: &Film| shop_admin_shared::shown::Exported::exported(&record.rental_rate))
                         .sortable("rental_rate")
                         .hideable()
                         .movable(),
@@ -303,6 +310,11 @@ pub mod by_language_id {
                     })
                 })
                 .json_rows(|rows| rows)
+                .table(|table| {
+                    table
+                        .export(antilia_widgets::table::Export::csv(RECORDS).file_name("film.csv"))
+                        .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name("film.xlsx"))
+                })
                 .filter(ColumnFilter::range("film_id", "film_id"))
                 .filter(ColumnFilter::text("title", "title"))
                 .facet(antilia_widgets::crud::Facet::values("description", "description"))
@@ -330,11 +342,13 @@ pub mod by_language_id {
                             .hideable()
                             .movable(),
                         language_id: Column::new(fields!(Film: language_id))
+                            .export(|record: &Film| record.language_id.as_ref().map(|language_id| language_id.label.clone()))
                             .sortable("language_id")
                             .hideable()
                             .movable(),
                         rental_rate: Column::new(fields!(Film: rental_rate))
                             .shown(|record: &Film| shop_admin_shared::shown::Shown::shown(&record.rental_rate))
+                            .export(|record: &Film| shop_admin_shared::shown::Exported::exported(&record.rental_rate))
                             .sortable("rental_rate")
                             .hideable()
                             .movable(),

@@ -87,6 +87,11 @@ impl DataPage for Page {
             .rows_per_page(PER_PAGE)
             .permits(|write| shop_admin_shared::access::permits("public.actor", write))
             .json_rows(|rows| rows)
+            .table(|table| {
+                table
+                    .export(antilia_widgets::table::Export::csv(RECORDS).file_name("actor.csv"))
+                    .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name("actor.xlsx"))
+            })
             .filter(ColumnFilter::range("actor_id", "actor_id"))
             .filter(ColumnFilter::text("first_name", "first_name"))
             .filter(ColumnFilter::text("last_name", "last_name"))

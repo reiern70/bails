@@ -296,7 +296,7 @@ impl Demo {
             "fields" => 2,
             "validation" => 2,
             "lists" => 2,
-            "panels" => 2,
+            "panels" => 3,
             "partial-updates" => 2,
             _ => 0,
         };

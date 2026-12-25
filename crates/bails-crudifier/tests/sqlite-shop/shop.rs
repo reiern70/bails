@@ -453,6 +453,67 @@ async fn lists_are_searched_and_the_films_of_a_language_listed() {
         .assert_not_contains(">100% Wolf<");
 }
 
+/// The files the exports of the page's list download, CSV and Excel: the text of the first; the second is a workbook.
+async fn exported(tester: &mut Tester, name: &str) -> String {
+    let mut files = Vec::new();
+    for format in ["xlsx", "csv"] {
+        let action = format!("_antilia-export-{format}");
+        tester
+            .fire_with("crud:table", ACTION_EVENT, &[("action", &action)])
+            .await;
+        let file = tester.downloaded().expect("the export downloads its file");
+        assert_eq!(file.status(), StatusCode::OK);
+        assert_eq!(file.file_name(), Some(format!("{name}.{format}")));
+        files.push(file.bytes().to_vec());
+    }
+    assert!(files[0].starts_with(b"PK"), "a workbook");
+    String::from_utf8(files.remove(1)).unwrap()
+}
+
+#[tokio::test]
+async fn every_list_exports_the_rows_its_search_keeps_and_the_values_of_another_type() {
+    let (mut tester, pool) = shop("export").await;
+    sqlx::raw_sql(
+        "insert into import_log (line) values ('started'), ('stopped');
+         insert into Film (Title, language_id, release_year, rental_rate, in_stock) values ('Odd', 1, 'soon', 'free', 7);
+         insert into rental (film_id, rented_at, day) values (1, '2026-12-24 10:30:00', '2026-12-25');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    tester.start::<shop::film::Page>(shop::film::Opened::default()).await;
+    let csv = exported(&mut tester, "film").await;
+    assert_eq!(csv.lines().count(), 4, "{csv}");
+    for value in ["English", "2.99", "1979", "20:30:00", "true", "false", "soon", "free", "7"] {
+        assert!(csv.contains(&format!("\"{value}\"")), "{value}: {csv}");
+    }
+    tester
+        .form("crud:toolbar:search")
+        .fill("text", "0% w")
+        .submit_with("find")
+        .await;
+    let csv = exported(&mut tester, "film").await;
+    assert!(csv.contains("\"100% Wolf\"") && !csv.contains("\"Alien\""), "{csv}");
+
+    tester
+        .start::<shop::rental::Page>(shop::rental::Opened::default())
+        .await;
+    let csv = exported(&mut tester, "rental").await;
+    assert!(
+        csv.contains("\"Alien\",\"2026-12-24T10:30:00\",\"\",\"2026-12-25\""),
+        "{csv}"
+    );
+    tester.start::<shop::film_list::Page>(()).await;
+    assert!(exported(&mut tester, "film_list").await.contains("\"Alien\""));
+    tester.start::<shop::import_log::Page>(()).await;
+    assert!(exported(&mut tester, "import_log").await.contains("\"stopped\""));
+    tester
+        .start::<shop::film::by_language_id::Page>(shop::film::by_language_id::Opened::of(&1))
+        .await;
+    let csv = exported(&mut tester, "film").await;
+    assert!(csv.contains("\"Alien\"") && !csv.contains("\"100% Wolf\""), "{csv}");
+}
+
 #[tokio::test]
 async fn a_table_that_changed_has_no_page() {
     let pool = common::shop("drift").await;

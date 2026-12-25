@@ -88,6 +88,11 @@ impl DataPage for Page {
             .permits(|write| shop_admin_shared::access::permits("sales.payment", write))
             .key_fields(["paid_at", "payment_id"])
             .json_rows(|rows| rows)
+            .table(|table| {
+                table
+                    .export(antilia_widgets::table::Export::csv(RECORDS).file_name("payment.csv"))
+                    .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name("payment.xlsx"))
+            })
             .filter(ColumnFilter::range("payment_id", "payment_id"))
             .filter(ColumnFilter::range("rental_id", "rental_id"))
             .filter(ColumnFilter::range("amount", "amount"))
@@ -106,11 +111,13 @@ impl DataPage for Page {
                         .movable(),
                     amount: Column::new(fields!(Payment: amount))
                         .shown(|record: &Payment| shop_admin_shared::shown::Shown::shown(&record.amount))
+                        .export(|record: &Payment| shop_admin_shared::shown::Exported::exported(&record.amount))
                         .sortable("amount")
                         .hideable()
                         .movable(),
                     paid_at: Column::new(fields!(Payment: paid_at))
                         .shown(|record: &Payment| shop_admin_shared::shown::Shown::shown(&record.paid_at))
+                        .export(|record: &Payment| shop_admin_shared::shown::Exported::exported(&record.paid_at))
                         .sortable("paid_at")
                         .hideable()
                         .movable(),

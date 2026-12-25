@@ -1,8 +1,8 @@
 //! The panels, `/panels`.
 
 use bails::{
-    Args, Button, Component, ComponentExt, Container, Form, Handle, Label, Link, Page, PageContext, Result, Text,
-    TextArea, template,
+    Args, Border, Button, Children, Component, ComponentExt, Container, Form, Handle, Label, Link, Page, PageContext,
+    Result, Text, TextArea, WithChildren, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -13,12 +13,16 @@ use crate::frame::{Frame, Framed, demo, text};
 const CARD: Handle = Handle::new();
 const ORDER: Handle = Handle::new();
 const NOTES: Handle = Handle::new();
+const BAG: Handle = Handle::new();
 
 #[template("panels.html")]
 struct PanelsView;
 
 #[template("contact_card.html")]
 struct ContactCard;
+
+#[template("titled_box.html")]
+struct TitledBox;
 
 /// A contact a card shows.
 pub struct Contact {
@@ -48,6 +52,8 @@ pub struct Panels {
     pub note: String,
     pub editing: bool,
     pub discount: bool,
+    pub folded: bool,
+    pub bag: u32,
 }
 
 impl Framed for Panels {
@@ -105,8 +111,43 @@ impl Page for PanelsPage {
                 }),
             })
             .handle(ORDER),
+            bag: titled_box(
+                "panels-bag-title",
+                panels_view::Bag {
+                    items: Label::text("panels-bag-items", |panels: &Panels| {
+                        Args::new().with("count", panels.bag)
+                    }),
+                    put: Link::new(|panels: &mut Panels, cx| {
+                        panels.bag = panels.bag.saturating_add(1);
+                        cx.add(&BAG);
+                    }),
+                },
+            ),
         })
     }
+}
+
+/// A box with a title around `children`, the components of the markup the page writes inside it, which the title folds.
+fn titled_box<C: Children<Panels>>(
+    title: &'static str,
+    children: C,
+) -> impl Component<Panels> + WithChildren<Children = C> {
+    Border::new(TitledBox {
+        fold: Link::new(|panels: &mut Panels, cx| {
+            panels.folded = !panels.folded;
+            cx.add(&BAG);
+        })
+        .with_children(titled_box::Fold {
+            title: Label::new(move |_: &Panels| Text::new(title)),
+        })
+        .set_attribute(
+            "aria-expanded",
+            |panels: &Panels| if panels.folded { "false" } else { "true" },
+        ),
+    })
+    .with_children(children)
+    .body_visible_when(|panels: &Panels| !panels.folded)
+    .handle(BAG)
 }
 
 /// The card of the contact at `index`, a panel of its own template, with its own state in the page's.

@@ -92,6 +92,11 @@ impl DataPage for Page {
                 }
             })
             .json_rows(|rows| rows)
+            .table(|table| {
+                table
+                    .export(antilia_widgets::table::Export::csv(RECORDS).file_name("language.csv"))
+                    .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name("language.xlsx"))
+            })
             .filter(ColumnFilter::range("language_id", "language_id"))
             .filter(ColumnFilter::text("name", "name"))
             .filter(ColumnFilter::dates("last_update", "last_update"))
@@ -108,6 +113,7 @@ impl DataPage for Page {
                         .movable(),
                     last_update: Column::new(fields!(Language: last_update))
                         .shown(|record: &Language| shop_admin_shared::shown::Shown::shown(&record.last_update))
+                        .export(|record: &Language| shop_admin_shared::shown::Exported::exported(&record.last_update))
                         .sortable("last_update")
                         .hideable()
                         .movable(),
