@@ -4,12 +4,15 @@
 use std::time::Duration;
 
 use bails::ajax::Timer;
+use bails::push::TopicOf;
 use bails::{
     AjaxAnswer, App, AppBuilder, Button, Component, ComponentExt, Form, Label, Link, Mode, Page, PageContext, Result,
     TextField, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const STOCK: TopicOf<()> = TopicOf::new("stock");
 
 #[template("templates/ajax_answered.html")]
 struct AnsweredView;
@@ -56,7 +59,7 @@ impl Page for CartPage {
                     cart.items += 1;
                     cx.add_self();
                 })
-                .on_push("stock", |cart: &mut Cart, cx, _data| {
+                .on_topic(STOCK, |cart: &mut Cart, cx, ()| {
                     cart.items += 1;
                     cx.add_self();
                 })

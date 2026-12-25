@@ -293,7 +293,7 @@ What works on `main`:
   `.on_change(…)` as the user types), forms that check their input as the user types without taking it
   (`Form::validating`), forms inside forms, and files.
 - **Server push**: components subscribe their page to topics, signed for the page and its session
-  (`.on_push("notes", …)`), and handlers, background tasks and other servers push updates, calls, messages for the
+  (`.on_topic(NOTES, …)`, of a constant with the topic's name and the type of its data), and handlers, background tasks and other servers push updates, calls, messages for the
   page's scripts and topics to fire to the pages of a topic, a session or a page (`cx.push(…)`, `app.pusher()`), over
   server-sent events that the client opens again from the last push it got, or, in an application that takes them
   (`.websockets()`), over WebSockets, which `bails-axum` upgrades, over which the pages send their events too.

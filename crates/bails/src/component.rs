@@ -2713,7 +2713,7 @@ impl<'r> RenderContext<'r> {
 
     /// The token of the page's subscription to `topic` (#13), for the component to write into the
     /// [`PUSH_ATTRIBUTE`](crate::push::PUSH_ATTRIBUTE) of its element, as
-    /// [`ComponentExt::subscribe`](crate::ComponentExt::subscribe) does: the page gets the pushes to the topic while
+    /// [`ComponentExt::subscribe`](crate::ComponentExt::subscribe_to) does: the page gets the pushes to the topic while
     /// the element is on it. `None` outside a page, as in tests of components.
     pub fn push_token(&self, topic: &Topic) -> Option<String> {
         self.urls.push_token_at(&self.path, topic)

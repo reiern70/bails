@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use bails::lifecycle::{
     FailureInfo, Mapped, MappedUrl, RequestBegun, RequestEnd, RequestInfo, RequestListener, Resolved,
 };
+use bails::push::TopicOf;
 use bails::{
     Answer, App, AppBuilder, BoxFuture, Button, Component, ComponentExt, Error, ErrorKind, Form, Label, Link, Mode,
     Page, PageContext, Resource, ResourceContext, Result, template,
@@ -19,6 +20,8 @@ use bails::{
 use bails_test::Tester;
 use http::{HeaderName, StatusCode};
 use serde::{Deserialize, Serialize};
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 /// What the listeners heard, in order.
 #[derive(Clone, Default)]
@@ -99,7 +102,7 @@ impl Page for CounterPage {
                     cx.add("count");
                 }),
             }),
-            pushed: Label::new(|tally: &Tally| tally.pushed).on_push("news", |tally: &mut Tally, cx, _data| {
+            pushed: Label::new(|tally: &Tally| tally.pushed).on_topic(NEWS, |tally: &mut Tally, cx, ()| {
                 tally.pushed += 1;
                 cx.add("pushed");
             }),

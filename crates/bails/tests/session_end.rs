@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use bails::push::MemoryPushBus;
+use bails::push::{MemoryPushBus, TopicOf};
 use bails::session::SESSION_DATA_COOKIE;
 use bails::session::{EXPIRY_META, SESSION_PATH, WARNING_META};
 use bails::state::SESSION_COOKIE;
@@ -21,6 +21,8 @@ use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tower_service::Service;
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 #[derive(Default, Serialize, Deserialize)]
 struct Visit {
@@ -42,7 +44,7 @@ impl Page for DeskPage {
 
     fn build(_state: &()) -> Box<dyn Component<()>> {
         Box::new(DeskView {
-            news: Container::empty().subscribe("news"),
+            news: Container::empty().subscribe_to(NEWS),
             login: Link::new(|_: &mut (), cx| {
                 cx.session::<Visit>().expect("the session").user = Some("ada".into());
             }),

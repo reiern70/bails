@@ -34,7 +34,7 @@
 //!
 //! For every request the application answers for its pages and their events, its resources and its error pages: over
 //! HTTP, and over a page's socket (#14), where each event is a request of its own, the events that bring pushes to an
-//! [`on_push`](crate::ComponentExt::on_push) handler (#13) among them. A download's URL (#179) reads as the resource
+//! [`on_topic`](crate::ComponentExt::on_topic) handler (#13) among them. A download's URL (#179) reads as the resource
 //! it serves. Bails' own paths, its assets, the pushes' stream and the socket's upgrade, run no code of the
 //! application's, and have none. Outside a request, every function of this module gives `None`, and never panics.
 //!
@@ -62,7 +62,7 @@
 //! While an Ajax event is handled, [`target`] gives what its answer holds, as Wicket's `AjaxRequestTarget` found
 //! through the `RequestCycle` (#781): components to [update](CurrentTarget::update), the
 //! [focus](CurrentTarget::focus) and [calls](CurrentTarget::call) of the functions the page's scripts registered. The
-//! same for the event an [`on_push`](crate::ComponentExt::on_push) handler hears, and for the [hooks](crate::hooks)
+//! same for the event an [`on_topic`](crate::ComponentExt::on_topic) handler hears, and for the [hooks](crate::hooks)
 //! that run after an event. In a full page request, and once the answer is written, there is none. What is asked
 //! through it goes with what the [`EventContext`](crate::EventContext) or the
 //! [`HookContext`](crate::hooks::HookContext) asked for, after it.

@@ -281,7 +281,7 @@ async fn on(app: &bails::App, board: &Board, name: &str) -> Tester {
 async fn a_board_apart_pushes_to_its_own_pages_alone() {
     let app = app(Mode::Development, Board::new(), false);
     let (one, other) = (Board::apart("1f2e"), Board::apart("9a8b"));
-    assert_eq!(one.topic(), "tasks.1f2e");
+    assert_eq!(one.topic().as_str(), "tasks.1f2e");
     other.add("Feed the cat", "Cy");
     let mut ana = on(&app, &one, "Ana").await;
     let mut bea = on(&app, &one, "Bea").await;
@@ -308,7 +308,7 @@ async fn a_board_apart_pushes_to_its_own_pages_alone() {
         "page:tasks",
         PUSH_EVENT,
         &[
-            (TOPIC_FIELD, one.topic()),
+            (TOPIC_FIELD, one.topic().as_str()),
             (DATA_FIELD, r#"{"by":"Ana","did":"added","text":"Buy milk"}"#),
         ],
     )

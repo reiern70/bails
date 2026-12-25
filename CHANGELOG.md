@@ -10,6 +10,16 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Unreleased
 
+- **Topics of pushes are typed, and their names as text deprecated** (#1721). The methods that take a topic as text still
+  work as before, with a warning as the application compiles that says what to write in their place. To move, declare each
+  topic once, with the type of its data, `const NOTES: TopicOf<Note> = TopicOf::new("notes")`, a `TopicOf<()>` when it
+  brings none, and rename: `on_push("notes", |state, cx, data| …)` to `on_topic(NOTES, |state, cx, note| …)`, whose
+  handler gets a `Note` rather than a `&Value`; `subscribe("notes")` to `subscribe_to(NOTES)`; `Push::fire("notes",
+  json!(…))` to `fire_of(NOTES, &note)?`; and `Audience::topic("notes")` to `NOTES`, or `Audience::from(NOTES)`. In
+  `antilia-widgets`, a table's `pushed_rows` and an infinite list's `pushed` to `rows_topic(ROWS)`, and `RowsPush::fire`
+  to `fire_of(ROWS)`, of a `TopicOf<RowsPush>`. A name known only at run time goes into the same methods, as
+  `Topic::parse(name)?`. The type has to fit what is already pushed: data that is not of it is a bad request, and the
+  handler does not run, so a `TopicOf<()>` takes `null` and not `{}`.
 - **Names a typo cannot get into** (#1708), all optional; text is still taken everywhere. `bails::dom` has the DOM's events,
   `.on(dom::CLICK, …)`. `push::TopicOf<T>` is a topic with the type of its data, one constant for `Push::fire_of` and for
   the new `ComponentExt::on_topic`. `text_key!("count")` is a text's key that `Texts::check` looks for, as it does for

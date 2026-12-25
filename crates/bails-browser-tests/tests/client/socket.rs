@@ -6,13 +6,25 @@
 use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::get;
-use bails::push::{Audience, Push};
+use bails::push::{Push, TopicOf};
 use bails::socket::{COOKIE_PATH, SOCKET_PATH};
 use bails::{App, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Exchange, Server, Tab, by_id};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const NOTES: TopicOf<Option<Note>> = TopicOf::new("notes");
+
+/// What a push to the notes says.
+#[derive(Serialize, Deserialize)]
+struct Note {
+    from: String,
+}
+
+fn note(from: &str) -> Option<Note> {
+    Some(Note { from: from.to_owned() })
+}
 
 #[template("socket.html")]
 struct SocketView;
@@ -52,17 +64,14 @@ impl Page for NotesPage {
                 count: Label::new(|notes: &Notes| notes.count).with_markup_id(),
                 last: Label::new(|notes: &Notes| notes.last.clone()).with_markup_id(),
             })
-            .on_push("notes", |notes: &mut Notes, cx, data| {
+            .on_topic(NOTES, |notes: &mut Notes, cx, note| {
                 notes.count += 1;
-                notes.last = data["from"].as_str().unwrap_or("someone").to_owned();
+                notes.last = note.map_or_else(|| "someone".to_owned(), |note| note.from);
                 cx.add("notes");
             })
             .with_markup_id(),
             post: Link::new(|_: &mut Notes, cx| {
-                cx.push(
-                    Audience::topic("notes"),
-                    Push::new().fire("notes", json!({ "from": "Ana" })),
-                );
+                cx.push(NOTES, Push::new().fire_of(NOTES, &note("Ana")).unwrap());
                 cx.keep_page();
             })
             .with_markup_id(),
@@ -113,8 +122,7 @@ async fn a_page_gets_its_pushes_and_sends_its_events_over_its_socket() {
             .await;
         assert_eq!(tab.text(&by_id("bails-notes:last")).await, "Ana");
     }
-    app.pusher()
-        .send(Audience::topic("notes"), Push::new().message(json!({ "hi": "there" })));
+    app.pusher().send(NOTES, Push::new().message(json!({ "hi": "there" })));
     two.wait_for("window.got.length === 1 && window.got[0].hi === 'there'")
         .await;
 

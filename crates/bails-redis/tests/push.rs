@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use bails::push::{Audience, Push, PushBus};
+use bails::push::{Push, PushBus, TopicOf};
 use bails::state::SessionId;
 use bails::{App, Component, ComponentExt, Container, Mode, Page, PageContext, Result, template};
 use bails_redis::RedisPushBus;
@@ -11,6 +11,8 @@ use bails_test::Tester;
 use redis::AsyncCommands;
 use redis::aio::ConnectionManager;
 use serde_json::json;
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 #[template("templates/news.html")]
 struct NewsView;
@@ -28,7 +30,7 @@ impl Page for NewsPage {
 
     fn build(_state: &()) -> Box<dyn Component<()>> {
         Box::new(NewsView {
-            news: Container::empty().subscribe("news"),
+            news: Container::empty().subscribe_to(NEWS),
         })
     }
 }
@@ -85,16 +87,14 @@ async fn a_push_on_one_server_reaches_the_pages_of_another_once_and_its_own_at_o
     ana.connect().await;
     bea.connect().await;
 
-    one.pusher()
-        .send(Audience::topic("news"), Push::new().message(json!("from one")));
+    one.pusher().send(NEWS, Push::new().message(json!("from one")));
 
     ana.receive().await;
     assert_eq!(ana.pushed().unwrap().messages, [json!("from one")]);
     bea.receive().await;
     assert_eq!(bea.pushed().unwrap().messages, [json!("from one")]);
 
-    two.pusher()
-        .send(Audience::topic("news"), Push::new().message(json!("from two")));
+    two.pusher().send(NEWS, Push::new().message(json!("from two")));
     ana.receive().await;
     assert_eq!(ana.pushed().unwrap().messages, [json!("from two")]);
     bea.receive().await;
@@ -123,7 +123,7 @@ async fn what_is_no_push_on_the_channel_is_skipped() {
     let mut connection = ConnectionManager::new(client).await.unwrap();
     let _: () = connection.publish(&channel, "not a push").await.unwrap();
     other.publish(std::sync::Arc::new(bails::push::Pushed::new(
-        Audience::topic("news"),
+        NEWS.into(),
         Push::new().message(json!("after")),
     )));
 

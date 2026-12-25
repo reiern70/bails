@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use axum::Router;
+use bails::push::TopicOf;
 use bails::{
     App, Component, ComponentExt, Container, Link, Mode, Page, PageContext, Result, SessionEndGuard, template,
 };
@@ -14,6 +15,8 @@ use bails_browser_tests::{Browser, Server, Tab};
 use chromiumoxide::cdp::browser_protocol::emulation::{MediaFeature, SetEmulatedMediaParams};
 use chromiumoxide::page::ScreenshotParams;
 use serde::{Deserialize, Serialize};
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 #[derive(Default, Serialize, Deserialize)]
 struct Visit {
@@ -40,7 +43,7 @@ impl<const S: bool> Page for DeskPage<S> {
         });
         if S {
             Box::new(DeskView {
-                news: Container::empty().subscribe("news"),
+                news: Container::empty().subscribe_to(NEWS),
                 login,
             })
         } else {

@@ -3,6 +3,7 @@
 //! session's, then `Accept-Language`'s; a value that is no such language counts as none and is never shown.
 
 use bails::cookie::LanguageCookie;
+use bails::push::TopicOf;
 use bails::{
     App, AppBuilder, Component, ComponentExt, Container, Label, Language, Link, Mode, Page, PageContext, Result, Texts,
     template,
@@ -10,6 +11,8 @@ use bails::{
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
+
+const HOME: TopicOf<()> = TopicOf::new("home");
 
 #[template("templates/language_cookie.html")]
 struct HomeView;
@@ -32,7 +35,7 @@ impl Page for HomePage {
             said: Container::new(home_view::Said {
                 language: Label::new(|_: &Home| bails::current::language().map(|l| l.to_string()).unwrap_or_default()),
             })
-            .on_push("home", |_: &mut Home, cx, _data| cx.add("said")),
+            .on_topic(HOME, |_: &mut Home, cx, ()| cx.add("said")),
             spanish: Link::new(|_: &mut Home, cx| {
                 cx.set_language(Language::parse("es-PA"));
                 cx.add("said");

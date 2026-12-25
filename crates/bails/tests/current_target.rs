@@ -1,15 +1,17 @@
 //! The partial page answer from anywhere in a request's code (#781): what a service that is given no context adds to
-//! the Ajax answer of an event, of an `on_push` handler's event and of the hooks that run after an event, also from a
+//! the Ajax answer of an event, of an `on_topic` handler's event and of the hooks that run after an event, also from a
 //! task the request carries it to; none without JavaScript.
 
 use std::sync::Mutex;
 
-use bails::push::{Audience, Push};
+use bails::push::{Push, TopicOf};
 use bails::{App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, RepeatingView, Result};
 use bails::{current, template};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 #[template("templates/current_target.html")]
 struct TargetView;
@@ -68,7 +70,7 @@ impl Page for TargetPage {
                 cx.add("panel");
             }),
             pushed: Label::new(|counter: &Counter| counter.pushed)
-                .on_push("news", |counter: &mut Counter, _cx, _data| {
+                .on_topic(NEWS, |counter: &mut Counter, _cx, ()| {
                     counter.pushed += 1;
                     if let Some(target) = current::target() {
                         target.update("pushed");
@@ -117,8 +119,7 @@ async fn an_on_push_handler_reaches_the_answer_of_its_event() {
     let mut tester = Tester::new(app.clone());
     tester.start::<TargetPage>(()).await.connect().await;
 
-    app.pusher()
-        .send(Audience::topic("news"), Push::new().fire("news", json!(null)));
+    app.pusher().send(NEWS, Push::new().fire_of(NEWS, &()).unwrap());
     tester.receive().await;
     tester.assert_updated("pushed").assert_text("pushed", "1");
 }

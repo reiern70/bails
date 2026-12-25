@@ -12,7 +12,7 @@ use antilia_widgets::table::{
 use antilia_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use axum::Router;
 use bails::data::{DataProvider, Query, Sort, SortOrder};
-use bails::push::Audience;
+use bails::push::TopicOf;
 use bails::table::TableTextsExt;
 use bails::{App, Component, DataPage, InState, Keyed, Loaded, Mode, PageContext, Texts, lens, template};
 use bails_axum::RouterExt;
@@ -20,6 +20,8 @@ use bails_browser_tests::{Browser, Exchange, Tab, by_path};
 use serde::{Deserialize, Serialize};
 
 use crate::markup_contract;
+
+const PEOPLE: TopicOf<RowsPush> = TopicOf::new("people");
 
 /// The JavaScript expression of the keys of the rows the table shows, in order.
 const KEYS: &str =
@@ -1166,7 +1168,7 @@ impl DataPage for JsonInfinitePage {
             })
             .selection(Selection::Many)
             .json_rows(JsonRows::new(JsonInfinitePage::reading(), People))
-            .pushed_rows("people")
+            .rows_topic(PEOPLE)
             .columns(table_json_view::People {
                 name: Column::new(fields!(Person: name)).sortable("name"),
                 number: Column::new(fields!(Person: id)),
@@ -1236,8 +1238,7 @@ async fn an_infinite_table_of_json_rows_loads_them_as_they_come_into_sight_and_t
     )
     .await;
     server.wait_for_connections(1).await;
-    app.pusher()
-        .send(Audience::topic("people"), RowsPush::changed([2]).fire("people"));
+    app.pusher().send(PEOPLE, RowsPush::changed([2]).fire_of(PEOPLE));
     tab.wait_for(
         "document.querySelector('#bails-people tbody tr[data-key=\"2\"]') === window.row \
          && document.querySelector('#bails-people tbody tr[data-key=\"2\"] td.name').textContent === 'Person 074'",

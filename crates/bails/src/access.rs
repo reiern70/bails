@@ -195,7 +195,7 @@
 //! when each is. A page whose parameters take more than 2 KiB in a token gets no token, and so no pushes; a debug
 //! build logs an error when it renders. The page listeners' guards (#181), and [`load`](crate::DataPage::load), are
 //! not asked, as they are given a version of the page's state: a page that checks its object there, and gives no
-//! parameters, guards it by what goes to it: by [`fire`](crate::push::Push::fire), whose event is asked with the
+//! parameters, guards it by what goes to it: by [`fire_of`](crate::push::Push::fire_of), whose event is asked with the
 //! page's state, or by the object's own topic, which the application stops pushing to when it takes the right away,
 //! with `end_session` for the connections open.
 //!
@@ -217,7 +217,7 @@
 //! it again, which asks anew; a token whose page is no longer mounted, as after a deploy that moved it, or whose
 //! parameters no longer fit the page's, is refused. A
 //! login or a logout, which renews the session, ends the old session's connections, as before. A push that
-//! [fires](crate::push::Push::fire) a topic sends an event of the page, which is asked as any.
+//! [fires](crate::push::Push::fire_of) a topic sends an event of the page, which is asked as any.
 //!
 //! # Checks of the page's object
 //!

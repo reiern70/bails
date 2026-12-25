@@ -5,7 +5,7 @@
 
 use axum::Router;
 use axum::http::StatusCode;
-use bails::push::{Audience, Push};
+use bails::push::{Push, TopicOf};
 use bails::{
     Answer, App, Button, Component, ComponentExt, Container, Download, Form, Label, Link, Mode, Page, PageContext,
     Result, TextField, lens, template,
@@ -13,7 +13,8 @@ use bails::{
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, saved};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 #[template("base_path.html")]
 struct BasePathView;
@@ -52,7 +53,7 @@ impl Page for ShopPage {
             user: Label::new(|shop: &Shop| shop.user.clone()).with_markup_id(),
             count: Label::new(|shop: &Shop| shop.count).with_markup_id(),
             heard: Label::new(|shop: &Shop| shop.heard)
-                .on_push("news", |shop: &mut Shop, cx, _data| {
+                .on_topic(NEWS, |shop: &mut Shop, cx, ()| {
                     shop.heard += 1;
                     cx.add("heard");
                 })
@@ -60,7 +61,7 @@ impl Page for ShopPage {
             post: Link::new(|shop: &mut Shop, cx| {
                 shop.count += 1;
                 cx.add("count");
-                cx.push(Audience::topic("news"), Push::new().fire("news", json!({})));
+                cx.push(NEWS, Push::new().fire_of(NEWS, &()).unwrap());
             })
             .with_markup_id(),
             again: Link::new(|_: &mut Shop, cx| cx.redirect::<ShopPage>(()).expect("the page is mounted"))

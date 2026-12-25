@@ -444,7 +444,7 @@ impl DataPage for JsonGridPage {
         .table(move |table| {
             users_grid::grid(table, &options)
                 .keep_columns(options.kept.columns())
-                .pushed_rows(progress::TOPIC)
+                .rows_topic(progress::TOPIC)
         })
         .actions_after("number")
         .row_action(JCARD_ACTION, DOWNLOAD, |_: &mut View, user: &User, cx| {
