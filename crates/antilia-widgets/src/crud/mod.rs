@@ -798,6 +798,23 @@ impl<R, F> CrudState<R, F> {
         F: Searched,
     {
         let reading = Reading::new().per_page(per_page);
+        self.rows_for_event_with(records, &reading, path, target, cx).await
+    }
+
+    /// The same as [`rows_for_event`](Self::rows_for_event), for a panel whose rows the page reads with `reading`, one
+    /// of its own as an [infinite](Reading::infinite) one, in place of [`rows`](Self::rows) (#1728).
+    pub async fn rows_for_event_with<P>(
+        &self,
+        records: &P,
+        reading: &Reading,
+        path: &str,
+        target: &ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> Result<Option<TableData<R>>>
+    where
+        P: Records<Row = R, Filter = F>,
+        F: Searched,
+    {
         let count = match needs(path, target, cx) {
             Needs::Nothing => None,
             Needs::Count => match self.listed() {
