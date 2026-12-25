@@ -150,22 +150,23 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
-      BAILS_CRUDIFIER_MYSQL_URL: mysql://root:root@127.0.0.1:33061/mysql
-      BAILS_CRUDIFIER_MARIADB_URL: mysql://root:root@127.0.0.1:33062/mysql
+      # Ports below 32768: from there on, Linux gives them to outgoing connections, so one may be taken as a job starts.
+      BAILS_CRUDIFIER_MYSQL_URL: mysql://root:root@127.0.0.1:13306/mysql
+      BAILS_CRUDIFIER_MARIADB_URL: mysql://root:root@127.0.0.1:13307/mysql
     services:
       mysql:
         image: mysql:8.4
         env:
           MYSQL_ROOT_PASSWORD: root
         ports:
-          - 33061:3306
+          - 13306:3306
         options: --health-cmd "mysqladmin ping -h 127.0.0.1" --health-interval 5s --health-timeout 5s --health-retries 20
       mariadb:
         image: mariadb:11.4
         env:
           MARIADB_ROOT_PASSWORD: root
         ports:
-          - 33062:3306
+          - 13307:3306
         options: --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v5
