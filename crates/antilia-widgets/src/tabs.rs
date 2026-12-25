@@ -695,7 +695,7 @@ impl TabsAt {
         if let Err(error) = child_id(key).and_then(|()| before.map_or(Ok(()), child_id)) {
             return cx.fail(error);
         }
-        cx.insert_inside(self.tabs.clone(), key, Some(PANELS), before);
+        cx.insert_named_inside(self.tabs.clone(), key, Some(PANELS), before);
         self.update_list(cx);
     }
 
@@ -704,7 +704,7 @@ impl TabsAt {
         if let Err(error) = child_id(key) {
             return cx.fail(error);
         }
-        cx.remove_inside(self.tabs.clone(), key);
+        cx.remove_named_inside(self.tabs.clone(), key);
         self.update_list(cx);
     }
 

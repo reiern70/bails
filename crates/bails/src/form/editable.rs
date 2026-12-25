@@ -294,7 +294,7 @@ where
             "click" if !open => {
                 self.open.write(state, true);
                 cx.add_self();
-                cx.focus(&own);
+                cx.focus_path(&own);
             }
             CANCEL_EVENT => {
                 self.open.write(state, false);

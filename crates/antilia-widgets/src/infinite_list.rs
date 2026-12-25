@@ -244,7 +244,7 @@ impl<S, R, L> InfiniteList<S, R, L> {
 pub fn reload(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized)) {
     let list = list.to_address();
     cx.add_named(list.clone());
-    cx.call_on(list, TOP_CALL, |id| vec![json!({ "id": id })]);
+    cx.call_on_named(list, TOP_CALL, |id| vec![json!({ "id": id })]);
 }
 
 /// Renders the entry of `key` of `list`, named by its path or its [`Handle`](bails::Handle) (#1377), again, alone, from
@@ -275,7 +275,7 @@ pub fn remove_entry(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized), 
 fn take_out(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized), key: &str) -> bool {
     let alone = is_segment(key);
     if alone {
-        cx.remove_inside(
+        cx.remove_named_inside(
             list.to_address(),
             format!("{ENTRIES_SEGMENT}{}{key}", ComponentPath::SEPARATOR),
         );
@@ -288,7 +288,7 @@ fn take_out(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized), key: &st
 /// Renders the status of `list` alone, and has the module put the entries left right by it.
 fn fit(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized)) {
     cx.add_named_inside(list.to_address(), END_SEGMENT);
-    cx.call_on(list.to_address(), FIT_CALL, |id| {
+    cx.call_on_named(list.to_address(), FIT_CALL, |id| {
         vec![json!({ "id": id, "fill": true })]
     });
 }
@@ -782,14 +782,14 @@ where
             if let Some(missing) = self.missing(data, event) {
                 for key in missing {
                     let separator = ComponentPath::SEPARATOR;
-                    cx.insert(
+                    cx.insert_path(
                         format!("{path}{separator}{ENTRIES_SEGMENT}{separator}{key}"),
                         path,
                         None,
                     );
                 }
                 cx.add_path_inside(path, END_SEGMENT);
-                cx.call_on(path, FIT_CALL, |id| vec![json!({ "id": id })]);
+                cx.call_on_path(path, FIT_CALL, |id| vec![json!({ "id": id })]);
                 return Ok(());
             }
             let more = data.has_more();

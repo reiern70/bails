@@ -1066,7 +1066,7 @@ where
             path.child(id)
                 .map_err(|error| Error::new(ErrorKind::Internal, error.to_string()))
         };
-        cx.insert(child(&key)?.as_str(), child(AREA)?.as_str(), None);
+        cx.insert_path(child(&key)?, child(AREA)?, None);
         cx.add_child(TASKBAR);
         self.changed(state, cx);
         Ok(())
@@ -2205,7 +2205,7 @@ impl DesktopAt {
     pub fn activate(&self, cx: &mut EventContext<'_>, desktop: &mut DesktopState, key: &str) {
         desktop.activate(key);
         let key = key.to_owned();
-        cx.call_on(self.desktop.clone(), ACTIVATE_CALL, move |id| {
+        cx.call_on_named(self.desktop.clone(), ACTIVATE_CALL, move |id| {
             vec![id.into(), key.as_str().into()]
         });
     }
@@ -2217,7 +2217,7 @@ impl DesktopAt {
         desktop.close(key);
         cx.add_named_inside(self.desktop.clone(), TASKBAR);
         let key = key.to_owned();
-        cx.call_on(self.desktop.clone(), CLOSE_CALL, move |id| {
+        cx.call_on_named(self.desktop.clone(), CLOSE_CALL, move |id| {
             vec![id.into(), key.as_str().into()]
         });
     }

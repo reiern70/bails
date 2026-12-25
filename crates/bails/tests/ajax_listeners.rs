@@ -313,7 +313,7 @@ async fn a_listener_moves_the_focus_where_the_page_has_the_component() {
         .mode(Mode::Development)
         .mount::<ListenedPage>("/listened")
         .mount::<UnlistenedPage>("/unlistened")
-        .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| cx.focus("add"))
+        .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| cx.focus_path("add"))
         .build();
     let mut tester = listened(app.clone()).await;
 

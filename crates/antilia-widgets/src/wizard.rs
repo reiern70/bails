@@ -876,7 +876,7 @@ fn add(cx: &mut EventContext<'_>, form: &ComponentPath, dialog: bool) {
 fn update(cx: &mut EventContext<'_>, form: &ComponentPath, dialog: bool) {
     add(cx, form, dialog);
     if let Ok(title) = form.child(TITLE) {
-        cx.focus(&title);
+        cx.focus_path(&title);
     }
 }
 

@@ -59,7 +59,7 @@ impl Page for BoardPage {
                     board.query.clear();
                     cx.add(&COUNT);
                     cx.add(&SEARCH);
-                    cx.focus("search:query");
+                    cx.focus_path("search:query");
                     cx.call("highlight", vec![json!("bails-count"), json!(300)]);
                     cx.call("scrollToTop", Vec::new());
                 })

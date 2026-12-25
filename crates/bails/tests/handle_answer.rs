@@ -17,6 +17,10 @@ static STATUS: Handle = Handle::new();
 /// What no page has.
 static ABSENT: Handle = Handle::new();
 
+/// Books that are put on the shelf.
+static BETA: Handle = Handle::new();
+static OMEGA: Handle = Handle::new();
+
 /// What each row has.
 static HEARS: Handle = Handle::new();
 
@@ -68,15 +72,15 @@ impl Page for AnswerPage {
             }),
             append: Link::new(move |board: &mut Board, cx| {
                 board.books.push("omega".into());
-                cx.insert("shelf:books:omega", &shelf, None);
+                cx.insert(&OMEGA, &shelf, None);
             }),
             shelve: Link::new(move |board: &mut Board, cx| {
                 board.books.insert(1, "beta".into());
-                cx.insert_before("shelf:books:beta", &shelf, &gamma);
+                cx.insert(&BETA, &shelf, Some(&gamma));
             }),
             shelve_nowhere: Link::new(|board: &mut Board, cx| {
                 board.books.push("omega".into());
-                cx.insert("shelf:books:omega", &ABSENT, None);
+                cx.insert(&OMEGA, &ABSENT, None);
             }),
             shelve_inside: Link::new(move |board: &mut Board, cx| {
                 board.books.insert(1, "beta".into());
@@ -84,7 +88,7 @@ impl Page for AnswerPage {
             }),
             append_inside: Link::new(|board: &mut Board, cx| {
                 board.books.push("omega".into());
-                cx.insert_inside("shelf", "books:omega", None, None);
+                cx.insert_path("shelf:books:omega", "shelf", None);
                 cx.add_beside("total");
             }),
             shelve_inside_nowhere: Link::new(|board: &mut Board, cx| {
@@ -104,10 +108,11 @@ impl Page for AnswerPage {
             shelf: Container::new(answer_view::Shelf {
                 books: board.books.iter().fold(RepeatingView::new(), |books, book| {
                     let label = Label::new(Constant(book.clone())).with_markup_id();
-                    if book == "gamma" {
-                        books.child(book.clone(), label.handle(gamma))
-                    } else {
-                        books.child(book.clone(), label)
+                    match book.as_str() {
+                        "beta" => books.child(book.clone(), label.handle(BETA)),
+                        "gamma" => books.child(book.clone(), label.handle(gamma)),
+                        "omega" => books.child(book.clone(), label.handle(OMEGA)),
+                        _ => books.child(book.clone(), label),
                     }
                 }),
             })

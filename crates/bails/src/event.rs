@@ -1389,39 +1389,48 @@ impl<'r> EventContext<'r> {
         self.for_messages.push((self.path.clone(), Box::new(messages)));
     }
 
-    /// [Adds](Self::add) the component at `path`, whose element the page may not have yet, as a component the
-    /// handler just made (#409): the browser puts it into the element of the component at `into`, before that of the
-    /// one at `before`, or at its end; one it has is replaced. `into` and `before` name elements whose ids are the
-    /// markup ids of their paths ([`ComponentPath::markup_id`]), which their components write, or the components
-    /// around them write for them. A malformed path is an error of kind [`Internal`](crate::ErrorKind::Internal)
-    /// when the answer is written.
+    /// [Adds](Self::add) the component that carries `component`, whose element the page may not have yet, as one the
+    /// handler just made (#409): the browser puts it into the element of the component that carries `into`, before that
+    /// of the one that carries `before`, or at its end; one it has is replaced.
     ///
-    /// A [`Handle`] in place of `path` or `into` names the component that carries it (#1374), as for
-    /// [`focus`](Self::focus): `cx.insert(format!("list:{key}"), &list, None)`. Every row of a list carries the same
-    /// handles, so a new row is named by its path. [`insert_before`](Self::insert_before) takes one in place of
-    /// `before` too.
-    pub fn insert(&mut self, path: impl Named, into: impl Named, before: Option<&str>) {
+    /// The elements are found by their [markup ids](ComponentPath::markup_id), which their components write, or the
+    /// components around them write for them. Every row of a list carries the same handles, so a new row is put in with
+    /// [`insert_inside`](Self::insert_inside).
+    pub fn insert(&mut self, component: &Handle, into: &Handle, before: Option<&Handle>) {
         self.place(
-            path.address().into(),
+            component.address().into(),
             into.address().into(),
             before.map(|before| before.address().into()),
         );
     }
 
-    /// [`insert`](Self::insert), before the element of the component `before` names, by its path or its [`Handle`]
-    /// (#1374).
-    pub fn insert_before(&mut self, path: impl Named, into: impl Named, before: impl Named) {
+    /// [`insert`](Self::insert) of the component at `inner` below the one that carries `component`, as the row of a list
+    /// of one's own, into the element of the one at `into` below it, or its own:
+    /// `cx.insert_inside(&orders, "rows:12", None, None)` (#1524). `before` is a path below `component` too.
+    pub fn insert_inside(
+        &mut self,
+        component: &Handle,
+        inner: impl AsRef<str>,
+        into: Option<&str>,
+        before: Option<&str>,
+    ) {
+        self.insert_named_inside(component, inner, into, before);
+    }
+
+    /// [`insert`](Self::insert) of the component at `path` into the element of the one at `into`, for the few places
+    /// that have only paths, as [`add_path`](Self::add_path) (#1784). A malformed path is an error of kind
+    /// [`Internal`](crate::ErrorKind::Internal) when the answer is written.
+    pub fn insert_path(&mut self, path: impl AsRef<str>, into: impl AsRef<str>, before: Option<&str>) {
         self.place(
-            path.address().into(),
-            into.address().into(),
-            Some(before.address().into()),
+            path.as_ref().address().into(),
+            into.as_ref().address().into(),
+            before.map(|before| before.address().into()),
         );
     }
 
-    /// [`insert`](Self::insert) of the component at `inner` below `component`, as the row of a list of one's own, into
-    /// the element of the one at `into` below it, or its own: `cx.insert_inside(&orders, "rows:12", None, None)`
-    /// (#1524). `before` is a path below `component` too.
-    pub fn insert_inside(
+    /// [`insert_inside`](Self::insert_inside) of the component a widget's caller named, by a handle or by a path.
+    #[doc(hidden)]
+    pub fn insert_named_inside(
         &mut self,
         component: impl Named,
         inner: impl AsRef<str>,
@@ -1454,36 +1463,52 @@ impl<'r> EventContext<'r> {
         }
     }
 
-    /// Takes the element of the component at `path` out of the page, once the state has lost it, without rendering what
-    /// is around it (#1393), and [keeps the page](Self::keep_page) (#10): Wicket's `AjaxListPanel.delete`. The element is
-    /// the one with the [markup id](ComponentPath::markup_id) of the path; one the page lacks is skipped.
+    /// Takes the element of the component that carries `component` out of the page, once the state has lost it, without
+    /// rendering what is around it (#1393), and [keeps the page](Self::keep_page) (#10): Wicket's
+    /// `AjaxListPanel.delete`. It is the one that carried it on the page the event came from: of several, those nearest
+    /// to the component whose event runs, as a row's own link means its row. An element the page lacks is skipped.
     ///
     /// ```
-    /// # use bails::EventContext;
+    /// # use bails::{EventContext, Handle};
     /// # struct Inbox { messages: Vec<u32> }
+    /// const MESSAGE: Handle = Handle::new();
+    ///
+    /// // In the link of the message's row, which carries the handle.
     /// fn delete(inbox: &mut Inbox, key: u32, cx: &mut EventContext<'_>) {
     ///     inbox.messages.retain(|message| *message != key);
-    ///     cx.remove(format!("messages:{key}"));
+    ///     cx.remove(&MESSAGE);
     /// }
     /// ```
-    ///
-    /// A [`Handle`] in place of the path names the component that carried it on the page the event came from: of
-    /// several, those nearest to the component whose event runs, as a row's own link means its row.
     ///
     /// - An answer that renders the component too, by itself or within another, keeps it.
     /// - One that is still in the state leaves the page until a render brings it back, which development warns of.
     /// - When a form refuses its input, the state goes back, so nothing leaves the page.
     /// - The focus moves on to what is beside the element when it was in it, unless [`focus`](Self::focus) moves it.
     ///
-    /// A malformed path, the page's root and a handle no component carried are errors of kind
-    /// [`Internal`](crate::ErrorKind::Internal) when the answer is written.
-    pub fn remove(&mut self, component: impl Named) {
+    /// The page's root and a handle no component carried are errors of kind [`Internal`](crate::ErrorKind::Internal)
+    /// when the answer is written.
+    pub fn remove(&mut self, component: &Handle) {
         self.removes(component.address(), None);
     }
 
     /// [Removes](Self::remove) the component at `inner` below `component`, as the row of a list of one's own:
     /// `cx.remove_inside(&orders, "rows:12")` (#1393).
-    pub fn remove_inside(&mut self, component: impl Named, inner: impl AsRef<str>) {
+    pub fn remove_inside(&mut self, component: &Handle, inner: impl AsRef<str>) {
+        self.remove_named_inside(component, inner);
+    }
+
+    /// [Removes](Self::remove) the component at `path`, for the few places that have only a path, as
+    /// [`add_path`](Self::add_path) (#1784): the element with the [markup id](ComponentPath::markup_id) of the path. A
+    /// malformed path and the page's root are errors of kind [`Internal`](crate::ErrorKind::Internal) when the answer is
+    /// written.
+    pub fn remove_path(&mut self, path: impl AsRef<str>) {
+        self.removes(path.as_ref().address(), None);
+    }
+
+    /// [Removes](Self::remove_inside) the component at `inner` below the one a widget's caller named, by a handle or by
+    /// a path.
+    #[doc(hidden)]
+    pub fn remove_named_inside(&mut self, component: impl Named, inner: impl AsRef<str>) {
         self.removes(component.address(), Some(inner.as_ref().to_owned()));
     }
 
@@ -1503,14 +1528,23 @@ impl<'r> EventContext<'r> {
         self.compression = Some(compression);
     }
 
-    /// Moves the focus to the element of the component at `path` once an Ajax answer is applied, and
-    /// [keeps the page](Self::keep_page) (#10). The focus stays where it is when the page does not show the
-    /// component. A path that is malformed or names no component is an error of kind
+    /// Moves the focus to the element of the component that carries `component` once an Ajax answer is applied, and
+    /// [keeps the page](Self::keep_page) (#10, #1373). The component is found as for [`add`](Self::add), but two equally
+    /// near are an error. The focus stays where it is when the page does not show the component.
+    pub fn focus(&mut self, component: &Handle) {
+        self.focus_named(component);
+    }
+
+    /// Moves the [focus](Self::focus) to the element of the component at `path`, for the few places that have only a
+    /// path, as [`add_path`](Self::add_path) (#1784). A path that is malformed or names no component is an error of kind
     /// [`Internal`](crate::ErrorKind::Internal) when the answer is written.
-    ///
-    /// A [`Handle`] in place of the path names the component that carries it (#1373), as for [`add`](Self::add); two
-    /// equally near are an error.
-    pub fn focus(&mut self, component: impl Named) {
+    pub fn focus_path(&mut self, path: impl AsRef<str>) {
+        self.focus_named(path.as_ref());
+    }
+
+    /// Moves the [focus](Self::focus) to the component a widget's caller named, by a handle or by a path.
+    #[doc(hidden)]
+    pub fn focus_named(&mut self, component: impl Named) {
         self.keep = true;
         match component.address() {
             Address::Path(path) => (self.focus, self.by_handle.focus) = (Some(path), None),
@@ -1518,7 +1552,7 @@ impl<'r> EventContext<'r> {
         }
     }
 
-    /// Has `visitor` visit the components below `from`, to [add](crate::AnswerVisit::add) some of them to the Ajax
+    /// Has `visitor` visit the components below the one that carries `from`, to [add](crate::AnswerVisit::add) some of them to the Ajax
     /// answer, as Wicket's `visitChildren` (#1378): each before those inside it, hidden ones too, in the order of the
     /// markup. Then the answer [keeps the page](Self::keep_page) (#10). See the [`visit`](crate::visit) module.
     ///
@@ -1535,21 +1569,34 @@ impl<'r> EventContext<'r> {
     /// # }
     /// ```
     ///
-    /// `from` is a [`Handle`], of which the nearest component that carries it is meant, as for [`add`](Self::add), or a
-    /// path: `""`, the page's root, visits the whole page, and `cx.path().clone()` what is inside this component.
+    /// The nearest component that carries `from` is meant, as for [`add`](Self::add).
+    /// [`visit_children_path`](Self::visit_children_path) visits the whole page.
     /// `visitor` sees the components the state builds once the handler, and those that hear what it announced, are
     /// done; so it runs later, owns what it needs, and gives nothing back to the handler. It runs as the Ajax answer
     /// is made, after the components added by the handler: not when the browser loads the page anew, as for an event
     /// without JavaScript or after a redirect.
     ///
-    /// No component at `from` is an error of kind [`Internal`](crate::ErrorKind::Internal) when the answer is written.
+    /// No component that carries `from` is an error of kind [`Internal`](crate::ErrorKind::Internal) when the answer is
+    /// written.
     pub fn visit_children(
         &mut self,
-        from: impl Named,
+        from: &Handle,
         visitor: impl FnMut(&Visited<'_>, &mut AnswerVisit<'_>) + Send + Sync + 'static,
     ) {
         self.keep = true;
         self.visits.push((from.address(), Box::new(visitor)));
+    }
+
+    /// [`visit_children`](Self::visit_children) of the component at `path` (#1784): `""`, the page's root, visits the
+    /// whole page, and `cx.path().clone()` what is inside the component whose event runs. No component at `path` is an
+    /// error of kind [`Internal`](crate::ErrorKind::Internal) when the answer is written.
+    pub fn visit_children_path(
+        &mut self,
+        path: impl AsRef<str>,
+        visitor: impl FnMut(&Visited<'_>, &mut AnswerVisit<'_>) + Send + Sync + 'static,
+    ) {
+        self.keep = true;
+        self.visits.push((path.as_ref().address(), Box::new(visitor)));
     }
 
     /// Calls the function the application registered with the JavaScript client under `name`
@@ -1583,6 +1630,28 @@ impl<'r> EventContext<'r> {
     /// for each. A handle no component carries is an error, as for [`add`](Self::add).
     pub fn call_on(
         &mut self,
+        component: &Handle,
+        name: impl Into<String>,
+        args: impl Fn(&str) -> Vec<serde_json::Value> + Send + Sync + 'static,
+    ) {
+        self.call_on_named(component, name, args);
+    }
+
+    /// [`call_on`](Self::call_on) with the id of the element of the component at `path`, for the few places that have
+    /// only a path, as [`add_path`](Self::add_path) (#1784).
+    pub fn call_on_path(
+        &mut self,
+        path: impl AsRef<str>,
+        name: impl Into<String>,
+        args: impl Fn(&str) -> Vec<serde_json::Value> + Send + Sync + 'static,
+    ) {
+        self.call_on_named(path.as_ref(), name, args);
+    }
+
+    /// [`call_on`](Self::call_on) for the component a widget's caller named, by a handle or by a path.
+    #[doc(hidden)]
+    pub fn call_on_named(
+        &mut self,
         component: impl Named,
         name: impl Into<String>,
         args: impl Fn(&str) -> Vec<serde_json::Value> + Send + Sync + 'static,
@@ -1594,6 +1663,18 @@ impl<'r> EventContext<'r> {
     /// [`add_inside`](Self::add_inside) adds it: `cx.call_on_inside(&orders, "rows:12", "flash", |id| vec![json!(id)])`
     /// (#1377).
     pub fn call_on_inside(
+        &mut self,
+        component: &Handle,
+        inner: impl AsRef<str>,
+        name: impl Into<String>,
+        args: impl Fn(&str) -> Vec<serde_json::Value> + Send + Sync + 'static,
+    ) {
+        self.call_on_named_inside(component, inner, name, args);
+    }
+
+    /// [`call_on_inside`](Self::call_on_inside) for the component a widget's caller named, by a handle or by a path.
+    #[doc(hidden)]
+    pub fn call_on_named_inside(
         &mut self,
         component: impl Named,
         inner: impl AsRef<str>,
@@ -2231,7 +2312,7 @@ impl<'r> EventContext<'r> {
             self.call(call.name, call.args);
         }
         if let Some(component) = queued.focus {
-            self.focus(component);
+            self.focus_named(component);
         }
     }
 

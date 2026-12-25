@@ -1318,7 +1318,7 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   A handle that nothing in the page carries fails the event too. An update of a component inside a closed `Dialog` is
   left out when the answer updates the dialog as well, and fails the event when it does not, as by its path.
   `current::target()`, the `RequestCycle`'s `AjaxRequestTarget` in a service, updates and focuses by a handle too, and
-  `cx.insert(path, &list, None)` puts a new row into the list that carries one (#1374).
+  `cx.insert_inside(&list, "rows:12", None, None)` puts a new row into the list that carries one (#1524).
   Whatever else takes a component in Wicket takes a handle in place of a path or an element's id: the functions of
   `antilia-widgets`, `state.edit.open(cx, &dialog)`, `table::reload(cx, &people)`, `tree::update_node(cx, &files, key)`
   (#1377), and a call of the page's script for the component's element, `cx.call_on(&chart, "redraw", |id| …)`, as
@@ -1477,7 +1477,7 @@ add(new AjaxLink<Void>("clear") {
 });
 ```
 
-In Bails the handler names where the visit starts by a handle, or a path, and the visitor says what it wants of each
+In Bails the handler names where the visit starts by a handle, and the visitor says what it wants of each
 component it is called with (#1378):
 
 ```rust
