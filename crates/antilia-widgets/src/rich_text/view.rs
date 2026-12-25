@@ -54,6 +54,14 @@ where
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let holds = markup
             .element()

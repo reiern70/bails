@@ -394,6 +394,14 @@ where
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if let Some((shared, row, number)) = self.rendered {
             return self
@@ -555,6 +563,14 @@ where
     }
 
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 
@@ -880,6 +896,14 @@ where
     }
 
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 

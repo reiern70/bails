@@ -55,6 +55,8 @@ pub fn records(pool: PgPool) -> Records {
         .key("actor_id")
         .without_version()
         .columns(["first_name", "last_name", "email"])
+        .constraint(bails::data::Constraint::Unique, "actor_email_idx", ["email"])
+        .constraint(bails::data::Constraint::Unique, "actor_name_key", ["last_name", "first_name"])
         .searched(["first_name", "last_name", "email"])
         .sort("actor_id", "actor_id")
         .sort("first_name", "first_name")

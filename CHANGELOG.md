@@ -104,6 +104,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   `Decorated` with a handle, and in place of `if own { label.handle(OWN) } else { label }` box both, or end each branch
   with what takes the component. A component of your own that holds others may say `handleless` and `is_handleless`, as
   `loadless`; without them it is walked as before.
+- **A list of widgets builds no rows to find a handle** (#1757): the components of `antilia-widgets` say `handleless`
+  as Bails' own do, a wrapper or a container as what it holds, and an `AntiliaTable` as the types of its component cells.
 - **`FileBacking` costs far less** (#1679): it keeps the versions of a page in one file, not one file each, so small
   pages take about a tenth of the CPU for a write, and a third of the disk. It writes the files of an older version anew when
   it opens; going back to 0.1.0 does not find the pages written since. `Queued` no longer writes a version forgotten
@@ -174,6 +176,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   50,000 cells more than they have, the editor takes the spans out of those that ask for too many, and keeps only the
   content of a table whose rows still fall too far short of its widest. The server keeps a `colspan` of 1,000 and
   a `rowspan` of 65,534 at most, as HTML does.
+- **Breaking: `Saved::Refused` holds a `Refusal`, why the storage refused a record** (#1762): the kind of `Constraint` and
+  the fields it is about, where the CRUD panel says so. A `CrudProvider` that knows neither gives
+  `Saved::Refused(Refusal::default())`, which reads as before; `Saved` is `Clone` but no longer `Copy`. `SqlCrud` finds the
+  kind, and the fields of the constraints named with `Table::constraint`, which Crudifier writes: an application it wrote
+  gets them with `cargo bails admin --update`.
 
 ## 0.1.0 (2026-12-23)
 

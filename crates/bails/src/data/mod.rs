@@ -106,7 +106,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Keyed, PageContext, Result};
 
-pub use crud::{CrudProvider, IdOf, Identifiable, Reference, Saved, Versioned, Written};
+pub use crud::{Constraint, CrudProvider, IdOf, Identifiable, Reference, Refusal, Saved, Versioned, Written};
 pub use facet::{FacetCount, Faceted};
 pub use filter::{Criterion, Filters, Searched};
 pub use group::{GroupedProvider, Grouping, Groups, Measure, Period};

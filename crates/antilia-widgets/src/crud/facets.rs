@@ -1003,6 +1003,14 @@ where
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         input::expect_element(markup, &["ul"], "the values of a facet")?;
         let facet = &self.facets[self.n];

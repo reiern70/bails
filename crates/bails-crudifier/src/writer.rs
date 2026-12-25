@@ -2453,6 +2453,7 @@ pub fn records(pool: {pool}) -> Records {{
             );
         }
     }
+    constraints(page, rs);
     searched_sorted_filtered(page, rs);
     rs.truncate(rs.trim_end().len());
     rs.push_str(";\n    SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)\n}\n");
@@ -2683,6 +2684,52 @@ fn yes_no_label(choice: &Option<bool>) -> String {{
 
 /// The lines of the CRUD panel of `page`, as the field `crud` of its view: of every row; or, with `scoped`, of the
 /// rows that refer to the row its page lists them of, whose form and filters leave that field out.
+/// The constraints of the table of `page` that a save may break, with their columns, and the fields of the columns
+/// named otherwise, so that the form says at them what the database refuses.
+fn constraints(page: &Page<'_>, rs: &mut String) {
+    for f in page.edited().filter(|f| f.ident != f.column.name) {
+        let _ = writeln!(rs, "        .field({}, {})", lit(&f.sql()), lit(f.ident));
+    }
+    let relation = page.relation;
+    let sqlite = page.engine == Engine::Sqlite;
+    let mut told: Vec<(&str, &str, &[String])> = Vec::new();
+    // SQLite tells the columns of a unique constraint itself, and nothing of a foreign key.
+    if !sqlite {
+        // Each partition has a primary key of its own, by another name.
+        let named = page.typed_key() && relation.kind == crate::model::RelationKind::Table;
+        let key = relation.primary_key.iter().filter(|_| named);
+        told.extend(key.chain(&relation.uniques).map(|k| ("Unique", &*k.name, &*k.columns)));
+        let keys = relation.foreign_keys.iter();
+        told.extend(keys.map(|f| ("Reference", &*f.name, &*f.columns)));
+    }
+    for check in &relation.checks {
+        told.push(("Check", &check.name, &check.columns));
+        // The reader numbers a check of SQLite without a name, which SQLite tells by its condition.
+        let condition = check
+            .definition
+            .strip_prefix("CHECK (")
+            .and_then(|c| c.strip_suffix(')'));
+        if let Some(condition) = condition.filter(|_| sqlite && check.name.starts_with("check_")) {
+            told.push(("Check", condition.trim(), &check.columns));
+        }
+    }
+    for (kind, name, columns) in told {
+        let columns: Vec<String> = columns
+            .iter()
+            .filter_map(|column| page.edited().find(|f| &f.column.name == column))
+            .map(|f| lit(&f.sql()))
+            .collect();
+        if !columns.is_empty() {
+            let _ = writeln!(
+                rs,
+                "        .constraint(bails::data::Constraint::{kind}, {}, [{}])",
+                lit(name),
+                columns.join(", ")
+            );
+        }
+    }
+}
+
 fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
     let record = &page.plan.type_name;
     let mut rs = String::from(

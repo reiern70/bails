@@ -285,6 +285,14 @@ where
         self.inner.is_loadless()
     }
 
+    fn handleless() -> bool {
+        <C as Component<S>>::handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        self.inner.is_handleless()
+    }
+
     fn carries(&self, handle: bails::Handle) -> bool {
         self.inner.carries(handle)
     }

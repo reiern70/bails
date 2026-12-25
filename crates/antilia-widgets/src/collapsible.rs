@@ -102,6 +102,14 @@ impl<S> Component<S> for Absent {
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
         Ok(())
     }
@@ -132,6 +140,14 @@ where
 
     fn is_loadless(&self) -> bool {
         <C as bails::Children<S>>::all_loadless()
+    }
+
+    fn handleless() -> bool {
+        <C as bails::Children<S>>::all_handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <C as bails::Children<S>>::all_handleless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
@@ -279,6 +295,14 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for CollapsibleActions<C> {
 
     fn is_loadless(&self) -> bool {
         <C as bails::Children<S>>::all_loadless()
+    }
+
+    fn handleless() -> bool {
+        <C as bails::Children<S>>::all_handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <C as bails::Children<S>>::all_handleless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {

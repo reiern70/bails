@@ -61,6 +61,8 @@ pub fn records(pool: PgPool) -> Records {
                 .read_as("bails_label_1")
                 .read_when(|_| crate::access::reads("/public/film")),
         )
+        .constraint(bails::data::Constraint::Reference, "rental_film_id_fkey", ["film_id"])
+        .constraint(bails::data::Constraint::Check, "rental_dates", ["rented_at", "returned_at"])
         .searched([])
         .sort("rental_id", "rental_id")
         .sort("film_id", "bails_label_1")

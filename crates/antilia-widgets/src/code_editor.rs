@@ -855,6 +855,14 @@ where
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn control_id(&self, id: String) -> String {
         format!("{id}-text")
     }

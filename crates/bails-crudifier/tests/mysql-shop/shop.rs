@@ -183,7 +183,7 @@ async fn a_film_is_added_with_its_numbers_edited_and_refused() {
     );
     // What the database checks, a rate and what a trigger raises, and a number too large, which the form refuses.
     for (title, field, value, told) in [
-        ("Rate", "fields:rental_rate", "-1", "The database refused this record"),
+        ("Rate", "fields:rental_rate", "-1", "The database does not accept this value"),
         ("Stars", "fields:stars", "1000", "aria-invalid"),
         ("refused", "fields:stars", "1", "The database refused this record"),
     ] {
@@ -201,6 +201,9 @@ async fn a_film_is_added_with_its_numbers_edited_and_refused() {
             .assert_status(StatusCode::OK)
             .assert_contains(told)
             .assert_not_contains("the shop refuses this title");
+        if title == "Rate" {
+            tester.assert_attribute("crud:edit:form:fields:rental_rate", "aria-invalid", "true");
+        }
         let there = format!("select title from film where title = '{title}'");
         assert!(texts(&pool, &there).await.is_empty(), "{title}");
     }

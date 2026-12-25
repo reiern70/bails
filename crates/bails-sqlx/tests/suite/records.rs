@@ -7,7 +7,7 @@ use std::sync::Arc;
 use bails::data::facet::FACET_ROWS;
 use bails::data::filter::{Criterion, Date, Filters, Number};
 use bails::data::group::{GroupedProvider, Grouping, Groups, Measure, Period};
-use bails::data::{CrudProvider, Faceted, Identifiable, Query, Saved, Sort, Written};
+use bails::data::{CrudProvider, Faceted, Identifiable, Query, Refusal, Saved, Sort, Written};
 use bails::{Answer, App, BoxFuture, Error, ErrorKind, Mode, PageContext, Resource, ResourceContext, Result};
 use bails_test::Tester;
 use http::StatusCode;
@@ -78,6 +78,13 @@ pub struct Op {
     pub rows: u64,
 }
 
+/// A refusal as the suite reads it: `Refused Unique text`.
+fn refused(refusal: &Refusal) -> String {
+    let constraint = refusal.constraint.map(|constraint| format!("{constraint:?}"));
+    let told = constraint.iter().chain(&refusal.fields).map(String::as_str);
+    std::iter::once("Refused").chain(told).collect::<Vec<_>>().join(" ")
+}
+
 /// Runs an operation on the records, whichever they are.
 pub trait Ops: Send + Sync {
     fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>>;
@@ -102,6 +109,7 @@ impl<T: CrudProvider<Row = Note, Filter = Filters> + Faceted + GroupedProvider> 
             let written = |written: Written| json!(format!("{written:?}"));
             let saved = |saved: Saved<i64>| match saved {
                 Saved::Inserted(id) => json!(id),
+                Saved::Refused(refusal) => json!(refused(&refusal)),
                 other => json!(format!("{other:?}")),
             };
             Ok(match op.op.as_str() {
@@ -733,24 +741,42 @@ pub async fn check_without_version(scoped: Arc<dyn Ops>) {
 
 /// Checks the writes the database refuses for their values (#1531), on `notes` without any, whose table refuses a rank
 /// below 0 by a `CHECK`, a text written twice by a `UNIQUE`, and the text `refused` by a trigger, and whose note of the
-/// text `kept` the row `reference` inserts refers to.
+/// text `kept` the row `reference` inserts refers to. The records name what the database does not: the constraints'
+/// columns.
 pub async fn check_refused(notes: Arc<dyn Ops>, reference: impl AsyncFnOnce(i64)) {
     let mut ana = tester(&notes, Some(1));
     let kept = run(&mut ana, insert("kept", 1)).await.as_i64().expect("a key");
     let other = run(&mut ana, insert("other", 1)).await.as_i64().expect("a key");
     reference(kept).await;
-    for (text, rank) in [("low", -1), ("kept", 1), ("refused", 1)] {
-        assert_eq!(run(&mut ana, insert(text, rank)).await, json!("Refused"), "{text}");
+    for (text, rank, told) in [
+        ("low", -1, "Refused Check rank"),
+        ("kept", 1, "Refused Unique text"),
+        ("refused", 1, "Refused"),
+    ] {
+        assert_eq!(run(&mut ana, insert(text, rank)).await, json!(told), "{text}");
     }
-    for (text, rank) in [("other", -1), ("kept", 1)] {
+    for (text, rank, told) in [("other", -1, "Refused Check rank"), ("kept", 1, "Refused Unique text")] {
         let update = Op {
             text: text.to_owned(),
             rank,
             ..keyed("update", other, 1)
         };
-        assert_eq!(run(&mut ana, update).await, json!("Refused"), "{text}");
+        assert_eq!(run(&mut ana, update).await, json!(told), "{text}");
     }
     assert_eq!(run(&mut ana, keyed("delete", kept, 1)).await, json!("Refused"));
     assert_eq!(run(&mut ana, op("count")).await, json!(2), "nothing was written");
     assert_eq!(run(&mut ana, keyed("delete", other, 1)).await, json!("Done"));
+}
+
+/// Checks a reference to no row, on `notes` whose rank refers to the row 1 of another table: refused as `told`.
+pub async fn check_reference(notes: Arc<dyn Ops>, told: &str) {
+    let mut ana = tester(&notes, Some(1));
+    let kept = run(&mut ana, insert("kept", 1)).await.as_i64().expect("a key");
+    assert_eq!(run(&mut ana, insert("lost", 2)).await, json!(told));
+    let update = Op {
+        text: "kept".to_owned(),
+        rank: 2,
+        ..keyed("update", kept, 1)
+    };
+    assert_eq!(run(&mut ana, update).await, json!(told));
 }

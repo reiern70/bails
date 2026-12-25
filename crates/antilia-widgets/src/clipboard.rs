@@ -151,6 +151,14 @@ where
         <C as bails::Children<S>>::all_loadless()
     }
 
+    fn handleless() -> bool {
+        <C as bails::Children<S>>::all_handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <C as bails::Children<S>>::all_handleless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let holds = markup
             .element()

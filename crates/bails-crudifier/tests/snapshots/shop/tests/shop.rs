@@ -250,6 +250,67 @@ async fn a_film_is_added_with_its_rating_and_amount() {
     );
 }
 
+/// Told at the fields of the constraint's columns, without the database's own text (#1762).
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn what_a_constraint_refuses_is_said_at_its_fields() {
+    let (mut tester, pool) = shop("crudifier_shop_refused").await;
+    let there = "select concat(last_name, ' ', first_name) from actor order by actor_id";
+    let actors = texts(&pool, there).await;
+    sqlx::raw_sql("insert into actor (first_name, last_name) values ('Sigourney', 'Once')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    tester
+        .start::<public::actor::Page>(public::actor::Opened::default())
+        .await;
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:first_name", "Sigourney")
+        .fill("fields:last_name", "Once")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("Another record already has a value that has to be unique")
+        .assert_not_contains("actor_name_key")
+        .assert_attribute("crud:edit:form:fields:first_name", "aria-invalid", "true")
+        .assert_attribute("crud:edit:form:fields:last_name", "aria-invalid", "true")
+        .assert_no_attribute("crud:edit:form:fields:email", "aria-invalid");
+    assert_eq!(texts(&pool, there).await.len(), actors.len() + 1);
+
+    tester
+        .start::<public::film::Page>(public::film::Opened::default())
+        .await;
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:title", "Rate")
+        .fill("fields:language_id", "1")
+        .fill("fields:rental_rate", "-1")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_contains("The database does not accept this value")
+        .assert_attribute("crud:edit:form:fields:rental_rate", "aria-invalid", "true");
+
+    tester
+        .start::<public::film_actor::Page>(public::film_actor::Opened::default())
+        .await;
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:actor_id", "1")
+        .fill("fields:film_id", "99")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_contains("The record this one refers to is not there")
+        .assert_attribute("crud:edit:form:fields:film_id", "aria-invalid", "true")
+        .assert_no_attribute("crud:edit:form:fields:actor_id", "aria-invalid");
+}
+
 #[tokio::test]
 #[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
 async fn a_film_actor_is_added_at_the_key_the_user_writes_and_deleted_by_it() {

@@ -261,8 +261,13 @@ type RowsFn<S, R> = dyn for<'s> Fn(&'s S) -> &'s TableData<R> + Send + Sync;
 /// What builds the component of a cell from its row ([`AntiliaTable::component_cells`]).
 type CellFn<S, R> = dyn Fn(&R) -> Box<dyn Component<S>> + Send + Sync;
 
-/// The columns whose cells are components, with what builds them.
-type CellComponents<S, R> = Vec<(Cow<'static, str>, Box<CellFn<S, R>>)>;
+/// A column whose cells are components.
+struct CellComponents<S, R> {
+    column: Cow<'static, str>,
+    build: Box<CellFn<S, R>>,
+    /// Whether the type of the components is [handleless](Component::handleless).
+    handleless: bool,
+}
 
 /// The segment of the paths of the components of the cells, `<table>:rows:<key>:<column>`.
 pub(crate) const ROWS_SEGMENT: &str = "rows";
@@ -1050,7 +1055,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     arranging: Arranging,
     exports: Vec<Exporting<R, F>>,
     pushed: Option<Topic>,
-    components: CellComponents<S, R>,
+    components: Vec<CellComponents<S, R>>,
     search: Option<Box<dyn Component<S>>>,
     search_after_actions: bool,
     toolbars: Vec<PageToolbar<S>>,
@@ -1613,11 +1618,12 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         K: Component<S> + 'static,
     {
         let column = column.into();
-        self.components.retain(|(id, _)| *id != column);
-        self.components.push((
+        self.components.retain(|cells| cells.column != column);
+        self.components.push(CellComponents {
             column,
-            Box::new(move |row: &R| -> Box<dyn Component<S>> { Box::new(build(row)) }),
-        ));
+            build: Box::new(move |row: &R| -> Box<dyn Component<S>> { Box::new(build(row)) }),
+            handleless: K::handleless(),
+        });
         self
     }
 
@@ -1625,8 +1631,8 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     fn component_of(&self, column: &str) -> Option<&CellFn<S, R>> {
         self.components
             .iter()
-            .find(|(id, _)| id == column)
-            .map(|(_, build)| build.as_ref())
+            .find(|cells| cells.column == column)
+            .map(|cells| cells.build.as_ref())
     }
 
     /// The table's state in `state`; an internal error when the lens points at nothing.
@@ -1943,7 +1949,7 @@ where
         let columns = self
             .components
             .iter()
-            .map(|(column, _)| ("component_cells", column.as_ref()));
+            .map(|cells| ("component_cells", cells.column.as_ref()));
         for (call, column) in columns.chain(after.map(|after| ("actions_after", after))) {
             if !cells
                 .iter()
@@ -4143,6 +4149,14 @@ impl<S> Component<S> for Via<'_, S> {
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         cx.render_child(self.id, self.inner, markup, state)
     }
@@ -4247,8 +4261,8 @@ where
         _state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
-        for (id, build) in &self.table.components {
-            visit(id, Child::owned(build(&self.row), cell_markup()))?;
+        for cells in &self.table.components {
+            visit(&cells.column, Child::owned((cells.build)(&self.row), cell_markup()))?;
         }
         Ok(())
     }
@@ -4403,6 +4417,12 @@ where
     /// Its search loads nothing; the components of its cells, built for each row, may.
     fn is_loadless(&self) -> bool {
         self.components.is_empty() && self.toolbars.iter().all(|toolbar| toolbar.component.is_loadless())
+    }
+
+    /// Its search carries none; the types of the components of its cells say whether they may.
+    fn is_handleless(&self) -> bool {
+        self.components.iter().all(|cells| cells.handleless)
+            && self.toolbars.iter().all(|toolbar| toolbar.component.is_handleless())
     }
 
     /// The table renders itself again when its rows sort or turn (#140).

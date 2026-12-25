@@ -378,6 +378,14 @@ impl<S, L: Lens<S, Target = Slowdown>> Component<S> for Dot<L> {
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let slowdown = self.0.get(state).copied().unwrap_or_default();
         let mut parts = Vec::new();

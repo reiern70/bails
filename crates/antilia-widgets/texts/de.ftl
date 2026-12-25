@@ -332,6 +332,11 @@ antilia-crud-changed = Jemand anderes hat diesen Datensatz geändert, seit Sie i
 antilia-crud-delete-changed = Jemand anderes hat diesen Datensatz geändert, seit Sie ihn löschen wollten; er wurde nicht gelöscht.
 antilia-crud-taken = Ein anderer Datensatz hat diesen Schlüssel bereits; er wurde nicht hinzugefügt.
 antilia-crud-refused = Die Datenbank hat diesen Datensatz abgelehnt; er wurde nicht gespeichert. Prüfen Sie seine Werte und versuchen Sie es erneut.
+# What the database refused, by the kind of constraint: at the fields it is about, or above the form.
+antilia-crud-refused-unique = Ein anderer Datensatz hat bereits einen Wert, der eindeutig sein muss; dieser Datensatz wurde nicht gespeichert.
+antilia-crud-refused-reference = Der Datensatz, auf den dieser verweist, ist nicht vorhanden; er wurde nicht gespeichert. Wählen Sie einen anderen.
+antilia-crud-refused-check = Die Datenbank nimmt diesen Wert nicht an; der Datensatz wurde nicht gespeichert. Prüfen Sie ihn und versuchen Sie es erneut.
+antilia-crud-refused-required = Ein Wert, den die Datenbank braucht, fehlt; der Datensatz wurde nicht gespeichert.
 antilia-crud-delete-refused = Die Datenbank hat das Löschen dieses Datensatzes abgelehnt; er wurde nicht gelöscht. Möglicherweise verweisen noch andere Datensätze auf ihn.
 # A row that is no longer in the list: deleted since, or a key the list did not show.
 antilia-crud-gone = Dieser Datensatz ist nicht mehr in der Liste. Die Liste wurde neu geladen.

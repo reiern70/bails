@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use antilia_widgets::crud::{Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION};
 use antilia_widgets::table::{ACTION_EVENT, Column, TableData};
 use antilia_widgets::{Notifications, WidgetTextsExt, WidgetsExt, fields};
-use bails::data::{CrudProvider, DataProvider, Identifiable, InRequest, Query, Saved, Versioned, Written};
+use bails::data::{
+    Constraint, CrudProvider, DataProvider, Identifiable, InRequest, Query, Refusal, Saved, Versioned, Written,
+};
 use bails::table::TableTextsExt;
 use bails::{
     App, Component, Container, DataPage, InState, Loaded, Mode, PageContext, Result, TextField, Texts, lens, template,
@@ -30,6 +32,15 @@ impl Identifiable for Code {
 
 /// The name of a code the records refuse; they refuse every delete.
 const REFUSED: &str = "refused";
+
+/// The names the records refuse for a constraint: about the name for the code `EUR`, and else about a field the form
+/// does not have.
+const BROKEN: [(&str, Constraint); 4] = [
+    ("same", Constraint::Unique),
+    ("lost", Constraint::Reference),
+    ("wrong", Constraint::Check),
+    ("none", Constraint::Required),
+];
 
 /// Codes keyed by what the user wrote, each with its version: a save without a version inserts at the key written.
 #[derive(Clone, Default)]
@@ -71,7 +82,20 @@ impl CrudProvider for Codes {
 
     async fn save(&self, record: &Code, version: Option<u64>, _: &PageContext<'_>) -> Result<Saved<String>> {
         if record.name == REFUSED {
-            return Ok(Saved::Refused);
+            return Ok(Saved::Refused(Refusal::default()));
+        }
+        for (name, constraint) in BROKEN {
+            if record.name == name {
+                let fields = vec!["name".to_owned(), "hidden".to_owned()];
+                return Ok(Saved::Refused(Refusal {
+                    constraint: Some(constraint),
+                    fields: if record.code == "EUR" {
+                        fields
+                    } else {
+                        vec!["hidden".to_owned()]
+                    },
+                }));
+            }
         }
         let mut held = self.0.lock().unwrap();
         let found = held.iter_mut().find(|held| held.record.code == record.code);
@@ -265,6 +289,38 @@ async fn a_record_refused_keeps_the_dialog_open_with_a_message() {
         .submit_with("save")
         .await;
     assert_eq!(codes.all().len(), 2, "the dialog saves it once its values are taken");
+}
+
+/// A constraint the values break is told at the fields it is about, or above the form (#1762).
+#[tokio::test]
+async fn a_record_that_breaks_a_constraint_says_so_at_its_fields() {
+    let told = [
+        "Another record already has a value that has to be unique",
+        "The record this one refers to is not there",
+        "The database does not accept this value",
+        "A value the database needs is missing",
+    ];
+    for ((name, _), told) in BROKEN.into_iter().zip(told) {
+        for (code, at_field) in [("EUR", true), ("USD", false)] {
+            let (mut tester, codes) = book().await;
+            tester.click("codes:toolbar:new").await;
+            tester
+                .form(FORM)
+                .fill("fields:code", code)
+                .fill("fields:name", name)
+                .submit_with("save")
+                .await;
+            tester.assert_status(StatusCode::OK).assert_contains(told);
+            tester.assert_no_attribute(&format!("{FORM}:fields:code"), "aria-invalid");
+            let field = format!("{FORM}:fields:name");
+            if at_field {
+                tester.assert_attribute(&field, "aria-invalid", "true");
+            } else {
+                tester.assert_no_attribute(&field, "aria-invalid");
+            }
+            assert_eq!(codes.all().len(), 1, "nothing is added");
+        }
+    }
 }
 
 #[tokio::test]
