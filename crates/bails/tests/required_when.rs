@@ -2,11 +2,13 @@
 
 use bails::form::{FeedbackPanel, ValidationError};
 use bails::{
-    App, Button, CheckBox, Component, ComponentExt, DropDownChoice, FieldPanel, Form, Label, Mode, Page, PageContext,
-    Result, TextField, lens, template,
+    App, Button, CheckBox, Component, ComponentExt, DropDownChoice, FieldPanel, Form, Handle, Label, Mode, Page,
+    PageContext, Result, TextField, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const SAVED: Handle = Handle::new();
 
 #[template("templates/required_when.html")]
 struct CustomerView;
@@ -44,7 +46,7 @@ impl Page for CustomerPage {
         let company = |customer: &Customer| customer.company;
         Box::new(CustomerView {
             messages: FeedbackPanel::new(),
-            saved: Label::new(|customer: &Customer| format!("{} {}", customer.saved, customer.tax)).with_markup_id(),
+            saved: Label::new(|customer: &Customer| format!("{} {}", customer.saved, customer.tax)).handle(SAVED),
             form: Form::new(customer_view::Form {
                 name: TextField::new(lens!(Customer => name)).required(),
                 tax: TextField::new(lens!(Customer => tax))
@@ -56,7 +58,7 @@ impl Page for CustomerPage {
                         }
                     })
                     .required_when(company)
-                    .on_update("change", |_: &mut Customer, cx| cx.add("saved")),
+                    .on_update("change", |_: &mut Customer, cx| cx.add(&SAVED)),
                 country: DropDownChoice::new(lens!(Customer => country), |_: &Customer| {
                     ["", "es", "pa"].map(str::to_owned).to_vec()
                 })

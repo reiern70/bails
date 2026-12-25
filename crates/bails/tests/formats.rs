@@ -5,13 +5,16 @@
 
 use bails::format::{DateStyle, DateTime, Number, TimeStyle};
 use bails::{
-    App, Args, Component, ComponentExt, Container, Label, Language, Link, Mode, Page, PageContext, Result, Texts,
+    App, Args, Component, ComponentExt, Container, Handle, Label, Language, Link, Mode, Page, PageContext, Result,
+    Texts,
 };
 use bails_test::{StatusCode, Tester};
 use chrono::{NaiveDate, NaiveDateTime};
 use http::header::ACCEPT_LANGUAGE;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+
+const SAID: Handle = Handle::new();
 
 fn texts() -> Texts {
     Texts::builder()
@@ -73,11 +76,11 @@ impl Page for OrderPage {
             pickup: Container::empty().set_attribute("title", |order: &Order| {
                 DateTime::from(order.pickup).time_style(TimeStyle::Short)
             }),
-            said: Label::new(|order: &Order| order.said.clone()).with_markup_id(),
+            said: Label::new(|order: &Order| order.said.clone()).handle(SAID),
             say: Link::new(|order: &mut Order, cx| {
                 let total = Number::from(order.total).format(cx.locale()).expect("a decimal writes");
                 order.said = format!("{} {total}", cx.locale());
-                cx.add("said");
+                cx.add(&SAID);
             }),
             panama: Link::new(|_: &mut Order, cx| cx.set_language(Language::parse("es-PA"))),
         })

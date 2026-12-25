@@ -12,6 +12,8 @@ use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
+const SPLITS: Handle = Handle::new();
+
 const EDITOR: Handle = Handle::new();
 
 /// What no component carries.
@@ -48,7 +50,7 @@ impl Page for SplitsPage {
                 .stack_below(760)
                 .on_split(|layout: &mut Layout, _, cx| {
                     layout.splits += 1;
-                    cx.add("splits");
+                    cx.add(&SPLITS);
                 })
                 .with_children(splits_view::Editor {
                     first: Container::empty(),
@@ -70,7 +72,7 @@ impl Page for SplitsPage {
                     first: Container::empty(),
                     second: Container::empty(),
                 }),
-            splits: Label::new(|layout: &Layout| layout.splits.to_string()).with_markup_id(),
+            splits: Label::new(|layout: &Layout| layout.splits.to_string()).handle(SPLITS),
             toggle: Link::new(|layout: &mut Layout, cx: &mut EventContext<'_>| {
                 let shown = layout.editor.collapsed != Some(SplitPane::Second);
                 layout.editor.collapsed = shown.then_some(SplitPane::Second);

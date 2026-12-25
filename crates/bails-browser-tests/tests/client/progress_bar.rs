@@ -7,12 +7,14 @@ use std::time::Duration;
 use antilia_widgets::{ProgressBar, ProgressOptions, WidgetsExt};
 use axum::Router;
 use bails::ajax::Timer;
-use bails::{App, Component, ComponentExt, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Handle, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server};
 use serde::{Deserialize, Serialize};
 
 use crate::markup_contract;
+
+const UPLOAD: Handle = Handle::new();
 
 #[template("progress_bar_page.html")]
 struct UploadView;
@@ -35,12 +37,12 @@ impl Page for UploadPage {
     fn build(_upload: &Upload) -> Box<dyn Component<Upload>> {
         Box::new(UploadView {
             upload: ProgressBar::of(|upload: &Upload| Some(upload.done))
-                .with_markup_id()
+                .handle(UPLOAD)
                 .on_timer(
                     Timer::every(Duration::from_millis(200)).when(|upload: &Upload| upload.done < 100.0),
                     |upload: &mut Upload, cx| {
                         upload.done += 20.0;
-                        cx.add("upload");
+                        cx.add(&UPLOAD);
                     },
                 ),
             paid: ProgressBar::new(|_: &Upload| ProgressOptions::new(Some(60.0)).still()).with_markup_id(),

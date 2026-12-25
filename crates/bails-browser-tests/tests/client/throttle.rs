@@ -7,10 +7,12 @@ use antilia_widgets::{ThrottleButton, ThrottlePanel, ThrottleState, WidgetTextsE
 use axum::Router;
 use bails::slowdown::{EXEMPT_PARAM, Slowdown};
 use bails::text::Texts;
-use bails::{App, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, lens, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Result, lens, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, by_id, by_path};
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
 
 #[template("throttle_page.html")]
 struct LabView;
@@ -40,10 +42,10 @@ impl Page for LabPage {
         Box::new(LabView {
             throttle: ThrottleButton::new(lens!(Lab => throttle)),
             panel: ThrottlePanel::new(lens!(Lab => panel)),
-            count: Label::new(|lab: &Lab| lab.count).with_markup_id(),
+            count: Label::new(|lab: &Lab| lab.count).handle(COUNT),
             count_up: Link::new(|lab: &mut Lab, cx| {
                 lab.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
         })
     }

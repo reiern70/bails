@@ -7,11 +7,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use bails::ajax::AjaxAttributes;
 use bails::form::UploadedFile;
 use bails::{
-    App, Button, Component, ComponentExt, FileField, Form, Label, Mode, Page, PageContext, Result, UploadProgress,
-    lens, template,
+    App, Button, Component, ComponentExt, FileField, Form, Handle, Label, Mode, Page, PageContext, Result,
+    UploadProgress, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const BUMPS_HANDLE: Handle = Handle::new();
+const SAID: Handle = Handle::new();
 
 /// How many times the page's counter was bumped by its calls beside the upload, kept out of the page's state.
 static BUMPS: AtomicUsize = AtomicUsize::new(0);
@@ -37,7 +40,7 @@ impl Page for UploadPage {
 
     fn build(_state: &Upload) -> Box<dyn Component<Upload>> {
         Box::new(UploadActionsView {
-            said: Label::new(|upload: &Upload| upload.said.clone()).with_markup_id(),
+            said: Label::new(|upload: &Upload| upload.said.clone()).handle(SAID),
             form: Form::new(upload_actions_view::Form {
                 photo: FileField::new(lens!(Upload => photo)),
                 sent: UploadProgress::new(),
@@ -47,26 +50,26 @@ impl Page for UploadPage {
                         .as_ref()
                         .map(|photo| photo.file_name().to_owned())
                         .unwrap_or_default();
-                    cx.add("said");
+                    cx.add(&SAID);
                 }),
                 cancel: Label::new(|_: &Upload| "Cancel".to_owned())
                     .on("click", |upload: &mut Upload, cx| {
                         upload.said = "cancelled".to_owned();
-                        cx.add("said");
+                        cx.add(&SAID);
                     })
                     .ajax_attributes("click", AjaxAttributes::new().cancels_upload()),
             }),
             star: Label::new(|_: &Upload| "Star".to_owned())
                 .on("click", |upload: &mut Upload, cx| {
                     upload.said = "starred".to_owned();
-                    cx.add("said");
+                    cx.add(&SAID);
                 })
                 .ajax_attributes("click", AjaxAttributes::new().beside_upload()),
-            bumps: Label::new(|_: &Upload| BUMPS.load(Ordering::SeqCst).to_string()).with_markup_id(),
+            bumps: Label::new(|_: &Upload| BUMPS.load(Ordering::SeqCst).to_string()).handle(BUMPS_HANDLE),
             bump: Label::new(|_: &Upload| "Bump".to_owned())
                 .on("click", |_: &mut Upload, cx| {
                     BUMPS.fetch_add(1, Ordering::SeqCst);
-                    cx.add("bumps");
+                    cx.add(&BUMPS_HANDLE);
                 })
                 .ajax_attributes("click", AjaxAttributes::new().beside_upload()),
         })

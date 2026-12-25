@@ -9,9 +9,9 @@ use std::time::Duration;
 use bails::cookie::Cookie;
 use bails::lifecycle::{MappedUrl, PageInfo, PageListener, PageStart, Rendered, RequestInfo, RequestListener};
 use bails::{
-    App, AppBuilder, BoxFuture, Component, ComponentExt, DataPage, Error, ErrorKind, Label, Link, Loaded, MemoryStore,
-    Mode, Page, PageContext, RenderKey, Result, SessionId, Spend, StateKey, StateStore, StateToken, StoredState, Texts,
-    template,
+    App, AppBuilder, BoxFuture, Component, ComponentExt, DataPage, Error, ErrorKind, Handle, Label, Link, Loaded,
+    MemoryStore, Mode, Page, PageContext, RenderKey, Result, SessionId, Spend, StateKey, StateStore, StateToken,
+    StoredState, Texts, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
@@ -20,6 +20,8 @@ use http::{Method, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const COUNT: Handle = Handle::new();
 
 /// What the session keeps: whether the visitor saw an order.
 #[derive(Default, Serialize, Deserialize)]
@@ -176,12 +178,12 @@ impl DataPage for OrderPage {
     fn build(_page: &Loaded<Order, ()>) -> Box<dyn Component<Loaded<Order, ()>>> {
         Box::new(OrderView {
             id: Label::new(|page: &Loaded<Order, ()>| page.id),
-            count: Label::new(|page: &Loaded<Order, ()>| page.count).with_markup_id(),
+            count: Label::new(|page: &Loaded<Order, ()>| page.count).handle(COUNT),
             add: Link::new(|page: &mut Loaded<Order, ()>, _cx| page.count += 1),
             keep: Link::new(|page: &mut Loaded<Order, ()>, cx| {
                 page.count += 1;
                 cx.keep_page();
-                cx.add("count");
+                cx.add(&COUNT);
             }),
         })
     }

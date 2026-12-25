@@ -1,11 +1,18 @@
 //! The classes a field's state gives the labels that name it with `bails:for` (#1158).
 
 use bails::{
-    App, Button, Component, ComponentExt, Container, Form, Label, Link, Mode, Page, PageContext, Result, TextField,
-    lens, template,
+    App, Button, Component, ComponentExt, Container, Form, Handle, Label, Link, Mode, Page, PageContext, Result,
+    TextField, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const EMAIL: Handle = Handle::new();
+const FREE: Handle = Handle::new();
+const NAME: Handle = Handle::new();
+const PHONE: Handle = Handle::new();
+const STAY: Handle = Handle::new();
+const VAT: Handle = Handle::new();
 
 #[template("templates/label_classes.html")]
 struct GuestView;
@@ -35,28 +42,28 @@ impl Page for GuestPage {
         let company = |guest: &Guest| guest.company;
         Box::new(GuestView {
             form: Form::new(guest_view::Form {
-                name: TextField::new(lens!(Guest => name)).required(),
+                name: TextField::new(lens!(Guest => name)).required().handle(NAME),
                 caption: Label::new(|_: &Guest| "Email"),
-                email: TextField::new(lens!(Guest => email)).required(),
-                phone: TextField::new(lens!(Guest => phone)).required(),
-                vat: TextField::new(lens!(Guest => vat)).required_when(company),
-                free: TextField::new(lens!(Guest => free)).enabled_when(company),
+                email: TextField::new(lens!(Guest => email)).required().handle(EMAIL),
+                phone: TextField::new(lens!(Guest => phone)).required().handle(PHONE),
+                vat: TextField::new(lens!(Guest => vat)).required_when(company).handle(VAT),
+                free: TextField::new(lens!(Guest => free)).enabled_when(company).handle(FREE),
                 stay: Container::new(guest_view::form::Stay {
                     from: TextField::new(lens!(Guest => from)),
                 })
                 .enabled_when(company)
-                .with_markup_id(),
+                .handle(STAY),
                 save: Button::new(|_: &mut Guest, _| {}),
             })
             .on_error(|_: &mut Guest, cx| {
-                for field in ["name", "email", "phone"] {
-                    cx.add(format!("form:{field}"));
+                for field in [&NAME, &EMAIL, &PHONE] {
+                    cx.add(field);
                 }
             }),
             check: Link::new(|guest: &mut Guest, cx| {
                 guest.company = true;
-                for field in ["vat", "free", "stay"] {
-                    cx.add(format!("form:{field}"));
+                for field in [&VAT, &FREE, &STAY] {
+                    cx.add(field);
                 }
             }),
         })

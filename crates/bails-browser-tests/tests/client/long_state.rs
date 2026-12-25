@@ -3,7 +3,7 @@
 
 use axum::Router;
 use bails::{
-    Answer, App, Component, ComponentExt, Label, LazyPanel, Link, Markup, Mode, Page, PageContext, Params,
+    Answer, App, Component, ComponentExt, Handle, Label, LazyPanel, Link, Markup, Mode, Page, PageContext, Params,
     RenderContext, Result, SealedStore, SealingKey, template,
 };
 use bails_axum::RouterExt;
@@ -11,6 +11,8 @@ use bails_browser_tests::{Browser, Server, by_path};
 use serde::{Deserialize, Serialize};
 
 use crate::no_client::{open, text_of, without_client};
+
+const COUNT: Handle = Handle::new();
 
 #[template("long_state.html")]
 struct LongView;
@@ -47,10 +49,10 @@ impl Page for LongPage {
 
     fn build(_long: &Long) -> Box<dyn Component<Long>> {
         Box::new(LongView {
-            count: Label::new(|long: &Long| long.count).with_markup_id(),
+            count: Label::new(|long: &Long| long.count).handle(COUNT),
             more: Link::new(|long: &mut Long, cx| {
                 long.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             other: Link::new(|long: &mut Long, _cx| long.count += 10),
             file: File.with_resource("count", |_: &Params, long: &mut Long, _cx| {

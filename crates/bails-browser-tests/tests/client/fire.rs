@@ -4,12 +4,14 @@
 
 use axum::Router;
 use bails::{
-    App, BoxFuture, Children, Component, ComponentExt, Error, ErrorKind, Event, EventContext, Label, Markup, Mode,
-    Page, PageContext, RenderContext, Result, lens, template,
+    App, BoxFuture, Children, Component, ComponentExt, Error, ErrorKind, Event, EventContext, Handle, Label, Markup,
+    Mode, Page, PageContext, RenderContext, Result, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab};
 use serde::{Deserialize, Serialize};
+
+const GREETED: Handle = Handle::new();
 
 #[template("fire.html")]
 struct FireView;
@@ -41,7 +43,7 @@ impl Component<Greetings> for Board {
             [] => Err(Error::new(ErrorKind::BadRequest, "no name")),
             names => {
                 greetings.greeted = Some(format!("Hello, {}", names.join(" and ")));
-                cx.add("greeted");
+                cx.add(&GREETED);
                 Ok(())
             }
         };
@@ -62,7 +64,7 @@ impl Page for FirePage {
     fn build(_greetings: &Greetings) -> Box<dyn Component<Greetings>> {
         Box::new(FireView {
             board: Board.with_markup_id(),
-            greeted: Label::new(lens!(Greetings => greeted?)).with_markup_id(),
+            greeted: Label::new(lens!(Greetings => greeted?)).handle(GREETED),
             off: Board.enabled_when(|_: &Greetings| false).with_markup_id(),
         })
     }

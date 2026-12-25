@@ -6,11 +6,13 @@ use std::collections::BTreeSet;
 
 use bails::form::{FeedbackPanel, LabelPosition};
 use bails::{
-    App, Button, CheckBoxMultipleChoice, Component, ComponentExt, Form, Label, Mode, Page, PageContext, RadioChoice,
-    Result, lens, template,
+    App, Button, CheckBoxMultipleChoice, Component, ComponentExt, Form, Handle, Label, Mode, Page, PageContext,
+    RadioChoice, Result, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const SUMMARY: Handle = Handle::new();
 
 #[template("templates/choices.html")]
 struct ChoicesView;
@@ -53,7 +55,7 @@ impl Page for ChoicesPage {
             summary: Label::new(|order: &Order| {
                 format!("{} {:?} {:?} {}", order.size, order.toppings, order.sauces, order.saved)
             })
-            .with_markup_id(),
+            .handle(SUMMARY),
             order: Form::new(choices_view::Order {
                 size: RadioChoice::new(lens!(Order => size), |_: &Order| strings(&["S", "M", "L"])).required(),
                 toppings: CheckBoxMultipleChoice::new(lens!(Order => toppings), |_: &Order| {
@@ -61,7 +63,7 @@ impl Page for ChoicesPage {
                 })
                 .required()
                 .label_position(LabelPosition::WrapBefore)
-                .on_update("change", |_: &mut Order, cx| cx.add("summary")),
+                .on_update("change", |_: &mut Order, cx| cx.add(&SUMMARY)),
                 sauces: CheckBoxMultipleChoice::new(lens!(Order => sauces), |_: &Order| {
                     vec![Sauce::Pesto, Sauce::Salt]
                 })

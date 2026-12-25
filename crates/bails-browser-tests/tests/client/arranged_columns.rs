@@ -7,12 +7,17 @@ use antilia_widgets::{ArrangedColumns, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::text::Texts;
 use bails::{
-    App, Component, ComponentExt, Container, Label, Markup, Mode, Page, PageContext, RenderContext, Result, lens,
-    template,
+    App, Component, ComponentExt, Container, Handle, Label, Markup, Mode, Page, PageContext, RenderContext, Result,
+    lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab};
 use serde::{Deserialize, Serialize};
+
+const FILL: Handle = Handle::new();
+const FIT: Handle = Handle::new();
+const FREE: Handle = Handle::new();
+const TOLD: Handle = Handle::new();
 
 #[template("arranged_columns.html")]
 struct CitiesView;
@@ -83,22 +88,23 @@ impl Page for CitiesPage {
                 .min_width(40)
                 .movable()
                 .fixed(["river"])
-                .on_resize(|_: &mut State, cx| cx.add("told")),
+                .on_resize(|_: &mut State, cx| cx.add(&TOLD))
+                .handle(FREE),
             fit: ArrangedColumns::new(Cities(|state| &state.fit), COLUMNS, lens!(State => fit))
                 .resizable(Resizing::Fit)
                 .keep_widths()
-                .on_resize(|_: &mut State, cx| cx.add("told")),
+                .on_resize(|_: &mut State, cx| cx.add(&TOLD))
+                .handle(FIT),
             more: Container::empty().on("click", |state: &mut State, cx| {
                 state.rows += 1;
-                cx.add("free");
-                cx.add("fit");
+                cx.add(&FREE);
+                cx.add(&FIT);
             }),
             reset: Container::empty().on("click", |state: &mut State, cx| {
                 state.free = ColumnsState::default();
-                cx.add("free");
+                cx.add(&FREE);
             }),
-            told: Label::new(|state: &State| format!("{:?} {:?}", state.free.widths, state.fit.widths))
-                .with_markup_id(),
+            told: Label::new(|state: &State| format!("{:?} {:?}", state.free.widths, state.fit.widths)).handle(TOLD),
         })
     }
 }
@@ -310,20 +316,23 @@ impl Page for SharesPage {
                 .resizable(Resizing::Stretch)
                 .fill()
                 .proportions(given)
-                .on_resize(|_: &mut Shares, cx| cx.add("told")),
+                .on_resize(|_: &mut Shares, cx| cx.add(&TOLD))
+                .handle(FILL),
             fit: ArrangedColumns::new(Rows, COLUMNS, lens!(Shares => fit))
                 .resizable(Resizing::Fit)
-                .proportions(given),
+                .proportions(given)
+                .handle(FIT),
             free: ArrangedColumns::new(Rows, COLUMNS, lens!(Shares => free))
                 .resizable(Resizing::Stretch)
-                .proportions(given),
+                .proportions(given)
+                .handle(FREE),
             more: Container::empty().on("click", |state: &mut Shares, cx| {
                 state.more = true;
-                cx.add("fill");
-                cx.add("fit");
-                cx.add("free");
+                cx.add(&FILL);
+                cx.add(&FIT);
+                cx.add(&FREE);
             }),
-            told: Label::new(|state: &Shares| format!("{:?}", state.fill.widths)).with_markup_id(),
+            told: Label::new(|state: &Shares| format!("{:?}", state.fill.widths)).handle(TOLD),
         })
     }
 }

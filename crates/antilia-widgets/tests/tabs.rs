@@ -15,11 +15,16 @@ use antilia_widgets::tabs::{Design, Orientation};
 use antilia_widgets::{Icon, Look, LookExt, Tabs, WidgetTextsExt, WidgetsExt};
 use bails::configure::Configure;
 use bails::{
-    App, AppBuilder, Component, ComponentExt, Container, Label, Link, Markup, Mode, Page, PageContext, RenderContext,
-    Result, Texts, lens, template,
+    App, AppBuilder, Component, ComponentExt, Container, Handle, Label, Link, Markup, Mode, Page, PageContext,
+    RenderContext, Result, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const HEADING: Handle = Handle::new();
+const SAID: Handle = Handle::new();
+const TABS_BILLING: Handle = Handle::new();
+const TABS_BILLING_PLAN: Handle = Handle::new();
 
 const TEXTS: &str = "
 profile = Profile
@@ -84,23 +89,23 @@ impl Page for SettingsPage {
     fn build(_settings: &Settings) -> Box<dyn Component<Settings>> {
         Box::new(SettingsView {
             heading: Label::new(|settings: &Settings| format!("{} ({})", settings.tab, settings.selected))
-                .with_markup_id(),
+                .handle(HEADING),
             tabs: Tabs::new("tab", lens!(Settings => tab))
                 .on_select(|settings: &mut Settings, cx, key| {
                     assert_eq!(settings.tab, key, "the handler runs once the state has the tab");
                     settings.selected += 1;
-                    cx.add("heading");
+                    cx.add(&HEADING);
                 })
                 .with_children(settings_view::Tabs {
                     profile: Container::new(settings_view::tabs::Profile {
                         name: Label::new(|_: &Settings| "Ana"),
                     }),
                     billing: Container::new(settings_view::tabs::Billing {
-                        plan: Label::new(|settings: &Settings| settings.plan.clone()).with_markup_id(),
+                        plan: Label::new(|settings: &Settings| settings.plan.clone()).handle(TABS_BILLING_PLAN),
                         upgrade: Link::new(|settings: &mut Settings, cx| {
                             settings.plan = "Pro".into();
                             settings.visits += 1;
-                            cx.add("tabs:billing:plan");
+                            cx.add(&TABS_BILLING_PLAN);
                         }),
                     }),
                     history: Container::new(settings_view::tabs::History {
@@ -135,9 +140,10 @@ impl Page for ConfiguredPage {
                 .on_configure(visited),
                 billing: Container::new(settings_view::tabs::Billing {
                     plan: Label::new(|settings: &Settings| settings.plan.clone())
-                        .on("click", |_: &mut Settings, cx| cx.add("tabs:billing")),
+                        .on("click", |_: &mut Settings, cx| cx.add(&TABS_BILLING)),
                     upgrade: Link::new(|settings: &mut Settings, _| settings.visits += 1),
-                }),
+                })
+                .handle(TABS_BILLING),
                 history: Container::new(settings_view::tabs::History {
                     visits: Label::new(|settings: &Settings| settings.visits),
                 })
@@ -339,7 +345,7 @@ impl Page for EditorPage {
                     |_: &Editor, key| key != "help",
                     |editor: &mut Editor, cx, closing| {
                         editor.said = format!("Asked to close {} ({})", closing.tab, closing.modified);
-                        cx.add("said");
+                        cx.add(&SAID);
                     },
                 )
                 .closed(
@@ -351,7 +357,7 @@ impl Page for EditorPage {
                             editor.open.retain(|open| open != key);
                             editor.said = format!("Closed {key}");
                         }
-                        cx.add("said");
+                        cx.add(&SAID);
                     },
                 )
                 .action(
@@ -360,7 +366,7 @@ impl Page for EditorPage {
                     |_: &Editor, key| key == "notes" || key == "draft",
                     |editor: &mut Editor, cx, key| {
                         editor.said = format!("Shared {key}");
-                        cx.add("said");
+                        cx.add(&SAID);
                     },
                 )
                 .with_children(editor_view::Editor {
@@ -369,7 +375,7 @@ impl Page for EditorPage {
                     report: Container::empty().visible_when(open("report")),
                     help: Container::empty().visible_when(open("help")),
                 }),
-            said: Label::new(|editor: &Editor| editor.said.clone()).with_markup_id(),
+            said: Label::new(|editor: &Editor| editor.said.clone()).handle(SAID),
         })
     }
 }

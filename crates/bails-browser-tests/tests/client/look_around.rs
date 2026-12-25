@@ -4,10 +4,12 @@
 
 use antilia_widgets::{Look, LookExt, Notifications, Part, WidgetsExt};
 use axum::Router;
-use bails::{App, Component, ComponentExt, Container, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Container, Handle, Link, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_path};
 use serde::{Deserialize, Serialize};
+
+const PAGE: Handle = Handle::new();
 
 #[template("look_around.html")]
 struct AroundView;
@@ -24,7 +26,7 @@ fn choose(look: Look, name: &'static str) -> impl Component<Around> {
     Link::new(move |around: &mut Around, cx| {
         around.look = look;
         cx.info(name);
-        cx.add("page");
+        cx.add(&PAGE);
     })
 }
 
@@ -44,7 +46,7 @@ impl Page for AroundPage {
                 notifications: Notifications::new().feedback(),
             })
             .look(|around: &Around| around.look)
-            .with_markup_id(),
+            .handle(PAGE),
             own: Notifications::new().look(|_: &Around| Look::DAISYUI),
         })
     }

@@ -4,11 +4,13 @@
 use bails::form::{FeedbackPanel, SentTwice, ValidationError};
 use bails::load::{Load, Loader};
 use bails::{
-    App, Button, Component, ComponentExt, Container, Form, Label, Mode, Model, Page, PageContext, Result, TextField,
-    lens, template,
+    App, Button, Component, ComponentExt, Container, Form, Handle, Label, Mode, Model, Page, PageContext, Result,
+    TextField, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const LOG: Handle = Handle::new();
 
 #[template("templates/inner_submits.html")]
 struct OrderView;
@@ -67,10 +69,10 @@ impl Page for OrderPage {
         .on_error(|_: &mut Order, cx| cx.info(format!("refused@{}", cx.path())))
         .on("submit", |order: &mut Order, cx| {
             order.log.push(format!("ajax@{}", cx.path()));
-            cx.add("log");
+            cx.add(&LOG);
         });
         Box::new(OrderView {
-            log: Label::new(|order: &Order| order.log.join(" ")).with_markup_id(),
+            log: Label::new(|order: &Order| order.log.join(" ")).handle(LOG),
             feedback: FeedbackPanel::new(),
             order: Form::new(order_view::Order {
                 count: TextField::new(lens!(Order => count)).loads(Stock),
@@ -89,7 +91,7 @@ impl Page for OrderPage {
             .on_error(|_: &mut Order, cx| cx.info(format!("refused@{}", cx.path())))
             .on("submit", |order: &mut Order, cx| {
                 order.log.push(format!("ajax@{}", cx.path()));
-                cx.add("log");
+                cx.add(&LOG);
             }),
         })
     }

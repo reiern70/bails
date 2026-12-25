@@ -11,7 +11,7 @@ use std::sync::Arc;
 use bails::form::{FeedbackPanel, Field, FormPart, FormTextsExt, Length, Range, ValidationError};
 use bails::{
     App, BoxFuture, Button, CheckBox, Component, ComponentExt, Constant, Container, DataPage, DropDownChoice, Form,
-    InState, Label, Link, ListView, Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, TextArea,
+    Handle, InState, Label, Link, ListView, Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, TextArea,
     TextField, Texts, keys, lens, template,
 };
 use bails_test::{StatusCode, Tester, without_answer_bytes};
@@ -22,6 +22,16 @@ use http::header::{ACCEPT_LANGUAGE, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN
 use http_body_util::Full;
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const COUNT: Handle = Handle::new();
+const FEEDBACK: Handle = Handle::new();
+const FORM: Handle = Handle::new();
+const FORM_LINE_QUANTITY: Handle = Handle::new();
+const FORM_TEXT: Handle = Handle::new();
+const MESSAGES: Handle = Handle::new();
+const OUTER_INNER_ADD: Handle = Handle::new();
+const OUTER_INNER_NAME: Handle = Handle::new();
+const TOTAL: Handle = Handle::new();
 
 // A page without data: an account, with a field of each kind, three buttons and three feedback panels.
 
@@ -1004,16 +1014,17 @@ impl Page for NotesPage {
 
     fn build(_state: &Notes) -> Box<dyn Component<Notes>> {
         Box::new(NotesView {
-            messages: FeedbackPanel::new(),
-            count: Label::new(|notes: &Notes| notes.notes.len()).with_markup_id(),
+            messages: FeedbackPanel::new().handle(MESSAGES),
+            count: Label::new(|notes: &Notes| notes.notes.len()).handle(COUNT),
             clear: Link::new(|notes: &mut Notes, _| notes.text.clear()).on("click", |notes: &mut Notes, cx| {
                 notes.text = "cleared".into();
-                cx.add("form:text");
+                cx.add(&FORM_TEXT);
             }),
             form: Form::new(notes_view::Form {
                 text: TextField::new(lens!(Notes => text))
                     .required()
-                    .validator(Length::max(10)),
+                    .validator(Length::max(10))
+                    .handle(FORM_TEXT),
                 add: Button::new(|notes: &mut Notes, cx| {
                     let text = std::mem::take(&mut notes.text);
                     notes.notes.push(text);
@@ -1021,10 +1032,11 @@ impl Page for NotesPage {
                 }),
             })
             .on("submit", |_: &mut Notes, cx| {
-                cx.add("form");
-                cx.add("count");
-                cx.add("messages");
-            }),
+                cx.add(&FORM);
+                cx.add(&COUNT);
+                cx.add(&MESSAGES);
+            })
+            .handle(FORM),
         })
     }
 }
@@ -1084,8 +1096,8 @@ impl Page for RemarksPage {
 
     fn build(_state: &Notes) -> Box<dyn Component<Notes>> {
         Box::new(NotesView {
-            messages: FeedbackPanel::new(),
-            count: Label::new(|notes: &Notes| notes.notes.len()).with_markup_id(),
+            messages: FeedbackPanel::new().handle(MESSAGES),
+            count: Label::new(|notes: &Notes| notes.notes.len()).handle(COUNT),
             clear: Link::new(|notes: &mut Notes, _| notes.text.clear()),
             form: Form::new(notes_view::Form {
                 text: TextField::new(lens!(Notes => text))
@@ -1100,14 +1112,15 @@ impl Page for RemarksPage {
             .on_error(|notes: &mut Notes, cx| {
                 // Dropped with the input.
                 notes.notes.push("refused".into());
-                cx.add("form");
-                cx.add("messages");
+                cx.add(&FORM);
+                cx.add(&MESSAGES);
             })
             .on("submit", |_: &mut Notes, cx| {
-                cx.add("form");
-                cx.add("count");
-                cx.add("messages");
-            }),
+                cx.add(&FORM);
+                cx.add(&COUNT);
+                cx.add(&MESSAGES);
+            })
+            .handle(FORM),
         })
     }
 }
@@ -1329,26 +1342,27 @@ impl Page for BasketPage {
 
     fn build(_state: &Basket) -> Box<dyn Component<Basket>> {
         Box::new(BasketView {
-            messages: FeedbackPanel::new(),
-            total: Label::new(|basket: &Basket| basket.quantity * 3).with_markup_id(),
+            messages: FeedbackPanel::new().handle(MESSAGES),
+            total: Label::new(|basket: &Basket| basket.quantity * 3).handle(TOTAL),
             form: Form::new(basket_view::Form {
                 line: Container::new(basket_view::form::Line {
                     quantity: TextField::new(lens!(Basket => quantity))
                         .required()
                         .validator(Range::between(1, 9))
-                        .on_update("change", |_: &mut Basket, cx| cx.add("total"))
+                        .on_update("change", |_: &mut Basket, cx| cx.add(&TOTAL))
                         .on_update_error(|basket: &mut Basket, cx| {
                             // Dropped with the input.
                             basket.note = "refused".into();
-                            cx.add("form:line:quantity");
-                            cx.add("messages");
-                        }),
+                            cx.add(&FORM_LINE_QUANTITY);
+                            cx.add(&MESSAGES);
+                        })
+                        .handle(FORM_LINE_QUANTITY),
                 }),
                 note: TextField::new(lens!(Basket => note))
                     .validator(Length::max(5))
                     .on_update("change", |basket: &mut Basket, cx| {
                         basket.quantity += 1;
-                        cx.add("total");
+                        cx.add(&TOTAL);
                     }),
                 buy: Button::new(|_: &mut Basket, cx| cx.success("Bought.")),
             }),
@@ -1432,9 +1446,12 @@ async fn a_form_writes_the_pages_tokens_first_as_hidden_fields() {
     };
     // The form's request token: the one the answer that wrote the form masked with its pad (#210).
     let field = |tester: &Tester| {
-        let start = " bails:path=\"form\"><input type=\"hidden\" name=\"bails-state\" value=\"";
+        let start = format!(
+            " bails:path=\"form\" bails:handle=\"{}\"><input type=\"hidden\" name=\"bails-state\" value=\"",
+            FORM.name()
+        );
         let html = tester.html();
-        let at = html.find(start).unwrap() + start.len();
+        let at = html.find(&start).unwrap() + start.len();
         let (state, rest) = html[at..].split_once('"').unwrap();
         let token = rest
             .strip_prefix("><input type=\"hidden\" name=\"bails-token\" value=\"")
@@ -1502,7 +1519,7 @@ impl Page for NestedPage {
         Box::new(NestedView {
             saved: Label::new(|nested: &Nested| nested.saved.clone()),
             typed: Label::new(|nested: &Nested| nested.typed.clone()),
-            feedback: FeedbackPanel::new(),
+            feedback: FeedbackPanel::new().handle(FEEDBACK),
             outer: Form::new(nested_view::Outer {
                 name: TextField::new(lens!(Nested => name)).required(),
                 save: Button::new(|nested: &mut Nested, _| {
@@ -1510,14 +1527,16 @@ impl Page for NestedPage {
                 }),
                 // The inner form's field has the id of one of the outer form's.
                 inner: Form::new(nested_view::outer::Inner {
-                    name: TextField::new(lens!(Nested => note)).required(),
+                    name: TextField::new(lens!(Nested => note))
+                        .required()
+                        .handle(OUTER_INNER_NAME),
                     add: Button::new(|nested: &mut Nested, _| nested.saved = format!("note {}", nested.note))
-                        .with_markup_id(),
+                        .handle(OUTER_INNER_ADD),
                 })
                 .on_error(|_: &mut Nested, cx| {
-                    cx.add("feedback");
-                    cx.add("outer:inner:name");
-                    cx.add("outer:inner:add");
+                    cx.add(&FEEDBACK);
+                    cx.add(&OUTER_INNER_NAME);
+                    cx.add(&OUTER_INNER_ADD);
                 }),
                 plain: Form::new(nested_view::outer::Plain {
                     text: TextField::new(lens!(Nested => text)),

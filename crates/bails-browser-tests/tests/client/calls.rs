@@ -9,14 +9,16 @@ use axum::Router;
 use axum::http::header::CONTENT_SECURITY_POLICY;
 use axum::http::{HeaderName, HeaderValue};
 use bails::{
-    Answer, App, Children, Component, ComponentExt, Head, Label, Link, Markup, Mode, Page, PageContext, RenderContext,
-    Resource, ResourceContext, Result, template,
+    Answer, App, Children, Component, ComponentExt, Handle, Head, Label, Link, Markup, Mode, Page, PageContext,
+    RenderContext, Resource, ResourceContext, Result, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const COUNT: Handle = Handle::new();
 
 #[template("calls.html")]
 struct CallsView;
@@ -71,10 +73,10 @@ impl Page for SavesPage {
     fn build(_saves: &Saves) -> Box<dyn Component<Saves>> {
         Box::new(CallsView {
             notes: Notes.with_markup_id(),
-            count: Label::new(|saves: &Saves| saves.count).with_markup_id(),
+            count: Label::new(|saves: &Saves| saves.count).handle(COUNT),
             save: Link::new(|saves: &mut Saves, cx| {
                 saves.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
                 cx.call_on_next_page("note", vec![json!(format!("Saved {} by Ajax.", saves.count))]);
             })
             .with_markup_id(),

@@ -10,6 +10,8 @@ use bails::{
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 
+const LOG: Handle = Handle::new();
+
 #[template("templates/form_handles.html")]
 struct TripsView;
 
@@ -39,7 +41,7 @@ struct Trips {
 fn log(entry: &'static str) -> impl Fn(&mut Trips, &mut EventContext<'_>) + Send + Sync {
     move |trips, cx| {
         trips.log.push(format!("{entry}@{}", cx.path()));
-        cx.add("log");
+        cx.add(&LOG);
     }
 }
 
@@ -89,7 +91,7 @@ impl Page for TripsPage {
 
     fn build(_trips: &Trips) -> Box<dyn Component<Trips>> {
         Box::new(TripsView {
-            log: Label::new(|trips: &Trips| trips.log.join(" ")).with_markup_id(),
+            log: Label::new(|trips: &Trips| trips.log.join(" ")).handle(LOG),
             all: FeedbackPanel::new().fenced(),
             left: trip(lens!(Trips => left)),
             right: trip(lens!(Trips => right)),

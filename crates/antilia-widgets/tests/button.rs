@@ -6,10 +6,15 @@ mod markup_contract;
 use antilia_widgets::{
     Button, ButtonExt, ButtonOptions, ButtonSize, ButtonVariant, Icon, Look, LookExt, WidgetsExt, font_awesome,
 };
-use bails::{App, Component, ComponentExt, Container, Form, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{
+    App, Component, ComponentExt, Container, Form, Handle, Label, Link, Mode, Page, PageContext, Result, template,
+};
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
+const EXPORT: Handle = Handle::new();
 
 /// The icon of the contract's fixtures.
 const SQUARE: Icon =
@@ -71,20 +76,20 @@ impl Page for ButtonsPage {
                 .with_markup_id()
                 .on("click", |clicks: &mut Clicks, cx| {
                     clicks.count += 1;
-                    cx.add("count");
+                    cx.add(&COUNT);
                 }),
             submit: Button::new(|_: &Clicks| ButtonOptions::new("Send").icon(font_awesome::FLOPPY_DISK)),
             bootstrap: Button::labelled(|_: &Clicks| "Back".to_owned()).look(|_: &Clicks| Look::BOOTSTRAP),
             export: Button::new(|clicks: &Clicks| ButtonOptions::new("Export").busy(clicks.exporting))
-                .with_markup_id()
+                .handle(EXPORT)
                 .on("click", |clicks: &mut Clicks, cx| {
                     clicks.exporting = true;
-                    cx.add("export");
+                    cx.add(&EXPORT);
                 }),
             form: Form::new(buttons_view::Form {
                 send: bails::Button::new(|clicks: &mut Clicks, cx| {
                     clicks.count += 10;
-                    cx.add("count");
+                    cx.add(&COUNT);
                 })
                 .drawn_as_button(|clicks: &Clicks| {
                     ButtonOptions::default()
@@ -98,7 +103,7 @@ impl Page for ButtonsPage {
             }),
             drawn_link: Link::new(|clicks: &mut Clicks, cx| {
                 clicks.count += 100;
-                cx.add("count");
+                cx.add(&COUNT);
             })
             .drawn_as_button(move |clicks: &Clicks| save(clicks).icon(SQUARE))
             .with_markup_id(),
@@ -114,7 +119,7 @@ impl Page for ButtonsPage {
                 inside: Link::new(|_: &mut Clicks, _| {}).drawn_as_button(save),
             })
             .look(|_: &Clicks| Look::BOOTSTRAP),
-            count: Label::new(|clicks: &Clicks| clicks.count.to_string()).with_markup_id(),
+            count: Label::new(|clicks: &Clicks| clicks.count.to_string()).handle(COUNT),
         })
     }
 }

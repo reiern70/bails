@@ -5,12 +5,17 @@ use antilia_widgets::{CodeEditor, CodeView, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::form::{FormTextsExt, Length};
 use bails::text::Texts;
-use bails::{App, Button, Component, ComponentExt, Form, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{
+    App, Button, Component, ComponentExt, Form, Handle, Label, Mode, Page, PageContext, Result, lens, template,
+};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, by_path};
 use serde::{Deserialize, Serialize};
 
 use crate::no_client::text_of;
+
+const FORM: Handle = Handle::new();
+const SAVED: Handle = Handle::new();
 
 #[template("editor_refused.html")]
 struct RefusedView;
@@ -45,13 +50,14 @@ impl Page for RefusedPage {
                     .check(|_: &Settings, text: &str| json_problems(text)),
                 save: Button::new(|settings: &mut Settings, cx| {
                     settings.saved.clone_from(&settings.code);
-                    cx.add("form");
-                    cx.add("saved");
+                    cx.add(&FORM);
+                    cx.add(&SAVED);
                 })
-                .on_error(|_: &mut Settings, cx| cx.add("form")),
-            }),
+                .on_error(|_: &mut Settings, cx| cx.add(&FORM)),
+            })
+            .handle(FORM),
             long: CodeEditor::new(lens!(Settings => long), lens!(Settings => long_view)).validator(Length::max(5)),
-            saved: Label::new(|settings: &Settings| settings.saved.clone()).with_markup_id(),
+            saved: Label::new(|settings: &Settings| settings.saved.clone()).handle(SAVED),
         })
     }
 }

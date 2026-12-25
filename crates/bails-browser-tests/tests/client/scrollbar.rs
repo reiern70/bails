@@ -4,10 +4,13 @@
 
 use antilia_widgets::{Button, ButtonOptions, ScrollTo, Scrollbar, ScrollbarAxis, WidgetsExt, scroll};
 use axum::Router;
-use bails::{App, Component, ComponentExt, Container, Label, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Container, Handle, Label, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab};
 use serde::{Deserialize, Serialize};
+
+const FRAME: Handle = Handle::new();
+const FRAME_NOTES: Handle = Handle::new();
 
 #[template("scrollbar_page.html")]
 struct NotesView;
@@ -33,9 +36,10 @@ impl Page for NotesPage {
                 notes: Scrollbar::new(Container::new(notes_view::frame::Notes {
                     count: Label::new(|notes: &Notes| notes.count.to_string()),
                 }))
-                .axis(ScrollbarAxis::Y),
+                .axis(ScrollbarAxis::Y)
+                .handle(FRAME_NOTES),
             })
-            .with_markup_id(),
+            .handle(FRAME),
             bottom: Button::new(|_: &Notes| ButtonOptions::new("Bottom"))
                 .on("click", |_: &mut Notes, cx| {
                     scroll(cx, "frame:notes", ScrollTo::Bottom, false).expect("a call");
@@ -44,13 +48,13 @@ impl Page for NotesPage {
             grow: Button::new(|_: &Notes| ButtonOptions::new("Grow"))
                 .on("click", |notes: &mut Notes, cx| {
                     notes.count += 1;
-                    cx.add("frame:notes");
+                    cx.add(&FRAME_NOTES);
                 })
                 .with_markup_id(),
             redraw: Button::new(|_: &Notes| ButtonOptions::new("Redraw"))
                 .on("click", |notes: &mut Notes, cx| {
                     notes.count += 1;
-                    cx.add("frame");
+                    cx.add(&FRAME);
                 })
                 .with_markup_id(),
         })

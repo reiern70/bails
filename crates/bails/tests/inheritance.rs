@@ -5,12 +5,14 @@
 mod common;
 
 use bails::{
-    App, Component, ComponentExt, ComponentPath, EventContext, HeadItem, Label, Language, Link, Markup, Mode, Page,
-    PageContext, RenderContext, Result, Template, Texts, template,
+    App, Component, ComponentExt, ComponentPath, EventContext, Handle, HeadItem, Label, Language, Link, Markup, Mode,
+    Page, PageContext, RenderContext, Result, Template, Texts, template,
 };
 use bails_test::Tester;
 use common::render;
 use serde::{Deserialize, Serialize};
+
+const FIRST: Handle = Handle::new();
 
 #[template("templates/inheritance/base.html")]
 struct Base;
@@ -74,11 +76,11 @@ impl Page for OrdersPage {
                 None => format!("{} orders", orders.count),
             })
             .with_markup_id(),
-            first: badge().with_markup_id(),
+            first: badge().handle(FIRST),
             second: badge(),
             more: Link::new(|orders: &mut Orders, cx: &mut EventContext<'_>| {
                 orders.count += 1;
-                cx.add("first");
+                cx.add(&FIRST);
             }),
         })
     }

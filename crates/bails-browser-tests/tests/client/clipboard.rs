@@ -5,12 +5,14 @@
 
 use antilia_widgets::{Clipboard, ClipboardOptions, CopyOn, WidgetTextsExt, WidgetsExt};
 use axum::Router;
-use bails::{App, Component, ComponentExt, Link, Mode, Page, PageContext, Result, Texts, template};
+use bails::{App, Component, ComponentExt, Handle, Link, Mode, Page, PageContext, Result, Texts, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_path};
 use serde::{Deserialize, Serialize};
 
 use crate::markup_contract;
+
+const COPY: Handle = Handle::new();
 
 #[template("clipboard_page.html")]
 struct CopyView;
@@ -36,12 +38,12 @@ impl Page for CopyPage {
 
     fn build(_codes: &Codes) -> Box<dyn Component<Codes>> {
         Box::new(CopyView {
-            copy: Clipboard::copying(|codes: &Codes| codes.order.clone()).with_markup_id(),
+            copy: Clipboard::copying(|codes: &Codes| codes.order.clone()).handle(COPY),
             cell: Clipboard::new(|codes: &Codes| ClipboardOptions::new(codes.cell.clone()).on(CopyOn::DoubleClick)),
             other: Clipboard::new(|_: &Codes| ClipboardOptions::new("C-3").copied("Copiado")),
             renumber: Link::new(|codes: &mut Codes, cx| {
                 codes.order = "A-2".into();
-                cx.add("copy");
+                cx.add(&COPY);
             }),
             share: Link::new(|codes: &mut Codes, cx| Clipboard::copy(cx, format!("{} shared", codes.cell))),
         })

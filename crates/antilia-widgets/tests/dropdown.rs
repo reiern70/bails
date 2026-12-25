@@ -11,11 +11,16 @@ use std::collections::BTreeSet;
 
 use antilia_widgets::{Dropdown, Look, LookExt, MultiDropdown, WidgetTextsExt, WidgetsExt};
 use bails::{
-    App, Button, Component, ComponentExt, FeedbackPanel, Form, Label, Link, Mode, Page, PageContext, Result, Texts,
-    lens, template,
+    App, Button, Component, ComponentExt, FeedbackPanel, Form, Handle, Label, Link, Mode, Page, PageContext, Result,
+    Texts, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const CHANGES: Handle = Handle::new();
+const FORM_SIZE: Handle = Handle::new();
+const FORM_TOPPINGS: Handle = Handle::new();
+const SIZE_SHOWN: Handle = Handle::new();
 
 #[template("templates/dropdowns.html")]
 struct OrderView;
@@ -71,26 +76,28 @@ impl Page for OrderPage {
 
     fn build(_order: &Order) -> Box<dyn Component<Order>> {
         Box::new(OrderView {
-            size_shown: Label::new(|order: &Order| order.size.clone()).with_markup_id(),
-            changes: Label::new(|order: &Order| order.changes.to_string()).with_markup_id(),
+            size_shown: Label::new(|order: &Order| order.size.clone()).handle(SIZE_SHOWN),
+            changes: Label::new(|order: &Order| order.changes.to_string()).handle(CHANGES),
             messages: FeedbackPanel::new(),
             lock: Link::new(|order: &mut Order, cx| {
                 order.locked = true;
-                cx.add("form:size");
-                cx.add("form:toppings");
+                cx.add(&FORM_SIZE);
+                cx.add(&FORM_TOPPINGS);
             }),
             form: Form::new(order_view::Form {
                 size: Dropdown::new(lens!(Order => size), sizes)
                     .required()
                     .on_update("change", |order: &mut Order, cx| {
                         order.changes += 1;
-                        cx.add("size-shown");
-                        cx.add("changes");
+                        cx.add(&SIZE_SHOWN);
+                        cx.add(&CHANGES);
                     })
-                    .enabled_when(|order: &Order| !order.locked),
+                    .enabled_when(|order: &Order| !order.locked)
+                    .handle(FORM_SIZE),
                 sauce: Dropdown::new(lens!(Order => sauce), sauces),
                 toppings: MultiDropdown::new(lens!(Order => toppings), toppings)
-                    .enabled_when(|order: &Order| !order.locked),
+                    .enabled_when(|order: &Order| !order.locked)
+                    .handle(FORM_TOPPINGS),
                 bootstrap: Dropdown::new(lens!(Order => bootstrap), sauces).look(|_: &Order| Look::BOOTSTRAP),
                 daisy: MultiDropdown::new(lens!(Order => daisy), toppings).look(|_: &Order| Look::DAISYUI),
                 order: Button::new(|_: &mut Order, cx| cx.success("Ordered.")),
@@ -337,7 +344,8 @@ async fn nothing_chosen_shows_the_placeholder_and_the_none_option_and_eight_choi
 async fn a_drop_down_of_several_shows_three_chips_then_one_of_the_rest() {
     let tester = order().await;
 
-    let toppings = written(&tester, "form:toppings");
+    let toppings =
+        written(&tester, "form:toppings").replace(&format!(r#" bails:handle="{}""#, FORM_TOPPINGS.name()), "");
     assert!(
         toppings.starts_with(concat!(
             r#"<div class="antilia-dropdown antilia-dropdown-multiple" id="bails-form:toppings" "#,

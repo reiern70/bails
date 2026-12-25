@@ -24,8 +24,8 @@ use std::time::{Duration, Instant};
 use bails::form::{FeedbackPanel, SentTwice};
 use bails::push::Timer;
 use bails::{
-    App, BoxFuture, Button, Component, ComponentExt, EventContext, Form, InstanceId, Label, Link, MemoryStore, Mode,
-    Page, PageContext, RenderKey, Result, SealedStore, SealingKey, SessionId, Spend, SpentId, SpentSet, StateKey,
+    App, BoxFuture, Button, Component, ComponentExt, EventContext, Form, Handle, InstanceId, Label, Link, MemoryStore,
+    Mode, Page, PageContext, RenderKey, Result, SealedStore, SealingKey, SessionId, Spend, SpentId, SpentSet, StateKey,
     StateStore, StateToken, StoredState, template,
 };
 use bails_test::without_renders;
@@ -35,6 +35,8 @@ use http::{HeaderMap, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const COUNT: Handle = Handle::new();
 
 // The pages.
 
@@ -78,7 +80,7 @@ impl Page for RendersPage {
     fn build(_state: &Tally) -> Box<dyn Component<Tally>> {
         Box::new(RendersView {
             messages: FeedbackPanel::new(),
-            count: Label::new(|tally: &Tally| tally.count).with_markup_id(),
+            count: Label::new(|tally: &Tally| tally.count).handle(COUNT),
             add: Link::new(|tally: &mut Tally, cx| {
                 ran(cx);
                 tally.count += 1;
@@ -87,7 +89,7 @@ impl Page for RendersPage {
             bump: Link::new(|tally: &mut Tally, cx| {
                 ran(cx);
                 tally.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             grow: Link::new(|tally: &mut Tally, cx| {
                 ran(cx);
@@ -114,7 +116,7 @@ impl Page for RendersPage {
             // session, one that sends the browser away.
             same: Link::new(|_: &mut Tally, cx| {
                 ran(cx);
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             stray: Link::new(|_: &mut Tally, cx| {
                 ran(cx);

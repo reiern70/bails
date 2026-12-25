@@ -7,11 +7,15 @@ use antilia_widgets::{PageLoadingVeil, WidgetsExt};
 use axum::Router;
 use axum::http::header;
 use axum::routing::get;
-use bails::{App, Component, ComponentExt, Container, HeadItem, Label, Mode, Page, PageContext, Result, template};
+use bails::{
+    App, Component, ComponentExt, Container, Handle, HeadItem, Label, Mode, Page, PageContext, Result, template,
+};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
+
+const COUNT: Handle = Handle::new();
 
 #[template("page_loading_veil.html")]
 struct VeiledView;
@@ -34,10 +38,10 @@ impl Page for VeiledPage {
     fn build(_counter: &Counter) -> Box<dyn Component<Counter>> {
         Box::new(VeiledView {
             veil: PageLoadingVeil,
-            count: Label::new(|counter: &Counter| counter.count.to_string()).with_markup_id(),
+            count: Label::new(|counter: &Counter| counter.count.to_string()).handle(COUNT),
             add: Container::empty().on("click", |counter: &mut Counter, cx| {
                 counter.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
         })
     }

@@ -3,12 +3,14 @@
 
 use axum::Router;
 use bails::{
-    App, Component, ComponentExt, FnLens, Form, ListView, Mode, Page, PageContext, Result, TextField, template,
+    App, Component, ComponentExt, FnLens, Form, Handle, ListView, Mode, Page, PageContext, Result, TextField, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+const LIST: Handle = Handle::new();
 
 #[template("row_ids.html")]
 struct RowsView;
@@ -54,12 +56,13 @@ impl Page for RowsPage {
                             if !rows.inserted {
                                 rows.inserted = true;
                                 rows.rows.insert(0, (0, String::new()));
-                                cx.add("list");
+                                cx.add(&LIST);
                             }
                         }),
                     },
                 ),
-            }),
+            })
+            .handle(LIST),
         })
     }
 }

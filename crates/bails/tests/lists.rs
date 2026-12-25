@@ -5,11 +5,13 @@ use std::collections::BTreeSet;
 
 use bails::form::FeedbackPanel;
 use bails::{
-    App, Button, Component, ComponentExt, Form, Label, ListChoice, ListMultipleChoice, Mode, Page, PageContext, Result,
-    lens, template,
+    App, Button, Component, ComponentExt, Form, Handle, Label, ListChoice, ListMultipleChoice, Mode, Page, PageContext,
+    Result, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const SUMMARY: Handle = Handle::new();
 
 #[template("templates/lists.html")]
 struct ListsView;
@@ -60,7 +62,7 @@ impl Page for ListsPage {
                     order.size, order.wrapping, order.toppings, order.sauces, order.saved
                 )
             })
-            .with_markup_id(),
+            .handle(SUMMARY),
             order: Form::new(lists_view::Order {
                 size: ListChoice::new(lens!(Order => size), |_: &Order| strings(&["S", "M", "L"]))
                     .rows(3)
@@ -71,7 +73,7 @@ impl Page for ListsPage {
                 })
                 .disabled_when(|order: &Order, topping: &String| order.gone.contains(topping))
                 .rows(4)
-                .on_update("change", |_: &mut Order, cx| cx.add("summary")),
+                .on_update("change", |_: &mut Order, cx| cx.add(&SUMMARY)),
                 sauces: ListMultipleChoice::new(lens!(Order => sauces), |_: &Order| vec![Sauce::Pesto, Sauce::Salt])
                     .renderer((
                         |sauce: &Sauce| format!("{sauce:?}").to_lowercase(),

@@ -16,7 +16,8 @@ use axum::extract::Request;
 use axum::middleware::{Next, from_fn};
 use axum::response::Response;
 use bails::{
-    App, Component, ComponentExt, ExpiredPages, Label, Link, Mode, Page, PageContext, Result, Texts, lens, template,
+    App, Component, ComponentExt, ExpiredPages, Handle, Label, Link, Mode, Page, PageContext, Result, Texts, lens,
+    template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
@@ -27,6 +28,9 @@ use serde::{Deserialize, Serialize};
 use crate::board::Forgetful;
 use crate::markup_contract;
 use crate::no_client::{next_version, take_refused_scripts};
+
+const FIRST: Handle = Handle::new();
+const SAID: Handle = Handle::new();
 
 /// The JavaScript expression of the number of dialogs shown: their overlays in the page, not hidden.
 const SHOWN: &str =
@@ -296,33 +300,33 @@ impl Page for DialogsPage {
         Box::new(DialogsView {
             open: Link::new(|dialogs: &mut Dialogs, cx| dialogs.first.open(cx, "first")),
             wide: Link::new(|dialogs: &mut Dialogs, cx| dialogs.hostile.open(cx, "hostile")),
-            said: Label::new(|dialogs: &Dialogs| dialogs.said.clone()).with_markup_id(),
+            said: Label::new(|dialogs: &Dialogs| dialogs.said.clone()).handle(SAID),
             first: Dialog::new(bails::lens!(Dialogs => first))
                 .close_on_click(true)
                 .width("30em")
                 .can_close(|dialogs: &mut Dialogs, cx| {
                     if dialogs.guarded {
                         dialogs.said = "kept".to_owned();
-                        cx.add("said");
+                        cx.add(&SAID);
                     }
                     !dialogs.guarded
                 })
                 .on_close(|dialogs: &mut Dialogs, cx| {
                     dialogs.said = "closed".to_owned();
-                    cx.add("said");
+                    cx.add(&SAID);
                 })
                 .with_children(dialogs_view::First {
                     menu: Menu::new().item(MenuItem::submenu(
                         "file",
                         [MenuItem::event("new", |dialogs: &mut Dialogs, cx| {
                             dialogs.said = "new".to_owned();
-                            cx.add("said");
+                            cx.add(&SAID);
                         })],
                     )),
                     again: Link::new(|dialogs: &mut Dialogs, cx| {
                         dialogs.said = "again".to_owned();
-                        cx.add("first");
-                        cx.add("said");
+                        cx.add(&FIRST);
+                        cx.add(&SAID);
                     }),
                     lock: Link::new(|dialogs: &mut Dialogs, cx| {
                         dialogs.locked = true;
@@ -337,15 +341,16 @@ impl Page for DialogsPage {
                     shut: Link::new(|dialogs: &mut Dialogs, cx| {
                         dialogs.said = "shut".to_owned();
                         dialogs.first.close(cx, "first");
-                        cx.add("said");
+                        cx.add(&SAID);
                     }),
                 })
-                .enabled_when(|dialogs: &Dialogs| !dialogs.locked),
+                .enabled_when(|dialogs: &Dialogs| !dialogs.locked)
+                .handle(FIRST),
             ask: Link::new(|dialogs: &mut Dialogs, cx| dialogs.asking.open(cx, "asking")),
             asking: Dialog::new(bails::lens!(Dialogs => asking)).confirm_discard().on_close(
                 |dialogs: &mut Dialogs, cx| {
                     dialogs.said = "closed".to_owned();
-                    cx.add("said");
+                    cx.add(&SAID);
                 },
             ),
             hostile: Dialog::new(bails::lens!(Dialogs => hostile))

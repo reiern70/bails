@@ -14,10 +14,14 @@ use antilia_widgets::rich_text::{
     RichTextUploadOptions, UPLOADED_EVENT,
 };
 use bails::text::Texts;
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, UploadedFile, lens, template};
+use bails::{
+    App, Component, ComponentExt, Handle, Label, Mode, Page, PageContext, Result, UploadedFile, lens, template,
+};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+const HEARD: Handle = Handle::new();
 
 #[template("templates/rich_text_file_checks.html")]
 struct ChecksView;
@@ -150,9 +154,9 @@ impl Page for ChecksPage {
     fn build(_checks: &Checks) -> Box<dyn Component<Checks>> {
         Box::new(ChecksView {
             heard: Label::new(|checks: &Checks| checks.heard.join(" | "))
-                .with_markup_id()
+                .handle(HEARD)
                 .on_announce(|removed: &RichTextFilesRemoved, checks: &mut Checks, cx| {
-                    cx.add("heard");
+                    cx.add(&HEARD);
                     checks.heard.push(told("page", removed));
                 }),
             saved: RichTextEditor::new(lens!(Checks => saved), lens!(Checks => saved_state))

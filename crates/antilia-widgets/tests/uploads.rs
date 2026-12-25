@@ -23,8 +23,8 @@ use antilia_widgets::upload::{
 use antilia_widgets::upload::{DiskStore, UploadsExt};
 use antilia_widgets::{WidgetTextsExt, WidgetsExt};
 use bails::{
-    App, Body, Button, Component, ComponentExt, Container, Error, ErrorKind, EventContext, FeedbackPanel, Form, Label,
-    Link, ListView, Mode, Page, PageContext, Result, TextField,
+    App, Body, Button, Component, ComponentExt, Container, Error, ErrorKind, EventContext, FeedbackPanel, Form, Handle,
+    Label, Link, ListView, Mode, Page, PageContext, Result, TextField,
 };
 use bails::{Texts, lens, template};
 use bails_test::Tester;
@@ -33,6 +33,8 @@ use http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const TRAY: Handle = Handle::new();
 
 /// The first bytes of a PNG image, and a few more.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89";
@@ -209,14 +211,14 @@ impl Page for TrayPage {
                                 let id = UploadId::parse(&id).expect("the list holds ids");
                                 assert!(uploads.discard(&owner, &id).expect("the store deletes it"));
                                 tray.unfinished = uploads.unfinished(&owner).expect("the store lists them");
-                                cx.add("tray");
+                                cx.add(&TRAY);
                             }),
                         }
                     },
                 ),
                 none: Container::empty().visible_when(|tray: &Tray| tray.unfinished.is_empty()),
             })
-            .with_markup_id(),
+            .handle(TRAY),
         })
     }
 }

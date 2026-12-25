@@ -5,11 +5,14 @@
 use bails::asset::{Asset, Bundle};
 use bails::head::{GlobalHeadItem, HeadContext, HeadItems};
 use bails::{
-    App, AppBuilder, Children, Component, ComponentExt, Head, HeadItem, Label, Link, Markup, Mode, Page, PageContext,
-    RenderContext, Result, template,
+    App, AppBuilder, Children, Component, ComponentExt, Handle, Head, HeadItem, Label, Link, Markup, Mode, Page,
+    PageContext, RenderContext, Result, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const NOTE: Handle = Handle::new();
+const ORDER: Handle = Handle::new();
 
 static LIGHT: Asset = Asset::new("updates/light.css", "text/css; charset=utf-8", b"p { color: black }");
 static DARK: Asset = Asset::new("updates/dark.css", "text/css; charset=utf-8", b"p { color: white }");
@@ -50,13 +53,13 @@ impl Page for UpdatesPage {
 
     fn build(_order: &Order) -> Box<dyn Component<Order>> {
         Box::new(UpdatesView {
-            order: Shown.with_markup_id(),
+            order: Shown.handle(ORDER),
             next: Link::new(|order: &mut Order, cx| {
                 order.number += 1;
-                cx.add("order");
+                cx.add(&ORDER);
             }),
-            note: Label::new(|order: &Order| format!("Order {}", order.number)).with_markup_id(),
-            touch: Link::new(|_: &mut Order, cx| cx.add("note")),
+            note: Label::new(|order: &Order| format!("Order {}", order.number)).handle(NOTE),
+            touch: Link::new(|_: &mut Order, cx| cx.add(&NOTE)),
         })
     }
 }

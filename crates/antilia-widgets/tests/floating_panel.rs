@@ -3,11 +3,13 @@
 
 use antilia_widgets::{DialogState, FloatingPanel, Look, LookExt, Placement, WidgetTextsExt, WidgetsExt};
 use bails::{
-    App, Component, ComponentExt, Form, Label, Link, Mode, Page, PageContext, Result, TextField, lens, template,
+    App, Component, ComponentExt, Form, Handle, Label, Link, Mode, Page, PageContext, Result, TextField, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const CLOSED: Handle = Handle::new();
 
 #[template("templates/floating_panel.html")]
 struct PanelsView;
@@ -44,7 +46,7 @@ impl Page for PanelsPage {
                 board.over_page = true;
                 board.edit.open(cx, "edit");
             }),
-            closed: Label::new(|board: &Board| board.closed.to_string()).with_markup_id(),
+            closed: Label::new(|board: &Board| board.closed.to_string()).handle(CLOSED),
             edit: FloatingPanel::new(lens!(Board => edit), |board: &Board| format!("Edit <{}>", board.name))
                 .placement(|board: &Board| {
                     if board.over_page {
@@ -55,7 +57,7 @@ impl Page for PanelsPage {
                 })
                 .on_close(|board: &mut Board, cx| {
                     board.closed += 1;
-                    cx.add("closed");
+                    cx.add(&CLOSED);
                 })
                 .with_children(panels_view::Edit {
                     form: Form::new(panels_view::edit::Form {

@@ -10,6 +10,8 @@ use bails::{
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 
+const COUNT: Handle = Handle::new();
+
 #[template("templates/notifications_ajax_answer.html")]
 struct AnswersView;
 
@@ -70,8 +72,8 @@ impl Page for AnswersPage {
                 name: TextField::new(lens!(Answers => name)).required(),
                 save: Button::new(|_: &mut Answers, _| {}),
             })
-            .on_error(|_: &mut Answers, cx| cx.add("count")),
-            count: Label::new(|answers: &Answers| answers.count).with_markup_id(),
+            .on_error(|_: &mut Answers, cx| cx.add(&COUNT)),
+            count: Label::new(|answers: &Answers| answers.count).handle(COUNT),
             aside: Container::new(Aside {
                 panel: FeedbackPanel::new().on_announce(|_: &AjaxAnswer, answers: &mut Answers, cx| {
                     if answers.panel {
@@ -81,7 +83,7 @@ impl Page for AnswersPage {
             }),
             act: Link::new(|answers: &mut Answers, cx| {
                 answers.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
                 answers.updates.split_whitespace().for_each(|path| cx.add(path));
                 if let Some(level) = answers.says {
                     cx.message(level, "Said.");

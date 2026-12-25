@@ -1,8 +1,10 @@
 //! The element that had the focus when the browser sent a call (#1164).
 
 use bails::ajax::{FOCUS_FIELD, FOCUS_ID_LIMIT};
-use bails::{App, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_test::Tester;
+
+const HEARD: Handle = Handle::new();
 
 #[template("templates/focused.html")]
 struct FocusedView;
@@ -19,10 +21,10 @@ impl Page for FocusedPage {
 
     fn build(_heard: &String) -> Box<dyn Component<String>> {
         Box::new(FocusedView {
-            heard: Label::new(|heard: &String| heard.clone()).with_markup_id(),
+            heard: Label::new(|heard: &String| heard.clone()).handle(HEARD),
             save: Link::new(|heard: &mut String, cx| {
                 *heard = cx.focused().map_or("none".to_owned(), |id| id.len().to_string());
-                cx.add("heard");
+                cx.add(&HEARD);
             }),
         })
     }

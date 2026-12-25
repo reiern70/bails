@@ -6,7 +6,7 @@
 use bails::data::{DataProvider, Query};
 use bails::table::{DataView, GridView, PagingNavigator, TableRows, TableState, TableTextsExt};
 use bails::{
-    App, Component, ComponentExt, Constant, Container, DataPage, InState, Keyed, Label, Link, Loaded, Mode,
+    App, Component, ComponentExt, Constant, Container, DataPage, Handle, InState, Keyed, Label, Link, Loaded, Mode,
     PageContext, Result, Texts, lens, template,
 };
 use bails_test::Tester;
@@ -16,6 +16,8 @@ use http::{Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const GREETED: Handle = Handle::new();
 
 #[derive(Clone, Debug)]
 struct Person {
@@ -85,7 +87,7 @@ fn greet(person: &Person) -> impl Fn(&mut View, &mut bails::EventContext<'_>) + 
     let name = person.name.clone();
     move |page: &mut View, cx| {
         page.greeted = Some(name.clone());
-        cx.add("greeted");
+        cx.add(&GREETED);
     }
 }
 
@@ -132,7 +134,7 @@ impl DataPage for PeoplePage {
                 navigator: PagingNavigator::new(InState(lens!(People => grid)), |page: &View| &page.data().grid),
             })
             .with_markup_id(),
-            greeted: Label::new(InState(lens!(People => greeted?))).with_markup_id(),
+            greeted: Label::new(InState(lens!(People => greeted?))).handle(GREETED),
         })
     }
 }

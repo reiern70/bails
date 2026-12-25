@@ -16,13 +16,16 @@ use antilia_widgets::{Kind, Look, Notification, Notifications, NotifyExt, Positi
 use bails::form::Level;
 use bails::html::TrustedHtml;
 use bails::{
-    App, Button, Component, Form, Link, Mode, Page, PageContext, Result, SealedSessionStore, SealingKey, TextField,
-    lens, template,
+    App, Button, Component, ComponentExt, Form, Handle, Link, Mode, Page, PageContext, Result, SealedSessionStore,
+    SealingKey, TextField, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+const NOTIFICATIONS: Handle = Handle::new();
+const ORDER_INSIDE: Handle = Handle::new();
 
 #[template("templates/notices.html")]
 struct NoticesView;
@@ -113,10 +116,10 @@ impl Page for NoticesPage {
             notifications = notifications.look(|_: &Notices| Look::BOOTSTRAP);
         }
         Box::new(NoticesView {
-            notifications: notifications.feedback().position(position),
+            notifications: notifications.feedback().position(position).handle(NOTIFICATIONS),
             greet: Link::new(|_: &mut Notices, cx| {
                 cx.info("Hello <b>you</b>.");
-                cx.add("notifications");
+                cx.add(&NOTIFICATIONS);
             }),
             warn: Link::new(|_: &mut Notices, cx| cx.message_for(cx.path().clone(), Level::Warning, "Careful.")),
             many: Link::new(|_: &mut Notices, cx| {
@@ -124,7 +127,7 @@ impl Page for NoticesPage {
                     cx.success(at.to_string());
                 }
                 cx.error("Last.");
-                cx.add("notifications");
+                cx.add(&NOTIFICATIONS);
             }),
             notify: Link::new(|_: &mut Notices, cx| cx.notify(Level::Error, "No <b>way</b>.")),
             noted: Link::new(|_: &mut Notices, cx| {
@@ -170,13 +173,13 @@ impl Page for NoticesPage {
             }),
             aimed: Link::new(|_: &mut Notices, cx| {
                 cx.info("Hello.");
-                cx.add("notifications");
+                cx.add(&NOTIFICATIONS);
                 cx.notify_in("order:inside", Notification::new(Level::Info, "Inside."));
             }),
             again: Link::new(|notices: &mut Notices, cx| {
                 notices.pinned = true;
                 cx.close_notifications();
-                cx.add("order:inside");
+                cx.add(&ORDER_INSIDE);
             }),
             order: Form::new(notices_view::Order {
                 name: TextField::new(lens!(Notices => name)).required(),
@@ -185,7 +188,8 @@ impl Page for NoticesPage {
                     .showing(|notices: &Notices| {
                         let pinned = Notification::new(Level::Warning, "Pinned.").title("Pin");
                         notices.pinned.then_some(pinned).into_iter().collect()
-                    }),
+                    })
+                    .handle(ORDER_INSIDE),
                 save: Button::new(|notices: &mut Notices, cx| {
                     notices.saved += 1;
                     cx.success("Saved.");

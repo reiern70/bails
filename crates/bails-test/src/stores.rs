@@ -47,8 +47,8 @@ use bails::state::{
     StateKey, StateStore, StateToken, StoredState, render_id,
 };
 use bails::{
-    App, BoxFuture, Component, ComponentExt, DataPage, ErrorKind, EventContext, Label, Link, Loaded, Mode, Page,
-    PageContext, SealedStore, SealingKey,
+    App, BoxFuture, Component, ComponentExt, DataPage, ErrorKind, EventContext, Handle, Label, Link, Loaded, Mode,
+    Page, PageContext, SealedStore, SealingKey,
 };
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
@@ -1815,6 +1815,8 @@ struct IdsPage;
 
 type IdsLoaded = Loaded<u32, u32>;
 
+const SHOWN: Handle = Handle::new();
+
 impl DataPage for IdsPage {
     type Params = ();
     type State = u32;
@@ -1831,10 +1833,10 @@ impl DataPage for IdsPage {
     fn build(_page: &IdsLoaded) -> Box<dyn Component<IdsLoaded>> {
         Box::new(IdsView {
             visits: Label::new(|page: &IdsLoaded| *page.data()),
-            shown: Label::new(|page: &IdsLoaded| **page).with_markup_id(),
+            shown: Label::new(|page: &IdsLoaded| **page).handle(SHOWN),
             count: Link::new(|page: &mut IdsLoaded, cx| {
                 **page += 1;
-                cx.add("shown");
+                cx.add(&SHOWN);
             }),
             visit: Link::new(|_page: &mut IdsLoaded, cx| {
                 cx.session::<Visits>().expect("the session").visits += 1;

@@ -3,11 +3,13 @@
 //! parameters kept byte for byte, and with the version of the answer before it, as for any other event.
 
 use axum::Router;
-use bails::{App, Component, ComponentExt, Label, Link, ListView, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Link, ListView, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server};
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
+
+const CLICKS_HANDLE: Handle = Handle::new();
 
 #[template("links.html")]
 struct LinksView;
@@ -29,13 +31,13 @@ impl Page for LinksPage {
 
     fn build(_clicks: &Clicks) -> Box<dyn Component<Clicks>> {
         Box::new(LinksView {
-            clicks: Label::new(|clicks: &Clicks| clicks.count).with_markup_id(),
+            clicks: Label::new(|clicks: &Clicks| clicks.count).handle(CLICKS_HANDLE),
             rows: ListView::new(
                 |_clicks: &Clicks| vec![1_usize, 2, 3],
                 |by: usize| links_view::Rows {
                     add: Link::new(move |clicks: &mut Clicks, cx| {
                         clicks.count += by;
-                        cx.add("clicks");
+                        cx.add(&CLICKS_HANDLE);
                     }),
                 },
             ),

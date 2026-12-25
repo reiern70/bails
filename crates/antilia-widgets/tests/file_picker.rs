@@ -11,12 +11,14 @@ use antilia_widgets::upload::{
 };
 use antilia_widgets::{Button as WidgetButton, WidgetTextsExt, WidgetsExt};
 use bails::{
-    App, Button, Component, ComponentExt, Error, ErrorKind, FileField, FilesField, Form, Label, Mode, Page,
+    App, Button, Component, ComponentExt, Error, ErrorKind, FileField, FilesField, Form, Handle, Label, Mode, Page,
     PageContext, Result, Texts, UploadedFile, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const TOLD: Handle = Handle::new();
 
 #[template("templates/file_picker.html")]
 struct DeskView;
@@ -79,13 +81,13 @@ impl Page for DeskPage {
                 .design(Design::DropZone)
                 .on_chosen(|desk: &mut Desk, files, cx| {
                     desk.tell(format!("chosen: {}", names(files)));
-                    cx.add("told");
+                    cx.add(&TOLD);
                 }),
                 progress: UploadProgressBar::new(),
                 save: Button::new(|desk: &mut Desk, cx| {
                     let count = desk.photos.len();
                     desk.tell(format!("saved {count}"));
-                    cx.add("told");
+                    cx.add(&TOLD);
                 }),
             })
             .on_error(|_: &mut Desk, cx| {
@@ -109,19 +111,19 @@ impl Page for DeskPage {
                 })
                 .on_success(|desk: &mut Desk, files, cx| {
                     desk.tell(format!("received: {}", received(files)));
-                    cx.add("told");
+                    cx.add(&TOLD);
                 })
                 .on_failure(|desk: &mut Desk, reason, cx| {
                     desk.tell(format!("failed: {reason}"));
-                    cx.add("told");
+                    cx.add(&TOLD);
                 })
                 .on_cancel(|desk: &mut Desk, cx| {
                     desk.tell("canceled");
-                    cx.add("told");
+                    cx.add(&TOLD);
                 })
                 .on_chosen(|desk: &mut Desk, files, cx| {
                     desk.tell(format!("chosen to send: {}", names(files)));
-                    cx.add("told");
+                    cx.add(&TOLD);
                 }),
             sent_progress: UploadProgressBar::of("sent-files"),
             dropped: UploadToResourceField::new()
@@ -133,7 +135,7 @@ impl Page for DeskPage {
                 .on("click", |_: &mut Desk, cx| start_upload(cx, "sent-files", true, false)),
             stop: WidgetButton::labelled(|_: &Desk| "Stop".to_owned())
                 .on("click", |_: &mut Desk, cx| cancel_upload(cx, "sent-files")),
-            told: Label::new(|desk: &Desk| desk.told.join(" | ")).with_markup_id(),
+            told: Label::new(|desk: &Desk| desk.told.join(" | ")).handle(TOLD),
         })
     }
 }

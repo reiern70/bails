@@ -11,14 +11,18 @@ use std::collections::BTreeSet;
 
 use antilia_widgets::{DatePicker, WidgetTextsExt, WidgetsExt, ZonedDatePicker};
 use bails::{
-    App, Button, Component, ComponentExt, FeedbackPanel, Form, Label, Link, Mode, Page, PageContext, Result, Texts,
-    lens, template,
+    App, Button, Component, ComponentExt, FeedbackPanel, Form, Handle, Label, Link, Mode, Page, PageContext, Result,
+    Texts, lens, template,
 };
 use bails_test::Tester;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use http::StatusCode;
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
+
+const CHANGES: Handle = Handle::new();
+const DEPARTURE_SHOWN: Handle = Handle::new();
+const FORM_BIRTHDAY: Handle = Handle::new();
 
 #[template("templates/stay.html")]
 struct StayView;
@@ -52,13 +56,13 @@ impl Page for StayPage {
     fn build(_stay: &Stay) -> Box<dyn Component<Stay>> {
         Box::new(StayView {
             arrival_shown: Label::new(|stay: &Stay| shown(stay.arrival)),
-            departure_shown: Label::new(|stay: &Stay| shown(stay.departure)).with_markup_id(),
-            changes: Label::new(|stay: &Stay| stay.changes.to_string()).with_markup_id(),
+            departure_shown: Label::new(|stay: &Stay| shown(stay.departure)).handle(DEPARTURE_SHOWN),
+            changes: Label::new(|stay: &Stay| stay.changes.to_string()).handle(CHANGES),
             birthday_shown: Label::new(|stay: &Stay| shown(stay.birthday)),
             messages: FeedbackPanel::new().with_markup_id(),
             lock: Link::new(|stay: &mut Stay, cx| {
                 stay.locked = true;
-                cx.add("form:birthday");
+                cx.add(&FORM_BIRTHDAY);
             }),
             form: Form::new(stay_view::Form {
                 arrival: DatePicker::new(lens!(Stay => arrival))
@@ -71,10 +75,12 @@ impl Page for StayPage {
                     .configure(|options| options.minute_step = Some(15))
                     .on_update("change", |stay: &mut Stay, cx| {
                         stay.changes += 1;
-                        cx.add("departure-shown");
-                        cx.add("changes");
+                        cx.add(&DEPARTURE_SHOWN);
+                        cx.add(&CHANGES);
                     }),
-                birthday: DatePicker::new(lens!(Stay => birthday)).enabled_when(|stay: &Stay| !stay.locked),
+                birthday: DatePicker::new(lens!(Stay => birthday))
+                    .enabled_when(|stay: &Stay| !stay.locked)
+                    .handle(FORM_BIRTHDAY),
                 save: Button::new(|_: &mut Stay, cx| cx.success("Saved.")),
             }),
         })

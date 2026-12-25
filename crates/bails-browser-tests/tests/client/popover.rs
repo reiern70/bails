@@ -4,12 +4,14 @@
 
 use antilia_widgets::{Button, ButtonOptions, Popover, PopoverOptions, PopoverState, WidgetsExt};
 use axum::Router;
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server};
 use serde::{Deserialize, Serialize};
 
 use crate::markup_contract;
+
+const CLOSINGS: Handle = Handle::new();
 
 #[template("popover_page.html")]
 struct HelpView;
@@ -25,13 +27,13 @@ fn build() -> Box<dyn Component<Help>> {
         show: Button::new(|_: &Help| ButtonOptions::new("Help")).on("click", |help: &mut Help, cx| {
             help.help.open(cx, "help", "status-button")
         }),
-        closings: Label::new(|help: &Help| help.closings.to_string()).with_markup_id(),
+        closings: Label::new(|help: &Help| help.closings.to_string()).handle(CLOSINGS),
         help: Popover::new(lens!(Help => help), |_: &Help| {
             PopoverOptions::new().title("Server status").text("All systems run <&>")
         })
         .on_close(|help: &mut Help, cx| {
             help.closings += 1;
-            cx.add("closings");
+            cx.add(&CLOSINGS);
         }),
     })
 }

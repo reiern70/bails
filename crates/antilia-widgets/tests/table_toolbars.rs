@@ -6,10 +6,13 @@ use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query};
 use bails::table::TableTextsExt;
 use bails::{
-    App, Component, DataPage, InState, Keyed, Label, Link, Loaded, Mode, PageContext, Result, Texts, lens, template,
+    App, Component, ComponentExt, DataPage, Handle, InState, Keyed, Label, Link, Loaded, Mode, PageContext, Result,
+    Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const PEOPLE: Handle = Handle::new();
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Person {
@@ -102,13 +105,14 @@ impl DataPage for ToolbarPage {
                 .bottom_toolbar(MarkBar {
                     mark: Link::new(|page: &mut View, cx| {
                         page.marks += 1;
-                        cx.add("people");
+                        cx.add(&PEOPLE);
                     }),
                     marks: Label::new(|page: &View| page.marks),
                 })
                 .top_toolbar(CountBar {
                     count: Label::new(|page: &View| page.data().people.count()),
-                }),
+                })
+                .handle(PEOPLE),
         })
     }
 }

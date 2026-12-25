@@ -14,13 +14,22 @@ use antilia_widgets::{
 };
 use bails::form::{FeedbackPanel, Level};
 use bails::{
-    App, Args, Button, Component, ComponentExt, Constant, Form, Label, Link, Mode, Page, PageContext, Result, Text,
-    TextField, TrustedHtml, TrustedLabel, lens, template,
+    App, Args, Button, Component, ComponentExt, Constant, Form, Handle, Label, Link, Mode, Page, PageContext, Result,
+    Text, TextField, TrustedHtml, TrustedLabel, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+const ASKED: Handle = Handle::new();
+const CLOSED: Handle = Handle::new();
+const COUNT: Handle = Handle::new();
+const EDIT_FORM: Handle = Handle::new();
+const HEARD: Handle = Handle::new();
+const NOTIFICATIONS: Handle = Handle::new();
+const OUTER_FORM: Handle = Handle::new();
+const SAID: Handle = Handle::new();
 
 #[template("templates/contacts.html")]
 struct ContactsView;
@@ -46,12 +55,12 @@ impl Page for ContactsPage {
 
     fn build(_contacts: &Contacts) -> Box<dyn Component<Contacts>> {
         Box::new(ContactsView {
-            notifications: Notifications::new().feedback_within("greet"),
-            count: Label::new(|contacts: &Contacts| contacts.names.len()).with_markup_id(),
+            notifications: Notifications::new().feedback_within("greet").handle(NOTIFICATIONS),
+            count: Label::new(|contacts: &Contacts| contacts.names.len()).handle(COUNT),
             add: Link::new(|contacts: &mut Contacts, cx| contacts.edit.open(cx, "edit")),
             greet: Link::new(|_: &mut Contacts, cx| {
                 cx.info("Hello.");
-                cx.add("notifications");
+                cx.add(&NOTIFICATIONS);
             }),
             edit: Dialog::new(lens!(Contacts => edit))
                 .size(DialogSize::Medium)
@@ -68,11 +77,12 @@ impl Page for ContactsPage {
                             cx.notify(Level::Success, format!("{name} was added."));
                             contacts.names.push(name);
                             contacts.edit.close(cx, "edit");
-                            cx.add("count");
+                            cx.add(&COUNT);
                         }),
                         ask: Button::new(|contacts: &mut Contacts, cx| contacts.confirm.open(cx, "edit:confirm")),
                     })
-                    .on_error(|_: &mut Contacts, cx| cx.add("edit:form")),
+                    .on_error(|_: &mut Contacts, cx| cx.add(&EDIT_FORM))
+                    .handle(EDIT_FORM),
                     confirm: Dialog::new(lens!(Contacts => confirm))
                         .close_on_click(true)
                         .with_children(contacts_view::edit::Confirm {
@@ -83,7 +93,7 @@ impl Page for ContactsPage {
                                 contacts.names.push(name);
                                 contacts.confirm.close(cx, "edit:confirm");
                                 contacts.edit.close(cx, "edit");
-                                cx.add("count");
+                                cx.add(&COUNT);
                             }),
                         }),
                 }),
@@ -504,9 +514,10 @@ impl Page for LooksPage {
                     form: Form::new(looks_view::edit::Form {
                         restyle: Link::new(|looks: &mut Looks, cx| {
                             looks.look = Look::BOOTSTRAP;
-                            cx.add("edit:form");
+                            cx.add(&EDIT_FORM);
                         }),
-                    }),
+                    })
+                    .handle(EDIT_FORM),
                 }),
             ask: ConfirmDiscard::new(lens!(Looks => ask)).look(|_: &Looks| Look::DAISYUI),
         })
@@ -910,13 +921,13 @@ impl Page for ClosersPage {
                 .can_close(|closers: &mut Closers, cx| {
                     if closers.guarded {
                         closers.asked += 1;
-                        cx.add("asked");
+                        cx.add(&ASKED);
                     }
                     !closers.guarded
                 })
                 .on_close(|closers: &mut Closers, cx| {
                     closers.closed += 1;
-                    cx.add("closed");
+                    cx.add(&CLOSED);
                 })
                 .with_children(closers_view::Outer {
                     title: Label::new(|_: &Closers| "Outer"),
@@ -924,15 +935,16 @@ impl Page for ClosersPage {
                     form: Form::new(closers_view::outer::Form {
                         name: TextField::new(lens!(Closers => name)),
                         leave: DialogClose::new(),
-                    }),
-                    refresh: Link::new(|_: &mut Closers, cx| cx.add("outer:form")),
+                    })
+                    .handle(OUTER_FORM),
+                    refresh: Link::new(|_: &mut Closers, cx| cx.add(&OUTER_FORM)),
                     inner: Dialog::new(lens!(Closers => inner)).with_children(closers_view::outer::Inner {
                         close: DialogClose::new(),
                         span: DialogClose::new().visible_when(|closers: &Closers| closers.misplaced == "span"),
                     }),
                 }),
-            closed: Label::new(|closers: &Closers| closers.closed).with_markup_id(),
-            asked: Label::new(|closers: &Closers| closers.asked).with_markup_id(),
+            closed: Label::new(|closers: &Closers| closers.closed).handle(CLOSED),
+            asked: Label::new(|closers: &Closers| closers.asked).handle(ASKED),
             guard: Link::new(|closers: &mut Closers, cx| {
                 closers.guarded = true;
                 cx.keep_page();
@@ -1091,7 +1103,7 @@ struct Confirms {
 impl Confirms {
     fn say(&mut self, said: &str, cx: &mut bails::EventContext<'_>) {
         self.said.push(said.to_owned());
-        cx.add("said");
+        cx.add(&SAID);
     }
 }
 
@@ -1130,13 +1142,13 @@ impl Page for ConfirmsPage {
                 .named(Constant(Text::new("note")))
                 .closing(|confirms: &mut Confirms, cx, closing| {
                     confirms.heard.push(closing.modified);
-                    cx.add("heard");
+                    cx.add(&HEARD);
                     if !closing.modified {
                         confirms.note.close(cx, "note");
                     }
                 }),
-            said: Label::new(|confirms: &Confirms| confirms.said.join(", ")).with_markup_id(),
-            heard: Label::new(|confirms: &Confirms| format!("{:?}", confirms.heard)).with_markup_id(),
+            said: Label::new(|confirms: &Confirms| confirms.said.join(", ")).handle(SAID),
+            heard: Label::new(|confirms: &Confirms| format!("{:?}", confirms.heard)).handle(HEARD),
         })
     }
 }

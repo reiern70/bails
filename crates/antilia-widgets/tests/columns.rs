@@ -12,12 +12,15 @@ use antilia_widgets::table::{
 use antilia_widgets::{Icon, WidgetTextsExt};
 use bails::data::MemoryCrud;
 use bails::{
-    App, Component, ComponentExt, DataPage, InState, Keyed, Label, Link, Loaded, Mode, PageContext, Result, Texts,
-    lens, template,
+    App, Component, ComponentExt, DataPage, Handle, InState, Keyed, Label, Link, Loaded, Mode, PageContext, Result,
+    Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
+
+const PEOPLE_TABLE: Handle = Handle::new();
+const HEARD: Handle = Handle::new();
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Person {
@@ -142,12 +145,12 @@ impl<const FIT: bool> DataPage for ArrangedPage<FIT> {
             .on_columns(|page: &mut View, cx| {
                 let columns = page.people.columns().cloned().unwrap_or_default();
                 page.heard = format!("chosen {:?} {:?}", columns.hidden.unwrap_or_default(), columns.order);
-                cx.add("heard");
+                cx.add(&HEARD);
             })
             .on_columns_resized(|page: &mut View, cx| {
                 let columns = page.people.columns().cloned().unwrap_or_default();
                 page.heard = format!("resized {:?}", columns.widths);
-                cx.add("heard");
+                cx.add(&HEARD);
             });
         let table = if FIT {
             table
@@ -158,11 +161,11 @@ impl<const FIT: bool> DataPage for ArrangedPage<FIT> {
             table
         };
         Box::new(ArrangedView {
-            people: table,
-            heard: Label::new(InState(lens!(Shown => heard))).with_markup_id(),
+            people: table.handle(PEOPLE_TABLE),
+            heard: Label::new(InState(lens!(Shown => heard))).handle(HEARD),
             reset: Link::new(|page: &mut View, cx| {
                 kept().reset(&mut page.people, cx);
-                cx.add("people");
+                cx.add(&PEOPLE_TABLE);
             }),
         })
     }

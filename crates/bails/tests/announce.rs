@@ -9,12 +9,14 @@ use bails::announce::{MAX_ANNOUNCE_DEPTH, MAX_ANNOUNCEMENTS};
 use bails::form::FeedbackPanel;
 use bails::{
     Announcement, App, Button, Component, ComponentExt, ComponentPath, Constant, Container, Error, ErrorKind,
-    EventContext, Form, Label, Link, ListView, Markup, Mode, Page, PageContext, Reach, RenderContext, Result,
+    EventContext, Form, Handle, Label, Link, ListView, Markup, Mode, Page, PageContext, Reach, RenderContext, Result,
     TextField, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const FEEDBACK: Handle = Handle::new();
 
 #[template("templates/announcing.html")]
 struct AnnouncingView;
@@ -95,7 +97,7 @@ impl Page for AnnouncingPage {
 
     fn build(_board: &Board) -> Box<dyn Component<Board>> {
         let view = AnnouncingView {
-            feedback: FeedbackPanel::new(),
+            feedback: FeedbackPanel::new().handle(FEEDBACK),
             // Changes the state and asks to be updated, without a message.
             count: Label::new(|board: &Board| board.count)
                 .on_announce(|_: &Ping, board: &mut Board, cx| {
@@ -133,7 +135,7 @@ impl Page for AnnouncingPage {
                         "unheard" => cx.announce(Unheard),
                         name => cx.announce_to(reach(name), Ping),
                     }
-                    cx.add("feedback");
+                    cx.add(&FEEDBACK);
                 }),
                 // A second handler of the same type replaces the first; one of another type stays.
                 side: Label::new(Constant("Side"))
@@ -170,7 +172,7 @@ impl Page for AnnouncingPage {
             // A refused submit announces too.
             .on_error(|_: &mut Board, cx| {
                 cx.announce(Ping);
-                cx.add("feedback");
+                cx.add(&FEEDBACK);
             }),
         };
         // The page hears through its root.

@@ -4,9 +4,14 @@
 
 use antilia_widgets::{Widget, WidgetComponent, WidgetsExt};
 use bails::asset::Asset;
-use bails::{App, Component, ComponentExt, Head, HeadItem, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{
+    App, Component, ComponentExt, Handle, Head, HeadItem, Label, Link, Mode, Page, PageContext, Result, template,
+};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const MORE: Handle = Handle::new();
+const COPY: Handle = Handle::new();
 
 // The widgets.
 
@@ -77,23 +82,24 @@ impl Page for BoardPage {
                 .with_children(board_view::Copy {
                     label: Label::new(|board: &Board| format!("number {}", board.number)),
                 })
-                .with_markup_id(),
+                .handle(COPY),
             more: WidgetComponent::<Tip, _>::new(|_: &Board| ())
                 .with_children(board_view::More {
                     tip: Label::new(|board: &Board| format!("tip {}", board.number)),
                 })
                 .visible_when(|board: &Board| board.more)
-                .with_placeholder(),
+                .with_placeholder()
+                .handle(MORE),
             next: Link::new(|board: &mut Board, cx| {
                 board.number += 1;
-                cx.add("copy");
+                cx.add(&COPY);
             }),
             toggle: Link::new(|board: &mut Board, cx| {
                 board.more = !board.more;
-                cx.add("more");
+                cx.add(&MORE);
             }),
             same: Link::new(|_board: &mut Board, cx| {
-                cx.add("copy");
+                cx.add(&COPY);
                 antilia_widgets::call::<CopyButton>(cx, "flash", vec!["bails-copy".into()]);
             }),
         })

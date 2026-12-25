@@ -2,12 +2,15 @@
 //! capture of markup it is made of.
 
 use bails::{
-    App, Button, Component, ComponentExt, Error, ErrorKind, Form, Label, Language, Link, Markup, Mode, Page,
+    App, Button, Component, ComponentExt, Error, ErrorKind, Form, Handle, Label, Language, Link, Markup, Mode, Page,
     PageContext, RenderContext, Result, TextField, Transformed, TrustedHtml, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const FORM_TEXT: Handle = Handle::new();
+const FORM_TEXT_NAME: Handle = Handle::new();
 
 #[template("templates/transformed.html")]
 struct TextView;
@@ -92,7 +95,7 @@ impl Page for TextPage {
                 text: Transformed::new(
                     text_view::form::Text {
                         name: Label::new(|text: &Text| format!("{}<table>{}", text.name, text.saved))
-                            .with_markup_id()
+                            .handle(FORM_TEXT_NAME)
                             .with_head(|_, head| {
                                 head.style("/name.css");
                             }),
@@ -107,16 +110,16 @@ impl Page for TextPage {
                     },
                     classed,
                 )
-                .with_markup_id(),
+                .handle(FORM_TEXT),
             })
             .default_button("text:save"),
             all: Link::new(|text: &mut Text, cx| {
                 text.noted = true;
-                cx.add("form:text");
+                cx.add(&FORM_TEXT);
             }),
             one: Link::new(|text: &mut Text, cx| {
                 text.name = "Eva".into();
-                cx.add("form:text:name");
+                cx.add(&FORM_TEXT_NAME);
             }),
             plain: Transformed::new((), |_: &Text, _| Ok(TrustedHtml::trust("<em>other</em>"))),
             whole: Twice,

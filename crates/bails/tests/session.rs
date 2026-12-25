@@ -13,7 +13,7 @@ use bails::push::Timer;
 use bails::session::{Forgotten, HOST_SESSION_DATA_COOKIE, SESSION_DATA_COOKIE, SESSION_FORMAT};
 use bails::state::{HOST_SESSION_COOKIE, SESSION_COOKIE};
 use bails::{
-    Answer, App, AppBuilder, BoxFuture, Component, ComponentExt, DataPage, Label, Language, Link, Loaded,
+    Answer, App, AppBuilder, BoxFuture, Component, ComponentExt, DataPage, Handle, Label, Language, Link, Loaded,
     MemorySessionStore, Mode, PageContext, Replaced, Resource, ResourceContext, Result, SealedSessionStore, SealingKey,
     SessionId, SessionKey, SessionStore, Texts, template,
 };
@@ -22,6 +22,11 @@ use bytes::Bytes;
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const KEY: Handle = Handle::new();
+const SAID: Handle = Handle::new();
+const USER: Handle = Handle::new();
+const VISITS: Handle = Handle::new();
 
 // The page: who is logged in, how many visits, in which language.
 
@@ -75,18 +80,18 @@ impl DataPage for HomePage {
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
         Box::new(HomeView {
-            user: Label::new(|page: &View| page.data().user.clone().unwrap_or_else(|| "nobody".into())),
-            visits: Label::new(|page: &View| page.data().visits).with_markup_id(),
+            user: Label::new(|page: &View| page.data().user.clone().unwrap_or_else(|| "nobody".into())).handle(USER),
+            visits: Label::new(|page: &View| page.data().visits).handle(VISITS),
             language: Label::new(|page: &View| page.data().language.clone()),
-            said: Label::new(|page: &View| page.said.clone()).with_markup_id(),
+            said: Label::new(|page: &View| page.said.clone()).handle(SAID),
             visit: Link::new(|_page: &mut View, cx| {
                 cx.session::<Visit>().expect("the session").visits += 1;
-                cx.add("visits");
+                cx.add(&VISITS);
             }),
             login: Link::new(|_page: &mut View, cx| {
                 cx.renew_session();
                 cx.session::<Visit>().expect("the session").user = Some("ana".into());
-                cx.add("user");
+                cx.add(&USER);
             }),
             logout: Link::new(|_page: &mut View, cx| {
                 cx.end_session();
@@ -95,7 +100,7 @@ impl DataPage for HomePage {
             spanish: Link::new(|page: &mut View, cx| {
                 cx.set_language(Language::parse("es"));
                 page.said = cx.text("greeting").expect("the text");
-                cx.add("said");
+                cx.add(&SAID);
             }),
             browser: Link::new(|page: &mut View, cx| {
                 cx.set_language(None);
@@ -169,8 +174,8 @@ impl bails::Page for KeyedPage {
 
     fn build(_state: &()) -> Box<dyn Component<()>> {
         Box::new(KeyedView {
-            key: KeyLabel.with_markup_id(),
-            again: Link::new(|_: &mut (), cx| cx.add("key")),
+            key: KeyLabel.handle(KEY),
+            again: Link::new(|_: &mut (), cx| cx.add(&KEY)),
         })
     }
 }

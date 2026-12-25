@@ -16,6 +16,8 @@ use bails::{
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 
+const SAID: Handle = Handle::new();
+
 const TEXTS: &str = "
 welcome = Welcome
 profile = Profile
@@ -198,7 +200,7 @@ impl Page for DeskPage {
             }),
             nowhere: Link::new(|_: &mut Desk, cx| TabsAt::new(&ABSENT).update_list(cx)),
             malformed: Link::new(|_: &mut Desk, cx| TabsAt::new(&SETTINGS).remove(cx, "alerts:text")),
-            said: Label::new(|desk: &Desk| desk.said.clone()).with_markup_id(),
+            said: Label::new(|desk: &Desk| desk.said.clone()).handle(SAID),
         })
     }
 }
@@ -225,7 +227,7 @@ fn closing(desk: &mut Desk, cx: &mut EventContext<'_>, closing: Closing<'_>) {
         desk.drafts.retain(|draft| draft != closing.tab);
         desk.said = format!("Closed {}", closing.tab);
     }
-    cx.add("said");
+    cx.add(&SAID);
 }
 
 async fn desk(broken: Option<&str>) -> Tester {

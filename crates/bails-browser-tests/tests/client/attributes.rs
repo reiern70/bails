@@ -8,10 +8,16 @@ use std::time::Duration;
 
 use axum::Router;
 use bails::ajax::{AjaxAttributes, Channel};
-use bails::{App, Component, ComponentExt, Container, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{App, Component, ComponentExt, Container, Handle, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
 use serde::{Deserialize, Serialize};
+
+const CHOSEN: Handle = Handle::new();
+const FILTERED: Handle = Handle::new();
+const PICKED: Handle = Handle::new();
+const SAVED: Handle = Handle::new();
+const SEARCHED: Handle = Handle::new();
 
 #[template("attributes.html")]
 struct AttributesView;
@@ -40,19 +46,19 @@ impl Page for AttributesPage {
             search: Container::empty()
                 .on("input", |desk: &mut Desk, cx| {
                     desk.searched = cx.params().get("search").map(str::to_owned);
-                    cx.add("searched");
+                    cx.add(&SEARCHED);
                 })
                 .ajax_attributes("input", AjaxAttributes::new().debounce(Duration::from_millis(400)))
                 .with_markup_id(),
-            searched: Label::new(lens!(Desk => searched?)).with_markup_id(),
+            searched: Label::new(lens!(Desk => searched?)).handle(SEARCHED),
             save: Container::empty()
                 .on("click", |desk: &mut Desk, cx| {
                     desk.saved += 1;
-                    cx.add("saved");
+                    cx.add(&SAVED);
                 })
                 .ajax_attributes("click", AjaxAttributes::new().channel(Channel::active("save")))
                 .with_markup_id(),
-            saved: Label::new(lens!(Desk => saved)).with_markup_id(),
+            saved: Label::new(lens!(Desk => saved)).handle(SAVED),
             // The rows carry ids, which tell the handler which was clicked.
             rows: Container::new(attributes_view::Rows {
                 first: Container::empty().with_markup_id(),
@@ -60,17 +66,17 @@ impl Page for AttributesPage {
             })
             .on("click", |desk: &mut Desk, cx| {
                 desk.chosen = cx.child().map(str::to_owned);
-                cx.add("chosen");
+                cx.add(&CHOSEN);
             })
             .ajax_attributes("click", AjaxAttributes::new().child_selector("li")),
-            chosen: Label::new(lens!(Desk => chosen?)).with_markup_id(),
+            chosen: Label::new(lens!(Desk => chosen?)).handle(CHOSEN),
             pick: Container::empty()
                 .on("click", |desk: &mut Desk, cx| {
                     match (cx.param::<u32>("row"), cx.param::<u32>("top")) {
                         (Ok(row), Ok(top)) => desk.picked = Some(format!("{row:?} {top:?}")),
                         (Err(error), _) | (_, Err(error)) => cx.fail(error),
                     }
-                    cx.add("picked");
+                    cx.add(&PICKED);
                 })
                 .ajax_attributes(
                     "click",
@@ -80,15 +86,15 @@ impl Page for AttributesPage {
                         .indicator("picking"),
                 )
                 .with_markup_id(),
-            picked: Label::new(lens!(Desk => picked?)).with_markup_id(),
+            picked: Label::new(lens!(Desk => picked?)).handle(PICKED),
             filter: Container::empty()
                 .on("change", |desk: &mut Desk, cx| {
                     let field = |name| cx.params().get(name).unwrap_or("none");
                     desk.filtered = Some(format!("{} {} {}", field("name"), field("tag"), field("city")));
-                    cx.add("filtered");
+                    cx.add(&FILTERED);
                 })
                 .ajax_attributes("change", AjaxAttributes::new().element_fields()),
-            filtered: Label::new(lens!(Desk => filtered?)).with_markup_id(),
+            filtered: Label::new(lens!(Desk => filtered?)).handle(FILTERED),
         })
     }
 }

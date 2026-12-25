@@ -6,10 +6,15 @@ use axum::Router;
 use bails::lifecycle::{
     EventInfo, FailureInfo, Mapped, PageInfo, PageListener, PageStart, RequestInfo, RequestListener,
 };
-use bails::{App, Component, ErrorKind, EventContext, Label, Link, Mode, Page, PageContext, Result, current, template};
+use bails::{
+    App, Component, ComponentExt, ErrorKind, EventContext, Handle, Label, Link, Mode, Page, PageContext, Result,
+    current, template,
+};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_path};
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
 
 #[derive(Default, Serialize, Deserialize)]
 struct Visit {
@@ -60,10 +65,10 @@ impl Page for OrderPage {
         Box::new(OrderView {
             id: Label::new(|order: &Order| order.id),
             tab: Label::new(|order: &Order| order.tab.clone().unwrap_or_default()),
-            count: Label::new(|order: &Order| order.count),
+            count: Label::new(|order: &Order| order.count).handle(COUNT),
             add: Link::new(|order: &mut Order, cx| {
                 order.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             // The user signs out, and the page stays: its next event is refused.
             forget: Link::new(|_: &mut Order, cx| {

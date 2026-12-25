@@ -6,10 +6,13 @@ use std::time::Duration;
 
 use bails::ajax::{Filter, PageVeil};
 use bails::{
-    App, Component, ComponentExt, Container, Form, Label, Mode, Page, PageContext, Result, TextField, lens, template,
+    App, Component, ComponentExt, Container, Form, Handle, Label, Mode, Page, PageContext, Result, TextField, lens,
+    template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const ROWS: Handle = Handle::new();
 
 #[template("templates/veils.html")]
 struct View;
@@ -46,10 +49,10 @@ impl Page for SearchPage {
             search: Form::new(view::Search {
                 filter: TextField::new(lens!(Search => text))
                     .on_filter(&Filter::new().veil("rows").veil("delete"), |_: &mut Search, cx| {
-                        cx.add("rows")
+                        cx.add(&ROWS)
                     }),
             }),
-            rows: Label::new(rows).with_markup_id(),
+            rows: Label::new(rows).handle(ROWS),
             delete: Container::empty().with_markup_id(),
             panel: Container::empty().local_veil(),
         })

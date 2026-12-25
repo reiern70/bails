@@ -4,10 +4,13 @@
 
 use antilia_widgets::font_awesome::HOUSE;
 use antilia_widgets::{Breadcrumb, BreadcrumbSeparator, Crumb, Look, LookExt, WidgetTextsExt, WidgetsExt};
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, Texts, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Mode, Page, PageContext, Result, Texts, template};
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const FOLDERS: Handle = Handle::new();
+const OPENED: Handle = Handle::new();
 
 #[template("templates/breadcrumb.html")]
 struct BreadcrumbsView;
@@ -72,17 +75,18 @@ impl Page for BreadcrumbsPage {
                 .on_crumb(|files: &mut Files, place, cx| {
                     files.opened.push(place);
                     files.folders.truncate(place);
-                    cx.add("folders");
-                    cx.add("opened");
-                }),
-            opened: Label::new(|files: &Files| format!("{:?}", files.opened)).with_markup_id(),
+                    cx.add(&FOLDERS);
+                    cx.add(&OPENED);
+                })
+                .handle(FOLDERS),
+            opened: Label::new(|files: &Files| format!("{:?}", files.opened)).handle(OPENED),
             short: Breadcrumb::new(|_: &Files| vec![Crumb::text("home"), Crumb::text("shop")])
                 .separator(BreadcrumbSeparator::Arrow)
                 .max_items(4),
             bootstrap: Breadcrumb::new(pages).look(|_: &Files| Look::BOOTSTRAP),
             guarded: Breadcrumb::new(guarded).on_crumb(|files: &mut Files, place, cx| {
                 files.opened.push(place);
-                cx.add("opened");
+                cx.add(&OPENED);
             }),
             disabled: Breadcrumb::new(pages).enabled_when(|_: &Files| false),
         })

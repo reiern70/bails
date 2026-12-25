@@ -1,9 +1,11 @@
 //! A component tested alone, in a page of the tester's own (#1140).
 
 use bails::form::{Form, TextField};
-use bails::{App, Args, Component, ComponentExt, FeedbackPanel, Label, Link, Texts, lens, template};
+use bails::{App, Args, Component, ComponentExt, FeedbackPanel, Handle, Label, Link, Texts, lens, template};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const COMPONENT_COUNT: Handle = Handle::new();
 
 #[template("tests/templates/tally.html")]
 struct Tally;
@@ -32,10 +34,10 @@ fn guest_panel() -> impl Component<Guest> {
 async fn a_component_is_clicked_and_reloaded_as_on_any_page() {
     let first = 4;
     let mut tester = Tester::start_component(first, move || Tally {
-        count: Label::new(move |count: &u32| format!("{count} from {first}")).with_markup_id(),
+        count: Label::new(move |count: &u32| format!("{count} from {first}")).handle(COMPONENT_COUNT),
         more: Link::new(|count: &mut u32, cx| {
             *count += 1;
-            cx.add("component:count");
+            cx.add(&COMPONENT_COUNT);
         }),
     })
     .await;

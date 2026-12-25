@@ -5,10 +5,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::Router;
 use bails::configure::Configure;
-use bails::{App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Container, Handle, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server};
 use serde::{Deserialize, Serialize};
+
+const PANEL: Handle = Handle::new();
 
 #[template("configure.html")]
 struct ConfigureView;
@@ -39,10 +41,10 @@ impl Page for ConfigurePage {
                     configure.set_visible(shop.count > 0);
                 }),
             })
-            .with_markup_id(),
+            .handle(PANEL),
             more: Link::new(|shop: &mut Shop, cx| {
                 shop.count += 1;
-                cx.add("panel");
+                cx.add(&PANEL);
             })
             .on_configure(|_: &Shop, _: &mut Configure| {
                 MORE.fetch_add(1, Ordering::SeqCst);

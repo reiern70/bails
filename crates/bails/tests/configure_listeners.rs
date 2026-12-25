@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use bails::lifecycle::{ComponentInfo, ConfigureListener, Configuring};
 use bails::state::SESSION_COOKIE;
 use bails::{
-    Answer, App, Button, Component, ComponentExt, Constant, Container, Form, Label, Link, Mode, Page, PageContext,
-    Result, TextField, lens, template,
+    Answer, App, Button, Component, ComponentExt, Constant, Container, Form, Handle, Label, Link, Mode, Page,
+    PageContext, Result, TextField, lens, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
@@ -17,6 +17,8 @@ use http::{Request, StatusCode};
 use http_body_util::Full;
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const COUNT: Handle = Handle::new();
 
 #[template("templates/configure/listened.html")]
 struct ListenedView;
@@ -39,7 +41,7 @@ impl Page for ShopPage {
 
     fn build(_shop: &Shop) -> Box<dyn Component<Shop>> {
         Box::new(ListenedView {
-            count: Label::new(|shop: &Shop| shop.count).with_markup_id(),
+            count: Label::new(|shop: &Shop| shop.count).handle(COUNT),
             secret: Label::new(Constant("Secret")).visible_when(Constant(false)),
             form: Form::new(listened_view::Form {
                 name: TextField::new(lens!(Shop => name)),
@@ -47,7 +49,7 @@ impl Page for ShopPage {
             }),
             more: Link::new(|shop: &mut Shop, cx| {
                 shop.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             })
             .with_resource("report", |_, _: &mut Shop, _| Ok(Answer::text("report"))),
             off: Link::new(|_: &mut Shop, _| {}).enabled_when(Constant(false)),

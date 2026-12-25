@@ -3,12 +3,15 @@
 
 use axum::Router;
 use bails::{
-    App, Button, Check, CheckGroup, CheckGroupSelector, Component, ComponentExt, Form, Label, ListView, Mode, Page,
-    PageContext, Result, lens, template,
+    App, Button, Check, CheckGroup, CheckGroupSelector, Component, ComponentExt, Form, Handle, Label, ListView, Mode,
+    Page, PageContext, Result, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
 use serde::{Deserialize, Serialize};
+
+const CHOSEN: Handle = Handle::new();
+const FORM: Handle = Handle::new();
 
 #[template("check_group.html")]
 struct MailsView;
@@ -55,15 +58,16 @@ impl Page for MailsPage {
                 )
                 .on_update("change", |mails: &mut Mails, cx| {
                     mails.changes += 1;
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 }),
                 more: Button::new(|mails: &mut Mails, cx| {
                     mails.shown += 1;
-                    cx.add("form");
+                    cx.add(&FORM);
                 })
                 .with_markup_id(),
-            }),
-            chosen: Label::new(|mails: &Mails| format!("{:?} {}", mails.chosen, mails.changes)).with_markup_id(),
+            })
+            .handle(FORM),
+            chosen: Label::new(|mails: &Mails| format!("{:?} {}", mails.chosen, mails.changes)).handle(CHOSEN),
         })
     }
 }

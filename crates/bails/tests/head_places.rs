@@ -4,10 +4,12 @@
 use bails::ajax::client_url;
 use bails::head::{HeadContext, HeadItems, ImportMap};
 use bails::{
-    App, AppBuilder, Children, Component, ComponentExt, Container, Head, HeadItem, Link, Markup, Mode, Page,
+    App, AppBuilder, Children, Component, ComponentExt, Container, Handle, Head, HeadItem, Link, Markup, Mode, Page,
     PageContext, RenderContext, Result, template,
 };
 use bails_test::{StatusCode, Tester};
+
+const CHART_HANDLE: Handle = Handle::new();
 
 #[template("templates/head_places/layout.html")]
 struct Marked;
@@ -63,22 +65,22 @@ page!(
 page!(
     ExtendingPage,
     Extending {
-        chart: Chart("scripts").with_markup_id(),
-        again: Link::new(|_: &mut (), cx| cx.add("chart")),
+        chart: Chart("scripts").handle(CHART_HANDLE),
+        again: Link::new(|_: &mut (), cx| cx.add(&CHART_HANDLE)),
     }
 );
 page!(
     LostPage,
     Extending {
-        chart: Chart("nowhere"),
-        again: Link::new(|_: &mut (), cx| cx.add("chart")),
+        chart: Chart("nowhere").handle(CHART_HANDLE),
+        again: Link::new(|_: &mut (), cx| cx.add(&CHART_HANDLE)),
     }
 );
 page!(
     PartPage,
     Extending {
-        chart: Part,
-        again: Link::new(|_: &mut (), cx| cx.add("chart")),
+        chart: Part.handle(CHART_HANDLE),
+        again: Link::new(|_: &mut (), cx| cx.add(&CHART_HANDLE)),
     }
 );
 
