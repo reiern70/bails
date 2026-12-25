@@ -393,6 +393,11 @@ antilia-crud-changed = Someone else changed this record since you opened it, so 
 antilia-crud-delete-changed = Someone else changed this record since you asked to delete it, so it was not deleted.
 antilia-crud-taken = Another record already has this key, so it was not added.
 antilia-crud-refused = The database refused this record, so it was not saved. Check its values and try again.
+# What the database refused, by the kind of constraint: at the fields it is about, or above the form.
+antilia-crud-refused-unique = Another record already has a value that has to be unique, so this record was not saved.
+antilia-crud-refused-reference = The record this one refers to is not there, so it was not saved. Choose another one.
+antilia-crud-refused-check = The database does not accept this value, so the record was not saved. Check it and try again.
+antilia-crud-refused-required = A value the database needs is missing, so the record was not saved.
 antilia-crud-delete-refused = The database refused to delete this record, so it was not deleted. Other records may still refer to it.
 # A row that is no longer in the list: deleted since, or a key the list did not show.
 antilia-crud-gone = This record is no longer in the list. The list was loaded again.

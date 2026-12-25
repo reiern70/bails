@@ -60,6 +60,7 @@ pub fn records(pool: PgPool) -> Records {
         .key("id")
         .without_version()
         .columns(["\"Text\"", "\"order\"", "reference", "data"])
+        .field("\"Text\"", "text")
         .searched(["\"Text\""])
         .sort("id", "id")
         .sort("text", "\"Text\"")

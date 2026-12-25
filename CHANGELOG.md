@@ -10,6 +10,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Unreleased
 
+- **Breaking: `Saved::Refused` holds a `Refusal`, why the storage refused a record** (#1762): the kind of `Constraint` and
+  the fields it is about, where the CRUD panel says so. A `CrudProvider` that knows neither gives
+  `Saved::Refused(Refusal::default())`, which reads as before; `Saved` is `Clone` but no longer `Copy`. `SqlCrud` finds the
+  kind, and the fields of the constraints named with `Table::constraint`, which Crudifier writes: an application it wrote
+  gets them with `cargo bails admin --update`.
 - **Security**: the database crates are on `sqlx` 0.9, which takes the patched `libsqlite3-sys` (RUSTSEC-2026-0459) and `rsa`
   (RUSTSEC-2023-0071) (#1686). `bails-sqlx` and `bails-crudifier` need **Rust 1.94** for it, and so do the applications
   Crudifier writes and `antilia-widgets` with its feature `sqlx`; the other crates stay at their versions, 1.88 for

@@ -51,6 +51,7 @@ pub fn records(pool: PgPool) -> Records {
         .key("refund_id")
         .without_version()
         .columns(["payment_paid_at", "payment_id"])
+        .constraint(bails::data::Constraint::Reference, "refund_payment_paid_at_payment_id_fkey", ["payment_paid_at", "payment_id"])
         .searched([])
         .sort("refund_id", "refund_id")
         .sort("payment_paid_at", "payment_paid_at")

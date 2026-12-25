@@ -332,6 +332,11 @@ antilia-crud-changed = Quelqu’un d’autre a modifié cet enregistrement depui
 antilia-crud-delete-changed = Quelqu’un d’autre a modifié cet enregistrement depuis que vous avez demandé sa suppression ; il n’a pas été supprimé.
 antilia-crud-taken = Un autre enregistrement a déjà cette clé ; il n’a pas été ajouté.
 antilia-crud-refused = La base de données a refusé cet enregistrement ; il n’a pas été enregistré. Vérifiez ses valeurs et réessayez.
+# What the database refused, by the kind of constraint: at the fields it is about, or above the form.
+antilia-crud-refused-unique = Un autre enregistrement a déjà une valeur qui doit être unique ; cet enregistrement n’a pas été enregistré.
+antilia-crud-refused-reference = L’enregistrement auquel celui-ci fait référence n’existe pas ; il n’a pas été enregistré. Choisissez-en un autre.
+antilia-crud-refused-check = La base de données n’accepte pas cette valeur ; l’enregistrement n’a pas été enregistré. Vérifiez-la et réessayez.
+antilia-crud-refused-required = Il manque une valeur dont la base de données a besoin ; l’enregistrement n’a pas été enregistré.
 antilia-crud-delete-refused = La base de données a refusé de supprimer cet enregistrement ; il n’a pas été supprimé. D’autres enregistrements y font peut-être encore référence.
 # A row that is no longer in the list: deleted since, or a key the list did not show.
 antilia-crud-gone = Cet enregistrement n’est plus dans la liste. La liste a été rechargée.

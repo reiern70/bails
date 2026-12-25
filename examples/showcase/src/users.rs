@@ -4,7 +4,9 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use antilia_widgets::table::{ExportValue, Footer};
-use bails::data::{CrudProvider, DataProvider, Identifiable, Query, Saved, Sort, SortOrder, Versioned, Written};
+use bails::data::{
+    CrudProvider, DataProvider, Identifiable, Query, Refusal, Saved, Sort, SortOrder, Versioned, Written,
+};
 use bails::{Args, Error, ErrorKind, PageContext, Result};
 use chrono::{DateTime, Datelike, NaiveDate};
 use serde_json::{Value, json};
@@ -469,7 +471,7 @@ impl CrudProvider for UserRecords {
             (Some(id), Some(version)) => Ok(match self.update(id, version, user) {
                 Written::Done => Saved::Updated,
                 Written::Changed | Written::Gone => Saved::Stale,
-                Written::Refused => Saved::Refused,
+                Written::Refused => Saved::Refused(Refusal::default()),
             }),
             (Some(_), None) => Ok(Saved::Stale),
         }

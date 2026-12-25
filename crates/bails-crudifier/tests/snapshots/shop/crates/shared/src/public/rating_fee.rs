@@ -48,6 +48,7 @@ pub fn records(pool: PgPool) -> Records {
         .written_key(["rating"])
         .without_version()
         .columns(["fee"])
+        .constraint(bails::data::Constraint::Unique, "rating_fee_pkey", ["rating"])
         .searched([])
         .sort("rating", "rating")
         .sort("fee", "fee")

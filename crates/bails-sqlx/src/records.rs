@@ -117,6 +117,13 @@
 //! UPDATE film_actor SET role = ?, version = version + 1 WHERE actor_id = ? AND film_id = ? AND version = ?
 //! ```
 //!
+//! # Values the database refuses
+//!
+//! A record whose values break a constraint is [`Saved::Refused`], with the kind of the constraint and, when the
+//! database's error tells them, the fields of its columns, but never the database's own text, which may hold the values
+//! of other rows. The database names the constraint; [`Table::constraint`] says which columns it is about, and
+//! [`Table::field`] the field of a column named otherwise.
+//!
 //! # Labels of references
 //!
 //! A column that holds the key of a row of another table, as `customer_id`, is a [`Join`]: the records read the
@@ -156,7 +163,8 @@ use bails::data::facet::{MAX_FACET_VALUES, NO, YES};
 use bails::data::filter::{Criterion, Filters, Number};
 use bails::data::group::{Group, GroupedProvider, Grouping, Groups, Measure, Period};
 use bails::data::{
-    CrudProvider, DataProvider, FacetCount, Faceted, Identifiable, Query, Saved, SortOrder, Versioned, Written,
+    Constraint, CrudProvider, DataProvider, FacetCount, Faceted, Identifiable, Query, Refusal, Saved, SortOrder,
+    Versioned, Written,
 };
 use bails::{BoxFuture, Error, ErrorKind, PageContext, Result};
 use sqlx::error::{BoxDynError, DatabaseError};
@@ -241,6 +249,25 @@ pub trait RecordsDialect: Dialect {
     fn refuses(error: &dyn DatabaseError) -> bool {
         !matches!(error.kind(), sqlx::error::ErrorKind::Other)
     }
+
+    /// What `error`, which [`refuses`](Self::refuses) a write by a broken constraint, tells of that constraint.
+    fn broken(error: &dyn DatabaseError) -> Broken {
+        Broken {
+            constraint: error.constraint().map(str::to_owned),
+            ..Broken::default()
+        }
+    }
+}
+
+/// What a database's error tells of the constraint a write broke, each name as the database has it, without quotes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Broken {
+    /// The name of the constraint or the index, if told; on SQLite, the condition of a check without a name.
+    pub constraint: Option<String>,
+    /// The table the constraint is of, if told: another one than the records' when a trigger wrote there.
+    pub table: Option<String>,
+    /// The columns the constraint is about, if told.
+    pub columns: Vec<String>,
 }
 
 #[cfg(feature = "sqlite")]
@@ -305,6 +332,31 @@ impl RecordsDialect for crate::Sqlite {
         let code = error.code().and_then(|code| code.parse::<i32>().ok());
         code.is_some_and(|code| matches!(code & 0xFF, 18..=20))
     }
+
+    fn broken(error: &dyn DatabaseError) -> Broken {
+        broken_on_sqlite(&error.kind(), error.message())
+    }
+}
+
+/// What `message` of SQLite tells: `UNIQUE constraint failed: note.text, note.rank`, also of a `NOT NULL`, or
+/// `CHECK constraint failed: note_rank`; of a foreign key, nothing.
+#[cfg(feature = "sqlite")]
+fn broken_on_sqlite(kind: &sqlx::error::ErrorKind, message: &str) -> Broken {
+    let mut broken = Broken::default();
+    let Some((_, told)) = message.split_once(" constraint failed: ") else {
+        return broken;
+    };
+    if matches!(kind, sqlx::error::ErrorKind::CheckViolation) {
+        broken.constraint = Some(told.to_owned());
+    } else if let Some(columns) = told
+        .split(", ")
+        .map(|column| column.split_once('.'))
+        .collect::<Option<Vec<_>>>()
+    {
+        broken.table = columns.first().map(|(table, _)| (*table).to_owned());
+        broken.columns = columns.into_iter().map(|(_, column)| column.to_owned()).collect();
+    }
+    broken
 }
 
 #[cfg(feature = "postgres")]
@@ -346,6 +398,19 @@ impl RecordsDialect for crate::Postgres {
         error
             .code()
             .is_some_and(|code| code.starts_with("22") || code.starts_with("23") || code == "44000" || code == "P0001")
+    }
+
+    /// The table only with a column: a row of a partitioned table breaks the constraint of its partition, whose name is
+    /// the table's.
+    fn broken(error: &dyn DatabaseError) -> Broken {
+        let column = error
+            .try_downcast_ref::<sqlx::postgres::PgDatabaseError>()
+            .and_then(sqlx::postgres::PgDatabaseError::column);
+        Broken {
+            constraint: error.constraint().map(str::to_owned),
+            table: column.and(error.table()).map(str::to_owned),
+            columns: column.map(str::to_owned).into_iter().collect(),
+        }
     }
 }
 
@@ -428,6 +493,79 @@ impl RecordsDialect for crate::MySql {
                 Some(1265 | 1364 | 1366 | 1369 | 1411 | 1525 | 1644 | 3819 | 4025)
             )
     }
+
+    fn broken(error: &dyn DatabaseError) -> Broken {
+        broken_on_mysql(&error.kind(), error.message())
+    }
+}
+
+/// What `message` of MySQL or MariaDB tells, in English, the language of their messages by default:
+///
+/// - `Duplicate entry 'a' for key 'note.text'`, on MariaDB without the table;
+/// - ``… a foreign key constraint fails (`shop`.`remark`, CONSTRAINT `remark_note` FOREIGN KEY …)``;
+/// - `Check constraint 'note_rank' is violated.`, on MariaDB ``CONSTRAINT `note_rank` failed for `shop`.`note` ``, with
+///   the table before the name of a column's own check, `note.rank`;
+/// - `Column 'text' cannot be null`.
+#[cfg(feature = "mysql")]
+fn broken_on_mysql(kind: &sqlx::error::ErrorKind, message: &str) -> Broken {
+    let quoted = || {
+        let (_, rest) = message.split_once('\'')?;
+        rest.rsplit_once('\'').map(|(name, _)| name.to_owned())
+    };
+    let mut broken = Broken::default();
+    match kind {
+        sqlx::error::ErrorKind::UniqueViolation => {
+            // The value before the key may hold any text.
+            let key = message
+                .rsplit_once(" for key '")
+                .and_then(|(_, key)| key.strip_suffix('\''));
+            match key.and_then(|key| key.split_once('.')) {
+                Some((table, key)) => {
+                    broken.table = Some(table.to_owned());
+                    broken.constraint = Some(key.to_owned());
+                }
+                None => broken.constraint = key.map(str::to_owned),
+            }
+        }
+        sqlx::error::ErrorKind::ForeignKeyViolation => {
+            if let [_, table, constraint, ..] = names_in_backticks(message).as_slice() {
+                broken.table = Some(table.clone());
+                broken.constraint = Some(constraint.clone());
+            }
+        }
+        sqlx::error::ErrorKind::CheckViolation => {
+            if let [constraint, _, table] = names_in_backticks(message).as_slice() {
+                let own = constraint
+                    .strip_prefix(table.as_str())
+                    .and_then(|own| own.strip_prefix('.'));
+                broken.constraint = Some(own.unwrap_or(constraint).to_owned());
+                broken.table = Some(table.clone());
+            } else {
+                broken.constraint = quoted();
+            }
+        }
+        sqlx::error::ErrorKind::NotNullViolation => broken.columns = quoted().into_iter().collect(),
+        _ => {}
+    }
+    broken
+}
+
+/// The names between backticks in `text`, in their order, a backtick inside one written twice.
+#[cfg(feature = "mysql")]
+fn names_in_backticks(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut chars = text.chars().peekable();
+    while chars.by_ref().any(|c| c == '`') {
+        let mut name = String::new();
+        while let Some(c) = chars.next() {
+            if c == '`' && chars.next_if_eq(&'`').is_none() {
+                break;
+            }
+            name.push(c);
+        }
+        names.push(name);
+    }
+    names
 }
 
 /// `sql` with its names in double quotes, which MySQL and MariaDB read as texts, in backticks; its texts as they are.
@@ -534,6 +672,8 @@ pub struct Table {
     filters: Vec<(&'static str, &'static str, Filtered)>,
     joins: Vec<Join>,
     counted: Vec<(&'static str, Counted)>,
+    constraints: Vec<(Constraint, &'static str, Vec<&'static str>)>,
+    fields: Vec<(&'static str, &'static str)>,
 }
 
 impl Table {
@@ -556,6 +696,8 @@ impl Table {
             filters: Vec::new(),
             joins: Vec::new(),
             counted: Vec::new(),
+            constraints: Vec::new(),
+            fields: Vec::new(),
         }
     }
 
@@ -633,6 +775,79 @@ impl Table {
         self.counted.retain(|(other, _)| *other != column);
         self.counted.push((column, counted));
         self
+    }
+
+    /// The same table, whose constraint `name`, of the kind `constraint`, is about `columns`: a record that breaks it is
+    /// [`Saved::Refused`] with their fields. `name` is the one the database has, without quotes: that of the constraint,
+    /// or of a unique index. SQLite tells the columns of a unique one itself, nothing of a foreign key, and of a check
+    /// without a name its condition, which is `name` then.
+    pub fn constraint(
+        mut self,
+        constraint: Constraint,
+        name: &'static str,
+        columns: impl IntoIterator<Item = &'static str>,
+    ) -> Self {
+        let columns = columns.into_iter().map(column_name).collect();
+        self.constraints.push((constraint, name, columns));
+        self
+    }
+
+    /// The same table, whose column `column` is written from the record's field `field`, where a refusal of the database
+    /// is told: by default the one of the column's name.
+    pub fn field(mut self, column: &'static str, field: &'static str) -> Self {
+        let column = column_name(column);
+        self.fields.retain(|(other, _)| *other != column);
+        self.fields.push((column, field));
+        self
+    }
+
+    /// Why the database refused a write by the constraint of the kind `constraint` that `broken` tells of, and whether
+    /// that is its key: another record has it.
+    fn refusal(&self, constraint: Constraint, broken: Broken) -> (Refusal, bool) {
+        let same = |column: &str, told: &str| bare(column).eq_ignore_ascii_case(told);
+        let table = name_parts(self.name).and_then(|parts| parts.into_iter().last());
+        if let (Some(told), Some((table, _))) = (&broken.table, table)
+            && !table.eq_ignore_ascii_case(told)
+        {
+            return (Refusal::default(), false);
+        }
+        let columns: Vec<String> = if broken.columns.is_empty() {
+            (self.constraints.iter())
+                .find(|(kind, name, _)| *kind == constraint && Some(*name) == broken.constraint.as_deref())
+                .map(|(.., columns)| columns.iter().map(|column| bare(column)).collect())
+                .unwrap_or_default()
+        } else {
+            broken.columns
+        };
+        let is_key = |columns: &[String]| {
+            columns.len() == self.key.len()
+                && self
+                    .key
+                    .iter()
+                    .all(|key| columns.iter().any(|column| same(key, column)))
+        };
+        // Of a unique constraint the table does not name, the key's is the likeliest, unless the table names that one.
+        let names_key = || {
+            (self.constraints.iter()).any(|(kind, _, columns)| {
+                let columns: Vec<String> = columns.iter().map(|column| bare(column)).collect();
+                *kind == Constraint::Unique && is_key(&columns)
+            })
+        };
+        let key = constraint == Constraint::Unique
+            && if columns.is_empty() {
+                !names_key()
+            } else {
+                is_key(&columns)
+            };
+        let field = |column: String| {
+            let named = self.fields.iter().find(|(other, _)| same(other, &column));
+            named.map_or(column, |(_, field)| (*field).to_owned())
+        };
+        let refusal = Refusal {
+            constraint: Some(constraint),
+            fields: columns.into_iter().map(field).collect(),
+        };
+        (refusal, key)
     }
 
     /// The date or moment of `column` in SQL.
@@ -1975,6 +2190,28 @@ fn refused<D: RecordsDialect>(error: sqlx::Error) -> Result<()> {
     }
 }
 
+/// What a save the database refused with `error` gives, and an error as [`refused`] does: [`Saved::Taken`] when the
+/// record has a `written` key, which another one has.
+fn unsaved<D: RecordsDialect, I>(table: &Table, written: bool, error: sqlx::Error) -> Result<Saved<I>> {
+    let told = error.as_database_error().and_then(|told| {
+        let constraint = match told.kind() {
+            sqlx::error::ErrorKind::UniqueViolation => Constraint::Unique,
+            sqlx::error::ErrorKind::ForeignKeyViolation => Constraint::Reference,
+            sqlx::error::ErrorKind::CheckViolation => Constraint::Check,
+            sqlx::error::ErrorKind::NotNullViolation => Constraint::Required,
+            _ => return None,
+        };
+        Some(table.refusal(constraint, D::broken(told)))
+    });
+    match told {
+        Some((_, true)) if written => Ok(Saved::Taken),
+        told => {
+            refused::<D>(error)?;
+            Ok(Saved::Refused(told.map(|(refusal, _)| refusal).unwrap_or_default()))
+        }
+    }
+}
+
 /// `conditions` as a `WHERE` clause, or nothing.
 fn where_clause(conditions: &[String]) -> String {
     if conditions.is_empty() {
@@ -2543,15 +2780,12 @@ where
             written.join(", ")
         );
         let mut transaction = self.begin().await?;
+        let written_key = key.is_some();
         let key = match key {
             Some(key) => {
-                match D::Database::execute_on(&mut transaction, statement::<D>(&sql), values.into_arguments()?).await {
-                    Err(sqlx::Error::Database(error)) if error.is_unique_violation() => return Ok(Saved::Taken),
-                    Err(error) => {
-                        refused::<D>(error)?;
-                        return Ok(Saved::Refused);
-                    }
-                    Ok(_) => {}
+                let sql = statement::<D>(&sql);
+                if let Err(error) = D::Database::execute_on(&mut transaction, sql, values.into_arguments()?).await {
+                    return unsaved::<D, _>(table, true, error);
                 }
                 key.clone()
             }
@@ -2563,18 +2797,14 @@ where
                         let sql = statement::<D>(&sql);
                         let written = D::Database::execute_on(&mut transaction, sql, values.into_arguments()?);
                         if let Err(error) = written.await {
-                            refused::<D>(error)?;
-                            return Ok(Saved::Refused);
+                            return unsaved::<D, _>(table, false, error);
                         }
                         (read, Values::<D::Database>::new().into_arguments()?)
                     }
                 };
                 let row = match D::Database::fetch_first_on(&mut transaction, statement::<D>(&sql), arguments).await {
                     Ok(row) => row,
-                    Err(error) => {
-                        refused::<D>(error)?;
-                        return Ok(Saved::Refused);
-                    }
+                    Err(error) => return unsaved::<D, _>(table, false, error),
                 };
                 let row = row.ok_or_else(|| Error::new(ErrorKind::Internal, "an insert of the records gave no key"))?;
                 let names: Vec<String> = table.key.iter().map(|column| bare(column)).collect();
@@ -2589,8 +2819,7 @@ where
         }
         // A constraint checked at the end refuses the commit.
         if let Err(error) = transaction.commit().await {
-            refused::<D>(error)?;
-            return Ok(Saved::Refused);
+            return unsaved::<D, _>(table, written_key, error);
         }
         Ok(Saved::Inserted(key))
     }
@@ -2651,10 +2880,7 @@ where
         ));
         let changed = match D::Database::execute_on(&mut transaction, sql, values.into_arguments()?).await {
             Ok(changed) => changed,
-            Err(error) => {
-                refused::<D>(error)?;
-                return Ok(Saved::Refused);
-            }
+            Err(error) => return unsaved::<D, _>(table, false, error),
         };
         if changed == 0 {
             return Ok(Saved::Stale);
@@ -2666,8 +2892,7 @@ where
         }
         // A constraint checked at the end refuses the commit.
         if let Err(error) = transaction.commit().await {
-            refused::<D>(error)?;
-            return Ok(Saved::Refused);
+            return unsaved::<D, _>(table, false, error);
         }
         Ok(Saved::Updated)
     }
@@ -2771,6 +2996,129 @@ mod tests {
         }
         assert!(std::panic::catch_unwind(|| column_name("sales.rental")).is_err());
         assert!(std::panic::catch_unwind(|| table_name("a.b.c")).is_err());
+    }
+
+    #[test]
+    fn a_refusal_names_the_fields_of_the_constraint_and_the_key() {
+        let table = Table::new(r#"sales."Note""#)
+            .written_key(["code"])
+            .field(r#""Text""#, "text")
+            .constraint(Constraint::Unique, "note_text", [r#""Text""#, "rank"])
+            .constraint(Constraint::Check, "text", ["rank"]);
+        let told = |constraint, name: &str, table_name: Option<&str>, columns: &[&str]| {
+            let (refusal, key) = table.refusal(
+                constraint,
+                Broken {
+                    constraint: Some(name.to_owned()),
+                    table: table_name.map(str::to_owned),
+                    columns: columns.iter().map(|&column| column.to_owned()).collect(),
+                },
+            );
+            (refusal.constraint, refusal.fields.join(" "), key)
+        };
+        let unique = Some(Constraint::Unique);
+        assert_eq!(
+            told(Constraint::Unique, "note_text", Some("note"), &[]),
+            (unique, "text rank".to_owned(), false)
+        );
+        assert_eq!(
+            told(Constraint::Unique, "", None, &["code"]),
+            (unique, "code".to_owned(), true)
+        );
+        assert_eq!(
+            told(Constraint::Unique, "note_pkey", None, &[]),
+            (unique, String::new(), true)
+        );
+        assert_eq!(
+            told(Constraint::Unique, "text", Some("log"), &[]),
+            (None, String::new(), false),
+            "a trigger wrote another table"
+        );
+        assert_eq!(
+            told(Constraint::Check, "text", None, &[]),
+            (Some(Constraint::Check), "rank".to_owned(), false)
+        );
+        assert_eq!(
+            told(Constraint::Reference, "text", None, &[]),
+            (Some(Constraint::Reference), String::new(), false)
+        );
+        let keyed = Table::new("note")
+            .written_key(["code"])
+            .constraint(Constraint::Unique, "note_pkey", ["code"]);
+        let other = Broken {
+            constraint: Some("note_lower".to_owned()),
+            ..Broken::default()
+        };
+        assert!(!keyed.refusal(Constraint::Unique, other).1, "the key's is known");
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn the_messages_of_sqlite_tell_the_constraint() {
+        use sqlx::error::ErrorKind::{CheckViolation, ForeignKeyViolation, UniqueViolation};
+        let columns = broken_on_sqlite(&UniqueViolation, "UNIQUE constraint failed: note.text, note.rank");
+        assert_eq!(columns.table.as_deref(), Some("note"));
+        assert_eq!(columns.columns, ["text", "rank"]);
+        let check = broken_on_sqlite(&CheckViolation, "CHECK constraint failed: rank >= 0");
+        assert_eq!(check.constraint.as_deref(), Some("rank >= 0"));
+        for (kind, message) in [
+            (UniqueViolation, "UNIQUE constraint failed: index 'note_lower'"),
+            (ForeignKeyViolation, "FOREIGN KEY constraint failed"),
+        ] {
+            assert_eq!(broken_on_sqlite(&kind, message), Broken::default());
+        }
+    }
+
+    #[cfg(feature = "mysql")]
+    #[test]
+    fn the_messages_of_mysql_and_mariadb_tell_the_constraint() {
+        use sqlx::error::ErrorKind::{CheckViolation, ForeignKeyViolation, NotNullViolation, UniqueViolation};
+        for (kind, message, constraint, table) in [
+            (
+                UniqueViolation,
+                "Duplicate entry 'x' for key 'other.y'' for key 'note.text'",
+                Some("text"),
+                Some("note"),
+            ),
+            (
+                UniqueViolation,
+                "Duplicate entry 'a.b' for key 'text'",
+                Some("text"),
+                None,
+            ),
+            (UniqueViolation, "Doppelter Eintrag 'a'", None, None),
+            (
+                ForeignKeyViolation,
+                "Cannot add or update a child row: a foreign key constraint fails (`shop`.`re``mark`, CONSTRAINT \
+                 `remark_note` FOREIGN KEY (`note`) REFERENCES `note` (`id`))",
+                Some("remark_note"),
+                Some("re`mark"),
+            ),
+            (
+                CheckViolation,
+                "Check constraint 'note_rank' is violated.",
+                Some("note_rank"),
+                None,
+            ),
+            (
+                CheckViolation,
+                "CONSTRAINT `note.rank` failed for `shop`.`note`",
+                Some("rank"),
+                Some("note"),
+            ),
+            (
+                CheckViolation,
+                "CONSTRAINT `note_rank` failed for `shop`.`note`",
+                Some("note_rank"),
+                Some("note"),
+            ),
+        ] {
+            let broken = broken_on_mysql(&kind, message);
+            assert_eq!(broken.constraint.as_deref(), constraint, "{message}");
+            assert_eq!(broken.table.as_deref(), table, "{message}");
+        }
+        let missing = broken_on_mysql(&NotNullViolation, "Column 'text' cannot be null");
+        assert_eq!(missing.columns, ["text"]);
     }
 
     #[cfg(feature = "mysql")]

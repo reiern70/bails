@@ -51,6 +51,7 @@ pub fn records(pool: PgPool) -> Records {
         .written_key(["coupon_id"])
         .without_version()
         .columns(["percent", "access_token"])
+        .constraint(bails::data::Constraint::Unique, "coupon_pkey", ["coupon_id"])
         .searched(["access_token"])
         .sort("coupon_id", "coupon_id")
         .sort("percent", "percent")

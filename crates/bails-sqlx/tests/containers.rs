@@ -22,6 +22,7 @@ mod views;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bails::data::Constraint;
 use bails::data::group::Period;
 use bails::session::{Forgotten, SessionStore};
 use bails::state::{BackingLimits, InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore};
@@ -472,7 +473,10 @@ async fn postgres_refuses_values_and_the_records_say_so() {
     ] {
         sqlx::raw_sql(statement).execute(&pool).await.expect(statement);
     }
-    let table = Table::new("note").columns(["text", "rank"]);
+    let table = Table::new("note")
+        .columns(["text", "rank"])
+        .constraint(Constraint::Unique, "note_text_key", ["text"])
+        .constraint(Constraint::Check, "note_rank_check", ["rank"]);
     let notes: SqlCrud<bails_sqlx::Postgres, Note> = SqlCrud::new(pool.clone(), table);
     suite::check_refused(Arc::new(notes), async |note| {
         sqlx::query("INSERT INTO remark (note) VALUES ($1)")
@@ -482,6 +486,21 @@ async fn postgres_refuses_values_and_the_records_say_so() {
             .expect("a remark is inserted");
     })
     .await;
+
+    for statement in [
+        "CREATE TABLE place (id BIGINT PRIMARY KEY)",
+        "INSERT INTO place (id) VALUES (1)",
+        "CREATE TABLE placed (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, version BIGINT NOT NULL, \
+         text TEXT NOT NULL, rank BIGINT NOT NULL REFERENCES place)",
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.expect(statement);
+    }
+    let table =
+        Table::new("placed")
+            .columns(["text", "rank"])
+            .constraint(Constraint::Reference, "placed_rank_fkey", ["rank"]);
+    let notes: SqlCrud<bails_sqlx::Postgres, Note> = SqlCrud::new(pool, table);
+    suite::check_reference(Arc::new(notes), "Refused Reference rank").await;
 }
 
 impl FromRow<'_, PgRow> for keys::Currency {
@@ -972,10 +991,14 @@ async fn check_records_on_mysql(server: &str) {
 async fn check_refused_on_mysql(server: &str) {
     let statements = [
         "CREATE TABLE note (id BIGINT AUTO_INCREMENT PRIMARY KEY, version BIGINT NOT NULL, \
-         text VARCHAR(40) NOT NULL UNIQUE, `rank` BIGINT NOT NULL, CHECK (`rank` >= 0))",
+         text VARCHAR(40) NOT NULL UNIQUE, `rank` BIGINT NOT NULL, CONSTRAINT note_rank CHECK (`rank` >= 0))",
         "CREATE TABLE remark (note BIGINT NOT NULL, FOREIGN KEY (note) REFERENCES note (id))",
         "CREATE TRIGGER refuse BEFORE INSERT ON note FOR EACH ROW BEGIN IF new.text = 'refused' THEN \
          SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused'; END IF; END",
+        "CREATE TABLE place (id BIGINT PRIMARY KEY)",
+        "INSERT INTO place (id) VALUES (1)",
+        "CREATE TABLE placed (id BIGINT AUTO_INCREMENT PRIMARY KEY, version BIGINT NOT NULL, text TEXT NOT NULL, \
+         `rank` BIGINT NOT NULL, CONSTRAINT placed_rank FOREIGN KEY (`rank`) REFERENCES place (id))",
     ];
     let pool = mysql(server, "records_refused", &statements).await;
     let table = Table::new("note").columns(["text", r#""rank""#]);
@@ -984,7 +1007,18 @@ async fn check_refused_on_mysql(server: &str) {
     let long = suite::run(&mut ana, suite::insert(&"long ".repeat(9), 1)).await;
     assert_eq!(long, serde_json::json!("Refused"));
 
-    let table = Table::new("note").columns(["text", r#""rank""#]);
+    let table = Table::new("placed").columns(["text", r#""rank""#]).constraint(
+        Constraint::Reference,
+        "placed_rank",
+        [r#""rank""#],
+    );
+    let placed: SqlCrud<MySql, Note> = SqlCrud::new(pool.clone(), table);
+    suite::check_reference(Arc::new(placed), "Refused Reference rank").await;
+
+    let table = Table::new("note")
+        .columns(["text", r#""rank""#])
+        .constraint(Constraint::Unique, "text", ["text"])
+        .constraint(Constraint::Check, "note_rank", [r#""rank""#]);
     let notes: SqlCrud<MySql, Note> = SqlCrud::new(pool.clone(), table);
     suite::check_refused(Arc::new(notes), async |note| {
         sqlx::query("INSERT INTO remark (note) VALUES (?)")
