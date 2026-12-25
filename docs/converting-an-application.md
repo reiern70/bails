@@ -770,9 +770,8 @@ tell, in the order it came up:
 | `invalidate()` and `continueToOriginalDestination()` | `cx.end_session()` and `cx.continue_to_destination()`, with `cx.renew_session()` at the sign-in: [Signing in](signing-in.md) |
 | `clickLink("table:topToolbars:toolbars:1:span:navigator:next")` | `click("table:top:navigation:next")`; a header is `table:top:headers:year`, by its column, and a cell `table:rows:1:title`, by the row's key and the column |
 
-`assert_invisible` takes an id the page does not have at all, so write the id as the template has it, `signOut`, and not
-as the field, `sign_out`. And a page moved this way does more than it did without JavaScript, where an `AjaxLink` and an
-`AjaxButton` do nothing.
+A test's path has the id as the template writes it, `signOut`, and not the struct's field, `sign_out`. And a page moved
+this way does more than it did without JavaScript, where an `AjaxLink` and an `AjaxButton` do nothing.
 
 ## Checklist for each page
 
