@@ -2542,6 +2542,10 @@ where
         self.panel.for_each_child(markup, state, visit)
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.panel.child_ids(markup)
+    }
+
     fn provide(&self, state: &T, given: &mut bails::Given<'_>) {
         self.panel.provide(state, given);
     }
@@ -3038,6 +3042,10 @@ where
         self.form.for_each_child(markup, state, visit)
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.form.child_ids(markup)
+    }
+
     /// Saves the record once the form took the input: `<panel>:edit:form`.
     fn on_event<'b>(
         &'b self,
@@ -3308,6 +3316,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
             .for_each_child(self.own_markup(markup), record, &mut |id, child| {
                 visit(id, self.below(state, id, child))
             })
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.inner().child_ids(self.own_markup(markup))
     }
 
     fn for_each_closed_child(
@@ -3664,6 +3676,10 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
     ) -> Result<()> {
         self.form.for_each_child(markup, state, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.form.child_ids(markup)
     }
 
     /// Deletes the record once the form was sent: `<panel>:delete:confirm`.

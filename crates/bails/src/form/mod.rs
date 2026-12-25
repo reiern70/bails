@@ -345,7 +345,7 @@ use crate::ajax::{
     VALIDATE_EVENT,
 };
 use crate::asset::Asset;
-use crate::component::{child_of, for_each_child_of, no_such_event};
+use crate::component::{child_ids_of, child_of, for_each_child_of, no_such_event};
 use crate::handle::{Address, Handle, Named};
 use crate::handler::{Awaited, EventHandler};
 use crate::{
@@ -1023,6 +1023,10 @@ impl<S, C: Children<S>> Component<S> for Form<S, C> {
         for_each_child_of(markup, &self.children, visit)
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
+    }
+
     /// A `submit` comes here after Bails processed it and its handlers ran: there is nothing left to do.
     fn on_event<'a>(
         &'a self,
@@ -1384,6 +1388,10 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.children, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {

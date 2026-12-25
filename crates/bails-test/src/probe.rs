@@ -28,7 +28,8 @@ use bails::{
 /// Its answers, as a component, whatever the state: `false` for [`is_visible`](Component::is_visible) and
 /// [`is_enabled`](Component::is_enabled), `true` for [`placeholder`](Component::placeholder), [`is_lazy`](Component::is_lazy) and so for
 /// [`has_markup_id`](Component::has_markup_id), `true` for [`carries`](Component::carries) of [`Probe::HANDLE`], the
-/// child [`Probe::CLOSED`] for [`for_each_closed_child`](Component::for_each_closed_child),
+/// child [`Probe::CLOSED`] for [`for_each_closed_child`](Component::for_each_closed_child) and
+/// [`child_ids`](Component::child_ids),
 /// `true` for [`hears_presence`](Component::hears_presence), the row [`Probe::ROW`] for
 /// [`row_presence`](Component::row_presence), visible and enabled once [configured](Component::configure),
 /// [`Probe::TIMERS`] for [`timers`](Component::timers), a panel for [`feedback_panel`](Component::feedback_panel), and [`Probe::BODY`] for the
@@ -198,6 +199,11 @@ impl Probe {
             vec![Self::CLOSED.to_owned()],
         );
         self.check(
+            "Component::child_ids",
+            wrapper.child_ids(Markup::empty()),
+            Some(vec![Self::CLOSED]),
+        );
+        self.check(
             "Component::control_id",
             wrapper.control_id("bails-probe".into()).as_str(),
             "bails-probe-control",
@@ -303,6 +309,10 @@ impl<S> Component<S> for Probe {
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         visit(Self::CLOSED, Child::borrowed(self, markup))
+    }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(vec![Self::CLOSED])
     }
 
     fn control_id(&self, id: String) -> String {

@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::future::ready;
 
-use crate::component::{child_of, for_each_child_of, no_such_event};
+use crate::component::{child_ids_of, child_of, for_each_child_of, no_such_event};
 use crate::components::set_click;
 use crate::data::SortOrder;
 use crate::{
@@ -169,6 +169,10 @@ where
         for_each_child_of(markup, &self.children, visit)
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,
@@ -290,5 +294,9 @@ impl<S, C: Children<S>> Component<S> for SortHeader<S, C> {
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.children, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 }

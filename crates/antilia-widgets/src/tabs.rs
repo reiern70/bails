@@ -205,7 +205,7 @@ use crate::dialog::{self, ConfirmDiscard, DialogState};
 use crate::icon::Icon;
 use crate::look::{Look, Part, WidgetLook};
 use crate::modules;
-use crate::shared::{Shared, child_id, visible};
+use crate::shared::{Shared, child_id, visible, warn_unknown};
 
 /// The tabs' event that chooses a tab, with the fields [`TAB_FIELD`] and [`FROM_FIELD`].
 pub const SELECT_EVENT: &str = "select";
@@ -478,7 +478,8 @@ impl<S, C> Tabs<S, C> {
         self
     }
 
-    /// The same tabs, whose tab `key` is loaded as `loading` says.
+    /// The same tabs, whose tab `key` is loaded as `loading` says. A key none of the tabs has is logged as a
+    /// warning, unless some come from a [list](Self::listed) (#1707).
     pub fn loading(mut self, key: impl Into<Cow<'static, str>>, loading: Loading) -> Self {
         let key = key.into();
         self.each.retain(|(each, _)| *each != key);
@@ -939,6 +940,19 @@ impl<S, C: Children<S>> Tabs<S, C> {
         Ok(())
     }
 
+    /// Warns of each call that names a tab or a list `markup` has not. A key may be that of a list's row, which comes and
+    /// goes, so tabs with a list are not asked about theirs.
+    fn warn_of_unknown_tabs(&self, markup: &Markup) {
+        for list in self.listed.iter().filter(|list| markup.find(list).is_none()) {
+            warn_unknown(markup.location(), "listed", list, "the tabs have no such child");
+        }
+        if self.listed.is_empty() {
+            for (key, _) in self.each.iter().filter(|(key, _)| markup.find(key).is_none()) {
+                warn_unknown(markup.location(), "loading", key, "the tabs have no such tab");
+            }
+        }
+    }
+
     /// The handler of the event `closing` of tab `key`, which the server decides about.
     fn closer_of(&self, key: &str, state: &S) -> Option<&Closer<S>> {
         self.closer.as_ref().filter(|closer| (closer.closable)(state, key))
@@ -1030,6 +1044,7 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         self.look.mark(state, cx);
         let shown = self.shown(Some(cx.path()), markup, state);
         self.check(markup, &shown)?;
+        self.warn_of_unknown_tabs(markup);
         let chosen = self.chosen(&shown, state).map(str::to_owned);
 
         cx.append_attribute(
@@ -1931,6 +1946,10 @@ impl<S> Component<S> for Panel<'_, S> {
         } else {
             Ok(())
         }
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.inner.component().child_ids(markup)
     }
 
     fn for_each_closed_child(

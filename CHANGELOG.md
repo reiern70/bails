@@ -10,6 +10,13 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Unreleased
 
+- **Breaking, in tests: `Tester::assert_invisible` fails for a component the page cannot have (#1737).** It passed for any
+  path the page shows nothing at, so also for one with a typo, or an id that was renamed, and a test that a button is
+  hidden from a visitor then checked nothing. The failure tells the ids there are beside it. A row that is not there, a
+  component left out, and one inside a parent that is not rendered are hidden as before. To do: name the right component
+  in the tests that fail now. A component that wraps another forwards the new `Component::child_ids`, which `Probe`
+  checks; what is inside one that does not give it, or inside a
+  `Box<dyn Component>`, is not checked.
 - **Names a typo cannot get into** (#1708), all optional; text is still taken everywhere. `bails::dom` has the DOM's events,
   `.on(dom::CLICK, …)`. `push::TopicOf<T>` is a topic with the type of its data, one constant for `Push::fire_of` and for
   the new `ComponentExt::on_topic`. `text_key!("count")` is a text's key that `Texts::check` looks for, as it does for
@@ -37,6 +44,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   administrators and then one of its own was shown to everyone. Now all of them have to say so; a field with two
   `required_when` is required while either says so. To do: a component whose second rule was meant to replace the first
   needs only the second.
+- **A name that a widget does not have is logged as a warning (#1707)**, once: of a step, a tab, a window, an action or
+  a column that a call such as `Wizard::validator` or `AntiliaTable::confirm` gives. The page shows as before; the call
+  still does nothing, so the validator never runs and the question is never asked.
 - **A page left with several editors changed keeps the text of each (#1704).** What each sends as the page is left ran at
   the same time over the same version of the page, so a reload could show all but one of them without the last typing.
   Such events now run one after the other.
