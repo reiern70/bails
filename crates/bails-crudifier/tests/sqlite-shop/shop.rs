@@ -530,3 +530,32 @@ async fn a_table_that_changed_has_no_page() {
     let changes: Vec<String> = drift.iter().map(ToString::to_string).collect();
     assert_eq!(changes, ["shop.rental: column day is gone"]);
 }
+
+#[tokio::test]
+async fn a_value_whose_type_has_no_field_is_shown_and_left_as_it_is() {
+    let (mut tester, pool) = shop("shown").await;
+    sqlx::raw_sql(
+        "update Film set poster = zeroblob(1536) where FilmId = 1;
+         insert into badge (name, photo) values ('Ana', x'010203');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    tester.start::<shop::film::Page>(shop::film::Opened::default()).await;
+    tester.assert_status(StatusCode::OK).assert_contains(">1.5 KB<");
+    tester.start::<shop::badge::Page>(shop::badge::Opened::default()).await;
+    // Its photograph is required, and no form writes it.
+    tester
+        .assert_status(StatusCode::OK).assert_contains(">3 B<")
+        .assert_contains(EDIT_ACTION)
+        .assert_invisible("crud:toolbar:new");
+
+    act(&mut tester, EDIT_ACTION, "1").await;
+    tester.assert_contains("<output");
+    tester
+        .form("crud:edit:form")
+        .fill("fields:name", "Ana Lopez")
+        .submit_with("save")
+        .await;
+    assert_eq!(texts(&pool, "select name || ' ' || hex(photo) from badge").await, ["Ana Lopez 010203"]);
+}

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{Column, Database, Engine, Relation};
 use crate::plan::{EnumPlan, FieldPlan, Note, Plan, RelationPlan, SchemaPlan};
-use crate::types::{Mapping, RustType};
+use crate::types::{Mapping, RustType, Shown};
 
 mod crates;
 mod engine;
@@ -297,6 +297,8 @@ enum Edit {
 struct Field<'a> {
     engine: Engine,
     ident: &'a str,
+    /// Its place among the fields.
+    place: usize,
     column: &'a Column,
     mapping: &'a Mapping,
     /// The Rust type, an enum by its path.
@@ -338,8 +340,39 @@ impl Field<'_> {
         self.engine.ident(&self.column.name)
     }
 
+    /// Whether it is only shown: its type has no field.
+    fn only_shown(&self) -> bool {
+        self.mapping.shown.is_some()
+    }
+
+    /// The name the records read it as when it is only shown.
+    fn shown_as(&self) -> String {
+        format!("bails_shown_{}", self.place)
+    }
+
+    /// The text of it, only shown, of the reference `record`, in a form.
+    fn shown_text(&self, shared: &str) -> String {
+        if self.mapping.shown == Some(Shown::Size) {
+            format!("{shared}::shown::size(record.{})", self.ident)
+        } else {
+            format!("record.{}.clone().unwrap_or_default()", self.ident)
+        }
+    }
+
     /// The expression that reads it from a row: a reference with the label of the row it refers to.
     fn read(&self) -> String {
+        if let Some(shown) = self.mapping.shown {
+            let name = lit(&self.shown_as());
+            let read = match self.engine {
+                Engine::Postgres => format!("row.try_get({name})?"),
+                Engine::MySql => format!("row.try_get_unchecked({name})?"),
+                Engine::Sqlite => format!("odd.read(row, {name})?"),
+            };
+            return match shown {
+                Shown::Size => read,
+                _ => format!("bails_sqlx::records::cut({read})"),
+            };
+        }
         if self.engine == Engine::Sqlite {
             return self.read_stored();
         }
@@ -413,6 +446,9 @@ impl Field<'_> {
     /// The text its cells show, of the reference `record`, where they do not show it as it is; `odd` is the record's
     /// field of the odd values of a row of SQLite.
     fn cell(&self, odd: Option<&str>, shared: &str) -> Option<String> {
+        if self.only_shown() {
+            return (self.mapping.shown == Some(Shown::Size)).then(|| self.shown_text(shared));
+        }
         let shown = self
             .localized()
             .then(|| format!("{shared}::shown::Shown::shown(&record.{})", self.ident));
@@ -431,6 +467,9 @@ impl Field<'_> {
     /// Its value in an export of the reference `record`, where that is not its JSON's; `odd` is the record's field of
     /// the odd values of a row of SQLite.
     fn exported(&self, odd: Option<&str>, shared: &str) -> Option<String> {
+        if self.only_shown() {
+            return None;
+        }
         let ident = self.ident;
         let typed = if self.refers.is_some() {
             Some(format!("record.{ident}.as_ref().map(|{ident}| {ident}.label.clone())"))
@@ -523,6 +562,9 @@ impl Field<'_> {
 
     /// The kind `bails-sqlx` filters it as, if it does.
     fn filtered(&self) -> Option<(&'static str, &'static str)> {
+        if self.only_shown() {
+            return None;
+        }
         if self.refers.is_some() {
             return Some(("Reference", "refers"));
         }
@@ -540,6 +582,9 @@ impl Field<'_> {
     /// The kind of facet it is chosen by, if it has few values: a reference, an enum, yes or no, or a text of few
     /// values. A key has a value of its own in each row.
     fn facet(&self) -> Option<&'static str> {
+        if self.only_shown() {
+            return None;
+        }
         let few = self.refers.is_some()
             || matches!(self.mapping.rust, RustType::Enum(..))
             || (self.mapping.rust == RustType::Text && self.column.few_values);
@@ -548,6 +593,11 @@ impl Field<'_> {
         } else {
             (self.mapping.rust == RustType::Bool).then_some("yes_no")
         }
+    }
+
+    /// Whether the table is sorted by it.
+    fn sorted(&self) -> bool {
+        self.mapping.rust != RustType::Json && !self.only_shown()
     }
 
     /// Whether its cells show it as the request's locale writes it, rather than as it is.
@@ -606,6 +656,8 @@ struct Page<'a> {
     details: Vec<Detail>,
     /// The panels that pick the rows of large tables its references are narrowed to.
     pickers: Vec<Picker>,
+    /// The column without a field that a new row must have a value of, if there is one: no row is created then.
+    unwritable: Option<&'a str>,
 }
 
 /// A panel of a page that picks the rows of a large table another field's facet is narrowed to (#897), in the place
@@ -653,7 +705,7 @@ impl Page<'_> {
     fn written(&self) -> impl Iterator<Item = &Field<'_>> {
         self.fields.iter().enumerate().filter_map(|(n, f)| {
             let key = self.key.contains(&n);
-            (!self.read_only && !f.column.computed && !key).then_some(f)
+            (!self.read_only && !f.column.computed && !f.only_shown() && !key).then_some(f)
         })
     }
 
@@ -662,9 +714,18 @@ impl Page<'_> {
     fn edited(&self) -> impl Iterator<Item = &Field<'_>> {
         let typed = self.typed_key();
         self.fields.iter().enumerate().filter_map(move |(n, f)| {
-            let written = !self.read_only && !f.column.computed;
+            let written = !self.read_only && !f.column.computed && !f.only_shown();
             (written && (!self.key.contains(&n) || typed)).then_some(f)
         })
+    }
+
+    /// The fields the form has, in the columns' order: those it edits, and those only shown.
+    fn in_form(&self) -> impl Iterator<Item = &Field<'_>> {
+        let edited: HashSet<&str> = self.edited().map(|f| f.ident).collect();
+        let shown = !self.read_only;
+        self.fields
+            .iter()
+            .filter(move |f| edited.contains(f.ident) || (shown && f.only_shown()))
     }
 
     /// The columns the records write that may hold a zero date.
@@ -1001,6 +1062,7 @@ fn page<'a>(
         fields.push(Field {
             engine,
             ident,
+            place: fields.len(),
             column,
             mapping,
             rust,
@@ -1029,6 +1091,7 @@ fn page<'a>(
             label: None,
             details: Vec::new(),
             pickers: Vec::new(),
+            unwritable: None,
         });
     }
     let mut key = Vec::new();
@@ -1050,6 +1113,17 @@ fn page<'a>(
     }
     let generated_key = key.len() == 1 && fields[key[0]].column.generated_key;
     let label = label_of(relation, &fields, &key);
+    let unwritable = relation.columns.iter().find(|c| {
+        let given = c.default.is_some() || c.generated_key || c.computed;
+        c.not_null && !given && !fields.iter().any(|f| f.column.name == c.name && !f.only_shown())
+    });
+    let unwritable = unwritable.map(|c| c.name.as_str());
+    if let Some(column) = unwritable {
+        note(
+            Some(column),
+            "no row can be created: it must have a value, and has no field".to_owned(),
+        );
+    }
     Ok(Page {
         engine,
         schema,
@@ -1064,6 +1138,7 @@ fn page<'a>(
         label,
         details: Vec::new(),
         pickers: Vec::new(),
+        unwritable,
     })
 }
 
@@ -1092,7 +1167,8 @@ const LABELS: [&str; 6] = ["name", "title", "label", "code", "description", "ema
 /// to another row, the one named as a label most often is, else the first.
 fn label_of(relation: &Relation, fields: &[Field<'_>], key: &[usize]) -> Option<usize> {
     let texts: Vec<usize> = (0..fields.len())
-        .filter(|n| !key.contains(n) && fields[*n].mapping.rust == RustType::Text && fields[*n].mapping.cast.is_none())
+        .filter(|n| !key.contains(n) && !fields[*n].only_shown())
+        .filter(|n| fields[*n].mapping.rust == RustType::Text && fields[*n].mapping.cast.is_none())
         .filter(|n| {
             let name = &fields[*n].column.name;
             !relation.foreign_keys.iter().any(|f| f.columns.contains(name))
@@ -2760,7 +2836,12 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
     );
     let _ = writeln!(
         rs,
-        "            .permits(|write| {}::access::permits({}, write))",
+        "            .permits(|write| {}{}::access::permits({}, write))",
+        if page.unwritable.is_some() {
+            "write != antilia_widgets::crud::Write::Create && "
+        } else {
+            ""
+        },
         page.shared,
         lit(&page.rights_name())
     );
@@ -2839,8 +2920,17 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
     }
     filters_and_columns(page, scoped, &mut rs);
     let mut form = String::new();
-    for f in page.edited() {
+    for f in page.in_form() {
         if scoped.is_some_and(|scoped| scoped.ident == f.ident) {
+            continue;
+        }
+        if f.only_shown() {
+            let _ = writeln!(
+                form,
+                "                    {}: bails::Label::new(|record: &{record}| {}),",
+                f.ident,
+                f.shown_text(page.shared)
+            );
             continue;
         }
         let lens = format!("lens!({record} => {})", f.ident);
@@ -3088,12 +3178,21 @@ fn searched_sorted_filtered(page: &Page<'_>, rs: &mut String) {
     let searched: Vec<String> = page
         .fields
         .iter()
-        .filter(|f| f.mapping.rust == RustType::Text)
+        .filter(|f| f.mapping.rust == RustType::Text && !f.only_shown())
         .map(|f| lit(&f.sql()))
         .collect();
     let _ = writeln!(rs, "        .searched([{}])", searched.join(", "));
     for f in &page.fields {
-        if f.mapping.rust != RustType::Json {
+        if let Some(shown) = f.mapping.shown {
+            let _ = writeln!(
+                rs,
+                "        .shown({}, bails_sqlx::records::ShownAs::{}, {})",
+                lit(&f.sql()),
+                shown.name(),
+                lit(&f.shown_as())
+            );
+        }
+        if f.sorted() {
             let column = f
                 .refers
                 .as_ref()
@@ -3196,7 +3295,7 @@ fn columns(page: &Page<'_>, record: &str, key: &dyn Fn(&str) -> String, exports:
         if let Some(value) = f.exported(odd.as_deref(), page.shared).filter(|_| exports) {
             let _ = write!(column, "\n                        .export(|record: &{record}| {value})");
         }
-        if f.mapping.rust != RustType::Json {
+        if f.sorted() {
             let _ = write!(column, "\n                        .sortable({})", lit(f.ident));
         }
         let _ = writeln!(
@@ -3283,7 +3382,7 @@ pub fn records(pool: {pool}) -> Records {{
     let placed: Vec<String> = page
         .fields
         .iter()
-        .filter(|f| f.mapping.rust != RustType::Json)
+        .filter(|f| f.sorted())
         .map(|f| lit(&f.sql()))
         .collect();
     let _ = write!(
@@ -3435,7 +3534,7 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
         return html;
     }
     html.push_str("  </table>\n  <div bails:id=\"form\" class=\"admin-form\">\n");
-    for f in page.edited() {
+    for f in page.in_form() {
         if scoped.is_some_and(|scoped| scoped.ident == f.ident) {
             continue;
         }
@@ -3444,6 +3543,13 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
             "<bails:message key=\"{ident}\">{}</bails:message>",
             escaped(&caption(&f.column.name))
         );
+        if f.only_shown() {
+            let _ = writeln!(
+                html,
+                "    <div class=\"field\"><span>{label}</span>\n      <output bails:id=\"{ident}\"></output></div>"
+            );
+            continue;
+        }
         let line = match f.edit {
             _ if f.refers.is_some() => {
                 format!(

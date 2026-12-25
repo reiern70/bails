@@ -89,6 +89,13 @@ create table shift_note (
     kind text check (kind in ('gift', 'sale'))
 );
 
+-- A photograph no form writes, which every row must have.
+create table badge (
+    badge_id integer primary key,
+    name text not null,
+    photo blob not null
+);
+
 create table import_log (
     line text,
     loose

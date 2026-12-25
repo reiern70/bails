@@ -697,6 +697,87 @@
     },
     {
       "schema": "sales",
+      "name": "badge",
+      "kind": "table",
+      "comment": null,
+      "columns": [
+        {
+          "name": "badge_id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int4",
+            "sql": "integer",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": "nextval('badge_badge_id_seq'::regclass)",
+          "generated_key": true,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "name",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "text",
+            "sql": "text",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "photo",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "bytea",
+            "sql": "bytea",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "valid",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "daterange",
+            "sql": "daterange",
+            "kind": {
+              "kind": "range"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        }
+      ],
+      "primary_key": {
+        "name": "badge_pkey",
+        "columns": [
+          "badge_id"
+        ]
+      },
+      "uniques": [],
+      "foreign_keys": [],
+      "checks": []
+    },
+    {
+      "schema": "sales",
       "name": "coupon",
       "kind": "table",
       "comment": null,

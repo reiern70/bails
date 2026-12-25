@@ -114,15 +114,20 @@ pub const TABLES: &[Table] = &[
         sql: {},
         about: {},
         read_only: {},
+        creates: {},
         columns: &[",
                 lit(&tools.claim(tool)),
                 lit(&page.rights_name()),
                 lit(&page.raw_name()),
                 lit(page.relation.comment.as_deref().unwrap_or_default()),
-                page.read_only
+                page.read_only,
+                !page.read_only && page.unwritable.is_none()
             );
             for (n, f) in page.fields.iter().enumerate() {
                 let column = f.column;
+                if f.only_shown() {
+                    continue;
+                }
                 if secret(&column.name) {
                     note(column);
                     continue;

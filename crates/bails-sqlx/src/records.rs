@@ -222,6 +222,14 @@ pub trait RecordsDialect: Dialect {
         format!("CAST({expression} AS DOUBLE PRECISION)")
     }
 
+    /// The value of `column` that a record only shows `shown`: a text, or for [`ShownAs::Size`] a `BIGINT`.
+    fn shown(column: &str, shown: ShownAs) -> String {
+        match shown {
+            ShownAs::Size => Self::whole(&format!("OCTET_LENGTH({column})")),
+            ShownAs::Text | ShownAs::Bits | ShownAs::Geometry => Self::text(column),
+        }
+    }
+
     /// The time now as an audit log keeps it, a text.
     fn now() -> String {
         Self::text("CURRENT_TIMESTAMP")
@@ -320,6 +328,16 @@ impl RecordsDialect for crate::Sqlite {
     /// The digits of a blob, which any column may hold and may be no text.
     fn text(expression: &str) -> String {
         format!("CASE typeof({expression}) WHEN 'blob' THEN hex({expression}) ELSE CAST({expression} AS TEXT) END")
+    }
+
+    fn shown(column: &str, shown: ShownAs) -> String {
+        match shown {
+            ShownAs::Size => format!("LENGTH(CAST({column} AS BLOB))"),
+            // Of a long blob, no more digits than are read.
+            _ => format!(
+                "CASE typeof({column}) WHEN 'blob' THEN hex(SUBSTR({column}, 1, {MAX_SHOWN})) ELSE CAST({column} AS TEXT) END"
+            ),
+        }
     }
 
     /// With its offset, as PostgreSQL writes it.
@@ -452,6 +470,15 @@ impl RecordsDialect for crate::MySql {
 
     fn text(expression: &str) -> String {
         format!("CAST({expression} AS CHAR)")
+    }
+
+    fn shown(column: &str, shown: ShownAs) -> String {
+        match shown {
+            ShownAs::Text => Self::text(column),
+            ShownAs::Size => Self::whole(&format!("OCTET_LENGTH({column})")),
+            ShownAs::Bits => format!("BIN({column})"),
+            ShownAs::Geometry => format!("ST_ASTEXT({column})"),
+        }
     }
 
     fn whole(expression: &str) -> String {
@@ -656,6 +683,33 @@ impl Filtered {
     }
 }
 
+/// How a column whose type a record has no value of is read, for [`Table::shown`] (#1764).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShownAs {
+    /// As its text, as an array or a range of PostgreSQL.
+    Text,
+    /// How many bytes it has, as a `bytea` or a `blob`.
+    Size,
+    /// The digits of its bits, as a `bit(8)` of MySQL; elsewhere its text.
+    Bits,
+    /// The text of a geometry of MySQL, `POINT(1 2)`; elsewhere its text.
+    Geometry,
+}
+
+/// How many characters of a text only shown are read, one more than [`cut`] keeps.
+const MAX_SHOWN: usize = 501;
+
+/// The `text` of a column only [shown](Table::shown), its first 500 characters and `…` when it has more.
+pub fn cut(text: Option<String>) -> Option<String> {
+    text.map(|mut text| {
+        if let Some((end, _)) = text.char_indices().nth(MAX_SHOWN - 1) {
+            text.truncate(end);
+            text.push('…');
+        }
+        text
+    })
+}
+
 /// The table of [`SqlCrud`]: its name and its columns, each a name of the application's code, checked to be
 /// letters, digits and underscores, starting with a letter or an underscore, or a quoted name, as `"Order"`, with
 /// each `"` inside written twice, written as given. The table's name may follow its schema's and a dot, as
@@ -674,6 +728,7 @@ pub struct Table {
     counted: Vec<(&'static str, Counted)>,
     constraints: Vec<(Constraint, &'static str, Vec<&'static str>)>,
     fields: Vec<(&'static str, &'static str)>,
+    shown: Vec<(&'static str, ShownAs, &'static str)>,
 }
 
 impl Table {
@@ -698,6 +753,7 @@ impl Table {
             counted: Vec::new(),
             constraints: Vec::new(),
             fields: Vec::new(),
+            shown: Vec::new(),
         }
     }
 
@@ -801,6 +857,14 @@ impl Table {
         self
     }
 
+    /// The same table, whose records read `column`, of a type they have no value of, as `shown` says, by the name
+    /// `read_as`, and never write it (#1764): a text of 501 characters at most, which [`cut`] cuts, or the number of its
+    /// bytes, an `i64`.
+    pub fn shown(mut self, column: &'static str, shown: ShownAs, read_as: &'static str) -> Self {
+        self.shown.push((column_name(column), shown, column_name(read_as)));
+        self
+    }
+
     /// Why the database refused a write by the constraint of the kind `constraint` that `broken` tells of, and whether
     /// that is its key: another record has it.
     fn refusal(&self, constraint: Constraint, broken: Broken) -> (Refusal, bool) {
@@ -880,9 +944,16 @@ impl Table {
     }
 
     /// The labels of the references, each a subquery named as it is read, or no text where the request of `cx` may
-    /// not read it.
+    /// not read it; and the columns only shown.
     fn labels<D: RecordsDialect>(&self, cx: &PageContext<'_>) -> impl Iterator<Item = String> {
-        self.joins.iter().enumerate().map(|(n, join)| {
+        let shown = self.shown.iter().map(|&(column, shown, read_as)| {
+            let value = D::shown(column, shown);
+            match shown {
+                ShownAs::Size => format!("{value} AS {read_as}"),
+                _ => format!("SUBSTR({value}, 1, {MAX_SHOWN}) AS {read_as}"),
+            }
+        });
+        let labels = self.joins.iter().enumerate().map(|(n, join)| {
             let Join {
                 column,
                 table,
@@ -898,7 +969,8 @@ impl Table {
                 "(SELECT {JOINED}{n}.{label} FROM {table} AS {JOINED}{n} WHERE {JOINED}{n}.{key} = {}.{column}) AS {read_as}",
                 self.name
             )
-        })
+        });
+        labels.chain(shown)
     }
 
     /// The conditions that the key's columns hold the values bound next.
@@ -2981,6 +3053,13 @@ mod tests {
         assert!(table.takes("rank", &Criterion::Between(None, None)));
         assert!(!table.takes("name", &Criterion::Is(true)));
         assert!(!table.takes("owner", &Criterion::contains("a")));
+    }
+
+    #[test]
+    fn a_text_only_shown_is_cut() {
+        assert_eq!(cut(None), None);
+        assert_eq!(cut(Some("é".repeat(500))), Some("é".repeat(500)));
+        assert_eq!(cut(Some("é".repeat(501))), Some(format!("{}…", "é".repeat(500))));
     }
 
     #[test]
