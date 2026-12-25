@@ -247,6 +247,20 @@ pub trait Component<S>: Send + Sync {
         Ok(())
     }
 
+    /// Calls `visit` with each child it holds back while it is closed, as a dialog, which
+    /// [`for_each_child`](Self::for_each_child) leaves out (#1714): a handler that updates one of them by its
+    /// [`Handle`] is told from one whose handle nothing carries. Components that wrap another give what
+    /// the wrapped one gives. The default gives none.
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        let _ = (markup, state, visit);
+        Ok(())
+    }
+
     /// Handles an event sent to this component: a link's click (#3, #6), a form's submit (#9), an Ajax behavior's
     /// event (#10). The handler may change the state; `cx` holds what it can do besides.
     ///
@@ -900,6 +914,15 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         (**self).for_each_child(markup, state, visit)
+    }
+
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        (**self).for_each_closed_child(markup, state, visit)
     }
 
     fn on_event<'a>(

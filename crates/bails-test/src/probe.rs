@@ -9,7 +9,9 @@ use bails::form::{
     FeedbackPanel, Field, FormHandler, FormLimits, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError,
 };
 use bails::hooks::{EachRow, HookContext, KeptRow, Presence, RowPresence};
-use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, RenderContext, ResourceBody, Result};
+use bails::{
+    BoxFuture, Child, Component, EventContext, Handle, Markup, PageContext, RenderContext, ResourceBody, Result,
+};
 
 /// A form part whose every answer that needs no context differs from the trait's default: a component that wraps it
 /// gives it back, or does not forward some method.
@@ -25,7 +27,8 @@ use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, Ren
 ///
 /// Its answers, as a component, whatever the state: `false` for [`is_visible`](Component::is_visible) and
 /// [`is_enabled`](Component::is_enabled), `true` for [`placeholder`](Component::placeholder), [`is_lazy`](Component::is_lazy) and so for
-/// [`has_markup_id`](Component::has_markup_id), `true` for [`carries`](Component::carries) of [`Probe::HANDLE`], a
+/// [`has_markup_id`](Component::has_markup_id), `true` for [`carries`](Component::carries) of [`Probe::HANDLE`], the
+/// child [`Probe::CLOSED`] for [`for_each_closed_child`](Component::for_each_closed_child),
 /// `true` for [`hears_presence`](Component::hears_presence), the row [`Probe::ROW`] for
 /// [`row_presence`](Component::row_presence), visible and enabled once [configured](Component::configure),
 /// [`Probe::TIMERS`] for [`timers`](Component::timers), a panel for [`feedback_panel`](Component::feedback_panel), and [`Probe::BODY`] for the
@@ -86,6 +89,9 @@ impl Probe {
 
     /// The handle every probe carries, which is also that of the form [`Probe::Button`] submits.
     pub const HANDLE: Handle = Handle::new();
+
+    /// The id of the one child every probe holds back, as a closed dialog does.
+    pub const CLOSED: &str = "probe-closed";
 
     /// The most characters each value of [`Probe::Field`] may have.
     pub const MAX_LENGTH: usize = 7;
@@ -179,6 +185,18 @@ impl Probe {
         self.check("Component::is_lazy", wrapper.is_lazy(), true);
         self.check("Component::has_markup_id", wrapper.has_markup_id(), true);
         self.check("Component::carries", wrapper.carries(Self::HANDLE), true);
+        let mut closed = Vec::new();
+        wrapper
+            .for_each_closed_child(Markup::empty(), state, &mut |id, _| {
+                closed.push(id.to_owned());
+                Ok(())
+            })
+            .expect("the probe's closed child");
+        self.check(
+            "Component::for_each_closed_child",
+            closed,
+            vec![Self::CLOSED.to_owned()],
+        );
         self.check(
             "Component::control_id",
             wrapper.control_id("bails-probe".into()).as_str(),
@@ -276,6 +294,15 @@ impl<S> Component<S> for Probe {
 
     fn carries(&self, handle: Handle) -> bool {
         handle == Self::HANDLE
+    }
+
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        visit(Self::CLOSED, Child::borrowed(self, markup))
     }
 
     fn control_id(&self, id: String) -> String {

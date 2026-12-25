@@ -1804,6 +1804,18 @@ impl<S> Component<S> for Slot<'_, S> {
         self.placed.content.component().for_each_child(markup, state, visit)
     }
 
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        self.placed
+            .content
+            .component()
+            .for_each_closed_child(markup, state, visit)
+    }
+
     fn on_event<'b>(
         &'b self,
         event: &'b Event,

@@ -448,6 +448,15 @@ impl<S, C: Component<S>, R: ContentReady<S>> Component<S> for LazyPanel<C, R> {
         self.inner.for_each_child(markup, state, visit)
     }
 
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        self.inner.for_each_closed_child(markup, state, visit)
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,

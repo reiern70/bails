@@ -33,6 +33,9 @@ use crate::{Error, ErrorKind, Result};
 /// So a row's link reaches its own row. Two calls of `new` on different lines give two handles; calls of one helper
 /// that makes a handle give the same one, unless the helper is `#[track_caller]`.
 ///
+/// An update of a component inside a closed dialog is left out when the answer updates the dialog as well, as it is by
+/// the component's path (#1714); when it does not, the event fails.
+///
 /// What is outside the function that builds the page, such as its `init` or a test, shares a handle declared as a
 /// constant (#1376), each constant its own:
 ///

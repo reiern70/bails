@@ -3637,6 +3637,17 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         self.inner.for_each_child(markup, state, visit)
     }
 
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        let language = self.own.spoken(state);
+        let _chosen = language.as_ref().map(crate::markup::speaking);
+        self.inner.for_each_closed_child(markup, state, visit)
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,

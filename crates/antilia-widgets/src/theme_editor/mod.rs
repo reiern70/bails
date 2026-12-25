@@ -1393,6 +1393,18 @@ impl<S: Send + Sync> Component<S> for Sample<S> {
         }
     }
 
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        match &self.preview {
+            Some(preview) => preview.for_each_closed_child(markup, state, visit),
+            None => Ok(()),
+        }
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,

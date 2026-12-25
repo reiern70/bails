@@ -722,6 +722,18 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         })
     }
 
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        page: &Loaded<S, D>,
+        visit: &mut dyn FnMut(&str, Child<'_, Loaded<S, D>>) -> Result<()>,
+    ) -> Result<()> {
+        self.0.for_each_closed_child(markup, &page.state, &mut |id, child| {
+            let markup = child.markup();
+            visit(id, Child::owned(Box::new(InState(Held::new(child))), markup))
+        })
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,
@@ -1133,6 +1145,16 @@ impl<S> Component<S> for Held<'_, S> {
     ) -> Result<()> {
         let _chosen = self.choose();
         self.child.component().for_each_child(markup, state, visit)
+    }
+
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        let _chosen = self.choose();
+        self.child.component().for_each_closed_child(markup, state, visit)
     }
 
     fn on_event<'a>(

@@ -1189,6 +1189,9 @@ pub(crate) trait PagePanels: Sync {
     /// it. The page is walked once for each handle.
     fn carriers(&self, handle: Handle) -> Result<Arc<[ComponentPath]>>;
 
+    /// As [`carriers`](Self::carriers), the components held back by a closed one too (#1714); walked at each call.
+    fn closed_carriers(&self, handle: Handle) -> Result<Vec<ComponentPath>>;
+
     /// The id the element of the component at `path` has: the template's, or the component's markup id; `None` when the
     /// page has no component there.
     fn element_id(&self, path: &ComponentPath) -> Option<String>;
@@ -1484,6 +1487,11 @@ impl<S: Sync> PagePanels for Panels<'_, S> {
         let found: Arc<[ComponentPath]> = crate::hooks::carriers_of(self.root, self.state, handle)?.into();
         known().insert(handle, found.clone());
         Ok(found)
+    }
+
+    fn closed_carriers(&self, handle: Handle) -> Result<Vec<ComponentPath>> {
+        let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
+        crate::hooks::closed_carriers_of(self.root, self.state, handle)
     }
 
     fn element_id(&self, path: &ComponentPath) -> Option<String> {

@@ -1314,8 +1314,8 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   `.handle(count)` on the component, which also writes its markup id. Moving or renaming the component breaks nothing,
   where a path, `cx.add("panel:count")`, fails when the event runs. Of several components that carry a handle, as a
   panel used twice, those nearest to the one whose event runs are updated. `target.add(this)` is `cx.add_self()`.
-  A handle that nothing in the page carries fails the event too: a closed `Dialog` holds no components, so a handler
-  that closes one adds the dialog, not what was in it.
+  A handle that nothing in the page carries fails the event too. An update of a component inside a closed `Dialog` is
+  left out when the answer updates the dialog as well, and fails the event when it does not, as by its path.
   `current::target()`, the `RequestCycle`'s `AjaxRequestTarget` in a service, updates and focuses by a handle too, and
   `cx.insert(path, &list, None)` puts a new row into the list that carries one (#1374).
   Whatever else takes a component in Wicket takes a handle in place of a path or an element's id: the functions of

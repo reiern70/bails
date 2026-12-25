@@ -8,7 +8,9 @@ use bails::form::{
     FeedbackPanel, Field, FormHandler, FormLimits, FormPart, FormSubmitter, SentTwice, Submitter, ValidationError,
 };
 use bails::hooks::RowPresence;
-use bails::{BoxFuture, Component, EventContext, Handle, Markup, PageContext, RenderContext, ResourceBody, Result};
+use bails::{
+    BoxFuture, Child, Component, EventContext, Handle, Markup, PageContext, RenderContext, ResourceBody, Result,
+};
 use bails_test::Probe;
 
 /// A wrapper that forwards the form's answers, or leaves them to the traits' defaults, the component's, and its type's
@@ -83,6 +85,19 @@ impl Component<()> for Wrapper {
 
     fn carries(&self, handle: Handle) -> bool {
         self.shows && Component::<()>::carries(&self.inner, handle)
+    }
+
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        state: &(),
+        visit: &mut dyn FnMut(&str, Child<'_, ()>) -> Result<()>,
+    ) -> Result<()> {
+        if self.shows {
+            self.inner.for_each_closed_child(markup, state, visit)
+        } else {
+            Ok(())
+        }
     }
 
     fn feedback_panel(&self) -> Option<&FeedbackPanel> {
