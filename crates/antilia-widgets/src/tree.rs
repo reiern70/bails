@@ -216,7 +216,7 @@ fn update(cx: &mut EventContext<'_>, tree: Address, key: &str, call: &str) {
         return;
     }
     let node = format!("{NODES_SEGMENT}{}{}", ComponentPath::SEPARATOR, hexadecimal(key));
-    cx.add_inside(tree.clone(), &node);
+    cx.add_named_inside(tree.clone(), &node);
     cx.call_on_inside(tree, &node, call, |id| vec![json!({ "id": id })]);
 }
 

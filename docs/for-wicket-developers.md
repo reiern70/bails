@@ -1302,7 +1302,7 @@ fn view() -> Box<dyn Component<Greeting>> {
 
 From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello.rs).
 
-- `setOutputMarkupId(true)` is `.handle(handle)`, or `.with_markup_id()` for one added by its path, on each component
+- `setOutputMarkupId(true)` is `.handle(handle)`, or `.with_markup_id()` for one added by `add_path`, on each component
   a handler adds or focuses
   ([#140](https://github.com/reiern70/bails/issues/140)): a page writes only the ids it needs. Forms and fields,
   `FeedbackPanel`s, data tables, components with `.with_placeholder()` and those that render themselves again carry
@@ -1312,8 +1312,9 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
 - `setOutputMarkupPlaceholderTag(true)`, for a component an Ajax answer may show, is `.with_placeholder()`.
 - `target.add(component)`, with the component's object, is `cx.add(&handle)` (#1373): `let count = Handle::new();`,
   `.handle(count)` on the component, which also writes its markup id. Moving or renaming the component breaks nothing,
-  where a path, `cx.add("panel:count")`, fails when the event runs. Of several components that carry a handle, as a
-  panel used twice, those nearest to the one whose event runs are updated. `target.add(this)` is `cx.add_self()`.
+  where a path, `cx.add_path("panel:count")`, fails when the event runs; `cx.add` takes no path (#1784). Of several
+  components that carry a handle, as a panel used twice, those nearest to the one whose event runs are updated. `target.add(this)` is `cx.add_self()`, and
+  `target.add(getPage())` is `cx.add_page()`.
   A handle that nothing in the page carries fails the event too. An update of a component inside a closed `Dialog` is
   left out when the answer updates the dialog as well, and fails the event when it does not, as by its path.
   `current::target()`, the `RequestCycle`'s `AjaxRequestTarget` in a service, updates and focuses by a handle too, and

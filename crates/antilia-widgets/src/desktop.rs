@@ -2196,8 +2196,8 @@ impl DesktopAt {
         if let Err(error) = child_id(key) {
             return cx.fail(error);
         }
-        cx.add_inside(self.desktop.clone(), key);
-        cx.add_inside(self.desktop.clone(), TASKBAR);
+        cx.add_named_inside(self.desktop.clone(), key);
+        cx.add_named_inside(self.desktop.clone(), TASKBAR);
     }
 
     /// Brings window `key` to the front in `desktop`, the state of this desktop, and in the browser: opened again when
@@ -2215,7 +2215,7 @@ impl DesktopAt {
     /// is rendered again. [`Desktop::on_change`] does not run for it. One call for both, so that the two agree (#1734).
     pub fn close(&self, cx: &mut EventContext<'_>, desktop: &mut DesktopState, key: &str) {
         desktop.close(key);
-        cx.add_inside(self.desktop.clone(), TASKBAR);
+        cx.add_named_inside(self.desktop.clone(), TASKBAR);
         let key = key.to_owned();
         cx.call_on(self.desktop.clone(), CLOSE_CALL, move |id| {
             vec![id.into(), key.as_str().into()]

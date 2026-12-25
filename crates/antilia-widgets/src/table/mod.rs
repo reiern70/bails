@@ -840,7 +840,7 @@ impl<R: Keyed> TableData<R> {
 /// that change its page do it.
 pub fn reload(cx: &mut EventContext<'_>, table: &(impl NamedRef + ?Sized)) {
     let table = table.to_address();
-    cx.add(table.clone());
+    cx.add_named(table.clone());
     cx.call_on(table, TOP_CALL, |id| vec![json!({ "id": id })]);
 }
 

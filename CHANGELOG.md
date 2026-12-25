@@ -29,6 +29,15 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **Crudifier**, security: the MCP server it writes leaves out more columns that look like secrets by their names, as
   `jwt`, `passhash` and `contrasena` (#1665). It stays a guess: look over the columns in `src/mcp/tables.rs`. An
   application generated before needs `cargo bails admin --update`.
+- **Breaking: `cx.add` and `cx.add_inside` take a `Handle` only** (#1784), so a component named by a path that no longer
+  exists is an error of the compiler, not of the event. To do, where yours names a path:
+  - best, give the component a handle: `const NAME: Handle = Handle::new();`, `.handle(NAME)` on it and `cx.add(&NAME)`;
+  - `cx.add_self()`, `cx.add_child("confirm")` or `cx.add_beside("error")` for one near the component whose event runs;
+  - `cx.add_page()` for the whole page, in place of `cx.add("")`;
+  - `cx.add_path(path)` or `cx.add_path_inside(path, inner)` where there is only a path, as they did before.
+
+  An application's Ajax request listener has `add` and `add_path` in the same way. `focus`, `remove`, `insert` and the
+  tester take either, as before.
 - **Breaking, for code that names these types or matches on these enums.** Most applications have nothing to do:
   - `LazyPanel<C>` is `LazyPanel<C, R>`, and `FnLens` has a fifth parameter (#1588, #1587). Both have a default, so
     only a function that takes any of them, as `fn themed<C>(panel: LazyPanel<C>)`, has to name it.

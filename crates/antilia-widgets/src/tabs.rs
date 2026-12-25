@@ -710,7 +710,7 @@ impl TabsAt {
 
     /// Writes the list of tabs again, with the menu of all tabs, as the state says: their titles, the tab chosen.
     pub fn update_list(&self, cx: &mut EventContext<'_>) {
-        cx.add_inside(self.tabs.clone(), LIST);
+        cx.add_named_inside(self.tabs.clone(), LIST);
     }
 }
 

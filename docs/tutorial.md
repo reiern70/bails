@@ -147,10 +147,12 @@ Click «Once more». The greeting grows, and the page does not load again. This 
 3. `cx.add(&hello)` named the component to render again. A `Handle` is a name the code gives a component, so that it is
    found wherever it is in the page. The answer held that one `<h1>`, and the script put it in the place of the old.
 
-`cx.add`, `cx.focus` and the other calls that name a component also take its path, its `bails:id`s from the page's root
-joined by `:`, as a string. Prefer the handle: a path breaks, only once the event runs, when the component is renamed or
-moves. A string is for what no handle can be given to: the whole page, `cx.add("")`, and a part that another component
-makes inside itself, such as the table of a `Crud`, `"tabs:users:crud:table"`.
+`cx.add` takes a handle and nothing else, so a mistake in it does not compile. A component also has a path, its
+`bails:id`s from the page's root joined by `:`, and `cx.add_path` takes that. It is for a part no handle can be given
+to, because another component makes it inside itself, such as the table of a `Crud`,
+`cx.add_path("tabs:users:crud:table")`: a path breaks, only once the event runs, when the component is renamed or moves.
+`cx.add_page()` renders the whole page. `cx.focus` and the other calls that name a component take either, so prefer the
+handle there too.
 
 So a component is never a place to keep something: what must last is in the state, a plain `serde` struct. A closure
 such as the label's reads the state each time the component renders.

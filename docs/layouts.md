@@ -97,7 +97,7 @@ A component gives the page's `<html>` attributes of its own with `RenderContext:
 `append_html_attribute` (#262). This is how a bar on every page puts the whole page in a theme, without the layout's
 `<html>` or the page's `<body>` being a component: `cx.append_html_attribute("class", "dark", " ")?`. They are written
 when the whole page renders. An Ajax answer never replaces `<html>`, so a handler whose change shows there loads the
-page anew (`cx.add("")`).
+page anew (`cx.add_page()`).
 
 ### `<bails:head>`
 

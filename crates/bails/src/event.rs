@@ -1210,31 +1210,74 @@ impl<'r> EventContext<'r> {
         self.ajax
     }
 
-    /// Renders the component at `path`, such as `form:name`, again in the Ajax answer, from the state as the handler
-    /// leaves it, and [keeps the page](Self::keep_page) (#10). Without Ajax the whole page renders anyway.
+    /// Renders the component that carries `component` again in the Ajax answer, from the state as the handler leaves it,
+    /// and [keeps the page](Self::keep_page) (#10, #1373): `cx.add(&greeting)`. Without Ajax the whole page renders
+    /// anyway.
     ///
+    /// - It is found wherever it is: of several that carry the handle, those nearest to the component whose event runs.
     /// - A component within another one added renders with it, once.
-    /// - The page's root, the empty path, is the whole page: the browser loads the page's new version, and the
-    ///   answer holds nothing else.
     /// - A component the handler hid renders as its placeholder, so a later update can show it again. One that is
     ///   not on the page, because a component around it is hidden, is left out.
     /// - The component must write an element of its own, which its update replaces: a [`ListView`](crate::ListView)
     ///   or a [`RepeatingView`](crate::RepeatingView) writes only its items, so update a
     ///   [`Container`](crate::Container) around it.
     ///
-    /// A path that is malformed, names no component or names one that writes no element of its own is an error of
-    /// kind [`Internal`](crate::ErrorKind::Internal) when the answer is written.
+    /// No component carrying the handle, or one that writes no element of its own, is an error of kind
+    /// [`Internal`](crate::ErrorKind::Internal) when the answer is written.
     ///
-    /// A [`Handle`] in place of the path, `cx.add(&greeting)`, names the component that carries it (#1373), wherever
-    /// it is: of several, those nearest to the component whose event runs. No component carrying it is an error of
-    /// kind [`Internal`](crate::ErrorKind::Internal).
-    pub fn add(&mut self, component: impl Named) {
+    /// A path does not compile here (#1784). [`add_self`](Self::add_self), [`add_child`](Self::add_child) and
+    /// [`add_beside`](Self::add_beside) name a component by where it is from the running one,
+    /// [`add_page`](Self::add_page) is the whole page, and [`add_path`](Self::add_path) takes a path:
+    ///
+    /// ```compile_fail
+    /// # use bails::EventContext;
+    /// fn save(cx: &mut EventContext<'_>) {
+    ///     cx.add("form:name");
+    /// }
+    /// ```
+    pub fn add(&mut self, component: &Handle) {
+        self.add_named(component);
+    }
+
+    /// [Adds](Self::add) the component at `inner` below the one that carries `component`, as the row of a list of one's
+    /// own: `cx.add_inside(&orders, "rows:12")` (#1377).
+    pub fn add_inside(&mut self, component: &Handle, inner: impl AsRef<str>) {
+        self.add_named_inside(component, inner);
+    }
+
+    /// [Adds](Self::add) the component at `path`, such as `form:name`, for the few places that have only a path: one
+    /// made from [`path`](Self::path) or [`around`](Self::around), or one a caller gives (#1784). Prefer
+    /// [`add`](Self::add): nothing checks a path when the crate compiles, so it fails only when the event runs, once a
+    /// component is renamed or moved.
+    ///
+    /// The page's root, the empty path, is [the whole page](Self::add_page). A path that is malformed, names no
+    /// component or names one that writes no element of its own is an error of kind
+    /// [`Internal`](crate::ErrorKind::Internal) when the answer is written.
+    pub fn add_path(&mut self, path: impl AsRef<str>) {
+        self.adds(Address::Path(path.as_ref().to_owned()), None);
+    }
+
+    /// [Adds](Self::add_path) the component at `inner` below the one at `path`, as
+    /// [`add_inside`](Self::add_inside) does below a handle (#1784).
+    pub fn add_path_inside(&mut self, path: impl AsRef<str>, inner: impl AsRef<str>) {
+        self.adds(Address::Path(path.as_ref().to_owned()), Some(inner.as_ref().to_owned()));
+    }
+
+    /// The Ajax answer is the whole page: the browser loads the page's new version, and the answer holds nothing else
+    /// (#1784). It [keeps the page](Self::keep_page).
+    pub fn add_page(&mut self) {
+        self.add_path("");
+    }
+
+    /// [Adds](Self::add) the component a widget's caller named, by a handle or by a path.
+    #[doc(hidden)]
+    pub fn add_named(&mut self, component: impl Named) {
         self.adds(component.address(), None);
     }
 
-    /// [Adds](Self::add) the component at `inner` below `component`, as the row of a list of one's own:
-    /// `cx.add_inside(&orders, "rows:12")` (#1377).
-    pub fn add_inside(&mut self, component: impl Named, inner: impl AsRef<str>) {
+    /// [Adds](Self::add_inside) the component at `inner` below the one a widget's caller named.
+    #[doc(hidden)]
+    pub fn add_named_inside(&mut self, component: impl Named, inner: impl AsRef<str>) {
         self.adds(component.address(), Some(inner.as_ref().to_owned()));
     }
 
@@ -1257,10 +1300,10 @@ impl<'r> EventContext<'r> {
         }
     }
 
-    /// [Adds](Self::add) the component whose event runs, or that hears what was announced: `cx.add_self()` for
-    /// `cx.add(cx.path().clone())`, wherever the component is.
+    /// [Adds](Self::add) the component whose event runs, or that hears what was announced, wherever it is:
+    /// `cx.add_self()`.
     pub fn add_self(&mut self) {
-        self.add(self.path.clone());
+        self.add_path(self.path.clone());
     }
 
     /// [Adds](Self::add) the component at `inner` below the one whose event runs, its child or one deeper: in a dialog's
@@ -1268,7 +1311,7 @@ impl<'r> EventContext<'r> {
     ///
     /// It is that one and no other, where a [`Handle`] means the nearest components that carry it.
     pub fn add_child(&mut self, inner: impl AsRef<str>) {
-        self.add_inside(self.path.clone(), inner);
+        self.add_path_inside(self.path.clone(), inner);
     }
 
     /// [Adds](Self::add) the component `id` beside the one whose event runs, another child of the same parent: in the
@@ -1277,7 +1320,7 @@ impl<'r> EventContext<'r> {
     /// The page's root has none beside it, so there the event fails.
     pub fn add_beside(&mut self, id: impl AsRef<str>) {
         match self.path.parent() {
-            Some(parent) => self.add_inside(parent, id),
+            Some(parent) => self.add_path_inside(parent, id),
             None => self.fail(crate::Error::new(
                 crate::ErrorKind::Internal,
                 format!("no component `{}` is beside the page's root", id.as_ref()),
@@ -1295,11 +1338,11 @@ impl<'r> EventContext<'r> {
     /// // In the form `form` of a widget: updates the whole widget, or its child `summary` alone.
     /// let apply = Button::new(|_: &mut (), cx: &mut EventContext<'_>| {
     ///     let widget = cx.around("form");
-    ///     cx.add(&widget);
+    ///     cx.add_path(&widget);
     /// });
     /// let check = Button::new(|_: &mut (), cx: &mut EventContext<'_>| {
     ///     let widget = cx.around("form");
-    ///     cx.add_inside(&widget, "summary");
+    ///     cx.add_path_inside(&widget, "summary");
     /// });
     /// ```
     ///
@@ -2182,7 +2225,7 @@ impl<'r> EventContext<'r> {
     /// Adds what was queued through [`current::target`](crate::current::target) (#781), after what the handler asked.
     pub(crate) fn targeted(&mut self, queued: crate::current::Queued) {
         for component in queued.updates {
-            self.add(component);
+            self.add_named(component);
         }
         for call in queued.calls {
             self.call(call.name, call.args);

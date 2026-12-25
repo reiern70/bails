@@ -243,7 +243,7 @@ impl<S, R, L> InfiniteList<S, R, L> {
 /// entry, after its filter or sort changed.
 pub fn reload(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized)) {
     let list = list.to_address();
-    cx.add(list.clone());
+    cx.add_named(list.clone());
     cx.call_on(list, TOP_CALL, |id| vec![json!({ "id": id })]);
 }
 
@@ -253,12 +253,12 @@ pub fn reload(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized)) {
 pub fn repaint_entry(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized), key: &impl Display) {
     let key = key.to_string();
     if is_segment(&key) {
-        cx.add_inside(
+        cx.add_named_inside(
             list.to_address(),
             format!("{ENTRIES_SEGMENT}{}{key}", ComponentPath::SEPARATOR),
         );
     } else {
-        cx.add(list.to_address());
+        cx.add_named(list.to_address());
     }
 }
 
@@ -280,14 +280,14 @@ fn take_out(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized), key: &st
             format!("{ENTRIES_SEGMENT}{}{key}", ComponentPath::SEPARATOR),
         );
     } else {
-        cx.add(list.to_address());
+        cx.add_named(list.to_address());
     }
     alone
 }
 
 /// Renders the status of `list` alone, and has the module put the entries left right by it.
 fn fit(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized)) {
-    cx.add_inside(list.to_address(), END_SEGMENT);
+    cx.add_named_inside(list.to_address(), END_SEGMENT);
     cx.call_on(list.to_address(), FIT_CALL, |id| {
         vec![json!({ "id": id, "fill": true })]
     });
