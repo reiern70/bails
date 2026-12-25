@@ -55,10 +55,10 @@ async fn anonymous_shop(name: &str) -> (Tester, PgPool) {
     let url = std::env::var("BAILS_CRUDIFIER_PG_URL").expect("BAILS_CRUDIFIER_PG_URL names a PostgreSQL server");
     let admin = connect(&url).unwrap();
     admin
-        .execute(format!("drop database if exists {name} with (force)").as_str())
+        .execute(AssertSqlSafe(format!("drop database if exists {name} with (force)")))
         .await
         .unwrap();
-    admin.execute(format!("create database {name}").as_str()).await.unwrap();
+    admin.execute(AssertSqlSafe(format!("create database {name}"))).await.unwrap();
     admin.close().await;
 
     let (server, _) = url.rsplit_once('/').expect("the URL names a database");

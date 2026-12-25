@@ -11,8 +11,8 @@ use std::net::{SocketAddr, TcpStream};
 use serde_json::{Value, json};
 use shop_admin::access::Rights;
 use shop_admin::{audit, connect, mcp};
-use sqlx::Executor;
 use sqlx::postgres::PgPool;
+use sqlx::{AssertSqlSafe, Executor};
 
 const ADMIN: &str = "admin-0123456789abcdef0123456789abcdef";
 const READER: &str = "reader-0123456789abcdef0123456789abcdef";
@@ -26,10 +26,10 @@ async fn serve(name: &str, writes: &str) -> (SocketAddr, PgPool) {
     let url = std::env::var("BAILS_CRUDIFIER_PG_URL").expect("BAILS_CRUDIFIER_PG_URL names a PostgreSQL server");
     let admin = connect(&url).unwrap();
     admin
-        .execute(format!("drop database if exists {name} with (force)").as_str())
+        .execute(AssertSqlSafe(format!("drop database if exists {name} with (force)")))
         .await
         .unwrap();
-    admin.execute(format!("create database {name}").as_str()).await.unwrap();
+    admin.execute(AssertSqlSafe(format!("create database {name}"))).await.unwrap();
     admin.close().await;
     let (server, _) = url.rsplit_once('/').expect("the URL names a database");
     let pool = connect(&format!("{server}/{name}")).unwrap();
