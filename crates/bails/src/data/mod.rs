@@ -119,6 +119,100 @@ pub use memory::{MemoryCrud, MemoryCrudBuilder};
 /// Each method reads for one request, with what the request brings in its [`PageContext`]: the database pool the
 /// application put into its extensions, the user in its session, its language. An error is answered as the
 /// request's: a page's, a resource's or an event's.
+///
+/// # Sort keys in an enum of the application's
+///
+/// A sort key is text, but an application can keep its own in an enum. With a `From` into `Cow<'static, str>` a
+/// column takes a variant, `.sortable(Col::Name)`, and with a `parse` the other way [`rows`](Self::rows) matches the
+/// enum, so a key added to it and not sorted by does not compile:
+///
+/// ```
+/// use std::borrow::Cow;
+///
+/// use bails::data::{DataProvider, Query, SortOrder};
+/// use bails::table::PropertyColumn;
+/// use bails::{Keyed, PageContext, Result};
+///
+/// #[derive(Clone, Copy)]
+/// enum Col {
+///     Name,
+///     City,
+/// }
+///
+/// impl Col {
+///     const ALL: [Self; 2] = [Self::Name, Self::City];
+///
+///     const fn key(self) -> &'static str {
+///         match self {
+///             Self::Name => "name",
+///             Self::City => "city",
+///         }
+///     }
+///
+///     /// The column whose key is `key`, if any.
+///     fn parse(key: &str) -> Option<Self> {
+///         Self::ALL.into_iter().find(|col| col.key() == key)
+///     }
+/// }
+///
+/// impl From<Col> for Cow<'static, str> {
+///     fn from(col: Col) -> Self {
+///         Cow::Borrowed(col.key())
+///     }
+/// }
+///
+/// #[derive(Clone)]
+/// struct Person {
+///     id: u32,
+///     name: String,
+///     city: String,
+/// }
+///
+/// impl Keyed for Person {
+///     type Key = u32;
+///
+///     fn key(&self) -> u32 {
+///         self.id
+///     }
+/// }
+///
+/// struct People(Vec<Person>);
+///
+/// impl DataProvider for People {
+///     type Row = Person;
+///     type Filter = ();
+///
+///     async fn count(&self, _: &(), _: &PageContext<'_>) -> Result<u64> {
+///         Ok(self.0.len() as u64)
+///     }
+///
+///     async fn rows(&self, query: &Query<'_, ()>, _: &PageContext<'_>) -> Result<Vec<Person>> {
+///         let mut rows = self.0.clone();
+///         // A key that is none of the enum's leaves the rows in their own order.
+///         if let Some(sort) = query.sort
+///             && let Some(col) = Col::parse(&sort.key)
+///         {
+///             match col {
+///                 Col::Name => rows.sort_by(|a, b| a.name.cmp(&b.name)),
+///                 Col::City => rows.sort_by(|a, b| a.city.cmp(&b.city)),
+///             }
+///             if sort.order == SortOrder::Descending {
+///                 rows.reverse();
+///             }
+///         }
+///         Ok(query.slice(&rows).to_vec())
+///     }
+///
+///     async fn row(&self, key: &u32, _: &PageContext<'_>) -> Result<Option<Person>> {
+///         Ok(self.0.iter().find(|person| person.id == *key).cloned())
+///     }
+/// }
+///
+/// // The columns of a table of the page's, whose state is `()` here.
+/// let name = PropertyColumn::<(), _, _>::new("name", |person: &Person| person.name.clone()).sortable(Col::Name);
+/// let city = PropertyColumn::<(), _, _>::new("city", |person: &Person| person.city.clone()).sortable(Col::City);
+/// # assert!(Col::parse("city").is_some() && Col::parse("id").is_none());
+/// ```
 pub trait DataProvider: Send + Sync {
     /// A row, with its own key.
     type Row: Keyed + Send + Sync;
