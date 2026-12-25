@@ -414,6 +414,32 @@ impl Field<'_> {
         Some(format!("record.{odd}.shown({}, || {text})", lit(&self.column.name)))
     }
 
+    /// Its value in an export of the reference `record`, where that is not its JSON's; `odd` is the record's field of
+    /// the odd values of a row of SQLite.
+    fn exported(&self, odd: Option<&str>, shared: &str) -> Option<String> {
+        let ident = self.ident;
+        let typed = if self.refers.is_some() {
+            Some(format!("record.{ident}.as_ref().map(|{ident}| {ident}.label.clone())"))
+        } else {
+            matches!(
+                self.mapping.rust,
+                RustType::F32 | RustType::Decimal | RustType::Date | RustType::Timestamp | RustType::TimestampTz
+            )
+            .then(|| format!("{shared}::shown::Exported::exported(&record.{ident})"))
+        };
+        let Some(odd) = odd.filter(|_| !self.column.generated_key) else {
+            return typed;
+        };
+        let value = typed.unwrap_or_else(|| match self.mapping.rust {
+            RustType::I64 | RustType::F64 | RustType::Bool => format!("record.{ident}"),
+            _ => format!("record.{ident}.as_ref().map(ToString::to_string)"),
+        });
+        Some(format!(
+            "{shared}::shown::held(record.{odd}.shown({}, String::new), {value})",
+            lit(&self.column.name)
+        ))
+    }
+
     /// Its value, to compare with the one a row of SQLite held.
     fn compared(&self) -> String {
         if self.refers.is_some() {
@@ -831,6 +857,9 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         if database.engine == Engine::MySql && path.ends_with("shown.rs") {
             text.push_str(SHOWN_U64);
         }
+        if database.engine == Engine::Sqlite && path.ends_with("shown.rs") {
+            text.push_str(HELD);
+        }
         files.insert(format!("{folder}{path}"), text);
     }
     match &crates {
@@ -1217,7 +1246,7 @@ fn picker(n: usize, f: &Field<'_>, target: &Page<'_>, module: String) -> Picker 
                 columns: Columns::new(view::{id}::Columns {{
 "
     );
-    columns(target, &record, &key, &mut panel);
+    columns(target, &record, &key, false, &mut panel);
     let route = target.path();
     let _ = write!(
         panel,
@@ -1577,6 +1606,14 @@ impl Shown for u64 {
     fn shown(&self) -> String {
         self.to_string()
     }
+}
+";
+
+/// What an export holds of the odd values of SQLite.
+const HELD: &str = "
+/// What an export holds of a column of SQLite: the text `held` of a value of another type than the column's, else `value`.
+pub fn held(held: String, value: impl Into<ExportValue>) -> ExportValue {
+    if held.is_empty() { value.into() } else { held.into() }
 }
 ";
 
@@ -3069,8 +3106,8 @@ fn narrowing(page: &Page<'_>, scoped: Option<&Field<'_>>, key: &dyn Fn(&str) -> 
 }
 
 /// The columns of a panel of `page`'s rows, of the type `record`, each headed by the text whose key `key` makes of its
-/// field's.
-fn columns(page: &Page<'_>, record: &str, key: &dyn Fn(&str) -> String, rs: &mut String) {
+/// field's; with `exports`, the panel has exports.
+fn columns(page: &Page<'_>, record: &str, key: &dyn Fn(&str) -> String, exports: bool, rs: &mut String) {
     let odd = page.keeps_odd().then(|| page.zero_ident());
     for f in &page.fields {
         let mut column = format!("Column::new(fields!({record}: {}))", f.ident);
@@ -3080,6 +3117,9 @@ fn columns(page: &Page<'_>, record: &str, key: &dyn Fn(&str) -> String, rs: &mut
         }
         if let Some(text) = f.cell(odd.as_deref(), page.shared) {
             let _ = write!(column, "\n                        .shown(|record: &{record}| {text})");
+        }
+        if let Some(value) = f.exported(odd.as_deref(), page.shared).filter(|_| exports) {
+            let _ = write!(column, "\n                        .export(|record: &{record}| {value})");
         }
         if f.mapping.rust != RustType::Json {
             let _ = write!(column, "\n                        .sortable({})", lit(f.ident));
@@ -3092,17 +3132,28 @@ fn columns(page: &Page<'_>, record: &str, key: &dyn Fn(&str) -> String, rs: &mut
     }
 }
 
-/// The lines of the CRUD panel of `page` that add its JSON rows, its facets and its column filters, then its view and
-/// its columns, open.
+/// The lines of the CRUD panel of `page` that add its JSON rows, its exports, its facets and its column filters, then
+/// its view and its columns, open.
 fn filters_and_columns(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut String) {
     rs.push_str("            .json_rows(|rows| rows)\n");
+    let file = &page.plan.module;
+    let _ = writeln!(
+        rs,
+        "            .table(|table| {{
+                table
+                    .export(antilia_widgets::table::Export::csv(RECORDS).file_name({}))
+                    .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name({}))
+            }})",
+        lit(&format!("{file}.csv")),
+        lit(&format!("{file}.xlsx"))
+    );
     narrowing(page, scoped, &str::to_owned, true, rs);
     rs.push_str(
         "            .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
 ",
     );
-    columns(page, &page.plan.type_name, &str::to_owned, rs);
+    columns(page, &page.plan.type_name, &str::to_owned, true, rs);
     rs.push_str("                }),\n");
 }
 
@@ -3892,6 +3943,7 @@ mod tests {
             "seen: antilia_widgets::ZonedDatePicker::new(lens!(Item => seen), |_: &Item| crate::zone()),",
             "data: bails::TextArea::new(lens!(Item => data)).drawn_as_field(),",
             ".renderer((yes_no, yes_no_label))",
+            ".export(|record: &Item| crate::shown::Exported::exported(&record.price))",
             ".describe(label)",
             "pub fn label(record: &Item) -> String {",
             "record.name.as_deref().unwrap_or_default().trim().to_owned()",
@@ -3944,6 +3996,8 @@ mod tests {
             ".searched([\"name\"])",
             "SqlList::new(pool, table).placed_by([\"name\", \"in_stock\"])",
             "pub const RECORDS: ReadOnly<InRequest<Records>> = ReadOnly(InRequest::new());",
+            ".export(antilia_widgets::table::Export::csv(RECORDS).file_name(\"item_list.csv\"))",
+            ".export(antilia_widgets::table::Export::xlsx(RECORDS).file_name(\"item_list.xlsx\"))",
             ".filter(ColumnFilter::text(\"name\", \"name\"))",
             ".facet(antilia_widgets::crud::Facet::yes_no(\"in_stock\", \"in_stock\"))",
         ] {

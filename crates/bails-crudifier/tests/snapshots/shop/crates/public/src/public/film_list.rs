@@ -62,6 +62,11 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .json_rows(|rows| rows)
+            .table(|table| {
+                table
+                    .export(antilia_widgets::table::Export::csv(RECORDS).file_name("film_list.csv"))
+                    .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name("film_list.xlsx"))
+            })
             .filter(ColumnFilter::range("film_id", "film_id"))
             .filter(ColumnFilter::text("title", "title"))
             .filter(ColumnFilter::text("language", "language"))

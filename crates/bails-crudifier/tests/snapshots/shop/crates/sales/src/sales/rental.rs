@@ -117,6 +117,11 @@ impl DataPage for Page {
                 })
             })
             .json_rows(|rows| rows)
+            .table(|table| {
+                table
+                    .export(antilia_widgets::table::Export::csv(RECORDS).file_name("rental.csv"))
+                    .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name("rental.xlsx"))
+            })
             .filter(ColumnFilter::range("rental_id", "rental_id"))
             .facet(shop_admin_shared::access::picked(
                 antilia_widgets::crud::Facet::values("film_id", "film_id"),
@@ -133,16 +138,19 @@ impl DataPage for Page {
                         .hideable()
                         .movable(),
                     film_id: Column::new(fields!(Rental: film_id))
+                        .export(|record: &Rental| record.film_id.as_ref().map(|film_id| film_id.label.clone()))
                         .sortable("film_id")
                         .hideable()
                         .movable(),
                     rented_at: Column::new(fields!(Rental: rented_at))
                         .shown(|record: &Rental| shop_admin_shared::shown::Shown::shown(&record.rented_at))
+                        .export(|record: &Rental| shop_admin_shared::shown::Exported::exported(&record.rented_at))
                         .sortable("rented_at")
                         .hideable()
                         .movable(),
                     returned_at: Column::new(fields!(Rental: returned_at))
                         .shown(|record: &Rental| shop_admin_shared::shown::Shown::shown(&record.returned_at))
+                        .export(|record: &Rental| shop_admin_shared::shown::Exported::exported(&record.returned_at))
                         .sortable("returned_at")
                         .hideable()
                         .movable(),
@@ -358,6 +366,11 @@ pub mod by_film_id {
                     })
                 })
                 .json_rows(|rows| rows)
+                .table(|table| {
+                    table
+                        .export(antilia_widgets::table::Export::csv(RECORDS).file_name("rental.csv"))
+                        .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name("rental.xlsx"))
+                })
                 .filter(ColumnFilter::range("rental_id", "rental_id"))
                 .filter(ColumnFilter::dates("rented_at", "rented_at"))
                 .filter(ColumnFilter::dates("returned_at", "returned_at"))
@@ -370,16 +383,19 @@ pub mod by_film_id {
                             .hideable()
                             .movable(),
                         film_id: Column::new(fields!(Rental: film_id))
+                            .export(|record: &Rental| record.film_id.as_ref().map(|film_id| film_id.label.clone()))
                             .sortable("film_id")
                             .hideable()
                             .movable(),
                         rented_at: Column::new(fields!(Rental: rented_at))
                             .shown(|record: &Rental| shop_admin_shared::shown::Shown::shown(&record.rented_at))
+                            .export(|record: &Rental| shop_admin_shared::shown::Exported::exported(&record.rented_at))
                             .sortable("rented_at")
                             .hideable()
                             .movable(),
                         returned_at: Column::new(fields!(Rental: returned_at))
                             .shown(|record: &Rental| shop_admin_shared::shown::Shown::shown(&record.returned_at))
+                            .export(|record: &Rental| shop_admin_shared::shown::Exported::exported(&record.returned_at))
                             .sortable("returned_at")
                             .hideable()
                             .movable(),

@@ -146,6 +146,7 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   `CrudState::rows_for_event_with` does so for a panel whose rows the page reads with a `Reading` of its own (#1728).
 - **Crudifier**: a sort, a search or another page of a generated page reads its rows once (#1696). An application generated
   before needs its pages written again: `cargo bails admin --update`.
+- **Crudifier**: every generated list exports the rows its search and filters keep, as CSV and Excel (#1761).
 - An application that announces its Ajax answers loads a page's data once for an event that `load_for_event` answers, as
   the others do, unless a listener changes the state or the session, or the application has a request listener (#1697).
 - **Antilia Widgets**: `TabsAt`, `DesktopAt`, `CodeEditorAt`, `RichTextEditorAt` and `SplitPanelAt` take a `Handle`

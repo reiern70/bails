@@ -87,6 +87,11 @@ impl DataPage for Page {
             .rows_per_page(PER_PAGE)
             .permits(|write| shop_admin_shared::access::permits("sales.refund", write))
             .json_rows(|rows| rows)
+            .table(|table| {
+                table
+                    .export(antilia_widgets::table::Export::csv(RECORDS).file_name("refund.csv"))
+                    .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name("refund.xlsx"))
+            })
             .filter(ColumnFilter::range("refund_id", "refund_id"))
             .filter(ColumnFilter::dates("payment_paid_at", "payment_paid_at"))
             .filter(ColumnFilter::range("payment_id", "payment_id"))
@@ -99,6 +104,7 @@ impl DataPage for Page {
                         .movable(),
                     payment_paid_at: Column::new(fields!(Refund: payment_paid_at))
                         .shown(|record: &Refund| shop_admin_shared::shown::Shown::shown(&record.payment_paid_at))
+                        .export(|record: &Refund| shop_admin_shared::shown::Exported::exported(&record.payment_paid_at))
                         .sortable("payment_paid_at")
                         .hideable()
                         .movable(),

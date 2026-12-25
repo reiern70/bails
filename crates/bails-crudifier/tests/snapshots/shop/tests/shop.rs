@@ -660,6 +660,123 @@ async fn the_lists_send_their_rows_as_json_with_the_texts_their_cells_show() {
     assert_eq!(answer["rows"][0]["data"]["$shown"]["rental_rate"], "2.99");
 }
 
+/// The files the exports of the page's list download, CSV and Excel: the text of the first; the second is a workbook.
+async fn exported(tester: &mut Tester, name: &str) -> String {
+    let mut files = Vec::new();
+    for format in ["xlsx", "csv"] {
+        let action = format!("_antilia-export-{format}");
+        tester
+            .fire_with("crud:table", ACTION_EVENT, &[("action", &action)])
+            .await;
+        let file = tester.downloaded().expect("the export downloads its file");
+        assert_eq!(file.status(), StatusCode::OK);
+        assert_eq!(file.file_name(), Some(format!("{name}.{format}")));
+        files.push(file.bytes().to_vec());
+    }
+    assert!(files[0].starts_with(b"PK"), "a workbook");
+    String::from_utf8(files.remove(1)).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn every_list_exports_the_rows_its_search_and_filters_keep_in_its_sort() {
+    let (mut tester, pool) = shop("crudifier_shop_export").await;
+    rentals(&mut tester, &pool).await;
+    sqlx::raw_sql(
+        "insert into film (title, language_id, rental_rate) values ('Alien 3', 1, 1.50);
+         insert into sales.import_log (line) values ('started'), ('stopped'), ('=1+1');
+         insert into sales.payment (payment_id, amount, paid_at) values (1, 7.25, '2026-01-02 10:00+00');
+         refresh materialized view sales.revenue;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        exported(&mut tester, "rental").await,
+        "\"Rental id\",\"Film id\",\"Rented at\",\"Returned at\"\r\n\
+         \"1\",\"Alien\",\"2026-01-02T10:00:00\",\"\"\r\n\
+         \"2\",\"Coco\",\"2026-01-03T10:00:00\",\"\"\r\n"
+    );
+
+    tester
+        .start::<public::film::Page>(public::film::Opened::default())
+        .await;
+    tester
+        .form("crud:toolbar:search")
+        .fill("text", "alien")
+        .submit_with("find")
+        .await;
+    let sort = format!("{SORT_ACTION_PREFIX}rental_rate");
+    tester.fire_with("crud:table", ACTION_EVENT, &[("action", &sort)]).await;
+    let csv = exported(&mut tester, "film").await;
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines.len(), 3, "{csv}");
+    assert!(lines[1].contains("\"Alien 3\"") && lines[1].contains("\"1.5\""), "{csv}");
+    assert!(lines[2].contains("\"Alien\"") && lines[2].contains("\"2.99\""), "{csv}");
+    assert!(lines[2].contains("\"English\"") && lines[2].contains("\"R\""), "{csv}");
+    tester
+        .form("crud:facets:form")
+        .select_many("groups:rating:values", &["R"])
+        .submit_with("apply")
+        .await;
+    let csv = exported(&mut tester, "film").await;
+    assert!(csv.contains("\"Alien\"") && !csv.contains("\"Alien 3\""), "{csv}");
+
+    // A view, a materialized one, and a table without a key.
+    tester.start::<public::film_list::Page>(()).await;
+    let csv = exported(&mut tester, "film_list").await;
+    assert!(csv.contains("\"Coco\""), "{csv}");
+    tester.start::<sales::revenue::Page>(()).await;
+    let csv = exported(&mut tester, "revenue").await;
+    assert!(csv.contains("\"2026-01-01T00:00:00\",\"7.25\""), "{csv}");
+    tester.start::<sales::import_log::Page>(()).await;
+    let csv = exported(&mut tester, "import_log").await;
+    assert!(csv.contains("\"started\"") && csv.contains("\"'=1+1\""), "{csv}");
+    tester
+        .form("crud:toolbar:search")
+        .fill("text", "sto")
+        .submit_with("find")
+        .await;
+    let csv = exported(&mut tester, "import_log").await;
+    assert!(csv.contains("\"stopped\"") && !csv.contains("\"started\""), "{csv}");
+
+    // The rentals of a film.
+    tester
+        .start::<sales::rental::by_film_id::Page>(sales::rental::by_film_id::Opened::of(&2))
+        .await;
+    let csv = exported(&mut tester, "rental").await;
+    assert!(csv.contains("\"Coco\"") && !csv.contains("\"Alien\""), "{csv}");
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn an_export_needs_the_right_to_read_its_table_and_shows_the_keys_of_those_the_user_may_not_read() {
+    let roles = "[roles.desk]\n\"sales.rental\" = [\"read\"]";
+    let (_, pool) = anonymous_shop("crudifier_shop_export_rights").await;
+    let rights = Rights::new(roles, "dan:desk:secret").unwrap();
+    let mut tester = Tester::new(builder(&pool, rights, &[], Mode::Development).build());
+    sign_in_as(&mut tester, "dan", "secret").await;
+    rentals(&mut tester, &pool).await;
+    let csv = exported(&mut tester, "rental").await;
+    assert!(csv.contains("\"1\",\"1\",") && csv.contains("\"2\",\"2\","), "{csv}");
+    assert!(!csv.contains("Alien") && !csv.contains("Coco"), "{csv}");
+
+    // The link of the export, before and after the role loses its right.
+    tester
+        .start::<sales::rental::Page>(sales::rental::Opened::default())
+        .await;
+    let html = tester.html();
+    let link = &html[html.find("ant-data-table-export-csv").expect("the page links to its export")..];
+    let href = &link[link.find("href=\"").unwrap() + "href=\"".len()..];
+    let url = href[..href.find('"').unwrap()].replace("&amp;", "&");
+    assert_eq!(tester.fetch_url(url.clone()).await.status(), StatusCode::OK);
+    let fewer = "[roles.desk]\n\"public.actor\" = [\"read\"]";
+    let mut tester = tester.with_extension(Rights::new(fewer, "dan:desk:secret").unwrap());
+    let refused = tester.fetch_url(url).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert!(!refused.text().contains("2026-01-02"));
+}
+
 #[tokio::test]
 #[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
 async fn a_film_s_rentals_are_a_detail_of_its_row_whose_new_rentals_take_its_key() {
