@@ -20,7 +20,7 @@ use crate::ajax::{
 };
 use crate::behavior::{Behavior, Tag};
 use crate::client_info::CLIENT_INFO_EVENT;
-use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
+use crate::component::{ChangeKind, child_ids_of, child_of, for_each_child_of, no_such_event};
 use crate::configure::Configure;
 use crate::form::{FeedbackPanel, FormPart, MessageText};
 use crate::format::{Date, DateTime, Number};
@@ -196,6 +196,10 @@ where
         cx.close_tag(markup);
         Ok(())
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
+    }
 }
 
 /// What a [`Label`] shows: a value with [`Display`], as it writes itself; a [`Text`], in the page's language (#243);
@@ -296,6 +300,10 @@ where
         cx.close_tag(markup);
         Ok(())
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
+    }
 }
 
 /// Renders its element and its body, with the nested ids filled from its children: the struct the `#[template]` macro
@@ -357,6 +365,10 @@ impl<S, C: Children<S>> Component<S> for Container<C> {
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.children, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 }
 
@@ -451,6 +463,10 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.children, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 
     fn on_event<'a>(
@@ -730,6 +746,10 @@ impl<S, C: Children<S>> Component<S> for PageLink<S, C> {
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.children, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 }
 
@@ -3695,6 +3715,10 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         let language = self.own.spoken(state);
         let _chosen = language.as_ref().map(crate::markup::speaking);
         self.inner.for_each_child(markup, state, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.inner.child_ids(markup)
     }
 
     fn for_each_closed_child(

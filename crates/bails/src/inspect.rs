@@ -6,6 +6,7 @@ use std::any::{TypeId, type_name};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::ajax::DebugComponent;
+use crate::recording::Recording;
 
 pub use crate::app::SessionChange;
 pub use crate::visit::{same_type, without_parameters};
@@ -20,12 +21,13 @@ impl Inspector {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 
-    pub(crate) fn put<P: crate::DataPage>(&self, state: &P::State, components: Vec<DebugComponent>) {
+    pub(crate) fn put<P: crate::DataPage>(&self, state: &P::State, recording: &Recording) {
         let inspected = Inspected {
             page: TypeId::of::<P>(),
             page_name: type_name::<P>(),
             state: postcard::to_allocvec(state).map_err(|error| error.to_string()),
-            components,
+            components: recording.components(),
+            child_ids: recording.child_ids(),
         };
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(inspected);
     }
@@ -42,4 +44,7 @@ pub struct Inspected {
     pub state: Result<Vec<u8>, String>,
     /// The components rendered, each after the one it is in.
     pub components: Vec<DebugComponent>,
+    /// The ids the children of each of them can have, by its path, as
+    /// [`Component::child_ids`](crate::Component::child_ids) gives them (#1737).
+    pub child_ids: Vec<(String, Option<Vec<&'static str>>)>,
 }

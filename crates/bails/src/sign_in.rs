@@ -63,7 +63,7 @@ use std::sync::{Arc, LazyLock};
 use serde::{Deserialize, Serialize};
 
 use crate::app::{ClientAddress, PeerAddress};
-use crate::component::{child_of, for_each_child_of};
+use crate::component::{child_ids_of, child_of, for_each_child_of};
 use crate::text::Scope;
 use crate::{
     BoxFuture, Button, CheckBox, Child, Children, Component, ComponentExt, ComponentPath, Container, Error, ErrorKind,
@@ -422,6 +422,10 @@ impl<S: Send + Sync, L: Send + Sync> Component<S> for SignInPanel<S, L> {
     ) -> Result<()> {
         for_each_child_of(part("panel"), &*self.children, visit)
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(part("panel"))
+    }
 }
 
 impl<S, L> fmt::Debug for SignInPanel<S, L> {
@@ -502,6 +506,10 @@ impl<S: Send + Sync> Component<S> for SignOut<S> {
     ) -> Result<()> {
         for_each_child_of(part("out"), &*self.children, visit)
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(part("out"))
+    }
 }
 
 impl<S> fmt::Debug for SignOut<S> {
@@ -568,6 +576,10 @@ impl<S, C: Children<S>> Component<S> for HomeLink<C> {
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.0, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 }
 

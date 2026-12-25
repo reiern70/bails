@@ -261,6 +261,16 @@ pub trait Component<S>: Send + Sync {
         Ok(())
     }
 
+    /// The ids its children can have, those a state leaves out or a closed dialog holds back too, or `None`, the
+    /// default, when the component does not know: a list, whose rows have the keys the state gives, or a boxed
+    /// component, which may be another one in another state. `bails-test` reads it to tell a component the page does
+    /// not show from one it cannot have (#1737). A component that holds [`Children`] gives [`child_ids_of`] its markup,
+    /// one without any gives an empty list, and components that wrap another give what the wrapped one gives.
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        let _ = markup;
+        None
+    }
+
     /// Handles an event sent to this component: a link's click (#3, #6), a form's submit (#9), an Ajax behavior's
     /// event (#10). The handler may change the state; `cx` holds what it can do besides.
     ///
@@ -580,6 +590,10 @@ where
     ) -> Result<()> {
         for_each_child_of(T::markup(), self, visit)
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(T::markup())
+    }
 }
 
 /// Renders `children`, whose template's root is `root`, into the element of `markup`.
@@ -740,6 +754,11 @@ where
     ) -> Result<()> {
         let _chosen = crate::markup::varying(&self.variation);
         for_each_child_of(T::markup(), &self.inner, visit)
+    }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        let _chosen = crate::markup::varying(&self.variation);
+        child_ids_of(T::markup())
     }
 
     fn on_event<'a>(
@@ -925,6 +944,12 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
         (**self).for_each_closed_child(markup, state, visit)
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        // What builds the box may put another component there in another state, so those of this one are not all (#1737).
+        let _ = markup;
+        None
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,
@@ -995,6 +1020,11 @@ pub fn for_each_child_of<S>(
         }
     }
     Ok(())
+}
+
+/// The ids of the components nested in `markup`: [`Component::child_ids`] for components that hold [`Children`].
+pub fn child_ids_of(markup: &Markup) -> Option<Vec<&'static str>> {
+    Some(markup.children().map(Markup::id).collect())
 }
 
 /// Whether the page shows the child of `parent` whose markup is `child`, as far as enclosures say (#158): every
@@ -2099,7 +2129,7 @@ impl<'r> RenderContext<'r> {
         let _chosen = crate::markup::choosing(self.locale(), self.style());
         self.head.set_locale(self.locale().clone(), self.style().cloned());
         if let Some(recording) = self.recording {
-            recording.start("", root.type_name(), "");
+            recording.start("", root.type_name(), "", root.child_ids(Markup::empty()));
         }
         let result = self.render_root_configured(root, state);
         if let Some(recording) = self.recording {
@@ -2913,7 +2943,8 @@ impl<'r> RenderContext<'r> {
         self.scope.push(row);
         let parent = std::mem::replace(&mut self.markup, address);
         if let Some(recording) = self.recording {
-            recording.start(self.path.as_str(), component.type_name(), markup.location());
+            let ids = component.child_ids(markup);
+            recording.start(self.path.as_str(), component.type_name(), markup.location(), ids);
         }
         let configured = crate::configure::configured_in(Some(&self.configured), component, self.path.as_str(), state);
         let visible = (!self.enclosed.is_empty() && self.enclosed.contains(&self.path)) || configured.is_visible();
@@ -3545,7 +3576,8 @@ impl<'r> RenderContext<'r> {
                 Node::Child(child) => {
                     if let Some(component) = children.get(child.id()) {
                         let path = below(self.path.as_str(), child.id());
-                        recording.hidden(&path, component.type_name(), child.location(), self.enabled);
+                        let ids = component.child_ids(child);
+                        recording.hidden(&path, component.type_name(), child.location(), self.enabled, ids);
                     }
                 }
                 Node::Enclosure(enclosure) => self.record_hidden(recording, enclosure.body(), children),

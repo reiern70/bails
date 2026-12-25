@@ -158,3 +158,18 @@ async fn an_update_of_a_closed_dialog_s_component_alone_and_of_a_handle_nothing_
         assert_eq!(tester.status(), StatusCode::INTERNAL_SERVER_ERROR, "{link}");
     }
 }
+
+#[tokio::test]
+async fn a_component_a_closed_dialog_holds_back_is_invisible() {
+    let tester = clicked(false, "handle").await;
+    tester
+        .assert_invisible("first:shared")
+        .assert_invisible("edit:again:sure")
+        .assert_invisible("tip:note");
+}
+
+#[tokio::test]
+#[should_panic(expected = "the page cannot have it: `first` has no `share`, only `shared`")]
+async fn a_component_a_closed_dialog_does_not_have_is_not_invisible() {
+    clicked(false, "handle").await.assert_invisible("first:share");
+}

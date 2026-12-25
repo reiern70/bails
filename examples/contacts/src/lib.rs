@@ -25,7 +25,7 @@ use antilia_widgets::{
     Dialog, DialogClose, DialogSize, DialogState, Notifications, NotifyExt, WidgetTextsExt, WidgetsExt,
 };
 use bails::asset::Asset;
-use bails::component::{child_of, for_each_child_of};
+use bails::component::{child_ids_of, child_of, for_each_child_of};
 use bails::form::{FeedbackPanel, FormTextsExt, Level, ValidationError};
 use bails::{
     App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, EventContext, Form, Handle,
@@ -246,6 +246,10 @@ impl<C: Children<Contacts>> Component<Contacts> for Body<C> {
         visit: &mut dyn FnMut(&str, Child<'_, Contacts>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.0, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 
     fn head(&self, _contacts: &Contacts, head: &mut Head<'_>) -> Result<()> {

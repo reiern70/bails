@@ -10,6 +10,18 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Unreleased
 
+- **Breaking, in tests: `Tester::assert_invisible` fails for a component the page cannot have (#1737).** It passed for any
+  path the page shows nothing at, so also for one with a typo, or an id that was renamed, and a test that a button is
+  hidden from a visitor then checked nothing. The failure tells the ids there are beside it. A row that is not there, a
+  component left out, and one inside a parent that is not rendered are hidden as before. To do: name the right component
+  in the tests that fail now. A component that wraps another forwards the new `Component::child_ids`, which `Probe`
+  checks; what is inside one that does not give it, or inside a
+  `Box<dyn Component>`, is not checked.
+- **Names a typo cannot get into** (#1708), all optional; text is still taken everywhere, though deprecated for topics
+  (#1721). `bails::dom` has the DOM's events, `.on(dom::CLICK, …)`. `push::TopicOf<T>` is a topic with the type of its
+  data, one constant for `Push::fire_of` and for the new `ComponentExt::on_topic`. `text_key!("count")` is a text's key
+  that `Texts::check` looks for, as it does for the templates'. `antilia-widgets` exports the events `ACTION_EVENT` and
+  `CHOOSE_EVENT` of `autocomplete`, and `FAILED_EVENT` and `CANCELED_EVENT` of `upload`.
 - **Topics of pushes are typed, and their names as text deprecated** (#1721). The methods that take a topic as text still
   work as before, with a warning as the application compiles that says what to write in their place. To move, declare each
   topic once, with the type of its data, `const NOTES: TopicOf<Note> = TopicOf::new("notes")`, a `TopicOf<()>` when it
@@ -20,11 +32,6 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   to `fire_of(ROWS)`, of a `TopicOf<RowsPush>`. A name known only at run time goes into the same methods, as
   `Topic::parse(name)?`. The type has to fit what is already pushed: data that is not of it is a bad request, and the
   handler does not run, so a `TopicOf<()>` takes `null` and not `{}`.
-- **Names a typo cannot get into** (#1708), all optional; text is still taken everywhere, though deprecated for topics
-  (#1721). `bails::dom` has the DOM's events, `.on(dom::CLICK, …)`. `push::TopicOf<T>` is a topic with the type of its
-  data, one constant for `Push::fire_of` and for the new `ComponentExt::on_topic`. `text_key!("count")` is a text's key
-  that `Texts::check` looks for, as it does for the templates'. `antilia-widgets` exports the events `ACTION_EVENT` and
-  `CHOOSE_EVENT` of `autocomplete`, and `FAILED_EVENT` and `CANCELED_EVENT` of `upload`.
 - **Security**: the connections to the stores can be encrypted (#1671). `bails-sqlx` and `bails-redis` were built without
   TLS, so PostgreSQL and MySQL were reached in the clear, and a `rediss://` URL, which the documentation named, did not
   connect. Both have a feature `tls` now, off by default. To do, when a store is on another machine: turn it on, and use
