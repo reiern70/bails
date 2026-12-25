@@ -72,7 +72,7 @@ impl Page for HomePage {
                 cx.add(&STYLER);
             }),
             // The page loaded anew, whose `<html>` shows the change.
-            anew: Link::new(|_: &mut Home, cx| cx.add("")),
+            anew: Link::new(|_: &mut Home, cx| cx.add_page()),
         })
     }
 }

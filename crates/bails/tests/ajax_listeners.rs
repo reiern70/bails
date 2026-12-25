@@ -313,7 +313,7 @@ async fn a_listener_moves_the_focus_where_the_page_has_the_component() {
         .mode(Mode::Development)
         .mount::<ListenedPage>("/listened")
         .mount::<UnlistenedPage>("/unlistened")
-        .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| cx.focus("add"))
+        .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| cx.focus_path("add"))
         .build();
     let mut tester = listened(app.clone()).await;
 
@@ -333,7 +333,7 @@ async fn a_listener_that_adds_a_malformed_path_or_the_page_s_root_is_an_internal
         let app = App::builder()
             .mode(Mode::Development)
             .mount::<ListenedPage>("/listened")
-            .ajax_request_listener(move |cx: &mut AjaxAnswerContext<'_>| cx.add(path))
+            .ajax_request_listener(move |cx: &mut AjaxAnswerContext<'_>| cx.add_path(path))
             .build();
         let mut tester = listened(app).await;
 

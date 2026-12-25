@@ -174,7 +174,7 @@ pub fn scroll(
     if smooth {
         sent.insert("smooth".to_owned(), json!(true));
     }
-    cx.call_on(component.to_address(), SCROLL_CALL, move |id| {
+    cx.call_on_named(component.to_address(), SCROLL_CALL, move |id| {
         let mut sent = sent.clone();
         sent.insert("id".to_owned(), json!(id));
         vec![Value::Object(sent)]

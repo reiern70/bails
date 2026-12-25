@@ -103,7 +103,7 @@ where
                     }
                     if cx.is_ajax() {
                         let crud = cx.around(GROUPS);
-                        cx.add(&crud);
+                        cx.add_path(&crud);
                     }
                 }),
                 list: list(false),
@@ -267,7 +267,7 @@ where
             panel.table.set_page(0);
         }
         if cx.is_ajax() {
-            cx.add(crud.as_str());
+            cx.add_path(crud.as_str());
         }
         Box::pin(ready(Ok(())))
     }

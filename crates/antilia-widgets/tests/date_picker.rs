@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 const CHANGES: Handle = Handle::new();
 const DEPARTURE_SHOWN: Handle = Handle::new();
 const FORM_BIRTHDAY: Handle = Handle::new();
+const READ_ONLY_FORM: Handle = Handle::new();
 
 #[template("templates/stay.html")]
 struct StayView;
@@ -212,8 +213,8 @@ impl Page for ReadOnlyWhenPage {
         Box::new(ReadOnlyWhenView {
             turn: Link::new(|visit: &mut Visit, cx| {
                 visit.closed = !visit.closed;
-                for path in ["form:day", "form:fixed", "form:moment"] {
-                    cx.add(path);
+                for picker in ["day", "fixed", "moment"] {
+                    cx.add_inside(&READ_ONLY_FORM, picker);
                 }
             }),
             form: Form::new(read_only_when_view::Form {
@@ -221,7 +222,8 @@ impl Page for ReadOnlyWhenPage {
                 fixed: DatePicker::new(lens!(Visit => day)).set_attribute("readonly", |visit: &Visit| visit.closed),
                 moment: ZonedDatePicker::new(lens!(Visit => moment), |_: &Visit| Utc)
                     .set_attribute("readonly", |visit: &Visit| visit.closed.then_some("readonly")),
-            }),
+            })
+            .handle(READ_ONLY_FORM),
         })
     }
 }

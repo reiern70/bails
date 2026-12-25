@@ -60,7 +60,7 @@ const MOST_MESSAGE: usize = 500;
 /// empty.
 pub fn fail_upload(cx: &mut EventContext<'_>, bar: &(impl NamedRef + ?Sized), message: &str) {
     let message: String = message.chars().take(MOST_MESSAGE).collect();
-    cx.call_on(bar.to_address(), "antilia.upload.fail", move |id| {
+    cx.call_on_named(bar.to_address(), "antilia.upload.fail", move |id| {
         vec![serde_json::json!({ "id": id, "message": message })]
     });
 }

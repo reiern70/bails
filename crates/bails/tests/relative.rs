@@ -41,15 +41,15 @@ impl Page for RelativePage {
                             beside: link(|cx| cx.add_beside("summary")),
                             whole: link(|cx| {
                                 let widget = cx.around("form");
-                                cx.add(&widget);
+                                cx.add_path(&widget);
                             }),
                             part: link(|cx| {
                                 let widget = cx.around("form");
-                                cx.add_inside(&widget, "summary");
+                                cx.add_path_inside(&widget, "summary");
                             }),
                             lost: link(|cx| {
                                 let widget = cx.around("dialog");
-                                cx.add(&widget);
+                                cx.add_path(&widget);
                             }),
                         }),
                     })

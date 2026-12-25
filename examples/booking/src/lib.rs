@@ -409,7 +409,7 @@ fn worded(prefix: &str, word: &str) -> String {
 /// those it loaded, which go before the others; else the answer updates its `<body>` whole.
 fn chosen(booking: &mut Booking, cx: &mut EventContext<'_>) {
     if booking.shown.follow(Some(&booking.theme), Some(&booking.look)) {
-        cx.add("");
+        cx.add_page();
     } else {
         cx.add(&PAGE);
     }
