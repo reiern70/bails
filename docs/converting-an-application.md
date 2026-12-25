@@ -743,6 +743,8 @@ async fn a_url_of_no_ticket_is_refused() {
 of it, and the Bails one, whose tests say the same as the `WicketTester` ones. It has seven pages, two panels and a
 layout, with a sortable table, a form with every kind of field, texts in two languages and a page for one role.
 
+When it was moved, in December 2026, the work was:
+
 | | The converters wrote | By hand |
 |---|---|---|
 | Templates | 10 files, 142 lines | 3 lines, which ask for the style sheet |
