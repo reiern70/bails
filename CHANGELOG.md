@@ -24,8 +24,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   a `Watched` listener, as the start page of `bails-rocket` shows.
 - **Security**: `bails-actix` asks for `actix-http` 3.21.3 and `actix-web` 4.18.2 (#1676), as an older `actix-http`
   let a request be smuggled behind a chunked body. **It needs Rust 1.89** for that. Bails' own lock has `serde_json`
-  and `ammonia` without their advisories too. To do, on any server: `cargo update -p serde_json -p ammonia`, as your
-  own `Cargo.lock` says which versions you have.
+  and `ammonia` without their advisories too. To do, on any server: `cargo update`, as your own `Cargo.lock` decides
+  which versions of those you have.
 - **Crudifier**, security: the MCP server it writes leaves out more columns that look like secrets by their names, as
   `jwt`, `passhash` and `contrasena` (#1665). It stays a guess: look over the columns in `src/mcp/tables.rs`. An
   application generated before needs `cargo bails admin --update`.
@@ -38,7 +38,7 @@ breaking. The minimum supported Rust version is raised only in a minor version.
     `RichTextBackground` have `Own` (#1225): a `match` on them needs the new arm.
   - `AjaxResponse` has the field `page` (#1611), and `Piece` of `bails-template` has `LabelName` and `HeadItems`
     (#1583, #1579).
-- **A component or a store that wraps another forwards the new methods**: of `Component`, `for_each_closed_child`
+- **A component of your own that wraps another forwards the new methods**: of `Component`, `for_each_closed_child`
   (#1714), `child_ids`, `handleless` and `is_handleless`, `loadless` and `is_loadless`; of `Field`, `bound_to`; of
   `FormHandler`, `checks_dependents`, `takes_inner_submits` and `limits`. Each has a default, so it compiles without
   them, but what it wraps loses what they tell. `Probe` of `bails-test` finds those a component misses.
