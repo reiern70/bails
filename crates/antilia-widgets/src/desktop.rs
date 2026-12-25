@@ -216,6 +216,18 @@ pub enum TaskbarSide {
     Right,
 }
 
+/// The buttons of the panes on the taskbar of a [`Desktop`], and what the user may do with them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Panes {
+    /// No buttons: the user stays on the pane shown.
+    Hidden,
+    /// Buttons that show a pane; the user neither adds, renames nor removes one.
+    Fixed,
+    /// Buttons that show a pane, and the user adds, renames and removes them.
+    #[default]
+    Editable,
+}
+
 impl TaskbarSide {
     /// Every side, in the order the page offers them.
     pub const ALL: [TaskbarSide; 4] = [Self::Bottom, Self::Top, Self::Left, Self::Right];
@@ -360,7 +372,8 @@ impl DesktopState {
         self.windows.iter().find(|window| window.key == key)
     }
 
-    /// Brings window `key` to the front: opened again when closed, restored when minimized, its pane shown.
+    /// Brings window `key` to the front: opened again when closed, restored when minimized, its pane shown. For a page's
+    /// `init`; a handler calls [`DesktopAt::activate`], which tells the browser too.
     pub fn activate(&mut self, key: &str) {
         let index = match self.windows.iter().position(|window| window.key == key) {
             Some(index) => index,
@@ -385,7 +398,8 @@ impl DesktopState {
     }
 
     /// Closes window `key`: one the launcher opened leaves the state, one of the page's own is marked closed, to be
-    /// opened again from the menu of the taskbar. The window behind it comes to the front.
+    /// opened again from the menu of the taskbar. The window behind it comes to the front. For a page's `init`; a
+    /// handler calls [`DesktopAt::close`], which tells the browser too.
     pub fn close(&mut self, key: &str) {
         if self.launched.iter().any(|launched| launched.key == key) {
             self.launched.retain(|launched| launched.key != key);
@@ -638,8 +652,7 @@ pub struct Desktop<S, L, C = ()> {
     expandable: bool,
     movable_taskbar: bool,
     menu: bool,
-    panes: bool,
-    editable_panes: bool,
+    panes: Panes,
     look: WidgetLook<S>,
     title: Option<Title<S>>,
     on_change: Option<Handler<S>>,
@@ -658,8 +671,7 @@ impl<S, L: Lens<S, Target = DesktopState>> Desktop<S, L> {
             expandable: true,
             movable_taskbar: true,
             menu: true,
-            panes: true,
-            editable_panes: true,
+            panes: Panes::default(),
             look: WidgetLook::default(),
             title: None,
             on_change: None,
@@ -681,7 +693,6 @@ impl<S, L, C> Desktop<S, L, C> {
             movable_taskbar: self.movable_taskbar,
             menu: self.menu,
             panes: self.panes,
-            editable_panes: self.editable_panes,
             look: self.look,
             title: self.title,
             on_change: self.on_change,
@@ -741,11 +752,9 @@ impl<S, L, C> Desktop<S, L, C> {
         self
     }
 
-    /// The same desktop, with or without the buttons of its panes, and whether the user adds, renames and removes
-    /// them.
-    pub fn panes(mut self, panes: bool, editable: bool) -> Self {
+    /// The same desktop, whose taskbar shows its panes as `panes` says: [`Panes::Editable`] when it is not called.
+    pub fn panes(mut self, panes: Panes) -> Self {
         self.panes = panes;
-        self.editable_panes = panes && editable;
         self
     }
 
@@ -1105,7 +1114,7 @@ where
                 active: front.as_deref() == Some(id),
                 hidden: is_hidden(&placed.window, &shown),
                 z: index + 1,
-                pane_button: self.panes,
+                pane_button: self.panes != Panes::Hidden,
                 title: self.title.as_ref(),
                 placed,
                 count,
@@ -1307,7 +1316,7 @@ where
         if kept.expanded && self.expandable {
             cx.set_flag("data-expanded");
         }
-        if self.editable_panes {
+        if self.panes == Panes::Editable {
             cx.set_flag("data-editable-panes");
         }
         for (attribute, key) in MODULE_TEXTS {
@@ -1366,7 +1375,7 @@ where
                 active: front.as_deref() == Some(key.as_str()),
                 hidden: is_hidden(&placed.window, &shown),
                 z: index + 1,
-                pane_button: self.panes,
+                pane_button: self.panes != Panes::Hidden,
                 title: self.title.as_ref(),
                 placed,
                 count,
@@ -2078,7 +2087,7 @@ where
             out.markup("</span></button>");
         }
         out.markup("</div>");
-        if desktop.panes {
+        if desktop.panes != Panes::Hidden {
             out.markup("<div");
             out.attribute("class", &look.classes(&[Part::DESKTOP_PANES]));
             out.attribute("aria-label", &texts.panes);
@@ -2089,7 +2098,7 @@ where
                 out.attribute("data-pane", pane);
                 out.attribute("title", name);
                 out.attribute("aria-pressed", if *pane == shown { "true" } else { "false" });
-                if desktop.editable_panes {
+                if desktop.panes == Panes::Editable {
                     out.attribute(
                         "aria-keyshortcuts",
                         if pane == DEFAULT_PANE { "F2" } else { "F2 Delete" },
@@ -2099,7 +2108,7 @@ where
                 out.text(name);
                 out.markup("</button>");
             }
-            if desktop.editable_panes {
+            if desktop.panes == Panes::Editable {
                 let action = look.classes(&[Part::DESKTOP_PANE_ACTION]);
                 button(out, &action, "add-pane", &texts.add, ADD_ICON);
                 button(out, &action, "rename-pane", &texts.rename, RENAME_ICON);
@@ -2188,19 +2197,21 @@ impl DesktopAt {
         cx.add_inside(self.desktop.clone(), TASKBAR);
     }
 
-    /// Brings window `key` to the front in the browser, opened again when closed, restored when minimized, its pane
-    /// shown, as [`DesktopState::activate`] does in the state, which the handler calls too.
-    pub fn activate(&self, cx: &mut EventContext<'_>, key: &str) {
+    /// Brings window `key` to the front in `desktop`, the state of this desktop, and in the browser: opened again when
+    /// closed, restored when minimized, its pane shown. One call for both, so that the two agree (#1734).
+    pub fn activate(&self, cx: &mut EventContext<'_>, desktop: &mut DesktopState, key: &str) {
+        desktop.activate(key);
         let key = key.to_owned();
         cx.call_on(self.desktop.clone(), ACTIVATE_CALL, move |id| {
             vec![id.into(), key.as_str().into()]
         });
     }
 
-    /// Closes window `key` in the browser, without asking, as [`DesktopState::close`] does in the state, which the
-    /// handler calls too: one the launcher opened leaves the page, one of the page's own is hidden. The window behind
-    /// it comes to the front, and the taskbar is rendered again. [`Desktop::on_change`] does not run for it.
-    pub fn close(&self, cx: &mut EventContext<'_>, key: &str) {
+    /// Closes window `key` in `desktop`, the state of this desktop, and in the browser, without asking: one the launcher
+    /// opened leaves the page, one of the page's own is hidden. The window behind it comes to the front, and the taskbar
+    /// is rendered again. [`Desktop::on_change`] does not run for it. One call for both, so that the two agree (#1734).
+    pub fn close(&self, cx: &mut EventContext<'_>, desktop: &mut DesktopState, key: &str) {
+        desktop.close(key);
         cx.add_inside(self.desktop.clone(), TASKBAR);
         let key = key.to_owned();
         cx.call_on(self.desktop.clone(), CLOSE_CALL, move |id| {

@@ -156,6 +156,12 @@ their npm tarballs, whose integrity it pins, and `--check`, which CI runs, fails
 [Converting a Wicket application](../docs/converting-an-application.md) and of
 [Moving a Wicket application to Bails](../docs/migrating-from-wicket.md) as doc tests, and holds their templates.
 
+[`moved`](moved/) is an application moved from Wicket (#35): a small library with its books in a table, a guestbook, a
+form with every kind of field and a page for the librarian alone. Its folder has the Wicket application too, and what
+`cargo bails-convert` wrote of it, so a diff shows the work done by hand. Its tests say the same as the Wicket ones. It has
+its own layout, no bar, and the two languages it had, and it is not on the examples' site. Run it with `cargo run
+--example moved`; its [README](moved/README.md) says how to run the other.
+
 [`site-bar`](site-bar/) is not an example either: it is the bar on top of every example (#222), `SiteBar`, one
 `<div bails:id="site_bar">` in a template and one field in `build()`, with `.site_bar()` on the builder. It chooses the
 theme and the look of the whole page, which it writes on `<html>` and keeps in the cookie `bails-look`, and asks for

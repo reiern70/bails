@@ -1,0 +1,13 @@
+<bails:extend layout="base.html">
+    <form bails:id="form">
+        <p>
+            <label bails:for="username"><bails:label><bails:message key="username"/></bails:label></label>
+            <input type="text" bails:id="username" autocomplete="username">
+        </p>
+        <p>
+            <label bails:for="password"><bails:label><bails:message key="password"/></bails:label></label>
+            <input type="password" bails:id="password" autocomplete="current-password">
+        </p>
+        <p><button type="submit"><bails:message key="signIn">Sign in</bails:message></button></p>
+    </form>
+</bails:extend>

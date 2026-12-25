@@ -1,0 +1,32 @@
+[package]
+name = "moved"
+description = "A Bails example: a small library's application, moved from Wicket with bails-convert and finished by hand"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+# `src/main.rs` is the example `moved`, run with `cargo run --example moved`, not a binary of its own.
+autobins = false
+
+[[example]]
+name = "moved"
+path = "src/main.rs"
+
+[dependencies]
+bails.workspace = true
+chrono = { workspace = true, features = ["clock"] }
+serde.workspace = true
+
+# What serving the example on Axum needs, its tests, and the converters it started from.
+[dev-dependencies]
+axum.workspace = true
+bails-axum.workspace = true
+bails-convert = { path = "../../crates/bails-convert" }
+bails-test.workspace = true
+http.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+
+[lints]
+workspace = true

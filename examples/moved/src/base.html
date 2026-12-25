@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <bails:head>
+        <link rel="stylesheet" bails:asset="library.css">
+    </bails:head>
+    <title><bails:message key="page-title">The library</bails:message></title>
+</head>
+<body>
+    <header>
+        <nav>
+            <a bails:id="home"><bails:message key="menu-home">Home</bails:message></a>
+            <a bails:id="books"><bails:message key="menu-books">Books</bails:message></a>
+            <a bails:id="guestbook"><bails:message key="menu-guestbook">Guestbook</bails:message></a>
+            <a bails:id="join"><bails:message key="menu-join">Join</bails:message></a>
+            <a bails:id="members"><bails:message key="menu-members">Members</bails:message></a>
+            <a bails:id="signIn"><bails:message key="menu-signIn">Sign in</bails:message></a>
+            <a bails:id="signOut"><bails:message key="menu-signOut">Sign out</bails:message></a>
+        </nav>
+        <p class="languages">
+            <a bails:id="english">English</a>
+            <a bails:id="spanish">Español</a>
+        </p>
+    </header>
+    <main>
+        <h1><bails:message key="page-title">The library</bails:message></h1>
+        <div bails:id="feedback"></div>
+        <bails:child/>
+    </main>
+    <footer>
+        <p><bails:message key="hours">Open from Monday to Friday, 9 to 17.</bails:message></p>
+    </footer>
+</body>
+</html>

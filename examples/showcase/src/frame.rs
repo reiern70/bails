@@ -7,8 +7,8 @@ use std::marker::PhantomData;
 use antilia_widgets::look::LOOK_ATTRIBUTE;
 use antilia_widgets::theme::BOOTSTRAP_MODE_ATTRIBUTE;
 use antilia_widgets::{
-    Aspect, Dialog, DialogSize, DialogState, Dropdown, Kind, Look, Notifications, PageLoadingVeil, Position, Theme,
-    ThemeChoice, ThrottleButton, ThrottleState, bootstrap_mode,
+    Aspect, Dialog, DialogSize, DialogState, Dropdown, Kind, Look, Notifications, PageLoadingVeil, Position, Shade,
+    Theme, ThemeChoice, ThrottleButton, ThrottleState, bootstrap_mode,
 };
 use bails::asset::Asset;
 use bails::cookie::Cookie;
@@ -117,7 +117,7 @@ impl<S: Framed, T: 'static> Lens<S> for Part<S, T> {
 
 /// The demo's own Teal theme, from `DemoTheme.css`.
 pub fn teal() -> Theme {
-    Theme::custom("teal", "demo-theme-teal", false).expect("Teal is a theme of the showcase's own")
+    Theme::custom("teal", "demo-theme-teal", Shade::Light).expect("Teal is a theme of the showcase's own")
 }
 
 /// Advanced Widgets' twelve themes and the demo's own, as its demo offers them, then the browser's.

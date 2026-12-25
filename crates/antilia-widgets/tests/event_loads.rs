@@ -274,19 +274,22 @@ fn orders() -> AntiliaTable<View, Order, String, loads_view::Orders<Column<Order
         })
 }
 
-async fn started() -> (Tester, Loads) {
-    let loads = Loads::default();
-    let texts = Texts::builder()
+fn texts() -> Texts {
+    Texts::builder()
         .add("en", "number = Number\nopen = Open\nname = Name\n")
         .widget_texts(&["en"])
         .table_texts(&["en"])
         .default_language("en")
         .build()
-        .unwrap();
+        .unwrap()
+}
+
+async fn started() -> (Tester, Loads) {
+    let loads = Loads::default();
     let app = App::builder()
         .mode(Mode::Development)
         .mount::<LoadsPage>("/loads")
-        .texts(texts)
+        .texts(texts())
         .build();
     let mut tester = Tester::new(app)
         .with_extension(items(&loads))
@@ -432,6 +435,102 @@ async fn a_crud_panel_reads_its_rows_once_for_its_table_s_events_and_its_searche
         .await
         .assert_visible("items:edit:form");
     assert!(loads.items() >= 4, "a row's action finds it among the rows");
+}
+
+#[template("templates/event_loads_endless.html")]
+struct EndlessView;
+
+/// A page whose panel shows its rows as an infinite [`Reading`] of the page's own gives them.
+struct EndlessPage;
+
+fn endless() -> Reading {
+    Reading::new().per_page(PER_PAGE).infinite()
+}
+
+impl DataPage for EndlessPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown::default())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        Ok(Data {
+            items: endless().load(&ITEMS, shown.items.table(), cx).await?,
+            ..Data::default()
+        })
+    }
+
+    async fn load_for_event(shown: &Shown, target: &ComponentPath, cx: &PageContext<'_>) -> Result<Option<Data>> {
+        let items = shown
+            .items
+            .rows_for_event_with(&ITEMS, &endless(), "items", target, cx)
+            .await?;
+        Ok(items.map(|items| Data {
+            items,
+            ..Data::default()
+        }))
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        Box::new(EndlessView {
+            items: Crud::new(ITEMS, InState(lens!(Shown => items)), |page: &View| &page.data().items)
+                .rows_per_page(PER_PAGE)
+                .filter(ColumnFilter::text("name", "name"))
+                .with_children(endless_view::Items {
+                    columns: Columns::new(endless_view::items::Columns {
+                        name: Column::new(fields!(Item: name)).sortable("name"),
+                    }),
+                    form: Container::new(endless_view::items::Form {
+                        name: TextField::new(lens!(Item => name)).required(),
+                    }),
+                }),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_crud_panel_with_a_reading_of_the_page_s_reads_its_rows_once_for_its_searches() {
+    let (_, loads) = started().await;
+    let app = App::builder()
+        .mode(Mode::Development)
+        .mount::<EndlessPage>("/endless")
+        .texts(texts())
+        .build();
+    let mut tester = Tester::new(app)
+        .with_extension(items(&loads))
+        .with_extension(loads.clone());
+    tester.start::<EndlessPage>(()).await;
+    tester.assert_status(StatusCode::OK).assert_contains("Bucket");
+    let once = loads.items();
+    assert!(once > 0);
+
+    act(&mut tester, "items:table", "_bails-sort:name", &[]).await;
+    assert_eq!(loads.items(), once, "a sort");
+
+    tester
+        .form("items:toolbar:search")
+        .submit()
+        .await
+        .assert_status(StatusCode::OK);
+    assert_eq!(loads.items(), once, "a search of the toolbar");
+
+    tester
+        .form("items:filters:form")
+        .fill("fields:name:value", "Easel")
+        .submit()
+        .await
+        .assert_status(StatusCode::OK)
+        .assert_contains("Easel")
+        .assert_not_contains("Bucket");
+    assert_eq!(loads.items(), once, "a filter");
+
+    act(&mut tester, "items:table", EDIT_ACTION, &[("key", "5")])
+        .await
+        .assert_visible("items:edit:form");
+    assert!(loads.items() > once, "a row's action finds it among the rows");
 }
 
 #[tokio::test]

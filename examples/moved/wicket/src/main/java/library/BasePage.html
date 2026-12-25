@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html xmlns:wicket="http://wicket.apache.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title><wicket:message key="page.title">The library</wicket:message></title>
+</head>
+<body>
+    <header>
+        <nav>
+            <a wicket:id="home"><wicket:message key="menu.home">Home</wicket:message></a>
+            <a wicket:id="books"><wicket:message key="menu.books">Books</wicket:message></a>
+            <a wicket:id="guestbook"><wicket:message key="menu.guestbook">Guestbook</wicket:message></a>
+            <a wicket:id="join"><wicket:message key="menu.join">Join</wicket:message></a>
+            <a wicket:id="members"><wicket:message key="menu.members">Members</wicket:message></a>
+            <a wicket:id="signIn"><wicket:message key="menu.signIn">Sign in</wicket:message></a>
+            <a wicket:id="signOut"><wicket:message key="menu.signOut">Sign out</wicket:message></a>
+        </nav>
+        <p class="languages">
+            <a wicket:id="english">English</a>
+            <a wicket:id="spanish">Español</a>
+        </p>
+    </header>
+    <main>
+        <h1><wicket:message key="page.title">The library</wicket:message></h1>
+        <div wicket:id="feedback"></div>
+        <wicket:child/>
+    </main>
+    <footer>
+        <p><wicket:message key="hours">Open from Monday to Friday, 9 to 17.</wicket:message></p>
+    </footer>
+</body>
+</html>

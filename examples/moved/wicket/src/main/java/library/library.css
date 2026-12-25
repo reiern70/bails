@@ -1,0 +1,10 @@
+body { font-family: sans-serif; margin: 0 auto; max-width: 50rem; padding: 1rem; }
+header { display: flex; justify-content: space-between; }
+nav a { margin-right: 1rem; }
+.languages { margin: 0; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border-bottom: 1px solid #ccc; padding: 0.4rem; text-align: left; }
+label { display: block; font-weight: bold; }
+.error, .feedbackPanelERROR { color: #a00; }
+.success, .feedbackPanelSUCCESS { color: #060; }
+.book { background: #f4f1ea; padding: 0.5rem 1rem; }

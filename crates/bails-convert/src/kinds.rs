@@ -67,13 +67,23 @@ pub fn known(name: &str) -> Option<Known> {
         "NumberTextField" => field("TextField", None, false),
         "EmailTextField" | "UrlTextField" => field("TextField", Some("String"), false),
         "TextArea" => field("TextArea", None, false),
-        "PasswordTextField" => field("PasswordField", Some("String"), false),
+        // Required unless the page says otherwise, in Bails too.
+        "PasswordTextField" => field("PasswordField", Some("String"), true),
         "CheckBox" | "AjaxCheckBox" => field("CheckBox", Some("Boolean"), false),
         "DropDownChoice" => Known::Choice("DropDownChoice"),
         "ListChoice" => Known::Choice("ListChoice"),
         "RadioChoice" => Known::Choice("RadioChoice"),
         "ListView" | "PropertyListView" | "RefreshingView" => Known::List,
         "FeedbackPanel" => Known::Feedback,
+        _ => return None,
+    })
+}
+
+/// The validator that Wicket's field `name` has without the page adding it, as Bails calls it.
+pub fn checks(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "EmailTextField" => "Email",
+        "UrlTextField" => "Url",
         _ => return None,
     })
 }
@@ -99,6 +109,8 @@ pub fn instead(name: &str) -> Option<&'static str> {
         "AjaxEditableLabel" => "an `EditableLabel`",
         "TabbedPanel" | "AjaxTabbedPanel" => "the `Tabs` of `antilia-widgets`",
         "HiddenField" => "a `TextField`",
+        "LocalDateTextField" => "a `TextField` of a `chrono::NaiveDate`",
+        "LocalDateTimeTextField" => "a `TextField` of a `chrono::NaiveDateTime`",
         _ => return None,
     })
 }
@@ -193,7 +205,7 @@ mod tests {
         for name in ["Label", "AjaxLink", "Form", "TextField", "ListView", "DropDownChoice"] {
             assert!(known(name).is_some() && instead(name).is_none(), "{name}");
         }
-        for name in ["DataTable", "Fragment", "RadioGroup"] {
+        for name in ["DataTable", "Fragment", "RadioGroup", "LocalDateTextField"] {
             assert!(known(name).is_none() && instead(name).is_some(), "{name}");
         }
         assert_eq!((known("Clock"), instead("Clock")), (None, None));

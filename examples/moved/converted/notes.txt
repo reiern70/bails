@@ -1,0 +1,29 @@
+Wrote 10 templates into src, 10 of them with nothing left to do.
+
+library/HomePage.properties:2:27: `{0}` is `$arg0`: name it for what it is, here and in the code
+library/HomePage_es.properties:2:37: `{0}` is `$arg0`: name it for what it is, here and in the code
+Wrote 20 files of texts into texts, 18 of them with nothing left to do; 128 texts in all.
+
+library/BasePage.java:78:17: renderHead of `BasePage`
+library/books/BooksPage.java:30:13: the AjaxFallbackDefaultDataTable `table` has no skeleton: write a `DataTable` of `bails::table`
+library/books/RecommendPanel.java:14:22: what the constructor of `RecommendPanel` does besides adding its components
+library/guests/GuestbookPage.java:46:56: `add(StringValidator.maximumLength(40))`
+library/guests/GuestbookPage.java:47:68: `add(StringValidator.maximumLength(500))`
+library/members/JoinPage.java:28:56: `add(StringValidator.maximumLength(60))`
+library/members/JoinPage.java:29:18: Wicket's `EmailTextField` checks its value: add the validator `Email`
+library/members/JoinPage.java:30:54: `setMinimum(6)`
+library/members/JoinPage.java:30:68: `setMaximum(120)`
+library/members/JoinPage.java:31:18: the LocalDateTextField `start` has no skeleton: write a `TextField` of a `chrono::NaiveDate`
+library/members/JoinPage.java:36:11: `setRequired(true)`
+library/members/JoinPage.java:37:18: the DropDownChoice `branch` does not say the type of its value, here a text: give its field of the state its type
+library/members/JoinPage.java:39:18: the RadioChoice `card` does not say the type of its value, here a text: give its field of the state its type
+library/members/JoinPage.java:41:48: `add(StringValidator.maximumLength(300))`
+Wrote 10 skeletons into src, with 40 todo!() to write in the place of the Java.
+Declare their modules, in main.rs or lib.rs when that is the folder:
+pub mod base;
+pub mod books;
+pub mod guests;
+pub mod home;
+pub mod members;
+pub mod sign_in;
+

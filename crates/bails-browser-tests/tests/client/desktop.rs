@@ -36,8 +36,7 @@ impl Page for OfficePage {
     fn build(_office: &Office) -> Box<dyn Component<Office>> {
         Box::new(OfficeView {
             close_users: Link::new(|office: &mut Office, cx| {
-                office.desktop.close("users");
-                DesktopAt::new("desktop").close(cx, "users");
+                DesktopAt::new("desktop").close(cx, &mut office.desktop, "users");
             }),
             told: Label::new(|office: &Office| format!("{} heard {}", office.saved.join(","), office.heard))
                 .with_markup_id(),
@@ -62,8 +61,7 @@ impl Page for OfficePage {
                                 save: Button::new(move |office: &mut Office, cx| {
                                     let text = std::mem::take(&mut office.text);
                                     office.saved.push(text);
-                                    office.desktop.close(&key);
-                                    DesktopAt::new("desktop").close(cx, &key);
+                                    DesktopAt::new("desktop").close(cx, &mut office.desktop, &key);
                                     cx.add("told");
                                 }),
                             }),

@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::color::{Rgba, Shadow, ValueError};
 use crate::assets;
-use crate::theme::{Theme, ThemeError};
+use crate::theme::{Shade, Theme, ThemeError};
 
 /// The prefix of a theme's custom properties: `--antilia-theme-`.
 pub const VARIABLE_PREFIX: &str = "--antilia-theme-";
@@ -387,14 +387,14 @@ impl EditedTheme {
 
     /// Names it `name`, unless [`Theme::custom`] refuses the name, which the error says.
     pub fn set_name(&mut self, name: &str) -> Result<(), ThemeError> {
-        Theme::custom(name, &self.class, self.values.dark)?;
+        Theme::custom(name, &self.class, Shade::of(self.values.dark))?;
         name.clone_into(&mut self.name);
         Ok(())
     }
 
     /// Gives it the class `class`, unless [`Theme::custom`] refuses the class, which the error says.
     pub fn set_class(&mut self, class: &str) -> Result<(), ThemeError> {
-        Theme::custom(&self.name, class, self.values.dark)?;
+        Theme::custom(&self.name, class, Shade::of(self.values.dark))?;
         class.clone_into(&mut self.class);
         Ok(())
     }
@@ -453,7 +453,7 @@ impl EditedTheme {
     /// The theme it makes, [`Theme::custom`] of its name, its class and its darkness, which an application that served
     /// its [style sheet](Self::css) puts on its pages.
     pub fn theme(&self) -> Theme {
-        Theme::custom(&self.name, &self.class, self.values.dark).unwrap_or_default()
+        Theme::custom(&self.name, &self.class, Shade::of(self.values.dark)).unwrap_or_default()
     }
 
     /// The version of its values: 16 hexadecimal digits of their SHA-256, which changes when any of them does.
@@ -468,7 +468,7 @@ impl EditedTheme {
     /// The theme of its draft under the class `class`, which [`draft_css`](Self::draft_css) sets: what the editor's
     /// preview is under.
     pub fn draft_theme(&self, class: &str) -> Theme {
-        Theme::custom(class, class, self.values.dark).unwrap_or_default()
+        Theme::custom(class, class, Shade::of(self.values.dark)).unwrap_or_default()
     }
 
     /// The declarations of its custom properties, each after `indent` and before `end`, in the order of Advanced
@@ -513,12 +513,12 @@ impl EditedTheme {
     pub fn css(&self) -> String {
         let class = &self.class;
         format!(
-            "/* The theme \"{name}\" of Antilia Widgets. Theme::custom(\"{name}\", \"{class}\", {dark}) puts the \
+            "/* The theme \"{name}\" of Antilia Widgets. Theme::custom(\"{name}\", \"{class}\", Shade::{shade}) puts the \
              classes \"antilia-theme {class}\" on an element. */\n.{class} {{\n{}}}\n\n{}",
             self.declarations("\t", "\n"),
             self.canvas(class, true),
             name = self.name,
-            dark = self.values.dark,
+            shade = Shade::of(self.values.dark).variant(),
         )
     }
 
@@ -526,16 +526,16 @@ impl EditedTheme {
     /// editor exports.
     pub fn rust(&self) -> String {
         format!(
-            "use antilia_widgets::Theme;\nuse bails::asset::Asset;\n\n\
+            "use antilia_widgets::{{Shade, Theme}};\nuse bails::asset::Asset;\n\n\
              /// The style sheet of the theme `{name}`, `{class}.css` next to this file, which the application serves \
              with\n/// `App::builder().asset(&THEME_CSS)` and a page asks for with `head.style(THEME_CSS.url())`.\n\
              pub static THEME_CSS: Asset = bails::asset!(\"{class}.css\");\n\n\
              /// The theme `{name}`, whose colors `{class}.css` sets.\n\
              pub fn theme() -> Theme {{\n    \
-             Theme::custom(\"{name}\", \"{class}\", {dark}).expect(\"a name and a class of its own\")\n}}\n",
+             Theme::custom(\"{name}\", \"{class}\", Shade::{shade}).expect(\"a name and a class of its own\")\n}}\n",
             name = self.name,
             class = self.class,
-            dark = self.values.dark,
+            shade = Shade::of(self.values.dark).variant(),
         )
     }
 
@@ -699,7 +699,7 @@ impl<'de> Deserialize<'de> for EditedTheme {
             };
             (theme, kept.name, kept.class)
         };
-        Theme::custom(&name, &class, theme.values.dark).map_err(de::Error::custom)?;
+        Theme::custom(&name, &class, Shade::of(theme.values.dark)).map_err(de::Error::custom)?;
         theme.name = name;
         theme.class = class;
         Ok(theme)
@@ -756,8 +756,8 @@ mod tests {
 
     #[test]
     fn an_edit_starts_from_any_theme_and_takes_the_values_the_browser_computed_for_the_others() {
-        let teal = Theme::custom("teal", "demo-theme-teal", false).unwrap();
-        let night = Theme::custom("night", "app-night", true).unwrap();
+        let teal = Theme::custom("teal", "demo-theme-teal", Shade::Light).unwrap();
+        let night = Theme::custom("night", "app-night", Shade::Dark).unwrap();
         let default = EditedTheme::default();
         let dark = EditedTheme::starting(&Theme::DARK);
         for theme in [
@@ -842,9 +842,15 @@ mod tests {
         );
         assert!(css.contains(":root:has(> body.app-ocean) {\n\tcolor-scheme: dark;\n}"));
         let rust = edited.rust();
-        assert!(rust.contains("Theme::custom(\"ocean\", \"app-ocean\", true)"), "{rust}");
+        assert!(
+            rust.contains("Theme::custom(\"ocean\", \"app-ocean\", Shade::Dark)"),
+            "{rust}"
+        );
         assert!(rust.contains("bails::asset!(\"app-ocean.css\")"));
-        assert_eq!(edited.theme(), Theme::custom("ocean", "app-ocean", true).unwrap());
+        assert_eq!(
+            edited.theme(),
+            Theme::custom("ocean", "app-ocean", Shade::Dark).unwrap()
+        );
         assert_eq!(edited.draft_theme(class).classes(), format!("antilia-theme {class}"));
         assert_eq!(edited.version().len(), 16);
 
