@@ -71,7 +71,9 @@ impl Page for RestoredPage {
                             .on_change(|_: &mut Restored, cx| cx.add("said")),
                     }),
                 }),
-            open: Link::new(|_: &mut Restored, cx| DesktopAt::new("desktop").activate(cx, "notes")),
+            open: Link::new(|state: &mut Restored, cx| {
+                DesktopAt::new("desktop").activate(cx, &mut state.desktop, "notes");
+            }),
             said: Label::new(|state: &Restored| format!("{}|{}|{}", state.code, state.plain, state.rich))
                 .with_markup_id(),
         })
