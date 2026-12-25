@@ -64,9 +64,13 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   administrators and then one of its own was shown to everyone. Now all of them have to say so; a field with two
   `required_when` is required while either says so. To do: a component whose second rule was meant to replace the first
   needs only the second.
-- **A name that a widget does not have is logged as a warning (#1707)**, once: of a step, a tab, a window, an action or
-  a column that a call such as `Wizard::validator` or `AntiliaTable::confirm` gives. The page shows as before; the call
-  still does nothing, so the validator never runs and the question is never asked.
+- **A name that a widget does not have is logged as a warning (#1707)**, once: of a step, a tab, a window or a column
+  that a call such as `Wizard::show_when` or `AntiliaTable::component_cells` gives. The page shows as before; the call
+  still does nothing.
+- **Breaking: a step or an action that a widget does not have fails the page (#1732)** where the call was to check, ask
+  or refuse something: in `Wizard::validator`, `AntiliaTable::confirm`, `RowActions::hide` and `RowActions::disable`.
+  Until now such a validator never ran, the question was never asked and the action stayed allowed on the row, without a
+  word. To do: name a step or an action the widget has; the error says which name and at which template.
 - **A page left with several editors changed keeps the text of each (#1704).** What each sends as the page is left ran at
   the same time over the same version of the page, so a reload could show all but one of them without the last typing.
   Such events now run one after the other.
@@ -75,6 +79,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   server waits for it, up to a second. The cookie holds random ids alone.
 - The guide reads as one site, with a search: `docs/` is an mdBook, with a start page by where the reader comes from
   (#33). New pages: forms and validation, sessions and signing in, and deploying a first application.
+- **Breaking: `Desktop::panes` and `Theme::custom` take an enum instead of `bool`s (#1733)**, so a call says what it
+  asks for. To do: `.panes(false, _)` is `.panes(Panes::Hidden)`, `.panes(true, false)` is `.panes(Panes::Fixed)` and
+  `.panes(true, true)`, the default, `.panes(Panes::Editable)`; the last argument of `Theme::custom` is `Shade::Light`
+  for `false` and `Shade::Dark` for `true`, in the Rust the theme editor writes too. The state kept of a theme is the
+  same.
 - **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and
   `TableRows::load_for_event` answers it for a data table, so a sort or a search reads the rows once. Components that
   load nothing are no longer walked for loaders.

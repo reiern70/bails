@@ -327,7 +327,7 @@ pub use code_editor::{
 };
 pub use collapsible::{CollapsibleActions, CollapsiblePanel};
 pub use date_picker::{DatePicker, DatePickerOptions};
-pub use desktop::{Desktop, DesktopState, DesktopWindow, TaskbarSide};
+pub use desktop::{Desktop, DesktopState, DesktopWindow, Panes, TaskbarSide};
 pub use dialog::{ConfirmDiscard, Dialog, DialogClose, DialogSize, DialogState};
 pub use download_button::DownloadButton;
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups, TextGroups};
@@ -354,7 +354,7 @@ pub use scrollbar::{ScrollTo, Scrollbar, ScrollbarAxis, scroll};
 pub use split_panel::{SplitOrientation, SplitPane, SplitPanel, SplitPanelAt, SplitSize, SplitState};
 pub use style::{LookExt, Styled, ThemeExt, bootstrap_mode};
 pub use tabs::Tabs;
-pub use theme::{Theme, ThemeChoice, ThemeError};
+pub use theme::{Shade, Theme, ThemeChoice, ThemeError};
 pub use throttle::{SlowdownChanged, ThrottleButton, ThrottlePanel, ThrottleState};
 pub use time_field::TimeField;
 pub use tree::{Tree, TreeState};

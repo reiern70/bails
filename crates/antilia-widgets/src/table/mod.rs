@@ -71,7 +71,7 @@ use crate::crud::SearchLook;
 use crate::icon::Icon;
 use crate::look::{Look, Part, WidgetLook};
 use crate::progress_bar::{bar_classes, write_bar};
-use crate::shared::warn_unknown;
+use crate::shared::{unknown_name, warn_unknown};
 use crate::{assets, crud, modules};
 
 pub use column::{Column, Fields, Headers};
@@ -1263,8 +1263,8 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     /// Asks `confirmation` in the table's overlay before the row's action `action` runs (#594): its handler runs once
     /// the user confirms, on the row the page then shows, if the action is still neither left out of it nor disabled on
     /// it. The table keeps the question in its [`TableState`], not in the core's. A check box's action
-    /// ([`check_action`](Self::check_action)) asks the same, checked or unchecked. An action without a handler is logged
-    /// as a warning (#1707).
+    /// ([`check_action`](Self::check_action)) asks the same, checked or unchecked. An action without a handler fails
+    /// the page as the table renders (#1732): the one meant would run without the question.
     pub fn confirm(mut self, action: impl Into<Cow<'static, str>>, confirmation: Confirmation<R>) -> Self {
         let action = action.into();
         self.confirmations.retain(|(other, _)| *other != action);
@@ -1274,7 +1274,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
 
     /// Leaves out of each row, or disables on it, the actions `actions` gives for it: the server leaves their elements
     /// out of the row or disables them, and the table refuses them for the row. An action the table neither
-    /// handles nor shows is logged as a warning (#1707).
+    /// handles nor shows fails the page as the table renders (#1732): the one meant would still be allowed on the row.
     pub fn row_actions<A>(mut self, actions: A) -> Self
     where
         A: Fn(&R) -> RowActions + Send + Sync + 'static,
@@ -1836,8 +1836,9 @@ where
         let columns = self.columns_state(kept, session.as_ref());
         let after = extras.and_then(|extras| extras.after);
         let cells = self.cells(markup, extras, cx)?;
-        self.warn_of_unknown_names(markup, &cells, after);
-        self.warn_of_unknown_actions(markup, &cells, data);
+        self.check_confirmations(markup)?;
+        self.check_row_actions(markup, &cells, data)?;
+        self.warn_of_unknown_columns(markup, &cells, after);
         let cells = self.arrange(cells, columns.as_ref(), after);
         let layout = self.layout(&cells, columns, cx)?;
         let look = self.look.get(state, cx);
@@ -1903,19 +1904,26 @@ where
         facts
     }
 
-    /// Warns of each call that names an action or a column the table has not: a question about an action misspelled is
-    /// never asked, and the action runs without it.
-    fn warn_of_unknown_names(&self, markup: &Markup, cells: &[Cells<'_, R>], after: Option<&str>) {
-        for (action, _) in &self.confirmations {
-            if !self.actions.iter().any(|(own, _)| own == action) {
-                warn_unknown(
-                    markup.location(),
-                    "confirm",
-                    action,
-                    "no `action` of the table has a handler for it",
-                );
-            }
+    /// Fails for a question about an action the table does not handle: it is never asked, and the action meant runs
+    /// without it.
+    fn check_confirmations(&self, markup: &Markup) -> Result<()> {
+        let unknown = self
+            .confirmations
+            .iter()
+            .find(|(action, _)| !self.actions.iter().any(|(own, _)| own == action));
+        match unknown {
+            Some((action, _)) => Err(unknown_name(
+                markup.location(),
+                "confirm",
+                action,
+                "no `action` of the table has a handler for it",
+            )),
+            None => Ok(()),
         }
+    }
+
+    /// Warns of each call that names a column the table has not.
+    fn warn_of_unknown_columns(&self, markup: &Markup, cells: &[Cells<'_, R>], after: Option<&str>) {
         let columns = self
             .components
             .iter()
@@ -1930,18 +1938,18 @@ where
         }
     }
 
-    /// Warns of each action left out of a row of `data` or disabled on it that the table neither handles nor shows in
+    /// Fails for an action left out of a row of `data` or disabled on it that the table neither handles nor shows in
     /// `cells`, its columns, hidden ones too: the one meant is still allowed on the row.
-    fn warn_of_unknown_actions(&self, markup: &Markup, cells: &[Cells<'_, R>], data: &TableData<R>) {
+    fn check_row_actions(&self, markup: &Markup, cells: &[Cells<'_, R>], data: &TableData<R>) -> Result<()> {
         let Some(of) = &self.row_actions else {
-            return;
+            return Ok(());
         };
-        for actions in data.rows().iter().map(of) {
-            self.warn_of_unknown_actions_of(markup, cells, &actions);
-        }
+        data.rows()
+            .iter()
+            .try_for_each(|row| self.check_row_actions_of(markup, cells, &of(row)))
     }
 
-    fn warn_of_unknown_actions_of(&self, markup: &Markup, cells: &[Cells<'_, R>], actions: &RowActions) {
+    fn check_row_actions_of(&self, markup: &Markup, cells: &[Cells<'_, R>], actions: &RowActions) -> Result<()> {
         let hidden = actions.hidden.iter().map(|action| ("hide", action));
         let disabled = actions.disabled.iter().map(|(action, _)| ("disable", action));
         for (call, action) in hidden.chain(disabled) {
@@ -1950,9 +1958,15 @@ where
                     .iter()
                     .any(|cells| cells.template.actions().contains(&action.as_str()))
             {
-                warn_unknown(markup.location(), call, action, "the table has no such action");
+                return Err(unknown_name(
+                    markup.location(),
+                    call,
+                    action,
+                    "the table has no such action",
+                ));
             }
         }
+        Ok(())
     }
 
     /// The columns of the table's HTML, `cells`, shown and in the order `columns` gives them, and the one a component

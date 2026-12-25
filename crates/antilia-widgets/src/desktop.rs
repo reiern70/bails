@@ -216,6 +216,18 @@ pub enum TaskbarSide {
     Right,
 }
 
+/// The buttons of the panes on the taskbar of a [`Desktop`], and what the user may do with them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Panes {
+    /// No buttons: the user stays on the pane shown.
+    Hidden,
+    /// Buttons that show a pane; the user neither adds, renames nor removes one.
+    Fixed,
+    /// Buttons that show a pane, and the user adds, renames and removes them.
+    #[default]
+    Editable,
+}
+
 impl TaskbarSide {
     /// Every side, in the order the page offers them.
     pub const ALL: [TaskbarSide; 4] = [Self::Bottom, Self::Top, Self::Left, Self::Right];
@@ -638,8 +650,7 @@ pub struct Desktop<S, L, C = ()> {
     expandable: bool,
     movable_taskbar: bool,
     menu: bool,
-    panes: bool,
-    editable_panes: bool,
+    panes: Panes,
     look: WidgetLook<S>,
     title: Option<Title<S>>,
     on_change: Option<Handler<S>>,
@@ -658,8 +669,7 @@ impl<S, L: Lens<S, Target = DesktopState>> Desktop<S, L> {
             expandable: true,
             movable_taskbar: true,
             menu: true,
-            panes: true,
-            editable_panes: true,
+            panes: Panes::default(),
             look: WidgetLook::default(),
             title: None,
             on_change: None,
@@ -681,7 +691,6 @@ impl<S, L, C> Desktop<S, L, C> {
             movable_taskbar: self.movable_taskbar,
             menu: self.menu,
             panes: self.panes,
-            editable_panes: self.editable_panes,
             look: self.look,
             title: self.title,
             on_change: self.on_change,
@@ -741,11 +750,9 @@ impl<S, L, C> Desktop<S, L, C> {
         self
     }
 
-    /// The same desktop, with or without the buttons of its panes, and whether the user adds, renames and removes
-    /// them.
-    pub fn panes(mut self, panes: bool, editable: bool) -> Self {
+    /// The same desktop, whose taskbar shows its panes as `panes` says: [`Panes::Editable`] when it is not called.
+    pub fn panes(mut self, panes: Panes) -> Self {
         self.panes = panes;
-        self.editable_panes = panes && editable;
         self
     }
 
@@ -1105,7 +1112,7 @@ where
                 active: front.as_deref() == Some(id),
                 hidden: is_hidden(&placed.window, &shown),
                 z: index + 1,
-                pane_button: self.panes,
+                pane_button: self.panes != Panes::Hidden,
                 title: self.title.as_ref(),
                 placed,
                 count,
@@ -1307,7 +1314,7 @@ where
         if kept.expanded && self.expandable {
             cx.set_flag("data-expanded");
         }
-        if self.editable_panes {
+        if self.panes == Panes::Editable {
             cx.set_flag("data-editable-panes");
         }
         for (attribute, key) in MODULE_TEXTS {
@@ -1366,7 +1373,7 @@ where
                 active: front.as_deref() == Some(key.as_str()),
                 hidden: is_hidden(&placed.window, &shown),
                 z: index + 1,
-                pane_button: self.panes,
+                pane_button: self.panes != Panes::Hidden,
                 title: self.title.as_ref(),
                 placed,
                 count,
@@ -2078,7 +2085,7 @@ where
             out.markup("</span></button>");
         }
         out.markup("</div>");
-        if desktop.panes {
+        if desktop.panes != Panes::Hidden {
             out.markup("<div");
             out.attribute("class", &look.classes(&[Part::DESKTOP_PANES]));
             out.attribute("aria-label", &texts.panes);
@@ -2089,7 +2096,7 @@ where
                 out.attribute("data-pane", pane);
                 out.attribute("title", name);
                 out.attribute("aria-pressed", if *pane == shown { "true" } else { "false" });
-                if desktop.editable_panes {
+                if desktop.panes == Panes::Editable {
                     out.attribute(
                         "aria-keyshortcuts",
                         if pane == DEFAULT_PANE { "F2" } else { "F2 Delete" },
@@ -2099,7 +2106,7 @@ where
                 out.text(name);
                 out.markup("</button>");
             }
-            if desktop.editable_panes {
+            if desktop.panes == Panes::Editable {
                 let action = look.classes(&[Part::DESKTOP_PANE_ACTION]);
                 button(out, &action, "add-pane", &texts.add, ADD_ICON);
                 button(out, &action, "rename-pane", &texts.rename, RENAME_ICON);
