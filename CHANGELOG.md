@@ -299,6 +299,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   `Saved::Refused(Refusal::default())`, which reads as before; `Saved` is `Clone` but no longer `Copy`. `SqlCrud` finds the
   kind, and the fields of the constraints named with `Table::constraint`, which Crudifier writes: an application it wrote
   gets them with `cargo bails admin --update`.
+- **The showcase shows `TimeField` and `ZonedDatePicker`** (#1782), on its page of the date and time pickers: a time of
+  day alone, and a moment on the clock of the time zone chosen.
 
 ## 0.1.0 (2026-12-23)
 

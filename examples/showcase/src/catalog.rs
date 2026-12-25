@@ -287,7 +287,7 @@ impl Demo {
             "dropdown" => 3,
             "autocomplete" => 6,
             "palette" => 4,
-            "date-picker" => 2,
+            "date-picker" => 3,
             "buttons" => 3,
             "labels" => 2,
             "links" => 3,
