@@ -1205,7 +1205,7 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
     fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
         announcement.hear(|_: &Kept, _: &mut S, cx: &mut EventContext<'_>| {
             if cx.keeps_page() {
-                cx.add(cx.path().clone());
+                cx.add_self();
             }
             Ok(())
         });

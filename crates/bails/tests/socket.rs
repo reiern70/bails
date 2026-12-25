@@ -14,8 +14,8 @@ use bails::socket::{
 };
 use bails::state::{SESSION_COOKIE, SealingKey};
 use bails::{
-    App, Body, Component, ComponentExt, Container, Label, Link, MemorySessionStore, Mode, Page, PageContext, Result,
-    SealedSessionStore, SealedStore, SessionStore, template,
+    App, Body, Component, ComponentExt, Container, Handle, Label, Link, MemorySessionStore, Mode, Page, PageContext,
+    Result, SealedSessionStore, SealedStore, SessionStore, template,
 };
 use bails_test::Tester;
 use http::header::{HOST, ORIGIN, SET_COOKIE};
@@ -24,6 +24,9 @@ use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tower_service::Service;
+
+const MESSAGES: Handle = Handle::new();
+const OPEN: Handle = Handle::new();
 
 const CHAT: TopicOf<()> = TopicOf::new("chat");
 const OTHER: TopicOf<()> = TopicOf::new("other");
@@ -61,17 +64,17 @@ impl Page for ChatPage {
             })
             .on_topic(CHAT, |chat: &mut Chat, cx, ()| {
                 chat.count += 1;
-                cx.add("messages");
+                cx.add(&MESSAGES);
             })
-            .with_markup_id(),
+            .handle(MESSAGES),
             send: Link::new(|chat: &mut Chat, cx| {
                 chat.count += 1;
                 cx.push(CHAT, Push::new().message(json!("sent")));
-                cx.add("messages");
+                cx.add(&MESSAGES);
             }),
             note: Link::new(|_: &mut Chat, cx| {
                 cx.session::<Visit>().expect("the session").user = Some("bea".into());
-                cx.add("messages");
+                cx.add(&MESSAGES);
             }),
             login: Link::new(|_: &mut Chat, cx| {
                 cx.renew_session();
@@ -85,9 +88,9 @@ impl Page for ChatPage {
             }),
             ask: Link::new(|chat: &mut Chat, cx| {
                 chat.socket = cx.has_open_socket();
-                cx.add("open");
+                cx.add(&OPEN);
             }),
-            open: Label::new(|chat: &Chat| chat.socket).with_markup_id(),
+            open: Label::new(|chat: &Chat| chat.socket).handle(OPEN),
         })
     }
 }

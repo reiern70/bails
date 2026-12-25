@@ -2246,7 +2246,7 @@ where
     ) -> Result<()> {
         cx.keep_page();
         if action == RECOUNT_ACTION && self.json.is_some() {
-            cx.add(cx.path().clone());
+            cx.add_self();
             return Ok(());
         }
         let mut asked = None;
@@ -2258,7 +2258,7 @@ where
         let infinite = (self.rows)(state).is_infinite();
         match action {
             CONFIRM_ACTION => {
-                cx.add(path);
+                cx.add_self();
                 if let Some((action, key)) = asked {
                     match self.runnable(&action, &key, state) {
                         Ok((handler, row)) => handler(state, &row, cx),
@@ -2266,31 +2266,31 @@ where
                     }
                 }
             }
-            CANCEL_ACTION => cx.add(path),
+            CANCEL_ACTION => cx.add_self(),
             SELECT_ACTION | DESELECT_ACTION => {
                 let key = key.ok_or_else(|| no_key(action))?;
                 self.select_row(action == SELECT_ACTION, key, state)?;
                 self.selection_changed(state, cx);
-                cx.add(path);
+                cx.add_self();
             }
             SELECT_PAGE_ACTION | DESELECT_PAGE_ACTION => {
                 self.select_page(action == SELECT_PAGE_ACTION, state)?;
                 self.selection_changed(state, cx);
-                cx.add(path);
+                cx.add_self();
             }
             SELECT_ALL_ACTION => {
                 if self.selection == Selection::Many {
                     self.selection_mut(state)?.select_all();
                     self.selection_changed(state, cx);
                 }
-                cx.add(path);
+                cx.add_self();
             }
             CLEAR_SELECTION_ACTION => {
                 if self.selection != Selection::None {
                     self.selection_mut(state)?.clear_selection();
                     self.selection_changed(state, cx);
                 }
-                cx.add(path);
+                cx.add_self();
             }
             FIRST_PAGE_ACTION | PREVIOUS_PAGE_ACTION | NEXT_PAGE_ACTION | LAST_PAGE_ACTION if !infinite => {
                 self.turn(action, state)?;
@@ -2338,7 +2338,7 @@ where
                     let page = data.page().saturating_add(1);
                     self.table_mut(state)?.table_mut().set_page(page);
                 }
-                cx.add(path);
+                cx.add_self();
             }
             _ if action.starts_with(SORT_ACTION_PREFIX) => {
                 self.sort(&action[SORT_ACTION_PREFIX.len()..], state)?;
@@ -2346,17 +2346,17 @@ where
                 self.remember(|columns| columns.sort = sort, state, cx)?;
                 self.deselect_all(state, cx)?;
                 self.tell(&self.navigating.on_navigation, state, cx);
-                cx.add(path);
+                cx.add_self();
             }
             SHOW_COLUMNS_ACTION if self.arranging.chooser => {
                 self.show_columns(value, state, cx)?;
                 self.tell(&self.navigating.on_columns, state, cx);
-                cx.add(path);
+                cx.add_self();
             }
             MOVE_COLUMN_ACTION => {
                 self.move_column(value, state, cx)?;
                 self.tell(&self.navigating.on_columns, state, cx);
-                cx.add(path);
+                cx.add_self();
             }
             RESIZE_COLUMNS_ACTION => {
                 self.resize_columns(value, state, cx)?;
@@ -2391,7 +2391,7 @@ where
                     Ok(_) if self.confirmation_of(action).is_some() => {
                         let table = self.table_mut(state)?.selection_mut().ok_or_else(no_selection)?;
                         table.ask(action, key);
-                        cx.add(path);
+                        cx.add_self();
                     }
                     Ok((handler, row)) => handler(state, &row, cx),
                     Err(_) if action.len().max(key.len()) > MOST_NOT_FOUND => {
@@ -2401,7 +2401,7 @@ where
                         ));
                     }
                     Err(row) => {
-                        cx.add(path);
+                        cx.add_self();
                         self.not_found(action, key, row.as_ref(), state, cx);
                     }
                 }
@@ -2504,8 +2504,7 @@ where
             RowsPush::Refresh => true,
         };
         if again {
-            let path = cx.path().as_str().to_owned();
-            cx.add(path);
+            cx.add_self();
         }
         Ok(())
     }
@@ -2594,10 +2593,9 @@ where
     /// table renders again only when it would show other rows than the module, or end otherwise.
     fn recounted(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
         cx.keep_page();
-        let path = cx.path().as_str().to_owned();
         let form = event.form();
         let Some(shown) = form.get(json::SHOWN_FIELD) else {
-            cx.add(path);
+            cx.add_self();
             return Ok(());
         };
         let shown = Some(shown)
@@ -2615,7 +2613,7 @@ where
         let length = pages.saturating_mul(per_page);
         self.table_mut(state)?.table_mut().set_page(pages - 1);
         if shown != length.min(listed) || more != (length < listed) {
-            cx.add(path);
+            cx.add_self();
         }
         Ok(())
     }
@@ -2623,12 +2621,11 @@ where
     /// Gives a table of JSON rows what a handler gave it (#660): a row again, or the rows of its page inline. A table
     /// of other rows renders again.
     fn given_again(&self, again: &RowsAgain<R>, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
-        let path = cx.path().as_str().to_owned();
         if self.json.is_none() {
-            cx.add(path);
+            cx.add_self();
             return Ok(());
         }
-        let id = markup_id(&path);
+        let id = markup_id(cx.path().as_str());
         let data = (self.rows)(state);
         let kept = self.table(state)?;
         let call = match again {

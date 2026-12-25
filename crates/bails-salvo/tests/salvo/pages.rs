@@ -3,9 +3,12 @@
 use std::time::Duration;
 
 use bails::push::{Push, TopicOf};
-use bails::{App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Container, Handle, Label, Link, Mode, Page, PageContext, Result, template};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const ROWS: Handle = Handle::new();
+const TALK_HANDLE: Handle = Handle::new();
 
 const NEWS: TopicOf<()> = TopicOf::new("news");
 const TALK: TopicOf<()> = TopicOf::new("talk");
@@ -78,10 +81,10 @@ impl Page for TalkPage {
                 count: Label::new(|counter: &Counter| counter.count),
             })
             .subscribe_to(TALK)
-            .with_markup_id(),
+            .handle(TALK_HANDLE),
             say: Link::new(|counter: &mut Counter, cx| {
                 counter.count += 1;
-                cx.add("talk");
+                cx.add(&TALK_HANDLE);
                 cx.push(TALK, Push::new().message(json!("said")));
             }),
         })
@@ -161,10 +164,10 @@ impl Page for RowsPage {
                     .map(|row| format!("<tr><td>row {row}</td></tr>"))
                     .collect::<String>()
             })
-            .with_markup_id(),
+            .handle(ROWS),
             grow: Link::new(|rows: &mut Rows, cx| {
                 rows.rows += 200;
-                cx.add("rows");
+                cx.add(&ROWS);
             }),
         })
     }

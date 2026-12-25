@@ -10,11 +10,14 @@ use bails::configure::Configure;
 use bails::hooks::HookContext;
 use bails::push::{PUSH_ATTRIBUTE, Topic, TopicOf};
 use bails::{
-    Announcement, Answer, App, Component, ComponentExt, Constant, Event, EventContext, Head, Label, Link, ListView,
-    Mode, Page, PageContext, Params, RenderContext, ResourceContext, Result, template,
+    Announcement, Answer, App, Component, ComponentExt, Constant, Event, EventContext, Handle, Head, Label, Link,
+    ListView, Mode, Page, PageContext, Params, RenderContext, ResourceContext, Result, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
+const TOTAL: Handle = Handle::new();
 
 const ORDERS: TopicOf<u32> = TopicOf::new("orders");
 
@@ -79,7 +82,7 @@ impl Behavior<Count> for Counting {
         self.hear(event.name());
         state.count += 1;
         state.open = state.count < 2;
-        cx.add("count");
+        cx.add(&COUNT);
     }
 }
 
@@ -102,7 +105,8 @@ impl Page for Counter {
         Box::new(CountView {
             count: Label::new(|state: &Count| state.count)
                 .with_behavior(counting("one"))
-                .with_behavior(counting("two")),
+                .with_behavior(counting("two"))
+                .handle(COUNT),
             plain: Label::new(|state: &Count| state.count).with_head(|state: &Count, head| {
                 head.style(format!("/plain-{}.css", state.count));
             }),
@@ -306,7 +310,8 @@ impl Page for Library {
                 .with_resource("rows", |_, _, _| Ok(Answer::text("own")))
                 .on_topic(ORDERS, |orders: &mut Orders, _, _| orders.said += "[own push]")
                 .on_announce(|_: &Saved, orders: &mut Orders, _| orders.said += "[own saved]")
-                .with_placeholder(),
+                .with_placeholder()
+                .handle(TOTAL),
             save: Link::new(|_: &mut Orders, cx| cx.announce(Saved)),
             // Sets the state without rendering the label again, as if the browser still showed the one before.
             set: Link::new(|_: &mut Orders, _| {}).on("click", |orders: &mut Orders, cx| {
@@ -314,7 +319,7 @@ impl Page for Library {
                     "off" => orders.active = false,
                     "hide" => {
                         orders.hidden = true;
-                        cx.add("total");
+                        cx.add(&TOTAL);
                     }
                     _ => orders.rows -= 1,
                 }

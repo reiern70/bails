@@ -5,12 +5,14 @@
 use bails::cookie::LanguageCookie;
 use bails::push::TopicOf;
 use bails::{
-    App, AppBuilder, Component, ComponentExt, Container, Label, Language, Link, Mode, Page, PageContext, Result, Texts,
-    template,
+    App, AppBuilder, Component, ComponentExt, Container, Handle, Label, Language, Link, Mode, Page, PageContext,
+    Result, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
+
+const SAID: Handle = Handle::new();
 
 const HOME: TopicOf<()> = TopicOf::new("home");
 
@@ -35,22 +37,23 @@ impl Page for HomePage {
             said: Container::new(home_view::Said {
                 language: Label::new(|_: &Home| bails::current::language().map(|l| l.to_string()).unwrap_or_default()),
             })
-            .on_topic(HOME, |_: &mut Home, cx, ()| cx.add("said")),
+            .on_topic(HOME, |_: &mut Home, cx, ()| cx.add(&SAID))
+            .handle(SAID),
             spanish: Link::new(|_: &mut Home, cx| {
                 cx.set_language(Language::parse("es-PA"));
-                cx.add("said");
+                cx.add(&SAID);
             }),
             french: Link::new(|_: &mut Home, cx| {
                 cx.set_language(Language::parse("fr"));
-                cx.add("said");
+                cx.add(&SAID);
             }),
             portuguese: Link::new(|_: &mut Home, cx| {
                 cx.set_language(Language::parse("pt"));
-                cx.add("said");
+                cx.add(&SAID);
             }),
             forget: Link::new(|_: &mut Home, cx| {
                 cx.set_language(None);
-                cx.add("said");
+                cx.add(&SAID);
             }),
             logout: Link::new(|_: &mut Home, cx| {
                 cx.end_session();

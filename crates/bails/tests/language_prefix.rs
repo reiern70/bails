@@ -7,8 +7,8 @@ use bails::cookie::LanguageCookie;
 use bails::https::{Https, Tls};
 use bails::push::TopicOf;
 use bails::{
-    App, AppBuilder, Component, ComponentExt, Container, Label, Language, Link, Mode, Page, PageContext, Result, Texts,
-    template,
+    App, AppBuilder, Component, ComponentExt, Container, Handle, Label, Language, Link, Mode, Page, PageContext,
+    Result, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
@@ -17,6 +17,8 @@ use http::{HeaderName, Request};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const SAID: Handle = Handle::new();
 
 const ORDERS: TopicOf<()> = TopicOf::new("orders");
 
@@ -52,15 +54,15 @@ impl Page for OrderPage {
             said: Container::new(order_view::Said {
                 language: Label::new(|_: &Order| bails::current::language().map(|l| l.to_string()).unwrap_or_default()),
             })
-            .on_topic(ORDERS, |_: &mut Order, cx, ()| cx.add("said"))
-            .with_markup_id(),
+            .on_topic(ORDERS, |_: &mut Order, cx, ()| cx.add(&SAID))
+            .handle(SAID),
             // The URL of the next order, as the current request writes it.
             next: Label::new(|order: &Order| {
                 bails::current::request()
                     .and_then(|request| request.url_of::<OrderPage>(&OrderParams { id: order.id + 1 }).ok())
                     .unwrap_or_default()
             }),
-            again: Link::new(|_: &mut Order, cx| cx.add("said")),
+            again: Link::new(|_: &mut Order, cx| cx.add(&SAID)),
             following: Link::new(|order: &mut Order, cx| {
                 cx.redirect::<OrderPage>(OrderParams { id: order.id + 1 })
                     .expect("the page is mounted");

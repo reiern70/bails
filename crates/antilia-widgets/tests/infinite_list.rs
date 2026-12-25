@@ -18,6 +18,8 @@ use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+const CHOSEN: Handle = Handle::new();
+
 const USERS_ROWS: TopicOf<RowsPush> = TopicOf::new("users");
 
 #[template("templates/infinite_list.html")]
@@ -188,29 +190,29 @@ impl DataPage for ListsPage {
                 .entry_action("details")
                 .action("details", |page: &mut View, user: &User, cx| {
                     page.chosen = format!("details {}", user.name);
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 })
                 .action("edit", |page: &mut View, user: &User, cx| {
                     page.chosen = format!("edit {}", user.id);
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 })
                 .on_not_found(|page: &mut View, action, key, cx| {
                     page.chosen = format!("gone {action} {key}");
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 })
                 .handle(USERS),
             few: InfiniteList::new(InState(lens!(Shown => few)), |page: &View| &page.data().few)
                 .poll(Duration::from_secs(5))
                 .on_timer(Timer::every(Duration::from_secs(60)), |page: &mut View, cx| {
                     page.chosen = "ticked".to_owned();
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 }),
             named: InfiniteList::new(InState(lens!(Shown => named)), |page: &View| &page.data().named)
                 .poll(Duration::ZERO)
                 .action("rename", |_: &mut View, named: &Named, cx| {
                     repaint_entry(cx, "named", &named.name)
                 }),
-            chosen: Label::new(|page: &View| page.chosen.clone()).with_markup_id(),
+            chosen: Label::new(|page: &View| page.chosen.clone()).handle(CHOSEN),
             filter: Container::empty().on("click", |page: &mut View, cx| {
                 page.users.set_filter("Nobody".to_owned());
                 page.users.set_page(0);

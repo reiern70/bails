@@ -7,13 +7,15 @@ use std::time::Duration;
 use bails::cookie::{Cookie, SameSite};
 use bails::push::TopicOf;
 use bails::{
-    Answer, App, AppBuilder, Component, ComponentExt, Container, ErrorKind, Label, Link, Mode, Page, PageContext,
-    Resource, ResourceContext, Result, template,
+    Answer, App, AppBuilder, Component, ComponentExt, Container, ErrorKind, Handle, Label, Link, Mode, Page,
+    PageContext, Resource, ResourceContext, Result, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::HeaderMap;
 use http::header::SET_COOKIE;
 use serde::{Deserialize, Serialize};
+
+const PANEL: Handle = Handle::new();
 
 const PREFS: TopicOf<()> = TopicOf::new("prefs");
 
@@ -44,13 +46,13 @@ impl Page for PrefsPage {
             panel: Container::new(prefs_view::Panel {
                 units: Label::new(|prefs: &Prefs| prefs.units.clone().unwrap_or_else(|| "none".into())),
             })
-            .on_topic(PREFS, |_: &mut Prefs, cx, ()| cx.add("panel"))
-            .with_markup_id(),
+            .on_topic(PREFS, |_: &mut Prefs, cx, ()| cx.add(&PANEL))
+            .handle(PANEL),
             remember: Link::new(|prefs: &mut Prefs, cx| {
                 cx.set_cookie(Cookie::new("units", "metric").max_age(Duration::from_secs(86_400)))
                     .expect("the cookie keeps the rules");
                 prefs.units = cx.cookie("units").map(str::to_owned);
-                cx.add("panel");
+                cx.add(&PANEL);
             }),
             forget: Link::new(|_: &mut Prefs, cx| cx.remove_cookie("units").expect("a removal keeps the rules")),
             away: Link::new(|_: &mut Prefs, cx| {

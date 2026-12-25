@@ -137,7 +137,7 @@ fn crud_built(
                 name: TextField::new(lens!(Product => name)).required().on_announce(
                     |_: &Suggest, product: &mut Product, cx| {
                         product.name = format!("Suggested for {}", product.id);
-                        cx.add(cx.path().clone());
+                        cx.add_self();
                     },
                 ),
                 price: TextField::new(lens!(Product => price)),

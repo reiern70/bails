@@ -16,8 +16,8 @@ use bails::lifecycle::{FailureInfo, Mapped, RequestInfo, RequestListener};
 use bails::push::{MemoryPushBus, Push, TopicOf};
 use bails::{
     AjaxAnswerContext, AjaxRequestListener, AjaxResponse, Answer, App, AppBuilder, BoxFuture, Component, ComponentExt,
-    Container, Label, Link, Markup, Mode, Page, PageContext, Params, RenderContext, Resource, ResourceContext, Result,
-    template,
+    Container, Handle, Label, Link, Markup, Mode, Page, PageContext, Params, RenderContext, Resource, ResourceContext,
+    Result, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
@@ -29,6 +29,8 @@ use serde_json::json;
 use tower_service::Service;
 use tracing::field::{self, Field};
 use tracing::{Event, Level, Metadata, span};
+
+const COUNT: Handle = Handle::new();
 
 /// The one origin the application lists.
 const PAY: &str = "https://pay.example";
@@ -183,10 +185,10 @@ impl Page for ShopPage {
 
     fn build(_shop: &Shop) -> Box<dyn Component<Shop>> {
         Box::new(ShopView {
-            count: Label::new(|shop: &Shop| shop.count).with_markup_id(),
+            count: Label::new(|shop: &Shop| shop.count).handle(COUNT),
             add: Link::new(|shop: &mut Shop, cx| {
                 shop.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             push: Link::new(|_: &mut Shop, cx| {
                 let world = cx.extension::<World>().expect("the tests give the world");

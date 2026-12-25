@@ -14,12 +14,15 @@ use bails::lifecycle::{
 };
 use bails::push::TopicOf;
 use bails::{
-    Answer, App, AppBuilder, BoxFuture, Button, Component, ComponentExt, Error, ErrorKind, Form, Label, Link, Mode,
-    Page, PageContext, Resource, ResourceContext, Result, template,
+    Answer, App, AppBuilder, BoxFuture, Button, Component, ComponentExt, Error, ErrorKind, Form, Handle, Label, Link,
+    Mode, Page, PageContext, Resource, ResourceContext, Result, template,
 };
 use bails_test::Tester;
 use http::{HeaderName, StatusCode};
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
+const PUSHED: Handle = Handle::new();
 
 const NEWS: TopicOf<()> = TopicOf::new("news");
 
@@ -85,27 +88,29 @@ impl Page for CounterPage {
     fn build(_state: &Tally) -> Box<dyn Component<Tally>> {
         Box::new(CounterView {
             tenant: Label::new(|tally: &Tally| tally.tenant.clone().unwrap_or_else(|| "-".to_owned())),
-            count: Label::new(|tally: &Tally| tally.count).with_markup_id(),
+            count: Label::new(|tally: &Tally| tally.count).handle(COUNT),
             add: Link::new(|tally: &mut Tally, cx| {
                 cx.extension::<Runs>()
                     .expect("the runs")
                     .0
                     .fetch_add(1, Ordering::SeqCst);
                 tally.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             boom: Link::new(|_: &mut Tally, _cx| panic!("the handler panics")),
             refuse: Link::new(|_: &mut Tally, cx| cx.fail(Error::new(ErrorKind::Forbidden, "not yours"))),
             form: Form::new(counter_view::Form {
                 save: Button::new(|tally: &mut Tally, cx| {
                     tally.count += 10;
-                    cx.add("count");
+                    cx.add(&COUNT);
                 }),
             }),
-            pushed: Label::new(|tally: &Tally| tally.pushed).on_topic(NEWS, |tally: &mut Tally, cx, ()| {
-                tally.pushed += 1;
-                cx.add("pushed");
-            }),
+            pushed: Label::new(|tally: &Tally| tally.pushed)
+                .on_topic(NEWS, |tally: &mut Tally, cx, ()| {
+                    tally.pushed += 1;
+                    cx.add(&PUSHED);
+                })
+                .handle(PUSHED),
         })
     }
 }

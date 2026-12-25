@@ -861,7 +861,7 @@ where
                     fit(cx, &path);
                 }
             }
-            RowsPush::Refresh => cx.add(path),
+            RowsPush::Refresh => cx.add_self(),
             RowsPush::Order(_) => {}
         }
         Ok(())
@@ -975,7 +975,7 @@ where
             Some(topic) if event.name() == PUSH_EVENT => self.on_push(event, topic, state, cx),
             _ if event.name() == TIMER_EVENT && self.poll.is_some() => {
                 cx.keep_page();
-                cx.add(path);
+                cx.add_self();
                 Ok(())
             }
             _ => self.handle(event, &path, state, cx),

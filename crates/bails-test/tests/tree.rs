@@ -8,6 +8,8 @@ use bails::{
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 
+const CORNER: Handle = Handle::new();
+
 const SHELF: TopicOf<()> = TopicOf::new("shelf");
 
 #[template("tests/templates/tree.html")]
@@ -49,7 +51,7 @@ impl Page for ShelfPage {
             .subscribe_to(SHELF),
             show: Link::new(|shelf: &mut Shelf, cx| {
                 shelf.shown = !shelf.shown;
-                cx.add("corner");
+                cx.add(&CORNER);
             }),
             cut: Link::new(|shelf: &mut Shelf, cx| {
                 shelf.rows.retain(|row| *row != 1);
@@ -63,7 +65,7 @@ impl Page for ShelfPage {
                 })
                 .visible_when(|shelf: &Shelf| shelf.shown),
             })
-            .with_markup_id(),
+            .handle(CORNER),
             list: Container::new(tree_view::List {
                 rows: shelf.rows.iter().fold(RepeatingView::new(), |rows, row| {
                     let text = row.to_string();

@@ -8,12 +8,15 @@ use std::sync::{Arc, Mutex};
 
 use bails::push::{Push, TopicOf};
 use bails::{
-    Answer, App, ComponentExt, DataPage, Download, ErrorPage, Label, Link, Loaded, Markup, Mode, PageContext,
+    Answer, App, ComponentExt, DataPage, Download, ErrorPage, Handle, Label, Link, Loaded, Markup, Mode, PageContext,
     RenderContext, Resource, ResourceContext, Result, current, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const GREETING: Handle = Handle::new();
+const PUSHED: Handle = Handle::new();
 
 const NEWS: TopicOf<()> = TopicOf::new("news");
 
@@ -121,7 +124,7 @@ impl DataPage for ShopPage {
                 note("render");
                 greeting()
             })
-            .with_markup_id(),
+            .handle(GREETING),
             buy: Link::new(|_: &mut View, cx| {
                 note("buy");
                 // A context's guard of the session holds it: the current request cannot read it meanwhile.
@@ -133,11 +136,11 @@ impl DataPage for ShopPage {
                     .lock()
                     .unwrap()
                     .push(format!("buy: refused while held {refused}"));
-                cx.add("greeting");
+                cx.add(&GREETING);
             }),
             login: Link::new(|_: &mut View, cx| {
                 cx.session::<Visit>().expect("the session").user = Some("ana".into());
-                cx.add("greeting");
+                cx.add(&GREETING);
             }),
             files: Files.with_resource("list", |_params, _: &mut View, _cx| {
                 note("list");
@@ -151,9 +154,9 @@ impl DataPage for ShopPage {
                 .on_topic(NEWS, |page: &mut View, cx, ()| {
                     note("push");
                     page.pushed += 1;
-                    cx.add("pushed");
+                    cx.add(&PUSHED);
                 })
-                .with_markup_id(),
+                .handle(PUSHED),
         })
     }
 }

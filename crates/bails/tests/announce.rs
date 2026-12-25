@@ -102,7 +102,7 @@ impl Page for AnnouncingPage {
             count: Label::new(|board: &Board| board.count)
                 .on_announce(|_: &Ping, board: &mut Board, cx| {
                     board.count += 1;
-                    cx.add(cx.path().clone());
+                    cx.add_self();
                 })
                 .with_markup_id(),
             outer: Container::new(announcing_view::Outer {

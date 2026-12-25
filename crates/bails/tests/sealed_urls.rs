@@ -5,11 +5,13 @@ use bails::access::{Access, AccessContext};
 use bails::lifecycle::Mapped;
 use bails::push::TopicOf;
 use bails::{
-    Answer, App, AppBuilder, Component, ComponentExt, Container, Download, ErrorKind, HtmlWriter, Label, Link, Markup,
-    Mode, Page, PageContext, PageLink, RenderContext, Resource, ResourceContext, Result, Texts, template,
+    Answer, App, AppBuilder, Component, ComponentExt, Container, Download, ErrorKind, Handle, HtmlWriter, Label, Link,
+    Markup, Mode, Page, PageContext, PageLink, RenderContext, Resource, ResourceContext, Result, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const ORDER: Handle = Handle::new();
 
 const ORDERS: TopicOf<()> = TopicOf::new("orders");
 
@@ -68,11 +70,11 @@ impl Page for OrderPage {
     fn build(_order: &Order) -> Box<dyn Component<Order>> {
         Box::new(OrderView {
             order: Label::new(|order: &Order| format!("{} {}", order.id, order.tab.as_deref().unwrap_or("-")))
-                .on_topic(ORDERS, |_: &mut Order, cx, ()| cx.add("order"))
-                .with_markup_id(),
+                .on_topic(ORDERS, |_: &mut Order, cx, ()| cx.add(&ORDER))
+                .handle(ORDER),
             next: PageLink::to::<OrderPage>(|order: &Order| self::order(order.id + 1, "")),
             here: PageLink::to::<OrderPage>(|order: &Order| self::order(order.id, "")),
-            again: Link::new(|_: &mut Order, cx| cx.add("order")),
+            again: Link::new(|_: &mut Order, cx| cx.add(&ORDER)),
             following: Link::new(|order: &mut Order, cx| {
                 cx.redirect::<OrderPage>(self::order(order.id + 1, "lines"))
                     .expect("the page is mounted");

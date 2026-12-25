@@ -12,8 +12,8 @@ use bails::push::{
 };
 use bails::state::SESSION_COOKIE;
 use bails::{
-    App, Body, Button, Component, ComponentExt, Container, DataPage, Form, Label, Link, Loaded, MemorySessionStore,
-    Mode, Page, PageContext, Result, SessionStore, TextField, lens, template,
+    App, Body, Button, Component, ComponentExt, Container, DataPage, Form, Handle, Label, Link, Loaded,
+    MemorySessionStore, Mode, Page, PageContext, Result, SessionStore, TextField, lens, template,
 };
 use bails_test::Tester;
 use http::header::HOST;
@@ -23,6 +23,10 @@ use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tower_service::Service;
+
+const FORM: Handle = Handle::new();
+const NOTES_HANDLE: Handle = Handle::new();
+const TALLY_HANDLE: Handle = Handle::new();
 
 const NEWS: TopicOf<()> = TopicOf::new("news");
 const USER: TopicOf<()> = TopicOf::new("user");
@@ -76,11 +80,11 @@ impl Page for BoardPage {
             .on_topic(NOTES, |board: &mut Board, cx, note| {
                 board.count += 1;
                 board.last = note.map_or_else(|| "someone".to_owned(), |note| note.from);
-                cx.add("notes");
+                cx.add(&NOTES_HANDLE);
             })
             .subscribe_to(NEWS)
             .enabled_when(|board: &Board| !board.locked)
-            .with_markup_id(),
+            .handle(NOTES_HANDLE),
             badge: Container::empty().subscribe_to(NEWS).subscribe_to(USER.at(42)),
             post: Link::new(|_: &mut Board, cx| {
                 let page = cx.page_key();
@@ -90,7 +94,7 @@ impl Page for BoardPage {
             }),
             lock: Link::new(|board: &mut Board, cx| {
                 board.locked = true;
-                cx.add("notes");
+                cx.add(&NOTES_HANDLE);
             }),
             // It adds no component: the page loads its new version (#139).
             again: Link::new(|board: &mut Board, _| board.count += 10),
@@ -108,10 +112,11 @@ impl Page for BoardPage {
                 text: TextField::new(lens!(Board => text)).required(),
                 send: Button::new(|board: &mut Board, cx| {
                     cx.push(NOTES, Push::new().message(json!(board.text)));
-                    cx.add("form");
+                    cx.add(&FORM);
                 }),
             })
-            .on_error(|_: &mut Board, cx| cx.add("form")),
+            .on_error(|_: &mut Board, cx| cx.add(&FORM))
+            .handle(FORM),
         })
     }
 }
@@ -864,8 +869,8 @@ impl DataPage for TallyPage {
             tally: Container::new(tally_view::Tally {
                 count: Label::new(|page: &TallyLoaded| *page.data()),
             })
-            .on_topic(TALLY, |_: &mut TallyLoaded, cx, ()| cx.add("tally"))
-            .with_markup_id(),
+            .on_topic(TALLY, |_: &mut TallyLoaded, cx, ()| cx.add(&TALLY_HANDLE))
+            .handle(TALLY_HANDLE),
         })
     }
 }
@@ -922,14 +927,14 @@ impl Page for LatePage {
             })
             .on_topic(NOTES, |late: &mut Late, cx, _note| {
                 late.count += 1;
-                cx.add("notes");
+                cx.add(&NOTES_HANDLE);
             })
             .visible_when(|late: &Late| late.shown)
             .with_placeholder()
-            .with_markup_id(),
+            .handle(NOTES_HANDLE),
             show: Link::new(|late: &mut Late, cx| {
                 late.shown = true;
-                cx.add("notes");
+                cx.add(&NOTES_HANDLE);
             }),
         })
     }

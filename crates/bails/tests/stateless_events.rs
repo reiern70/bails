@@ -10,7 +10,7 @@ use bails::form::{FeedbackPanel, Level, UploadedFile};
 use bails::lifecycle::{PageInfo, PageListener};
 use bails::push::TopicOf;
 use bails::{
-    App, AppBuilder, Button, Component, ComponentExt, EventContext, FileField, Form, Label, Link, Mode, Page,
+    App, AppBuilder, Button, Component, ComponentExt, EventContext, FileField, Form, Handle, Label, Link, Mode, Page,
     PageContext, Result, SealedStore, SealingKey, StatelessEvents, TextField, lens, template,
 };
 use bails_test::Tester;
@@ -20,6 +20,8 @@ use http::{HeaderMap, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const COUNT: Handle = Handle::new();
 
 const NEWS: TopicOf<()> = TopicOf::new("news");
 
@@ -136,7 +138,7 @@ impl<const KEPT: bool> Page for Board<KEPT> {
         };
         Box::new(BoardView {
             messages: FeedbackPanel::new(),
-            count: Label::new(|tally: &Tally| tally.count).with_markup_id(),
+            count: Label::new(|tally: &Tally| tally.count).handle(COUNT),
             shown: Label::new(|tally: &Tally| tally.name.clone()),
             add: Link::new(|tally: &mut Tally, cx| {
                 ran(cx);
@@ -145,7 +147,7 @@ impl<const KEPT: bool> Page for Board<KEPT> {
             bump: Link::new(|tally: &mut Tally, cx| {
                 ran(cx);
                 tally.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             say: Link::new(|_: &mut Tally, cx| {
                 ran(cx);
