@@ -32,10 +32,13 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **Breaking, for code that names these types or matches on these enums.** Most applications have nothing to do:
   - `LazyPanel<C>` is `LazyPanel<C, R>`, and `FnLens` has a fifth parameter (#1588, #1587). Both have a default, so
     only a function that takes any of them, as `fn themed<C>(panel: LazyPanel<C>)`, has to name it.
+    `lazy_panel::themed` of Antilia Widgets has that parameter too, for a call that names its types.
   - `TabsAt`, `DesktopAt`, `CodeEditorAt`, `RichTextEditorAt` and `SplitPanelAt` have no lifetime (#1524, #1533):
-    write `TabsAt` for `TabsAt<'_>`.
+    write `TabsAt` for `TabsAt<'_>`. They are no longer `Copy`; their methods borrow them, so one serves for many calls.
   - `Saved` and `Written` have `Refused`, for a write the database refuses (#1531), and `RichTextColor` and
     `RichTextBackground` have `Own` (#1225): a `match` on them needs the new arm.
+  - `RichTextColor`, `RichTextBackground`, `RichTextTool`, `RichTextImageType` and `RichTextAttachmentFormat` have
+    variants with values (#1225), so `as` no longer makes a number of them.
   - `AjaxResponse` has the field `page` (#1611), and `Piece` of `bails-template` has `LabelName` and `HeadItems`
     (#1583, #1579).
 - **A component of your own that wraps another forwards the new methods**: of `Component`, `for_each_closed_child`
