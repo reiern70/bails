@@ -1274,6 +1274,14 @@ impl<S> Component<S> for Incoming {
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let texts = Texts::read(cx);
         let closing = if cx.takes_events() {

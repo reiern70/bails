@@ -244,6 +244,14 @@ where
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         input::expect_element(markup, &["input"], "a Chips")?;
         let name = input::control_name(cx, markup)?;

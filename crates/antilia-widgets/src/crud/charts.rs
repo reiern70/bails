@@ -493,6 +493,14 @@ impl<T: Send + Sync> Component<T> for More<T> {
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         let groups = (self.0)(state);
         let args = Args::new().with("groups", groups.groups.len());

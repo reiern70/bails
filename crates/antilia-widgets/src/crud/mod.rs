@@ -458,6 +458,14 @@ impl<S, C: Component<S>> Component<S> for Attributed<C> {
         self.inner.is_loadless()
     }
 
+    fn handleless() -> bool {
+        <C as Component<S>>::handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        self.inner.is_handleless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let value = match &self.value {
             Plain(value) => (*value).to_owned(),
@@ -506,6 +514,14 @@ impl<S> Component<S> for Absent {
     }
 
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 
@@ -2827,6 +2843,10 @@ where
         self.0.table.is_loadless()
     }
 
+    fn is_handleless(&self) -> bool {
+        self.0.table.is_handleless()
+    }
+
     /// The table writes its element, with the id of its path.
     fn has_markup_id(&self) -> bool {
         true
@@ -2943,6 +2963,14 @@ where
     }
 
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 
@@ -3255,6 +3283,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
 
     fn is_loadless(&self) -> bool {
         self.inner().is_loadless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        self.inner().is_handleless()
     }
 
     fn presence(&self, state: &T, presence: Presence, cx: &mut HookContext<'_>) {
@@ -3748,6 +3780,14 @@ where
     }
 
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 

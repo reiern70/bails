@@ -1483,6 +1483,14 @@ where
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let input = cx.input();
         let chosen = |current: &Option<P::Choice>| match input {
@@ -1697,6 +1705,14 @@ where
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let input = cx.input();
         let chosen = |current: &Vec<P::Choice>| match input {
@@ -1898,6 +1914,14 @@ where
     }
 
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 
@@ -2126,6 +2150,14 @@ where
     }
 
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 

@@ -114,6 +114,14 @@ where
         self.inner.is_loadless()
     }
 
+    fn handleless() -> bool {
+        <C as Component<S>>::handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        self.inner.is_handleless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let Some(kind) = Kind::of(markup) else {
             return Err(Error::new(

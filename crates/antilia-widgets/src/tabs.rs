@@ -1030,6 +1030,14 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         <C as bails::Children<S>>::all_loadless()
     }
 
+    fn handleless() -> bool {
+        <C as bails::Children<S>>::all_handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <C as bails::Children<S>>::all_handleless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if !markup.has_body() || cx.markup_id(markup).is_none() {
             return Err(Error::new(
@@ -1190,6 +1198,14 @@ impl<S, C: Children<S>> Component<S> for List<'_, S, C> {
     }
 
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 
@@ -1761,6 +1777,14 @@ impl<S, C: Children<S>> Component<S> for Confirm<'_, S, C> {
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, _markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let at = cx.path().parent().unwrap_or_else(ComponentPath::root);
         let asking = self.asker.asking.get(state).filter(|asking| asking.dialog.is_open());
@@ -1832,6 +1856,10 @@ impl<S> Component<S> for Panel<'_, S> {
 
     fn is_loadless(&self) -> bool {
         self.inner.component().is_loadless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        self.inner.component().is_handleless()
     }
 
     fn carries(&self, handle: bails::Handle) -> bool {
