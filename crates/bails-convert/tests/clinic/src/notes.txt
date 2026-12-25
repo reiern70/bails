@@ -18,4 +18,4 @@ src/type/kind_panel.html:1:1: `kind` is `KindPanel`, which is inside itself: box
 com/clinic/type/KindsPage.java:7:20: `either` is created in line 7 too: write the one shown
 com/clinic/type/KindsPage.java:9:17: the RepeatingView `more` has no skeleton: write a `RepeatingView`
 com/clinic/type/package-info.java:1:1: `@AuthorizeInstantiation` of the package of `SectionPage`: ask it where this is used
-Wrote 10 skeletons into src, with 39 todo!() to write in the place of the Java.
+Wrote 12 skeletons into src, with 39 todo!() to write in the place of the Java.

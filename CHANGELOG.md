@@ -98,7 +98,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   application from its template and its Java class: the struct, the parameters, the state and a component for each id, with
   a `todo!()` that names the Java method in the place of its logic (#35).
   It keeps a password out of the stored state, writes `optional()` for one that is not required, and says which
-  validator an `EmailTextField` and a `UrlTextField` have by themselves.
+  validator an `EmailTextField` and a `UrlTextField` have by themselves. A panel that extends another has one too when its
+  `<wicket:extend>` is inside a `<wicket:panel>`, and a layout with its `<wicket:child/>` inside an element with an id,
+  which has none, is told what to change.
 - The example `moved` (#35): a Wicket application of our own, what `cargo bails-convert` wrote of it, and the Bails
   application it became, with the same tests; the guide says what that took and what the skeletons leave open.
 - **Crudifier** reads MySQL and MariaDB (#1253) and SQLite (#1252) besides PostgreSQL.
