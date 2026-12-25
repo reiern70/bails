@@ -856,6 +856,11 @@ impl Page<'_> {
         format!("{}::{}", self.schema.module, self.plan.module)
     }
 
+    /// The key of its caption in the menu.
+    fn menu_key(&self) -> String {
+        format!("table-{}", self.template_name())
+    }
+
     /// Its name among the tables of `admin.toml`.
     fn rights_name(&self) -> String {
         format!("{}.{}", self.schema.schema, self.relation.name)
@@ -999,8 +1004,16 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
             for f in page.scoped() {
                 files.insert(format!("{template}-{}.html", f.ident), table_html(page, Some(f)));
             }
-            files.insert(format!("texts/en/{}.ftl", page.template_name()), table_ftl(page));
+            for language in LANGUAGES {
+                files.insert(
+                    format!("texts/{language}/{}.ftl", page.template_name()),
+                    table_ftl(page, language),
+                );
+            }
         }
+    }
+    for language in LANGUAGES {
+        files.insert(format!("texts/{language}/menu.ftl"), menu_ftl(&schemas, language));
     }
     Project { files, notes }
 }
@@ -1799,22 +1812,21 @@ pub fn texts() -> bails::Texts {
     for language in LANGUAGES {
         let _ = writeln!(
             rs,
-            "        .add(\"{language}\", include_str!(\"../texts/{language}.ftl\"))"
+            "        .add(\"{language}\", include_str!(\"../texts/{language}.ftl\"))
+        .add(\"{language}\", include_str!(\"../texts/{language}/menu.ftl\"))"
         );
     }
     for (_, pages) in schemas {
         for page in pages {
             let name = page.template_name();
-            let _ = writeln!(
-                rs,
-                "        .add_template(\"{name}\", \"en\", include_str!(\"../texts/en/{name}.ftl\"))"
-            );
-            for f in page.scoped() {
-                let _ = writeln!(
-                    rs,
-                    "        .add_template(\"{name}-{}\", \"en\", include_str!(\"../texts/en/{name}.ftl\"))",
-                    f.ident
-                );
+            let scoped = page.scoped().map(|f| format!("{name}-{}", f.ident));
+            for template in std::iter::once(name.clone()).chain(scoped) {
+                for language in LANGUAGES {
+                    let _ = writeln!(
+                        rs,
+                        "        .add_template(\"{template}\", \"{language}\", include_str!(\"../texts/{language}/{name}.ftl\"))"
+                    );
+                }
             }
         }
     }
@@ -1844,21 +1856,17 @@ pub const TITLE: &str = {};
 /// The style of its pages until the user chooses one: the name of a theme of Bails Widgets.
 pub const THEME: &str = {};
 
-/// The menu: each schema with a page, and the path and the caption of the page of each of its tables.
+/// The menu: the key of the caption of each schema with a page, and the path of the page of each of its tables with the
+/// key of its caption, texts of `menu.ftl`.
 pub const MENU: &[(&str, &[(&str, &str)])] = &[
 ",
         lit(&caption(&options.name.replace('-', "_"))),
         lit(&options.theme)
     );
     for (schema, pages) in schemas.iter().filter(|(_, pages)| !pages.is_empty()) {
-        let _ = writeln!(rs, "    (\n        {},\n        &[", lit(&schema.schema));
+        let _ = writeln!(rs, "    (\n        {},\n        &[", lit(&schema_key(schema)));
         for page in pages {
-            let _ = writeln!(
-                rs,
-                "            ({}, {}),",
-                lit(&page.path()),
-                lit(&caption(&page.relation.name))
-            );
+            let _ = writeln!(rs, "            ({}, {}),", lit(&page.path()), lit(&page.menu_key()));
         }
         rs.push_str("        ],\n    ),\n");
     }
@@ -3512,6 +3520,17 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
     } else {
         ""
     };
+    let comment = page
+        .relation
+        .comment
+        .as_deref()
+        .and_then(help)
+        .map_or_else(String::new, |text| {
+            format!(
+                "<p class=\"admin-comment\"><bails:message key=\"page-comment\">{}</bails:message></p>\n",
+                escaped(&text)
+            )
+        });
     let layout = if page.apart() { crates::LAYOUT } else { "../layout.html" };
     let mut html = format!(
         "<!DOCTYPE html>
@@ -3522,7 +3541,7 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
 <body>
 <bails:extend layout=\"{layout}\">
 <h1><bails:message key=\"page-title\">{title}</bails:message></h1>
-{master}<div bails:id=\"crud\">
+{comment}{master}<div bails:id=\"crud\">
   <table bails:id=\"columns\">
 "
     );
@@ -3543,10 +3562,21 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
             "<bails:message key=\"{ident}\">{}</bails:message>",
             escaped(&caption(&f.column.name))
         );
+        let (described, help) = match f.column.comment.as_deref().and_then(help) {
+            Some(text) => (
+                format!(" aria-describedby=\"help-{ident}\""),
+                format!(
+                    "\n      <small id=\"help-{ident}\" class=\"help\"><bails:message key=\"{ident}-help\">{}</bails:message></small>",
+                    escaped(&text)
+                ),
+            ),
+            None => (String::new(), String::new()),
+        };
+        let named = format!("bails:id=\"{ident}\"");
         if f.only_shown() {
             let _ = writeln!(
                 html,
-                "    <div class=\"field\"><span>{label}</span>\n      <output bails:id=\"{ident}\"></output></div>"
+                "    <div class=\"field\"><span>{label}</span>\n      <output {named}></output>{help}</div>"
             );
             continue;
         }
@@ -3582,7 +3612,8 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
             }
         };
         let class = if f.edit == Edit::Json { "field wide" } else { "field" };
-        let _ = writeln!(html, "    <div class=\"{class}\">{line}</div>");
+        let line = line.replacen(&named, &format!("{named}{described}"), 1);
+        let _ = writeln!(html, "    <div class=\"{class}\">{line}{help}</div>");
     }
     html.push_str("  </div>\n</div>\n");
     if scoped.is_none() {
@@ -3594,17 +3625,66 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
     html
 }
 
-fn table_ftl(page: &Page<'_>) -> String {
+/// The most characters of a comment of the database that a page shows.
+const MAX_HELP: usize = 300;
+
+/// `comment` as a page shows it, on one line and cut, unless it says nothing.
+fn help(comment: &str) -> Option<String> {
+    let mut text = one_line(comment);
+    if let Some((end, _)) = text.char_indices().nth(MAX_HELP) {
+        text.truncate(end);
+        text.push('…');
+    }
+    (!text.is_empty()).then_some(text)
+}
+
+/// What the head of a file of texts in `language` adds: those of the database's names are English, or whatever the
+/// names are.
+fn to_translate(language: &str) -> &'static str {
+    if language == LANGUAGES[0] { "" } else { ", to translate" }
+}
+
+/// The key of the caption of `schema` in the menu.
+fn schema_key(schema: &SchemaPlan) -> String {
+    format!("schema-{}", schema.module)
+}
+
+/// The captions of the menu and the home page in `language`, copies of the first one's.
+fn menu_ftl(schemas: &[(&SchemaPlan, Vec<Page<'_>>)], language: &str) -> String {
     let mut ftl = format!(
-        "# The texts of the page of the table {}.\n\npage-title = {}\n",
+        "# The captions of the menu and the home page: the schemas, and their tables{}.\n",
+        to_translate(language)
+    );
+    for (schema, pages) in schemas.iter().filter(|(_, pages)| !pages.is_empty()) {
+        let _ = writeln!(ftl, "\n{} = {}", schema_key(schema), fluent(&schema.schema));
+        for page in pages {
+            let _ = writeln!(ftl, "{} = {}", page.menu_key(), fluent(&caption(&page.relation.name)));
+        }
+    }
+    ftl
+}
+
+/// The texts of the page of `page` in `language`, copies of the first one's.
+fn table_ftl(page: &Page<'_>, language: &str) -> String {
+    let mut ftl = format!(
+        "# The texts of the page of the table {}{}.\n\npage-title = {}\n",
         one_line(&page.relation.name),
+        to_translate(language),
         fluent(&caption(&page.relation.name))
     );
+    if let Some(text) = page.relation.comment.as_deref().and_then(help) {
+        let _ = writeln!(ftl, "page-comment = {}", fluent(&text));
+    }
+    let in_form: HashSet<&str> = page.in_form().map(|f| f.ident).collect();
     for f in &page.fields {
         let _ = writeln!(ftl, "{} = {}", f.ident, fluent(&caption(&f.column.name)));
         // What a message about the field calls it.
         if page.edited().any(|edited| edited.ident == f.ident) {
             let _ = writeln!(ftl, "{0}-label = {{ {0} }}", f.ident);
+        }
+        let text = f.column.comment.as_deref().and_then(help);
+        if let Some(text) = text.filter(|_| in_form.contains(f.ident)) {
+            let _ = writeln!(ftl, "{}-help = {}", f.ident, fluent(&text));
         }
     }
     for detail in &page.details {
@@ -4076,8 +4156,16 @@ mod tests {
                 "src/sign_in.rs",
                 "texts/de.ftl",
                 "texts/de/audit.ftl",
+                "texts/de/menu.ftl",
+                "texts/de/public-item.ftl",
+                "texts/de/public-item_2.ftl",
+                "texts/de/public-item_list.ftl",
+                "texts/de/public-tag.ftl",
+                "texts/de/public-token.ftl",
+                "texts/de/sales-tag.ftl",
                 "texts/en.ftl",
                 "texts/en/audit.ftl",
+                "texts/en/menu.ftl",
                 "texts/en/public-item.ftl",
                 "texts/en/public-item_2.ftl",
                 "texts/en/public-item_list.ftl",
@@ -4086,8 +4174,22 @@ mod tests {
                 "texts/en/sales-tag.ftl",
                 "texts/es.ftl",
                 "texts/es/audit.ftl",
+                "texts/es/menu.ftl",
+                "texts/es/public-item.ftl",
+                "texts/es/public-item_2.ftl",
+                "texts/es/public-item_list.ftl",
+                "texts/es/public-tag.ftl",
+                "texts/es/public-token.ftl",
+                "texts/es/sales-tag.ftl",
                 "texts/fr.ftl",
                 "texts/fr/audit.ftl",
+                "texts/fr/menu.ftl",
+                "texts/fr/public-item.ftl",
+                "texts/fr/public-item_2.ftl",
+                "texts/fr/public-item_list.ftl",
+                "texts/fr/public-tag.ftl",
+                "texts/fr/public-token.ftl",
+                "texts/fr/sales-tag.ftl",
             ]
         );
         let notes: Vec<String> = project

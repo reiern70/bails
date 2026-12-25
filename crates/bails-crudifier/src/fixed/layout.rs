@@ -53,10 +53,10 @@ fn menu<S: Send + Sync + 'static>() -> Menu<S> {
     let schemas = crate::MENU.iter().enumerate().map(|(n, (schema, tables))| {
         let tables = tables.iter().enumerate().map(move |(m, (path, caption))| {
             MenuItem::link(format!("table-{n}-{m}"), *path)
-                .label(|_: &S| (*caption).to_owned())
+                .label(|_: &S| text(caption))
                 .visible_when(|_: &S| crate::access::reads(path))
         });
-        MenuItem::submenu(format!("schema-{n}"), tables).label(|_: &S| (*schema).to_owned())
+        MenuItem::submenu(format!("schema-{n}"), tables).label(|_: &S| text(schema))
     });
     Menu::new()
         .items(schemas)

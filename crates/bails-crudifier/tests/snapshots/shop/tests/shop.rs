@@ -1237,3 +1237,20 @@ async fn a_value_whose_type_has_no_field_is_shown_and_left_as_it_is() {
         .await;
     assert_eq!(texts(&pool, "select concat_ws(' ', name, photo::text, valid) from sales.badge").await, ["Ana Lopez \\x010203 [2026-01-01,2027-01-01)"]);
 }
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_page_says_the_comments_of_its_table_and_its_columns() {
+    let (mut tester, _pool) = shop("crudifier_shop_comments").await;
+    tester.start::<public::film::Page>(public::film::Opened::default()).await;
+    tester.assert_contains("<p class=\"admin-comment\">A film the shop rents</p>");
+    tester.click("crud:toolbar:new").await;
+    tester
+        .assert_attribute("crud:edit:form:fields:rental_rate", "aria-describedby", "help-rental_rate")
+        .assert_contains(">What a rental costs</small>");
+}
+
+#[test]
+fn every_language_has_every_text() {
+    shop_admin::texts().check().unwrap();
+}
