@@ -1,9 +1,11 @@
 //! How the cells of the tables show a value: in the language and the region of the request, a moment on the clock of the
-//! user's zone.
+//! user's zone; and what the tables' exports hold of it.
 
+use antilia_widgets::table::ExportValue;
 use bails::format::{Date, DateStyle, DateTime, Number, TimeStyle};
 use bails::{Language, current};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike, Utc};
+use rust_decimal::prelude::ToPrimitive;
 
 /// A value a cell shows.
 pub trait Shown {
@@ -100,4 +102,64 @@ impl Shown for chrono::DateTime<Utc> {
 pub fn moment(text: &str) -> String {
     chrono::DateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f%#z")
         .map_or_else(|_| text.to_owned(), |moment| moment.with_timezone(&Utc).shown())
+}
+
+/// A value an export holds as a number, a date or a time, which its JSON is not.
+pub trait Exported {
+    /// Its value in the export.
+    fn exported(&self) -> ExportValue;
+}
+
+impl<T: Exported> Exported for Option<T> {
+    fn exported(&self) -> ExportValue {
+        self.as_ref().map_or(ExportValue::Empty, Exported::exported)
+    }
+}
+
+/// As a number, or as its digits when it has more than a number of a spreadsheet keeps.
+impl Exported for rust_decimal::Decimal {
+    fn exported(&self) -> ExportValue {
+        let digits = self.mantissa().unsigned_abs();
+        match self.to_f64() {
+            Some(number) if digits < 1_000_000_000_000_000 => ExportValue::Number(number),
+            _ => ExportValue::Text(self.to_string()),
+        }
+    }
+}
+
+/// As its shortest digits, not those a wider number adds.
+impl Exported for f32 {
+    fn exported(&self) -> ExportValue {
+        ExportValue::Number(self.to_string().parse().unwrap_or_else(|_| f64::from(*self)))
+    }
+}
+
+impl Exported for NaiveDate {
+    fn exported(&self) -> ExportValue {
+        ExportValue::Date {
+            year: self.year(),
+            month: small(self.month()),
+            day: small(self.day()),
+        }
+    }
+}
+
+impl Exported for NaiveDateTime {
+    fn exported(&self) -> ExportValue {
+        ExportValue::DateTime {
+            year: self.year(),
+            month: small(self.month()),
+            day: small(self.day()),
+            hour: small(self.hour()),
+            minute: small(self.minute()),
+            second: small(self.second()),
+        }
+    }
+}
+
+/// On the clock of the user's zone, as the cells show it.
+impl Exported for chrono::DateTime<Utc> {
+    fn exported(&self) -> ExportValue {
+        self.with_timezone(&crate::zone()).naive_local().exported()
+    }
 }

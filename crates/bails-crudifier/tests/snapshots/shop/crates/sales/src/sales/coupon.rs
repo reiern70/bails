@@ -88,6 +88,11 @@ impl DataPage for Page {
             .permits(|write| shop_admin_shared::access::permits("sales.coupon", write))
             .key_fields(["coupon_id"])
             .json_rows(|rows| rows)
+            .table(|table| {
+                table
+                    .export(antilia_widgets::table::Export::csv(RECORDS).file_name("coupon.csv"))
+                    .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name("coupon.xlsx"))
+            })
             .filter(ColumnFilter::range("percent", "percent"))
             .filter(ColumnFilter::text("access_token", "access_token"))
             .collapsible_filters()

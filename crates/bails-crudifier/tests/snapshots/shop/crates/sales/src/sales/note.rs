@@ -87,6 +87,11 @@ impl DataPage for Page {
             .rows_per_page(PER_PAGE)
             .permits(|write| shop_admin_shared::access::permits("sales.Note", write))
             .json_rows(|rows| rows)
+            .table(|table| {
+                table
+                    .export(antilia_widgets::table::Export::csv(RECORDS).file_name("note.csv"))
+                    .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name("note.xlsx"))
+            })
             .filter(ColumnFilter::range("id", "id"))
             .filter(ColumnFilter::text("text", "text"))
             .filter(ColumnFilter::range("order", "order"))

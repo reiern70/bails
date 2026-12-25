@@ -62,6 +62,11 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .json_rows(|rows| rows)
+            .table(|table| {
+                table
+                    .export(antilia_widgets::table::Export::csv(RECORDS).file_name("revenue.csv"))
+                    .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name("revenue.xlsx"))
+            })
             .filter(ColumnFilter::dates("month", "month"))
             .filter(ColumnFilter::range("total", "total"))
             .collapsible_filters()
@@ -69,11 +74,13 @@ impl DataPage for Page {
                 columns: Columns::new(view::crud::Columns {
                     month: Column::new(fields!(Revenue: month))
                         .shown(|record: &Revenue| shop_admin_shared::shown::Shown::shown(&record.month))
+                        .export(|record: &Revenue| shop_admin_shared::shown::Exported::exported(&record.month))
                         .sortable("month")
                         .hideable()
                         .movable(),
                     total: Column::new(fields!(Revenue: total))
                         .shown(|record: &Revenue| shop_admin_shared::shown::Shown::shown(&record.total))
+                        .export(|record: &Revenue| shop_admin_shared::shown::Exported::exported(&record.total))
                         .sortable("total")
                         .hideable()
                         .movable(),

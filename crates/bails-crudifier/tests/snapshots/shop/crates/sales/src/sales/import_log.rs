@@ -62,6 +62,11 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .json_rows(|rows| rows)
+            .table(|table| {
+                table
+                    .export(antilia_widgets::table::Export::csv(RECORDS).file_name("import_log.csv"))
+                    .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name("import_log.xlsx"))
+            })
             .filter(ColumnFilter::text("line", "line"))
             .filter(ColumnFilter::dates("read_at", "read_at"))
             .collapsible_filters()
@@ -73,6 +78,7 @@ impl DataPage for Page {
                         .movable(),
                     read_at: Column::new(fields!(ImportLog: read_at))
                         .shown(|record: &ImportLog| shop_admin_shared::shown::Shown::shown(&record.read_at))
+                        .export(|record: &ImportLog| shop_admin_shared::shown::Exported::exported(&record.read_at))
                         .sortable("read_at")
                         .hideable()
                         .movable(),

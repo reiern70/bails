@@ -88,6 +88,11 @@ impl DataPage for Page {
             .permits(|write| shop_admin_shared::access::permits("public.rating_fee", write))
             .key_fields(["rating"])
             .json_rows(|rows| rows)
+            .table(|table| {
+                table
+                    .export(antilia_widgets::table::Export::csv(RECORDS).file_name("rating_fee.csv"))
+                    .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name("rating_fee.xlsx"))
+            })
             .filter(ColumnFilter::values("rating", "rating", shop_admin_shared::public::MpaaRating::ALL.map(|value| (value.name(), value.name()))))
             .filter(ColumnFilter::range("fee", "fee"))
             .collapsible_filters()
@@ -99,6 +104,7 @@ impl DataPage for Page {
                         .movable(),
                     fee: Column::new(fields!(RatingFee: fee))
                         .shown(|record: &RatingFee| shop_admin_shared::shown::Shown::shown(&record.fee))
+                        .export(|record: &RatingFee| shop_admin_shared::shown::Exported::exported(&record.fee))
                         .sortable("fee")
                         .hideable()
                         .movable(),
