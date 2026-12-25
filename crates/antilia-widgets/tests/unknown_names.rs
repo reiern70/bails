@@ -1,6 +1,6 @@
 //! A name a widget's second call gives that means nothing, a typo or one changed in one place alone (#1707), is logged
-//! as a warning, once; one of a step, a tab or an action that is hidden is not. The only test of its binary: it logs
-//! for the whole process.
+//! as a warning, once; one of a step, a tab or an action that is hidden is not. Those that fail the page instead are in
+//! `unknown_name_errors.rs`. The only test of its binary: it logs for the whole process.
 
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -78,7 +78,6 @@ impl DataPage for NamesPage {
         Box::new(NamesView {
             wizard: Wizard::new(InState(lens!(Shown => wizard)))
                 .validator("hidden", fails)
-                .validator("whom", fails)
                 .show_when("whose", WizardButton::Finish, |_: &View| true)
                 .button("whither", OwnButton::new("look", |_: &mut View, _| {}))
                 .with_children(names_view::Wizard {
@@ -106,8 +105,7 @@ impl DataPage for NamesPage {
                 })
                 .action("drop", |_: &mut View, _: &Task, _| {})
                 .confirm("drop", Confirmation::new("drop", "drop"))
-                .confirm("dorp", Confirmation::new("drop", "drop"))
-                .row_actions(|_: &Task| RowActions::new().hide("open").hide("opne").disable("drpo", ""))
+                .row_actions(|_: &Task| RowActions::new().hide("open").disable("drop", ""))
                 .component_cells("nubmer", |_: &Task| Label::new(Constant("1"))),
         })
     }
@@ -185,13 +183,9 @@ async fn a_name_that_means_nothing_to_the_widget_is_logged_once() {
         [
             "`button` names `whither`",
             "`component_cells` names `nubmer`",
-            "`confirm` names `dorp`",
-            "`disable` names `drpo`",
-            "`hide` names `opne`",
             "`kind` names `a note`",
             "`loading` names `leter`",
             "`show_when` names `whose`",
-            "`validator` names `whom`",
             "`window` names `nots`",
         ],
         "{logged:#?}"

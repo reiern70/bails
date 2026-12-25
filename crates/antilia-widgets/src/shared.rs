@@ -1,5 +1,5 @@
 //! What the widgets share: a lens for the components of one, a component named by its handle, whether a child is
-//! visible, and the warning about a name that means nothing.
+//! visible, and the warning or the error about a name that means nothing.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -101,4 +101,13 @@ pub(crate) fn warn_unknown(location: &'static str, call: &'static str, name: &st
     if warned.len() < MOST_WARNED && warned.insert((location, call, name.to_owned())) {
         tracing::warn!("`{call}` names `{name}`, but {problem}, at {location}");
     }
+}
+
+/// The error of a `call` of the widget whose HTML is at `location` that names `name`, which `problem` says is nothing of
+/// it, where the page would otherwise do what the call forbids: run without a check, a question or a refusal (#1732).
+pub(crate) fn unknown_name(location: &'static str, call: &str, name: &str, problem: &str) -> Error {
+    Error::new(
+        ErrorKind::Internal,
+        format!("`{call}` names `{name}`, but {problem}, at {location}"),
+    )
 }

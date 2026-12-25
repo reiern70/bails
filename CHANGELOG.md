@@ -44,9 +44,13 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   administrators and then one of its own was shown to everyone. Now all of them have to say so; a field with two
   `required_when` is required while either says so. To do: a component whose second rule was meant to replace the first
   needs only the second.
-- **A name that a widget does not have is logged as a warning (#1707)**, once: of a step, a tab, a window, an action or
-  a column that a call such as `Wizard::validator` or `AntiliaTable::confirm` gives. The page shows as before; the call
-  still does nothing, so the validator never runs and the question is never asked.
+- **A name that a widget does not have is logged as a warning (#1707)**, once: of a step, a tab, a window or a column
+  that a call such as `Wizard::show_when` or `AntiliaTable::component_cells` gives. The page shows as before; the call
+  still does nothing.
+- **Breaking: a step or an action that a widget does not have fails the page (#1732)** where the call was to check, ask
+  or refuse something: in `Wizard::validator`, `AntiliaTable::confirm`, `RowActions::hide` and `RowActions::disable`.
+  Until now such a validator never ran, the question was never asked and the action stayed allowed on the row, without a
+  word. To do: name a step or an action the widget has; the error says which name and at which template.
 - **A page left with several editors changed keeps the text of each (#1704).** What each sends as the page is left ran at
   the same time over the same version of the page, so a reload could show all but one of them without the last typing.
   Such events now run one after the other.
