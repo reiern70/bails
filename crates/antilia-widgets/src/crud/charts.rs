@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use bails::data::group::{Groups, Measure, Period};
+use bails::data::group::{Group, Groups, Measure, Period};
 use bails::data::{Criterion, Grouping};
 use bails::form::ChoiceRenderer;
 use bails::{
@@ -270,6 +270,18 @@ impl<R, F> CrudState<R, F> {
     }
 }
 
+/// What a group shows as: yes or no, in the request's language, its label or its value, and [`NONE`] without one.
+pub(super) fn named(group: &Group) -> String {
+    let yes_no = match &group.criterion {
+        Some(Criterion::Is(true)) => Some("antilia-crud-filter-yes"),
+        Some(Criterion::Is(false)) => Some("antilia-crud-filter-no"),
+        _ => None,
+    };
+    yes_no
+        .and_then(|key| bails::current::request()?.text(key).ok())
+        .unwrap_or_else(|| group.shown().unwrap_or(NONE).to_owned())
+}
+
 /// The groups the page loaded for the panel, from the tree's state.
 pub(super) type GroupsOf<T> = dyn for<'s> Fn(&'s T) -> &'s Groups + Send + Sync;
 
@@ -373,7 +385,7 @@ where
                         .get(state_)
                         .and_then(|crud| crud.charted.grouping.as_ref())
                         .map_or(Measure::Count, |grouping| grouping.measured().clone());
-                    let point = Point::new(group.shown().unwrap_or(NONE), group.measured(&measure));
+                    let point = Point::new(named(group), group.measured(&measure));
                     match (&group.value, &group.criterion) {
                         (Some(value), Some(_)) => point.key(value.clone()),
                         _ => point,

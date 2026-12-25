@@ -603,6 +603,19 @@ impl Field<'_> {
         }
     }
 
+    /// Whether it is an amount a group of rows sums and averages: a number that measures its row, neither a key nor a
+    /// reference, whose name does not look like a secret's, nor like that of a number that names or dates.
+    fn summed(&self) -> bool {
+        const NAMES: [&str; 9] = ["id", "key", "code", "number", "no", "year", "order", "rank", "position"];
+        let named = || {
+            let words = crate::names::words(&self.column.name);
+            words
+                .last()
+                .is_some_and(|word| NAMES.contains(&word.to_ascii_lowercase().as_str()))
+        };
+        self.filtered() == Some(("Number", "range")) && !mcp::secret(&self.column.name) && !named()
+    }
+
     /// Whether the table is sorted by it.
     fn sorted(&self) -> bool {
         self.mapping.rust != RustType::Json && !self.only_shown()
@@ -838,6 +851,34 @@ impl Page<'_> {
     fn shows_filters(&self) -> bool {
         let filters = |f: &&Field<'_>| f.filtered().is_some() && facet_of(self, f).is_none();
         self.fields.iter().any(|f| filters(&f)) || self.pickers.iter().any(|p| p.panel.contains("ColumnFilter::"))
+    }
+
+    /// Whether `f` is of its key.
+    fn is_keyed_by(&self, f: &Field<'_>) -> bool {
+        self.key.iter().any(|&k| self.fields[k].ident == f.ident)
+    }
+
+    /// The columns the chart and the groups of its panel, or of that of its rows that refer by `scoped` to one row,
+    /// group its rows by, as calls of the builder of its `Charting`: those of few values and the dates. None groups
+    /// a panel without one.
+    fn grouping(&self, scoped: Option<&Field<'_>>) -> Vec<String> {
+        let grouping = |f: &Field<'_>| {
+            let name = lit(f.ident);
+            if scoped.is_some_and(|scoped| scoped.ident == f.ident) {
+                None
+            } else if facet_of(self, f).is_some() {
+                Some(format!(".by({name}, {name})"))
+            } else {
+                let dated = f.filtered() == Some(("Date", "dates")) && !self.is_keyed_by(f);
+                dated.then(|| format!(".by_date({name}, {name})"))
+            }
+        };
+        self.fields.iter().filter_map(grouping).collect()
+    }
+
+    /// Whether its panel, or one of a row's details, has a chart and groups.
+    fn has_groups(&self) -> bool {
+        !self.grouping(None).is_empty()
     }
 
     /// What it is: a table or a view.
@@ -2634,7 +2675,9 @@ fn page_items(page: &Page<'_>, rs: &mut String) {
     }
     let record = &page.plan.type_name;
     let shared = page.shared;
-    let [mut states, mut rows, mut loads, mut asked, mut none, mut panels] = [const { String::new() }; 6];
+    let [mut states, mut asked, mut panels] = [const { String::new() }; 3];
+    let [mut rows, mut loads, mut none] = groups_loaded(page, None);
+    let no_groups = none.replace("            ", "                ");
     if page.scoped().next().is_some() {
         states.push_str(
             "    /// The row whose rows a page of a row's details lists, by its key as text, once its records gave it.
@@ -2686,7 +2729,7 @@ fn page_items(page: &Page<'_>, rs: &mut String) {
             return Ok({id}.map(|{id}| Shown {{
                 rows: TableData::default(),
                 {id},
-{others}            }}));
+{no_groups}{others}            }}));
         }}",
             id_lit = lit(id),
             route = lit(route)
@@ -2773,6 +2816,7 @@ impl DataPage for Page {{
         page.path(),
         panel(page, None),
     );
+    rs.push_str(&charting_rs(page, None));
 }
 
 /// The function that names a record of `page`, if a column does.
@@ -3072,11 +3116,12 @@ fn scoped_rs(page: &Page<'_>, f: &Field<'_>) -> String {
     } else {
         format!("|cx: &PageContext<'_>| Master::key::<{id_type}>(cx).map(|key| key.0)")
     };
-    let rows: String = page
+    let pickers: String = page
         .pickers
         .iter()
         .map(|picker| format!("            {}: TableData::default(),\n", picker.id))
         .collect();
+    let [_, groups, no_groups] = groups_loaded(page, Some((f, &master)));
     let module = format!(
         "
 /// The page of the rows of the {kind} {table} whose column {column_lit} refers to one row of {referred}: a detail of it,
@@ -3158,7 +3203,7 @@ impl DataPage for Page {{
                 .crud
                 .detail_rows(&RECORDS, PER_PAGE, &{master}::RECORDS, key.as_ref(), cx)
                 .await?,
-{rows}        }})
+{groups}{pickers}        }})
     }}
 
     async fn load_for_event(
@@ -3181,7 +3226,7 @@ impl DataPage for Page {{
             .await?;
         Ok(rows.map(|rows| Shown {{
             rows,
-{rows}        }}))
+{no_groups}{pickers}        }}))
     }}
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
@@ -3191,7 +3236,7 @@ impl DataPage for Page {{
 {panel}        }})
     }}
 }}
-}}
+{charting}}}
 ",
         kind = page.kind(),
         table = lit(&page.relation.name),
@@ -3201,6 +3246,7 @@ impl DataPage for Page {{
         path = page.path(),
         template = lit(&format!("{}-{ident}.html", page.template_name())),
         panel = panel(page, Some(f)),
+        charting = charting_rs(page, Some(f)),
     );
     // The module's body, a level in.
     let lines: Vec<&str> = module.lines().collect();
@@ -3368,6 +3414,7 @@ fn filters_and_columns(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut Str
         lit(&format!("{file}.xlsx"))
     );
     narrowing(page, scoped, &str::to_owned, true, rs);
+    charts(page, scoped, rs);
     rs.push_str(
         "            .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
@@ -3441,6 +3488,60 @@ pub fn records(pool: {pool}) -> Records {{
     );
 }
 
+/// The chart and the groups of the list of `page`, or of that of its rows that refer by `scoped` to one row, if a
+/// column groups them.
+fn charts(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut String) {
+    if page.grouping(scoped).is_empty() {
+        return;
+    }
+    for tab in ["chart", "grouped"] {
+        let _ = writeln!(
+            rs,
+            "            .{tab}(charting(), |page: &Loaded<State, Shown>| &page.data().groups)"
+        );
+    }
+}
+
+/// The function that says what [`charts`] group by, and the amounts whose sum and average they show.
+fn charting_rs(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
+    let mut calls = page.grouping(scoped);
+    if calls.is_empty() {
+        return String::new();
+    }
+    let amounts = page.fields.iter().filter(|f| f.summed() && !page.is_keyed_by(f));
+    calls.extend(amounts.map(|f| format!(".number({0}, {0})", lit(f.ident))));
+    let calls: String = calls.iter().map(|call| format!("\n        {call}")).collect();
+    format!(
+        "
+/// The columns the chart and the groups group the rows by, and the amounts they sum and average.
+fn charting() -> antilia_widgets::crud::Charting {{
+    antilia_widgets::crud::Charting::new(){calls}
+}}
+"
+    )
+}
+
+/// The lines of the page of `page`, or of that of its rows that refer by `scoped` to one row, that keep the groups of
+/// its panel: the field of what it loads, how that is read, and none of them for an event that needs none.
+fn groups_loaded(page: &Page<'_>, scoped: Option<(&Field<'_>, &str)>) -> [String; 3] {
+    if !page.has_groups() {
+        return Default::default();
+    }
+    let read = match scoped {
+        _ if page.grouping(scoped.map(|(f, _)| f)).is_empty() => "bails::data::Groups::default()".to_owned(),
+        Some((_, master)) => {
+            format!("state.crud.detail_groups(&RECORDS, &{master}::RECORDS, key.as_ref(), cx).await?")
+        }
+        None => "state.crud.groups(&RECORDS, cx).await?".to_owned(),
+    };
+    [
+        "    /// The groups of the panel's chart, or of its rows, while it shows them.\n    pub groups: bails::data::Groups,\n"
+            .to_owned(),
+        format!("            groups: {read},\n"),
+        "            groups: bails::data::Groups::default(),\n".to_owned(),
+    ]
+}
+
 /// The views users save of the list of `page`, or of that of its rows that refer by `scoped` to one row, if they may.
 fn views(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut String) {
     if !page.views {
@@ -3462,6 +3563,7 @@ fn views(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut String) {
 /// The page of `page`, whose rows are only listed.
 fn list_page_items(page: &Page<'_>, rs: &mut String) {
     let record = &page.plan.type_name;
+    let [field, groups, none] = groups_loaded(page, None);
     let _ = write!(
         rs,
         "
@@ -3479,7 +3581,7 @@ pub struct State {{
 pub struct Shown {{
     /// The rows of the page of the list shown.
     pub rows: TableData<{record}>,
-}}
+{field}}}
 
 /// The page of the {kind}, at `{}`.
 pub struct Page;
@@ -3496,7 +3598,7 @@ impl DataPage for Page {{
     async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {{
         Ok(Shown {{
             rows: state.crud.rows(&RECORDS, PER_PAGE, cx).await?,
-        }})
+{groups}        }})
     }}
 
     async fn load_for_event(
@@ -3505,7 +3607,9 @@ impl DataPage for Page {{
         cx: &PageContext<'_>,
     ) -> bails::Result<Option<Shown>> {{
         let rows = state.crud.rows_for_event(&RECORDS, PER_PAGE, \"crud\", target, cx).await?;
-        Ok(rows.map(|rows| Shown {{ rows }}))
+        Ok(rows.map(|rows| Shown {{
+            rows,
+{none}        }}))
     }}
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
@@ -3523,6 +3627,7 @@ impl DataPage for Page {{
     views(page, None, rs);
     filters_and_columns(page, None, rs);
     rs.push_str("            }),\n        })\n    }\n}\n");
+    rs.push_str(&charting_rs(page, None));
 }
 
 /// `text` escaped for HTML.
@@ -4325,6 +4430,41 @@ mod tests {
         assert!(
             sales.contains("Table::new(\"\\\"Sales\\\".tag\")"),
             "a table of a later schema is qualified"
+        );
+    }
+
+    #[test]
+    fn a_list_is_grouped_by_its_columns_of_few_values_and_its_dates_and_sums_its_amounts_alone() {
+        let mut database = database();
+        let numbers = ["price_list_id", "pin_code", "secret", "build_year", "rank", "weight"];
+        let numbers = numbers.map(|name| column(name, "int4", TypeKind::Base, false));
+        database.relations[0].columns.extend(numbers);
+        let options = WriteOptions {
+            crates: None,
+            ..WriteOptions::default()
+        };
+        let project = write(&database, &plan(&database), &options);
+        let item = &project.files["src/public/item.rs"];
+        assert!(
+            item.contains(
+                "    antilia_widgets::crud::Charting::new()
+        .by(\"kind\", \"kind\")
+        .by(\"active\", \"active\")
+        .by(\"checked\", \"checked\")
+        .by_date(\"added\", \"added\")
+        .by_date(\"seen\", \"seen\")
+        .number(\"price\", \"price\")
+        .number(\"weight\", \"weight\")
+}
+"
+            ),
+            "{item}"
+        );
+        assert!(item.contains(".grouped(charting(), |page: &Loaded<State, Shown>| &page.data().groups)"));
+        assert!(project.files["src/public/item_list.rs"].contains("groups: state.crud.groups(&RECORDS, cx).await?"));
+        assert!(
+            !project.files["src/public/tag.rs"].contains("roups"),
+            "no column groups it"
         );
     }
 

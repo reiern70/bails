@@ -342,6 +342,13 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   `--update` adds them to one written before, or takes them out with `--no-views`. `bails_sqlx::views::saved_view_table`
   creates its table unless it is there. In `antilia-widgets`, a view another user shares names the row a filter refers to
   by its key, not by the label its owner saw.
+- **The lists of a generated application have a chart and groups (#1767).** One whose table or view has a column of few
+  values (an enum, a reference, yes or no, a text) or of dates has the tabs Chart and Groups, with the count of each
+  group's rows and the sum and the average of their amounts: its numbers but keys, references, those that look like secrets
+  and those that name or date, as a number, a rank or a year. The rows of a reference's group are named only to who may
+  read its table. In `bails-sqlx`, `SqlList` groups its rows too. In `antilia-widgets`, `CrudState::detail_groups` reads
+  the groups of a detail panel; a click on a bar chooses its value among the panel's facets, which undid it before when
+  they were sent; and the groups of a yes-or-no column show «Yes» and «No».
 
 ## 0.1.0 (2026-12-23)
 

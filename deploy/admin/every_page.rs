@@ -1,5 +1,5 @@
-//! Opens the page of every table and view of the sample (#864), signed in as an administrator, and says how long each
-//! took. generate.sh copies it into the generated project.
+//! Opens the page of every table and view of the sample (#864), signed in as an administrator, and its groups if it has
+//! them, and says how long each took. generate.sh copies it into the generated project.
 
 use std::time::Instant;
 
@@ -33,6 +33,15 @@ async fn every_page_opens() {
         println!("{:>5} ms {route}", start.elapsed().as_millis());
         if tester.status() != StatusCode::OK {
             failed.push(*route);
+        }
+        // Its groups, which only a list of a column to group by has.
+        if tester.element("crud:views:groups").is_some() {
+            let start = Instant::now();
+            tester.click("crud:views:groups").await;
+            println!("{:>5} ms {route}, its groups", start.elapsed().as_millis());
+            if tester.status() != StatusCode::OK {
+                failed.push(*route);
+            }
         }
     }
     assert!(failed.is_empty(), "{failed:?}");

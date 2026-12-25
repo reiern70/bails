@@ -643,3 +643,75 @@ async fn a_view_is_saved_for_its_user_or_shared_and_shows_its_reader_no_more_tha
     let eve = user("eve", "[roles.eve]\n\"shop.actor\" = [\"read\"]").await;
     eve.assert_status(StatusCode::FORBIDDEN).assert_not_contains("Ours");
 }
+
+/// The bars or points of the chart shown, as `label: value`, in their order.
+fn drawn(tester: &Tester) -> Vec<String> {
+    let html = tester.html();
+    let titles = html.split("antilia-chart-svg").skip(1).flat_map(|chart| chart.split("<title>").skip(1));
+    titles
+        .filter_map(|rest| rest.split("</title>").next().map(str::to_owned))
+        .collect()
+}
+
+/// Draws the chart of the list shown, grouped by `by` and measured by `measure`.
+async fn chart(tester: &mut Tester, by: &str, measure: &str) {
+    tester.click("crud:views:chart").await;
+    let form = tester.form("crud:table:form").select("by", by).select("measure", measure);
+    form.submit_with("show").await;
+    tester.assert_status(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_list_is_drawn_and_grouped_by_its_columns_with_the_sums_of_its_amounts() {
+    let (mut tester, pool) = shop("charts").await;
+    sqlx::raw_sql(
+        "update language set name = 'Latin' where language_id = 1;
+         insert into Film (Title, language_id, rental_rate) values ('Up', 1, 3);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    tester.start::<shop::film::Page>(shop::film::Opened::default()).await;
+    chart(&mut tester, "language_id", "sum:rental_rate").await;
+    assert_eq!(drawn(&tester), ["Latin: 5.99", "Spanish: 1"]);
+    chart(&mut tester, "in_stock", "count").await;
+    assert_eq!(drawn(&tester), ["Yes: 2", "No: 1"]);
+
+    // A bar shows its rows, and is chosen among the facets, which keep it when they are sent.
+    chart(&mut tester, "language_id", "average:rental_rate").await;
+    let html = tester.html();
+    let mut links = html.split("href=\"").skip(1).filter_map(|rest| rest.split('"').next());
+    let english = links.find(|link| link.contains(".point-31~")).unwrap().replace("&amp;", "&");
+    tester.get(&english).await;
+    tester.assert_text("crud:chips:chip:0:text", "Latin");
+    tester.assert_contains(">Alien<").assert_not_contains(">100% Wolf<");
+    tester.form("crud:facets:form").submit_with("apply").await;
+    tester.assert_contains(">Alien<").assert_not_contains(">100% Wolf<");
+
+    tester.click("crud:views:groups").await;
+    let form = tester.form("crud:groups:form").select("by", "language_id");
+    form.submit_with("show").await;
+    tester
+        .assert_contains(">Latin<")
+        .assert_contains("2 rows")
+        .assert_contains("Sum of Rental rate: 5.99")
+        .assert_not_contains("Spanish: ");
+
+    // Those of one language, a detail of it.
+    let of = shop::film::by_language_id::Opened::of(&1);
+    tester.start::<shop::film::by_language_id::Page>(of).await;
+    chart(&mut tester, "in_stock", "sum:rental_rate").await;
+    assert_eq!(drawn(&tester).len(), 1, "{:?}", drawn(&tester));
+    assert!(drawn(&tester)[0].ends_with(": 5.99"));
+
+    // Who may not read the languages sees their keys.
+    let rights = Rights::new("[roles.dan]\n\"shop.Film\" = [\"read\"]", "dan:dan:secret").unwrap();
+    let mut dan = Tester::new(builder(&pool, rights, &[], Mode::Development).build());
+    dan.start::<sign_in::Page>(()).await;
+    let form = dan.form("sign_in").fill("name", "dan").fill("password", "secret");
+    form.submit().await;
+    dan.start::<shop::film::Page>(shop::film::Opened::default()).await;
+    chart(&mut dan, "language_id", "count").await;
+    assert_eq!(drawn(&dan), ["1: 2", "2: 1"]);
+    dan.assert_not_contains("Latin");
+}

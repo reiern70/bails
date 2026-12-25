@@ -30,6 +30,8 @@ pub struct State {
 pub struct Shown {
     /// The records of the page of the list shown.
     pub rows: TableData<Film>,
+    /// The groups of the panel's chart, or of its rows, while it shows them.
+    pub groups: bails::data::Groups,
 }
 
 /// What the address of the page asks: the record it opens, if any, by its key as text.
@@ -68,6 +70,7 @@ impl DataPage for Page {
     async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {
         Ok(Shown {
             rows: state.crud.rows(&RECORDS, PER_PAGE, cx).await?,
+            groups: state.crud.groups(&RECORDS, cx).await?,
         })
     }
 
@@ -79,6 +82,7 @@ impl DataPage for Page {
         let rows = state.crud.rows_for_event(&RECORDS, PER_PAGE, "crud", target, cx).await?;
         Ok(rows.map(|rows| Shown {
             rows,
+            groups: bails::data::Groups::default(),
         }))
     }
 
@@ -118,6 +122,8 @@ impl DataPage for Page {
             .filter(ColumnFilter::range("length", "length"))
             .facet(antilia_widgets::crud::Facet::values("rating", "rating"))
             .filter(ColumnFilter::range("title_length", "title_length"))
+            .chart(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
+            .grouped(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
                     film_id: Column::new(fields!(Film: film_id))
@@ -189,6 +195,17 @@ impl DataPage for Page {
             .describe(label),
         })
     }
+}
+
+/// The columns the chart and the groups group the rows by, and the amounts they sum and average.
+fn charting() -> antilia_widgets::crud::Charting {
+    antilia_widgets::crud::Charting::new()
+        .by("description", "description")
+        .by("language_id", "language_id")
+        .by("rating", "rating")
+        .number("rental_rate", "rental_rate")
+        .number("length", "length")
+        .number("title_length", "title_length")
 }
 
 /// The page of the rows of the table "film" whose column "language_id" refers to one row of "language": a detail of it,
@@ -270,6 +287,7 @@ pub mod by_language_id {
                     .crud
                     .detail_rows(&RECORDS, PER_PAGE, &shop_admin_shared::public::language::RECORDS, key.as_ref(), cx)
                     .await?,
+                groups: state.crud.detail_groups(&RECORDS, &shop_admin_shared::public::language::RECORDS, key.as_ref(), cx).await?,
             })
         }
 
@@ -293,6 +311,7 @@ pub mod by_language_id {
                 .await?;
             Ok(rows.map(|rows| Shown {
                 rows,
+                groups: bails::data::Groups::default(),
             }))
         }
 
@@ -336,6 +355,8 @@ pub mod by_language_id {
                 .filter(ColumnFilter::range("length", "length"))
                 .facet(antilia_widgets::crud::Facet::values("rating", "rating"))
                 .filter(ColumnFilter::range("title_length", "title_length"))
+                .chart(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
+                .grouped(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
                 .with_children(view::Crud {
                     columns: Columns::new(view::crud::Columns {
                         film_id: Column::new(fields!(Film: film_id))
@@ -402,5 +423,15 @@ pub mod by_language_id {
                 .describe(label),
             })
         }
+    }
+
+    /// The columns the chart and the groups group the rows by, and the amounts they sum and average.
+    fn charting() -> antilia_widgets::crud::Charting {
+        antilia_widgets::crud::Charting::new()
+            .by("description", "description")
+            .by("rating", "rating")
+            .number("rental_rate", "rental_rate")
+            .number("length", "length")
+            .number("title_length", "title_length")
     }
 }
