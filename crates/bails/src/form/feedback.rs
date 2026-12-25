@@ -1599,6 +1599,10 @@ impl<S> Component<S> for FeedbackPanel {
     fn has_markup_id(&self) -> bool {
         true
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
+    }
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Transformers (#1590): [`Transformed`], a component that rewrites the markup its body rendered, as Wicket's
 //! `AbstractOutputTransformerContainer`.
 
-use crate::component::{child_of, for_each_child_of};
+use crate::component::{child_ids_of, child_of, for_each_child_of};
 use crate::components::needs_body;
 use crate::{Child, Children, Component, Markup, RenderContext, Result, TrustedHtml, WithChildren};
 
@@ -94,5 +94,9 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.children, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 }

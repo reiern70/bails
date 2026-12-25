@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use bails::ajax::AjaxAttributes;
 use bails::asset::Asset;
-use bails::component::{child_of, for_each_child_of};
+use bails::component::{child_ids_of, child_of, for_each_child_of};
 use bails::form::ChoiceRenderer;
 use bails::markup::ElementKind;
 use bails::push::Timer;
@@ -170,6 +170,10 @@ where
         for_each_child_of(view("panel"), &*self.children, visit)
     }
 
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(view("panel"))
+    }
+
     fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
         announcement.hear(|changed: &SlowdownChanged, state: &mut S, cx: &mut EventContext<'_>| {
             self.lens.set(state, changed.slowdown);
@@ -324,6 +328,10 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(view("button"), &*self.children, visit)
+    }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(view("button"))
     }
 
     fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {

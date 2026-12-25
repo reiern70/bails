@@ -1820,6 +1820,10 @@ impl<S> Component<S> for Slot<'_, S> {
         self.placed.content.component().for_each_child(markup, state, visit)
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.placed.content.component().child_ids(markup)
+    }
+
     fn for_each_closed_child(
         &self,
         markup: &Markup,

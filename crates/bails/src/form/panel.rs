@@ -235,6 +235,10 @@ where
         })
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.inner.child_ids(markup)
+    }
+
     fn for_each_closed_child(
         &self,
         markup: &Markup,
@@ -446,6 +450,10 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Component<S> for Inside<'_, S, P
             .for_each_child(markup, &self.parts, &mut |id, child| {
                 visit(id, Inside::child_of(child, self.parts.clone(), self.panel))
             })
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.child.component().child_ids(markup)
     }
 
     fn for_each_closed_child(

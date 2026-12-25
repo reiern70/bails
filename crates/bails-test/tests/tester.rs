@@ -445,6 +445,38 @@ async fn a_shown_component_is_not_invisible() {
 }
 
 #[tokio::test]
+#[should_panic(expected = "the page cannot have it: the page has no `secrets`, only `count`, `footer`, `gone`")]
+async fn a_component_the_page_cannot_have_is_not_invisible() {
+    shop(7).await.assert_invisible("secrets");
+}
+
+#[tokio::test]
+#[should_panic(expected = "the page cannot have it: `footer` has no `previous`, only `next`")]
+async fn a_component_its_container_cannot_have_is_not_invisible() {
+    shop(7).await.assert_invisible("footer:previous");
+}
+
+#[tokio::test]
+#[should_panic(expected = "the page cannot have it: `items:apple` has no `nmae`, only `name`, `remove`")]
+async fn a_component_its_row_cannot_have_is_not_invisible() {
+    shop(7).await.assert_invisible("items:apple:nmae");
+}
+
+#[tokio::test]
+#[should_panic(expected = "the page cannot have it: `count` has no components inside it")]
+async fn a_label_has_no_component_to_hide() {
+    shop(7).await.assert_invisible("count:unit");
+}
+
+#[tokio::test]
+async fn a_component_of_a_row_that_is_not_there_is_invisible() {
+    shop(7)
+        .await
+        .assert_invisible("items:plum")
+        .assert_invisible("items:plum:name");
+}
+
+#[tokio::test]
 #[should_panic(expected = "expected `warning` to have class=\"note loud\", but it has class=\"note\"")]
 async fn a_wrong_attribute_fails() {
     let mut tester = shop(7).await;

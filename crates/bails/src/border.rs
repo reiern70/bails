@@ -217,6 +217,12 @@ where
         })?;
         self.visit_own(root.children().skip(before), visit)
     }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        let _chosen = self.choose();
+        let own = V::markup().children();
+        Some(own.chain(markup.children()).map(Markup::id).collect())
+    }
 }
 
 /// How many ids `nodes` holds at their level, those inside its enclosures too.

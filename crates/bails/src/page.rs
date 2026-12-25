@@ -722,6 +722,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         })
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.0.child_ids(markup)
+    }
+
     fn for_each_closed_child(
         &self,
         markup: &Markup,
@@ -1145,6 +1149,11 @@ impl<S> Component<S> for Held<'_, S> {
     ) -> Result<()> {
         let _chosen = self.choose();
         self.child.component().for_each_child(markup, state, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        let _chosen = self.choose();
+        self.child.component().child_ids(markup)
     }
 
     fn for_each_closed_child(

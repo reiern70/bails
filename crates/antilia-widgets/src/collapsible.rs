@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use bails::component::{child_of, for_each_child_of};
+use bails::component::{child_ids_of, child_of, for_each_child_of};
 use bails::{
     BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, Model,
     RenderContext, Result, WithChildren,
@@ -198,6 +198,10 @@ where
         for_each_child_of(markup, &self.children, visit)
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,
@@ -298,6 +302,10 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for CollapsibleActions<C> {
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.children, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 }
 
