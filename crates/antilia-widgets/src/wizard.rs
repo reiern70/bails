@@ -135,7 +135,7 @@ use crate::assets;
 use crate::button::ButtonVariant;
 use crate::icon::Icon;
 use crate::look::{self, Look, Part, WidgetLook};
-use crate::shared::visible;
+use crate::shared::{visible, warn_unknown};
 
 /// The id of the wizard's form, its child.
 const FORM: &str = "form";
@@ -453,7 +453,8 @@ impl<S, C> Wizard<S, C> {
     /// The same wizard, which checks the state with `validator` once the fields of step `step` wrote their input into
     /// it, when the user presses Next on the step, and on Finish, while the step is shown and not after the one
     /// finished on. Its error is about the form, or about the field of the step its [`at`](ValidationError::at) names
-    /// from the step: `.at("email")`.
+    /// from the step: `.at("email")`. A step the wizard has not is logged as a warning, here and in the other methods
+    /// that take one (#1707).
     pub fn validator(mut self, step: impl Into<Cow<'static, str>>, validator: impl Validator<S> + 'static) -> Self {
         self.validators.push((step.into(), Box::new(validator)));
         self
@@ -637,6 +638,19 @@ impl<'a> Steps<'a> {
 }
 
 impl<S, C: Children<S>> Wizard<S, C> {
+    /// Warns of each call that names a step `markup` has not, shown or hidden: its validator would never run.
+    fn warn_of_unknown_steps(&self, markup: &Markup) {
+        let validators = self.validators.iter().map(|(step, _)| ("validator", step));
+        let shown = self.shown_when.iter().map(|rule| ("show_when", &rule.step));
+        let enabled = self.enabled_when.iter().map(|rule| ("enable_when", &rule.step));
+        let own = self.own.iter().map(|(step, _)| ("button", step));
+        for (call, step) in validators.chain(shown).chain(enabled).chain(own) {
+            if markup.find(step).is_none() {
+                warn_unknown(markup.location(), call, step, "the wizard has no such step");
+            }
+        }
+    }
+
     /// The steps shown, in the order of the markup.
     fn steps<'a>(&'a self, among: &Steps<'_>, state: &S) -> Vec<Step<'a, S>> {
         among
@@ -888,6 +902,7 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for Wizard<S, C> {
                 ),
             ));
         }
+        self.warn_of_unknown_steps(markup);
         let steps = Steps::new(markup, Some(cx.path()));
         let texts = self.texts(&steps, state, cx)?;
         if !self.dialog {

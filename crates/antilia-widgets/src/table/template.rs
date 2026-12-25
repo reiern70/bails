@@ -110,15 +110,13 @@ impl Template {
     }
 
     /// The actions its elements send.
-    #[cfg(test)]
-    fn actions(&self) -> Vec<&str> {
+    pub(super) fn actions(&self) -> Vec<&str> {
         let mut found = Vec::new();
         collect_actions(&self.pieces, &mut found);
         found
     }
 }
 
-#[cfg(test)]
 fn collect_actions<'t>(pieces: &'t [Piece], found: &mut Vec<&'t str>) {
     for piece in pieces {
         if let Piece::Action(action) = piece {
