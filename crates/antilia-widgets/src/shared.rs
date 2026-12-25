@@ -1,7 +1,8 @@
-//! What the widgets share: a lens for the components of one, a component named by its handle, and whether a child is
-//! visible.
+//! What the widgets share: a lens for the components of one, a component named by its handle, whether a child is
+//! visible, and the warning about a name that means nothing.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use bails::handle::Address;
 use bails::{Component, ComponentPath, Error, ErrorKind, EventContext, Handle, Lens, RenderContext, Result};
@@ -82,5 +83,22 @@ pub(crate) fn visible<S>(component: &dyn Component<S>, at: Option<&ComponentPath
     match at.and_then(|at| at.child(id).ok()) {
         Some(path) => bails::configure::of(component, path.as_str(), state).is_visible(),
         None => component.is_visible(state),
+    }
+}
+
+/// A name warned about: where, by which call, and the name.
+type Warned = (&'static str, &'static str, String);
+
+/// The most names [`warn_unknown`] warns about: they may be made as the application runs.
+const MOST_WARNED: usize = 256;
+
+/// Logs that `call` of the widget whose HTML is at `location` names `name`, which `problem` says is nothing of it: a
+/// typo, or a name changed in one place alone (#1707). Each is logged once, not at each request.
+pub(crate) fn warn_unknown(location: &'static str, call: &'static str, name: &str, problem: &str) {
+    static WARNED: Mutex<Option<HashSet<Warned>>> = Mutex::new(None);
+    let mut warned = WARNED.lock().unwrap_or_else(PoisonError::into_inner);
+    let warned = warned.get_or_insert_default();
+    if warned.len() < MOST_WARNED && warned.insert((location, call, name.to_owned())) {
+        tracing::warn!("`{call}` names `{name}`, but {problem}, at {location}");
     }
 }
