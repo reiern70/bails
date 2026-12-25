@@ -605,12 +605,12 @@ where
         <T as Children<S>>::all_loadless()
     }
 
-    fn handleless() -> bool {
-        <T as Children<S>>::all_handleless()
-    }
-
     fn is_loadless(&self) -> bool {
         <T as Children<S>>::all_loadless()
+    }
+
+    fn handleless() -> bool {
+        <T as Children<S>>::all_handleless()
     }
 
     fn is_handleless(&self) -> bool {
@@ -743,12 +743,12 @@ where
         <T as Component<S>>::loadless()
     }
 
-    fn handleless() -> bool {
-        <T as Component<S>>::handleless()
-    }
-
     fn is_loadless(&self) -> bool {
         self.inner.is_loadless()
+    }
+
+    fn handleless() -> bool {
+        <T as Component<S>>::handleless()
     }
 
     fn is_handleless(&self) -> bool {
@@ -929,12 +929,12 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
         false
     }
 
-    fn handleless() -> bool {
-        false
-    }
-
     fn is_loadless(&self) -> bool {
         (**self).is_loadless()
+    }
+
+    fn handleless() -> bool {
+        false
     }
 
     fn is_handleless(&self) -> bool {

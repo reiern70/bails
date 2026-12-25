@@ -83,12 +83,12 @@ where
         <C as Children<S>>::all_loadless()
     }
 
-    fn handleless() -> bool {
-        <C as Children<S>>::all_handleless()
-    }
-
     fn is_loadless(&self) -> bool {
         <C as Children<S>>::all_loadless()
+    }
+
+    fn handleless() -> bool {
+        <C as Children<S>>::all_handleless()
     }
 
     fn is_handleless(&self) -> bool {
@@ -211,12 +211,12 @@ where
         <T as Children<S>>::all_loadless()
     }
 
-    fn handleless() -> bool {
-        <T as Children<S>>::all_handleless()
-    }
-
     fn is_loadless(&self) -> bool {
         <T as Children<S>>::all_loadless()
+    }
+
+    fn handleless() -> bool {
+        <T as Children<S>>::all_handleless()
     }
 
     fn is_handleless(&self) -> bool {
@@ -287,12 +287,12 @@ where
         <C as Children<S>>::all_loadless()
     }
 
-    fn handleless() -> bool {
-        <C as Children<S>>::all_handleless()
-    }
-
     fn is_loadless(&self) -> bool {
         <C as Children<S>>::all_loadless()
+    }
+
+    fn handleless() -> bool {
+        <C as Children<S>>::all_handleless()
     }
 
     fn is_handleless(&self) -> bool {

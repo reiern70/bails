@@ -246,12 +246,12 @@ where
         C::loadless()
     }
 
-    fn handleless() -> bool {
-        C::handleless()
-    }
-
     fn is_loadless(&self) -> bool {
         self.editor.is_loadless()
+    }
+
+    fn handleless() -> bool {
+        C::handleless()
     }
 
     fn is_handleless(&self) -> bool {

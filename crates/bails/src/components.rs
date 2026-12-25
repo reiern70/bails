@@ -153,11 +153,11 @@ where
         true
     }
 
-    fn handleless() -> bool {
+    fn is_loadless(&self) -> bool {
         true
     }
 
-    fn is_loadless(&self) -> bool {
+    fn handleless() -> bool {
         true
     }
 
@@ -296,11 +296,11 @@ where
         true
     }
 
-    fn handleless() -> bool {
+    fn is_loadless(&self) -> bool {
         true
     }
 
-    fn is_loadless(&self) -> bool {
+    fn handleless() -> bool {
         true
     }
 
@@ -362,12 +362,12 @@ impl<S, C: Children<S>> Component<S> for Container<C> {
         <C as Children<S>>::all_loadless()
     }
 
-    fn handleless() -> bool {
-        <C as Children<S>>::all_handleless()
-    }
-
     fn is_loadless(&self) -> bool {
         <C as Children<S>>::all_loadless()
+    }
+
+    fn handleless() -> bool {
+        <C as Children<S>>::all_handleless()
     }
 
     fn is_handleless(&self) -> bool {
@@ -467,12 +467,12 @@ where
         <C as Children<S>>::all_loadless()
     }
 
-    fn handleless() -> bool {
-        <C as Children<S>>::all_handleless()
-    }
-
     fn is_loadless(&self) -> bool {
         <C as Children<S>>::all_loadless()
+    }
+
+    fn handleless() -> bool {
+        <C as Children<S>>::all_handleless()
     }
 
     fn is_handleless(&self) -> bool {
@@ -725,12 +725,12 @@ impl<S, C: Children<S>> Component<S> for PageLink<S, C> {
         <C as Children<S>>::all_loadless()
     }
 
-    fn handleless() -> bool {
-        <C as Children<S>>::all_handleless()
-    }
-
     fn is_loadless(&self) -> bool {
         <C as Children<S>>::all_loadless()
+    }
+
+    fn handleless() -> bool {
+        <C as Children<S>>::all_handleless()
     }
 
     fn is_handleless(&self) -> bool {
@@ -840,12 +840,12 @@ where
         <C as Children<S>>::all_loadless()
     }
 
-    fn handleless() -> bool {
-        <C as Children<S>>::all_handleless()
-    }
-
     fn is_loadless(&self) -> bool {
         <C as Children<S>>::all_loadless()
+    }
+
+    fn handleless() -> bool {
+        <C as Children<S>>::all_handleless()
     }
 
     fn is_handleless(&self) -> bool {
@@ -3723,12 +3723,12 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool, const HANDLED: bool> Compon
         false
     }
 
-    fn handleless() -> bool {
-        !HANDLED && C::handleless()
-    }
-
     fn is_loadless(&self) -> bool {
         self.own.loaders.is_empty() && self.inner.is_loadless()
+    }
+
+    fn handleless() -> bool {
+        !HANDLED && C::handleless()
     }
 
     fn is_handleless(&self) -> bool {

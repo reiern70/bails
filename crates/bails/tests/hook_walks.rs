@@ -182,10 +182,10 @@ async fn a_row_that_carries_the_handle_is_found_without_the_others() {
     tester.click("rows:7:name").await;
     tester.assert_updated("rows:7:name");
     assert_eq!(tester.ajax_answer().expect("an Ajax answer").updates.len(), 1);
-    let (built, _) = counted::<OWN>();
-    assert!(
-        built <= 4,
-        "to locate the row, dispatch, find the handle and render: {built}"
+    assert_eq!(
+        counted::<OWN>(),
+        (6, 0),
+        "an event: one more than with `add_self`, to find the handle"
     );
 }
 

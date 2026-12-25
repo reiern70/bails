@@ -174,11 +174,11 @@ where
         true
     }
 
-    fn handleless() -> bool {
+    fn is_loadless(&self) -> bool {
         true
     }
 
-    fn is_loadless(&self) -> bool {
+    fn handleless() -> bool {
         true
     }
 
