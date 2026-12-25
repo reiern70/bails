@@ -494,7 +494,7 @@ async fn visit_crud(
 pub async fn crud_database() -> sqlx::SqlitePool {
     let pool = showcase::product::database().await;
     // The pool's one connection holds the database, so the pragma holds for as long as it.
-    sqlx::query(&format!("PRAGMA max_page_count = {CRUD_PAGES}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA max_page_count = {CRUD_PAGES}")))
         .execute(&pool)
         .await
         .expect("SQLite takes the pragma");

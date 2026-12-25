@@ -120,12 +120,12 @@ impl SchemaPool for PgPool {
 }
 
 async fn read_postgres(pool: &PgPool, options: &ReadOptions) -> Result<Database, ReadError> {
-    let schemas: Vec<String> = sqlx::query_scalar(&format!(
+    let schemas: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "select n.nspname::text from pg_namespace n \
          where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\\_%' \
          and (cardinality($1::text[]) = 0 or n.nspname = any($1)) and {} order by 1",
         not_of_an_extension("pg_namespace", "n.oid")
-    ))
+    )))
     .bind(&options.schemas)
     .fetch_all(pool)
     .await?;
@@ -146,14 +146,14 @@ async fn read_postgres(pool: &PgPool, options: &ReadOptions) -> Result<Database,
     let types = Types::read(&mut connection).await?;
     let enums = read_enums(&mut connection, &schemas).await?;
 
-    let rows: Vec<(i64, String, String, String, Option<String>)> = sqlx::query_as(&format!(
+    let rows: Vec<(i64, String, String, String, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "select c.oid::int8, n.nspname::text, c.relname::text, c.relkind::text, obj_description(c.oid, 'pg_class') \
          from pg_class c join pg_namespace n on n.oid = c.relnamespace \
          where c.relkind in ('r', 'p', 'v', 'm', 'f') and not c.relispartition and n.nspname = any($1) \
          and c.relname <> '_sqlx_migrations' and {} \
          order by n.nspname, c.relname",
         not_of_an_extension("pg_class", "c.oid")
-    ))
+    )))
     .bind(&schemas)
     .fetch_all(&mut *connection)
     .await?;
@@ -261,7 +261,7 @@ async fn read_postgres(pool: &PgPool, options: &ReadOptions) -> Result<Database,
         String,
         String,
     );
-    let constraints: Vec<ConstraintRow> = sqlx::query_as(&format!(
+    let constraints: Vec<ConstraintRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "select con.conrelid::int8, con.conname::text, con.contype::text, {}, fn.nspname::text, fc.relname::text, \
          {}, con.confdeltype::text, con.confupdtype::text, pg_get_constraintdef(con.oid) \
          from pg_constraint con left join pg_class fc on fc.oid = con.confrelid \
@@ -270,7 +270,7 @@ async fn read_postgres(pool: &PgPool, options: &ReadOptions) -> Result<Database,
          order by con.conrelid, con.conname",
         column_names("con.conkey", "con.conrelid", None),
         column_names("con.confkey", "con.confrelid", None),
-    ))
+    )))
     .bind(&oids)
     .fetch_all(&mut *connection)
     .await?;
@@ -302,12 +302,12 @@ async fn read_postgres(pool: &PgPool, options: &ReadOptions) -> Result<Database,
         }
     }
 
-    let uniques: Vec<(i64, String, Vec<String>)> = sqlx::query_as(&format!(
+    let uniques: Vec<(i64, String, Vec<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "select i.indrelid::int8, ic.relname::text, {} from pg_index i join pg_class ic on ic.oid = i.indexrelid \
          where i.indisunique and not i.indisprimary and i.indexprs is null and i.indpred is null \
          and i.indrelid = any($1::int8[]::oid[]) order by i.indrelid, ic.relname",
         column_names("i.indkey::int2[]", "i.indrelid", Some("i.indnkeyatts")),
-    ))
+    )))
     .bind(&oids)
     .fetch_all(&mut *connection)
     .await?;
@@ -336,14 +336,14 @@ fn action(code: &str) -> Action {
 }
 
 async fn read_enums(connection: &mut PgConnection, schemas: &[String]) -> Result<Vec<EnumType>, ReadError> {
-    let rows: Vec<(String, String, Vec<String>, Option<String>)> = sqlx::query_as(&format!(
+    let rows: Vec<(String, String, Vec<String>, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "select n.nspname::text, t.typname::text, \
          array(select e.enumlabel::text from pg_enum e where e.enumtypid = t.oid order by e.enumsortorder), \
          obj_description(t.oid, 'pg_type') \
          from pg_type t join pg_namespace n on n.oid = t.typnamespace \
          where t.typtype = 'e' and n.nspname = any($1) and {} order by n.nspname, t.typname",
         not_of_an_extension("pg_type", "t.oid")
-    ))
+    )))
     .bind(schemas)
     .fetch_all(&mut *connection)
     .await?;

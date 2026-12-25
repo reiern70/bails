@@ -22,8 +22,9 @@ mod sqlite;
 /// The folder of a project's migrations, as `sqlx migrate` names it.
 pub const FOLDER: &str = "migrations";
 
-/// The file of [`FOLDER`] that records the baseline as applied; without a `_`, it is no migration to sqlx.
-pub const MARK: &str = "mark-applied.sql";
+/// The file of [`FOLDER`] that records the baseline as applied, in a folder of its own, which sqlx does not read: among
+/// the migrations it takes a `.sql` that is not named as one for a mistake, and runs none (#1686).
+pub const MARK: &str = "baseline/mark-applied.sql";
 
 /// The description of the baseline's migration.
 const DESCRIPTION: &str = "baseline";
@@ -120,9 +121,10 @@ impl Baseline {
     /// When a file cannot be written.
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         let folder = dir.join(FOLDER);
-        fs::create_dir_all(&folder)?;
         for (name, content) in self.files() {
-            fs::write(folder.join(name), content)?;
+            let file = folder.join(name);
+            fs::create_dir_all(file.parent().unwrap_or(&folder))?;
+            fs::write(file, content)?;
         }
         Ok(())
     }
@@ -216,7 +218,8 @@ fn environment(url: &str) -> Result<BTreeMap<&'static str, String>, String> {
     }
     for (key, value) in url.query_pairs() {
         let variable = match &*key {
-            "host" | "hostaddr" => "PGHOST",
+            "host" => "PGHOST",
+            "hostaddr" => "PGHOSTADDR",
             "port" => "PGPORT",
             "user" => "PGUSER",
             "password" => "PGPASSWORD",
@@ -306,6 +309,9 @@ mod tests {
         let socket = environment("postgres://%2Frun%2Fpostgresql/shop").unwrap();
         assert_eq!(socket["PGHOST"], "/run/postgresql");
         assert_eq!(environment("postgres://[::1]/shop").unwrap()["PGHOST"], "::1");
+        // The address is the one connected to, and the host still the name TLS checks, as sqlx has them.
+        let both = environment("postgres://db.example/shop?hostaddr=10.0.0.7&sslmode=verify-full").unwrap();
+        assert_eq!((&*both["PGHOST"], &*both["PGHOSTADDR"]), ("db.example", "10.0.0.7"));
         assert!(environment("postgres://h/a%00b").is_err());
     }
 

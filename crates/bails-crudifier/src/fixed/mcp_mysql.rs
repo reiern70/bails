@@ -148,11 +148,11 @@ pub(super) async fn log(
     table: &Table,
     change: Change<'_>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "insert into {} (changed_at, changed_by, changed_table, changed_key, action, `before`, `after`) \
          values (concat(cast(utc_timestamp(6) as char), '+00'), ?, ?, ?, ?, ?, ?)",
         crate::audit::LOG
-    ))
+    )))
     .bind(format!("mcp:{role}"))
     // Quoted as the pages log it.
     .bind(table.sql.replace('`', "\""))
@@ -198,7 +198,7 @@ fn selected(table: &Table, most: Option<usize>) -> String {
 }
 
 /// Adds to `sql` the condition that keeps the record with `key`.
-fn of_key(sql: &mut QueryBuilder<'static, MySql>, key: &Values) {
+fn of_key(sql: &mut QueryBuilder<MySql>, key: &Values) {
     for (n, (column, text)) in key.iter().enumerate() {
         sql.push(if n == 0 { " where " } else { " and " });
         sql.push(format!("t.{} = ", column.sql));
@@ -207,7 +207,7 @@ fn of_key(sql: &mut QueryBuilder<'static, MySql>, key: &Values) {
 }
 
 /// Adds to `sql` the value `text` of `column`, to write.
-fn bind(sql: &mut QueryBuilder<'static, MySql>, column: &Column, text: &Option<String>) {
+fn bind(sql: &mut QueryBuilder<MySql>, column: &Column, text: &Option<String>) {
     let Some(text) = text else {
         sql.push("null");
         return;
@@ -233,7 +233,7 @@ fn bind(sql: &mut QueryBuilder<'static, MySql>, column: &Column, text: &Option<S
 
 /// Adds to `sql` the value `text` of `column`, to compare it with: a number as one of its type, for the server compares
 /// it with a text as an inexact one.
-fn compared(sql: &mut QueryBuilder<'static, MySql>, column: &Column, text: &Option<String>) {
+fn compared(sql: &mut QueryBuilder<MySql>, column: &Column, text: &Option<String>) {
     let number = match (&column.kind, column.cast) {
         (Kind::Decimal, _) => "decimal(65, 30)",
         (Kind::Float, "float") => "float",

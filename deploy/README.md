@@ -13,7 +13,7 @@ share one until #199. The album and the claims keep the files visitors send on a
 | File | What it does |
 |---|---|
 | `site/` | The binary, `bails-site`: the examples, each at its host, and their index; see its documentation, `cargo doc -p bails-site --open` |
-| `Dockerfile` | The binary built statically (musl) on Rust 1.88 and Alpine, on an empty image (`scratch`): 15 MB, nothing else in it but the empty folder `/data` of the files |
+| `Dockerfile` | The binary built statically (musl) on Rust 1.94 and Alpine, on an empty image (`scratch`): 15 MB, nothing else in it but the empty folder `/data` of the files |
 | `Dockerfile.dockerignore` | Only the workspace's crates, examples, the site and the docs go to the build, never `.env` or a target |
 | `compose.yaml` | The project `bails` in `/opt/bails`: one container, read-only, without capabilities, 128 MB and no swap, on the network `caddy-sites` alone, named `bails-examples` there, publishing no port; the volume `files` at `/data` for the album's and the claims' files |
 | `bails.caddy` | The site blocks Caddy imports: the hosts, Advanced Widgets' security headers (`import common`), bodies up to 1 MB, 34 MiB for the album and the claims, compression, no access log |
@@ -26,7 +26,7 @@ instance, with its 2 GB, never compiles, and pulls nothing for Bails. The builde
 tag kept to be read; to move it, look its digest up and replace it:
 
 ```sh
-docker buildx imagetools inspect rust:1.88-alpine | grep -m1 Digest
+docker buildx imagetools inspect rust:1.94-alpine | grep -m1 Digest
 ```
 
 ## The owner's steps

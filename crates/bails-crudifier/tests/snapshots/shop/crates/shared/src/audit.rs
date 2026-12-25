@@ -26,7 +26,7 @@ pub fn records(pool: PgPool) -> Records {
 ///
 /// When the database refuses.
 pub async fn create(pool: &PgPool) -> Result<(), sqlx::Error> {
-    sqlx::query(&audit_log_table::<bails_sqlx::Postgres>(LOG))
+    sqlx::query(sqlx::AssertSqlSafe(audit_log_table::<bails_sqlx::Postgres>(LOG)))
         .execute(pool)
         .await?;
     Ok(())

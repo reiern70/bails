@@ -308,9 +308,12 @@ async fn the_baseline_is_written() {
     );
     migrator.run(&new).await.expect("it is recorded");
 
-    let mark = fs::read_to_string(out.join("migrations/mark-applied.sql")).unwrap();
+    let mark = fs::read_to_string(out.join("migrations/baseline/mark-applied.sql")).unwrap();
     for _ in 0..2 {
-        sqlx::raw_sql(&mark).execute(&pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(mark.as_str()))
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     migrator.run(&pool).await.expect("the baseline is taken as applied");
     fs::remove_dir_all(&out).unwrap();

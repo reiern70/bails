@@ -16,7 +16,8 @@ default = ["font-awesome"]
 font-awesome = []
 # The rich text cleaned by ammonia, in place of the crate's own sanitizer.
 ammonia = ["dep:ammonia"]
-# The saved views of CRUD panels in a table of the application's database, through bails-sqlx (#903).
+# The saved views of CRUD panels in a table of the application's database, through bails-sqlx (#903). With it the
+# crate needs the Rust bails-sqlx does, 1.94, in place of its own minimum (#1686).
 sqlx = ["dep:bails-sqlx"]
 # LanguageTool asked by the proofreader over HTTP or HTTPS (#570, #1232).
 languagetool = [
@@ -60,7 +61,6 @@ tokio-rustls = { workspace = true, optional = true }
 web_atoms.workspace = true
 
 [dev-dependencies]
-bails-sqlx = { workspace = true, features = ["sqlite"] }
 bails-test.workspace = true
 chrono-tz.workspace = true
 http-body-util.workspace = true
@@ -71,9 +71,11 @@ tokio-rustls.workspace = true
 tower-service.workspace = true
 zip.workspace = true
 
+# bails-sqlx is no development dependency, whose Rust every test of the crate would need: the driver is turned on with
+# `--features sqlx,bails-sqlx/sqlite`.
 [[test]]
 name = "crud_views_sql"
-required-features = ["sqlx"]
+required-features = ["sqlx", "bails-sqlx/sqlite"]
 
 [lints]
 workspace = true

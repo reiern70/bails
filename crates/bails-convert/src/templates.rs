@@ -184,9 +184,26 @@ pub(crate) fn refused(html: &str, label: &str) -> Option<Note> {
         Note {
             line,
             column,
-            message: e.message,
+            message: match by_hand(&e.message) {
+                Some(does) => format!("{}: {does}", e.message),
+                None => e.message,
+            },
         }
     })
+}
+
+/// What to do about a mistake that Wicket's own markup makes, which the `message` of `#[template]` does not say.
+fn by_hand(message: &str) -> Option<&'static str> {
+    if message.starts_with("<bails:child/> cannot be inside an element with a bails:id") {
+        Some(
+            "take that bails:id off when the element only groups, or move the element, with its component, into each \
+             template that extends this one",
+        )
+    } else if message.starts_with("a template holds a <bails:panel> or a <bails:extend>, not both") {
+        Some("keep the one whose markup the component shows, and take the tags of the other out")
+    } else {
+        None
+    }
 }
 
 impl Templates {
