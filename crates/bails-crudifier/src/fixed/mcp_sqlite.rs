@@ -193,7 +193,7 @@ fn selected(table: &Table, most: Option<usize>) -> String {
 
 /// Adds to `sql` the condition that keeps the record of `table` with `key`: a date or a time is the one the column holds
 /// as the text given, whatever its form, else the one written as the pages write it.
-fn of_key(sql: &mut QueryBuilder<'static, Sqlite>, table: &Table, key: &Values) -> Result<(), sqlx::Error> {
+fn of_key(sql: &mut QueryBuilder<Sqlite>, table: &Table, key: &Values) -> Result<(), sqlx::Error> {
     for (n, (column, text)) in key.iter().enumerate() {
         sql.push(if n == 0 { " where " } else { " and " });
         sql.push(format!("t.{} = ", column.sql));
@@ -215,11 +215,7 @@ fn of_key(sql: &mut QueryBuilder<'static, Sqlite>, table: &Table, key: &Values) 
 
 /// Adds to `sql` the value `text` of `column`, written as the pages write it; SQLite would take any, so one that is
 /// not of the column's kind is refused here.
-fn bind(
-    sql: &mut QueryBuilder<'static, Sqlite>,
-    column: &Column,
-    text: &Option<String>,
-) -> Result<(), sqlx::Error> {
+fn bind(sql: &mut QueryBuilder<Sqlite>, column: &Column, text: &Option<String>) -> Result<(), sqlx::Error> {
     let Some(text) = text else {
         sql.push("null");
         return Ok(());
@@ -257,11 +253,7 @@ fn counted(column: &Column) -> Option<Counted> {
 }
 
 /// Adds `value` of `column` to `sql`, as the number that counts it if the column holds such.
-fn dated<'s, T>(
-    sql: &'s mut QueryBuilder<'static, Sqlite>,
-    column: &Column,
-    value: T,
-) -> &'s mut QueryBuilder<'static, Sqlite>
+fn dated<'s, T>(sql: &'s mut QueryBuilder<Sqlite>, column: &Column, value: T) -> &'s mut QueryBuilder<Sqlite>
 where
     T: Dated + sqlx::Encode<'static, Sqlite> + sqlx::Type<Sqlite> + 'static,
 {
