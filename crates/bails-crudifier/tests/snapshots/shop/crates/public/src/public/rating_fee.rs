@@ -86,6 +86,7 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .permits(|write| shop_admin_shared::access::permits("public.rating_fee", write))
+            .views(shop_admin_shared::views::of("/public/rating_fee", "public.rating_fee"))
             .key_fields(["rating"])
             .json_rows(|rows| rows)
             .table(|table| {

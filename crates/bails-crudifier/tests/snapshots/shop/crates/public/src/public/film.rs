@@ -90,6 +90,7 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .permits(|write| shop_admin_shared::access::permits("public.film", write))
+            .views(shop_admin_shared::views::of("/public/film", "public.film"))
             .row_action("sales-rental-film_id", antilia_widgets::font_awesome::LIST, |_, record: &Film, cx| {
                 if let Some(key) = record.id() {
                     shop_admin_shared::pages::open("/sales/rental/film_id", &key, cx);
@@ -304,6 +305,7 @@ pub mod by_language_id {
                 })
                 .rows_per_page(PER_PAGE)
                 .permits(|write| shop_admin_shared::access::permits("public.film", write))
+                .views(shop_admin_shared::views::of("/public/film/language_id", "public.film"))
                 .detail_of(shop_admin_shared::public::language::RECORDS, |page: &Loaded<State, Shown>| master(page))
                 .on_new(|page: &Loaded<State, Shown>, record: &mut Film| {
                     record.language_id = master(page).map(|key| Reference::new(key, master_label(page)));

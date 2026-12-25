@@ -5,7 +5,7 @@
 use std::fmt;
 
 use crate::model::{Column, Database, Relation, RelationKind};
-use crate::plan::AUDIT_LOG;
+use crate::plan::is_own;
 use crate::reader::SchemaPool;
 
 /// The file of the project that keeps the schema it was written from.
@@ -60,11 +60,11 @@ impl fmt::Display for Drift {
 }
 
 /// What changed from the schema `snapshot` to `live`: tables and views new, gone and changed, in the order of their
-/// schemas and names. Comments, and the names of keys and constraints, do not count; the audit log of the
-/// application is its own.
+/// schemas and names. Comments, and the names of keys and constraints, do not count; the tables the
+/// application creates for itself are its own.
 pub fn drift(snapshot: &Database, live: &Database) -> Vec<Drift> {
     let mut drifts = Vec::new();
-    let ours = |r: &&Relation| r.name != AUDIT_LOG;
+    let ours = |r: &&Relation| !is_own(r);
     for was in snapshot.relations.iter().filter(ours) {
         let change = match live.relation(&was.schema, &was.name) {
             None => Change::Gone,
@@ -182,6 +182,7 @@ pub async fn check<P: SchemaPool>(pool: &P, snapshot: &str) -> Result<Vec<Drift>
 mod tests {
     use super::*;
     use crate::model::{DataType, EnumType, ForeignKey, Key, TypeKind};
+    use crate::plan::{AUDIT_LOG, SAVED_VIEWS};
 
     fn column(name: &str, sql: &str) -> Column {
         Column {
@@ -275,7 +276,9 @@ mod tests {
         film.foreign_keys.clear();
         live.enums[0].labels.push("PG".to_owned());
         live.relations.push(table("actor", vec![column("id", "int4")]));
-        live.relations.push(table(AUDIT_LOG, vec![column("id", "int8")]));
+        for own in [AUDIT_LOG, SAVED_VIEWS] {
+            live.relations.push(table(own, vec![column("id", "int8")]));
+        }
 
         let drifts = drift(&shop(), &live);
         let shown: Vec<String> = drifts.iter().map(ToString::to_string).collect();

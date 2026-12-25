@@ -46,7 +46,7 @@ fn large(mut database: Database, bails: &str) -> (Database, WriteOptions) {
 }
 
 /// A project written before #1512 stays one crate: CI writes it into the folder `BAILS_CRUDIFIER_ONE_CRATE` names, and
-/// checks that it compiles.
+/// checks that it compiles, here without saved views.
 #[tokio::test]
 #[ignore = "needs BAILS_CRUDIFIER_PG_URL, or the feature containers"]
 async fn it_writes_the_shop_s_project_as_one_crate() {
@@ -54,6 +54,7 @@ async fn it_writes_the_shop_s_project_as_one_crate() {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let (database, mut options) = large(database, &repository.canonicalize().unwrap().to_string_lossy());
     options.crates = None;
+    options.views = false;
     let project = write(&database, &plan(&database), &options);
     assert!(!project.files.keys().any(|path| path.starts_with("crates/")));
     assert!(project.files["src/sales/rental.rs"].contains("pub struct Rental {"));

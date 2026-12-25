@@ -86,6 +86,7 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .permits(|write| shop_admin_shared::access::permits("public.language", write))
+            .views(shop_admin_shared::views::of("/public/language", "public.language"))
             .row_action("public-film-language_id", antilia_widgets::font_awesome::LIST, |_, record: &Language, cx| {
                 if let Some(key) = record.id() {
                     shop_admin_shared::pages::open("/public/film/language_id", &key, cx);

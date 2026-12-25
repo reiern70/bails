@@ -61,6 +61,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .views(shop_admin_shared::views::of("/public/film_list", "public.film_list"))
             .json_rows(|rows| rows)
             .table(|table| {
                 table

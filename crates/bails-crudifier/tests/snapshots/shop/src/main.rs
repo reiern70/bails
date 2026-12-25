@@ -1,7 +1,7 @@
 //! Serves the admin application at `BAILS_ADDR`, `127.0.0.1:3000` by default, on the database `DATABASE_URL`, to the
-//! users of `BAILS_ADMIN_USERS` with the roles of `admin.toml`; it creates the audit log unless it is there, and warns
-//! of the tables changed since `schema.json`, which get no pages. `BAILS_MODE=production` shows no details of an error
-//! and answers requests from anywhere, behind a proxy that serves HTTPS; `BAILS_HOST` is then the host the browsers use
+//! users of `BAILS_ADMIN_USERS` with the roles of `admin.toml`; it creates the audit log and the table of the saved views unless they are
+//! there, and warns of the tables changed since `schema.json`, which get no pages. `BAILS_MODE=production` shows no
+//! details of an error and answers requests from anywhere, behind a proxy that serves HTTPS; `BAILS_HOST` is then the host the browsers use
 //! and `BAILS_PROXIES` the proxy's address, so that wrong passwords count for who sent them and not for the proxy.
 
 use std::net::{IpAddr, SocketAddr};
@@ -16,6 +16,7 @@ async fn main() -> std::io::Result<()> {
     let pool = shop_admin::connect(&url).map_err(std::io::Error::other)?;
     let rights = shop_admin::access::Rights::from_env(include_str!("../admin.toml")).map_err(std::io::Error::other)?;
     shop_admin::audit::create(&pool).await.map_err(std::io::Error::other)?;
+    shop_admin::views::create(&pool).await.map_err(std::io::Error::other)?;
     let drift = shop_admin::drift(&pool).await.map_err(std::io::Error::other)?;
     for change in &drift {
         eprintln!("warning: {change}");

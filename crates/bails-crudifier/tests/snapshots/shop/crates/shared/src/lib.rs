@@ -8,6 +8,7 @@ pub mod layout;
 pub mod pages;
 pub mod shown;
 pub mod sign_in;
+pub mod views;
 pub mod public;
 pub mod sales;
 
@@ -23,12 +24,13 @@ pub fn reference<K: std::fmt::Display>(key: Option<K>, label: Option<String>) ->
     })
 }
 
-/// `app` with the pages of no table, and the records of the audit log in the database of `pool`.
+/// `app` with the pages of no table, and what they and the lists keep in the database of `pool`.
 pub fn mount(app: bails::AppBuilder, pool: &sqlx::PgPool) -> bails::AppBuilder {
     app.mount::<home::Page>("/")
         .mount::<sign_in::Page>("/sign-in")
         .mount::<audit::Page>("/audit")
         .extension(audit::records(pool.clone()))
+        .extension(views::Views::new(pool.clone()))
 }
 
 /// The session's data: the user signed in and their role; their time zone, the clock the moments are written on, by its

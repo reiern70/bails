@@ -109,6 +109,7 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .permits(|write| shop_admin_shared::access::permits("sales.rental", write))
+            .views(shop_admin_shared::views::of("/sales/rental", "sales.rental"))
             .table(|table| {
                 table.action("film_id", |_, record: &Rental, cx| {
                     if let Some(to) = &record.film_id {
@@ -358,6 +359,7 @@ pub mod by_film_id {
                 })
                 .rows_per_page(PER_PAGE)
                 .permits(|write| shop_admin_shared::access::permits("sales.rental", write))
+                .views(shop_admin_shared::views::of("/sales/rental/film_id", "sales.rental"))
                 .detail_of(shop_admin_shared::public::film::RECORDS, |page: &Loaded<State, Shown>| master(page))
                 .on_new(|page: &Loaded<State, Shown>, record: &mut Rental| {
                     record.film_id = master(page).map(|key| Reference::new(key, master_label(page)));

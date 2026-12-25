@@ -5,13 +5,14 @@ use std::time::Instant;
 
 use bails_test::{StatusCode, Tester};
 use sample_admin::access::Rights;
-use sample_admin::{TABLES, audit, builder, connect, drift, home, sign_in};
+use sample_admin::{TABLES, audit, builder, connect, drift, home, sign_in, views};
 
 #[tokio::test]
 async fn every_page_opens() {
     let url = std::env::var("DATABASE_URL").expect("DATABASE_URL names the sample's database");
     let pool = connect(&url).unwrap();
     audit::create(&pool).await.unwrap();
+    views::create(&pool).await.unwrap();
     let changed = drift(&pool).await.unwrap();
     assert!(changed.is_empty(), "{changed:?}");
     let rights = Rights::new(include_str!("../admin.toml"), "demo:admin:demo").unwrap();

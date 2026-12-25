@@ -335,6 +335,13 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   `texts/<language>/menu.ftl`: `MENU` holds their keys. A page says the comment of its table under its title, and its form
   that of each column under its field, the first 300 characters. `cargo bails admin --update` adds the files, and merges
   what a new column adds with what was translated.
+- **The lists of a generated application have saved views (#1766).** A user saves how a list is searched, filtered and
+  sorted, and its columns, under a name, for themselves or shared with whoever may read the table: `Crud::views`, kept by
+  `SqlViewStore` in the table `bails_view`, which the application creates when it starts, and which the generator and the
+  drift check leave out as they do `bails_audit`. `cargo bails admin --no-views` writes an application without them;
+  `--update` adds them to one written before, or takes them out with `--no-views`. `bails_sqlx::views::saved_view_table`
+  creates its table unless it is there. In `antilia-widgets`, a view another user shares names the row a filter refers to
+  by its key, not by the label its owner saw.
 
 ## 0.1.0 (2026-12-23)
 

@@ -42,6 +42,8 @@ Options:
                            or bootstrap-dark [default: browser]
       --mcp                Give the application an MCP server too, at /mcp, whose tools read the tables for agents with
                            the token of a role, and write them when it is told to; with --update, add it
+      --no-views           Let users save no views of the lists, for a database in which the application may not create
+                           the table bails_view that keeps them; with --update, take them out
       --check              Write nothing: compare the database with the schema.json of the project in --out, and
                            fail when a table or a view changed, is gone or is new
       --update             Write the project in --out anew from the database, of the schemas and with the options
@@ -121,6 +123,7 @@ where
     let mut with_migrations = false;
     let mut mcp = false;
     let mut crates = false;
+    let mut views = true;
     while let Some(arg) = args.next() {
         let (flag, inline) = match arg.split_once('=') {
             Some((flag, value)) if flag.starts_with("--") => (flag.to_owned(), Some(value.to_owned())),
@@ -143,6 +146,10 @@ where
         }
         if flag == "--crates" && inline.is_none() {
             crates = true;
+            continue;
+        }
+        if flag == "--no-views" && inline.is_none() {
+            views = false;
             continue;
         }
         if flag == "--mcp" && inline.is_none() {
@@ -221,6 +228,7 @@ where
             bails,
             theme,
             mcp,
+            views,
             ..WriteOptions::default()
         },
         check,
@@ -439,6 +447,7 @@ fn notes(project: &Project) -> Vec<String> {
 pub async fn update(admin: &Admin) -> Result<(Updated, Vec<String>), String> {
     let mut options = update::options(&admin.out)?;
     options.mcp |= admin.options.mcp;
+    options.views &= admin.options.views;
     if admin.crates {
         options.crates.get_or_insert_default();
     }
@@ -624,6 +633,8 @@ mod tests {
         assert!(admin("admin --mcp --from postgres://h/db").options.mcp);
         assert!(admin("admin --update --mcp --from postgres://h/db").options.mcp);
         assert!(!admin("admin --from postgres://h/db").options.mcp);
+        assert!(admin("admin --from postgres://h/db").options.views);
+        assert!(!admin("admin --no-views --from postgres://h/db").options.views);
     }
 
     #[test]
