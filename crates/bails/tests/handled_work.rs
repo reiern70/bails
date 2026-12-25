@@ -90,7 +90,7 @@ impl Page for WorkPage {
                 redraw: call(CHART),
                 rows_too: Link::new(move |_: &mut Work, cx| {
                     cx.add_inside(&items, "rows:2:row");
-                    cx.add_inside("main:items", "rows:1:row");
+                    cx.add_path_inside("main:items", "rows:1:row");
                     cx.call_on("main:plain", "redraw", |id| vec![json!(id)]);
                     cx.call_on_inside(&items, "rows:1:row", "redraw", |id| vec![json!(id)]);
                     cx.call_on_inside("main:items", "rows:2:row", "redraw", |id| vec![json!(id)]);

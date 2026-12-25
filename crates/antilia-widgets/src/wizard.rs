@@ -868,7 +868,7 @@ fn above(path: &ComponentPath, up: usize) -> Option<ComponentPath> {
 /// around it, the dialog.
 fn add(cx: &mut EventContext<'_>, form: &ComponentPath, dialog: bool) {
     if let Some(path) = above(form, if dialog { 2 } else { 1 }) {
-        cx.add(&path);
+        cx.add_path(&path);
     }
 }
 
@@ -1144,7 +1144,7 @@ impl<S, C: Children<S>> FormHandler<S> for WizardForm<'_, S, C> {
     /// Updates the wizard, with the messages and the input refused.
     fn refuse<'a>(&'a self, _state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         if let Some(wizard) = cx.path().parent() {
-            cx.add(&wizard);
+            cx.add_path(&wizard);
         }
         Box::pin(std::future::ready(()))
     }

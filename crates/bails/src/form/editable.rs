@@ -293,15 +293,15 @@ where
         match event.name() {
             "click" if !open => {
                 self.open.write(state, true);
-                cx.add(&own);
+                cx.add_self();
                 cx.focus(&own);
             }
             CANCEL_EVENT => {
                 self.open.write(state, false);
-                cx.add(&own);
+                cx.add_self();
             }
             // A save sent again, once the first closed the editor, changes nothing.
-            SAVE_EVENT if !open => cx.add(&own),
+            SAVE_EVENT if !open => cx.add_self(),
             SAVE_EVENT => {
                 return Box::pin(async move {
                     let Some(FormPart::Field(field)) = self.editor.form_part() else {
@@ -311,7 +311,7 @@ where
                         ));
                     };
                     let saved = update_field(&self.editor, field, event, state, cx).await?;
-                    cx.add(&own);
+                    cx.add_self();
                     if saved {
                         self.open.write(state, false);
                     }

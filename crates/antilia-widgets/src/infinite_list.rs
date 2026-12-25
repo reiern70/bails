@@ -788,7 +788,7 @@ where
                         None,
                     );
                 }
-                cx.add_inside(path, END_SEGMENT);
+                cx.add_path_inside(path, END_SEGMENT);
                 cx.call_on(path, FIT_CALL, |id| vec![json!({ "id": id })]);
                 return Ok(());
             }
@@ -801,7 +801,7 @@ where
             if adds {
                 add_after(cx, path.as_str(), ENTRIES_SEGMENT, ADDED_CALL);
             } else {
-                cx.add(path);
+                cx.add_path(path);
             }
             return Ok(());
         }
@@ -834,7 +834,7 @@ where
                 if let Some(not_found) = &self.not_found {
                     not_found(state, &action, &key, cx);
                 }
-                cx.add(path);
+                cx.add_path(path);
             }
         }
         Ok(())
@@ -999,7 +999,7 @@ where
             Some(topic) if event.name() == PUSH_EVENT => self.on_push(event, topic, state, cx),
             _ if event.name() == TIMER_EVENT && self.poll.is_some() => {
                 cx.keep_page();
-                cx.add_self();
+                cx.add_path(path);
                 Ok(())
             }
             _ => self.handle(event, &path, state, cx),

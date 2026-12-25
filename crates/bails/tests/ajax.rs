@@ -171,7 +171,7 @@ impl Page for BoardPage {
                 cx.add(&FOUND);
             }),
             found: Label::new(|board: &Board| format!("Looking for {:?}", board.query)).handle(FOUND),
-            broken: Link::new(|board: &mut Board, cx| cx.add(&board.broken)),
+            broken: Link::new(|board: &mut Board, cx| cx.add_path(&board.broken)),
         })
     }
 }

@@ -98,7 +98,7 @@ impl Component<Counter> for Increment {
             if event.name() == "click" {
                 let count = CountLens.get(state).copied().unwrap_or_default();
                 CountLens.set(state, count + 1);
-                cx.add(ComponentPath::parse("count").expect("a valid path"));
+                cx.add_beside("count");
                 let _: String = cx.text("incremented")?;
             }
             Ok(())
