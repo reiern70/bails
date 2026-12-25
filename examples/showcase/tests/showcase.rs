@@ -20,12 +20,12 @@ use serde::{Deserialize, Serialize};
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
     AddressBookPage, AskingInDevelopment, AutocompletePage, BeanGridPage, ButtonsPage, CodeEditorPage, DatePickerPage,
-    DesktopPage, DoubleSubmitPage, DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage,
-    LANGUAGES, LabelsPage, LazyPanelPage, LinksPage, LinksWindowPage, ListsPage, LoggedOutPage, LooksPage, LooksParams,
-    MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, NotificationsParams, PalettePage, PanelsPage,
-    PartialUpdatesPage, Place, PopoversPage, ProgressBarPage, Protections, ResizablePage, ResumableUploadPage,
-    RichTextEditorPage, ScrollbarPage, SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, TreePage, UploadPage,
-    ValidationPage, WizardPage, app, app_keeping_uploads, texts,
+    DesktopPage, DoubleSubmitPage, DownloadsPage, DropdownPage, FieldsPage, FormsPage, HomePage, JsonGridPage,
+    JsonListPage, LANGUAGES, LabelsPage, LazyPanelPage, LinksPage, LinksWindowPage, ListsPage, LoggedOutPage,
+    LooksPage, LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, NotificationsParams,
+    PalettePage, PanelsPage, PartialUpdatesPage, Place, PopoversPage, ProgressBarPage, Protections, ResizablePage,
+    ResumableUploadPage, RichTextEditorPage, ScrollbarPage, SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage,
+    TreePage, UploadPage, ValidationPage, WizardPage, app, app_keeping_uploads, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -245,6 +245,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "labels",
             "links",
             "forms",
+            "fields",
             "validation",
             "lists",
             "panels",
@@ -282,7 +283,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "42")
+        .assert_text("demo_count", "43")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -603,7 +604,7 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
     let mut tester = showcase();
     tester.start::<ValidationPage>(()).await;
     tester
-        .assert_attribute("previous", "href", "/forms")
+        .assert_attribute("previous", "href", "/fields")
         .assert_attribute("next", "href", "/lists");
     let mut tester = showcase();
     tester.start::<PartialUpdatesPage>(()).await;
@@ -3487,6 +3488,93 @@ async fn a_form_is_posted_without_javascript_in_the_locale_of_the_page() {
     tester
         .assert_text("saved:values:saved_budget", "3000,50 €")
         .assert_text("saved:values:saved_country", "Reino Unido");
+}
+
+#[tokio::test]
+async fn the_lists_the_groups_the_mask_and_the_panel_write_their_values_with_and_without_javascript() {
+    for javascript in [true, false] {
+        let mut tester = showcase();
+        tester.set_javascript(javascript);
+        tester.start::<FieldsPage>(()).await;
+        tester
+            .assert_value("form:destination", "")
+            .assert_value("form:phone", "(555) 123-4567")
+            .assert_value("form:budget:amount", "900")
+            .assert_value("form:seat", "window")
+            .assert_attribute("form:seat", "size", "4")
+            .assert_values("form:meals", &["breakfast"])
+            .assert_attribute("form:flight:flights:101:pick", "checked", "")
+            .assert_disabled("form:flight:flights:303:pick")
+            .assert_text("form:flight:flights:303:full", "full")
+            .assert_invisible("form:flight:flights:101:full")
+            .assert_disabled("form:extras:all")
+            .assert_contains("<optgroup label=\"Europe\">")
+            .assert_visible("saved:nothing");
+
+        tester
+            .form("form")
+            .fill("phone", "555-12")
+            .fill("budget:amount", "")
+            .submit_with("save")
+            .await;
+        tester
+            .assert_attribute("form:phone", "aria-invalid", "true")
+            .assert_value("form:phone", "555-12")
+            .assert_attribute("form:budget:amount", "aria-invalid", "true")
+            .assert_visible("saved:nothing");
+
+        tester
+            .form("form")
+            .select("destination", "PA")
+            .fill("phone", "5559876543")
+            .fill("budget:amount", "1200")
+            .select("budget:currency", "USD")
+            .select("seat", "aisle")
+            .select_many("meals", &["lunch", "dinner"])
+            .check("flight:flights:202:pick", true)
+            .check("extras:offers:luggage:pick", false)
+            .check("extras:offers:insurance:pick", true)
+            .check("extras:offers:lounge:pick", true)
+            .submit_with("save")
+            .await;
+        tester
+            .assert_value("form:phone", "(555) 987-6543")
+            .assert_text("saved:values:saved_destination", "Panama")
+            .assert_text("saved:values:saved_phone", "5559876543")
+            .assert_text("saved:values:saved_budget", "1,200 USD")
+            .assert_text("saved:values:saved_seat", "Aisle")
+            .assert_text("saved:values:saved_meals", "Lunch, Dinner")
+            .assert_text("saved:values:saved_flight", "BW 202")
+            .assert_text("saved:values:saved_extras", "Insurance, Lounge");
+
+        tester.form("form").submit_with("reset").await;
+        tester
+            .assert_value("form:phone", "(555) 123-4567")
+            .assert_visible("saved:nothing");
+    }
+}
+
+#[tokio::test]
+async fn a_label_edited_in_place_keeps_a_refused_input_and_shows_what_the_server_has() {
+    let mut tester = showcase();
+    tester.start::<FieldsPage>(()).await;
+    tester
+        .assert_text("title", "Summer holidays")
+        .assert_text("notes", "Add notes")
+        .assert_text("held:held_notes", "none");
+    let name = |tester: &Tester, path: &str| tester.element(path).expect("it is shown").name().to_owned();
+    assert_eq!(name(&tester, "title"), "button");
+
+    tester.click("title").await;
+    assert_eq!(name(&tester, "title"), "input");
+    tester.fire_with("title", "save", &[("title", " ")]).await;
+    tester.assert_attribute("title", "aria-invalid", "true");
+    assert!(notifications(&tester).contains("Trip"), "{}", notifications(&tester));
+    tester.fire_with("title", "save", &[("title", "Winter holidays")]).await;
+    tester
+        .assert_updated("held")
+        .assert_text("title", "Winter holidays")
+        .assert_text("held:held_title", "Winter holidays");
 }
 
 #[tokio::test]
