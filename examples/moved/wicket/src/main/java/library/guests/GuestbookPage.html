@@ -1,0 +1,21 @@
+<wicket:extend>
+    <div wicket:id="book">
+        <p wicket:id="empty">Nobody wrote yet.</p>
+        <blockquote wicket:id="entries">
+            <p wicket:id="message">I found the book I looked for.</p>
+            <footer><cite wicket:id="name">Ana</cite>, <span wicket:id="day">12/24/26</span></footer>
+        </blockquote>
+    </div>
+    <h2><wicket:message key="write">Write too</wicket:message></h2>
+    <form wicket:id="form">
+        <p>
+            <label wicket:for="name"><wicket:label key="name"/></label>
+            <input type="text" wicket:id="name">
+        </p>
+        <p>
+            <label wicket:for="message"><wicket:label key="message"/></label>
+            <textarea wicket:id="message" rows="4" cols="50" wicket:message="placeholder:hint"></textarea>
+        </p>
+        <p><button wicket:id="sign"><wicket:message key="sign">Sign</wicket:message></button></p>
+    </form>
+</wicket:extend>

@@ -1,0 +1,37 @@
+<wicket:extend>
+    <form wicket:id="form">
+        <p>
+            <label wicket:for="name"><wicket:label key="name"/></label>
+            <input type="text" wicket:id="name">
+        </p>
+        <p>
+            <label wicket:for="email"><wicket:label key="email"/></label>
+            <input type="email" wicket:id="email">
+        </p>
+        <p>
+            <label wicket:for="age"><wicket:label key="age"/></label>
+            <input type="number" wicket:id="age">
+        </p>
+        <p>
+            <label wicket:for="start"><wicket:label key="start"/></label>
+            <input type="date" wicket:id="start">
+        </p>
+        <p>
+            <label wicket:for="branch"><wicket:label key="branch"/></label>
+            <select wicket:id="branch"></select>
+        </p>
+        <fieldset>
+            <legend><wicket:message key="card">Your card</wicket:message></legend>
+            <div wicket:id="card"></div>
+        </fieldset>
+        <p>
+            <input type="checkbox" wicket:id="newsletter">
+            <label wicket:for="newsletter"><wicket:label key="newsletter"/></label>
+        </p>
+        <p>
+            <label wicket:for="about"><wicket:label key="about"/></label>
+            <textarea wicket:id="about" rows="3" cols="50"></textarea>
+        </p>
+        <p><button wicket:id="join"><wicket:message key="join">Join</wicket:message></button></p>
+    </form>
+</wicket:extend>

@@ -285,16 +285,9 @@ impl GridOptions {
         cx: &PageContext<'_>,
     ) -> Result<Option<TableData<User>>> {
         let records = UserRecords::shared();
-        if self.infinite {
-            // The panel reads its rows a page at a time, so the reading of the table answers, which leaves the
-            // panel's search to `load`.
-            let table = format!("{path}:table");
-            return self
-                .reading()
-                .load_for_event(&records, users.table(), &table, target, cx)
-                .await;
-        }
-        users.rows_for_event(&records, PER_PAGE, path, target, cx).await
+        users
+            .rows_for_event_with(&records, &self.reading(), path, target, cx)
+            .await
     }
 
     /// The body's height, if it has one of its own.

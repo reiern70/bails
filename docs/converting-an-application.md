@@ -18,7 +18,8 @@ behind one address while the pages move.
 9. [A page with a form](#9-a-page-with-a-form)
 10. [The application class](#10-the-application-class)
 11. [The tests](#11-the-tests)
-12. [Checklist for each page](#checklist-for-each-page)
+12. [A whole application, and what it took](#12-a-whole-application-and-what-it-took)
+13. [Checklist for each page](#checklist-for-each-page)
 
 What Bails has a tool for is steps 3 to 5: the templates, the texts and a skeleton of each page. The rest, from step 6
 on, is what you write into the skeletons.
@@ -340,6 +341,7 @@ What the command cannot tell, it says, with the file, line and column, and never
 | nothing creates `total`, with its id written as a string | Find where Java creates it: the id is in a constant, or a method of another class adds it |
 | the `DataTable` `orders` has no skeleton | Write the component it names. Until then the id is a `Container` that panics when the page is shown |
 | the `TextField` `price` holds a `BigDecimal`, and here a text | Give the field of the state its type |
+| Wicket's `EmailTextField` checks its value: add the validator `Email` | Add it: the field has it there without the page saying so |
 | the `CheckBox` `chosen` is a field of a row | Write its [lens](reusing-components.md), by the key of the row |
 | `add(StringValidator.maximumLength(80))` | Add the [validator](forms.md) of Bails |
 | renderHead of `MainPage` | See [Header contributions](for-wicket-developers.md#header-contributions) |
@@ -734,6 +736,42 @@ async fn a_url_of_no_ticket_is_refused() {
 | `assertRenderedPage`, `assertLabel` | `assert_page`, `assert_text` |
 | `assertErrorMessages`, `assertFeedback` | `assert_feedback` |
 | `assertComponentOnAjaxResponse` | `assert_updated` |
+
+## 12. A whole application, and what it took
+
+[`examples/moved`](../examples/moved/) has a small library's application whole: the Wicket one, what the converters wrote
+of it, and the Bails one, whose tests say the same as the `WicketTester` ones. It has seven pages, two panels and a
+layout, with a sortable table, a form with every kind of field, texts in two languages and a page for one role.
+
+When it was moved, in December 2026, the work was:
+
+| | The converters wrote | By hand |
+|---|---|---|
+| Templates | 10 files, 142 lines | 3 lines, which ask for the style sheet |
+| Texts | 20 files, 128 texts in two languages | 1 name of an argument, in both languages |
+| Pages and panels | 10 skeletons, 454 lines with 40 `todo!()` | 334 lines written, 231 removed |
+| Services, session and rights, application, `main` | | 377 lines in 6 files, for 11 classes of Java |
+
+So the templates and the texts are done when the converters are, and the work is in the pages. What the skeletons do not
+tell, in the order it came up:
+
+| In Wicket | In Bails |
+|---|---|
+| The page shows a panel or a `DataTable` that reads a service, or a `Label` whose model does | Make it a `DataPage`, though its skeleton is a `Page`: the command knows one by its `LoadableDetachableModel`s alone. What the panel shows is loaded in the page's `load` |
+| A panel's constructor takes an argument | So does its function. For what it shows, let it take where that is in the page: `recommend_panel(shown: fn(&S) -> &Recommended)` |
+| A component of the layout is visible by the user or their roles | [`.needs(…)`](signing-in.md#who-may-see-what) in the place of the `visible_when`: a layout's closures get the page's state, which knows no session |
+| `setOutputMarkupId(true)` and `target.add(book)` | A `Handle` for `book`; the skeleton leaves the first out. For the layout's feedback panel, a `pub const` that every page adds |
+| `renderHead` with the CSS of the class | Copy the file, and ask for it in the template: `<bails:head><link rel="stylesheet" bails:asset="library.css"></bails:head>` |
+| A style sheet with `.feedbackPanelERROR`, `.feedbackPanelSUCCESS` and the `.error` of a label | `.bails-feedback-error`, `.bails-feedback-success`, and `.bails-invalid`, which is of the field and not of its label |
+| `EnumChoiceRenderer` | [`choice_texts!`](../crates/bails/src/form/text_choices.rs), with the keys the converter made: `static BRANCHES: "Branch" = Branch { Centre => "CENTRE", … }` for `Branch.CENTRE` |
+| `DropDownChoice` whose value starts as `null` | `DropDownChoice::optional`, on an `Option<Branch>` |
+| `LocalDateTextField` on an `<input type="date">` | `TextField` on an `Option<NaiveDate>`; no pattern |
+| The texts of the `DataTable`, as `NavigatorLabel` | `.table_texts(&["en", "es"])` beside `form_texts`, each with every language |
+| `invalidate()` and `continueToOriginalDestination()` | `cx.end_session()` and `cx.continue_to_destination()`, with `cx.renew_session()` at the sign-in: [Signing in](signing-in.md) |
+| `clickLink("table:topToolbars:toolbars:1:span:navigator:next")` | `click("table:top:navigation:next")`; a header is `table:top:headers:year`, by its column, and a cell `table:rows:1:title`, by the row's key and the column |
+
+A test's path has the id as the template writes it, `signOut`, and not the struct's field, `sign_out`. And a page moved
+this way does more than it did without JavaScript, where an `AjaxLink` and an `AjaxButton` do nothing.
 
 ## Checklist for each page
 

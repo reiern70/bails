@@ -94,6 +94,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **Security**: `set_attribute` and `append_attribute` write no URL that runs code (#1673): `javascript:` and `vbscript:`
   where the browser follows or loads a URL, and `data:` in a script or for the page of a frame. Such a URL fails the
   render in development, and is left out with a warning in production. Other URLs are written as before.
+- **Breaking: one call opens or closes a window of a `Desktop` in the page's state and in the browser (#1734)**:
+  `DesktopAt::activate` and `close` take the `DesktopState` too, so the two no longer disagree when a handler forgets
+  one. To do: `DesktopAt::new(&DESKTOP).activate(cx, &mut page.desktop, "help")` takes the place of both lines, and the
+  handler's own `page.desktop.activate("help")` goes. `DesktopState::activate` and `close` stay for a page's `init`.
 - `bails-convert`: the command `cargo bails-convert templates` converts the HTML templates of a Wicket application, and
   lists what is left to do by hand (#35). `docs/converting-an-application.md` converts a small application with it, step
   by step.
@@ -103,6 +107,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - `bails-convert`: the command `cargo bails-convert pages` writes a skeleton of each page and panel of a Wicket
   application from its template and its Java class: the struct, the parameters, the state and a component for each id, with
   a `todo!()` that names the Java method in the place of its logic (#35).
+  It keeps a password out of the stored state, writes `optional()` for one that is not required, and says which
+  validator an `EmailTextField` and a `UrlTextField` have by themselves.
+- The example `moved` (#35): a Wicket application of our own, what `cargo bails-convert` wrote of it, and the Bails
+  application it became, with the same tests; the guide says what that took and what the skeletons leave open.
 - **Crudifier** reads MySQL and MariaDB (#1253) and SQLite (#1252) besides PostgreSQL.
 - **Crudifier**, security: a user who may not read a table no longer sees what names its rows, such as a customer's
   name, through the references of the tables they may read (#1659): not in the lists, their filters and facets, the
@@ -115,6 +123,7 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   application's own the same limit.
 - **Antilia Widgets**: `Reading::load_for_event`, `CrudState::rows_for_event` and `tree_grid::needs_nodes` answer
   `load_for_event` for a table, a CRUD panel and a tree grid; `PageContext::event` tells it the event (#1678).
+  `CrudState::rows_for_event_with` does so for a panel whose rows the page reads with a `Reading` of its own (#1728).
 - **Crudifier**: a sort, a search or another page of a generated page reads its rows once (#1696). An application generated
   before needs its pages written again: `cargo bails admin --update`.
 - An application that announces its Ajax answers loads a page's data once for an event that `load_for_event` answers, as

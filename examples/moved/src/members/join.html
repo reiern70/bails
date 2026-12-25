@@ -1,0 +1,37 @@
+<bails:extend layout="../base.html">
+    <form bails:id="form">
+        <p>
+            <label bails:for="name"><bails:label><bails:message key="name"/></bails:label></label>
+            <input type="text" bails:id="name">
+        </p>
+        <p>
+            <label bails:for="email"><bails:label><bails:message key="email"/></bails:label></label>
+            <input type="email" bails:id="email">
+        </p>
+        <p>
+            <label bails:for="age"><bails:label><bails:message key="age"/></bails:label></label>
+            <input type="number" bails:id="age">
+        </p>
+        <p>
+            <label bails:for="start"><bails:label><bails:message key="start"/></bails:label></label>
+            <input type="date" bails:id="start">
+        </p>
+        <p>
+            <label bails:for="branch"><bails:label><bails:message key="branch"/></bails:label></label>
+            <select bails:id="branch"></select>
+        </p>
+        <fieldset>
+            <legend><bails:message key="card">Your card</bails:message></legend>
+            <div bails:id="card"></div>
+        </fieldset>
+        <p>
+            <input type="checkbox" bails:id="newsletter">
+            <label bails:for="newsletter"><bails:label><bails:message key="newsletter"/></bails:label></label>
+        </p>
+        <p>
+            <label bails:for="about"><bails:label><bails:message key="about"/></bails:label></label>
+            <textarea bails:id="about" rows="3" cols="50"></textarea>
+        </p>
+        <p><button bails:id="join"><bails:message key="join">Join</bails:message></button></p>
+    </form>
+</bails:extend>

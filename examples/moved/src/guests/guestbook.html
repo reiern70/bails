@@ -1,0 +1,21 @@
+<bails:extend layout="../base.html">
+    <div bails:id="book">
+        <p bails:id="empty">Nobody wrote yet.</p>
+        <blockquote bails:id="entries">
+            <p bails:id="message">I found the book I looked for.</p>
+            <footer><cite bails:id="name">Ana</cite>, <span bails:id="day">12/24/26</span></footer>
+        </blockquote>
+    </div>
+    <h2><bails:message key="write">Write too</bails:message></h2>
+    <form bails:id="form">
+        <p>
+            <label bails:for="name"><bails:label><bails:message key="name"/></bails:label></label>
+            <input type="text" bails:id="name">
+        </p>
+        <p>
+            <label bails:for="message"><bails:label><bails:message key="message"/></bails:label></label>
+            <textarea bails:id="message" rows="4" cols="50" bails:message-placeholder="hint"></textarea>
+        </p>
+        <p><button bails:id="sign"><bails:message key="sign">Sign</bails:message></button></p>
+    </form>
+</bails:extend>

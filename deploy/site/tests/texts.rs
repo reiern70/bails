@@ -28,11 +28,13 @@ const OFF_SITE: [&str; 2] = ["lifecycle", "workshop"];
 /// The crates in `examples/` that are not applications: the favicon's files, the style sheets of the frameworks of
 /// CSS that the widgets' looks are made of (#223), the bar the site puts on top of every example (#222), and the
 /// applications served by Hyper alone (#678), by AWS Lambda (#683) and by Cloudflare Workers (#752), which show a
-/// server's setup rather than Bails.
+/// server's setup rather than Bails. And the application moved from Wicket (#35), which has the two languages it had
+/// there.
 const NOT_EXAMPLES: &[&str] = &[
     "favicon",
     "frameworks",
     "guide",
+    "moved",
     "plain-hyper",
     "serverless-lambda",
     "serverless-workers",
