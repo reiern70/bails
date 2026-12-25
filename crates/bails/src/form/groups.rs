@@ -129,8 +129,16 @@ macro_rules! holds_children {
             <C as Children<S>>::all_loadless()
         }
 
+        fn handleless() -> bool {
+            <C as Children<S>>::all_handleless()
+        }
+
         fn is_loadless(&self) -> bool {
             <C as Children<S>>::all_loadless()
+        }
+
+        fn is_handleless(&self) -> bool {
+            <C as Children<S>>::all_handleless()
         }
 
         fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
@@ -461,7 +469,15 @@ impl<S, T: Clone + PartialEq + Send + Sync + 'static> Component<S> for Radio<T> 
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 
@@ -491,7 +507,15 @@ impl<S, T: Clone + PartialEq + Send + Sync + 'static> Component<S> for Check<T> 
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 
@@ -583,7 +607,15 @@ impl<S> Component<S> for CheckGroupSelector {
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 

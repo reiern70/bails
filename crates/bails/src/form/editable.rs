@@ -246,8 +246,16 @@ where
         C::loadless()
     }
 
+    fn handleless() -> bool {
+        C::handleless()
+    }
+
     fn is_loadless(&self) -> bool {
         self.editor.is_loadless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        self.editor.is_handleless()
     }
 
     fn carries(&self, handle: crate::Handle) -> bool {

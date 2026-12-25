@@ -648,8 +648,16 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         C::loadless()
     }
 
+    fn handleless() -> bool {
+        C::handleless()
+    }
+
     fn is_loadless(&self) -> bool {
         self.0.is_loadless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        self.0.is_handleless()
     }
 
     fn presence(&self, page: &Loaded<S, D>, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
@@ -1086,6 +1094,10 @@ impl<S> Component<S> for Held<'_, S> {
 
     fn is_loadless(&self) -> bool {
         self.child.component().is_loadless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        self.child.component().is_handleless()
     }
 
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {

@@ -961,8 +961,16 @@ impl<S, C: Children<S>> Component<S> for Form<S, C> {
         <C as Children<S>>::all_loadless()
     }
 
+    fn handleless() -> bool {
+        <C as Children<S>>::all_handleless()
+    }
+
     fn is_loadless(&self) -> bool {
         <C as Children<S>>::all_loadless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <C as Children<S>>::all_handleless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
@@ -1355,8 +1363,16 @@ where
         <C as Children<S>>::all_loadless()
     }
 
+    fn handleless() -> bool {
+        <C as Children<S>>::all_handleless()
+    }
+
     fn is_loadless(&self) -> bool {
         <C as Children<S>>::all_loadless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <C as Children<S>>::all_handleless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {

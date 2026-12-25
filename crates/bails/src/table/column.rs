@@ -80,6 +80,12 @@ pub trait Column<S, R>: Send + Sync {
         false
     }
 
+    /// Whether the components of all its cells are [handleless](Component::is_handleless), whatever the row (#1747).
+    /// The default, `false`, does not know.
+    fn is_handleless(&self) -> bool {
+        false
+    }
+
     /// The column's filter, which the table's filter row shows under its header; `None`, the default, for none.
     fn filter(&self) -> Option<Filter<'_, S>> {
         None
@@ -292,6 +298,10 @@ where
     fn is_loadless(&self) -> bool {
         true
     }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
 }
 
 /// The handler of a [`LinkColumn`]'s links.
@@ -397,6 +407,10 @@ where
     fn is_loadless(&self) -> bool {
         true
     }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
 }
 
 /// The cell of a [`LinkColumn`]: its link, with the row it runs its handler with.
@@ -480,6 +494,7 @@ pub struct PanelColumn<S, R> {
     build: Box<CellBuilder<S, R>>,
     deaf: bool,
     loadless: bool,
+    handleless: bool,
 }
 
 impl<S, R> PanelColumn<S, R> {
@@ -494,6 +509,7 @@ impl<S, R> PanelColumn<S, R> {
             build: Box::new(move |row: &R| -> Box<dyn Component<S>> { Box::new(build(row)) }),
             deaf: C::deaf(),
             loadless: C::loadless(),
+            handleless: C::handleless(),
         }
     }
 
@@ -513,6 +529,10 @@ impl<S, R> Column<S, R> for PanelColumn<S, R> {
 
     fn is_loadless(&self) -> bool {
         self.loadless
+    }
+
+    fn is_handleless(&self) -> bool {
+        self.handleless
     }
 }
 

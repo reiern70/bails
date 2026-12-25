@@ -161,7 +161,7 @@ pub struct AjaxAnswerContext<'r> {
 }
 
 /// Finds the paths of the page's components that carry a handle (#1374).
-pub(crate) type Carriers<'r> = dyn Fn(Handle) -> Result<Vec<ComponentPath>> + Send + Sync + 'r;
+pub(crate) type Carriers<'r> = dyn Fn(Handle, &ComponentPath) -> Result<Vec<ComponentPath>> + Send + Sync + 'r;
 
 impl<'r> AjaxAnswerContext<'r> {
     /// The context of the answer to `event`, sent to the component at `path` of page `P`, whose `state` it renders,
@@ -268,7 +268,7 @@ impl<'r> AjaxAnswerContext<'r> {
     ///
     /// A [`Handle`] in place of the path names the component that carries it (#1374), wherever the page has it: of
     /// several, those nearest to the component the event was sent to. The answer leaves it out when none does. The
-    /// page's tree is built and walked to find it, for each handle.
+    /// page's tree is built and walked from there outwards to find it, for each handle.
     pub fn add(&mut self, component: impl Named) {
         let paths = match component.address() {
             Address::Path(path) => Vec::from_iter(self.read(&path)),
@@ -327,7 +327,7 @@ impl<'r> AjaxAnswerContext<'r> {
         handle: Handle,
         choose: impl FnOnce(&[ComponentPath], &ComponentPath) -> Result<Vec<ComponentPath>>,
     ) -> Vec<ComponentPath> {
-        let found = (self.carriers)(handle).and_then(|carriers| match carriers.is_empty() {
+        let found = (self.carriers)(handle, self.path).and_then(|carriers| match carriers.is_empty() {
             true => Ok(carriers),
             false => choose(&carriers, self.path),
         });

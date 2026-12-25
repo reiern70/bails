@@ -266,7 +266,15 @@ where
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 
@@ -423,7 +431,15 @@ where
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 
@@ -552,7 +568,15 @@ impl<S> Component<S> for UploadProgress {
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 

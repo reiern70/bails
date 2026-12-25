@@ -140,8 +140,16 @@ where
         <V as Children<S>>::all_loadless() && <C as Children<S>>::all_loadless()
     }
 
+    fn handleless() -> bool {
+        <V as Children<S>>::all_handleless() && <C as Children<S>>::all_handleless()
+    }
+
     fn is_loadless(&self) -> bool {
         <V as Children<S>>::all_loadless() && <C as Children<S>>::all_loadless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <V as Children<S>>::all_handleless() && <C as Children<S>>::all_handleless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {

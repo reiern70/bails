@@ -651,6 +651,10 @@ where
         self.all(|component| component.is_loadless(), |column| column.is_loadless())
     }
 
+    fn is_handleless(&self) -> bool {
+        self.all(|component| component.is_handleless(), |column| column.is_handleless())
+    }
+
     fn row_presence(&self) -> Option<&dyn RowPresence<S>> {
         (!self.row_hooks.is_empty()).then_some(self as &dyn RowPresence<S>)
     }

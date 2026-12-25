@@ -5,14 +5,17 @@
 //! the components that hear (#842), so nothing is walked before it. A list whose rows
 //! are of [deaf](bails::Component::deaf) types is not walked for the hooks: made, it builds its rows twice, and an event
 //! that updates no row builds none. Nor is one whose rows are of [loadless](bails::Component::loadless) types walked for
-//! what they load (#1655): made, it builds them for its render alone. A walk more fails here, before a release shows it in the benchmarks (#844).
+//! what they load (#1655): made, it builds them for its render alone. Nor is one whose rows are of
+//! [handleless](bails::Component::handleless) types walked to find the component a handle names (#1747). A walk more fails here, before a release shows it in the benchmarks (#844).
 
 mod common;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bails::hooks::HookContext;
-use bails::{App, Component, ComponentExt, Constant, Label, Link, ListView, Mode, Page, PageContext, Result, template};
+use bails::{
+    App, Component, ComponentExt, Constant, Handle, Label, Link, ListView, Mode, Page, PageContext, Result, template,
+};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +27,9 @@ struct Clicks {
     clicks: u32,
 }
 
+/// The label beside the list, which each event updates.
+static CLICKS: Handle = Handle::new();
+
 /// The rows of the list.
 const ROWS: usize = 50;
 
@@ -32,10 +38,11 @@ const DEAF: usize = 0;
 const BOXED: usize = 1;
 const HEARD: usize = 2;
 const LINKS: usize = 3;
+const OWN: usize = 4;
 
 /// The rows each test's page built, and the rows initialized, a page per test so tests running at once count apart.
-static BUILT: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
-static INITIALIZED: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
+static BUILT: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+static INITIALIZED: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
 
 /// The rows built and initialized since the last call.
 fn counted<const T: usize>() -> (usize, usize) {
@@ -59,9 +66,9 @@ where
         }),
         count: Link::new(|clicks: &mut Clicks, cx| {
             clicks.clicks += 1;
-            cx.add("clicks");
+            cx.add(&CLICKS);
         }),
-        clicks: Label::new(|clicks: &Clicks| clicks.clicks).with_markup_id(),
+        clicks: Label::new(|clicks: &Clicks| clicks.clicks).handle(CLICKS),
     })
 }
 
@@ -84,8 +91,16 @@ impl<const T: usize> Page for ListPage<T> {
             LINKS => walks::<T, _>(|_| {
                 Link::new(|clicks: &mut Clicks, cx| {
                     clicks.clicks += 1;
-                    cx.add("clicks");
+                    cx.add(&CLICKS);
                 })
+            }),
+            OWN => walks::<T, _>(|_| {
+                let own = Handle::new();
+                Link::new(move |clicks: &mut Clicks, cx| {
+                    clicks.clicks += 1;
+                    cx.add(&own);
+                })
+                .handle(own)
             }),
             _ => walks::<T, _>(|key| {
                 Label::new(Constant(key)).on_initialize(|_: &Clicks, _: &mut HookContext<'_>| {
@@ -118,15 +133,16 @@ async fn rows_of_deaf_types_are_built_twice_when_made_and_never_for_an_event() {
     }
 }
 
+/// Nor does a box say whether it carries a handle: the rows are built once to find the label's and once for the hooks.
 #[tokio::test]
-async fn rows_that_do_not_say_they_hear_nothing_are_built_three_times_when_made_and_once_an_event() {
+async fn rows_that_do_not_say_they_hear_nothing_are_built_three_times_when_made_and_twice_an_event() {
     let mut tester = list_page::<BOXED>().await;
     assert_eq!(counted::<BOXED>(), (3 * ROWS, 0), "made");
 
     for _ in 0..2 {
         tester.click("count").await;
         tester.assert_updated("clicks");
-        assert_eq!(counted::<BOXED>(), (ROWS, 0), "an event");
+        assert_eq!(counted::<BOXED>(), (2 * ROWS, 0), "an event");
     }
 }
 
@@ -155,6 +171,22 @@ async fn a_click_on_a_row_builds_that_row_alone() {
     tester.click("rows:7:name").await;
     tester.assert_updated("clicks");
     assert_eq!(counted::<LINKS>(), (2, 0), "an event: to locate the row and dispatch");
+}
+
+/// A row that carries the handle its own event names is found without the others (#1747), though they carry one too.
+#[tokio::test]
+async fn a_row_that_carries_the_handle_is_found_without_the_others() {
+    let mut tester = list_page::<OWN>().await;
+    counted::<OWN>();
+
+    tester.click("rows:7:name").await;
+    tester.assert_updated("rows:7:name");
+    assert_eq!(tester.ajax_answer().expect("an Ajax answer").updates.len(), 1);
+    let (built, _) = counted::<OWN>();
+    assert!(
+        built <= 4,
+        "to locate the row, dispatch, find the handle and render: {built}"
+    );
 }
 
 /// What types say they hear nothing (#842): Bails' components without hooks, what a template's structs, containers and
@@ -228,4 +260,32 @@ fn a_component_is_loadless_when_it_and_what_it_holds_declare_no_loaders() {
         name: label().loads(Nothing),
     });
     assert_eq!(loadless(&rows), (false, false));
+}
+
+/// What types say they carry no handle (#1747): Bails' components, what holds only them, and a `Decorated` without one;
+/// not one with a handle, nor what holds it, nor a box, which asks what it holds.
+#[test]
+fn a_type_is_handleless_when_it_and_what_it_holds_carry_no_handle() {
+    fn handleless<C: Component<Clicks>>(component: &C) -> (bool, bool) {
+        (C::handleless(), component.is_handleless())
+    }
+    let label = || Label::new(Constant(1));
+
+    assert_eq!(handleless(&label()), (true, true));
+    assert_eq!(handleless(&label().with_markup_id()), (true, true));
+    assert_eq!(handleless(&label().handle(CLICKS)), (false, false));
+    let hook = |_: &Clicks, _: &mut HookContext<'_>| {};
+    assert_eq!(handleless(&label().on_remove(hook)), (true, true));
+    assert_eq!(handleless(&label().handle(CLICKS).on_remove(hook)), (false, false));
+    assert_eq!(handleless(&bails::LazyPanel::new(label())), (true, true));
+    let boxed: Box<dyn Component<Clicks>> = Box::new(label());
+    assert_eq!(handleless(&boxed), (false, true));
+    let boxed: Box<dyn Component<Clicks>> = Box::new(label().handle(CLICKS));
+    assert_eq!(handleless(&boxed), (false, false));
+    let list = ListView::new(Constant(vec![1, 2]), move |_: usize| walks_view::Rows { name: label() });
+    assert_eq!(handleless(&list), (true, true));
+    let list = ListView::new(Constant(vec![1, 2]), move |_: usize| walks_view::Rows {
+        name: label().handle(CLICKS),
+    });
+    assert_eq!(handleless(&list), (false, false));
 }
