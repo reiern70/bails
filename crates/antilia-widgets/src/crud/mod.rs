@@ -2063,7 +2063,7 @@ where
             let form = path_below(crud, &[DELETE, "confirm"]);
             let text = cx.text(DELETE_REFUSED)?;
             cx.message_for(form.clone(), Level::Error, text);
-            cx.add(form.as_str());
+            cx.add_path(form.as_str());
             return Ok(());
         }
         self.crud_mut(state)?.delete.close(cx, below(crud, &[DELETE]));
@@ -2675,7 +2675,7 @@ fn say(cx: &mut EventContext<'_>, crud: &ComponentPath, level: Level, text: Stri
 fn refresh(cx: &mut EventContext<'_>, crud: &ComponentPath, whole: bool) {
     if whole {
         if cx.is_ajax() {
-            cx.add(crud.as_str());
+            cx.add_path(crud.as_str());
         }
     } else if cx.is_ajax() {
         table::reload(cx, &below(crud, &[TABLE]));
@@ -3228,7 +3228,7 @@ fn not_saved(cx: &mut EventContext<'_>, crud: &ComponentPath, key: &'static str,
     for id in fields {
         cx.message_for(path_below(&form, &[FIELDS, id]), Level::Error, text.clone());
     }
-    cx.add(form.as_str());
+    cx.add_path(form.as_str());
     Ok(())
 }
 

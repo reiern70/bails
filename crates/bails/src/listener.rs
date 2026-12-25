@@ -258,22 +258,32 @@ impl<'r> AjaxAnswerContext<'r> {
         self.wanted.updates()
     }
 
-    /// Renders the component at `path` in the answer too, as [`EventContext::add`](crate::EventContext::add) does, from
-    /// the state the handler left. A component within another one the answer updates renders with it, once.
+    /// Renders the component that carries `component` in the answer too, as
+    /// [`EventContext::add`](crate::EventContext::add) does, from the state the handler left (#1374). A component within
+    /// another one the answer updates renders with it, once.
     ///
-    /// The answer leaves it out when the page has no component there, as a page without the feedback panel others
-    /// have: a listener serves every page. A path that is malformed or is the page's root, which a listener cannot ask
-    /// for, or a component that writes no element of its own is an error of kind [`Internal`](ErrorKind::Internal)
-    /// when the answer is written.
+    /// It is found wherever the page has it: of several, those nearest to the component the event was sent to. The
+    /// answer leaves it out when none carries it, as on a page without the feedback panel others have: a listener serves
+    /// every page. The page's tree is built and walked from there outwards to find it, for each handle.
     ///
-    /// A [`Handle`] in place of the path names the component that carries it (#1374), wherever the page has it: of
-    /// several, those nearest to the component the event was sent to. The answer leaves it out when none does. The
-    /// page's tree is built and walked from there outwards to find it, for each handle.
-    pub fn add(&mut self, component: impl Named) {
-        let paths = match component.address() {
-            Address::Path(path) => Vec::from_iter(self.read(&path)),
-            Address::Handle(handle) => self.find(handle, |carriers, path| handle.nearest(carriers, path)),
-        };
+    /// The page's root, which a listener cannot ask for, or a component that writes no element of its own is an error of
+    /// kind [`Internal`](ErrorKind::Internal) when the answer is written.
+    pub fn add(&mut self, component: &Handle) {
+        let paths = self.find(*component, |carriers, path| component.nearest(carriers, path));
+        self.want(paths);
+    }
+
+    /// [Adds](Self::add) the component at `path`, for a listener that has only a path (#1784), as one of
+    /// [`updates`](Self::updates). Prefer [`add`](Self::add): nothing checks a path when the crate compiles.
+    ///
+    /// The answer leaves it out when the page has no component there. A path that is malformed or is the page's root is
+    /// an error of kind [`Internal`](ErrorKind::Internal) when the answer is written.
+    pub fn add_path(&mut self, path: impl AsRef<str>) {
+        let path = self.read(path.as_ref());
+        self.want(path);
+    }
+
+    fn want(&mut self, paths: impl IntoIterator<Item = ComponentPath>) {
         for path in paths {
             if path.is_root() {
                 self.fail(Error::new(
@@ -286,34 +296,44 @@ impl<'r> AjaxAnswerContext<'r> {
         }
     }
 
-    /// Moves the focus to the element of the component at `path` once the answer is applied, in place of where the
-    /// handler or a listener before moved it, as [`EventContext::focus`](crate::EventContext::focus) does. The focus
-    /// stays where it is when the page has no component there or does not show it. A malformed path is an error of
-    /// kind [`Internal`](ErrorKind::Internal) when the answer is written.
-    ///
-    /// A [`Handle`] in place of the path names the component that carries it (#1374), as for [`add`](Self::add); two
-    /// equally near are an error.
-    pub fn focus(&mut self, component: impl Named) {
-        let path = match component.address() {
-            Address::Path(path) => self.read(&path),
-            Address::Handle(handle) => self
-                .find(handle, |carriers, path| Ok(vec![handle.one(carriers, path)?]))
-                .pop(),
-        };
+    /// Moves the focus to the element of the component that carries `component` once the answer is applied, in place of
+    /// where the handler or a listener before moved it, as [`EventContext::focus`](crate::EventContext::focus) does
+    /// (#1374). The component is found as for [`add`](Self::add); two equally near are an error. The focus stays where it
+    /// is when no component carries it or the page does not show it.
+    pub fn focus(&mut self, component: &Handle) {
+        let path = self
+            .find(*component, |carriers, path| Ok(vec![component.one(carriers, path)?]))
+            .pop();
         if let Some(path) = path {
             self.wanted.focus(path, true);
         }
     }
 
-    /// Takes the element of the component at `path` out of the page (#1393), as
-    /// [`EventContext::remove`](crate::EventContext::remove) does. A malformed path or the page's root is an error of
-    /// kind [`Internal`](ErrorKind::Internal) when the answer is written.
-    ///
-    /// A [`Handle`] in place of the path names the component that carried it on the page the event came from: of
-    /// several, those nearest to the component the event was sent to. The answer leaves it out when none did.
-    pub fn remove(&mut self, component: impl Named) {
+    /// Moves the [focus](Self::focus) to the element of the component at `path`, for a listener that has only a path
+    /// (#1784). A malformed path is an error of kind [`Internal`](ErrorKind::Internal) when the answer is written.
+    pub fn focus_path(&mut self, path: impl AsRef<str>) {
+        if let Some(path) = self.read(path.as_ref()) {
+            self.wanted.focus(path, true);
+        }
+    }
+
+    /// Takes the element of the component that carries `component` out of the page (#1393), as
+    /// [`EventContext::remove`](crate::EventContext::remove) does. It is the one that carried it on the page the event
+    /// came from: of several, those nearest to the component the event was sent to. The answer leaves it out when none
+    /// did. The page's root is an error of kind [`Internal`](ErrorKind::Internal) when the answer is written.
+    pub fn remove(&mut self, component: &Handle) {
+        self.removes(component.address());
+    }
+
+    /// [Removes](Self::remove) the component at `path`, for a listener that has only a path (#1784). A malformed path or
+    /// the page's root is an error of kind [`Internal`](ErrorKind::Internal) when the answer is written.
+    pub fn remove_path(&mut self, path: impl AsRef<str>) {
+        self.removes(path.as_ref().address());
+    }
+
+    fn removes(&mut self, component: Address) {
         self.wanted.removing(Removal {
-            component: component.address(),
+            component,
             inner: None,
             from: self.path.clone(),
             lenient: true,

@@ -695,7 +695,7 @@ impl TabsAt {
         if let Err(error) = child_id(key).and_then(|()| before.map_or(Ok(()), child_id)) {
             return cx.fail(error);
         }
-        cx.insert_inside(self.tabs.clone(), key, Some(PANELS), before);
+        cx.insert_named_inside(self.tabs.clone(), key, Some(PANELS), before);
         self.update_list(cx);
     }
 
@@ -704,13 +704,13 @@ impl TabsAt {
         if let Err(error) = child_id(key) {
             return cx.fail(error);
         }
-        cx.remove_inside(self.tabs.clone(), key);
+        cx.remove_named_inside(self.tabs.clone(), key);
         self.update_list(cx);
     }
 
     /// Writes the list of tabs again, with the menu of all tabs, as the state says: their titles, the tab chosen.
     pub fn update_list(&self, cx: &mut EventContext<'_>) {
-        cx.add_inside(self.tabs.clone(), LIST);
+        cx.add_named_inside(self.tabs.clone(), LIST);
     }
 }
 

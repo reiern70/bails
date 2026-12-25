@@ -89,7 +89,7 @@ impl Page for OrderPage {
                 });
             }),
             outside: Link::new(|_: &mut Order, cx| {
-                cx.visit_children("form", |found, visit| {
+                cx.visit_children_path("form", |found, visit| {
                     if found.is::<AddressPanel>() {
                         visit.skip_children();
                     } else if found.is_field() {
@@ -98,7 +98,7 @@ impl Page for OrderPage {
                 });
             }),
             first: Link::new(move |_: &mut Order, cx| {
-                cx.focus("form:name");
+                cx.focus_path("form:name");
                 cx.visit_children(&form, |found, visit| {
                     if found.is_required() {
                         visit.focus();
@@ -119,14 +119,14 @@ impl Page for OrderPage {
                 });
             }),
             labels: Link::new(|_: &mut Order, cx| {
-                cx.visit_children("", |found, visit| {
+                cx.visit_children_path("", |found, visit| {
                     if found.is::<Label<()>>() {
                         visit.call("label", vec![found.path().as_str().into(), found.is_visible().into()]);
                     }
                 });
             }),
             lost: Link::new(move |_: &mut Order, cx| cx.visit_children(&nothing, |_, _| ())),
-            nowhere: Link::new(|_: &mut Order, cx| cx.visit_children("form:phone", |_, _| ())),
+            nowhere: Link::new(|_: &mut Order, cx| cx.visit_children_path("form:phone", |_, _| ())),
         })
     }
 }

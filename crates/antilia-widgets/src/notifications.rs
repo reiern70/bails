@@ -285,7 +285,7 @@ impl NotifyExt for EventContext<'_> {
         };
         let left = Left::of(notification, Some(to));
         self.leave_for_answer(LEFT, serde_json::to_value(left).expect("a notification is JSON"));
-        self.add(component);
+        self.add_named(component);
     }
 
     fn close_notifications(&mut self) {

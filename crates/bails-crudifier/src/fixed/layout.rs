@@ -77,7 +77,7 @@ pub fn choices<S: Send + Sync + 'static>() -> Menu<S> {
     let languages = LANGUAGES.iter().map(|(code, name)| {
         MenuItem::event(format!("language-{code}"), |_: &mut S, cx: &mut EventContext<'_>| {
             cx.set_language(Language::parse(code));
-            cx.add("");
+            cx.add_page();
         })
         .label(|_: &S| (*name).to_owned())
         .current_when(|_: &S| current::language().is_some_and(|language| language.to_string() == *code))
@@ -108,7 +108,7 @@ fn choose_theme(theme: &Theme, cx: &mut EventContext<'_>) {
     if let Err(error) = cx.set_cookie(Cookie::new(THEME_COOKIE, theme.name()).max_age(THEME_AGE)) {
         return cx.fail(error);
     }
-    cx.add("");
+    cx.add_page();
 }
 
 /// Takes the style the cookie keeps into a session that has none, as the sign-in page does, where each begins.

@@ -207,7 +207,7 @@ impl DialogState {
     pub fn open(&mut self, cx: &mut EventContext<'_>, dialog: impl Named) {
         self.open = true;
         self.opened = self.opened.wrapping_add(1);
-        cx.add(dialog);
+        cx.add_named(dialog);
     }
 
     /// Closes the dialog `dialog`, as [`open`](Self::open) names it, and adds it to the Ajax answer, which takes what
@@ -217,7 +217,7 @@ impl DialogState {
         if let Some(asking) = &mut self.asking {
             asking.open = false;
         }
-        cx.add(dialog);
+        cx.add_named(dialog);
     }
 }
 

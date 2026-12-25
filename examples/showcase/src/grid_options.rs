@@ -22,8 +22,8 @@ pub trait Settings: Send + Sync + 'static {
     const GRID: Handle;
     /// The key the grid's columns are kept under.
     const COLUMNS_KEY: &'static str;
-    /// The paths of the edit form and of the delete confirmation, drawn again when their place changes; none for a grid
-    /// that shows them in dialogs. Paths, as the grid makes both itself and no handle can be given to them.
+    /// The edit form and the delete confirmation, by their ids in the grid, drawn again when their place changes; none
+    /// for a grid that shows them in dialogs.
     const OVERLAYS: &'static [&'static str] = &[];
     /// Whether the browser renders the rows from JSON, which may scroll infinitely and come from elsewhere.
     const JSON: bool = false;
@@ -204,7 +204,7 @@ where
             )
             .on_update("change", |_: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
                 for dialog in S::OVERLAYS {
-                    cx.add(*dialog);
+                    cx.add_inside(&S::GRID, dialog);
                 }
             }),
         })

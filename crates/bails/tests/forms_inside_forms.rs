@@ -54,7 +54,7 @@ fn ran(person: &mut Person, cx: &EventContext<'_>, what: &str) {
 fn refused(cx: &mut EventContext<'_>) {
     let path = cx.path().to_string();
     cx.info(format!("refused@{path}"));
-    cx.add(&path);
+    cx.add_self();
     cx.add(&FEEDBACK);
 }
 

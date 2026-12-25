@@ -1066,7 +1066,7 @@ where
             path.child(id)
                 .map_err(|error| Error::new(ErrorKind::Internal, error.to_string()))
         };
-        cx.insert(child(&key)?.as_str(), child(AREA)?.as_str(), None);
+        cx.insert_path(child(&key)?, child(AREA)?, None);
         cx.add_child(TASKBAR);
         self.changed(state, cx);
         Ok(())
@@ -2196,8 +2196,8 @@ impl DesktopAt {
         if let Err(error) = child_id(key) {
             return cx.fail(error);
         }
-        cx.add_inside(self.desktop.clone(), key);
-        cx.add_inside(self.desktop.clone(), TASKBAR);
+        cx.add_named_inside(self.desktop.clone(), key);
+        cx.add_named_inside(self.desktop.clone(), TASKBAR);
     }
 
     /// Brings window `key` to the front in `desktop`, the state of this desktop, and in the browser: opened again when
@@ -2205,7 +2205,7 @@ impl DesktopAt {
     pub fn activate(&self, cx: &mut EventContext<'_>, desktop: &mut DesktopState, key: &str) {
         desktop.activate(key);
         let key = key.to_owned();
-        cx.call_on(self.desktop.clone(), ACTIVATE_CALL, move |id| {
+        cx.call_on_named(self.desktop.clone(), ACTIVATE_CALL, move |id| {
             vec![id.into(), key.as_str().into()]
         });
     }
@@ -2215,9 +2215,9 @@ impl DesktopAt {
     /// is rendered again. [`Desktop::on_change`] does not run for it. One call for both, so that the two agree (#1734).
     pub fn close(&self, cx: &mut EventContext<'_>, desktop: &mut DesktopState, key: &str) {
         desktop.close(key);
-        cx.add_inside(self.desktop.clone(), TASKBAR);
+        cx.add_named_inside(self.desktop.clone(), TASKBAR);
         let key = key.to_owned();
-        cx.call_on(self.desktop.clone(), CLOSE_CALL, move |id| {
+        cx.call_on_named(self.desktop.clone(), CLOSE_CALL, move |id| {
             vec![id.into(), key.as_str().into()]
         });
     }
