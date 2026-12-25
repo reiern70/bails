@@ -391,6 +391,8 @@ pub struct Tester {
     unmatched: Vec<String>,
     /// What the application renders for the tester's requests, in the extensions of each (#1599).
     inspector: Inspector,
+    /// The components the pages seen so far can have (#1737).
+    known: tree::Known,
 }
 
 /// Puts a value into a request's extensions.
@@ -498,6 +500,7 @@ impl Tester {
             follow_redirects: true,
             unmatched: Vec::new(),
             inspector: Inspector::default(),
+            known: tree::Known::default(),
         }
     }
 
@@ -1148,12 +1151,23 @@ impl Tester {
 
     /// Asserts that the current page does not show the component at `path`: it has no element there, or only the
     /// placeholder of a hidden component.
+    ///
+    /// A component the state leaves out, a row that is not there, one of an earlier state of the page this tester saw,
+    /// and whatever is inside a component that is not rendered count as hidden. A path that no component of the page
+    /// can have does not, as one with a typo (#1737): it is told by [`Component::child_ids`](bails::Component::child_ids)
+    /// of the components around it, so one inside a component that does not know its children's ids passes.
+    ///
+    /// # Panics
+    ///
+    /// When the page shows the component, or can have none at `path`, or the current answer is of no page of the
+    /// application.
     #[track_caller]
     pub fn assert_invisible(&self, path: &(impl NamedRef + ?Sized)) -> &Self {
-        if let Some(path) = &self.try_named(path)
-            && let Found::Element(_) = self.find(path)
-        {
-            self.fail(format_args!("expected `{path}` to be hidden, but the page shows it"));
+        if let Some(path) = &self.try_named(path) {
+            if let Found::Element(_) = self.find(path) {
+                self.fail(format_args!("expected `{path}` to be hidden, but the page shows it"));
+            }
+            self.assert_possible(path);
         }
         self
     }
@@ -2033,7 +2047,7 @@ impl Tester {
                 headers,
                 String::from_utf8_lossy(&body).into_owned(),
             );
-            answer.tree = self.inspector.take().map(tree::Tree::from);
+            answer.tree = self.inspected().map(tree::Tree::from);
             let location = answer.headers.get(LOCATION).filter(|_| answer.status.is_redirection());
             let refresh = (!self.javascript && answer.is_html())
                 .then(|| noscript_refresh(&answer.body))

@@ -15,7 +15,7 @@
 
 use antilia_widgets::{Clipboard, Theme, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
-use bails::component::{child_of, for_each_child_of};
+use bails::component::{child_ids_of, child_of, for_each_child_of};
 use bails::{
     App, AppBuilder, Child, Children, Component, ComponentExt, Container, Handle, Head, Label, Link, ListView, Markup,
     Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, lens, template,
@@ -139,6 +139,10 @@ impl<C: Children<Coupons>> Component<Coupons> for Body<C> {
         visit: &mut dyn FnMut(&str, Child<'_, Coupons>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.0, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 
     fn head(&self, _coupons: &Coupons, head: &mut Head<'_>) -> Result<()> {

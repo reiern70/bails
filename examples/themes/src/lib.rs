@@ -19,7 +19,7 @@
 use antilia_widgets::theme_editor::{EditedTheme, ThemeEditor, draft_theme};
 use antilia_widgets::{Dropdown, Tabs, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
-use bails::component::{child_of, for_each_child_of};
+use bails::component::{child_ids_of, child_of, for_each_child_of};
 use bails::form::FormTextsExt;
 use bails::{
     App, AppBuilder, Child, Children, Component, ComponentExt, ComponentPath, Container, Form, Handle, Head, Link,
@@ -142,6 +142,10 @@ impl<C: Children<Studio>> Component<Studio> for Body<C> {
         visit: &mut dyn FnMut(&str, Child<'_, Studio>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.0, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 
     fn head(&self, _studio: &Studio, head: &mut Head<'_>) -> Result<()> {

@@ -451,6 +451,10 @@ where
     ) -> Result<()> {
         visit("link", Child::borrowed(&self.link(String::new()), self.markup()))
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(vec!["link"])
+    }
 }
 
 /// What a [`PanelColumn`] builds a row's cell with.
@@ -578,6 +582,10 @@ where
     ) -> Result<()> {
         visit("field", Child::borrowed(&self.field, part("field")))
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(vec!["field"])
+    }
 }
 
 /// Told to the table by a filter of its filter row that applies itself, once its form took the filters.
@@ -693,6 +701,10 @@ impl<S> Component<S> for ChoiceFilter<S> {
     ) -> Result<()> {
         visit("field", Child::borrowed(self.field.as_ref(), part("choice")))
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(vec!["field"])
+    }
 }
 
 /// Shows `true` and `false` as the table's texts for yes and no.
@@ -802,5 +814,9 @@ impl<S> Component<S> for Attributed<'_, S> {
 
     fn provide(&self, state: &S, given: &mut crate::Given<'_>) {
         self.inner.provide(state, given);
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.inner.child_ids(markup)
     }
 }

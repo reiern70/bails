@@ -10,6 +10,13 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Unreleased
 
+- **Breaking, in tests: `Tester::assert_invisible` fails for a component the page cannot have (#1737).** It passed for any
+  path the page shows nothing at, so also for one with a typo, or an id that was renamed, and a test that a button is
+  hidden from a visitor then checked nothing. The failure tells the ids there are beside it. A row that is not there, a
+  component left out, and one inside a parent that is not rendered are hidden as before. To do: name the right component
+  in the tests that fail now. A component that wraps another forwards the new `Component::child_ids`, which `Probe`
+  checks; what is inside one that does not give it, or inside a
+  `Box<dyn Component>`, is not checked.
 - **Names a typo cannot get into** (#1708), all optional; text is still taken everywhere. `bails::dom` has the DOM's events,
   `.on(dom::CLICK, …)`. `push::TopicOf<T>` is a topic with the type of its data, one constant for `Push::fire_of` and for
   the new `ComponentExt::on_topic`. `text_key!("count")` is a text's key that `Texts::check` looks for, as it does for
