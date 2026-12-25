@@ -162,14 +162,21 @@ impl DataPage for Page {
                 form: Container::new(view::crud::Form {
                     title: bails::TextField::new(lens!(Film => title)).required().drawn_as_field(),
                     description: bails::TextField::new(lens!(Film => description)).drawn_as_field(),
-                    release_year: bails::TextField::new(lens!(Film => release_year)).drawn_as_field(),
+                    release_year: bails::TextField::new(lens!(Film => release_year))
+                        .validator(bails::form::Range::between(1901_i32, 2155_i32))
+                        .drawn_as_field(),
                     language_id: antilia_widgets::Autocomplete::new(
                         lens!(Film => language_id),
                         antilia_widgets::crud::Lookup::new(shop_admin_shared::public::language::RECORDS, shop_admin_shared::public::language::label)
                             .read_when(|_| shop_admin_shared::access::reads("/public/language")),
                     ).required(),
-                    rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized().required().drawn_as_field(),
-                    length: bails::TextField::new(lens!(Film => length)).drawn_as_field(),
+                    rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized().required()
+                        .validator(bails::form::Digits::new(4, 2))
+                        .validator(bails::form::Range::min(rust_decimal::Decimal::new(0, 0)))
+                        .drawn_as_field(),
+                    length: bails::TextField::new(lens!(Film => length))
+                        .validator(bails::form::Range::min(1_i16))
+                        .drawn_as_field(),
                     rating: antilia_widgets::Dropdown::new(lens!(Film => rating), |_: &Film| shop_admin_shared::public::MpaaRating::choices())
                         .renderer((shop_admin_shared::public::MpaaRating::choice_name, shop_admin_shared::public::MpaaRating::choice_name)),
                 }),
@@ -368,9 +375,16 @@ pub mod by_language_id {
                     form: Container::new(view::crud::Form {
                         title: bails::TextField::new(lens!(Film => title)).required().drawn_as_field(),
                         description: bails::TextField::new(lens!(Film => description)).drawn_as_field(),
-                        release_year: bails::TextField::new(lens!(Film => release_year)).drawn_as_field(),
-                        rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized().required().drawn_as_field(),
-                        length: bails::TextField::new(lens!(Film => length)).drawn_as_field(),
+                        release_year: bails::TextField::new(lens!(Film => release_year))
+                            .validator(bails::form::Range::between(1901_i32, 2155_i32))
+                            .drawn_as_field(),
+                        rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized().required()
+                            .validator(bails::form::Digits::new(4, 2))
+                            .validator(bails::form::Range::min(rust_decimal::Decimal::new(0, 0)))
+                            .drawn_as_field(),
+                        length: bails::TextField::new(lens!(Film => length))
+                            .validator(bails::form::Range::min(1_i16))
+                            .drawn_as_field(),
                         rating: antilia_widgets::Dropdown::new(lens!(Film => rating), |_: &Film| shop_admin_shared::public::MpaaRating::choices())
                             .renderer((shop_admin_shared::public::MpaaRating::choice_name, shop_admin_shared::public::MpaaRating::choice_name)),
                     }),

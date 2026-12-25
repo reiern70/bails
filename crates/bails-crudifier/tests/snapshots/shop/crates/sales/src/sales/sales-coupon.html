@@ -11,6 +11,7 @@
     <td bails:id="coupon_id">{{coupon_id}}</td>
     <td bails:id="percent" class="number">{{percent}}</td>
     <td bails:id="access_token" class="text">{{access_token}}</td>
+    <td bails:id="kind" class="text">{{kind}}</td>
   </table>
   <div bails:id="form" class="admin-form">
     <div class="field"><label><bails:message key="coupon_id">Coupon id</bails:message>
@@ -19,6 +20,8 @@
       <input type="text" bails:id="percent" inputmode="numeric"></label></div>
     <div class="field"><label><bails:message key="access_token">Access token</bails:message>
       <input type="text" bails:id="access_token"></label></div>
+    <div class="field"><label><bails:message key="kind">Kind</bails:message>
+      <input type="text" bails:id="kind"></label></div>
   </div>
 </div>
 </bails:extend>

@@ -318,6 +318,13 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   before, and so does a `cargo bails` installed from the repository. `Source::default()` follows the same rule. An
   application written before stays on the repository: to move it, write `"bails": "Release"` in place of the `bails` of
   its `.bails-admin/options.json`, then run `cargo bails admin --update`.
+- **The generated forms check what their columns take (#1763).** Crudifier writes validators from the length of
+  `varchar(n)` and `char(n)`, the digits of `numeric(p, s)`, and the CHECK constraints of one column that compare it with a
+  constant, a range or a list of values, those of a PostgreSQL domain too. Any other check is left to the database, and the
+  generator's report names it. MySQL's checks that are `NOT ENFORCED` are not read. In `bails::form`, new validators
+  `OneOf`, of a list of values, and `Digits`, of a decimal's, and `Range::more_than` and `Range::less_than`, whose bound is
+  refused; their messages are `not-one-of` and `too-many-digits`, which an application that writes every message itself has
+  to add. `cargo bails admin --update` gives an application written before its validators.
 
 ## 0.1.0 (2026-12-23)
 

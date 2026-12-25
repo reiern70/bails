@@ -225,6 +225,7 @@ mod tests {
             engine: crate::model::Engine::Postgres,
             schemas: vec!["public".to_owned()],
             relations,
+            domains: Vec::new(),
             enums: Vec::new(),
         }
     }

@@ -163,6 +163,7 @@ async fn reads_the_shop(maria: bool) {
     assert_eq!(
         checks,
         [
+            ("film_free", &["title".to_owned(), "rental_rate".to_owned()][..]),
             ("film_length", &["length".to_owned()][..]),
             ("film_rate", &["rental_rate".to_owned()][..])
         ]

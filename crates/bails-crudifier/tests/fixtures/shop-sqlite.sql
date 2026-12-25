@@ -70,7 +70,7 @@ create table [Note] (
 
 create table coupon (
     coupon_id uuid not null primary key,
-    percent smallint not null,
+    percent smallint not null check (percent between 1 and 100),
     access_token varchar(80)
 );
 
@@ -85,7 +85,8 @@ create table shift (
 create table shift_note (
     id integer primary key,
     shift_starts datetime references shift,
-    text varchar(80)
+    text varchar(80),
+    kind text check (kind in ('gift', 'sale'))
 );
 
 create table import_log (

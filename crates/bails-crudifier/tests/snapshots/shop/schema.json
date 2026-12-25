@@ -323,6 +323,14 @@
       ],
       "checks": [
         {
+          "name": "film_free",
+          "columns": [
+            "title",
+            "rental_rate"
+          ],
+          "definition": "CHECK (((rental_rate > (0)::numeric) OR (title <> 'Free'::text)))"
+        },
+        {
           "name": "film_length_check",
           "columns": [
             "length"
@@ -740,6 +748,22 @@
           "generated_key": false,
           "computed": false,
           "comment": null
+        },
+        {
+          "name": "kind",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "varchar",
+            "sql": "character varying(10)",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
         }
       ],
       "primary_key": {
@@ -750,7 +774,22 @@
       },
       "uniques": [],
       "foreign_keys": [],
-      "checks": []
+      "checks": [
+        {
+          "name": "coupon_kind_check",
+          "columns": [
+            "kind"
+          ],
+          "definition": "CHECK (((kind)::text = ANY ((ARRAY['gift'::character varying, 'sale'::character varying])::text[])))"
+        },
+        {
+          "name": "coupon_percent_check",
+          "columns": [
+            "percent"
+          ],
+          "definition": "CHECK (((percent >= 1) AND (percent <= 100)))"
+        }
+      ]
     },
     {
       "schema": "sales",
@@ -1134,6 +1173,19 @@
         "NC-17"
       ],
       "comment": "The film's rating"
+    }
+  ],
+  "domains": [
+    {
+      "schema": "public",
+      "name": "year",
+      "checks": [
+        {
+          "name": "year_check",
+          "columns": [],
+          "definition": "CHECK (((VALUE >= 1901) AND (VALUE <= 2155)))"
+        }
+      ]
     }
   ]
 }

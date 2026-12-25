@@ -112,7 +112,9 @@ impl DataPage for Page {
                 form: Container::new(view::crud::Form {
                     rating: antilia_widgets::Dropdown::new(lens!(RatingFee => rating), |_: &RatingFee| shop_admin_shared::public::MpaaRating::choices())
                         .renderer((shop_admin_shared::public::MpaaRating::choice_name, shop_admin_shared::public::MpaaRating::choice_name)).required(),
-                    fee: bails::TextField::new(lens!(RatingFee => fee)).localized().required().drawn_as_field(),
+                    fee: bails::TextField::new(lens!(RatingFee => fee)).localized().required()
+                        .validator(bails::form::Digits::new(4, 2))
+                        .drawn_as_field(),
                 }),
             })
             .describe(|record: &RatingFee| record.id().map(|id| id.to_string()).unwrap_or_default()),

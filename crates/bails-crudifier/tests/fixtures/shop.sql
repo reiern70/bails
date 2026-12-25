@@ -26,7 +26,8 @@ create table film (
     rating mpaa_rating default 'G',
     special_features text[],
     fulltext tsvector,
-    title_length integer generated always as (char_length(title)) stored
+    title_length integer generated always as (char_length(title)) stored,
+    constraint film_free check (rental_rate > 0 or title <> 'Free')
 );
 comment on table film is 'A film the shop rents';
 comment on column film.rental_rate is 'What a rental costs';
@@ -90,8 +91,9 @@ create table sales."Note" (
 -- Keys of one column of a UUID and of an enum (#911).
 create table sales.coupon (
     coupon_id uuid primary key default gen_random_uuid(),
-    percent smallint not null,
-    access_token text
+    percent smallint not null check (percent between 1 and 100),
+    access_token text,
+    kind character varying(10) check (kind in ('gift', 'sale'))
 );
 
 create table rating_fee (
