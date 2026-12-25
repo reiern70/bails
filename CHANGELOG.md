@@ -27,6 +27,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   long as something waited for it, the access rule was not asked again, so it kept getting pushes after its right was
   taken away or its session ended. While a check is on its way, what waits stays; a session that is gone gets nothing of
   it.
+- **Security**: a second `visible_when` or `enabled_when` on a component, or on an item of Antilia Widgets' menu, no
+  longer takes the place of the first (#1718). The first was dropped without a word, so a link with a rule for
+  administrators and then one of its own was shown to everyone. Now all of them have to say so; a field with two
+  `required_when` is required while either says so. To do: a component whose second rule was meant to replace the first
+  needs only the second.
 - **A page left with several editors changed keeps the text of each (#1704).** What each sends as the page is left ran at
   the same time over the same version of the page, so a reload could show all but one of them without the last typing.
   Such events now run one after the other.
@@ -65,6 +70,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   `load_for_event` for a table, a CRUD panel and a tree grid; `PageContext::event` tells it the event (#1678).
 - **Crudifier**: a sort, a search or another page of a generated page reads its rows once (#1696). An application generated
   before needs its pages written again: `cargo bails admin --update`.
+- An application that announces its Ajax answers loads a page's data once for an event that `load_for_event` answers, as
+  the others do, unless a listener changes the state or the session, or the application has a request listener (#1697).
 - **Antilia Widgets**: `TabsAt`, `DesktopAt`, `CodeEditorAt`, `RichTextEditorAt` and `SplitPanelAt` take a `Handle`
   (#1524, #1533); the CRUD dialog keeps open and says so when the database refuses a write (#1531); the notifications show the
   feedback of every Ajax answer by themselves (#1528); the rich text editor takes features of the page's own, with

@@ -6,11 +6,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use bails::data::{DataProvider, Query, SortOrder};
 use bails::hooks::HookContext;
+use bails::lifecycle::RequestListener;
 use bails::load::{Load, Loader};
 use bails::table::{DataTable, LinkColumn, PanelColumn, PropertyColumn, TableRows, TableState, TableTextsExt};
 use bails::{
-    App, Button, Component, ComponentExt, ComponentPath, Constant, DataPage, Form, InState, Keyed, Label, Link, Loaded,
-    Mode, PageContext, Result, TextField, Texts, lens, template,
+    AjaxAnswer, App, Button, Component, ComponentExt, ComponentPath, Constant, DataPage, Form, InState, Keyed, Label,
+    Link, Loaded, Mode, PageContext, Result, TextField, Texts, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
@@ -41,7 +42,13 @@ const TOLD: usize = 1;
 const HOOKED: usize = 2;
 const CELLS: usize = 3;
 const GONE: usize = 4;
-const TESTS: usize = 5;
+/// The applications of these announce their Ajax answers.
+const ANSWERED: usize = 5;
+const ANSWERED_HOOKED: usize = 6;
+const ANSWERED_CHANGED: usize = 7;
+const ANSWERED_SESSION: usize = 8;
+const ANSWERED_COMMITTED: usize = 9;
+const TESTS: usize = 10;
 
 /// Thirty orders, those whose number holds the filter's text.
 struct Orders<const T: usize>;
@@ -98,6 +105,15 @@ type View = Loaded<Shown, TableRows<Order>>;
 
 struct Told;
 
+/// What the session keeps: how many answers were heard.
+#[derive(Default, PartialEq, Serialize, Deserialize)]
+struct Heard(u32);
+
+/// A request listener, which might commit what the request wrote.
+struct Commits;
+
+impl RequestListener for Commits {}
+
 /// The double of an order's number, loaded by the cell that shows it.
 #[derive(Clone)]
 struct Double(u64);
@@ -129,10 +145,12 @@ fn table<const T: usize>() -> DataTable<View, Order, String> {
             .text("open"),
         );
     match T {
-        HOOKED => orders.column(PanelColumn::new("hooked", |order: &Order| {
+        HOOKED | ANSWERED_HOOKED => orders.column(PanelColumn::new("hooked", |order: &Order| {
             let told = |what: &'static str| {
                 move |_: &View, cx: &mut HookContext<'_>| {
-                    HOOKS.lock().unwrap().push(format!("{what} {}", cx.path()));
+                    if T == HOOKED {
+                        HOOKS.lock().unwrap().push(format!("{what} {}", cx.path()));
+                    }
                 }
             };
             Label::new(Constant(order.id))
@@ -184,12 +202,20 @@ impl<const T: usize> DataPage for OrdersPage<T> {
             }),
             tell: Link::new(|_: &mut View, cx| cx.announce(Told)),
             orders: table::<T>(),
-            heard: Label::new(InState(lens!(Shown => heard))).with_markup_id().on_announce(
-                |_: &Told, page: &mut View, cx| {
+            heard: Label::new(InState(lens!(Shown => heard)))
+                .with_markup_id()
+                .on_announce(|_: &Told, page: &mut View, cx| {
                     page.heard = format!("heard {}", page.data().rows().len());
                     cx.add_self();
-                },
-            ),
+                })
+                .on_announce(|_: &AjaxAnswer, page: &mut View, cx| {
+                    match T {
+                        ANSWERED_CHANGED => page.orders.set_filter("3".to_owned()),
+                        ANSWERED_SESSION => cx.session::<Heard>().unwrap().0 += 1,
+                        _ => {}
+                    }
+                    cx.add_self();
+                }),
         })
     }
 }
@@ -201,13 +227,16 @@ fn tester<const T: usize>() -> Tester {
         .default_language("en")
         .build()
         .unwrap();
-    Tester::new(
-        App::builder()
-            .mode(Mode::Development)
-            .mount::<OrdersPage<T>>("/orders")
-            .texts(texts)
-            .build(),
-    )
+    let mut app = App::builder()
+        .mode(Mode::Development)
+        .mount::<OrdersPage<T>>("/orders")
+        .session::<Heard>()
+        .announce_ajax_answers(T >= ANSWERED)
+        .texts(texts);
+    if T == ANSWERED_COMMITTED {
+        app = app.request_listener(Commits);
+    }
+    Tester::new(app.build())
 }
 
 async fn started<const T: usize>() -> Tester {
@@ -259,6 +288,61 @@ async fn a_listener_of_an_announcement_reads_all_the_data() {
     let mut tester = started::<TOLD>().await;
     tester.click("tell").await;
     tester.assert_text("heard", "heard 10");
+}
+
+#[tokio::test]
+async fn an_announced_answer_loads_the_rows_once() {
+    let mut tester = started::<ANSWERED>().await;
+
+    tester.click("orders:top:headers:number").await;
+    tester.assert_updated("orders").assert_updated("heard");
+    assert_eq!(loads::<ANSWERED>(), (1, 1), "a sort");
+
+    tester.click("orders:top:navigation:next").await;
+    tester.assert_visible("orders:rows:20").assert_updated("heard");
+    assert_eq!(loads::<ANSWERED>(), (2, 1), "the navigator counts the rows first");
+
+    let form = tester.form("search").fill("text", "3");
+    form.submit_with("find").await;
+    tester
+        .assert_visible("orders:rows:23")
+        .assert_invisible("orders:rows:20")
+        .assert_updated("heard");
+    assert_eq!(loads::<ANSWERED>(), (1, 1), "a search");
+}
+
+#[tokio::test]
+async fn an_announced_answer_and_the_presence_of_the_rows_load_them_once() {
+    let mut tester = started::<ANSWERED_HOOKED>().await;
+    tester.click("orders:top:headers:number").await;
+    tester.assert_updated("orders").assert_updated("heard");
+    assert_eq!(loads::<ANSWERED_HOOKED>(), (1, 1));
+}
+
+#[tokio::test]
+async fn a_listener_of_an_announced_answer_that_changes_the_state_has_the_rows_loaded_again() {
+    let mut tester = started::<ANSWERED_CHANGED>().await;
+    tester.click("orders:top:headers:number").await;
+    tester
+        .assert_visible("orders:rows:23")
+        .assert_invisible("orders:rows:20");
+    assert_eq!(loads::<ANSWERED_CHANGED>(), (2, 2));
+}
+
+#[tokio::test]
+async fn a_listener_of_an_announced_answer_that_changes_the_session_has_the_rows_loaded_again() {
+    let mut tester = started::<ANSWERED_SESSION>().await;
+    tester.click("orders:top:headers:number").await;
+    tester.assert_updated("orders");
+    assert_eq!(loads::<ANSWERED_SESSION>(), (2, 2));
+}
+
+#[tokio::test]
+async fn the_rows_are_loaded_again_after_a_request_listener_may_have_committed() {
+    let mut tester = started::<ANSWERED_COMMITTED>().await;
+    tester.click("orders:top:headers:number").await;
+    tester.assert_updated("orders");
+    assert_eq!(loads::<ANSWERED_COMMITTED>(), (2, 2));
 }
 
 #[tokio::test]

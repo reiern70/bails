@@ -997,6 +997,14 @@ pub const SESSION_FORMAT: u8 = 6;
 /// The most messages and values a session keeps for the next page the browser shows (#278).
 pub(crate) const NEXT_PAGE_VALUES: usize = 64;
 
+/// What a page's load reads of the session and a handler may change (#1697): the application's data, encoded, and the
+/// values kept for the next page.
+#[derive(PartialEq)]
+pub(crate) struct ReadByLoad {
+    data: Option<Vec<u8>>,
+    next: Vec<(String, serde_json::Value)>,
+}
+
 /// A message or value kept under its key for the next page the browser shows (#278).
 #[derive(Debug)]
 struct NextValue {
@@ -1520,6 +1528,19 @@ impl RequestSession {
                 .and_then(|record| record.data.as_ref())
                 .map_or(0, Vec::len),
         }
+    }
+
+    /// What a page's load reads of the session, as it is now (#1697).
+    pub(crate) fn read_by_load(&self) -> Result<ReadByLoad> {
+        let data = match &self.data {
+            Some(data) => data.kept()?,
+            None => self.stored.as_ref().and_then(|record| record.data.clone()),
+        };
+        let next = self.next.iter().map(|next| (next.key.clone(), next.value.clone()));
+        Ok(ReadByLoad {
+            data,
+            next: next.collect(),
+        })
     }
 
     /// The data, as `S`: decoded from what the store keeps the first time it is asked for, or the default.
