@@ -8,10 +8,12 @@ use antilia_widgets::table::{
     ACTION_EVENT, AntiliaTable, Column, NEXT_PAGE_ACTION, Reading, RowsPush, TableData, TableState,
 };
 use bails::data::MemoryCrud;
-use bails::push::{Audience, PUSH_EVENT};
+use bails::push::{PUSH_EVENT, TopicOf};
 use bails::{App, Component, DataPage, InState, Keyed, Loaded, Mode, PageContext, Result, Texts, lens, template};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const PEOPLE_ROWS: TopicOf<RowsPush> = TopicOf::new("people");
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Person {
@@ -84,7 +86,7 @@ impl DataPage for PushedPage {
                 progress: Column::new(fields!(Person: progress)).header("progress").progress_bar(),
                 score: Column::new(fields!(Person: score)).header("score").still_progress_bar(),
             })
-            .pushed_rows("people");
+            .rows_topic(PEOPLE_ROWS);
         Box::new(PushedView { people: table })
     }
 }
@@ -248,11 +250,11 @@ async fn the_rows_a_server_pushes_come_to_the_page_over_its_connection() {
     tester.start::<PushedPage>(()).await;
     tester.connect().await;
 
-    pusher.send(Audience::topic("people"), RowsPush::changed([1]).fire("people"));
+    pusher.send(PEOPLE_ROWS, RowsPush::changed([1]).fire_of(PEOPLE_ROWS));
     tester.receive().await;
     assert!(rendered(&tester), "the push's event rendered the table again");
 
-    pusher.send(Audience::topic("people"), RowsPush::order([2, 1]).fire("people"));
+    pusher.send(PEOPLE_ROWS, RowsPush::order([2, 1]).fire_of(PEOPLE_ROWS));
     tester.receive().await;
     assert_eq!(keys(&tester), ["2", "1"]);
 }

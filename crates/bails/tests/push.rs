@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use bails::push::{
     Audience, Deliver, LAST_PARAM, MARK_META, MARK_PARAM, MemoryPushBus, PUSH_ATTRIBUTE, PUSH_PATH, Push, PushBus,
-    Pushed, Pusher, TOKEN_PARAM, Timer, Topic,
+    Pushed, Pusher, TOKEN_PARAM, Timer, Topic, TopicOf,
 };
 use bails::state::SESSION_COOKIE;
 use bails::{
@@ -23,6 +23,21 @@ use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tower_service::Service;
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
+const USER: TopicOf<()> = TopicOf::new("user");
+const TALLY: TopicOf<()> = TopicOf::new("tally");
+const NOTES: TopicOf<Option<Note>> = TopicOf::new("notes");
+
+/// What a push to the notes says.
+#[derive(Serialize, Deserialize)]
+struct Note {
+    from: String,
+}
+
+fn note(from: &str) -> Option<Note> {
+    Some(Note { from: from.to_owned() })
+}
 
 #[template("templates/board.html")]
 struct BoardView;
@@ -58,21 +73,18 @@ impl Page for BoardPage {
                 count: Label::new(|board: &Board| board.count),
                 last: Label::new(|board: &Board| board.last.clone()),
             })
-            .on_push("notes", |board: &mut Board, cx, data| {
+            .on_topic(NOTES, |board: &mut Board, cx, note| {
                 board.count += 1;
-                board.last = data["from"].as_str().unwrap_or("someone").to_owned();
+                board.last = note.map_or_else(|| "someone".to_owned(), |note| note.from);
                 cx.add("notes");
             })
-            .subscribe("news")
+            .subscribe_to(NEWS)
             .enabled_when(|board: &Board| !board.locked)
             .with_markup_id(),
-            badge: Container::empty().subscribe("news").subscribe("user:42"),
+            badge: Container::empty().subscribe_to(NEWS).subscribe_to(USER.at(42)),
             post: Link::new(|_: &mut Board, cx| {
                 let page = cx.page_key();
-                cx.push(
-                    Audience::topic("notes"),
-                    Push::new().fire("notes", json!({ "from": "Ana" })),
-                );
+                cx.push(NOTES, Push::new().fire_of(NOTES, &note("Ana")).unwrap());
                 cx.push(page, Push::new().call("posted", Vec::new()));
                 cx.keep_page();
             }),
@@ -95,7 +107,7 @@ impl Page for BoardPage {
             form: Form::new(board_view::Form {
                 text: TextField::new(lens!(Board => text)).required(),
                 send: Button::new(|board: &mut Board, cx| {
-                    cx.push(Audience::topic("notes"), Push::new().message(json!(board.text)));
+                    cx.push(NOTES, Push::new().message(json!(board.text)));
                     cx.add("form");
                 }),
             })
@@ -294,7 +306,7 @@ async fn a_handler_pushes_once_its_event_is_handled() {
 
     let pushed = bus.taken();
     assert_eq!(pushed.len(), 2, "{pushed:?}");
-    assert_eq!(pushed[0].to, Audience::Topic(Topic::new("notes")));
+    assert_eq!(pushed[0].to, Audience::Topic(Topic::from(NOTES)));
     assert_eq!(
         serde_json::to_value(&pushed[0].push).unwrap(),
         json!({ "v": 1, "fire": [{ "topic": "notes", "data": { "from": "Ana" } }] })
@@ -338,11 +350,11 @@ async fn the_pusher_sends_through_the_applications_bus() {
         seen.lock().unwrap().push(pushed.id.clone());
     }));
 
-    app.pusher().send(Topic::new("news"), Push::reload());
+    app.pusher().send(NEWS, Push::reload());
 
     let pushed = bus.taken();
     assert_eq!(pushed.len(), 1);
-    assert_eq!(pushed[0].to, Audience::topic("news"));
+    assert_eq!(pushed[0].to, Audience::from(NEWS));
     assert_eq!(pushed[0].push, Push::reload());
     assert_eq!(*got.lock().unwrap(), [pushed[0].id.clone()]);
 }
@@ -402,9 +414,7 @@ async fn a_push_from_one_server_reaches_a_page_connected_to_another() {
     bea.receive().await;
     bea.assert_text("notes:count", "1");
 
-    ana.app()
-        .pusher()
-        .send(Audience::topic("news"), Push::new().message(json!("hi")));
+    ana.app().pusher().send(NEWS, Push::new().message(json!("hi")));
     bea.receive().await;
     assert_eq!(bea.pushed().unwrap().messages, [json!("hi")]);
 }
@@ -751,8 +761,7 @@ async fn a_connection_takes_tokens_cut_to_their_topic_and_signature_after_a_whol
         let (topic, mac) = (token.split_once('~').unwrap().0, token.rsplit_once('~').unwrap().1);
         format!("{topic}~{mac}")
     };
-    app.pusher()
-        .send(Audience::topic("news"), Push::new().message(json!("cut")));
+    app.pusher().send(NEWS, Push::new().message(json!("cut")));
 
     let mut subscribed = form_urlencoded::Serializer::new(query(&[notes[0].clone(), cut(&notes[1])]));
     subscribed.append_pair(MARK_PARAM, &mark);
@@ -777,8 +786,7 @@ async fn a_mark_of_another_page_or_session_is_refused_and_a_last_push_without_on
     let bus = Arc::new(Recording::default());
     let app = app(Arc::clone(&bus));
     let (mut ana, mut bea) = (Tester::new(app.clone()), Tester::new(app.clone()));
-    app.pusher()
-        .send(Audience::topic("notes"), Push::new().message(json!("before")));
+    app.pusher().send(NOTES, Push::new().message(json!("before")));
     ana.start::<BoardPage>(()).await;
     bea.start::<BoardPage>(()).await;
     let (subscribed, own) = (tokens(&ana, "notes"), meta(&ana, MARK_META));
@@ -846,10 +854,7 @@ impl DataPage for TallyPage {
         if tally.meanwhile.swap(false, Ordering::SeqCst) {
             tally.count.fetch_add(1, Ordering::SeqCst);
             let pusher = cx.extension::<Pusher>().expect("the pusher");
-            pusher.send(
-                Audience::topic("tally"),
-                Push::new().message(json!("added")).fire("tally", json!(null)),
-            );
+            pusher.send(TALLY, Push::new().message(json!("added")).fire_of(TALLY, &()).unwrap());
         }
         Ok(tally.count.load(Ordering::SeqCst))
     }
@@ -859,7 +864,7 @@ impl DataPage for TallyPage {
             tally: Container::new(tally_view::Tally {
                 count: Label::new(|page: &TallyLoaded| *page.data()),
             })
-            .on_push("tally", |_: &mut TallyLoaded, cx, _| cx.add("tally"))
+            .on_topic(TALLY, |_: &mut TallyLoaded, cx, ()| cx.add("tally"))
             .with_markup_id(),
         })
     }
@@ -915,7 +920,7 @@ impl Page for LatePage {
             notes: Container::new(late_view::Notes {
                 count: Label::new(|late: &Late| late.count),
             })
-            .on_push("notes", |late: &mut Late, cx, _| {
+            .on_topic(NOTES, |late: &mut Late, cx, _note| {
                 late.count += 1;
                 cx.add("notes");
             })
@@ -946,8 +951,7 @@ async fn a_page_that_subscribes_only_once_an_answer_shows_a_component_takes_the_
 
     bea.click("show").await;
     let mark = meta(&bea, MARK_META);
-    app.pusher()
-        .send(Audience::topic("notes"), Push::new().fire("notes", json!(null)));
+    app.pusher().send(NOTES, Push::new().fire_of(NOTES, &None).unwrap());
     bea.connect().await;
     bea.receive().await;
     bea.assert_text("notes:count", "1");

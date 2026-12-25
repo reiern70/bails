@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bails::ajax::{AJAX_HEADER, STATE_FIELD, TOKEN_FIELD};
-use bails::push::{Audience, MARK_META, MARK_PARAM, PUSH_ATTRIBUTE, Push, TOKEN_PARAM, Timer};
+use bails::push::{MARK_META, MARK_PARAM, PUSH_ATTRIBUTE, Push, TOKEN_PARAM, Timer, TopicOf};
 use bails::session::SESSION_DATA_COOKIE;
 use bails::socket::{
     Accepted, COOKIE_FIELD, COOKIE_PATH, Close, Outgoing, SOCKET_HEADER, SOCKET_META, SOCKET_PATH, Socket, Upgrades,
@@ -24,6 +24,9 @@ use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tower_service::Service;
+
+const CHAT: TopicOf<()> = TopicOf::new("chat");
+const OTHER: TopicOf<()> = TopicOf::new("other");
 
 #[template("templates/chat.html")]
 struct ChatView;
@@ -56,14 +59,14 @@ impl Page for ChatPage {
             messages: Container::new(chat_view::Messages {
                 count: Label::new(|chat: &Chat| chat.count),
             })
-            .on_push("chat", |chat: &mut Chat, cx, _data| {
+            .on_topic(CHAT, |chat: &mut Chat, cx, ()| {
                 chat.count += 1;
                 cx.add("messages");
             })
             .with_markup_id(),
             send: Link::new(|chat: &mut Chat, cx| {
                 chat.count += 1;
-                cx.push(Audience::topic("chat"), Push::new().message(json!("sent")));
+                cx.push(CHAT, Push::new().message(json!("sent")));
                 cx.add("messages");
             }),
             note: Link::new(|_: &mut Chat, cx| {
@@ -77,7 +80,7 @@ impl Page for ChatPage {
             logout: Link::new(|_: &mut Chat, cx| cx.end_session()),
             fail: Link::new(|chat: &mut Chat, cx| {
                 chat.count += 100;
-                cx.push(Audience::topic("chat"), Push::new().message(json!("lost")));
+                cx.push(CHAT, Push::new().message(json!("lost")));
                 panic!("the chat failed");
             }),
             ask: Link::new(|chat: &mut Chat, cx| {
@@ -337,17 +340,14 @@ async fn pushes_come_over_the_socket_with_their_ids_and_again_after_the_last_one
     let mut socket = page.socket(&app).await;
     frame(&mut socket).await;
 
-    app.pusher()
-        .send(Audience::topic("chat"), Push::new().message(json!("one")));
+    app.pusher().send(CHAT, Push::new().message(json!("one")));
     let one = frame(&mut socket).await;
     assert_eq!(one["push"], json!({ "v": 1, "messages": ["one"] }));
     let id = one["id"].as_str().expect("an id").to_owned();
     drop(socket);
 
-    app.pusher()
-        .send(Audience::topic("chat"), Push::new().message(json!("two")));
-    app.pusher()
-        .send(Audience::topic("other"), Push::new().message(json!("not for it")));
+    app.pusher().send(CHAT, Push::new().message(json!("two")));
+    app.pusher().send(OTHER, Push::new().message(json!("not for it")));
     let query = format!("{}&last={id}", page.query());
     let mut again = upgrade(&app, &query, &page.handshake(), true).await.unwrap();
     frame(&mut again).await;
@@ -359,8 +359,7 @@ async fn pushes_come_over_the_socket_with_their_ids_and_again_after_the_last_one
 async fn a_socket_gets_first_what_was_pushed_to_its_page_since_the_page_rendered() {
     let app = app();
     let page = Opened::new(&app).await;
-    app.pusher()
-        .send(Audience::topic("chat"), Push::new().message(json!("meanwhile")));
+    app.pusher().send(CHAT, Push::new().message(json!("meanwhile")));
 
     let mut socket = page.socket(&app).await;
     frame(&mut socket).await;
@@ -635,8 +634,7 @@ async fn a_session_carried_in_a_cookie_sends_its_events_by_ajax() {
     assert!(carried.tester.cookie(SESSION_DATA_COOKIE).is_some());
     let mut socket = carried.socket(&app).await;
     assert_eq!(frame(&mut socket).await, json!({ "v": 1, "events": false }));
-    app.pusher()
-        .send(Audience::topic("chat"), Push::new().message(json!("hi")));
+    app.pusher().send(CHAT, Push::new().message(json!("hi")));
     assert_eq!(
         frame(&mut socket).await["push"]["messages"],
         json!(["hi"]),

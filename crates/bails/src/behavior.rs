@@ -127,7 +127,7 @@ pub trait Behavior<S>: Send + Sync {
     }
 
     /// Runs when a push fires one of its [`topics`](Self::topics), as the handler of
-    /// [`on_push`](crate::ComponentExt::on_push), after the component's own and those of the behaviors before it.
+    /// [`on_topic`](crate::ComponentExt::on_topic), after the component's own and those of the behaviors before it.
     /// `data` comes back from the browser: take it as the user's input.
     fn on_push(&self, _topic: &Topic, _data: &serde_json::Value, _state: &mut S, _cx: &mut EventContext<'_>) {}
 

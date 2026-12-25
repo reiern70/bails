@@ -1,6 +1,7 @@
 //! The home page, as Advanced Widgets' demo has it.
 
 use antilia_widgets::{Dialog, DialogState, Theme};
+use bails::push::TopicOf;
 use bails::{
     Args, Component, ComponentExt, Container, Handle, Label, Link, ListView, Markup, Page, PageContext, RenderContext,
     Result, Text, template,
@@ -11,6 +12,8 @@ use site_bar::{SiteExamples, SiteIndex};
 use crate::catalog::{Category, DEMOS, Demo, Status};
 use crate::frame::{Explanation, Frame, Framed, frame, looks, open_runs_where};
 use crate::pictures;
+
+const HOME: TopicOf<()> = TopicOf::new("home");
 
 const DETAILS: Handle = Handle::new();
 
@@ -74,7 +77,7 @@ impl Page for HomePage {
             // Advanced Widgets' twelve: neither the browser's nor Teal.
             theme_count: Label::new(|_: &Home| Theme::all().len() - 1),
             // Nothing is pushed to it: it opens the connection the mark tells about.
-            connection: Container::empty().subscribe("home"),
+            connection: Container::empty().subscribe_to(HOME),
             site_examples: Container::new(home_view::SiteExamples {
                 site_example: ListView::new(
                     |home: &Home| home.examples.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>(),

@@ -12,6 +12,7 @@ use bails::cookie::{Cookie, LanguageCookie};
 use bails::headers::{Csp, SecurityHeaders};
 use bails::https::{Https, Tls};
 use bails::lifecycle::{FailureInfo, Mapped, RequestBegun, RequestEnd, RequestInfo, RequestListener};
+use bails::push::TopicOf;
 use bails::{
     Answer, App, AppBuilder, BoxFuture, Component, ComponentExt, Container, Download, Error, ErrorKind, EventContext,
     Label, Language, Link, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, template,
@@ -23,6 +24,8 @@ use http::{HeaderName, Method, Request, Response};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const ORDERS: TopicOf<()> = TopicOf::new("orders");
 
 /// What the session keeps: who signed in.
 #[derive(Default, Serialize, Deserialize)]
@@ -72,7 +75,7 @@ impl Page for OrderPage {
                 language: Label::new(|_: &Order| bails::current::language().map(|l| l.to_string()).unwrap_or_default()),
             })
             .with_markup_id()
-            .on_push("orders", |_: &mut Order, cx, _data| cx.add("said")),
+            .on_topic(ORDERS, |_: &mut Order, cx, ()| cx.add("said")),
             // The URL of the next order, as the current request writes it.
             next: Label::new(|order: &Order| {
                 bails::current::request()

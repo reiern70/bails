@@ -3,9 +3,10 @@
 //!
 //! # Topics, sessions and pages
 //!
-//! A page subscribes to topics through its components, [`ComponentExt::subscribe`](crate::ComponentExt::subscribe) and
-//! [`ComponentExt::on_push`](crate::ComponentExt::on_push), while they are on the page: their elements get the attribute
-//! [`PUSH_ATTRIBUTE`], with a token of the topic signed for the page and its session. A page with such elements opens a
+//! A topic is declared once, as a [`TopicOf`] the type of its data, for what pushes to it and for what subscribes to it.
+//! A page subscribes to topics through its components, [`ComponentExt::subscribe_to`](crate::ComponentExt::subscribe_to)
+//! and [`ComponentExt::on_topic`](crate::ComponentExt::on_topic), while they are on the page: their elements get the
+//! attribute [`PUSH_ATTRIBUTE`], with a token of the topic signed for the page and its session. A page with such elements opens a
 //! connection to the server, which the JavaScript client keeps open, opens again after a break and closes when the page
 //! goes. What is pushed goes to an [`Audience`]: the pages subscribed to a topic, every page of a session that has a
 //! connection open, or one page.
@@ -16,14 +17,14 @@
 //! scripts and style sheets, updates of elements, the focus, calls of the functions the page's scripts registered,
 //! a redirect or a reload. It never carries the page's state or URL: a push makes no version of the page's state.
 //! Besides, it brings messages for the page's own scripts (`Bails.onMessage`), and topics to fire: the elements
-//! subscribed to such a topic with [`on_push`](crate::ComponentExt::on_push) send the event [`PUSH_EVENT`] to their
+//! subscribed to such a topic with [`on_topic`](crate::ComponentExt::on_topic) send the event [`PUSH_EVENT`] to their
 //! components, as Ajax events, whose handlers change the page's state and add the components to render again, as any
 //! handler. That is how a page shows what changed from its own state and data: the handler runs in a request of the
 //! page's own session, on whichever server, with the page's current state.
 //!
 //! A push to a topic goes to every page of every session subscribed to it, the same push to all: its updates and its
 //! calls are the same markup and the same arguments for each page. What depends on the page or on the user goes by
-//! [`fire`](Push::fire), so each page renders it for itself, or to the user's own topic, such as `user:42`.
+//! [`fire_of`](Push::fire_of), so each page renders it for itself, or to the user's own topic, such as `user:42`.
 //!
 //! # Access
 //!
@@ -52,7 +53,7 @@
 //! before the page read its data, signed for the page and its session. The page's connection brings it, and gets first
 //! what was pushed to the page since, or since the last push it got. When the server no longer keeps a push the page
 //! wanted, the page reloads. A push the page's data already shows may so come again: what changes the page's state
-//! goes by [`fire`](Push::fire), whose handler renders from the state and the data, and messages are written so that
+//! goes by [`fire_of`](Push::fire_of), whose handler renders from the state and the data, and messages are written so that
 //! showing one twice does no harm, or carry an id the page's script skips.
 //!
 //! # Who is connected
@@ -94,7 +95,7 @@ pub const PUSH_ATTRIBUTE: &str = "data-bails-push";
 /// nothing comes, a style sheet hides with `[data-bails-connected]`. Without JavaScript the page has none.
 pub const CONNECTED_ATTRIBUTE: &str = "data-bails-connected";
 
-/// The event an element subscribed to a topic with [`on_push`](crate::ComponentExt::on_push) sends to its component
+/// The event an element subscribed to a topic with [`on_topic`](crate::ComponentExt::on_topic) sends to its component
 /// when a push fires the topic: `data-bails-on-push="<url>"`, with the fields [`TOPIC_FIELD`] and [`DATA_FIELD`].
 pub const PUSH_EVENT: &str = "push";
 
@@ -122,6 +123,26 @@ pub const MARK_META: &str = "bails-push-mark";
 
 /// A topic pages subscribe to, such as `people` or `user:42`: 1 to 200 ASCII letters, digits and `-`, `_`, `.`, `:`,
 /// `/` and `@`.
+///
+/// A topic the code knows is better declared once with the type of its data, as a [`TopicOf`]. This one is for a name
+/// known only at run time, which [`parse`](Self::parse) reads, and goes wherever a [`TopicOf`] does:
+///
+/// ```
+/// use bails::push::{Push, Topic};
+/// use bails::{ComponentExt, Container};
+/// use serde_json::{Value, json};
+///
+/// # struct Board;
+/// # fn of(name: &str) -> bails::Result<()> {
+/// let topic = Topic::parse(name)?;
+/// let push = Push::new().fire_of(topic.clone(), &json!({ "from": "Ana" }))?;
+/// // The type of the handler's data says what the topic brings; `Value` is any JSON.
+/// let notes = Container::empty().on_topic(topic, |_: &mut Board, cx, _data: Value| cx.add_self());
+/// # let _ = (push, notes);
+/// # Ok(())
+/// # }
+/// # of("notes").unwrap();
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Topic(Cow<'static, str>);
@@ -197,13 +218,13 @@ const fn is_topic(name: &str) -> bool {
 /// });
 ///
 /// let push = Push::new().fire_of(STOCK, &Stock { left: 3 })?;
-/// let audience = Audience::from(STOCK);
+/// let audience = Audience::from(STOCK); // Or `STOCK` itself: `pusher.send(STOCK, push)`.
 /// # let _ = (left, push, audience);
 /// # Ok::<(), bails::Error>(())
 /// ```
 ///
-/// A topic that only says that something changed is a `TopicOf<()>`. It goes wherever a topic's name does too, such as
-/// [`ComponentExt::subscribe`](crate::ComponentExt::subscribe).
+/// A topic that only says that something changed is a `TopicOf<()>`, and one whose data is any JSON a
+/// `TopicOf<serde_json::Value>`. A [`Topic`] whose name is known only at run time converts to one of any type.
 pub struct TopicOf<T> {
     name: Cow<'static, str>,
     data: PhantomData<fn() -> T>,
@@ -270,6 +291,16 @@ impl<T> From<TopicOf<T>> for Topic {
     }
 }
 
+/// A topic whose name is known only at run time, of the type the code that uses it says.
+impl<T> From<Topic> for TopicOf<T> {
+    fn from(topic: Topic) -> Self {
+        Self {
+            name: topic.0,
+            data: PhantomData,
+        }
+    }
+}
+
 impl<T> From<TopicOf<T>> for Cow<'static, str> {
     fn from(topic: TopicOf<T>) -> Self {
         topic.name
@@ -282,10 +313,15 @@ impl<T> From<TopicOf<T>> for Audience {
     }
 }
 
-/// What a push gave the topic of a `T`, as the browser sent it back.
-pub(crate) fn read<T: DeserializeOwned>(data: &serde_json::Value) -> Result<T> {
-    T::deserialize(data)
-        .map_err(|error| Error::new(ErrorKind::BadRequest, "the data of a push is not its topic's").with_source(error))
+/// What a push gave `topic`, of a `T`, as the browser sent it back.
+pub(crate) fn read<T: DeserializeOwned>(topic: &TopicOf<T>, data: &serde_json::Value) -> Result<T> {
+    T::deserialize(data).map_err(|error| {
+        Error::new(
+            ErrorKind::BadRequest,
+            format!("the data of a push to `{}` is not of its topic's type", topic.as_str()),
+        )
+        .with_source(error)
+    })
 }
 
 impl fmt::Display for Topic {
@@ -350,6 +386,11 @@ impl Audience {
     /// # Panics
     ///
     /// As [`Topic::new`].
+    #[deprecated(
+        since = "0.2.0",
+        note = "declare the topic, `const NOTES: TopicOf<Note> = TopicOf::new(\"notes\")`, and write `Audience::from(NOTES)`, \
+                or `NOTES` alone where an audience is taken; for a name known only at run time, `Audience::from(Topic::parse(name)?)`"
+    )]
     pub fn topic(name: impl Into<Cow<'static, str>>) -> Self {
         Self::Topic(Topic::new(name))
     }
@@ -381,14 +422,22 @@ impl From<PageKey> for Audience {
 /// topics of `fire`, whose elements send their events.
 ///
 /// A push to a topic, or to a session, is the same for every page it reaches: what depends on the page or the user goes
-/// by [`fire`](Self::fire), so each page renders it for itself.
+/// by [`fire_of`](Self::fire_of), so each page renders it for itself.
 ///
 /// ```
-/// # use bails::push::Push;
+/// # use bails::push::{Push, TopicOf};
 /// # use serde_json::json;
+/// #[derive(serde::Serialize)]
+/// struct Added {
+///     name: String,
+/// }
+///
+/// const PEOPLE: TopicOf<Added> = TopicOf::new("people");
+///
 /// let push = Push::new()
 ///     .call("notify", vec![json!("Ana added Bob.")])
-///     .fire("people", json!({ "added": "Bob" }));
+///     .fire_of(PEOPLE, &Added { name: "Bob".to_owned() })?;
+/// # Ok::<(), bails::Error>(())
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Push {
@@ -404,7 +453,7 @@ pub struct Push {
     pub messages: Vec<serde_json::Value>,
 
     /// The topics to fire, in order: the elements subscribed to each with
-    /// [`on_push`](crate::ComponentExt::on_push) send the event [`PUSH_EVENT`] to their components.
+    /// [`on_topic`](crate::ComponentExt::on_topic) send the event [`PUSH_EVENT`] to their components.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fire: Vec<Fire>,
 
@@ -478,6 +527,11 @@ impl Push {
     /// # Panics
     ///
     /// As [`Topic::new`].
+    #[deprecated(
+        since = "0.2.0",
+        note = "declare the topic, `const NOTES: TopicOf<Note> = TopicOf::new(\"notes\")`, and write `.fire_of(NOTES, &note)?`; \
+                for a name known only at run time, `.fire_of(Topic::parse(name)?, &data)?`"
+    )]
     pub fn fire(mut self, topic: impl Into<Cow<'static, str>>, data: serde_json::Value) -> Self {
         self.fire.push(Fire {
             topic: Topic::new(topic),
@@ -486,13 +540,15 @@ impl Push {
         self
     }
 
-    /// The same push, which also fires `topic` with `data`, for the handlers given with
-    /// [`on_topic`](crate::ComponentExt::on_topic).
+    /// The same push, which also fires `topic` with `data`: the elements subscribed to it with
+    /// [`on_topic`](crate::ComponentExt::on_topic) send their events, whose handlers get `data`. The topic is a
+    /// [`TopicOf`] the data's type, or a [`Topic`] whose name is known only at run time.
     ///
     /// # Errors
     ///
     /// When `data` cannot be written as JSON.
-    pub fn fire_of<T: Serialize>(self, topic: TopicOf<T>, data: &T) -> Result<Self> {
+    pub fn fire_of<T: Serialize>(mut self, topic: impl Into<TopicOf<T>>, data: &T) -> Result<Self> {
+        let topic = topic.into();
         let data = serde_json::to_value(data).map_err(|error| {
             Error::new(
                 ErrorKind::Internal,
@@ -500,7 +556,11 @@ impl Push {
             )
             .with_source(error)
         })?;
-        Ok(self.fire(topic, data))
+        self.fire.push(Fire {
+            topic: topic.into(),
+            data,
+        });
+        Ok(self)
     }
 
     /// A push that reloads the page.
@@ -681,9 +741,8 @@ impl Pusher {
         Self { bus, hub }
     }
 
-    /// Sends `push` to the pages of `to` that have a connection open, on every server: a [`Topic`] (or
-    /// [`Audience::topic`]), a [`SessionKey`] or a [`PageKey`]. It does not wait, and a page that has no connection
-    /// open misses it.
+    /// Sends `push` to the pages of `to` that have a connection open, on every server: a [`TopicOf`] or a
+    /// [`Topic`], a [`SessionKey`] or a [`PageKey`]. It does not wait, and a page that has no connection open misses it.
     pub fn send(&self, to: impl Into<Audience>, push: Push) {
         self.bus.publish(Arc::new(Pushed::new(to.into(), push)));
     }
@@ -711,10 +770,11 @@ impl Pusher {
     /// nor a [`Pushed`] the application makes, whose mark of it is Bails' own:
     ///
     /// ```compile_fail
-    /// use bails::push::{Audience, Push, Pushed};
+    /// use bails::push::{Audience, Push, Pushed, TopicOf};
+    /// const ORDERS: TopicOf<()> = TopicOf::new("orders");
     /// let pushed = Pushed {
     ///     reconnect: true,
-    ///     ..Pushed::new(Audience::topic("orders"), Push::new())
+    ///     ..Pushed::new(Audience::from(ORDERS), Push::new())
     /// };
     /// ```
     pub fn end_session(&self, session: &SessionKey) {
@@ -722,7 +782,7 @@ impl Pusher {
     }
 
     /// How many connections the pages of `to` have open to this server now (#1596), by server-sent events and
-    /// WebSockets alike: those of a [`Topic`], of a session, by its [`SessionKey`], or of a page. A page has one, but
+    /// WebSockets alike: those of a topic, of a session, by its [`SessionKey`], or of a page. A page has one, but
     /// for a moment when it connects again before the server finds its last one broken, and none while it
     /// [comes back](crate::lifecycle#connections).
     ///
@@ -737,10 +797,12 @@ impl Pusher {
     ///
     /// ```
     /// use bails::App;
-    /// use bails::push::Audience;
+    /// use bails::push::TopicOf;
+    ///
+    /// const CHAT: TopicOf<String> = TopicOf::new("chat");
     ///
     /// let app = App::builder().build();
-    /// for page in app.pusher().connections(Audience::topic("chat")) {
+    /// for page in app.pusher().connections(CHAT) {
     ///     println!("{} has {} open", page.session_key(), page.route());
     /// }
     /// ```
@@ -801,6 +863,8 @@ mod tests {
 
     use super::*;
 
+    const PEOPLE: TopicOf<serde_json::Value> = TopicOf::new("people");
+
     #[test]
     fn a_topic_has_a_name_of_its_own_characters() {
         assert_eq!(
@@ -826,8 +890,9 @@ mod tests {
             .call("notify", vec![json!("Saved.")])
             .prepend_call("remember", vec![])
             .message(json!({ "tableId": "people", "typeId": "reload" }))
-            .fire("people", json!({ "added": "Bob" }))
-            .fire("count", serde_json::Value::Null);
+            .fire_of(PEOPLE, &json!({ "added": "Bob" }))
+            .and_then(|push| push.fire_of(TopicOf::new("count"), &()))
+            .unwrap();
 
         assert_eq!(
             serde_json::to_value(&push).unwrap(),
@@ -872,8 +937,8 @@ mod tests {
 
     #[test]
     fn a_push_on_its_way_names_its_audience() {
-        let pushed = Pushed::new(Audience::topic("people"), Push::reload());
-        let other = Pushed::new(Audience::topic("people"), Push::reload());
+        let pushed = Pushed::new(Audience::from(PEOPLE), Push::reload());
+        let other = Pushed::new(Audience::from(PEOPLE), Push::reload());
 
         assert_eq!(pushed.id.len(), 16);
         assert_ne!(pushed.id, other.id);
@@ -897,7 +962,7 @@ mod tests {
             }));
         }
 
-        let pushed = Arc::new(Pushed::new(Audience::topic("people"), Push::new()));
+        let pushed = Arc::new(Pushed::new(Audience::from(PEOPLE), Push::new()));
         Pusher::new(Arc::new(bus), Weak::new()).bus.publish(Arc::clone(&pushed));
 
         assert_eq!(

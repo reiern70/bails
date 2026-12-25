@@ -88,7 +88,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `wicket:message="placeholder:search.hint"` on a tag | `bails:message-placeholder="search-hint"`, one per attribute (#242) |
 | `StringResourceModel` in a `Label` or an `AttributeModifier` | `Label::text("count", \|book\| Args::new().with("count", …))`, a model that gives a `Text`, `set_attribute("title", \|row\| Text::new(…))` (#243) |
 | `WicketTester`, `FormTester` | `bails_test::Tester`, `tester.form(…)` |
-| `WebSocketBehavior`, `WebSocketPushBroadcaster` | `ComponentExt::on_push`, `EventContext::push`, over server-sent events or WebSockets |
+| `WebSocketBehavior`, `WebSocketPushBroadcaster` | `ComponentExt::on_topic`, `EventContext::push`, over server-sent events or WebSockets |
 | Security headers in the container or a filter (Tomcat's `HttpHeaderSecurityFilter`) | Sent by Bails, `AppBuilder::security_headers` |
 | `visitChildren(Class, IVisitor)`, `IVisit` | `cx.visit_children(&handle, \|found, visit\| …)` in a handler, `bails::visit_children` with a component at hand: see [Walking the components](#walking-the-components-visitchildren-and-ivisitor) |
 | Serialized pages, `detach()`, the page store | None: the state is a small `serde` struct, the tree lives for one request |
@@ -1023,7 +1023,7 @@ components are kept for one request, never in the page's state or the session. B
 package resources are unless an application guards them. The page's rule is asked too for the connection that brings a
 page its pushes, as it opens and at each heartbeat, and a refusal ends it, so a right taken away stops what is pushed
 to a page left open (#297); `Pusher::end_session` closes a session's connections at once. A push that arrives in
-between is not asked about, so what depends on the user's rights goes by `Push::fire`, whose event is asked.
+between is not asked about, so what depends on the user's rights goes by `Push::fire_of`, whose event is asked.
 
 The page listeners' guards (#181) stay, and run after the access: for what is no matter of rights, as a page that is
 closed for maintenance.
@@ -2149,11 +2149,16 @@ new WebSocketPushBroadcaster(registry).broadcastAll(application, new TasksChange
 ```
 
 In Bails a component subscribes its page to a topic, and a push that fires the topic runs its handler on the server,
-in the page's own session, with the page's current state:
+in the page's own session, with the page's current state. The topic is declared once, with the type of its data, so
+whoever pushes and whoever subscribes cannot name two topics, nor disagree on the data:
 
 ```rust
-                .on_push(TOPIC, |_page: &mut View, cx, data| {
-                    if data["page"].as_str() == Some(cx.page_key().as_str()) {
+pub const TOPIC: TopicOf<News> = TopicOf::new("tasks");
+```
+
+```rust
+                .on_topic(topic, |_page: &mut View, cx, news| {
+                    if news.page == cx.page_key() {
                         return;
                     }
                     cx.add(&TASKS);
@@ -2162,16 +2167,21 @@ in the page's own session, with the page's current state:
 ```
 
 ```rust
-    cx.push(
-        Audience::topic(TOPIC),
-        Push::new().fire(
-            TOPIC,
-            json!({ "page": page.as_str(), "by": name, "did": did, "text": task.text }),
-        ),
-    );
+    match Push::new().fire_of(board.topic(), &news) {
+        Ok(push) => cx.push(board.topic(), push),
+        Err(error) => cx.fail(error),
+    }
 ```
 
-From [`examples/tasks/src/lib.rs`](../examples/tasks/src/lib.rs).
+From [`examples/tasks/src/lib.rs`](../examples/tasks/src/lib.rs), where the topic of a board is `TOPIC`, or one of its
+own.
+
+`TOPIC.at(42)` is the topic of one user or record, `tasks:42`, and a topic that only says that something changed is a
+`TopicOf<()>`. `subscribe_to(TOPIC)` subscribes the page without a handler, and an `AntiliaTable` takes the topic of the
+rows that change with `rows_topic`, a `TopicOf<RowsPush>`. A topic whose name is known only at run time goes into the
+same methods, as `Topic::parse(name)?`; the type of its handler's data says what it brings, and `serde_json::Value`
+takes any. The data comes back from the browser, so take it as the user's input: what is not of the topic's type is a
+bad request, and the handler does not run.
 
 A push goes to a topic, a session or a page, from a handler (`cx.push`) or from anywhere (`app.pusher()`), and
 reaches every server through a bus (`bails-redis`). It travels over server-sent events by default; an application

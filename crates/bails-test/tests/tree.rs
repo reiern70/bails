@@ -1,11 +1,14 @@
 //! The state of the page shown, its components' types and their paths (#1599).
 
+use bails::push::TopicOf;
 use bails::{
     App, Component, ComponentExt, Constant, Container, Handle, Label, Link, Mode, Page, PageContext, RepeatingView,
     Result, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const SHELF: TopicOf<()> = TopicOf::new("shelf");
 
 #[template("tests/templates/tree.html")]
 struct TreeView;
@@ -43,7 +46,7 @@ impl Page for ShelfPage {
                 cx.keep_page();
             })
             .handle(COUNT)
-            .subscribe("shelf"),
+            .subscribe_to(SHELF),
             show: Link::new(|shelf: &mut Shelf, cx| {
                 shelf.shown = !shelf.shown;
                 cx.add("corner");

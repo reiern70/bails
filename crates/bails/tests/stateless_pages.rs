@@ -5,11 +5,14 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use bails::access::{Access, AccessContext};
 use bails::lifecycle::{PageInfo, PageListener};
+use bails::push::TopicOf;
 use bails::{App, AppBuilder, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result};
 use bails_test::Tester;
 use http::StatusCode;
 use http::header::{AUTHORIZATION, CACHE_CONTROL, HeaderValue, SET_COOKIE, VARY};
 use serde::{Deserialize, Serialize};
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 const PUBLIC: &str = "public, max-age=60";
 
@@ -59,7 +62,7 @@ impl Page for About {
     fn build(does: &Does) -> Box<dyn Component<Does>> {
         match does {
             Does::Links => Box::new(Link::new(|_: &mut Does, _: &mut bails::EventContext<'_>| {})),
-            Does::Subscribes => Box::new(Label::new(|_: &Does| "news".to_owned()).subscribe("news")),
+            Does::Subscribes => Box::new(Label::new(|_: &Does| "news".to_owned()).subscribe_to(NEWS)),
             _ => Box::new(Label::new(|_: &Does| "about us".to_owned())),
         }
     }

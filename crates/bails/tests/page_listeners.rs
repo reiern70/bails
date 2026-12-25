@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bails::lifecycle::{EventInfo, PageInfo, PageListener, PageStart, Rendered};
+use bails::push::TopicOf;
 use bails::state::SESSION_COOKIE;
 use bails::{
     Answer, App, AppBuilder, Component, ComponentExt, Error, ErrorKind, Label, Link, Markup, Mode, Page, PageContext,
@@ -19,6 +20,8 @@ use http::{Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const COUNTS: TopicOf<()> = TopicOf::new("counts");
 
 /// What the listeners heard, in order.
 #[derive(Clone, Default)]
@@ -80,7 +83,7 @@ impl Page for GuardedPage {
     fn build(_state: &Count) -> Box<dyn Component<Count>> {
         Box::new(GuardedView {
             count: Label::new(|state: &Count| state.count)
-                .subscribe("counts")
+                .subscribe_to(COUNTS)
                 .with_markup_id(),
             add: Link::new(|state: &mut Count, cx| {
                 state.count += 1;

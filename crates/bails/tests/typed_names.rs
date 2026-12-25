@@ -48,7 +48,7 @@ impl Page for ShopPage {
                     shop.left = stock.left;
                     cx.add_self();
                 })
-                .subscribe(CHANGED),
+                .subscribe_to(CHANGED),
             own: Label::new(|shop: &Shop| shop.changes).with_markup_id().on_topic(
                 CHANGED.at(42),
                 |shop: &mut Shop, cx, ()| {
@@ -122,7 +122,7 @@ async fn data_of_another_type_is_refused_and_changes_nothing() {
 fn a_typed_topic_is_the_topic_of_its_name() {
     assert_eq!(Topic::from(STOCK), Topic::new("stock"));
     assert_eq!(Topic::from(STOCK.at("shop-7")), Topic::new("stock:shop-7"));
-    assert_eq!(Audience::from(STOCK), Audience::topic("stock"));
+    assert_eq!(Audience::from(STOCK), Audience::from(Topic::new("stock")));
 }
 
 #[test]

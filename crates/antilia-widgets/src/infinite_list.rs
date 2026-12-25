@@ -8,7 +8,7 @@ use std::time::Duration;
 use bails::ajax::{EVENT_ATTRIBUTE_PREFIX, TIMER_ATTRIBUTE, TIMER_EVENT};
 use bails::markup::Node;
 use bails::path::find_each;
-use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic};
+use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic, TopicOf};
 use bails::{
     Args, BoxFuture, Child, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Keyed,
     Lens, Markup, Model, NamedRef, RenderContext, Result, TrustedHtml,
@@ -206,13 +206,24 @@ impl<S, R, L> InfiniteList<S, R, L> {
 
     /// Repaints the entries a [`RowsPush`] to `topic` names (#413), each alone, from the rows the page loads anew, and
     /// takes out those whose rows the page no longer loads (#1523); a refresh renders the whole list again, and an order is left to tables.
+    /// The topic is a [`TopicOf`], declared once, or a [`Topic`] whose name is known only at run time.
+    pub fn rows_topic(mut self, topic: impl Into<TopicOf<RowsPush>>) -> Self {
+        self.pushed = Some(topic.into().into());
+        self
+    }
+
+    /// [`rows_topic`](Self::rows_topic) for a topic given as text.
     ///
     /// # Panics
     ///
     /// As [`Topic::new`], when `topic` is no topic's name: a mistake of the code.
-    pub fn pushed(mut self, topic: impl Into<Cow<'static, str>>) -> Self {
-        self.pushed = Some(Topic::new(topic));
-        self
+    #[deprecated(
+        since = "0.2.0",
+        note = "declare the topic, `const ORDERS: TopicOf<RowsPush> = TopicOf::new(\"orders\")`, and write `.rows_topic(ORDERS)`; \
+                for a name known only at run time, `.rows_topic(Topic::parse(name)?)`"
+    )]
+    pub fn pushed(self, topic: impl Into<Cow<'static, str>>) -> Self {
+        self.rows_topic(Topic::new(topic))
     }
 
     /// The browser asks for the entries shown again every `every`, from a second up to 9,999,999 milliseconds.
@@ -1001,5 +1012,50 @@ impl<S, R, L> fmt::Debug for InfiniteList<S, R, L> {
             .field("scrolling", &self.scrolling)
             .field("height", &self.height)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table::TableState;
+
+    #[derive(Clone, serde::Serialize)]
+    struct Order {
+        id: u32,
+    }
+
+    impl bails::Keyed for Order {
+        type Key = u32;
+
+        fn key(&self) -> u32 {
+            self.id
+        }
+    }
+
+    struct Shown {
+        orders: TableState,
+    }
+
+    struct Rows {
+        orders: TableData<Order>,
+    }
+
+    type View = bails::Loaded<Shown, Rows>;
+
+    #[test]
+    #[allow(deprecated)]
+    fn a_topic_given_as_text_is_the_typed_one() {
+        const ORDERS: TopicOf<RowsPush> = TopicOf::new("orders");
+
+        let list = || {
+            InfiniteList::new(bails::InState(bails::lens!(Shown => orders)), |page: &View| {
+                &page.data().orders
+            })
+        };
+        let topic = Some(Topic::new("orders"));
+        assert_eq!(list().pushed("orders").pushed, topic);
+        assert_eq!(list().rows_topic(ORDERS).pushed, topic);
+        assert_eq!(list().rows_topic(Topic::parse("orders").unwrap()).pushed, topic);
     }
 }

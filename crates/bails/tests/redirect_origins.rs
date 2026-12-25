@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use bails::ajax::AJAX_HEADER;
 use bails::lifecycle::{FailureInfo, Mapped, RequestInfo, RequestListener};
-use bails::push::{MemoryPushBus, Push, Topic};
+use bails::push::{MemoryPushBus, Push, TopicOf};
 use bails::{
     AjaxAnswerContext, AjaxRequestListener, AjaxResponse, Answer, App, AppBuilder, BoxFuture, Component, ComponentExt,
     Container, Label, Link, Markup, Mode, Page, PageContext, Params, RenderContext, Resource, ResourceContext, Result,
@@ -50,7 +50,7 @@ const UNLISTED: [&str; 5] = [
 ];
 
 /// The topic the shop's page subscribes to.
-const ORDERS: &str = "orders";
+const ORDERS: TopicOf<()> = TopicOf::new("orders");
 
 /// Where the page's handler pushes the browser to, and where the Ajax listener sends it.
 #[derive(Clone, Default)]
@@ -191,9 +191,9 @@ impl Page for ShopPage {
             push: Link::new(|_: &mut Shop, cx| {
                 let world = cx.extension::<World>().expect("the tests give the world");
                 let to = world.0.lock().unwrap().push.clone();
-                cx.push(Topic::new(ORDERS), Push::redirect(to));
+                cx.push(ORDERS, Push::redirect(to));
             }),
-            feed: Container::empty().subscribe(ORDERS),
+            feed: Container::empty().subscribe_to(ORDERS),
             export: Export,
         })
     }
@@ -434,7 +434,7 @@ async fn a_push_sends_the_browser_only_to_a_listed_origin_and_any_other_is_dropp
     let pushes: [(&str, Pushing); 2] = [("Push::redirect", |to| Push::redirect(to)), ("by hand", by_hand)];
     for (what, push) in pushes {
         let mut tester = connected(app.clone(), &world).await;
-        app.pusher().send(Topic::new(ORDERS), push(LISTED));
+        app.pusher().send(ORDERS, push(LISTED));
         tester.receive().await;
         assert_eq!(tester.left_for(), Some(SENT), "{what}");
         assert_eq!(
@@ -446,19 +446,18 @@ async fn a_push_sends_the_browser_only_to_a_listed_origin_and_any_other_is_dropp
 
         let mut tester = connected(app.clone(), &world).await;
         for to in UNLISTED {
-            app.pusher().send(Topic::new(ORDERS), push(to));
+            app.pusher().send(ORDERS, push(to));
             assert_refused(&logs, &format!("{what}: {to}"));
         }
         // Nor what a browser takes for another host's, nor what is not a page, which the client refused already.
         for to in ["//evil.example/?key=secret", "javascript:alert('secret')"] {
-            app.pusher().send(Topic::new(ORDERS), push(to));
+            app.pusher().send(ORDERS, push(to));
             let errors = logs.errors();
             assert_eq!(errors.len(), 1, "{what}: {to}");
             assert!(!format!("{errors:?}").contains("secret"), "{what}: {errors:?}");
         }
         tester.assert_no_push();
-        app.pusher()
-            .send(Topic::new(ORDERS), Push::new().message(json!("after")));
+        app.pusher().send(ORDERS, Push::new().message(json!("after")));
         tester.receive().await;
         assert_eq!(tester.pushed().unwrap().messages, [json!("after")], "{what}");
         assert_eq!(tester.left_for(), None, "{what}");
@@ -467,7 +466,7 @@ async fn a_push_sends_the_browser_only_to_a_listed_origin_and_any_other_is_dropp
 
     // A path of the application's goes as before.
     let mut tester = connected(app.clone(), &world).await;
-    app.pusher().send(Topic::new(ORDERS), Push::redirect("/shop"));
+    app.pusher().send(ORDERS, Push::redirect("/shop"));
     tester.receive().await;
     assert_eq!(tester.left_for(), None);
     tester.assert_page::<ShopPage>();
@@ -511,15 +510,13 @@ async fn a_server_drops_a_push_to_an_origin_it_does_not_list_whoever_sent_it() {
     let mut ana = connected(listing.clone(), &world).await;
     let mut bea = connected(other, &world).await;
 
-    listing.pusher().send(Topic::new(ORDERS), Push::redirect(LISTED));
+    listing.pusher().send(ORDERS, Push::redirect(LISTED));
 
     ana.receive().await;
     assert_eq!(ana.left_for(), Some(SENT));
     assert_refused(&logs, "the server that does not list it");
     bea.assert_no_push();
-    listing
-        .pusher()
-        .send(Topic::new(ORDERS), Push::new().message(json!("after")));
+    listing.pusher().send(ORDERS, Push::new().message(json!("after")));
     bea.receive().await;
     assert_eq!(bea.pushed().unwrap().messages, [json!("after")]);
     assert_eq!(bea.left_for(), None);

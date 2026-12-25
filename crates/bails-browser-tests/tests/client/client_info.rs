@@ -3,10 +3,13 @@
 //! makes before its updates, which see the page as it was.
 
 use axum::Router;
+use bails::push::TopicOf;
 use bails::{App, ComponentExt, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
 use serde::{Deserialize, Serialize};
+
+const VISITS: TopicOf<()> = TopicOf::new("visits");
 
 #[template("client_info.html")]
 struct ClientInfoView;
@@ -40,7 +43,7 @@ impl Page for VisitPage {
             }),
             // Subscribed to a topic, the page opens its socket, when the application takes them.
             count: Label::new(|visit: &Visit| visit.count)
-                .on_push("visits", |_: &mut Visit, _, _| {})
+                .on_topic(VISITS, |_: &mut Visit, _, ()| {})
                 .with_markup_id(),
             save: Link::new(|visit: &mut Visit, cx| {
                 visit.count += 1;

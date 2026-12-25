@@ -22,7 +22,7 @@ use antilia_widgets::table::{
 };
 use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query, Sort, SortOrder};
-use bails::push::PUSH_EVENT;
+use bails::push::{PUSH_EVENT, TopicOf};
 use bails::table::{DataTable, PropertyColumn, TableRows, TableTextsExt};
 use bails::{
     App, Args, Body, Component, ComponentExt, DataPage, Error, ErrorKind, EventContext, Handle, InState, Keyed, Label,
@@ -33,6 +33,8 @@ use http::Request;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tower_service::Service;
+
+const PEOPLE_ROWS: TopicOf<antilia_widgets::table::RowsPush> = TopicOf::new("people");
 
 // The database: a thousand people, every tenth of them hidden from the users.
 
@@ -2569,7 +2571,7 @@ impl DataPage for JsonInfinitePage {
         let table = table()
             .selection(Selection::Many)
             .json_rows(JsonRows::new(reading, People))
-            .pushed_rows("people")
+            .rows_topic(PEOPLE_ROWS)
             .columns(people_json_view::People {
                 name: Column::new(fields!(Person: name)).sortable("name"),
                 number: Column::new(fields!(Person: id)),

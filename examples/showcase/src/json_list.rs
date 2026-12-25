@@ -283,7 +283,7 @@ impl DataPage for JsonListPage {
             users: InfiniteList::new(InState(lens!(JsonList => users)), |page: &View| &page.data().users)
                 .label("list-users")
                 .height(BodyHeight::Window(70))
-                .pushed(progress::TOPIC)
+                .rows_topic(progress::TOPIC)
                 .entry_action("details")
                 .action("details", |page: &mut View, card: &Card, cx| {
                     page.show(card.user.id, cx)
