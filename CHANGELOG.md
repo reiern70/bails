@@ -20,8 +20,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   to `fire_of(ROWS)`, of a `TopicOf<RowsPush>`. A name known only at run time goes into the same methods, as
   `Topic::parse(name)?`. The type has to fit what is already pushed: data that is not of it is a bad request, and the
   handler does not run, so a `TopicOf<()>` takes `null` and not `{}`.
-- **Names a typo cannot get into** (#1708), all optional; text is still taken everywhere. `bails::dom` has the DOM's events,
-  `.on(dom::CLICK, …)`. `push::TopicOf<T>` is a topic with the type of its data, one constant for `Push::fire_of` and for
+- **Names a typo cannot get into** (#1708), all optional; text is still taken everywhere, though deprecated for topics
+  (#1721). `bails::dom` has the DOM's events, `.on(dom::CLICK, …)`. `push::TopicOf<T>` is a topic with the type of its data, one constant for `Push::fire_of` and for
   the new `ComponentExt::on_topic`. `text_key!("count")` is a text's key that `Texts::check` looks for, as it does for
   the templates'. `antilia-widgets` exports the events `ACTION_EVENT` and `CHOOSE_EVENT` of `autocomplete`, and
   `FAILED_EVENT` and `CANCELED_EVENT` of `upload`.
