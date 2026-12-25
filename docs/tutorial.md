@@ -4,8 +4,9 @@ This tutorial builds two things with Bails: a page that greets, to see how a pag
 together, and then an address book, whose contacts are listed, searched, created, edited and deleted in a SQLite
 database. It takes no JavaScript of your own.
 
-You need Rust 1.88 or later, and to know Rust a little: structs, traits, closures and `async`. You need not know Apache
-Wicket; if you do, [Bails for Wicket developers](for-wicket-developers.md) maps its ideas to these.
+You need Rust 1.94 or later, which `sqlx` asks for (Bails itself takes 1.88), and to know Rust a little: structs,
+traits, closures and `async`. You need not know Apache Wicket; if you do, [Bails for Wicket
+developers](for-wicket-developers.md) maps its ideas to these.
 
 CI compiles the code of this page, block after block, and runs its tests (`examples/guide`).
 
@@ -19,7 +20,7 @@ cd contacts
 cargo add bails bails-axum axum
 cargo add serde --features derive
 cargo add tokio --features macros,net,rt-multi-thread
-cargo add sqlx@0.8 --features runtime-tokio,sqlite,derive
+cargo add sqlx@0.9 --features runtime-tokio,sqlite,derive
 cargo add --dev bails-test
 ```
 

@@ -205,6 +205,8 @@ often:
 | The Content-Security-Policy of Bails refuses a `style` | Make it a class of the style sheet |
 | The id `user.name` is `user-name` in Bails | Nothing in the template: the field of the struct is `user_name` |
 | `#[template]` refuses it: `</td>` closes `<span>` | Close the element: Wicket and browsers forgive one left open, Bails does not |
+| `#[template]` refuses it: `<bails:child/>` cannot be inside an element with a `bails:id` | Take the id off when the element only groups. A form around what each page adds, or an element that is hidden or rendered again, goes with its component into each template that extends this one |
+| What this `<wicket:panel>` holds is not shown | It is beside a `<wicket:extend>`, which alone Wicket shows: take it out, or put it in what extends |
 
 The whole table of what becomes what is in [Templates](migrating-from-wicket.md#templates).
 
@@ -373,7 +375,9 @@ What the command cannot tell, it says, with the file, line and column, and never
   cannot be read, and when a page extends a class that is not in the folders. It says nothing of those in `web.xml`, in
   a filter or the configuration of Spring Security, in a request cycle listener, or in a service the page calls.
 - A base class with `<wicket:child/>` and a panel each become a function that makes their components, for any page's
-  state.
+  state. A panel that extends another gets that one's as its `layout`: a `<wicket:panel>` around its `<wicket:extend>`
+  goes. A base class with its `<wicket:child/>` inside an element with an id has no skeleton, and neither have those that
+  extend it, until you change its template as step 3 says and run the command again.
 - The command never writes over a file. If one of its files is there it writes none, so to write a skeleton anew, remove
   the old one or give another folder.
 

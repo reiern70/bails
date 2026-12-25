@@ -21,9 +21,24 @@ pub(crate) fn postgres(options: &sqlx::postgres::PgConnectOptions) -> Option<Str
     use sqlx::postgres::PgSslMode;
 
     let undecided = matches!(options.get_ssl_mode(), PgSslMode::Allow | PgSslMode::Prefer);
-    (undecided && options.get_socket().is_none())
-        .then(|| options.get_host())
-        .and_then(remote)
+    // A host that starts with `/` is the directory of a socket, which goes before `hostaddr`.
+    let socket = options.get_socket().is_some() || options.get_host().starts_with('/');
+    if !undecided || socket {
+        return None;
+    }
+    let address = host_address(options);
+    remote(address.as_deref().unwrap_or(options.get_host()))
+}
+
+/// The `hostaddr` of `options`, which the connection goes to in place of its host. `sqlx` 0.9 tells it in the URL alone,
+/// written here without the host and the user, which it panics on when they make none (#1686).
+#[cfg(feature = "postgres")]
+fn host_address(options: &sqlx::postgres::PgConnectOptions) -> Option<String> {
+    use sqlx::ConnectOptions;
+
+    let url = options.clone().host("localhost").username("user").to_url_lossy();
+    let mut pairs = url.query_pairs();
+    pairs.find_map(|(name, value)| (name == "hostaddr").then(|| value.into_owned()))
 }
 
 #[cfg(feature = "mysql")]
@@ -64,6 +79,38 @@ mod tests {
         for here in ["localhost", "127.0.0.1", "[::1]", "%2Frun%2Fpostgresql"] {
             let url = format!("postgres://u:p@{here}/shop?sslmode=prefer");
             assert_eq!(host(&url), None, "{here}");
+        }
+    }
+
+    /// The connection goes to `hostaddr`, whatever the host is called.
+    #[cfg(feature = "postgres")]
+    #[test]
+    fn postgres_is_undecided_by_the_address_it_connects_to() {
+        let host = |url: &str| super::postgres(&url.parse().unwrap());
+        for (url, expected) in [
+            (
+                "postgres://u:p@localhost/shop?hostaddr=10.0.0.7&sslmode=prefer",
+                Some("10.0.0.7"),
+            ),
+            (
+                "postgres://u:p@localhost/shop?hostaddr=2001:db8::7&sslmode=prefer",
+                Some("2001:db8::7"),
+            ),
+            (
+                "postgres://u%2Fv%40w:p@db.example/shop?hostaddr=10.0.0.7&sslmode=prefer",
+                Some("10.0.0.7"),
+            ),
+            ("postgres://u:p@db.example/shop?hostaddr=127.0.0.1&sslmode=prefer", None),
+            (
+                "postgres://u:p@localhost/shop?hostaddr=10.0.0.7&sslmode=verify-full",
+                None,
+            ),
+            (
+                "postgres://u:p@%2Frun%2Fpostgresql/shop?hostaddr=10.0.0.7&sslmode=prefer",
+                None,
+            ),
+        ] {
+            assert_eq!(host(url).as_deref(), expected, "{url}");
         }
     }
 

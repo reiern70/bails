@@ -160,7 +160,7 @@ use bails::data::{
 };
 use bails::{BoxFuture, Error, ErrorKind, PageContext, Result};
 use sqlx::error::{BoxDynError, DatabaseError};
-use sqlx::{Arguments, Database, Decode, Encode, FromRow, Pool, Row, Type};
+use sqlx::{Arguments, AssertSqlSafe, Database, Decode, Encode, FromRow, Pool, Row, Type};
 
 use crate::{Counted, Dialect, numbered};
 
@@ -351,8 +351,8 @@ impl RecordsDialect for crate::Postgres {
 
 #[cfg(feature = "mysql")]
 impl RecordsDialect for crate::MySql {
-    /// `\` escapes in a pattern of MySQL and MariaDB unless told otherwise; the connection's collation, as `sqlx` sets
-    /// it, ignores the case.
+    /// `\` escapes in a pattern of MySQL and MariaDB unless told otherwise; the connection's collation, the
+    /// server's own for `utf8mb4` unless the URL names one, ignores the case.
     fn holds(column: &str, parameter: &str) -> String {
         format!("{} LIKE {parameter}", Self::text(column))
     }
@@ -880,7 +880,9 @@ fn label_name(table: &str, label: &str) -> String {
 /// The values bound to a statement's parameters, in their order: [`TableRecord::bind`] adds those of the columns it
 /// writes.
 pub struct Values<'q, DB: Database> {
-    arguments: DB::Arguments<'q>,
+    arguments: DB::Arguments,
+    /// The values are borrowed for the call that adds them, whether the driver keeps a borrow or, as `sqlx` 0.9, a copy.
+    borrowed: PhantomData<&'q ()>,
     error: Option<BoxDynError>,
     /// How many values were added, those kept included.
     added: usize,
@@ -892,6 +894,7 @@ impl<'q, DB: Database> Values<'q, DB> {
     fn new() -> Self {
         Self {
             arguments: DB::Arguments::default(),
+            borrowed: PhantomData,
             error: None,
             added: 0,
             kept: Vec::new(),
@@ -928,7 +931,7 @@ impl<'q, DB: Database> Values<'q, DB> {
     }
 
     /// The values, or the error of the first that could not be bound.
-    fn into_arguments(self) -> Result<DB::Arguments<'q>> {
+    fn into_arguments(self) -> Result<DB::Arguments> {
         match self.error {
             None => Ok(self.arguments),
             Some(error) => Err(Error::internal("a value could not be bound to a statement", error)),
@@ -1037,7 +1040,7 @@ impl<DB: Database, T: Type<DB>> Type<DB> for SingleKey<T> {
 impl<'q, DB: Database, T: Encode<'q, DB>> Encode<'q, DB> for SingleKey<T> {
     fn encode_by_ref(
         &self,
-        buf: &mut <DB as Database>::ArgumentBuffer<'q>,
+        buf: &mut <DB as Database>::ArgumentBuffer,
     ) -> std::result::Result<sqlx::encode::IsNull, BoxDynError> {
         self.0.encode_by_ref(buf)
     }
@@ -1174,7 +1177,7 @@ pub trait RecordsSql: Database {
     fn fetch_all<'a>(
         pool: &'a Pool<Self>,
         sql: String,
-        arguments: Self::Arguments<'a>,
+        arguments: Self::Arguments,
     ) -> BoxFuture<'a, sqlx::Result<Vec<Self::Row>>>;
 
     /// The first row a statement gives, if it gives one, read to the statement's end (#362): an `INSERT …
@@ -1183,29 +1186,25 @@ pub trait RecordsSql: Database {
     fn fetch_first<'a>(
         pool: &'a Pool<Self>,
         sql: String,
-        arguments: Self::Arguments<'a>,
+        arguments: Self::Arguments,
     ) -> BoxFuture<'a, sqlx::Result<Option<Self::Row>>>;
 
     #[doc(hidden)]
-    fn execute<'a>(
-        pool: &'a Pool<Self>,
-        sql: String,
-        arguments: Self::Arguments<'a>,
-    ) -> BoxFuture<'a, sqlx::Result<u64>>;
+    fn execute<'a>(pool: &'a Pool<Self>, sql: String, arguments: Self::Arguments) -> BoxFuture<'a, sqlx::Result<u64>>;
 
     /// [`fetch_first`](Self::fetch_first) on a connection, as a transaction's.
     #[doc(hidden)]
     fn fetch_first_on<'c, 'a: 'c>(
         connection: &'c mut Self::Connection,
         sql: String,
-        arguments: Self::Arguments<'a>,
+        arguments: Self::Arguments,
     ) -> BoxFuture<'c, sqlx::Result<Option<Self::Row>>>;
 
     #[doc(hidden)]
     fn execute_on<'c, 'a: 'c>(
         connection: &'c mut Self::Connection,
         sql: String,
-        arguments: Self::Arguments<'a>,
+        arguments: Self::Arguments,
     ) -> BoxFuture<'c, sqlx::Result<u64>>;
 
     #[doc(hidden)]
@@ -1226,27 +1225,33 @@ pub trait RecordsSql: Database {
         K: for<'r> Decode<'r, Self> + Type<Self>;
 }
 
-/// Implements [`RecordsSql`] for a database whose arguments shorten to the statement's borrow, as SQLite's and
-/// PostgreSQL's do, or borrow nothing, as MySQL's, so a statement written for one call runs with values borrowed for longer.
+/// Implements [`RecordsSql`] for a database. Its statements are asserted safe: this module writes them from the names and
+/// expressions of a [`Table`], the application's own `&'static str`s, and binds every value of a request.
 macro_rules! records_sql {
     ($database:ty, $get:ident) => {
         impl RecordsSql for $database {
             fn fetch_all<'a>(
                 pool: &'a Pool<Self>,
                 sql: String,
-                arguments: Self::Arguments<'a>,
+                arguments: Self::Arguments,
             ) -> BoxFuture<'a, sqlx::Result<Vec<Self::Row>>> {
-                Box::pin(async move { sqlx::query_with(&sql, arguments).fetch_all(pool).await })
+                Box::pin(async move {
+                    sqlx::query_with(AssertSqlSafe(sql), arguments)
+                        .fetch_all(pool)
+                        .await
+                })
             }
 
             fn fetch_first<'a>(
                 pool: &'a Pool<Self>,
                 sql: String,
-                arguments: Self::Arguments<'a>,
+                arguments: Self::Arguments,
             ) -> BoxFuture<'a, sqlx::Result<Option<Self::Row>>> {
                 // Not `fetch_optional`, which drops what the statement's end brings, as its commit's error.
                 Box::pin(async move {
-                    let rows = sqlx::query_with(&sql, arguments).fetch_all(pool).await?;
+                    let rows = sqlx::query_with(AssertSqlSafe(sql), arguments)
+                        .fetch_all(pool)
+                        .await?;
                     Ok(rows.into_iter().next())
                 })
             }
@@ -1254,10 +1259,12 @@ macro_rules! records_sql {
             fn execute<'a>(
                 pool: &'a Pool<Self>,
                 sql: String,
-                arguments: Self::Arguments<'a>,
+                arguments: Self::Arguments,
             ) -> BoxFuture<'a, sqlx::Result<u64>> {
                 Box::pin(async move {
-                    let done = sqlx::query_with(&sql, arguments).execute(pool).await?;
+                    let done = sqlx::query_with(AssertSqlSafe(sql), arguments)
+                        .execute(pool)
+                        .await?;
                     Ok(crate::sql::RowsAffected::rows_affected(&done))
                 })
             }
@@ -1265,10 +1272,12 @@ macro_rules! records_sql {
             fn fetch_first_on<'c, 'a: 'c>(
                 connection: &'c mut Self::Connection,
                 sql: String,
-                arguments: Self::Arguments<'a>,
+                arguments: Self::Arguments,
             ) -> BoxFuture<'c, sqlx::Result<Option<Self::Row>>> {
                 Box::pin(async move {
-                    let rows = sqlx::query_with(&sql, arguments).fetch_all(connection).await?;
+                    let rows = sqlx::query_with(AssertSqlSafe(sql), arguments)
+                        .fetch_all(connection)
+                        .await?;
                     Ok(rows.into_iter().next())
                 })
             }
@@ -1276,10 +1285,12 @@ macro_rules! records_sql {
             fn execute_on<'c, 'a: 'c>(
                 connection: &'c mut Self::Connection,
                 sql: String,
-                arguments: Self::Arguments<'a>,
+                arguments: Self::Arguments,
             ) -> BoxFuture<'c, sqlx::Result<u64>> {
                 Box::pin(async move {
-                    let done = sqlx::query_with(&sql, arguments).execute(connection).await?;
+                    let done = sqlx::query_with(AssertSqlSafe(sql), arguments)
+                        .execute(connection)
+                        .await?;
                     Ok(crate::sql::RowsAffected::rows_affected(&done))
                 })
             }
@@ -1317,7 +1328,7 @@ records_sql!(sqlx::Sqlite, try_get);
 records_sql!(sqlx::Postgres, try_get);
 
 #[cfg(feature = "mysql")]
-// The driver takes a text of a binary collation for bytes, which a checked read refuses.
+// The driver takes a text of the character set `binary` for bytes, which a checked read refuses.
 records_sql!(sqlx::MySql, try_get_unchecked);
 
 /// Binds the scope's value for a request.

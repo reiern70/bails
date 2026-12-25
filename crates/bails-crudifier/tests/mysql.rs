@@ -60,7 +60,10 @@ async fn empty(server: &str, name: &str) -> (String, MySqlPool) {
         format!("drop database if exists {name}"),
         format!("create database {name} character set utf8mb4"),
     ] {
-        sqlx::raw_sql(&sql).execute(&admin).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+            .execute(&admin)
+            .await
+            .unwrap();
     }
     admin.close().await;
     let mut url = url::Url::parse(server).unwrap();
@@ -217,7 +220,10 @@ async fn reads_the_shop(maria: bool) {
         "update many set kind = 'y' where id > 150".to_owned(),
         "analyze table many".to_owned(),
     ] {
-        sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     let again = connect(&url).await;
     let database = read_schema(&again, &ReadOptions::default()).await.unwrap();
@@ -334,7 +340,7 @@ async fn writes_the_baseline(maria: bool) {
     run(&writing).await.expect("the project is written");
     let migrator = Migrator::new(out.join("migrations")).await.unwrap();
     assert_eq!(migrator.iter().count(), 1, "the mark is no migration");
-    let baseline = &migrator.iter().next().unwrap().sql;
+    let baseline = migrator.iter().next().unwrap().sql.as_str();
     assert!(
         !baseline.contains("DEFINER=") && !baseline.contains("DELIMITER"),
         "{baseline}"
@@ -368,9 +374,12 @@ async fn writes_the_baseline(maria: bool) {
     );
     migrator.run(&new).await.expect("it is recorded");
 
-    let mark = fs::read_to_string(out.join("migrations/mark-applied.sql")).unwrap();
+    let mark = fs::read_to_string(out.join("migrations/baseline/mark-applied.sql")).unwrap();
     for _ in 0..2 {
-        sqlx::raw_sql(&mark).execute(&pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(mark.as_str()))
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     migrator.run(&pool).await.expect("the baseline is taken as applied");
     fs::remove_dir_all(&out).unwrap();

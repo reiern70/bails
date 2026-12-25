@@ -357,6 +357,31 @@ fn what_is_not_known_is_never_guessed() {
     }
 }
 
+/// Why a template has no skeleton says what to write by hand (#35).
+#[test]
+fn a_layout_around_its_pages_in_a_component_says_what_to_do() {
+    let frame = "class FramePage extends WebPage { FramePage() { add(new WebMarkupContainer(\"main\")); } }";
+    let folder = Folder::of(
+        "child-in-id",
+        &[
+            ("java/a/FramePage.java", frame),
+            (
+                "java/a/FramePage.html",
+                "<main wicket:id=\"main\"><wicket:child/></main>",
+            ),
+            ("java/a/HomePage.java", "class HomePage extends FramePage {}"),
+            ("java/a/HomePage.html", "<wicket:extend>x</wicket:extend>"),
+        ],
+    );
+    let said = folder.pages(None).unwrap();
+    let does = "take that bails:id off when the element only groups, or move the element, with its component, into each \
+                template that extends this one";
+    for file in ["frame.html:1:23: no skeleton", "home.html:1:1: no skeleton"] {
+        let found = said.iter().find(|line| line.contains(file));
+        assert!(found.is_some_and(|line| line.contains(does)), "{file}: {said:#?}");
+    }
+}
+
 /// `docs/converting-an-application.md` shows what the command says and writes of the application it converts.
 #[test]
 fn the_skeleton_of_the_document_is_the_one_written() {

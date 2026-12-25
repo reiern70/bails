@@ -167,13 +167,17 @@ impl Customers {
         let (limit, offset) = (query.count as i64, query.first as i64);
         if query.filter.is_empty() {
             let sql = format!("SELECT id, name, email, city, credit FROM customer ORDER BY {order} LIMIT $1 OFFSET $2");
-            sqlx::query_as(&sql).bind(limit).bind(offset).fetch_all(pool).await
+            sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(pool)
+                .await
         } else {
             let sql = format!(
                 "SELECT id, name, email, city, credit FROM customer WHERE name LIKE $1 ORDER BY {order} \
                  LIMIT $2 OFFSET $3"
             );
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(pattern(query.filter))
                 .bind(limit)
                 .bind(offset)

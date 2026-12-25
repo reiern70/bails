@@ -16,7 +16,7 @@ use std::time::Duration;
 use bails::BoxFuture;
 use sqlx::database::HasStatementCache;
 use sqlx::query::Query;
-use sqlx::{ColumnIndex, Database, Decode, Encode, Executor, IntoArguments, Pool, Row, Type};
+use sqlx::{AssertSqlSafe, ColumnIndex, Database, Decode, Encode, Executor, IntoArguments, Pool, Row, Type};
 
 /// A value bound to a statement's parameter.
 #[derive(Clone, Debug)]
@@ -123,7 +123,7 @@ where
     DB: Database + HasStatementCache,
     DB::QueryResult: RowsAffected,
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     i64: Type<DB> + for<'q> Encode<'q, DB> + for<'r> Decode<'r, DB>,
     String: Type<DB> + for<'r> Decode<'r, DB>,
     Vec<u8>: Type<DB> + for<'r> Decode<'r, DB>,
@@ -133,7 +133,7 @@ where
 {
     fn execute<'a>(pool: &'a Pool<Self>, sql: &'a str, values: Vec<Value>) -> BoxFuture<'a, Result<u64, sqlx::Error>> {
         Box::pin(async move {
-            let done = busy_retried(|| bind(sqlx::query(sql), &values).execute(pool)).await?;
+            let done = busy_retried(|| bind(query(sql), &values).execute(pool)).await?;
             Ok(done.rows_affected())
         })
     }
@@ -144,7 +144,7 @@ where
         values: Vec<Value>,
     ) -> BoxFuture<'a, Result<Option<Vec<u8>>, sqlx::Error>> {
         Box::pin(async move {
-            let rows = busy_retried(|| bind(sqlx::query(sql), &values).fetch_all(pool)).await?;
+            let rows = busy_retried(|| bind(query(sql), &values).fetch_all(pool)).await?;
             rows.first().map(|row| row.try_get(0)).transpose()
         })
     }
@@ -155,7 +155,7 @@ where
         values: Vec<Value>,
     ) -> BoxFuture<'a, Result<Vec<(i64, i64)>, sqlx::Error>> {
         Box::pin(async move {
-            let rows = busy_retried(|| bind(sqlx::query(sql), &values).fetch_all(pool)).await?;
+            let rows = busy_retried(|| bind(query(sql), &values).fetch_all(pool)).await?;
             rows.iter().map(|row| Ok((row.try_get(0)?, row.try_get(1)?))).collect()
         })
     }
@@ -166,7 +166,7 @@ where
         values: Vec<Value>,
     ) -> BoxFuture<'a, Result<Option<i64>, sqlx::Error>> {
         Box::pin(async move {
-            let rows = busy_retried(|| bind(sqlx::query(sql), &values).fetch_all(pool)).await?;
+            let rows = busy_retried(|| bind(query(sql), &values).fetch_all(pool)).await?;
             rows.first().map(|row| row.try_get(0)).transpose()
         })
     }
@@ -177,7 +177,7 @@ where
         values: Vec<Value>,
     ) -> BoxFuture<'a, Result<Option<(Option<i64>, Option<i64>)>, sqlx::Error>> {
         Box::pin(async move {
-            let rows = busy_retried(|| bind(sqlx::query(sql), &values).fetch_all(pool)).await?;
+            let rows = busy_retried(|| bind(query(sql), &values).fetch_all(pool)).await?;
             rows.first()
                 .map(|row| Ok((row.try_get(0)?, row.try_get(1)?)))
                 .transpose()
@@ -190,7 +190,7 @@ where
         values: Vec<Value>,
     ) -> BoxFuture<'a, Result<Vec<String>, sqlx::Error>> {
         Box::pin(async move {
-            let rows = busy_retried(|| bind(sqlx::query(sql), &values).fetch_all(pool)).await?;
+            let rows = busy_retried(|| bind(query(sql), &values).fetch_all(pool)).await?;
             rows.iter().map(|row| row.try_get(0)).collect()
         })
     }
@@ -201,7 +201,7 @@ where
         values: Vec<Value>,
     ) -> BoxFuture<'a, Result<Vec<(i64, i64, Vec<u8>)>, sqlx::Error>> {
         Box::pin(async move {
-            let rows = busy_retried(|| bind(sqlx::query(sql), &values).fetch_all(pool)).await?;
+            let rows = busy_retried(|| bind(query(sql), &values).fetch_all(pool)).await?;
             rows.iter()
                 .map(|row| Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))
                 .collect()
@@ -214,7 +214,7 @@ where
         values: Vec<Value>,
     ) -> BoxFuture<'a, Result<Vec<([i64; 4], Vec<u8>)>, sqlx::Error>> {
         Box::pin(async move {
-            let rows = busy_retried(|| bind(sqlx::query(sql), &values).fetch_all(pool)).await?;
+            let rows = busy_retried(|| bind(query(sql), &values).fetch_all(pool)).await?;
             rows.iter()
                 .map(|row| {
                     Ok((
@@ -288,8 +288,14 @@ fn busy(error: &sqlx::Error) -> bool {
     }
 }
 
+/// The query of a statement of the store, which holds no value of a request: only the names of the store's tables, which
+/// `checked` keeps to letters, digits and `_`, are written into it, and the values are bound.
+fn query<DB: Database>(sql: &str) -> Query<'_, DB, DB::Arguments> {
+    sqlx::query(AssertSqlSafe(sql))
+}
+
 /// `query` with `values` bound, borrowed, so a statement run again binds them without a copy.
-fn bind<'q, DB>(mut query: Query<'q, DB, DB::Arguments<'q>>, values: &'q [Value]) -> Query<'q, DB, DB::Arguments<'q>>
+fn bind<'q, DB>(mut query: Query<'q, DB, DB::Arguments>, values: &'q [Value]) -> Query<'q, DB, DB::Arguments>
 where
     DB: Database,
     i64: Type<DB> + Encode<'q, DB>,

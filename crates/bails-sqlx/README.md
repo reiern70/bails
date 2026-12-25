@@ -3,6 +3,7 @@
 Keeps the page states and the sessions of a [Bails](https://crates.io/crates/bails) application in a SQL database,
 through [`sqlx`](https://crates.io/crates/sqlx): SQLite, PostgreSQL, and MySQL and MariaDB, a feature each
 (`sqlite`, `postgres`, `mysql`). Several servers behind one load balancer share them, without sticky sessions.
+It needs Rust 1.94 or later, as `sqlx` does.
 
 The connection to PostgreSQL, MySQL or MariaDB is **not encrypted by default**. Over a network, turn on the feature
 `tls` and require TLS in the URL, with `?sslmode=verify-full` on PostgreSQL or `?ssl-mode=VERIFY_IDENTITY` on MySQL and

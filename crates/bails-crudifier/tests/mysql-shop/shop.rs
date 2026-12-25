@@ -10,8 +10,8 @@ use antilia_widgets::table::ACTION_EVENT;
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
 use shop_admin::{audit, builder, home, shop, sign_in};
-use sqlx::Row;
 use sqlx::mysql::MySqlPool;
+use sqlx::{AssertSqlSafe, Row};
 
 /// The shop in a new database `name`, and a tester of the application on it, Ana signed in.
 async fn shop(name: &str) -> (Tester, MySqlPool) {
@@ -30,7 +30,7 @@ async fn shop(name: &str) -> (Tester, MySqlPool) {
 
 /// The rows `sql` reads, each its first column as text.
 async fn texts(pool: &MySqlPool, sql: &str) -> Vec<String> {
-    sqlx::query(sql)
+    sqlx::query(AssertSqlSafe(sql))
         .fetch_all(pool)
         .await
         .unwrap()

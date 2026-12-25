@@ -234,7 +234,7 @@ impl ViewStore for MemoryViewStore {
 
 /// Keeps views in a table of the application's database, which
 /// [`saved_view_table`](bails_sqlx::views::saved_view_table) creates, so that they outlive the server: SQLite,
-/// PostgreSQL, MySQL or MariaDB, with the feature `sqlx`. It lists at most [`MOST_LISTED`] views of a panel, the
+/// PostgreSQL, MySQL or MariaDB, with the feature `sqlx`, which needs Rust 1.94. It lists at most [`MOST_LISTED`] views of a panel, the
 /// user's first, and leaves out a row whose view it cannot read.
 #[cfg(feature = "sqlx")]
 #[derive(Debug)]

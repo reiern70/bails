@@ -8,7 +8,7 @@
 //! use bails_sqlx::Sqlite;
 //! use bails_sqlx::views::{SavedRow, ViewTable, saved_view_table};
 //!
-//! bails_sqlx::sqlx::query(&saved_view_table::<Sqlite>("saved_view"))
+//! bails_sqlx::sqlx::query(bails_sqlx::sqlx::AssertSqlSafe(saved_view_table::<Sqlite>("saved_view")))
 //!     .execute(&pool)
 //!     .await
 //!     .expect("the table is created");

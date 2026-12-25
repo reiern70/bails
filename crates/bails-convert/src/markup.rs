@@ -296,6 +296,9 @@ impl Converter<'_> {
                 return next;
             }
         };
+        if name == "panel" && self.drop_panel(tag, events, next) {
+            return next;
+        }
         if matches!(name, "body" | "child") && !tag.self_closing {
             return self.placeholder(name, tag, events, next);
         }
@@ -384,6 +387,28 @@ impl Converter<'_> {
                 end,
             });
         }
+    }
+
+    /// Drops the tags of the `<wicket:panel>` `tag` when the template extends another, outside of it: Wicket shows what
+    /// `<wicket:extend>` holds alone, in the markup of the class it extends. Whether it did.
+    fn drop_panel(&mut self, tag: &Element, events: &[Event<'_>], next: usize) -> bool {
+        let extends = |event: &Event<'_>| matches!(event, Event::Start(tag) if self.local(&tag.name).as_deref() == Some("extend"));
+        // One inside the `<wicket:extend>` may be what the component shows.
+        if self.open.iter().any(|open| open.name == "extend") || !events.iter().any(extends) {
+            return false;
+        }
+        let is_end = |event: &Event<'_>| matches!(event, Event::End { name, .. } if self.local(name).as_deref() == Some("panel"));
+        let mut inside = events[next..].iter().take_while(|event| !is_end(event));
+        if tag.self_closing || !inside.any(extends) {
+            self.note(
+                tag.start,
+                "what this <wicket:panel> holds is not shown, as <wicket:extend> is beside it: take it out, or put it in \
+                 what extends",
+            );
+        }
+        self.edit(tag.start, tag.start_tag_end, "");
+        self.opened(tag, "panel", String::new());
+        true
     }
 
     /// Converts a `<wicket:body>` or a `<wicket:child>`, whose place takes the markup of others: what it holds is a
@@ -690,6 +715,37 @@ mod tests {
         quiet(
             r#"<wicket:enclosure child="a:b"><p wicket:id="a"><b wicket:id="b"></b></p></wicket:enclosure><p wicket:enclosure=""><b wicket:id="c"></b></p>"#,
             r#"<bails:enclosure child="a:b"><p bails:id="a"><b bails:id="b"></b></p></bails:enclosure><p bails:enclosure><b bails:id="c"></b></p>"#,
+        );
+    }
+
+    /// Wicket shows what `<wicket:extend>` holds in the markup of the class it extends, and nothing around it (#35).
+    #[test]
+    fn a_panel_that_extends_another_is_its_extend() {
+        quiet(
+            "<wicket:panel><i>Seen by a designer</i><wicket:extend><b>x</b></wicket:extend></wicket:panel>",
+            "<i>Seen by a designer</i><bails:extend layout=\"layout.html\"><b>x</b></bails:extend>",
+        );
+        for source in [
+            "<wicket:panel><i>y</i></wicket:panel><wicket:extend><b>x</b></wicket:extend>",
+            "<wicket:extend><b>x</b></wicket:extend><wicket:panel><i>y</i></wicket:panel>",
+        ] {
+            let (html, notes) = converted(source);
+            assert!(!html.contains("panel"), "{html}");
+            assert!(notes.len() == 1 && notes[0].contains("is not shown"), "{notes:?}");
+        }
+        // Which of the two the component shows is not told here.
+        let inside = "<wicket:extend>a<wicket:panel>b</wicket:panel></wicket:extend>";
+        let converted = convert(inside, Some("layout.html")).unwrap();
+        assert!(
+            converted.html.contains("a<bails:panel>b</bails:panel>"),
+            "{}",
+            converted.html
+        );
+        let refused = crate::templates::refused(&converted.html, "t.html").unwrap();
+        assert!(
+            refused.message.contains("take the tags of the other out"),
+            "{}",
+            refused.message
         );
     }
 
