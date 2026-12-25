@@ -4,10 +4,13 @@
 
 use axum::Router;
 use axum::http::StatusCode;
+use bails::push::TopicOf;
 use bails::{App, AppBuilder, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
 use serde::{Deserialize, Serialize};
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 #[template("panics.html")]
 struct PanicsView;
@@ -33,7 +36,7 @@ impl Page for PanicsPage {
             news: Container::new(panics_view::News {
                 count: Label::new(|tally: &Tally| tally.count).with_markup_id(),
             })
-            .subscribe("news")
+            .subscribe_to(NEWS)
             .with_markup_id(),
             more: Link::new(|tally: &mut Tally, cx| {
                 tally.count += 1;

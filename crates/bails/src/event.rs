@@ -1873,17 +1873,24 @@ impl<'r> EventContext<'r> {
     }
 
     /// Pushes `push` to the pages of `to` that have a connection open, on every server, once the event is handled (#13):
-    /// a [`Topic`](crate::push::Topic) (or [`Audience::topic`]), a [`SessionKey`](crate::SessionKey), such as this
+    /// a [`TopicOf`](crate::push::TopicOf) or a [`Topic`](crate::push::Topic), a [`SessionKey`](crate::SessionKey), such as this
     /// session's, [`PageContext::session_key`], or a [`PageKey`], such as this page's, [`page_key`](Self::page_key).
     /// Pushes to this page reach it too, besides the answer to this event. A handler whose form refused its input
     /// pushes nothing, and neither does one that fails.
     ///
     /// ```
     /// # use bails::EventContext;
-    /// # use bails::push::{Audience, Push};
-    /// # use serde_json::json;
-    /// # fn added(cx: &mut EventContext<'_>) {
-    /// cx.push(Audience::topic("people"), Push::new().fire("people", json!({ "added": "Bob" })));
+    /// # use bails::push::{Push, TopicOf};
+    /// #[derive(serde::Serialize)]
+    /// struct Added {
+    ///     name: String,
+    /// }
+    ///
+    /// const PEOPLE: TopicOf<Added> = TopicOf::new("people");
+    ///
+    /// # fn added(cx: &mut EventContext<'_>) -> bails::Result<()> {
+    /// cx.push(PEOPLE, Push::new().fire_of(PEOPLE, &Added { name: "Bob".to_owned() })?);
+    /// # Ok(())
     /// # }
     /// ```
     pub fn push(&mut self, to: impl Into<Audience>, push: Push) {

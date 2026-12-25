@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use bails::ajax::{AJAX_HEADER, client_url};
 use bails::headers::{Framing, Hsts, OpenerPolicy, ReferrerPolicy, SecurityHeaders};
-use bails::push::{PUSH_ATTRIBUTE, PUSH_PATH, TOKEN_PARAM};
+use bails::push::{PUSH_ATTRIBUTE, PUSH_PATH, TOKEN_PARAM, TopicOf};
 use bails::socket::{COOKIE_PATH, SOCKET_PATH, Upgrades};
 use bails::{
     Answer, App, AppBuilder, Component, ComponentExt, Label, Link, Page, PageContext, Resource, ResourceContext,
@@ -26,6 +26,8 @@ use http::{HeaderMap, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 const OPENER_POLICY: &str = "cross-origin-opener-policy";
 
@@ -53,7 +55,7 @@ impl Page for CounterPage {
     fn build(_state: &Counter) -> Box<dyn Component<Counter>> {
         Box::new(CounterView {
             count: Label::new(|counter: &Counter| counter.count)
-                .subscribe("news")
+                .subscribe_to(NEWS)
                 .with_resource("total", |_params, counter: &mut Counter, _cx| {
                     Answer::json(&counter.count)
                 })

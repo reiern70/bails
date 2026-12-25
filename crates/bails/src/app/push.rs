@@ -1263,11 +1263,16 @@ mod tests {
     use super::*;
     use crate::lifecycle::{ConnectionListener, Named};
 
+    /// The pages subscribed to the topic `name`.
+    fn topic(name: &'static str) -> Audience {
+        Topic::new(name).into()
+    }
+
     #[test]
     fn a_push_reaches_the_hub_only_when_its_redirect_goes_to_a_path_or_an_allowed_origin() {
         let origin = crate::app::sites::origin("https://pay.example").unwrap();
         let sites = Sites::new(vec![origin], crate::Mode::Production);
-        let pushed = |push: Push| Arc::new(Pushed::new(Audience::topic("orders"), push));
+        let pushed = |push: Push| Arc::new(Pushed::new(topic("orders"), push));
 
         // A push that sends the browser nowhere, or to a path of the application's, is the same.
         for push in [
@@ -1342,11 +1347,11 @@ mod tests {
             .unwrap();
         let ana2 = hub.connect(subscriber("ana", "ana-2", &["news"]), None).ok().unwrap();
 
-        hub.deliver(pushed(Audience::topic("people"), "people"));
-        hub.deliver(pushed(Audience::topic("news"), "news"));
+        hub.deliver(pushed(topic("people"), "people"));
+        hub.deliver(pushed(topic("news"), "news"));
         hub.deliver(pushed(SessionKey::new("ana".into()).into(), "ana"));
         hub.deliver(pushed(PageKey::new("bea-1".into()).into(), "bea-1"));
-        hub.deliver(pushed(Audience::topic("other"), "other"));
+        hub.deliver(pushed(topic("other"), "other"));
 
         assert_eq!(drain(&ana), (vec!["people".into(), "ana".into()], false));
         assert_eq!(
@@ -1373,12 +1378,12 @@ mod tests {
 
         drop(first);
         assert_eq!(audiences(), [1, 1, 1]);
-        hub.deliver(pushed(Audience::topic("people"), "people"));
+        hub.deliver(pushed(topic("people"), "people"));
         assert_eq!(drain(&second), (vec!["people".into()], false));
 
         // One that ended leaves at the next push for it.
         second.end();
-        hub.deliver(pushed(Audience::topic("people"), "late"));
+        hub.deliver(pushed(topic("people"), "late"));
         assert_eq!((hub.len(), audiences().len()), (0, 0));
     }
 
@@ -1423,10 +1428,10 @@ mod tests {
     #[test]
     fn a_page_gets_first_what_was_pushed_to_it_since_its_mark() {
         let hub = Arc::new(Hub::new(8, 100, 16));
-        hub.deliver(pushed(Audience::topic("people"), "before"));
+        hub.deliver(pushed(topic("people"), "before"));
         let mark = hub.mark();
-        hub.deliver(pushed(Audience::topic("people"), "1"));
-        hub.deliver(pushed(Audience::topic("news"), "2"));
+        hub.deliver(pushed(topic("people"), "1"));
+        hub.deliver(pushed(topic("news"), "2"));
         hub.deliver(pushed(SessionKey::new("ana".into()).into(), "3"));
         hub.deliver(pushed(SessionKey::new("bea".into()).into(), "4"));
 
@@ -1443,12 +1448,12 @@ mod tests {
     #[test]
     fn a_connection_that_comes_again_gets_what_it_missed_since_its_last_push_and_never_before_its_mark() {
         let hub = Arc::new(Hub::new(8, 100, 16));
-        let old = pushed(Audience::topic("people"), "old");
+        let old = pushed(topic("people"), "old");
         hub.deliver(Arc::clone(&old));
         let mark = hub.mark();
-        let first = pushed(Audience::topic("people"), "1");
+        let first = pushed(topic("people"), "1");
         hub.deliver(Arc::clone(&first));
-        hub.deliver(pushed(Audience::topic("people"), "2"));
+        hub.deliver(pushed(topic("people"), "2"));
 
         assert_eq!(caught_up(&hub, &since(&mark, Some(&first))), ["2"]);
         // The id of the last push is not signed: one from before the mark, or unknown, starts at the mark.
@@ -1464,20 +1469,20 @@ mod tests {
     fn a_page_reloads_when_the_hub_no_longer_keeps_a_push_it_wanted() {
         let hub = Arc::new(Hub::new(8, 100, 2));
         let mark = hub.mark();
-        hub.deliver(pushed(Audience::topic("news"), "1"));
-        hub.deliver(pushed(Audience::topic("news"), "2"));
-        hub.deliver(pushed(Audience::topic("people"), "3"));
+        hub.deliver(pushed(topic("news"), "1"));
+        hub.deliver(pushed(topic("news"), "2"));
+        hub.deliver(pushed(topic("people"), "3"));
         // The ring dropped two pushes, not for the page: it misses nothing.
         assert_eq!(caught_up(&hub, &since(&mark, None)), ["3"]);
 
-        hub.deliver(pushed(Audience::topic("news"), "4"));
-        hub.deliver(pushed(Audience::topic("news"), "5"));
+        hub.deliver(pushed(topic("news"), "4"));
+        hub.deliver(pushed(topic("news"), "5"));
         assert_eq!(caught_up(&hub, &since(&mark, None)), ["reload"]);
         let connection = hub
             .connect(subscriber("ana", "p", &["people"]), Some(&since(&mark, None)))
             .ok()
             .unwrap();
-        hub.deliver(pushed(Audience::topic("people"), "6"));
+        hub.deliver(pushed(topic("people"), "6"));
         assert_eq!(
             drain(&connection),
             (vec!["reload".into(), "6".into()], false),
@@ -1490,11 +1495,11 @@ mod tests {
         let hub = Arc::new(Hub::new(8, 100, 1));
         let mark = hub.mark();
         for _ in 0..LOGGED {
-            hub.deliver(pushed(Audience::topic("news"), "x"));
+            hub.deliver(pushed(topic("news"), "x"));
         }
         assert!(caught_up(&hub, &since(&mark, None)).is_empty());
 
-        hub.deliver(pushed(Audience::topic("news"), "x"));
+        hub.deliver(pushed(topic("news"), "x"));
         assert_eq!(caught_up(&hub, &since(&mark, None)), ["reload"]);
     }
 
@@ -1502,10 +1507,10 @@ mod tests {
     fn a_hub_that_keeps_no_push_reloads_the_pages_that_missed_one() {
         let hub = Arc::new(Hub::new(8, 100, 0));
         let mark = hub.mark();
-        hub.deliver(pushed(Audience::topic("news"), "1"));
+        hub.deliver(pushed(topic("news"), "1"));
         assert!(caught_up(&hub, &since(&mark, None)).is_empty());
 
-        hub.deliver(pushed(Audience::topic("people"), "2"));
+        hub.deliver(pushed(topic("people"), "2"));
         assert_eq!(caught_up(&hub, &since(&mark, None)), ["reload"]);
         assert!(caught_up(&hub, &since(&hub.mark(), None)).is_empty());
     }
@@ -1517,16 +1522,16 @@ mod tests {
             one.deliver(Arc::clone(&push));
             two.deliver(push);
         };
-        both(pushed(Audience::topic("people"), "0"));
+        both(pushed(topic("people"), "0"));
         let mark = one.mark();
-        both(pushed(Audience::topic("people"), "1"));
+        both(pushed(topic("people"), "1"));
         assert_eq!(caught_up(&two, &since(&mark, None)), ["1"]);
 
         // A mark whose push this hub never got, as one of a server that restarted: from this hub's first push, when
         // it remembers all since.
         let other = Arc::new(Hub::new(8, 100, 16));
         let lost = other.mark();
-        other.deliver(pushed(Audience::topic("people"), "x"));
+        other.deliver(pushed(topic("people"), "x"));
         let restarted = Mark {
             run: other.run,
             count: 1,
@@ -1537,7 +1542,7 @@ mod tests {
 
         let forgetful = Arc::new(Hub::new(8, 100, 1));
         for _ in 0..=LOGGED {
-            forgetful.deliver(pushed(Audience::topic("news"), "x"));
+            forgetful.deliver(pushed(topic("news"), "x"));
         }
         assert_eq!(caught_up(&forgetful, &since(&restarted, None)), ["reload"]);
     }
@@ -1548,7 +1553,7 @@ mod tests {
         let empty = hub.mark();
         assert_eq!(Mark::parse(&empty.to_string()), Some(empty.clone()));
         assert!(empty.to_string().ends_with(".0."), "{empty}");
-        let push = pushed(Audience::topic("people"), "1");
+        let push = pushed(topic("people"), "1");
         hub.deliver(Arc::clone(&push));
         let mark = hub.mark();
         assert!(mark.to_string().ends_with(&format!(".1.{}", push.id)), "{mark}");
@@ -1623,9 +1628,9 @@ mod tests {
         let hub = Arc::new(Hub::new(8, 100, 0));
         let ana = hub.connect(subscriber("ana", "1", &["t"]), None).ok().unwrap();
 
-        hub.deliver(pushed(Audience::topic("t"), "before"));
-        hub.deliver(Arc::new(Pushed::new(Audience::topic("t"), Push::end())));
-        hub.deliver(pushed(Audience::topic("t"), "after"));
+        hub.deliver(pushed(topic("t"), "before"));
+        hub.deliver(Arc::new(Pushed::new(topic("t"), Push::end())));
+        hub.deliver(pushed(topic("t"), "after"));
 
         assert_eq!(drain(&ana), (vec!["before".into(), "end".into()], true));
         assert_eq!(hub.len(), 0, "an ended connection leaves the hub at the next push");
@@ -1636,7 +1641,7 @@ mod tests {
         let hub = Arc::new(Hub::new(8, 100, 0));
         let slow = hub.connect(subscriber("ana", "1", &["t"]), None).ok().unwrap();
         for _ in 0..=MAX_WAITING {
-            hub.deliver(pushed(Audience::topic("t"), "x"));
+            hub.deliver(pushed(topic("t"), "x"));
         }
 
         assert_eq!(drain(&slow), (vec![], true));
@@ -1653,7 +1658,7 @@ mod tests {
 
     #[test]
     fn only_the_push_of_end_session_says_it_closes_connections_and_a_bus_carries_it() {
-        let pushed = Pushed::new(Audience::topic("people"), Push::new());
+        let pushed = Pushed::new(topic("people"), Push::new());
         assert!(!pushed.reconnects());
         let json = serde_json::to_value(&pushed).unwrap();
         assert!(json.get("reconnect").is_none(), "{json}");
@@ -1671,7 +1676,7 @@ mod tests {
         let ana = hub.connect(subscriber("ana", "1", &["people"]), None).ok().unwrap();
         let tab = hub.connect(subscriber("ana", "2", &["people"]), None).ok().unwrap();
         let bea = hub.connect(subscriber("bea", "1", &["people"]), None).ok().unwrap();
-        hub.deliver(pushed(Audience::topic("people"), "waiting"));
+        hub.deliver(pushed(topic("people"), "waiting"));
 
         hub.deliver(reconnect(SessionKey::new("ana".into()).into()));
 
@@ -1691,7 +1696,7 @@ mod tests {
     fn a_refused_connection_drops_what_waits_and_reloads_the_page() {
         let hub = Arc::new(Hub::new(8, 100, 0));
         let ana = hub.connect(subscriber("ana", "1", &["t"]), None).ok().unwrap();
-        hub.deliver(pushed(Audience::topic("t"), "waiting"));
+        hub.deliver(pushed(topic("t"), "waiting"));
 
         ana.pulsed(&Pulsed::Refused);
 
@@ -1708,7 +1713,7 @@ mod tests {
         );
         assert!(matches!(ana.poll_next(&mut cx), Poll::Ready(None)));
         assert_eq!(hub.len(), 0, "it left the hub");
-        hub.deliver(pushed(Audience::topic("t"), "after"));
+        hub.deliver(pushed(topic("t"), "after"));
         assert!(
             matches!(ana.poll_next(&mut cx), Poll::Ready(None)),
             "and gets nothing more"
@@ -1721,7 +1726,7 @@ mod tests {
         let unknown = hub.connect(subscriber("ana", "1", &["t"]), None).ok().unwrap();
         let gone = hub.connect(subscriber("ana", "2", &["t"]), None).ok().unwrap();
         let told = hub.connect(subscriber("luis", "3", &["t"]), None).ok().unwrap();
-        hub.deliver(pushed(Audience::topic("t"), "waiting"));
+        hub.deliver(pushed(topic("t"), "waiting"));
         // The push that sends the pages of a session that ended to the page for it (#577).
         let mut ended = Push::redirect("/ended");
         ended.session_end = true;
@@ -1784,7 +1789,7 @@ mod tests {
         let waker = Waker::from(Arc::clone(&woken));
         assert!(ana.poll_next(&mut Context::from_waker(&waker)).is_pending());
 
-        hub.deliver(pushed(Audience::topic("t"), "x"));
+        hub.deliver(pushed(topic("t"), "x"));
 
         assert_eq!(*woken.0.lock().unwrap(), 1);
     }

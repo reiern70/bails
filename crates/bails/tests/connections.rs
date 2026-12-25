@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use bails::access::{Access, AccessContext, AccessRule, Requested};
 use bails::lifecycle::{ConnectionEnd, ConnectionListener, PageConnection};
-use bails::push::{Audience, MemoryPushBus, Push, Pusher, Timer, Topic};
+use bails::push::{Audience, MemoryPushBus, Push, Pusher, Timer, Topic, TopicOf};
 use bails::state::SESSION_COOKIE;
 use bails::{
     App, AppBuilder, Component, ComponentExt, Container, Link, MemorySessionStore, Mode, Page, PageContext, Result,
@@ -16,6 +16,9 @@ use bails::{
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const CHAT: TopicOf<()> = TopicOf::new("chat");
+const TYPING: TopicOf<()> = TopicOf::new("typing");
 
 #[derive(Default, Serialize, Deserialize)]
 struct Visit {
@@ -37,9 +40,9 @@ impl Page for RoomPage {
 
     fn build(_writing: &bool) -> Box<dyn Component<bool>> {
         Box::new(RoomView {
-            chat: Container::empty().subscribe("chat"),
+            chat: Container::empty().subscribe_to(CHAT),
             typing: Container::empty()
-                .subscribe("typing")
+                .subscribe_to(TYPING)
                 .visible_when(|writing: &bool| *writing),
             write: Link::new(|writing: &mut bool, _cx| *writing = true),
             login: Link::new(|_: &mut bool, cx| {
@@ -204,7 +207,7 @@ async fn sockets_are_heard_alike_and_the_pusher_tells_who_is_connected() {
     let heard = Heard::default();
     let app = builder(&heard).websockets().push_grace(Duration::ZERO).build();
     let pusher = app.pusher();
-    let chat = || Audience::topic("chat");
+    let chat = || Audience::from(CHAT);
     assert_eq!(pusher.connection_count(chat()), 0);
 
     let mut ana = opened(&app).await;
@@ -219,7 +222,7 @@ async fn sockets_are_heard_alike_and_the_pusher_tells_who_is_connected() {
     );
 
     assert_eq!(pusher.connection_count(chat()), 3);
-    assert_eq!(pusher.connection_count(Audience::topic("typing")), 0);
+    assert_eq!(pusher.connection_count(TYPING), 0);
     let connected = pusher.connections(chat());
     let sockets: Vec<bool> = connected.iter().map(PageConnection::over_socket).collect();
     assert_eq!(sockets, [true, false, true]);
@@ -243,7 +246,7 @@ async fn a_page_that_connects_again_with_other_topics_tells_them() {
     ana.click("write").await;
     ana.connect().await;
     assert_eq!(heard.take(), [OPENED, "topics chat to chat,typing"]);
-    assert_eq!(app.pusher().connection_count(Audience::topic("typing")), 1);
+    assert_eq!(app.pusher().connection_count(TYPING), 1);
 }
 
 #[tokio::test]
@@ -260,7 +263,7 @@ async fn a_page_that_will_not_come_back_is_told_gone_at_once() {
         end: true,
         ..Push::new()
     };
-    app.pusher().send(Audience::topic("chat"), end);
+    app.pusher().send(CHAT, end);
     assert_eq!(heard.take(), ["ended Pushed"]);
 }
 
@@ -290,9 +293,7 @@ async fn a_page_the_checks_end_is_told_gone_at_once_with_why() {
     // Refused as it comes back.
     gate.0.store(false, Ordering::Relaxed);
     let mut bea = connect().await;
-    let key = app.pusher().connections(Audience::topic("chat"))[0]
-        .session_key()
-        .clone();
+    let key = app.pusher().connections(CHAT)[0].session_key().clone();
     app.pusher().end_session(&key);
     assert_eq!(heard.take(), [OPENED], "the page opens it again");
     bea.connect().await;
@@ -318,7 +319,7 @@ impl ConnectionListener for Greeter {
     fn opened(&self, page: &PageConnection) {
         let pusher = self.0.get().unwrap();
         assert_eq!(pusher.connection_count(page.page_key().clone()), 1);
-        pusher.send(Audience::topic("chat"), Push::new().message(json!("came")));
+        pusher.send(CHAT, Push::new().message(json!("came")));
         panic!("the greeter failed");
     }
 }
@@ -356,6 +357,6 @@ async fn each_server_tells_its_own_connections() {
     ana.connect().await;
     assert_eq!(one.take(), [OPENED]);
     assert_eq!(two.take(), Vec::<String>::new());
-    assert_eq!(first.pusher().connection_count(Audience::topic("chat")), 1);
-    assert_eq!(second.pusher().connection_count(Audience::topic("chat")), 0);
+    assert_eq!(first.pusher().connection_count(CHAT), 1);
+    assert_eq!(second.pusher().connection_count(CHAT), 0);
 }

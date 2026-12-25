@@ -117,7 +117,7 @@
 //! # Panics
 //!
 //! A panic while a request is answered (#156), in a page's `init`, `load` or `build`, in rendering, in a handler, an
-//! [`on_push`](crate::ComponentExt::on_push) handler included, in an [Ajax request listener](crate::listener), or in a
+//! [`on_topic`](crate::ComponentExt::on_topic) handler included, in an [Ajax request listener](crate::listener), or in a
 //! resource, mounted or a component's, is answered as an internal error: a `500` with the
 //! [error page](AppBuilder::error_pages), with plain text to an Ajax request, which the client turns into
 //! `bails:error`, and as a resource's errors to a resource's request. Over a page's socket (#14), the event gets the

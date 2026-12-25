@@ -8,7 +8,7 @@ use antilia_widgets::infinite_list::{InfiniteList, TOP_CALL, remove_entry, repai
 use antilia_widgets::table::{BodyHeight, MORE_ACTION, Reading, RowsPush, TableData, TableState};
 use bails::ajax::Timer;
 use bails::data::{DataProvider, Query, SortOrder};
-use bails::push::PUSH_EVENT;
+use bails::push::{PUSH_EVENT, TopicOf};
 use bails::text::Texts;
 use bails::{
     App, Component, ComponentExt, Container, DataPage, Handle, InState, Keyed, Label, Loaded, Mode, PageContext,
@@ -17,6 +17,8 @@ use bails::{
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const USERS_ROWS: TopicOf<RowsPush> = TopicOf::new("users");
 
 #[template("templates/infinite_list.html")]
 struct ListsView;
@@ -182,7 +184,7 @@ impl DataPage for ListsPage {
             users: InfiniteList::new(InState(lens!(Shown => users)), |page: &View| &page.data().users)
                 .label("users")
                 .height(BodyHeight::Window(70))
-                .pushed("users")
+                .rows_topic(USERS_ROWS)
                 .entry_action("details")
                 .action("details", |page: &mut View, user: &User, cx| {
                     page.chosen = format!("details {}", user.name);

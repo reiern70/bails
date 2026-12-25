@@ -3,12 +3,15 @@
 
 use bails::access::{Access, AccessContext};
 use bails::lifecycle::Mapped;
+use bails::push::TopicOf;
 use bails::{
     Answer, App, AppBuilder, Component, ComponentExt, Container, Download, ErrorKind, HtmlWriter, Label, Link, Markup,
     Mode, Page, PageContext, PageLink, RenderContext, Resource, ResourceContext, Result, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const ORDERS: TopicOf<()> = TopicOf::new("orders");
 
 #[template("templates/sealed_urls.html")]
 struct OrderView;
@@ -65,7 +68,7 @@ impl Page for OrderPage {
     fn build(_order: &Order) -> Box<dyn Component<Order>> {
         Box::new(OrderView {
             order: Label::new(|order: &Order| format!("{} {}", order.id, order.tab.as_deref().unwrap_or("-")))
-                .on_push("orders", |_: &mut Order, cx, _data| cx.add("order"))
+                .on_topic(ORDERS, |_: &mut Order, cx, ()| cx.add("order"))
                 .with_markup_id(),
             next: PageLink::to::<OrderPage>(|order: &Order| self::order(order.id + 1, "")),
             here: PageLink::to::<OrderPage>(|order: &Order| self::order(order.id, "")),

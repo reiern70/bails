@@ -6,7 +6,7 @@
 
 use axum::Router;
 use bails::form::FeedbackPanel;
-use bails::push::{Audience, Push};
+use bails::push::{Push, TopicOf};
 use bails::{
     AjaxAnswerContext, Answer, App, AppBuilder, Children, Component, ComponentExt, Head, Label, Link, Markup, Mode,
     Page, PageContext, RenderContext, Resource, ResourceContext, Result, template,
@@ -16,6 +16,8 @@ use bails_browser_tests::{Browser, Server, Tab, by_id};
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 #[template("listeners.html")]
 struct ListenersView;
@@ -98,7 +100,7 @@ impl Page for BasketPage {
             feedback: FeedbackPanel::new(),
             count: Label::new(|basket: &Basket| basket.count).with_markup_id(),
             heard: Label::new(|basket: &Basket| basket.heard)
-                .on_push("news", |basket: &mut Basket, cx, _data| {
+                .on_topic(NEWS, |basket: &mut Basket, cx, ()| {
                     basket.heard += 1;
                     cx.add("heard");
                 })
@@ -225,8 +227,7 @@ async fn the_page_s_script_hears_its_connection_and_the_messages_pushed_by_serve
     tab.wait_for("window.seen.includes('/push/open')").await;
     server.wait_for_connections(1).await;
 
-    app.pusher()
-        .send(Audience::topic("news"), Push::new().message(json!({ "hi": "there" })));
+    app.pusher().send(NEWS, Push::new().message(json!({ "hi": "there" })));
 
     tab.wait_for("window.seen.includes('/push/message')").await;
     assert_eq!(seen(&tab).await, ["/push/open", "/push/message"]);
@@ -241,8 +242,7 @@ async fn the_page_s_script_hears_its_socket_its_messages_and_the_calls_sent_over
     tab.wait_for("window.seen.includes('/websocket/open')").await;
     server.wait_for_sockets(1).await;
 
-    app.pusher()
-        .send(Audience::topic("news"), Push::new().message(json!({ "hi": "there" })));
+    app.pusher().send(NEWS, Push::new().message(json!({ "hi": "there" })));
     tab.wait_for("window.seen.includes('/websocket/message')").await;
     tab.click(&by_id("bails-keep")).await;
 

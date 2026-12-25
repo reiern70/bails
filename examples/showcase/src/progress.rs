@@ -9,7 +9,7 @@ use std::time::Duration;
 use antilia_widgets::NotifyExt;
 use antilia_widgets::table::RowsPush;
 use bails::form::Level;
-use bails::push::Pusher;
+use bails::push::{Pusher, TopicOf};
 use bails::{EventContext, PageContext, SessionKey};
 use tokio::time::Instant;
 
@@ -17,7 +17,7 @@ use crate::frame::text;
 use crate::users::UserRecords;
 
 /// The topic of the grids' pushes.
-pub const TOPIC: &str = "grid-users";
+pub const TOPIC: TopicOf<RowsPush> = TopicOf::new("grid-users");
 
 /// How often users advance.
 const TICK: Duration = Duration::from_millis(100);
@@ -94,7 +94,7 @@ impl Simulator {
             if !keys.is_empty() {
                 watching
                     .pusher
-                    .send(session.clone(), RowsPush::changed(keys).fire(TOPIC));
+                    .send(session.clone(), RowsPush::changed(keys).fire_of(TOPIC));
             }
         }
     }
@@ -148,7 +148,7 @@ pub fn push_reversed(users: impl DoubleEndedIterator<Item = u32>, cx: &mut Event
         cx.notify(Level::Warning, text("grid-no-connection"));
         return;
     }
-    cx.push(cx.page_key(), RowsPush::order(users.rev()).fire(TOPIC));
+    cx.push(cx.page_key(), RowsPush::order(users.rev()).fire_of(TOPIC));
     cx.notify(Level::Info, text("grid-pushed"));
 }
 

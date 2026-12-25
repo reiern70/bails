@@ -4,7 +4,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use bails::push::{Audience, PUSH_ATTRIBUTE, Push, TOKEN_PARAM};
+use bails::push::{PUSH_ATTRIBUTE, Push, TOKEN_PARAM, TopicOf};
 use bails::socket::SOCKET_PATH;
 use bails::{App, Mode};
 use serde_json::{Value, json};
@@ -17,6 +17,8 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::browser::{Answer, Browser, serve};
 use crate::pages::TalkPage;
+
+const TALKING: TopicOf<()> = TopicOf::new("talk");
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -112,8 +114,7 @@ async fn a_page_s_socket_brings_its_pushes_answers_its_events_and_beats() {
 
     assert_eq!(frame(&mut socket).await, json!({ "v": 1, "events": true }));
 
-    app.pusher()
-        .send(Audience::topic("talk"), Push::new().message(json!("hi")));
+    app.pusher().send(TALKING, Push::new().message(json!("hi")));
     assert_eq!(frame(&mut socket).await["push"]["messages"], json!(["hi"]));
 
     let body = form_urlencoded::Serializer::new(String::new())
