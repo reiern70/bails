@@ -317,6 +317,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   dialog, and never written; a `tsvector` stays out. A table with such a column that must have a value, and has no default,
   offers no «New», nor a `create` tool of the MCP server, and the generator's report says why. In `bails-sqlx`,
   `Table::shown` reads a column so, as `ShownAs` says.
+- **Every text of a generated application is in a file to translate (#1765).** The texts of each table's page are in
+  `texts/{de,es,fr}/<table>.ftl` too, copies of the English ones, and the captions of the menu and the home page in
+  `texts/<language>/menu.ftl`: `MENU` holds their keys. A page says the comment of its table under its title, and its form
+  that of each column under its field, the first 300 characters. `cargo bails admin --update` adds the files, and merges
+  what a new column adds with what was translated.
 
 ## 0.1.0 (2026-12-23)
 

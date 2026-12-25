@@ -568,3 +568,20 @@ async fn a_value_whose_type_has_no_field_is_shown_and_left_as_it_is() {
         .await;
     assert_eq!(texts(&pool, "select concat_ws(' ', name, hex(photo), bin(flags), st_astext(place)) from badge").await, ["Ana Lopez 010203 101 POINT(1 2)"]);
 }
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
+async fn a_page_says_the_comments_of_its_table_and_its_columns() {
+    let (mut tester, _pool) = shop("crudifier_shop_comments").await;
+    tester.start::<shop::film::Page>(shop::film::Opened::default()).await;
+    tester.assert_contains("<p class=\"admin-comment\">A film the shop rents</p>");
+    tester.click("crud:toolbar:new").await;
+    tester
+        .assert_attribute("crud:edit:form:fields:title", "aria-describedby", "help-title")
+        .assert_contains(">As the poster has it</small>");
+}
+
+#[test]
+fn every_language_has_every_text() {
+    shop_admin::texts().check().unwrap();
+}
