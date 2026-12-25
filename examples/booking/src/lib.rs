@@ -32,7 +32,7 @@ use antilia_widgets::{
     MultiDropdown, TextGroups, Theme, ThemeChoice, WidgetTextsExt, WidgetsExt,
 };
 use bails::asset::Asset;
-use bails::component::{child_of, for_each_child_of};
+use bails::component::{child_ids_of, child_of, for_each_child_of};
 use bails::form::{FormTextsExt, TextChoices, ValidationError};
 use bails::{
     App, AppBuilder, Args, BoxFuture, Button, Child, Children, Component, ComponentExt, EventContext, FeedbackPanel,
@@ -440,6 +440,10 @@ impl<C: Children<Booking>> Component<Booking> for Body<C> {
         visit: &mut dyn FnMut(&str, Child<'_, Booking>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.0, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 
     fn head(&self, _booking: &Booking, head: &mut Head<'_>) -> Result<()> {

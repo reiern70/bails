@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use bails::component::{child_of, for_each_child_of};
+use bails::component::{child_ids_of, child_of, for_each_child_of};
 use bails::handle::Address;
 use bails::{
     BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, Mode, Model,
@@ -569,6 +569,10 @@ where
             return Ok(());
         }
         for_each_child_of(markup, &self.children, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 
     fn for_each_closed_child(

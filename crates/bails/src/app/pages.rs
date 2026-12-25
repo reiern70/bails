@@ -3271,7 +3271,7 @@ fn inspecting(app: &Inner, exchange: &Exchange) -> Option<Recording> {
 /// Tells the request's [`Inspector`], if any, the page's `state` and what was rendered of it (#1599).
 fn inspect<P: DataPage>(exchange: &Exchange, state: &P::State, recording: Option<&Recording>) {
     if let (Some(inspector), Some(recording)) = (exchange.parts.extensions.get::<Inspector>(), recording) {
-        inspector.put::<P>(state, recording.components());
+        inspector.put::<P>(state, recording);
     }
 }
 

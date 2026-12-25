@@ -2,6 +2,7 @@
 //! types.
 
 use std::any::{TypeId, type_name};
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 use bails::ajax::{AjaxResponse, DebugComponent};
@@ -16,6 +17,63 @@ pub(crate) struct Tree {
     page_name: &'static str,
     state: Result<Vec<u8>, String>,
     components: Vec<DebugComponent>,
+}
+
+/// The components the pages of each type were seen to have or can have (#1737).
+#[derive(Default)]
+pub(crate) struct Known(HashMap<TypeId, HashMap<String, Option<BTreeSet<&'static str>>>>);
+
+impl Known {
+    /// Adds what `inspected` tells to what earlier answers told of its page: a component that is another one in
+    /// another state can have the children of either.
+    fn learn(&mut self, inspected: &Inspected) {
+        let page = self.0.entry(inspected.page).or_default();
+        for (path, ids) in &inspected.child_ids {
+            let ids = ids.as_ref().map(|ids| ids.iter().copied().collect::<BTreeSet<_>>());
+            match page.get_mut(path) {
+                Some(known) => match (known.as_mut(), ids) {
+                    (Some(known), Some(ids)) => known.extend(ids),
+                    _ => *known = None,
+                },
+                None => {
+                    page.insert(path.clone(), ids);
+                }
+            }
+        }
+    }
+
+    /// Why no component of the page of type `page` can be at `path`; `None` when one can, or it is not known.
+    fn refusal(&self, page: TypeId, path: &str) -> Option<String> {
+        let page = self.0.get(&page)?;
+        let (mut around, mut rest) = ("", path);
+        loop {
+            // A component the page never rendered may hold any.
+            let ids = page.get(around)?;
+            let (id, below) = rest.split_once(':').unwrap_or((rest, ""));
+            let end = path.len() - rest.len() + id.len();
+            if !page.contains_key(&path[..end]) {
+                let ids = ids.as_ref()?;
+                if ids.contains(id) {
+                    return None;
+                }
+                let parent = match around {
+                    "" => "the page".to_owned(),
+                    around => format!("`{around}`"),
+                };
+                return Some(match ids.is_empty() {
+                    true => format!("{parent} has no components inside it"),
+                    false => format!(
+                        "{parent} has no `{id}`, only {}",
+                        ids.iter().map(|id| format!("`{id}`")).collect::<Vec<_>>().join(", ")
+                    ),
+                });
+            }
+            if below.is_empty() {
+                return None;
+            }
+            (around, rest) = (&path[..end], below);
+        }
+    }
 }
 
 impl From<Inspected> for Tree {
@@ -260,6 +318,24 @@ impl Tester {
         }
     }
 
+    /// What the application rendered for the last request, a page or part of one.
+    pub(crate) fn inspected(&mut self) -> Option<Inspected> {
+        let inspected = self.inspector.take()?;
+        self.known.learn(&inspected);
+        Some(inspected)
+    }
+
+    /// Fails when no component of the current page can be at `path` (#1737).
+    #[track_caller]
+    pub(crate) fn assert_possible(&self, path: &str) {
+        if let Some(why) = self.known.refusal(self.tree().page, path) {
+            self.fail(format_args!(
+                "expected `{path}` to be hidden, but the page cannot have it: {why}{}",
+                self.components_told()
+            ));
+        }
+    }
+
     /// The paths of the components `ajax` changes, before it is applied to the page.
     pub(crate) fn changes(&self, ajax: &AjaxResponse) -> Changes {
         let path = |id: &str| self.element_by_id(id)?.attribute(PATH_ATTRIBUTE).map(str::to_owned);
@@ -279,7 +355,7 @@ impl Tester {
 
     /// Follows the Ajax answer `ajax`, applied to the page, in the page's state and components.
     pub(crate) fn update_tree(&mut self, ajax: &AjaxResponse, mut changes: Changes) {
-        let Some(inspected) = self.inspector.take() else {
+        let Some(inspected) = self.inspected() else {
             return;
         };
         changes.unmatched = ajax
@@ -313,6 +389,7 @@ mod tests {
             page_name: "()",
             state: Ok(Vec::new()),
             components: paths.iter().map(component).collect(),
+            child_ids: Vec::new(),
         }
     }
 

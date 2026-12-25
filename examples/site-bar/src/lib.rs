@@ -29,7 +29,7 @@ use antilia_widgets::look::LOOK_ATTRIBUTE;
 use antilia_widgets::theme::BOOTSTRAP_MODE_ATTRIBUTE;
 use antilia_widgets::{Look, Theme, WidgetsExt, bootstrap_mode};
 use bails::asset::Asset;
-use bails::component::{child_of, for_each_child_of};
+use bails::component::{child_ids_of, child_of, for_each_child_of};
 use bails::cookie::Cookie;
 use bails::cookie::LanguageCookie;
 use bails::head::{HeadContext, HeadItem, HeadItems};
@@ -438,6 +438,10 @@ impl<S: Send + Sync + 'static> Component<S> for SiteBar<S> {
         visit(BAR, Child::owned(Box::new(Holder(&self.parts)), markup_of(BAR)))
     }
 
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(vec![BAR])
+    }
+
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         for style in Theme::styles() {
             head.style(style.url());
@@ -540,6 +544,10 @@ impl<S> Component<S> for Holder<'_, S> {
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, self.0, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 }
 

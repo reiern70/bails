@@ -1076,6 +1076,10 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for WizardForm<'_, S, C> {
         self.form.for_each_child(markup, state, visit)
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.form.child_ids(markup)
+    }
+
     fn on_event<'b>(
         &'b self,
         event: &'b Event,
