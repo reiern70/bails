@@ -54,13 +54,13 @@ impl UploadProgressBar {
 /// The most characters of a failure's message a bar is sent.
 const MOST_MESSAGE: usize = 500;
 
-/// Shows in the [`UploadProgressBar`] `bar`, named by its path or its [`Handle`](bails::Handle) (#1377), that the
+/// Shows in the [`UploadProgressBar`] `bar`, named by its [`Handle`](bails::Handle) (#1377) or its path, that the
 /// upload failed, as when the server refused the files of a form, whose Ajax call ended well all the same: in the
 /// form's `on_error`, say. It shows `message` as text, its first 500 characters, or the bar's own text when it is
 /// empty.
 pub fn fail_upload(cx: &mut EventContext<'_>, bar: &(impl NamedRef + ?Sized), message: &str) {
     let message: String = message.chars().take(MOST_MESSAGE).collect();
-    cx.call_on(bar.to_address(), "antilia.upload.fail", move |id| {
+    cx.call_on_named(bar.to_address(), "antilia.upload.fail", move |id| {
         vec![serde_json::json!({ "id": id, "message": message })]
     });
 }

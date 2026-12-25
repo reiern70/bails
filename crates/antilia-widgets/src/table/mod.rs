@@ -834,20 +834,20 @@ impl<R: Keyed> TableData<R> {
     }
 }
 
-/// Renders `table`, named by its path or its [`Handle`](bails::Handle) (#1377), again, once the Ajax answer of the
+/// Renders `table`, named by its [`Handle`](bails::Handle) (#1377) or its path, again, once the Ajax answer of the
 /// event is applied, and scrolls it back to its first row: after a handler changed what the table shows, its filter or
 /// its page, or the rows themselves. The page reads them for the state as the event leaves it. The table's own actions
 /// that change its page do it.
 pub fn reload(cx: &mut EventContext<'_>, table: &(impl NamedRef + ?Sized)) {
     let table = table.to_address();
-    cx.add(table.clone());
-    cx.call_on(table, TOP_CALL, |id| vec![json!({ "id": id })]);
+    cx.add_named(table.clone());
+    cx.call_on_named(table, TOP_CALL, |id| vec![json!({ "id": id })]);
 }
 
 /// Answers with the child `segment` of the component at `path` alone, which holds what comes after the rows shown, and
 /// has `call` move it to its place (#1010).
 pub(crate) fn add_after(cx: &mut EventContext<'_>, path: &str, segment: &str, call: &str) {
-    cx.insert(format!("{path}{}{segment}", ComponentPath::SEPARATOR), path, None);
+    cx.insert_path(format!("{path}{}{segment}", ComponentPath::SEPARATOR), path, None);
     cx.call(call, vec![json!({ "id": markup_id(path) })]);
 }
 
@@ -861,7 +861,7 @@ enum RowsAgain<R> {
     Rows(Vec<R>, u64),
 }
 
-/// Gives `table`, a table of JSON rows named by its path or its [`Handle`](bails::Handle) (#1377), the row `row` again
+/// Gives `table`, a table of JSON rows named by its [`Handle`](bails::Handle) (#1377) or its path, the row `row` again
 /// (#660), of the table's own type of rows, once the event is handled: its module shows it in place of the row of its
 /// key, if it shows one, as the table writes it, its actions hidden or disabled. A row longer than [`ANSWER_MOST`] has
 /// the module fetch the rows instead; a table of other rows renders again. An error of kind

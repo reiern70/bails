@@ -56,7 +56,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `Form#setDefaultButton` | `Form::default_button` |
 | `IFeedbackMessageFilter`, `FencedFeedbackPanel` | `FeedbackPanel::at_least`, `only`, `matching` and `fenced` |
 | `FileUploadField`, `MultiFileUploadField`, `UploadProgressBar` | `FileField`, `FilesField`, `UploadProgress` |
-| `AjaxLink`, `AjaxFallbackLink`, `AjaxEventBehavior`, `AjaxRequestTarget.add` | `Link`, `ComponentExt::on`, `EventContext::add` |
+| `AjaxLink`, `AjaxFallbackLink`, `AjaxEventBehavior`, `AjaxRequestTarget.add` | `Link`, `ComponentExt::on`, `EventContext::add` with the component's `Handle` |
 | `AjaxRequestTarget.IListener` | `AjaxRequestListener`, `AppBuilder::ajax_request_listener` |
 | `send(sink, Broadcast, payload)`, `onEvent(IEvent)` | `cx.announce(payload)`, `cx.announce_to(Reach, payload)`, `ComponentExt::on_announce` |
 | `onEvent` with the `AjaxRequestTarget` every Ajax request broadcasts | `AppBuilder::announce_ajax_answers(true)` and `.on_announce(\|_: &AjaxAnswer, _, cx\| cx.add_self())`: see [Events between components](#events-between-components-send-and-onevent) |
@@ -1284,8 +1284,8 @@ add(new AjaxFallbackLink<Void>("more") {
 ```
 
 In Bails there is one `Link`, which is an `AjaxFallbackLink`: its handler changes the state and adds the components to
-update, by path or by `Handle`, to the `EventContext`. With the JavaScript client the answer brings those components alone; without
-it, the browser loads the page's new version whole.
+update, each by its `Handle`, to the `EventContext`. With the JavaScript client the answer brings those components
+alone; without it, the browser loads the page's new version whole.
 
 ```rust
 fn view() -> Box<dyn Component<Greeting>> {
@@ -1302,8 +1302,8 @@ fn view() -> Box<dyn Component<Greeting>> {
 
 From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello.rs).
 
-- `setOutputMarkupId(true)` is `.handle(handle)`, or `.with_markup_id()` for one added by its path, on each component
-  a handler adds or focuses
+- `setOutputMarkupId(true)` is `.handle(handle)`, or `.with_markup_id()` for one a handler names without a handle, by
+  `add_self`, `add_child`, `add_beside` or `add_path`, on each component a handler adds or focuses
   ([#140](https://github.com/reiern70/bails/issues/140)): a page writes only the ids it needs. Forms and fields,
   `FeedbackPanel`s, data tables, components with `.with_placeholder()` and those that render themselves again carry
   theirs without it. A handler that adds a component without an id fails in development, with an error that names it,
@@ -1311,13 +1311,15 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   updated in its place, and the server logs a warning.
 - `setOutputMarkupPlaceholderTag(true)`, for a component an Ajax answer may show, is `.with_placeholder()`.
 - `target.add(component)`, with the component's object, is `cx.add(&handle)` (#1373): `let count = Handle::new();`,
-  `.handle(count)` on the component, which also writes its markup id. Moving or renaming the component breaks nothing,
-  where a path, `cx.add("panel:count")`, fails when the event runs. Of several components that carry a handle, as a
-  panel used twice, those nearest to the one whose event runs are updated. `target.add(this)` is `cx.add_self()`.
+  `.handle(count)` on the component, which also writes its markup id. Moving or renaming the component breaks nothing.
+  Of several components that carry a handle, as a panel used twice, those nearest to the one whose event runs are
+  updated. `target.add(this)` is `cx.add_self()`, and `target.add(getPage())` is `cx.add_page()`. `cx.add` takes no path
+  (#1784): `cx.add_path("panel:count")` does, for the few places that have nothing else, as
+  [which component a handler names](updates.md#which-component-a-handler-names) says.
   A handle that nothing in the page carries fails the event too. An update of a component inside a closed `Dialog` is
   left out when the answer updates the dialog as well, and fails the event when it does not, as by its path.
   `current::target()`, the `RequestCycle`'s `AjaxRequestTarget` in a service, updates and focuses by a handle too, and
-  `cx.insert(path, &list, None)` puts a new row into the list that carries one (#1374).
+  `cx.insert_inside(&list, "rows:12", None, None)` puts a new row into the list that carries one (#1524).
   Whatever else takes a component in Wicket takes a handle in place of a path or an element's id: the functions of
   `antilia-widgets`, `state.edit.open(cx, &dialog)`, `table::reload(cx, &people)`, `tree::update_node(cx, &files, key)`
   (#1377), and a call of the page's script for the component's element, `cx.call_on(&chart, "redraw", |id| …)`, as
@@ -1476,7 +1478,7 @@ add(new AjaxLink<Void>("clear") {
 });
 ```
 
-In Bails the handler names where the visit starts by a handle, or a path, and the visitor says what it wants of each
+In Bails the handler names where the visit starts by a handle, and the visitor says what it wants of each
 component it is called with (#1378):
 
 ```rust

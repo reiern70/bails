@@ -497,7 +497,7 @@ pub struct SplitPanelAt {
 }
 
 impl SplitPanelAt {
-    /// The panel `panel` names, by its path, `cases:notes:split`, or its [`Handle`](bails::Handle) (#1533). Named by
+    /// The panel `panel` names, by its [`Handle`](bails::Handle) (#1533) or its path, `cases:notes:split`. Named by
     /// its path, its element carries no `id` of the template's.
     pub fn new(panel: impl Named) -> Self {
         Self { panel: panel.address() }
@@ -507,7 +507,7 @@ impl SplitPanelAt {
     /// keep what the user did in them. The handler puts the same into the panel's [`SplitState`], and
     /// [`SplitPanel::on_split`], which hears what the user did, does not run.
     pub fn collapse(&self, cx: &mut EventContext<'_>, pane: Option<SplitPane>) {
-        cx.call_on(self.panel.clone(), "antilia.split.collapse", move |id| {
+        cx.call_on_named(self.panel.clone(), "antilia.split.collapse", move |id| {
             vec![serde_json::json!({ "id": id, "pane": pane.map(SplitPane::name) })]
         });
     }

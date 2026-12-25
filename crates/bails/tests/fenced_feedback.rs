@@ -68,7 +68,7 @@ impl Page for FencedPage {
                 .with_markup_id(),
                 save: Button::new(|_: &mut Entry, _| {}),
             })
-            .on_error(|entry: &mut Entry, cx| entry.updates.iter().for_each(|path| cx.add(path))),
+            .on_error(|entry: &mut Entry, cx| entry.updates.iter().for_each(|path| cx.add_path(path))),
             rows_feedback: FeedbackPanel::within("people").fenced(),
             people: ListView::new(
                 |entry: &Entry| {
@@ -86,7 +86,7 @@ impl Page for FencedPage {
                 for path in &entry.about {
                     cx.message_for(ComponentPath::parse(path).unwrap(), Level::Info, path);
                 }
-                entry.updates.iter().for_each(|path| cx.add(path));
+                entry.updates.iter().for_each(|path| cx.add_path(path));
                 READ.set(0);
             }),
         })

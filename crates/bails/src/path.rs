@@ -369,7 +369,7 @@ impl fmt::Display for ComponentPath {
     }
 }
 
-/// The path as text, so [`EventContext::add`](crate::EventContext::add) takes a path or its text.
+/// The path as text, so [`EventContext::add_path`](crate::EventContext::add_path) takes a path or its text.
 impl AsRef<str> for ComponentPath {
     fn as_ref(&self) -> &str {
         &self.text

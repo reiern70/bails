@@ -147,10 +147,11 @@ Click «Once more». The greeting grows, and the page does not load again. This 
 3. `cx.add(&hello)` named the component to render again. A `Handle` is a name the code gives a component, so that it is
    found wherever it is in the page. The answer held that one `<h1>`, and the script put it in the place of the old.
 
-`cx.add`, `cx.focus` and the other calls that name a component also take its path, its `bails:id`s from the page's root
-joined by `:`, as a string. Prefer the handle: a path breaks, only once the event runs, when the component is renamed or
-moves. A string is for what no handle can be given to: the whole page, `cx.add("")`, and a part that another component
-makes inside itself, such as the table of a `Crud`, `"tabs:users:crud:table"`.
+`cx.add` takes a handle and nothing else, so a name you did not declare does not compile. For a part that another
+component makes inside itself, such as the table of a `Crud`, name the component by its handle and the part by where it
+is inside: `cx.add_inside(&USERS, "table")`. `cx.add_page()` renders the whole page. A component also has a path, its
+`bails:id`s from the page's root joined by `:`, and `cx.add_path` takes that, for the few places that have nothing else:
+[which component a handler names](updates.md#which-component-a-handler-names) says when.
 
 So a component is never a place to keep something: what must last is in the state, a plain `serde` struct. A closure
 such as the label's reads the state each time the component renders.
@@ -166,7 +167,8 @@ The tester drives the application in memory, as a browser would, without a serve
 mod tests;
 ```
 
-and write `src/tests.rs`. A component is found by its path, the `bails:id`s that lead to it:
+and write `src/tests.rs`. The tester finds a component by its path, the `bails:id`s that lead to it, or by its
+handle, `tester.click(&MORE)`, when that is a constant the test can name:
 
 ```rust
 use bails_test::Tester;

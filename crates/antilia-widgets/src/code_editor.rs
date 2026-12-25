@@ -634,7 +634,7 @@ pub struct CodeEditorAt {
 }
 
 impl CodeEditorAt {
-    /// The editor `editor` names, by its path, `form:editor`, or its [`Handle`](bails::Handle) (#1533).
+    /// The editor `editor` names, by its [`Handle`](bails::Handle) (#1533) or its path, `form:editor`.
     pub fn new(editor: impl Named) -> Self {
         Self {
             editor: editor.address(),
@@ -645,7 +645,7 @@ impl CodeEditorAt {
     /// the answer is applied.
     pub fn saved(&self, cx: &mut EventContext<'_>, text: &str) {
         let text = text.to_owned();
-        cx.call_on(self.editor.clone(), SAVED_CALL, move |id| {
+        cx.call_on_named(self.editor.clone(), SAVED_CALL, move |id| {
             vec![id.into(), text.as_str().into()]
         });
     }
@@ -653,7 +653,7 @@ impl CodeEditorAt {
     /// Shows `problems` in the browser's editor, in place of those it shows; none takes them away.
     pub fn problems(&self, cx: &mut EventContext<'_>, problems: &[CodeProblem]) -> Result<()> {
         let sent = sent_problems(problems, |key, args| cx.text_with(key, args))?;
-        cx.call_on(self.editor.clone(), ERRORS_CALL, move |id| {
+        cx.call_on_named(self.editor.clone(), ERRORS_CALL, move |id| {
             vec![id.into(), sent.clone().into()]
         });
         Ok(())

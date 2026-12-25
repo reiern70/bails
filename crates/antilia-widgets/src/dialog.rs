@@ -201,13 +201,13 @@ impl DialogState {
         self.open
     }
 
-    /// Opens the dialog `dialog`, its path, such as `edit`, or its [`Handle`](bails::Handle) (#1377), and adds it to
-    /// the Ajax answer, which shows it with what it holds rendered from the state as the handler leaves it. A dialog
+    /// Opens the dialog `dialog`, named by its [`Handle`](bails::Handle) (#1377) or its path, and adds it to the Ajax
+    /// answer, which shows it with what it holds rendered from the state as the handler leaves it. A dialog
     /// open already opens anew, as for another person.
     pub fn open(&mut self, cx: &mut EventContext<'_>, dialog: impl Named) {
         self.open = true;
         self.opened = self.opened.wrapping_add(1);
-        cx.add(dialog);
+        cx.add_named(dialog);
     }
 
     /// Closes the dialog `dialog`, as [`open`](Self::open) names it, and adds it to the Ajax answer, which takes what
@@ -217,7 +217,7 @@ impl DialogState {
         if let Some(asking) = &mut self.asking {
             asking.open = false;
         }
-        cx.add(dialog);
+        cx.add_named(dialog);
     }
 }
 

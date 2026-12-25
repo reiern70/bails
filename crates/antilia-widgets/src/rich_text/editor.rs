@@ -3071,7 +3071,7 @@ pub struct RichTextEditorAt {
 }
 
 impl RichTextEditorAt {
-    /// The editor `editor` names, by its path, `form:editor`, or its [`Handle`](bails::Handle) (#1533).
+    /// The editor `editor` names, by its [`Handle`](bails::Handle) (#1533) or its path, `form:editor`.
     pub fn new(editor: impl Named) -> Self {
         Self {
             editor: editor.address(),
@@ -3082,7 +3082,7 @@ impl RichTextEditorAt {
     /// the answer is applied.
     pub fn saved(&self, cx: &mut EventContext<'_>, text: &str) {
         let text = text.to_owned();
-        cx.call_on(self.editor.clone(), SAVED_CALL, move |id| {
+        cx.call_on_named(self.editor.clone(), SAVED_CALL, move |id| {
             vec![id.into(), text.as_str().into()]
         });
     }

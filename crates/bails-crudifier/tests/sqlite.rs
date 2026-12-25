@@ -323,6 +323,42 @@ async fn the_baseline_is_written() {
     fs::remove_dir_all(&folder).unwrap();
 }
 
+/// A project on the repository moves to crates.io as the changelog says (#1778), and stays there.
+#[tokio::test]
+async fn an_update_takes_bails_from_crates_io_at_the_generator_s_version() {
+    let folder = folder("sqlite-release");
+    let (url, _pool) = shop(&folder.join("shop.db")).await;
+    let out = folder.join("shop-admin");
+    let mut admin = admin(&["--from", &url, "--out", &out.to_string_lossy(), "--bails-rev", "abc"]);
+    run(&admin).await.expect("the project is written");
+    let manifest = || fs::read_to_string(out.join("Cargo.toml")).unwrap();
+    assert!(manifest().contains("bails = { git = \"https://github.com/reiern70/bails\", rev = \"abc\" }\n"));
+
+    let options = out.join(".bails-admin/options.json");
+    let mut kept: serde_json::Value = serde_json::from_str(&fs::read_to_string(&options).unwrap()).unwrap();
+    kept["bails"] = "Release".into();
+    fs::write(&options, kept.to_string()).unwrap();
+    admin.update = true;
+    for _ in 0..2 {
+        update(&admin).await.expect("the project is updated");
+        let manifest = manifest();
+        assert!(!manifest.contains("git = "), "{manifest}");
+        let version = env!("CARGO_PKG_VERSION");
+        for name in [
+            "antilia-widgets",
+            "bails",
+            "bails-axum",
+            "bails-crudifier",
+            "bails-sqlx",
+            "bails-test",
+        ] {
+            let line = format!("\n{name} = {{ version = \"{version}\"");
+            assert!(manifest.contains(&line), "{name}: {manifest}");
+        }
+    }
+    fs::remove_dir_all(&folder).unwrap();
+}
+
 /// Writes the project CI tests, with its tests, into the folder `BAILS_CRUDIFIER_SQLITE_PROJECT` names.
 #[tokio::test]
 async fn the_project_ci_tests_is_written() {

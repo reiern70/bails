@@ -81,8 +81,8 @@
 //! page as a handler's [`add`](EventContext::add) does, adds messages, calls the client's functions, pushes, redirects,
 //! and may announce again. Whatever a listener asks for joins what the handler asked for: the Ajax answer updates the
 //! components that both added. A handler that adds nothing, so that the browser loads the page's new version, gets an
-//! answer that updates components alone once a listener adds one; [adding](EventContext::add) the page's root, the
-//! empty path, still loads it whole.
+//! answer that updates components alone once a listener adds one; [`add_page`](EventContext::add_page) still loads
+//! it whole.
 //!
 //! Listeners are synchronous, as handlers are. What a page shows of its database is [loaded](crate::DataPage::load)
 //! again from the state once the event is handled, before the answer renders, so a listener that shows the data asks
