@@ -1,0 +1,19 @@
+com/clinic/MainPage.java:27:13: the DataTable `table` has no skeleton: write a `DataTable` of `bails::table`
+com/clinic/MainPage.java:29:13: the Clock `clock` has no skeleton: write what it is in Bails
+src/main.html:7:1: nothing creates `weather`, with its id written as a string, in `MainPage`
+com/clinic/MainPage.java:13:23: the field `LocalDate day`: what of it does the state keep?
+com/clinic/MainPage.java:33:17: renderHead of `MainPage`
+com/clinic/MainPage.java:21:24: the parameter `day` is a text here, read with `isNull`: give it its type
+com/clinic/pets/PetPage.java:21:55: `add(StringValidator.maximumLength(40))`
+com/clinic/pets/PetPage.java:25:20: `setLabel(Model.of("The weight"))`
+com/clinic/pets/PetPage.java:28:17: the DropDownChoice `kind` holds a `Kind`, and here a text: give its field of the state its type
+com/clinic/pets/PetPage.java:29:17: the TextField `chip` does not say the type of its value, here a text: give its field of the state its type
+com/clinic/pets/PetPage.java:31:17: the SubmitLink `again` needs a <button> or an <input> in Bails: change the template
+com/clinic/StaffPanel.java:3:1: `@AuthorizeAction` of `StaffPanel`: ask it where this is used
+com/clinic/type/KindPanel.java:13:26: the CheckBox `chosen` is a field of a row, whose value is found by the key of the row: write its lens
+com/clinic/type/package-info.java:1:1: `@AuthorizeInstantiation` of the package of `KindPanel`: ask it where this is used
+src/type/kind_panel.html:1:1: `kind` is `KindPanel`, which is inside itself: box it
+com/clinic/type/KindsPage.java:7:20: `either` is created in line 7 too: write the one shown
+com/clinic/type/KindsPage.java:9:17: the RepeatingView `more` has no skeleton: write a `RepeatingView`
+com/clinic/type/package-info.java:1:1: `@AuthorizeInstantiation` of the package of `SectionPage`: ask it where this is used
+Wrote 10 skeletons into src, with 38 todo!() to write in the place of the Java.

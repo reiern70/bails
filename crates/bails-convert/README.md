@@ -1,20 +1,22 @@
 # bails-convert
 
 Converts the HTML templates and the `.properties` texts of an [Apache Wicket](https://wicket.apache.org) application to
-the templates and the [Fluent](https://projectfluent.org) texts of [Bails](https://github.com/reiern70/bails).
+the templates and the [Fluent](https://projectfluent.org) texts of [Bails](https://github.com/reiern70/bails), and
+writes a skeleton of its pages in Rust.
 
 ```sh
 cargo install --git https://github.com/reiern70/bails bails-convert
-cargo bails-convert templates src/main/java src/main/resources --out templates
+cargo bails-convert templates src/main/java src/main/resources --out src
 cargo bails-convert texts src/main/java src/main/resources --out texts
+cargo bails-convert pages src/main/java src/main/resources --out src
 ```
 
 The templates are for the Bails of the same repository: some of their markup, as `<bails:label>`, is newer than the
 version 0.1.0 of crates.io.
 
-Give both commands every folder with templates, texts or Java classes: the classes tell the layout of a template and
-which texts are the application's, and the texts are named after their templates. It changes none of their files. Without `--out` it writes nothing
-and only reports; with it, it writes nothing if one of the files is already there.
+Give each command every folder with templates, texts or Java classes: the classes tell the layout of a template and
+which texts are the application's, and the texts are named after their templates. It changes none of their files. Without
+`--out` it writes nothing and only reports; with it, it writes nothing if one of the files is already there.
 
 ## What it does
 
@@ -40,6 +42,17 @@ With texts:
 - **Arguments**: `${name}` becomes `{ $name }`, and `{0}` `{ $arg0 }`; `''` is `'` in a text with `{0}`. A brace that is a
   character is written `{"{"}`, and a text of several lines is indented.
 
+With pages:
+
+- **Files**: a file of Rust beside each template, `orders/customer.rs`, and a `mod.rs` in each folder. Write the
+  templates first, with the same `--out`: they are read there, as you may have changed them.
+- **Pages**: the struct of `#[template]`, `Params` from what the class reads of its `PageParameters`, a state with a
+  field for each field of a form, and a `Page`, or a `DataPage` when the class loads its models.
+- **Layouts and panels**: a function that makes their components, for the state of any page.
+- **Components**: labels, links, buttons, containers, forms, text fields, text areas, check boxes, choices of one value,
+  lists and feedback, by the class Java creates for each id, or the one the application's own class extends.
+- **Logic**: a `todo!()` that names the file, the line and the method of the Java it stands for. What is left compiles.
+
 ## What it leaves to you
 
 It says each with its file, line and column, as a compiler does:
@@ -61,7 +74,14 @@ templates/home.html:20:1: #[template] refuses it: </td> closes <span> of line 19
 - Whatever `#[template]` refuses in the new file, such as an element left open. It tells the first mistake of each file;
   the compiler tells the next.
 
-Each file of texts is read again with the parser Bails uses. The Java classes are converted by hand.
+- In pages: who may see what. A right the command sees keeps its page or component closed behind a `todo!()`; those given
+  outside the classes of the pages it does not see, and
+  [the document](https://github.com/reiern70/bails/blob/main/docs/converting-an-application.md) says which.
+- In pages: the logic; components that are not listed above, as a `DataTable` or a `Fragment`, which are a container that
+  panics when it is shown; ids that Java does not write as a string; validators, behaviors and other calls, as a
+  `// TODO` with the call.
+
+Each file of texts is read again with the parser Bails uses. No logic of the Java classes is converted.
 [Converting a Wicket application, step by step](https://github.com/reiern70/bails/blob/main/docs/converting-an-application.md)
 shows the whole work on a small application, and how to do it with a large one is in
 [Moving a Wicket application to Bails](https://github.com/reiern70/bails/blob/main/docs/migrating-from-wicket.md).

@@ -2241,6 +2241,7 @@ impl AppBuilder {
             })
         });
         panics::install();
+        let may_commit = !self.request_listeners.is_empty();
         // The statistics count with listeners of their own, after the application's (#184).
         if let Some(stats) = &self.request_stats {
             let (requests, sessions) = stats.listeners();
@@ -2461,6 +2462,7 @@ impl AppBuilder {
                 ajax_listeners: self.ajax_listeners,
                 hears: self.hears,
                 request_listeners: self.request_listeners,
+                may_commit,
                 session_listeners: self.session_listeners,
                 request_stats: self.request_stats,
                 application_listeners: self.application_listeners,
@@ -2712,6 +2714,8 @@ pub(crate) struct Inner {
     pub(crate) forward_panics: bool,
     /// Whether each Ajax answer that updates components is announced (#1404).
     pub(crate) announce_ajax_answers: bool,
+    /// Whether the application has request listeners, whose `completing` may commit what an event wrote (#1697).
+    may_commit: bool,
     /// The security headers of every answer (#188).
     security_headers: SecurityHeaders,
     /// What the pages of these types add to the policy for themselves (#1592).

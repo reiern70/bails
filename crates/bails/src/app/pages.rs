@@ -753,11 +753,19 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if let Some(error) = cx.take_failure() {
                 return Err(error);
             }
+            // The push mark taken before the page's data was loaded, when that data is the render's too.
+            let mut fresh = None;
             // The components that repaint in every Ajax answer that updates components hear that one is made (#1404).
             if app.announce_ajax_answers && exchange.ajax && cx.updates_components() {
                 cx.announce(AjaxAnswer::new(event.name(), &target));
                 crate::configure::forget();
+                let mut loaded = None;
                 if partial {
+                    // The render reads this data too when the listeners leave alone what it was loaded from (#1697),
+                    // unless a request listener has yet to commit what the handler wrote.
+                    if !app.may_commit {
+                        loaded = Some((app.hub.mark(), loaded_from::<P>(exchange, &page.state)?));
+                    }
                     page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes, P::template())).await?;
                     partial = false;
                     root = P::build(&page);
@@ -765,6 +773,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 crate::announce::deliver(root.as_ref(), &mut page, &mut cx, &app.hears)?;
                 if let Some(error) = cx.take_failure() {
                     return Err(error);
+                }
+                if let Some((mark, from)) = loaded
+                    && from == loaded_from::<P>(exchange, &page.state)?
+                {
+                    fresh = Some(mark);
                 }
             }
             // The handler may have changed what the access rule's answers for the components hang on (#160).
@@ -776,11 +789,20 @@ impl<P: DataPage> PageHandler for PageType<P> {
             }
             // The components the event removed, added or brought back hear it (#766), unless the state goes back.
             // With the page's data loaded again when a widget hears its rows (#782), which the render then reads.
-            let mut fresh = None;
-            if !cx.is_rejected() {
+            if cx.is_rejected() {
+                fresh = None;
+            } else {
                 let calls;
-                (calls, fresh) =
-                    presences::<P>(app, route, exchange, &stored, &before, (&mut page, partial), &mut seen).await?;
+                (calls, fresh) = presences::<P>(
+                    app,
+                    route,
+                    exchange,
+                    &stored,
+                    &before,
+                    (&mut page, partial, fresh),
+                    &mut seen,
+                )
+                .await?;
                 cx.hooks_called(calls);
             }
             if let Some(scope) = scope.take() {
@@ -1316,7 +1338,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let mut response = answer.into_response(&exchange.parts, app.routes.sites())?;
             if posted {
                 // The resource's answer updates no part of the page: what the hooks call is not made.
-                presences::<P>(app, route, exchange, &stored, &before, (&mut page, false), &mut seen).await?;
+                presences::<P>(
+                    app,
+                    route,
+                    exchange,
+                    &stored,
+                    &before,
+                    (&mut page, false, None),
+                    &mut seen,
+                )
+                .await?;
                 app.completing(exchange).await?;
                 // A number of its own (#176): a resource's `POST` spends no render of the page, which may post again.
                 let key = StateKey {
@@ -1677,6 +1708,21 @@ async fn hosted<P: DataPage>(
     crate::configure::forget();
     crate::load::run(root.as_ref(), &page, cx, focus).await?;
     Ok((page, root, false))
+}
+
+/// What the page's data is loaded from that the listeners of an Ajax answer may change: the state and the session,
+/// encoded, to tell whether they did (#1697).
+#[derive(PartialEq)]
+struct LoadedFrom {
+    state: Vec<u8>,
+    session: crate::session::ReadByLoad,
+}
+
+fn loaded_from<P: DataPage>(exchange: &Exchange, state: &P::State) -> Result<LoadedFrom> {
+    let state =
+        postcard::to_allocvec(state).map_err(|error| Error::internal("cannot encode the page's state", error))?;
+    let session = exchange.session.lock().read_by_load()?;
+    Ok(LoadedFrom { state, session })
 }
 
 /// The page's data for `state`, loaded for this request, with the state.
@@ -2401,18 +2447,17 @@ fn for_event_messages<P: DataPage>(
 /// When a widget hears the presence of its rows (#782), the page's data is loaded again first, so the rows are those
 /// the new version shows, compared with those `seen` kept: the push mark taken before is returned, and the page's
 /// data is fresh for its render. So it is when the page holds only a part of its data (#1655), unless its components
-/// are all [deaf](Component::is_deaf).
+/// are all [deaf](Component::is_deaf). Data that is `fresh` already, with its mark, is not loaded again (#1697).
 async fn presences<P: DataPage>(
     app: &Inner,
     route: &Route,
     exchange: &Exchange,
     stored: &StoredState,
     before: &[u64],
-    (page, partial): (&mut Loaded<P::State, P::Data>, bool),
+    (page, partial, mut fresh): (&mut Loaded<P::State, P::Data>, bool, Option<Mark>),
     seen: &mut Kept,
 ) -> Result<(Vec<Call>, Option<Mark>)> {
     crate::configure::forget();
-    let mut fresh = None;
     // One walk of the tree after the event finds what it holds (#842), unless a widget hears its rows: their data is
     // loaded again, and the tree walked again.
     let root = P::build(page);
@@ -2420,9 +2465,11 @@ async fn presences<P: DataPage>(
     let mut now = crate::hooks::present(root.as_ref(), page, false)?;
     drop(root);
     if hears || now.hears_rows {
-        // Before the components read the data they render: the mark of a page that subscribes only now (#139).
-        fresh = Some(app.hub.mark());
-        page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes, P::template())).await?;
+        if fresh.is_none() {
+            // Before the components read the data they render: the mark of a page that subscribes only now (#139).
+            fresh = Some(app.hub.mark());
+            page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes, P::template())).await?;
+        }
         crate::configure::forget();
         now = crate::hooks::present(P::build(page).as_ref(), page, true)?;
     }

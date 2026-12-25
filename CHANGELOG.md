@@ -56,6 +56,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - `bails-convert`: the command `cargo bails-convert texts` converts the `.properties` files of a Wicket application to
   Fluent's, named after their templates, with the keys Bails gives the messages of validators, and lists what is left to
   do by hand (#35).
+- `bails-convert`: the command `cargo bails-convert pages` writes a skeleton of each page and panel of a Wicket
+  application from its template and its Java class: the struct, the parameters, the state and a component for each id, with
+  a `todo!()` that names the Java method in the place of its logic (#35).
 - **Crudifier** reads MySQL and MariaDB (#1253) and SQLite (#1252) besides PostgreSQL.
 - **Crudifier**, security: a user who may not read a table no longer sees what names its rows, such as a customer's
   name, through the references of the tables they may read (#1659): not in the lists, their filters and facets, the
@@ -68,6 +71,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   application's own the same limit.
 - **Antilia Widgets**: `Reading::load_for_event`, `CrudState::rows_for_event` and `tree_grid::needs_nodes` answer
   `load_for_event` for a table, a CRUD panel and a tree grid; `PageContext::event` tells it the event (#1678).
+- An application that announces its Ajax answers loads a page's data once for an event that `load_for_event` answers, as
+  the others do, unless a listener changes the state or the session, or the application has a request listener (#1697).
 - **Antilia Widgets**: `TabsAt`, `DesktopAt`, `CodeEditorAt`, `RichTextEditorAt` and `SplitPanelAt` take a `Handle`
   (#1524, #1533); the CRUD dialog keeps open and says so when the database refuses a write (#1531); the notifications show the
   feedback of every Ajax answer by themselves (#1528); the rich text editor takes features of the page's own, with
