@@ -355,18 +355,20 @@ pub fn extension<T: Clone + Send + Sync + 'static>() -> Option<T> {
 /// the answer is written. See [The partial page answer](self#the-partial-page-answer).
 ///
 /// ```
-/// use bails::current;
+/// use bails::{Handle, current};
+///
+/// const CHART: Handle = Handle::new();
 ///
 /// /// A service a handler calls, which takes no context: the chart it changed shows the change.
-/// fn refreshed(chart: &str) {
+/// fn refreshed(chart: &Handle) {
 ///     if let Some(target) = current::target() {
 ///         target.update(chart);
-///         target.call("chart.redraw", vec![chart.into()]);
+///         target.call("sales.changed", Vec::new());
 ///     }
 /// }
 ///
 /// assert!(current::target().is_none());
-/// refreshed("dashboard:chart");
+/// refreshed(&CHART);
 /// ```
 pub fn target() -> Option<CurrentTarget> {
     held().filter(|scope| scope.target_open()).map(CurrentTarget)
