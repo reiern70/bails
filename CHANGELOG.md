@@ -59,6 +59,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   server waits for it, up to a second. The cookie holds random ids alone.
 - The guide reads as one site, with a search: `docs/` is an mdBook, with a start page by where the reader comes from
   (#33). New pages: forms and validation, sessions and signing in, and deploying a first application.
+- **Breaking: `Desktop::panes` and `Theme::custom` take an enum instead of `bool`s (#1733)**, so a call says what it
+  asks for. To do: `.panes(false, _)` is `.panes(Panes::Hidden)`, `.panes(true, false)` is `.panes(Panes::Fixed)` and
+  `.panes(true, true)`, the default, `.panes(Panes::Editable)`; the last argument of `Theme::custom` is `Shade::Light`
+  for `false` and `Shade::Dark` for `true`, in the Rust the theme editor writes too. The state kept of a theme is the
+  same.
 - **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and
   `TableRows::load_for_event` answers it for a data table, so a sort or a search reads the rows once. Components that
   load nothing are no longer walked for loaders.

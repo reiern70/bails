@@ -4,7 +4,7 @@
 //! edits without the client. Driven with the tester (#8).
 
 use antilia_widgets::theme_editor::{EditedTheme, Property, Rgba, ThemeEditor, VARIABLE_PREFIX, draft_class};
-use antilia_widgets::{Theme, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{Shade, Theme, WidgetTextsExt, WidgetsExt};
 use bails::{
     App, Component, ComponentExt, ComponentPath, Label, Mode, Page, PageContext, Result, Texts, lens, template,
 };
@@ -51,7 +51,7 @@ impl Page for StudioPage {
 
 /// A theme of the application's own.
 fn teal() -> Theme {
-    Theme::custom("teal", "app-teal", false).expect("a theme of the test's own")
+    Theme::custom("teal", "app-teal", Shade::Light).expect("a theme of the test's own")
 }
 
 /// Advanced Widgets' themes, the browser's and Teal.
@@ -395,7 +395,7 @@ async fn the_name_and_the_class_are_checked_as_a_custom_theme_takes_them() {
     assert!(
         download
             .text()
-            .contains("Theme::custom(\"my-theme\", \"teal-theme\", false)"),
+            .contains("Theme::custom(\"my-theme\", \"teal-theme\", Shade::Light)"),
         "{}",
         download.text()
     );
