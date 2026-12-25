@@ -3601,6 +3601,78 @@ async fn a_panel_shows_twice_with_its_own_texts_a_fragment_follows_the_state_and
         .assert_text("ada:calls", "Sin llamadas aún");
 }
 
+/// Sends a click to `url` by hand, with the state the last Ajax answer of `tester` left.
+async fn click_by_hand(tester: &Tester, url: &str) -> StatusCode {
+    let cookies = ["bails-session", "bails-session-data"]
+        .iter()
+        .filter_map(|name| tester.cookie(name).map(|value| format!("{name}={value}")))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let token = after(tester.html(), "<meta name=\"bails-token\" content=\"").replace("&amp;", "&");
+    let state = tester
+        .ajax_answer()
+        .and_then(|answer| answer.state.clone())
+        .expect("the state the Ajax answer gave");
+    let request = Request::post(url)
+        .header("host", "bails.test")
+        .header("origin", "http://bails.test")
+        .header("cookie", cookies)
+        .header("bails-ajax", "1")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(format!("bails-token={token}&bails-state={state}")))
+        .expect("a request");
+    let mut app = tester.app().clone();
+    poll_fn(|cx| <App as Service<Request<Body>>>::poll_ready(&mut app, cx))
+        .await
+        .expect("the app is ready");
+    app.call(request).await.expect("an answer").status()
+}
+
+#[tokio::test]
+async fn a_border_folds_the_markup_of_the_page_whose_components_then_take_no_events() {
+    let mut tester = showcase();
+    tester.start::<PanelsPage>(()).await;
+    tester
+        .assert_text("bag:fold:title", "Shopping bag")
+        .assert_attribute("bag:fold", "aria-expanded", "true")
+        .assert_text("bag:items", "The bag is empty");
+    tester.click("bag:put").await;
+    tester.assert_updated("bag").assert_text("bag:items", "One T-shirt");
+    let put = tester.event_url("bag:put", "click");
+
+    tester.click("bag:fold").await;
+    tester
+        .assert_updated("bag")
+        .assert_attribute("bag:fold", "aria-expanded", "false")
+        .assert_text("bag:fold:title", "Shopping bag")
+        .assert_invisible("bag:items")
+        .assert_invisible("bag:put")
+        .assert_contains("<div class=\"panels-demo__box-body\"></div>");
+    assert_eq!(click_by_hand(&tester, &put).await, StatusCode::FORBIDDEN);
+
+    tester.click("bag:fold").await;
+    tester.assert_text("bag:items", "One T-shirt");
+    assert_eq!(click_by_hand(&tester, &put).await, StatusCode::OK);
+
+    let mut tester = showcase();
+    tester.start::<PanelsPage>(()).await;
+    tester.click("about_open").await;
+    tester.assert_contains("Border::body_visible_when");
+
+    for (language, title, items) in [
+        ("de", "Einkaufstasche", "Die Tasche ist leer"),
+        ("es", "Bolsa de la compra", "La bolsa está vacía"),
+        ("fr", "Sac de courses", "Le sac est vide"),
+    ] {
+        let mut tester = showcase();
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.start::<PanelsPage>(()).await;
+        tester
+            .assert_text("bag:fold:title", title)
+            .assert_text("bag:items", items);
+    }
+}
+
 #[tokio::test]
 async fn an_ajax_answer_brings_the_components_named_alone() {
     let mut tester = showcase();

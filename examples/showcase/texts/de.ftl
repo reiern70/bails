@@ -449,6 +449,7 @@ demo-lists-explanation-1 = Ein ListView wiederholt sein Element für jeden Eintr
 demo-lists-explanation-2 = Ein RepeatingView nimmt im Code gebaute Kinder, jedes mit eigenem Typ unter eigenem Schlüssel, und wiederholt sein Element für jedes: hier die Tage der Woche, die des Wochenendes mit eigener Klasse. Eine DataTable zeigt Zeilen seitenweise, bei jeder Anfrage aus einem DataProvider gelesen und nie behalten: Die Seite behält nur Seite, Sortierung und Filter der Tabelle. Ihre Überschriften sortieren die Benutzer, und ihre Navigation blättert durch ihre Seiten, per Ajax oder mit neu geladener Seite.
 demo-panels-explanation-1 = Ein Panel ist eine Komponente mit eigenem Template, <bails:panel>, und eigenen Texten: hier die Kontaktkarte, einmal geschrieben und zweimal gezeigt, jede Karte mit ihrem Teil des Zustands der Seite, ihren Anrufen und ob sie ein Favorit ist. Ihre Links aktualisieren nur die Karte per Ajax; ihre Texte, «Anrufen» und «2 Mal angerufen», kommen aus ihrem eigenen Bündel. Jede Seite dieser Demo erweitert ein Layout, demo.html, das das des Rahmens erweitert, wie Wickets Markup-Vererbung.
 demo-panels-explanation-2 = Ein Fragment ist ein Stück des Templates einer Seite, gerendert, wo der Code es hinsetzt: Die Notiz wird in einem Fragment gelesen und in einem anderen bearbeitet, der Zustand wählt welches, wie Wickets Fragment. Eine Enclosure zeigt das Markup um eine Komponente nur, solange die Komponente sichtbar ist: Die Zeile des Rabatts, samt Label, geht mit dem Rabatt, wie Wickets <wicket:enclosure>. Ohne JavaScript funktionieren alle Links und das Formular auch.
+demo-panels-explanation-3 = Ein Border ist eine Komponente, deren Template das Markup umgibt, das die Seite in ihr Element schreibt, wie Wickets Border: Der Kasten mit Titel bringt hier seinen Rahmen und seinen Titel mit, die Seite die T-Shirts darin. Ein Klick auf den Titel verbirgt nur den Inhalt, mit Border::body_visible_when: Der Titel bleibt, und die Komponenten des verborgenen Inhalts nehmen keine Ereignisse an.
 demo-partial-updates-explanation-1 = Ein Ajax-Ereignis ändert den Zustand der Seite auf dem Server und nennt die neu zu zeichnenden Komponenten; die Antwort bringt nur sie, und der Rest der Seite bleibt, wie er ist, mit dem Fokus und dem Getippten. Die Änderung eines Felds, mit on_update, sendet zuerst seinen Wert: Die Wahl des Produkts bringt die Varianten und den Preis; mit on_change tut es jede Pause beim Tippen, und der Text kommt in Großbuchstaben mit seiner Länge zurück.
 demo-partial-updates-explanation-2 = Ein Timer, on_timer, sendet jede Sekunde ein Ereignis, solange der Zustand sagt, dass er läuft: Die Uhr wird neu gezeichnet, und Anhalten beendet ihn. Eine Ankündigung erreicht die Komponenten, die auf ihren Typ hören: Die Hinzufügen-Links nennen weder den Warenkorb noch das letzte Produkt, die das hinzugefügte Produkt hören und sich selbst zur Antwort hinzufügen, wie Wickets Events. Eine mit Platzhalter verborgene Komponente behält ihre Id in der Seite, damit eine Antwort sie dort zeigen kann.
 
@@ -1024,6 +1025,15 @@ panels-discount-line = Rabatt:
 panels-discount = { $percent } % weniger
 panels-discount-apply = Rabatt gewähren
 panels-discount-remove = Rabatt entfernen
+panels-box-title = Ein Border
+panels-box-hint = Der Kasten hat sein Template um das Markup, das die Seite in sein Element schreibt; sein Titel klappt nur dieses Markup ein.
+panels-bag-title = Einkaufstasche
+panels-bag-items = { $count ->
+    [0] Die Tasche ist leer
+    [one] Ein T-Shirt
+   *[other] { $count } T-Shirts
+}
+panels-bag-put = Ein T-Shirt hineinlegen
 
 # Die Teilaktualisierungen.
 updates-choice-title = Eine Auswahl, die eine andere aktualisiert
