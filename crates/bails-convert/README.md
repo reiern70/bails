@@ -25,7 +25,7 @@ With templates:
 - **Tags and attributes**: `wicket:id`, `<wicket:panel>`, `<wicket:message>`, `wicket:message="title:key"`,
   `<wicket:enclosure>`, `<wicket:fragment>` and the others become those of Bails. The rest of the file stays as written.
 - **Layouts**: `<wicket:extend>` gets the `layout` of the closest class it extends that has a template, as the Java
-  classes say.
+  classes say. A `<wicket:panel>` around it goes, as `<wicket:extend>` alone is shown.
 - **Files**: `com/shop/orders/CustomerPage.html` becomes `orders/customer.html`, without the folders all the templates
   share. A page keeps its `_page` when another template has the shorter name.
 - **Keys and ids**: the key `form.title` becomes `form-title`, as a Fluent key has no dots, and so does an id.
