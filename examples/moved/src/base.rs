@@ -26,10 +26,10 @@ pub fn base_page<S: Send + Sync + 'static>() -> BaseView<
 > {
     BaseView {
         home: PageLink::to::<HomePage>(|_: &S| ()),
-        books: PageLink::to::<super::books::books::BooksPage>(|_: &S| ()),
+        books: PageLink::to::<super::books::books_page::BooksPage>(|_: &S| ()),
         guestbook: PageLink::to::<super::guests::guestbook::GuestbookPage>(|_: &S| ()),
         join: PageLink::to::<super::members::join::JoinPage>(|_: &S| ()),
-        members: PageLink::to::<super::members::members::MembersPage>(|_: &S| ()).needs(Need::Librarian),
+        members: PageLink::to::<super::members::members_page::MembersPage>(|_: &S| ()).needs(Need::Librarian),
         sign_in: PageLink::to::<super::sign_in::SignInPage>(|_: &S| ()).needs(Need::SignedOut),
         sign_out: Link::new(|_: &mut S, cx: &mut EventContext<'_>| {
             cx.end_session();

@@ -4,7 +4,7 @@
 //! The template says which components there are, and the class what each one is. One the class does not tell stays
 //! hidden behind a `todo!()`, so that the page says so when it is shown, and is a note besides.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -13,7 +13,7 @@ use bails_template::template::{Comments, Settings, Slot, Whitespace, slots};
 
 use crate::files::{self, split, start};
 use crate::kinds::{self, Known, Role};
-use crate::syntax::{self, Creation, Method, Owner, Parent, Place};
+use crate::syntax::{self, Creation, Method, Name, Owner, Parent, Place};
 use crate::templates::{self, Sources, base, has_class};
 use crate::{Note, names, rust};
 
@@ -108,6 +108,10 @@ pub(crate) struct Plan {
     pub params: Vec<Param>,
     /// Whether it loads data for each request.
     pub loads: bool,
+    /// The components that show it, those of the panels it uses too.
+    pub shows: Vec<String>,
+    /// The constants for the handles of its components.
+    pub handles: Vec<String>,
     /// What `init` is to do; none when it has nothing to.
     pub init: Option<String>,
     /// What `access` is to say, of a class that says who may open the page.
@@ -138,6 +142,13 @@ pub(crate) struct Node {
     /// What `visible_when` is to say, and `enabled_when`.
     pub visible: Vec<String>,
     pub enabled: Vec<String>,
+    /// Whether what `visible` says asks the user or their session, and what `enabled` does.
+    pub user_sees: bool,
+    pub user_enables: bool,
+    /// The constant of its handle, when a handler may render it again.
+    pub handle: Option<String>,
+    /// Whether it keeps its place while it is hidden.
+    pub has_placeholder: bool,
     /// What is left to do by hand.
     pub todos: Vec<String>,
 }
@@ -195,6 +206,29 @@ pub(crate) enum Shows {
 
 /// A class of the application: its file, and which of the file's.
 type Class<'j> = (&'j str, usize);
+
+/// The names in a class that give what the state of a page does not have.
+struct Given<'j> {
+    /// Those that give something of a service, of the application or of the session.
+    service: HashSet<Name<'j>>,
+    /// Those of them that give something of the user or their session.
+    user: HashSet<Name<'j>>,
+}
+
+/// `names`, and those that use one of them, by the names that use each.
+fn reached<'j>(
+    names: impl IntoIterator<Item = Name<'j>>,
+    users: &HashMap<Name<'j>, Vec<Name<'j>>>,
+) -> HashSet<Name<'j>> {
+    let mut left: Vec<Name<'j>> = names.into_iter().collect();
+    let mut found = HashSet::new();
+    while let Some(name) = left.pop() {
+        if found.insert(name) {
+            left.extend(users.get(&name).into_iter().flatten());
+        }
+    }
+    found
+}
 
 /// A Java file.
 struct Java {
@@ -301,6 +335,37 @@ impl Classes {
         said
     }
 
+    /// What the names in `class`, and in the classes it extends, give.
+    fn given<'j>(&'j self, class: Class<'j>) -> Given<'j> {
+        let mut users: HashMap<Name<'j>, Vec<Name<'j>>> = HashMap::new();
+        let mut services = vec![Name::Service, Name::User];
+        let mut files = BTreeSet::new();
+        for class in self.line(class).0 {
+            if !files.insert(class.0) {
+                continue;
+            }
+            let file = self.read(class);
+            let given = file.fields.iter().filter(|field| field.is_service);
+            services.extend(given.map(|field| Name::Variable(&field.name)));
+            let mut made = HashSet::new();
+            for (user, used) in file.uses() {
+                users.entry(used).or_default().push(user);
+                // A model or a provider of the application's own.
+                if let Name::Method(name) = used
+                    && name.starts_with(char::is_uppercase)
+                    && made.insert(name)
+                    && self.find(class, name).is_some_and(|own| self.read(own).loads)
+                {
+                    services.push(used);
+                }
+            }
+        }
+        Given {
+            service: reached(services, &users),
+            user: reached([Name::User], &users),
+        }
+    }
+
     /// The file of `class` and the line of `place`, as a `todo!()` names it.
     fn at(&self, class: Class<'_>, place: Place) -> String {
         format!("{}.java:{}", split(class.0).1, place.line)
@@ -403,6 +468,9 @@ pub fn convert(folders: &[PathBuf], out: Option<&Path>) -> Result<Pages, String>
             notes: Vec::new(),
             state: Vec::new(),
             taken: BTreeSet::new(),
+            given: HashMap::new(),
+            shows: Vec::new(),
+            handles: Vec::new(),
         };
         match planner.plan(path, *role, &html) {
             Ok(plan) => {
@@ -418,6 +486,7 @@ pub fn convert(folders: &[PathBuf], out: Option<&Path>) -> Result<Pages, String>
     hide_without_plan(&mut plans, &mut notes, &finder);
     cut_circles(&mut plans, &mut notes, &finder);
     find_state(&mut plans);
+    find_loads(&mut plans, &mut notes, &finder);
     name_modules(&mut plans, &files);
 
     let mut folders: BTreeMap<Vec<String>, BTreeSet<(String, bool)>> = BTreeMap::new();
@@ -576,6 +645,11 @@ struct Planner<'f, 'j> {
     state: Vec<(String, String)>,
     /// The names of the fields of the state, those of the parts that may need one too.
     taken: BTreeSet<String>,
+    /// What the names in the classes give.
+    given: HashMap<Class<'j>, Given<'j>>,
+    /// The components that show what a service gives.
+    shows: Vec<String>,
+    handles: Vec<String>,
 }
 
 impl<'j> Planner<'_, 'j> {
@@ -637,6 +711,9 @@ impl<'j> Planner<'_, 'j> {
             let origins: Vec<Origin<'j>> = line[..without].iter().map(|class| (*class, Parent::Root)).collect();
             self.level(&own, &origins, false, "")
         };
+        if role == Role::Panel {
+            self.arguments(class, &mut todos);
+        }
         self.java_fields(&line[..without], &mut todos);
         self.overridden(&line[..without], part, &mut todos);
         let params = if part == Part::Page {
@@ -676,7 +753,9 @@ impl<'j> Planner<'_, 'j> {
             state: std::mem::take(&mut self.state),
             has_state: false,
             params,
-            loads: part == Part::Page && line[..without].iter().any(|class| classes.read(*class).loads),
+            loads: line[..without].iter().any(|class| classes.read(*class).loads),
+            shows: std::mem::take(&mut self.shows),
+            handles: std::mem::take(&mut self.handles),
             init,
             access,
             mounts,
@@ -798,6 +877,10 @@ impl<'j> Planner<'_, 'j> {
             skips_validation: false,
             visible: Vec::new(),
             enabled: Vec::new(),
+            user_sees: false,
+            user_enables: false,
+            handle: None,
+            has_placeholder: false,
             todos: Vec::new(),
         };
         let (class, at) = match self.creation(&slot.id, origins) {
@@ -968,11 +1051,32 @@ impl<'j> Planner<'_, 'j> {
                 Some(Known::Feedback) => What::Feedback,
             }
         };
+        let shows = match &node.what {
+            What::Label { .. } | What::PageLink { .. } | What::List(_) | What::Part { .. } | What::Unknown(_) => true,
+            What::Field { choices, .. } => choices.is_some(),
+            _ => false,
+        };
+        let has_provider = part.is_none() && first.is_some_and(kinds::has_provider);
+        if shows && (has_provider || self.gives(class, &file.names_given(creation)).0) {
+            tell(&mut self.shows, format!("{here}: {of}"));
+        }
+        if part.is_some()
+            && let Some(arguments) = file.after_id(creation)
+        {
+            let message = format!("{of} is given `{arguments}`: what of it does its function take?");
+            self.todo(class, creation.place, message, &mut node.todos);
+        }
         for (class, method) in methods.all() {
-            let gate = match method.name.as_str() {
-                "isVisible" | "onConfigure" => &mut node.visible,
-                "isEnabled" => &mut node.enabled,
-                _ => continue,
+            if !matches!(method.name.as_str(), "isVisible" | "onConfigure" | "isEnabled") {
+                continue;
+            }
+            let (_, asks_user) = self.gives(class, &classes.read(class).names_in(method));
+            let gate = if method.name == "isEnabled" {
+                node.user_enables |= asks_user;
+                &mut node.enabled
+            } else {
+                node.user_sees |= asks_user;
+                &mut node.visible
             };
             tell(
                 gate,
@@ -983,6 +1087,9 @@ impl<'j> Planner<'_, 'j> {
         for class in &line {
             for call in classes.read(*class).hides(class.1) {
                 self.gate(*class, call, &mut node);
+            }
+            if let Some(placeholder) = classes.read(*class).marks(class.1) {
+                self.mark(placeholder, &mut node);
             }
         }
         self.conditions(class, creation, origins, &mut node);
@@ -1002,6 +1109,52 @@ impl<'j> Planner<'_, 'j> {
         let in_row = in_row || matches!(node.what, What::List(_));
         node.children = self.level(&children, &inner, in_row, path);
         node
+    }
+
+    /// Whether one of `names`, in `class`, gives something of a service, and of the user.
+    fn gives(&mut self, class: Class<'j>, names: &[Name<'j>]) -> (bool, bool) {
+        if names.is_empty() {
+            return (false, false);
+        }
+        let classes = self.finder.classes;
+        let given = self.given.entry(class).or_insert_with(|| classes.given(class));
+        let any = |of: &HashSet<Name<'j>>| names.iter().any(|name| of.contains(name));
+        (any(&given.service), any(&given.user))
+    }
+
+    /// Gives `node` a handle, and with `placeholder` its place while it is hidden.
+    fn mark(&mut self, placeholder: bool, node: &mut Node) {
+        node.has_placeholder |= placeholder;
+        if node.handle.is_some() {
+            return;
+        }
+        let name = rust::field(&node.id).to_uppercase();
+        let mut handle = name.clone();
+        let mut more = 1;
+        while self.handles.contains(&handle) {
+            more += 1;
+            handle = format!("{name}_{more}");
+        }
+        self.handles.push(handle.clone());
+        node.handle = Some(handle);
+    }
+
+    /// Notes the arguments that the constructor of `class`, a panel, takes besides its id.
+    fn arguments(&mut self, class: Class<'j>, todos: &mut Vec<String>) {
+        let name = self.name(class);
+        let methods = self.finder.classes.read(class).methods.iter();
+        let constructors = methods.filter(|method| method.owner == Owner::Class(class.1) && method.name == name);
+        // Of several, the others have some of them.
+        let Some(most) = constructors.max_by_key(|method| method.params.len()) else {
+            return;
+        };
+        let given = most.params.iter().skip(1);
+        let given: Vec<String> = given.map(|(kind, name)| format!("`{kind} {name}`")).collect();
+        if !given.is_empty() {
+            let given = given.join(", ");
+            let message = format!("the constructor of `{name}` takes {given}: what of it does the function take?");
+            self.todo(class, most.place, message, todos);
+        }
     }
 
     /// The template of the page that `creation` links to, or why there is none.
@@ -1090,7 +1243,14 @@ impl<'j> Planner<'_, 'j> {
                         self.gate(class, call, node);
                     }
                 }
-                "setOutputMarkupId" | "setOutputMarkupPlaceholderTag" => {}
+                name if syntax::MARKS.contains(&name) => {
+                    if matches!(node.what, What::List(_)) {
+                        let message = format!("`{}`: give a `Handle` to what the list is in", file.excerpt(call));
+                        self.todo(class, call.place, message, &mut todos);
+                    } else if !file.is_word(call, "false") {
+                        self.mark(name == syntax::MARKS[1], node);
+                    }
+                }
                 name if syntax::ADDS.contains(&name) => {
                     let held = |var: &str| file.holds_component(class.1, var);
                     if !file.adds_components(call, &held) {
@@ -1107,23 +1267,26 @@ impl<'j> Planner<'_, 'j> {
     }
 
     /// Says that `call`, in `class`, hides or disables the component.
-    fn gate(&self, class: Class<'j>, call: &syntax::Call, node: &mut Node) {
+    fn gate(&mut self, class: Class<'j>, call: &syntax::Call, node: &mut Node) {
         let classes = self.finder.classes;
         let said = format!(
             "{}: `{}`",
             classes.at(class, call.place),
             classes.read(class).excerpt(call)
         );
+        let (_, asks_user) = self.gives(class, &classes.read(class).names_of(call));
         let gate = if call.name == "setEnabled" {
+            node.user_enables |= asks_user;
             &mut node.enabled
         } else {
+            node.user_sees |= asks_user;
             &mut node.visible
         };
         tell(gate, said);
     }
 
     /// Says the conditions that `creation` is made or added under, those of what it is in left out.
-    fn conditions(&self, class: Class<'j>, creation: &Creation, origins: &[Origin<'j>], node: &mut Node) {
+    fn conditions(&mut self, class: Class<'j>, creation: &Creation, origins: &[Origin<'j>], node: &mut Node) {
         let classes = self.finder.classes;
         let file = classes.read(class);
         let found = |creation: &Creation| {
@@ -1153,6 +1316,7 @@ impl<'j> Planner<'_, 'j> {
             if !around.contains(&(class, word, place)) {
                 let when = if word == "return" { "after" } else { "under" };
                 let at = classes.at(class, place);
+                node.user_sees |= self.gives(class, &classes.read(class).names_after(place)).1;
                 tell(
                     &mut node.visible,
                     format!("{at}: `{}` is added {when} this `{word}`", node.id),
@@ -1173,6 +1337,7 @@ impl<'j> Planner<'_, 'j> {
     /// What the class of a component does that its kind has no place for.
     fn others(&mut self, methods: &Methods<'_, 'j>, of: &str, node: &mut Node) {
         const PLACED: &[&str] = &["isVisible", "isEnabled", "onConfigure", "onInitialize", "populateItem"];
+        let classes = self.finder.classes;
         let mut todos = Vec::new();
         for (class, method) in methods.all() {
             let name = method.name.as_str();
@@ -1181,6 +1346,15 @@ impl<'j> Planner<'_, 'j> {
                 continue;
             }
             self.restricted(class, method, &mut todos);
+            if matches!(node.what, What::List(_))
+                && let Some(call) = classes.read(class).marks_given(method)
+            {
+                let message = format!(
+                    "`{}` of a row: give a `Handle` to a component in it, or to what the list is in",
+                    classes.read(class).excerpt(call)
+                );
+                self.todo(class, call.place, message, &mut todos);
+            }
             let placed = PLACED.contains(&name)
                 || match &node.what {
                     What::Link(_) => name == "onClick",
@@ -1198,12 +1372,12 @@ impl<'j> Planner<'_, 'j> {
                 self.constructor(*class, &mut todos);
             }
         }
-        let classes = self.finder.classes;
         for class in methods.line {
             for (annotation, place) in &classes.read(*class).classes[class.1].annotations {
                 if classes.restricts(*class, annotation) {
                     let said = format!("{}: `@{annotation}` of {of}", classes.at(*class, *place));
                     tell(&mut node.visible, said);
+                    node.user_sees = true;
                 } else if !HARMLESS.contains(&annotation.as_str()) && !matches!(node.what, What::Part { .. }) {
                     self.todo(*class, *place, format!("`@{annotation}` of {of}"), &mut todos);
                 }
@@ -1218,6 +1392,7 @@ impl<'j> Planner<'_, 'j> {
             .filter(|class| split(class.0).0 != near)
             .collect();
         for said in classes.packages(&far) {
+            node.user_sees = true;
             tell(&mut node.visible, said);
         }
         node.todos.append(&mut todos);
@@ -1681,6 +1856,65 @@ fn find_state(plans: &mut BTreeMap<String, Plan>) {
     }
 }
 
+/// Says which pages load data for each request: those that show it, and those with a panel that does.
+fn find_loads(
+    plans: &mut BTreeMap<String, Plan>,
+    notes: &mut BTreeMap<String, Vec<(PathBuf, Note)>>,
+    finder: &Finder<'_>,
+) {
+    let uses = uses(plans);
+    let mut found = Vec::new();
+    for (path, plan) in plans.iter().filter(|(_, plan)| plan.part != Part::Panel) {
+        let (mut loads, mut shows) = (false, Vec::new());
+        let mut seen = BTreeSet::new();
+        let mut left = vec![path];
+        while let Some(next) = left.pop() {
+            // What a layout shows is a note of its own.
+            let Some(other) = plans
+                .get(next)
+                .filter(|other| next == path || other.part == Part::Panel)
+            else {
+                continue;
+            };
+            if !seen.insert(next) {
+                continue;
+            }
+            loads |= other.loads || !other.shows.is_empty();
+            for said in &other.shows {
+                tell(&mut shows, said.clone());
+            }
+            if other.loads && other.shows.is_empty() && next != path {
+                tell(&mut shows, format!("the models of `{}`", other.class));
+            }
+            left.extend(uses.get(next).into_iter().flatten());
+        }
+        if loads {
+            found.push((path.clone(), plan.part, shows));
+        }
+    }
+    for (path, part, shows) in found {
+        if part == Part::Layout {
+            let (class, _) = finder.roles[path.as_str()];
+            let place = finder.classes.read(class).classes[class.1].place;
+            let what = if shows.is_empty() {
+                "what its models load".to_owned()
+            } else {
+                shows.join("; ")
+            };
+            let message = format!(
+                "its components get the state of the page alone, and show what is loaded: load it in each page that \
+                 extends it, as a `DataPage`: {what}"
+            );
+            let note = (finder.file(class), place.note(message));
+            notes.entry(path.clone()).or_default().push(note);
+        }
+        if let Some(plan) = plans.get_mut(&path) {
+            plan.loads = part == Part::Page;
+            plan.shows = shows;
+        }
+    }
+}
+
 /// Gives `each` the nodes of `nodes` and those inside them.
 fn each_node(nodes: &mut [Node], each: &mut impl FnMut(&mut Node)) {
     for node in nodes {
@@ -1710,7 +1944,12 @@ fn name_modules(plans: &mut BTreeMap<String, Plan>, files: &BTreeMap<String, Str
         let folder = folder_of(path);
         let mut name = stem(path);
         let mut module = [folder.clone(), vec![name.clone()]].concat();
-        while reserved(&name) || taken.contains(&module) {
+        // Clippy refuses `books::books`.
+        let as_folder = |name: &str| {
+            let folder = folder.last().map(|folder| rust::module_name(folder));
+            folder.is_some_and(|folder| folder == rust::module_name(name))
+        };
+        while reserved(&name) || taken.contains(&module) || as_folder(&name) {
             name.push_str("_page");
             module = [folder.clone(), vec![name.clone()]].concat();
             while all.contains(&module) {

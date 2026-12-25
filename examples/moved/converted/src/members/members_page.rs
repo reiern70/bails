@@ -28,7 +28,7 @@ impl DataPage for MembersPage {
     }
 
     async fn load(_state: &(), _cx: &PageContext<'_>) -> Result<MembersData> {
-        todo!("what the models of `MembersPage` load")
+        todo!("what `MembersPage` shows: MembersPage.java:17: the ListView `rows`")
     }
 
     fn build(_state: &Shown) -> Box<dyn Component<Shown>> {

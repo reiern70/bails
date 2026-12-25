@@ -46,11 +46,14 @@ With pages:
 
 - **Files**: a file of Rust beside each template, `orders/customer.rs`, and a `mod.rs` in each folder. Write the
   templates first, with the same `--out`: they are read there, as you may have changed them.
+  The page `books/BooksPage` is `books/books_page.rs`, as Clippy refuses the module `books::books`.
 - **Pages**: the struct of `#[template]`, `Params` from what the class reads of its `PageParameters`, a state with a
-  field for each field of a form, and a `Page`, or a `DataPage` when the class loads its models.
+  field for each field of a form, and a `Page`, or a `DataPage` when the class loads its models, or it or a panel of its
+  shows what a service, the application or the session gives.
 - **Layouts and panels**: a function that makes their components, for the state of any page.
 - **Components**: labels, links, buttons, containers, forms, text fields, text areas, check boxes, choices of one value,
   lists and feedback, by the class Java creates for each id, or the one the application's own class extends.
+  One with `setOutputMarkupId(true)` has a `Handle`.
 - **Logic**: a `todo!()` that names the file, the line and the method of the Java it stands for. What is left compiles.
 
 ## What it leaves to you
@@ -79,7 +82,7 @@ templates/home.html:20:1: #[template] refuses it: </td> closes <span> of line 19
   [the document](https://github.com/reiern70/bails/blob/main/docs/converting-an-application.md) says which.
 - In pages: the logic; components that are not listed above, as a `DataTable` or a `Fragment`, which are a container that
   panics when it is shown; ids that Java does not write as a string; validators, behaviors and other calls, as a
-  `// TODO` with the call.
+  `// TODO` with the call; the arguments of a panel's constructor, named there and where the panel is used.
 
 Each file of texts is read again with the parser Bails uses. No logic of the Java classes is converted.
 [Converting a Wicket application, step by step](https://github.com/reiern70/bails/blob/main/docs/converting-an-application.md)

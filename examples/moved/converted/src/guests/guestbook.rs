@@ -2,13 +2,17 @@
 //! `library/guests/GuestbookPage.java`: each `todo!()` names the Java it stands for.
 
 use bails::{
-    Button, Component, ComponentExt, Container, DataPage, EventContext, Form, InState, Label,
-    ListView, Loaded, PageContext, Result, TextArea, TextField, lens, template,
+    Button, Component, ComponentExt, Container, DataPage, EventContext, Form, Handle, InState,
+    Label, ListView, Loaded, PageContext, Result, TextArea, TextField, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
 #[template("guestbook.html")]
 pub struct GuestbookView;
+
+// The components that a handler may render again, with `cx.add(&…)`.
+pub const BOOK: Handle = Handle::new();
+pub const FORM: Handle = Handle::new();
 
 /// What the page keeps between requests.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -38,7 +42,7 @@ impl DataPage for GuestbookPage {
     }
 
     async fn load(_state: &GuestbookState, _cx: &PageContext<'_>) -> Result<GuestbookData> {
-        todo!("what the models of `GuestbookPage` load")
+        todo!("what `GuestbookPage` shows: GuestbookPage.java:29: the ListView `entries`")
     }
 
     fn build(_state: &Shown) -> Box<dyn Component<Shown>> {
@@ -67,7 +71,8 @@ impl DataPage for GuestbookPage {
                         }),
                     },
                 ),
-            }),
+            })
+            .handle(BOOK),
             form: Form::new(guestbook_view::Form {
                 // TODO GuestbookPage.java:46: `add(StringValidator.maximumLength(40))`
                 name: TextField::new(InState(lens!(GuestbookState => name)))
@@ -81,7 +86,8 @@ impl DataPage for GuestbookPage {
                 .on_error(|_: &mut Shown, _: &mut EventContext<'_>| {
                     todo!("GuestbookPage.java:60: onError of the AjaxButton `sign`")
                 }),
-            }),
+            })
+            .handle(FORM),
         })
     }
 }

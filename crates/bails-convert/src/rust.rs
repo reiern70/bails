@@ -36,6 +36,7 @@ const TAKEN: &[&str] = &[
     "EventContext",
     "FeedbackPanel",
     "Form",
+    "Handle",
     "InState",
     "Label",
     "Lens",
@@ -137,7 +138,7 @@ pub fn type_name(class: &str) -> String {
 }
 
 /// The name of the module of a file or of a folder.
-fn module_name(name: &str) -> String {
+pub fn module_name(name: &str) -> String {
     let taken = |c: char| if c.is_alphanumeric() { c } else { '_' };
     let name: String = name.chars().map(taken).collect();
     let name = if name.starts_with(|c: char| c.is_numeric()) {
@@ -303,6 +304,20 @@ impl Writer<'_> {
         )
     }
 
+    /// The handles of the components that a handler may render again.
+    fn handles(&mut self) -> String {
+        if self.plan.handles.is_empty() {
+            return String::new();
+        }
+        self.used.insert("Handle");
+        let handles = self.plan.handles.iter();
+        let handles = handles.map(|handle| format!("pub const {handle}: Handle = Handle::new();\n"));
+        format!(
+            "\n// The components that a handler may render again, with `cx.add(&…)`.\n{}",
+            handles.collect::<String>()
+        )
+    }
+
     /// The struct of the state, when there is one.
     fn state_struct(&mut self) -> String {
         if !self.plan.has_state {
@@ -369,7 +384,7 @@ impl Writer<'_> {
         } else {
             "()".to_owned()
         };
-        let mut out = self.view();
+        let mut out = self.view() + &self.handles();
         let params = if plan.params.is_empty() {
             "()".to_owned()
         } else {
@@ -423,7 +438,12 @@ impl Writer<'_> {
         out.push_str(&init.unwrap_or_else(|| "Ok(())".to_owned()));
         out.push_str("\n    }\n\n");
         if plan.loads {
-            let todo = self.todo(&format!("what the models of `{}` load", plan.class));
+            let message = if plan.shows.is_empty() {
+                format!("what the models of `{}` load", plan.class)
+            } else {
+                format!("what `{}` shows: {}", plan.class, plan.shows.join("; "))
+            };
+            let todo = self.todo(&message);
             out.push_str(&format!(
                 "    async fn load(_state: &{kept}, _cx: &PageContext<'_>) -> Result<{stem}Data> {{\n        {todo}\n    \
                  }}\n\n"
@@ -449,7 +469,7 @@ impl Writer<'_> {
     /// The function of a layout or of a panel, for pages of any state.
     fn function(&mut self) -> String {
         let plan = self.plan;
-        let mut out = self.view() + &self.state_struct();
+        let mut out = self.view() + &self.handles() + &self.state_struct();
         "S".clone_into(&mut self.state);
         let tree = self.tree();
         let takes = if plan.has_state {
@@ -698,15 +718,30 @@ impl Writer<'_> {
         };
         visible.extend(node.visible.iter().cloned());
         // One of each: a second would take the place of the first.
-        for (call, message) in [("visible_when", &visible), ("enabled_when", &node.enabled)] {
+        for (call, message, asks_user) in [
+            ("visible_when", &visible, node.user_sees),
+            ("enabled_when", &node.enabled, node.user_enables),
+        ] {
             if !message.is_empty() {
-                let message = &message.join("; ");
+                let mut message = message.join("; ");
+                if asks_user {
+                    message.push_str(&format!(
+                        "; it asks who the user is, which no state knows: write `.needs(…)` in the place of `{call}`"
+                    ));
+                }
                 self.used.insert("ComponentExt");
                 calls.push(format!(
                     "{call}({})",
-                    self.closure(&format!("|_: &{state}| -> bool"), message)
+                    self.closure(&format!("|_: &{state}| -> bool"), &message)
                 ));
             }
+        }
+        if let Some(handle) = &node.handle {
+            self.used.insert("ComponentExt");
+            calls.push(format!("handle({handle})"));
+        }
+        if node.has_placeholder {
+            calls.push("with_placeholder()".to_owned());
         }
         chain(head, &calls)
     }
