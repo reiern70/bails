@@ -509,3 +509,19 @@ fn a_component_writes_the_url_of_its_resource() {
 
     assert_eq!(cx.finish(), " data-rows-url=\"?r=orders.rows\"");
 }
+
+/// A second rule does not take the place of the first (#1718).
+#[test]
+fn the_rules_of_a_component_add_up() {
+    type Rules = (bool, bool);
+    let first = |rules: &Rules| rules.0;
+    let second = |rules: &Rules| rules.1;
+    let shown = Container::empty().visible_when(first).visible_when(second);
+    let enabled = Container::empty().enabled_when(first).enabled_when(second);
+    let required = Container::empty().required_when(first).required_when(second);
+    for rules in [(false, false), (false, true), (true, false), (true, true)] {
+        assert_eq!(shown.is_visible(&rules), rules.0 && rules.1, "{rules:?}");
+        assert_eq!(enabled.is_enabled(&rules), rules.0 && rules.1, "{rules:?}");
+        assert_eq!(required.is_required(&rules), rules.0 || rules.1, "{rules:?}");
+    }
+}

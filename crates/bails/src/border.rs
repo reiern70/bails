@@ -74,7 +74,7 @@ impl<V, C, B> Border<V, C, B> {
     }
 
     /// The same border, whose body shows only while `shown` says so, from the state: as Wicket's
-    /// `getBodyContainer().setVisible`.
+    /// `getBodyContainer().setVisible`. A second takes the place of the first.
     pub fn body_visible_when<S, F>(self, shown: F) -> Border<V, C, F>
     where
         F: Fn(&S) -> bool + Send + Sync,

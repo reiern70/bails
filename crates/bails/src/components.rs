@@ -1054,12 +1054,13 @@ impl<T: AttributeValue> AttributeValue for Option<T> {
 ///     });
 /// ```
 pub trait ComponentExt<S>: Component<S> + Sized {
-    /// Shown only while `visible` gives `true`.
+    /// Shown only while `visible` gives `true`. With more than one, it is shown while all of them do.
     fn visible_when(self, visible: impl Model<S, Value = bool> + 'static) -> Decorated<S, Self> {
         Decorated::new(self).visible_when(visible)
     }
 
-    /// Takes events only while `enabled` gives `true`; its children neither.
+    /// Takes events only while `enabled` gives `true`; its children neither. With more than one, it takes them while all
+    /// of them do.
     fn enabled_when(self, enabled: impl Model<S, Value = bool> + 'static) -> Decorated<S, Self> {
         Decorated::new(self).enabled_when(enabled)
     }
@@ -1995,13 +1996,16 @@ pub struct Decorated<S, C, const PRESENCE: bool = false> {
 /// What a [`Decorated`] adds to its component, whose type it does not depend on, so that a program compiles it once for
 /// the state rather than for each component decorated (#1256).
 struct Decorations<S> {
-    visible: Option<Box<dyn Model<S, Value = bool>>>,
-    enabled: Option<Box<dyn Model<S, Value = bool>>>,
+    /// It is shown while all of these say so (#1718).
+    visible: Vec<Box<dyn Model<S, Value = bool>>>,
+    /// It takes events while all of these say so.
+    enabled: Vec<Box<dyn Model<S, Value = bool>>>,
     /// The name of its element in place of the template's (#1141).
     element_name: Option<Box<NameFn<S>>>,
     /// Whether its body renders without its element (#1141).
     body_only: Option<Box<dyn Model<S, Value = bool>>>,
-    required: Option<Box<dyn Model<S, Value = bool>>>,
+    /// It is required while any of these says so.
+    required: Vec<Box<dyn Model<S, Value = bool>>>,
     /// What names it, a field (#1382).
     label: Option<Box<LabelFn<S>>>,
     configures: Vec<Box<ConfigureFn<S>>>,
@@ -2166,11 +2170,11 @@ enum BehaviorKind {
 impl<S> Decorations<S> {
     fn new() -> Self {
         Self {
-            visible: None,
-            enabled: None,
+            visible: Vec::new(),
+            enabled: Vec::new(),
             element_name: None,
             body_only: None,
-            required: None,
+            required: Vec::new(),
             label: None,
             configures: Vec::new(),
             loaders: Vec::new(),
@@ -2216,22 +2220,22 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         }
     }
 
-    /// Shown only while `visible` gives `true`, besides what showed it already.
+    /// Shown only while `visible` gives `true`, and while each `visible_when` before it does (#1718).
     pub fn visible_when(mut self, visible: impl Model<S, Value = bool> + 'static) -> Self {
-        self.own.visible = Some(Box::new(visible));
+        self.own.visible.push(Box::new(visible));
         self
     }
 
-    /// Takes events only while `enabled` gives `true`.
+    /// Takes events only while `enabled` gives `true`, besides what lets it take them already.
     pub fn enabled_when(mut self, enabled: impl Model<S, Value = bool> + 'static) -> Self {
-        self.own.enabled = Some(Box::new(enabled));
+        self.own.enabled.push(Box::new(enabled));
         self
     }
 
     /// Required only while `required` gives `true`, besides what required it already: see
     /// [`ComponentExt::required_when`].
     pub fn required_when(mut self, required: impl Model<S, Value = bool> + 'static) -> Self {
-        self.own.required = Some(Box::new(required));
+        self.own.required.push(Box::new(required));
         self
     }
 
@@ -3223,12 +3227,12 @@ impl<S: Send> Decorations<S> {
     }
 
     fn is_visible(&self, state: &S) -> bool {
-        self.visible.as_ref().is_none_or(|visible| visible.get(state))
+        self.visible.iter().all(|visible| visible.get(state))
             && self.needs.iter().all(|need| need.shown() != Shown::Hidden)
     }
 
     fn is_enabled(&self, state: &S) -> bool {
-        self.enabled.as_ref().is_none_or(|enabled| enabled.get(state))
+        self.enabled.iter().all(|enabled| enabled.get(state))
             && self.needs.iter().all(|need| need.shown() == Shown::Visible)
     }
 
@@ -3500,7 +3504,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
     }
 
     fn is_required(&self, state: &S) -> bool {
-        self.own.required.as_ref().is_some_and(|required| required.get(state)) || self.inner.is_required(state)
+        self.own.required.iter().any(|required| required.get(state)) || self.inner.is_required(state)
     }
 
     fn field_label(&self, state: &S) -> Option<crate::form::MessageText> {
