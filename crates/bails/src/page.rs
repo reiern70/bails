@@ -265,6 +265,9 @@ pub trait DataPage: Send + Sync + 'static {
     /// an event sent to the component at `target`, `None`, the default, has `load` read all of it. What the handler
     /// left is always read by `load`, for the answer and for the listeners of what it
     /// [announced](crate::announce); so a page that gives `Some` here saves the first of an Ajax event's two loads.
+    /// What was loaded for the listeners of an [`AjaxAnswer`](crate::AjaxAnswer) is the answer's too when they left the
+    /// state and the session as they were (#1697), unless the application has a
+    /// [`RequestListener`](crate::lifecycle::RequestListener), which may commit what the handler wrote only after them.
     ///
     /// The tree is then built with the data given, to find the component and run its handler: it is to show the
     /// component, enabled or not as with all the data, and nothing the handler reads may be missing.
