@@ -74,7 +74,7 @@ impl<S, L: Lens<S>> Lens<S> for Shared<L> {
 
 /// A handler that renders `component` again.
 pub(crate) fn adding<S: 'static>(component: Address) -> impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static {
-    move |_, cx| cx.add(component.clone())
+    move |_, cx| cx.add_named(component.clone())
 }
 
 /// Whether `component`, the child `id` of a component, is visible: as configured below that component's path `at`, when

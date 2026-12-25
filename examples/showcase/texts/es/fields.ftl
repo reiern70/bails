@@ -1,0 +1,12 @@
+page-title = Más campos · Bails Widgets (BW)
+title-label = Viaje
+notes-label = Notas
+form-destination-label = Destino
+form-phone-label = Teléfono
+form-budget-label = Presupuesto
+form-budget-amount-label = Importe
+form-budget-currency-label = Moneda
+form-seat-label = Asiento
+form-meals-label = Comidas
+form-flight-label = Vuelo
+form-extras-label = Extras

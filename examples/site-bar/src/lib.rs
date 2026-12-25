@@ -699,7 +699,7 @@ fn chose<S>(aspect: Aspect, keeps: &Keeps<S>, state: &mut S, cx: &mut EventConte
         return cx.fail(error);
     }
     keeps.keep(state, &chosen);
-    cx.add("");
+    cx.add_page();
 }
 
 /// The choice of a language, in the bar's place for it: a `<select name="lang">` of [`LANGUAGES`], each by its name in
@@ -763,7 +763,7 @@ fn chose_language(cx: &mut EventContext<'_>) {
         return;
     };
     cx.set_language(Language::parse(language));
-    cx.add("");
+    cx.add_page();
 }
 
 #[cfg(test)]

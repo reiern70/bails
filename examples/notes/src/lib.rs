@@ -117,7 +117,7 @@ fn said(notes: &mut Notes, cx: &mut EventContext<'_>, last: Text, shown: &[&Hand
     notes.last = last;
     cx.add(&LAST);
     for shown in shown {
-        cx.add(*shown);
+        cx.add(shown);
     }
 }
 

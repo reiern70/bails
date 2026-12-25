@@ -48,7 +48,7 @@ impl Page for BesidePage {
                 name: TextField::new(lens!(Beside => name)).required(),
                 save: Button::new(|_: &mut Beside, _| {}),
             })
-            .on_error(|beside: &mut Beside, cx| beside.updates.split_whitespace().for_each(|path| cx.add(path))),
+            .on_error(|beside: &mut Beside, cx| beside.updates.split_whitespace().for_each(|path| cx.add_path(path))),
             aside: Container::new(Aside {
                 warnings: FeedbackPanel::new().only(Level::Warning),
             })
@@ -57,7 +57,7 @@ impl Page for BesidePage {
             say: Link::new(|beside: &mut Beside, cx| {
                 cx.info("Hello.");
                 cx.message_for(cx.path().clone(), Level::Warning, "Careful.");
-                beside.updates.split_whitespace().for_each(|path| cx.add(path));
+                beside.updates.split_whitespace().for_each(|path| cx.add_path(path));
             }),
         })
     }

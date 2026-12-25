@@ -195,7 +195,7 @@ where
         }
         let around = if cx.given::<InHeader>().is_some() { 2 } else { 1 };
         let target = ancestor(cx.path(), around);
-        cx.add(target);
+        cx.add_path(target);
         Box::pin(ready(Ok(())))
     }
 }

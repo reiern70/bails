@@ -52,14 +52,14 @@ impl Page for BoardPage {
             })
             .with_markup_id(),
             // Adds a component that is not there: the answer is an error.
-            broken: Link::new(|_board: &mut Board, cx| cx.add("nowhere")).with_markup_id(),
+            broken: Link::new(|_board: &mut Board, cx| cx.add_path("nowhere")).with_markup_id(),
             reset: Container::empty()
                 .on("dblclick", |board: &mut Board, cx| {
                     board.count = 0;
                     board.query.clear();
                     cx.add(&COUNT);
                     cx.add(&SEARCH);
-                    cx.focus("search:query");
+                    cx.focus_path("search:query");
                     cx.call("highlight", vec![json!("bails-count"), json!(300)]);
                     cx.call("scrollToTop", Vec::new());
                 })

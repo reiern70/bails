@@ -578,8 +578,8 @@ fn refreshed(cx: &mut EventContext<'_>, crud: &ComponentPath, whole: bool) {
     if whole {
         super::refresh(cx, crud, true);
     } else if cx.is_ajax() {
-        cx.add(below(crud, &[FACETS, "form"]));
-        cx.add_inside(crud, CHIPS);
+        cx.add_path(below(crud, &[FACETS, "form"]));
+        cx.add_path_inside(crud, CHIPS);
         table::reload(cx, &below(crud, &[TABLE]));
     }
 }
@@ -931,7 +931,7 @@ where
             }
             if cx.is_ajax() {
                 let group = cx.path().parent().unwrap_or_default();
-                cx.add(group.as_str());
+                cx.add_path(&group);
             }
         })
         .skip_validation()

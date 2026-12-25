@@ -86,13 +86,13 @@ impl PopoverState {
             Address::Path(id) => (id, None),
             Address::Handle(handle) => (String::new(), Some(Carrier::near(handle, cx))),
         };
-        cx.add(popover);
+        cx.add_named(popover);
     }
 
     /// Closes the popover `popover`, its path or its [`Handle`](bails::Handle), and adds it to the Ajax answer.
     pub fn close(&mut self, cx: &mut EventContext<'_>, popover: impl Named) {
         self.open = false;
-        cx.add(popover);
+        cx.add_named(popover);
     }
 
     /// The id of the element it points at, while it is open and the page has the element.

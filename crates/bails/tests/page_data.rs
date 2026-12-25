@@ -140,8 +140,8 @@ impl DataPage for BrowsePage {
         view(Link::new(|page: &mut View, cx| {
             page.note = Some(format!("Left {}", page.data().name));
             page.id += 1;
-            for path in ["name", "unseen", "total", "seen"] {
-                cx.add(path);
+            for label in ["name", "unseen", "total", "seen"] {
+                cx.add_beside(label);
             }
         }))
     }
