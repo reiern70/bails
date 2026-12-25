@@ -3,7 +3,7 @@
 
 use antilia_widgets::{Autocomplete, ChoiceProvider, DatePicker, Dropdown, MultiDropdown, WidgetTextsExt, WidgetsExt};
 use bails::{
-    App, BoxFuture, Component, ComponentExt, Form, Link, Mode, Page, PageContext, Result, Texts, lens, template,
+    App, BoxFuture, Component, ComponentExt, Form, Handle, Link, Mode, Page, PageContext, Result, Texts, lens, template,
 };
 use bails_test::Tester;
 use chrono::NaiveDate;
@@ -52,6 +52,8 @@ impl ChoiceProvider<Sale> for Customers {
     }
 }
 
+const FORM: Handle = Handle::new();
+
 const PATHS: [&str; 6] = [
     "form:size",
     "form:sizes",
@@ -84,8 +86,8 @@ impl Page for SalePage {
         Box::new(SaleView {
             turn: Link::new(|sale: &mut Sale, cx| {
                 sale.wrong = !sale.wrong;
-                for path in PATHS {
-                    cx.add(path);
+                for control in ["size", "sizes", "day", "last", "buyer", "seller"] {
+                    cx.add_inside(&FORM, control);
                 }
             }),
             form: Form::new(sale_view::Form {
@@ -97,7 +99,8 @@ impl Page for SalePage {
                 seller: Autocomplete::new(lens!(Sale => seller), Customers)
                     .set_attribute("aria-describedby", error)
                     .set_attribute("title", |sale: &Sale| if sale.wrong { "Wrong" } else { "Right" }),
-            }),
+            })
+            .handle(FORM),
         })
     }
 }

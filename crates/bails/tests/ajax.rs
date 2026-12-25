@@ -103,9 +103,10 @@ impl Page for BoardPage {
             photo: PhotoLink.handle(PHOTO),
             increment: Link::new(|board: &mut Board, cx| {
                 board.count += 1;
-                for path in ["count", "photo", "warning", "panel:note", "panel:more"] {
-                    cx.add(path);
+                for component in [&COUNT, &PHOTO, &WARNING, &PANEL_NOTE] {
+                    cx.add(component);
                 }
+                cx.add_inside(&PANEL, "more");
             }),
             reload: Link::new(|board: &mut Board, _| board.count += 10),
             reset: Container::empty().on("dblclick", |board: &mut Board, cx| {

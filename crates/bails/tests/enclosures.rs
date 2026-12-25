@@ -22,6 +22,7 @@ use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
 
+const ADDRESS: Handle = Handle::new();
 const PHONE: Handle = Handle::new();
 const TITLE: Handle = Handle::new();
 
@@ -87,7 +88,7 @@ fn view() -> impl Component<Contact> {
             city: Label::new(|contact: &Contact| contact.city.clone().unwrap_or_default())
                 .visible_when(|contact: &Contact| contact.city.is_some()),
         })
-        .with_markup_id(),
+        .handle(ADDRESS),
         card: Container::new(contact_view::Card {
             note: Label::new(|contact: &Contact| contact.note.clone().unwrap_or_default())
                 .visible_when(|contact: &Contact| contact.note.is_some()),
@@ -109,20 +110,21 @@ fn view() -> impl Component<Contact> {
         }),
         mail_off: Link::new(|contact: &mut Contact, cx: &mut EventContext<'_>| {
             contact.mail = None;
-            // By their paths, as a handle has its component write its id: these write none.
-            cx.add("mail");
+            // Without handles, as a handle has its component write its id: these write none.
+            cx.add_beside("mail");
         }),
         city_on: Link::new(|contact: &mut Contact, cx: &mut EventContext<'_>| {
             contact.city = Some("Panama".into());
-            cx.add("address:city");
+            cx.add_inside(&ADDRESS, "city");
         }),
         note_on: Link::new(|contact: &mut Contact, cx: &mut EventContext<'_>| {
             contact.note = Some("After six".into());
+            // By its path, as a handle would have the card write an id too.
             cx.add("card:note");
         }),
         badge_on: Link::new(|contact: &mut Contact, cx: &mut EventContext<'_>| {
             contact.badge = true;
-            cx.add("badge");
+            cx.add_beside("badge");
         }),
         // The extension the form took.
         saved: Label::new(|contact: &Contact| contact.extension.clone()),
