@@ -655,6 +655,10 @@ where
         let (field, element) = self.fields.field(&self.fields.columns[self.n]);
         visit(FIELD, Child::owned(field, element))
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(vec![FIELD])
+    }
 }
 
 /// Fails for a filter whose key is no path segment.

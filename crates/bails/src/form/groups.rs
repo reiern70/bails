@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 use super::fields::{control_name, expect_element};
 use super::{Checked, Checks, Field, FormPart, INVALID_CLASS, Unchecked, ValidationError};
 use crate::ajax::AjaxAttributes;
-use crate::component::{below, child_of, for_each_child_of, shown};
+use crate::component::{below, child_ids_of, child_of, for_each_child_of, shown};
 use crate::given::{Gifts, giver, nearest};
 use crate::{
     Binding, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Given, Markup, PageContext, Place,
@@ -144,6 +144,10 @@ macro_rules! holds_children {
             visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
         ) -> Result<()> {
             for_each_child_of(markup, &self.children, visit)
+        }
+
+        fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+            child_ids_of(markup)
         }
 
         fn form_part(&self) -> Option<FormPart<'_, S>> {
@@ -468,6 +472,10 @@ impl<S, T: Clone + PartialEq + Send + Sync + 'static> Component<S> for Radio<T> 
     fn provide(&self, _state: &S, given: &mut Given<'_>) {
         given.give(Offer::<T, false>(self.0.clone()));
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
+    }
 }
 
 impl<S, T: Clone + PartialEq + Send + Sync + 'static> Component<S> for Check<T> {
@@ -493,6 +501,10 @@ impl<S, T: Clone + PartialEq + Send + Sync + 'static> Component<S> for Check<T> 
 
     fn provide(&self, _state: &S, given: &mut Given<'_>) {
         given.give(Offer::<T, true>(self.0.clone()));
+    }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
     }
 }
 
@@ -591,6 +603,10 @@ impl<S> Component<S> for CheckGroupSelector {
         cx.open_tag(markup);
         cx.close_tag(markup);
         Ok(())
+    }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
     }
 }
 

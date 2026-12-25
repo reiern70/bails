@@ -1,4 +1,4 @@
-use bails::component::{child_of, for_each_child_of};
+use bails::component::{child_ids_of, child_of, for_each_child_of};
 use bails::form::FormPart;
 use bails::html::HtmlWriter;
 use bails::markup::ElementKind;
@@ -124,6 +124,10 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.children, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
@@ -311,6 +315,10 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         self.inner.for_each_child(markup, state, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.inner.child_ids(markup)
     }
 
     fn for_each_closed_child(

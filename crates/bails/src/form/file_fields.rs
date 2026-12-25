@@ -277,6 +277,10 @@ where
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Field(self))
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
+    }
 }
 
 impl<S, L, K> Field<S> for FileField<L, K>
@@ -430,6 +434,10 @@ where
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Field(self))
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
+    }
 }
 
 impl<S, L, K> Field<S> for FilesField<L, K>
@@ -554,6 +562,10 @@ impl<S> Component<S> for UploadProgress {
         cx.set_flag("hidden");
         cx.remove_attribute("value");
         cx.render_element(markup, &(), state)
+    }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
     }
 }
 
