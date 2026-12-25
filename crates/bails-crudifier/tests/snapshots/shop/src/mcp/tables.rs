@@ -406,6 +406,17 @@ pub const TABLES: &[Table] = &[
                 required: true,
                 written: true,
             },
+            Column {
+                name: "kind",
+                sql: "kind",
+                cast: "pg_catalog.varchar",
+                kind: Kind::Text,
+                about: "",
+                key: false,
+                filled: false,
+                required: false,
+                written: true,
+            },
         ],
     },
     Table {

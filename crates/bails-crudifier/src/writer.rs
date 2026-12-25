@@ -16,6 +16,7 @@ use crate::types::{Mapping, RustType};
 
 mod crates;
 mod engine;
+mod limits;
 mod mcp;
 
 /// The languages of the application's own texts.
@@ -305,6 +306,8 @@ struct Field<'a> {
     edit: Edit,
     /// The row of another table's page it holds the key of, if it is a foreign key to one.
     refers: Option<Refers>,
+    /// The validators of its value in the form, as Rust.
+    validators: Vec<String>,
 }
 
 /// A foreign key of one column to the key of a table with a page and a column that labels its rows: the record holds
@@ -843,6 +846,9 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         schemas.push((schema, pages));
     }
     refer(&mut schemas);
+    for page in schemas.iter_mut().flat_map(|(_, pages)| pages) {
+        limits::limit(database, page, &mut notes);
+    }
     let mut pickers = pickers(&schemas);
     for (schema, pages) in &mut schemas {
         for page in pages {
@@ -1001,6 +1007,7 @@ fn page<'a>(
             unlisted,
             edit,
             refers: None,
+            validators: Vec::new(),
         });
     }
     if let Some(why) = &relation_plan.read_only {
@@ -2870,7 +2877,16 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
                 ),
             }
         };
-        let drawn = if f.drawn_as_field() { ".drawn_as_field()" } else { "" };
+        let validators: String = f
+            .validators
+            .iter()
+            .map(|validator| format!("\n                        .validator({validator})"))
+            .collect();
+        let drawn = match (f.drawn_as_field(), f.validators.is_empty()) {
+            (false, _) => "",
+            (true, true) => ".drawn_as_field()",
+            (true, false) => "\n                        .drawn_as_field()",
+        };
         let (required, unless_zero) = if !f.required() {
             ("", String::new())
         } else if page.zero_dates().any(|zero| zero.ident == f.ident) {
@@ -2885,7 +2901,7 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
         };
         let _ = writeln!(
             form,
-            "                    {}: {widget}{required}{drawn}{unless_zero},",
+            "                    {}: {widget}{required}{validators}{drawn}{unless_zero},",
             f.ident
         );
     }
@@ -3601,6 +3617,7 @@ mod tests {
                     ],
                 ),
             ],
+            domains: Vec::new(),
             enums: vec![EnumType {
                 schema: "public".to_owned(),
                 name: "item_kind".to_owned(),
@@ -3673,6 +3690,7 @@ mod tests {
                     )
                 },
             ],
+            domains: Vec::new(),
             enums: Vec::new(),
         };
         let options = WriteOptions {
@@ -3812,6 +3830,7 @@ mod tests {
             engine: Engine::MySql,
             schemas: vec!["public".to_owned()],
             relations: vec![relation("task", RelationKind::Table, &["id"], columns)],
+            domains: Vec::new(),
             enums: Vec::new(),
         };
         let options = WriteOptions {
@@ -3863,6 +3882,7 @@ mod tests {
                     vec![column("id", "int4", TypeKind::Base, true)],
                 ),
             ],
+            domains: Vec::new(),
             enums: vec![EnumType {
                 schema: "public".to_owned(),
                 name: bidi.to_owned(),

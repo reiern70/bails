@@ -95,6 +95,7 @@ impl DataPage for Page {
             })
             .filter(ColumnFilter::range("percent", "percent"))
             .filter(ColumnFilter::text("access_token", "access_token"))
+            .filter(ColumnFilter::text("kind", "kind"))
             .collapsible_filters()
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
@@ -110,11 +111,21 @@ impl DataPage for Page {
                         .sortable("access_token")
                         .hideable()
                         .movable(),
+                    kind: Column::new(fields!(Coupon: kind))
+                        .sortable("kind")
+                        .hideable()
+                        .movable(),
                 }),
                 form: Container::new(view::crud::Form {
                     coupon_id: bails::TextField::new(lens!(Coupon => coupon_id)).required().drawn_as_field(),
-                    percent: bails::TextField::new(lens!(Coupon => percent)).required().drawn_as_field(),
+                    percent: bails::TextField::new(lens!(Coupon => percent)).required()
+                        .validator(bails::form::Range::between(1_i16, 100_i16))
+                        .drawn_as_field(),
                     access_token: bails::TextField::new(lens!(Coupon => access_token)).drawn_as_field(),
+                    kind: bails::TextField::new(lens!(Coupon => kind))
+                        .validator(bails::form::Length::max(10))
+                        .validator(bails::form::OneOf::new(["gift", "sale"]))
+                        .drawn_as_field(),
                 }),
             })
             .describe(label),

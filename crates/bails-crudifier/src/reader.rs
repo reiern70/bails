@@ -8,7 +8,8 @@ use std::future::Future;
 use sqlx::{PgConnection, PgPool};
 
 use crate::model::{
-    Action, Check, Column, DataType, Database, Engine, EnumType, ForeignKey, Key, Relation, RelationKind, TypeKind,
+    Action, Check, Column, DataType, Database, DomainType, Engine, EnumType, ForeignKey, Key, Relation, RelationKind,
+    TypeKind,
 };
 
 #[cfg(feature = "mysql")]
@@ -317,11 +318,14 @@ async fn read_postgres(pool: &PgPool, options: &ReadOptions) -> Result<Database,
         }
     }
 
+    let relations: Vec<Relation> = relations.into_iter().map(|(_, r)| r).collect();
+    let domains = read_domains(&mut connection, &relations).await?;
     Ok(Database {
         engine: Engine::Postgres,
         schemas,
-        relations: relations.into_iter().map(|(_, r)| r).collect(),
+        relations,
         enums,
+        domains,
     })
 }
 
@@ -356,6 +360,45 @@ async fn read_enums(connection: &mut PgConnection, schemas: &[String]) -> Result
             comment,
         })
         .collect())
+}
+
+/// The domains with checks that the columns of `relations` are of.
+async fn read_domains(connection: &mut PgConnection, relations: &[Relation]) -> Result<Vec<DomainType>, ReadError> {
+    let mut used = HashSet::new();
+    for column in relations.iter().flat_map(|r| &r.columns) {
+        let mut data_type = &column.data_type;
+        while let TypeKind::Domain(base) = &data_type.kind {
+            used.insert((data_type.schema.as_str(), data_type.name.as_str()));
+            data_type = base;
+        }
+    }
+    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+        "select n.nspname::text, t.typname::text, con.conname::text, pg_get_constraintdef(con.oid) \
+         from pg_constraint con join pg_type t on t.oid = con.contypid join pg_namespace n on n.oid = t.typnamespace \
+         where con.contype = 'c' order by 1, 2, 3",
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut domains: Vec<DomainType> = Vec::new();
+    for (schema, name, check, definition) in rows {
+        if !used.contains(&(schema.as_str(), name.as_str())) {
+            continue;
+        }
+        let check = Check {
+            name: check,
+            columns: Vec::new(),
+            definition,
+        };
+        match domains.last_mut() {
+            Some(domain) if domain.schema == schema && domain.name == name => domain.checks.push(check),
+            _ => domains.push(DomainType {
+                schema,
+                name,
+                checks: vec![check],
+            }),
+        }
+    }
+    Ok(domains)
 }
 
 /// A row of `pg_type`.

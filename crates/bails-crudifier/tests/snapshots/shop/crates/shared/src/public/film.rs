@@ -82,6 +82,7 @@ pub fn records(pool: PgPool) -> Records {
                 .read_when(|_| crate::access::reads("/public/language")),
         )
         .constraint(bails::data::Constraint::Reference, "film_language_id_fkey", ["language_id"])
+        .constraint(bails::data::Constraint::Check, "film_free", ["title", "rental_rate"])
         .constraint(bails::data::Constraint::Check, "film_length_check", ["length"])
         .constraint(bails::data::Constraint::Check, "film_rental_rate_check", ["rental_rate"])
         .searched(["title", "description"])
