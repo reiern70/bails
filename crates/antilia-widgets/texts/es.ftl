@@ -332,6 +332,11 @@ antilia-crud-changed = Otra persona cambió este registro después de que usted 
 antilia-crud-delete-changed = Otra persona cambió este registro después de que usted pidió eliminarlo, así que no se eliminó.
 antilia-crud-taken = Otro registro ya tiene esta clave, así que no se agregó.
 antilia-crud-refused = La base de datos rechazó este registro, así que no se guardó. Revise sus valores e inténtelo de nuevo.
+# What the database refused, by the kind of constraint: at the fields it is about, or above the form.
+antilia-crud-refused-unique = Otro registro ya tiene un valor que debe ser único, así que este registro no se guardó.
+antilia-crud-refused-reference = El registro al que este se refiere no existe, así que no se guardó. Elija otro.
+antilia-crud-refused-check = La base de datos no acepta este valor, así que el registro no se guardó. Revíselo e inténtelo de nuevo.
+antilia-crud-refused-required = Falta un valor que la base de datos necesita, así que el registro no se guardó.
 antilia-crud-delete-refused = La base de datos rechazó eliminar este registro, así que no se eliminó. Puede que otros registros aún se refieran a él.
 # A row that is no longer in the list: deleted since, or a key the list did not show.
 antilia-crud-gone = Este registro ya no está en la lista. Se cargó la lista de nuevo.

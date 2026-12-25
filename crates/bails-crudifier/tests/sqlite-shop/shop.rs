@@ -165,7 +165,7 @@ async fn a_film_is_added_edited_and_refused() {
     );
     // What the database checks, a rate and what a trigger raises, and what the form refuses.
     for (title, field, value, told) in [
-        ("Rate", "fields:rental_rate", "-1", "The database refused this record"),
+        ("Rate", "fields:rental_rate", "-1", "The database does not accept this value"),
         ("Year", "fields:release_year", "late", "aria-invalid"),
         (
             "refused",
@@ -188,6 +188,9 @@ async fn a_film_is_added_edited_and_refused() {
             .assert_status(StatusCode::OK)
             .assert_contains(told)
             .assert_not_contains("the shop refuses this title");
+        if title == "Rate" {
+            tester.assert_attribute("crud:edit:form:fields:rental_rate", "aria-invalid", "true");
+        }
         let there = format!("select Title from Film where Title = '{title}'");
         assert!(texts(&pool, &there).await.is_empty(), "{title}");
     }

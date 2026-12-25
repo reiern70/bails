@@ -76,8 +76,31 @@ pub struct Versioned<R> {
     pub version: u64,
 }
 
-/// What came of a [`CrudProvider::save`].
+/// The kinds of constraint a storage refuses a record for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Constraint {
+    /// Another record has the same values, which are unique, as a `UNIQUE` constraint or index of a database keeps them.
+    Unique,
+    /// No record is there that the values refer to, as a `FOREIGN KEY` asks for.
+    Reference,
+    /// The values break a rule of the storage, as a `CHECK` states.
+    Check,
+    /// A value is missing, as `NOT NULL` asks for.
+    Required,
+}
+
+/// Why the storage refused a record ([`Saved::Refused`]), as far as the provider knows: nothing by default. It holds no
+/// text of the storage, which may tell the values of records the user may not see.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Refusal {
+    /// The kind of constraint the record breaks, or `None` for another reason or one not known.
+    pub constraint: Option<Constraint>,
+    /// The fields of the record it is about, named as in the form that edits it; empty when they are not known.
+    pub fields: Vec<String>,
+}
+
+/// What came of a [`CrudProvider::save`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[must_use = "a save that was refused wrote nothing, and the user is told"]
 pub enum Saved<I> {
     /// The record was new and is inserted, with this id, which the provider chose.
@@ -90,7 +113,7 @@ pub enum Saved<I> {
     /// Nothing was written: the record is new, its key written by the user, and another record has that key.
     Taken,
     /// Nothing was written: the storage refused the record for its values, as a database whose constraint they break.
-    Refused,
+    Refused(Refusal),
 }
 
 /// What came of a [`CrudProvider::delete`].

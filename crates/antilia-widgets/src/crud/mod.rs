@@ -158,8 +158,9 @@
 //! with the warning above. An edited draft whose id is not the one it was read with is refused; a new one may carry the
 //! key the user wrote, in the form's [key fields](Crud::key_fields), which take input only while the record is new; a key
 //! another record has keeps the dialog open, with a message on those fields ([`Saved::Taken`]). One the storage
-//! refuses for its values keeps the dialog open too, and says so ([`Saved::Refused`]). «Delete» asks first, in a dialog
-//! of its own; the record is deleted at the version it was read at ([`Written`]): one gone since gets the warning
+//! refuses for its values keeps the dialog open too, and says why by the kind of constraint they break, on the form's
+//! fields the refusal names, or above the form when it has none of them ([`Saved::Refused`]). «Delete» asks first, in a
+//! dialog of its own; the record is deleted at the version it was read at ([`Written`]): one gone since gets the warning
 //! above, and one the storage refuses to delete keeps the dialog open, which says so.
 //!
 //! Every [`CrudProvider`] keeps to the records the user may see ([scope](CrudProvider#scope)): the panel shows,
@@ -233,7 +234,7 @@ use bails::configure::{self, Configure};
 #[cfg(doc)]
 use bails::data::CrudProvider;
 use bails::data::{
-    DataProvider, Faceted, Filters, Identifiable, Master, Reference, Saved, Searched, Versioned, Written,
+    Constraint, DataProvider, Faceted, Filters, Identifiable, Master, Reference, Saved, Searched, Versioned, Written,
 };
 use bails::form::{
     FeedbackPanel, Field, FormHandler, FormLimits, FormPart, FormRules, FormSubmitter, Level, SentTwice, Submitter,
@@ -348,6 +349,10 @@ const CHANGED: &str = "antilia-crud-changed";
 const DELETE_CHANGED: &str = "antilia-crud-delete-changed";
 const TAKEN: &str = "antilia-crud-taken";
 const REFUSED: &str = "antilia-crud-refused";
+const REFUSED_UNIQUE: &str = "antilia-crud-refused-unique";
+const REFUSED_REFERENCE: &str = "antilia-crud-refused-reference";
+const REFUSED_CHECK: &str = "antilia-crud-refused-check";
+const REFUSED_REQUIRED: &str = "antilia-crud-refused-required";
 const DELETE_REFUSED: &str = "antilia-crud-delete-refused";
 const GONE: &str = "antilia-crud-gone";
 const QUESTION: &str = "antilia-crud-delete-question";
@@ -1957,8 +1962,15 @@ where
         }
     }
 
-    /// Saves the record the dialog edits: see [Saving and deleting](self#saving-and-deleting).
-    async fn save(&self, state: &mut T, cx: &mut EventContext<'_>, crud: &ComponentPath) -> Result<()> {
+    /// Saves the record the dialog edits: see [Saving and deleting](self#saving-and-deleting). `shows` says whether
+    /// the form shows a field of the record.
+    async fn save(
+        &self,
+        state: &mut T,
+        cx: &mut EventContext<'_>,
+        crud: &ComponentPath,
+        shows: impl Fn(&P::Row, &str) -> bool + Send,
+    ) -> Result<()> {
         let Some(editing) = self.crud(state)?.editing.clone() else {
             return Ok(());
         };
@@ -2001,25 +2013,20 @@ where
                 close_edit(self.crud_mut(state)?, cx, crud);
                 return gone(cx, crud);
             }
-            Saved::Stale | Saved::Refused => {
-                let form = path_below(crud, &[EDIT, EDIT_FORM]);
-                let text = cx.text(if saved == Saved::Refused { REFUSED } else { CHANGED })?;
-                cx.message_for(form.clone(), Level::Error, text);
-                cx.add(form.as_str());
-                return Ok(());
+            Saved::Stale => return not_saved(cx, crud, CHANGED, &[]),
+            Saved::Refused(refusal) => {
+                let key = match refusal.constraint {
+                    Some(Constraint::Unique) => REFUSED_UNIQUE,
+                    Some(Constraint::Reference) => REFUSED_REFERENCE,
+                    Some(Constraint::Check) => REFUSED_CHECK,
+                    Some(Constraint::Required) => REFUSED_REQUIRED,
+                    None => REFUSED,
+                };
+                let shown = refusal.fields.iter().map(String::as_str);
+                let shown: Vec<&str> = shown.filter(|id| shows(&editing.draft, id)).collect();
+                return not_saved(cx, crud, key, &shown);
             }
-            Saved::Taken => {
-                let form = path_below(crud, &[EDIT, EDIT_FORM]);
-                let text = cx.text(TAKEN)?;
-                if self.key_fields.is_empty() {
-                    cx.message_for(form.clone(), Level::Error, text.clone());
-                }
-                for id in &self.key_fields {
-                    cx.message_for(path_below(&form, &[FIELDS, id]), Level::Error, text.clone());
-                }
-                cx.add(form.as_str());
-                return Ok(());
-            }
+            Saved::Taken => return not_saved(cx, crud, TAKEN, &self.key_fields),
         };
         close_edit(self.crud_mut(state)?, cx, crud);
         let done = if editing.key.is_none() { ADDED } else { SAVED };
@@ -2989,6 +2996,9 @@ where
 struct EditForm<'a, T, P: Records> {
     crud: &'a Panel<T, P>,
     form: Box<dyn Component<T> + 'a>,
+    /// The application's fields, and the element they are written with.
+    fields: &'a dyn Component<P::Row>,
+    markup: &'a Markup,
 }
 
 impl<'a, T, P> EditForm<'a, T, P>
@@ -3031,6 +3041,8 @@ where
         Self {
             crud,
             form: Box::new(form),
+            fields,
+            markup,
         }
     }
 }
@@ -3083,7 +3095,11 @@ where
         }
         Box::pin(async move {
             let crud = cx.around(EDIT);
-            self.crud.save(state, cx, &crud).await
+            let shows = |record: &P::Row, id: &str| {
+                let field = self.fields.child(self.markup, record, id);
+                field.is_some_and(|field| field.component().is_visible(record))
+            };
+            self.crud.save(state, cx, &crud, shows).await
         })
     }
 
@@ -3200,6 +3216,20 @@ impl<'a, T: Send + Sync, R: Send + Sync + 'static, F: 'static> OnDraft<'a, T, R,
             markup,
         )
     }
+}
+
+/// Keeps the dialog that edits open with the text `key`, on the form's `fields`, or above the form without any.
+fn not_saved(cx: &mut EventContext<'_>, crud: &ComponentPath, key: &'static str, fields: &[&str]) -> Result<()> {
+    let form = path_below(crud, &[EDIT, EDIT_FORM]);
+    let text = cx.text(key)?;
+    if fields.is_empty() {
+        cx.message_for(form.clone(), Level::Error, text.clone());
+    }
+    for id in fields {
+        cx.message_for(path_below(&form, &[FIELDS, id]), Level::Error, text.clone());
+    }
+    cx.add(form.as_str());
+    Ok(())
 }
 
 /// No record is edited: the dialog closed since the page was rendered.

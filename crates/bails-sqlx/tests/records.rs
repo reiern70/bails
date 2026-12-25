@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bails::data::Constraint;
 use bails::data::group::Period;
 use bails_sqlx::records::{
     AuditEntry, CompositeKey, Filtered, Join, NotAKey, PLACE, SqlCrud, SqlList, Table, TableRecord, Values,
@@ -189,6 +190,22 @@ async fn a_value_kept_is_not_written() {
     }
 }
 
+/// SQLite does not tell which foreign key a record breaks.
+#[tokio::test]
+async fn sqlite_refuses_a_reference_to_no_row() {
+    let pool = memory("CREATE TABLE place (id INTEGER PRIMARY KEY)").await;
+    for statement in [
+        "INSERT INTO place (id) VALUES (1)",
+        "CREATE TABLE note (id INTEGER PRIMARY KEY, version BIGINT NOT NULL, text TEXT NOT NULL, \
+         rank BIGINT NOT NULL REFERENCES place (id))",
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.expect(statement);
+    }
+    let table = Table::new("note").columns(["text", "rank"]);
+    let notes: SqlCrud<Sqlite, Note> = SqlCrud::new(pool, table);
+    suite::check_reference(Arc::new(notes), "Refused Reference").await;
+}
+
 /// The foreign key is checked at the commit.
 #[tokio::test]
 async fn sqlite_refuses_values_and_the_records_say_so() {
@@ -204,7 +221,9 @@ async fn sqlite_refuses_values_and_the_records_say_so() {
     ] {
         sqlx::raw_sql(statement).execute(&pool).await.expect(statement);
     }
-    let table = Table::new("note").columns(["text", "rank"]);
+    let table = Table::new("note")
+        .columns(["text", "rank"])
+        .constraint(Constraint::Check, "rank >= 0", ["rank"]);
     let notes: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table);
     suite::check_refused(Arc::new(notes), async |note| {
         sqlx::query("INSERT INTO remark (note) VALUES (?)")
