@@ -27,7 +27,7 @@ use bails::table::TableTextsExt;
 use bails::{
     Answer, App, AppBuilder, Args, Button, Component, ComponentExt, ComponentPath, DataPage, Download, EventContext,
     Form, Handle, InState, Keyed, Label, Link, Loaded, Mode, PageContext, ResourceName, Result, Text, TextField, Texts,
-    current, lens, template,
+    current, lens, template, text_key,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
@@ -235,8 +235,8 @@ pub(crate) fn text(key: &str, args: &Args) -> String {
 /// What the page says of the last person greeted, `name`, or that nobody is yet, in the language of each render.
 pub(crate) fn greeted(name: Option<&str>) -> Text {
     match name {
-        Some(name) => Text::new("hello").with("name", name),
-        None => Text::new("nobody-greeted"),
+        Some(name) => Text::new(text_key!("hello")).with("name", name),
+        None => Text::new(text_key!("nobody-greeted")),
     }
 }
 

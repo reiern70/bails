@@ -282,7 +282,8 @@ impl Texts {
 
     /// Checks that every language has the same keys, in the application's bundle and in each template's, and that
     /// every language has each text a template uses with `<bails:message>` or a `bails:message-…` attribute (#242), or
-    /// a choice declared with [`choice_texts!`](crate::choice_texts) shows (#264): an error that names the keys each
+    /// a choice declared with [`choice_texts!`](crate::choice_texts) shows (#264) or the code names with
+    /// [`text_key!`](crate::text_key) (#1708): an error that names the keys each
     /// language lacks, and in which bundle, and the texts missing where they are used. Meant for a test of the
     /// application:
     ///
@@ -346,6 +347,7 @@ impl Texts {
             missing,
             misplaced,
             choices: self.missing_choices(inventory::iter::<private::ChoiceTexts>.into_iter()),
+            code: self.missing_code(inventory::iter::<private::CodeText>.into_iter()),
         }
     }
 
@@ -426,26 +428,49 @@ impl Texts {
         for texts in declared {
             for key in texts.choices.keys() {
                 let key = texts.choices.text_key(key);
-                let lacking: Vec<String> = self
-                    .languages
-                    .iter()
-                    .filter(|bundles| {
-                        !bundles.application.keys.contains(&key)
-                            && !bundles.templates.values().any(|bundle| bundle.keys.contains(&key))
-                    })
-                    .map(|bundles| bundles.language.to_string())
-                    .collect();
-                let what = if self.languages.is_empty() {
-                    "and there are no texts".to_owned()
-                } else if lacking.is_empty() {
-                    continue;
-                } else {
-                    format!("missing in {}", lacking.join(", "))
-                };
-                found.push(format!("{} uses the text `{key}`, {what}", texts.location));
+                found.extend(self.missing_key(&key, texts.location, |own| own == key));
             }
         }
         found
+    }
+
+    /// The texts of `named`, those of [`text_key!`](crate::text_key) (#1708), that some language has in no bundle,
+    /// neither under the key nor under it after a component's path, one line each, by where they are named.
+    fn missing_code(&self, named: impl Iterator<Item = &'static private::CodeText>) -> Vec<String> {
+        let mut named: Vec<_> = named.collect();
+        named.sort_by_key(|text| (text.location, text.key));
+        named
+            .into_iter()
+            .filter_map(|text| {
+                self.missing_key(text.key, text.location, |own| {
+                    own.strip_suffix(text.key)
+                        .is_some_and(|path| path.is_empty() || path.ends_with('-'))
+                })
+            })
+            .collect()
+    }
+
+    /// The line that says that the text `key`, used at `location`, is missing: when some language has no key that `is`
+    /// it in any bundle.
+    fn missing_key(&self, key: &str, location: &str, is: impl Fn(&str) -> bool) -> Option<String> {
+        let lacking: Vec<String> = self
+            .languages
+            .iter()
+            .filter(|bundles| {
+                !std::iter::once(&bundles.application)
+                    .chain(bundles.templates.values())
+                    .any(|bundle| bundle.keys.iter().any(|own| is(own)))
+            })
+            .map(|bundles| bundles.language.to_string())
+            .collect();
+        let what = if self.languages.is_empty() {
+            "and there are no texts".to_owned()
+        } else if lacking.is_empty() {
+            return None;
+        } else {
+            format!("missing in {}", lacking.join(", "))
+        };
+        Some(format!("{location} uses the text `{key}`, {what}"))
     }
 
     /// What is wrong, in each language, with how the text of `message`, the first of `candidates` found, places the
@@ -626,6 +651,8 @@ pub(crate) struct Problems {
     misplaced: Vec<String>,
     /// The texts of the choices declared with `choice_texts!` that are missing (#264).
     choices: Vec<String>,
+    /// The texts named with `text_key!` that are missing (#1708).
+    code: Vec<String>,
 }
 
 impl Problems {
@@ -651,6 +678,11 @@ impl Problems {
                 .choices
                 .into_iter()
                 .filter(|line| !before.choices.contains(line))
+                .collect(),
+            code: self
+                .code
+                .into_iter()
+                .filter(|line| !before.code.contains(line))
                 .collect(),
         }
     }
@@ -679,6 +711,12 @@ impl Problems {
         }
         if !self.choices.is_empty() {
             report.push(format!("the choices' texts are missing:\n{}", self.choices.join("\n")));
+        }
+        if !self.code.is_empty() {
+            report.push(format!(
+                "the code uses texts that are missing:\n{}",
+                self.code.join("\n")
+            ));
         }
         if report.is_empty() {
             Ok(())
@@ -1950,12 +1988,39 @@ pub(crate) fn place<'t>(text: &'t str, parts: &[MessagePart]) -> std::result::Re
     Ok(placed)
 }
 
+/// The key of a text the code uses (#1708), a `&'static str`, which [`Texts::check`](crate::Texts::check) then looks
+/// for, as it does for those of the templates: an error when a language has it in no bundle, neither under the key nor
+/// under it after a component's path, `form-count` for `count`.
+///
+/// ```standalone_crate
+/// use bails::{Args, Label, text_key};
+///
+/// struct Book {
+///     entries: usize,
+/// }
+///
+/// let count = Label::text(text_key!("count"), |book: &Book| Args::new().with("count", book.entries));
+/// # let _ = count;
+/// ```
+///
+/// Which component asks for the text is not known, so a key that only another component's bundle has is not found
+/// missing.
+#[macro_export]
+macro_rules! text_key {
+    ($key:literal) => {{
+        $crate::text::__private::inventory::submit! {
+            $crate::text::__private::CodeText::new($key, ::std::concat!(::std::file!(), ":", ::std::line!()))
+        }
+        $key
+    }};
+}
+
 /// What the code of the `#[template]` macro names: not part of the API.
 #[doc(hidden)]
 pub mod __private {
     pub use inventory;
 
-    pub use super::private::{ChoiceTexts, TemplateLabels, TemplateTexts};
+    pub use super::private::{ChoiceTexts, CodeText, TemplateLabels, TemplateTexts};
 }
 
 mod private {
@@ -2005,6 +2070,21 @@ mod private {
     }
 
     inventory::collect!(ChoiceTexts);
+
+    /// A text the code uses (#1708), registered by [`text_key!`](crate::text_key), with the file and line that do.
+    pub struct CodeText {
+        pub(super) key: &'static str,
+        pub(super) location: &'static str,
+    }
+
+    impl CodeText {
+        /// The text `key`, used at `location`.
+        pub const fn new(key: &'static str, location: &'static str) -> Self {
+            Self { key, location }
+        }
+    }
+
+    inventory::collect!(CodeText);
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ mod markup_contract;
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
-use antilia_widgets::autocomplete::{MAX_FIELD, MAX_FIELDS};
+use antilia_widgets::autocomplete::{ACTION_EVENT, CHOOSE_EVENT, MAX_FIELD, MAX_FIELDS};
 use antilia_widgets::{
     Autocomplete, AutocompleteAction, Chips, ChoiceProvider, FindAutocomplete, Look, LookExt, MultiAutocomplete,
     SearchAutocomplete, WidgetTextsExt, WidgetsExt,
@@ -778,13 +778,13 @@ async fn a_find_bar_hands_the_choice_picked_to_its_handler_and_keeps_none() {
 #[tokio::test]
 async fn a_choice_taken_goes_to_its_handler_once_the_field_took_its_input() {
     let mut tester = options().await;
-    tester.assert_event_url("form:query", "choose", "/options?e=form:query.choose");
+    tester.assert_event_url("form:query", CHOOSE_EVENT, "/options?e=form:query.choose");
     assert!(!written(&tester, "form:short").contains("data-bails-on-choose"));
 
     tester
         .fire_with(
             "form:query",
-            "choose",
+            CHOOSE_EVENT,
             &[("query", "Ana Pérez"), ("antilia-chosen", "1")],
         )
         .await;
@@ -797,7 +797,7 @@ async fn a_choice_taken_goes_to_its_handler_once_the_field_took_its_input() {
 async fn a_choice_whose_input_the_field_refuses_runs_the_error_handler_alone() {
     let mut tester = options().await;
     tester
-        .fire_with("form:query", "choose", &[("query", "A"), ("antilia-chosen", "1")])
+        .fire_with("form:query", CHOOSE_EVENT, &[("query", "A"), ("antilia-chosen", "1")])
         .await;
     tester.assert_updated("messages").assert_text("picked", "");
 }
@@ -806,7 +806,7 @@ async fn a_choice_whose_input_the_field_refuses_runs_the_error_handler_alone() {
 async fn a_choice_taken_of_no_key_or_a_key_of_no_choice_is_refused() {
     for sent in [&[("query", "Ana"), ("antilia-chosen", "99")][..], &[("query", "Ana")]] {
         let mut tester = options().await;
-        tester.fire_with("form:query", "choose", sent).await;
+        tester.fire_with("form:query", CHOOSE_EVENT, sent).await;
         tester.assert_status(StatusCode::BAD_REQUEST);
     }
 }
@@ -858,7 +858,7 @@ async fn a_row_and_its_actions_go_into_the_template_and_their_tooltip_into_the_l
         )),
         "{contact}"
     );
-    tester.assert_event_url("form:contact", "action", "/autocompletes?e=form:contact.action");
+    tester.assert_event_url("form:contact", ACTION_EVENT, "/autocompletes?e=form:contact.action");
 
     // Without a row, the label with its matches; without a tooltip, no tooltip.
     let tester = options().await;
@@ -872,7 +872,7 @@ async fn a_row_and_its_actions_go_into_the_template_and_their_tooltip_into_the_l
         "{find}"
     );
     assert!(!find.contains("antilia-autocomplete-tooltip"), "{find}");
-    tester.assert_event_url("form:find", "action", "/options?e=form:find.action");
+    tester.assert_event_url("form:find", ACTION_EVENT, "/options?e=form:find.action");
 
     // Without actions, the row is the option's content, and no click tells the server.
     let rows = written(&tester, "form:rows");
@@ -919,13 +919,13 @@ async fn the_choices_answer_the_fields_their_templates_name() {
 async fn an_action_hands_the_choice_of_its_row_to_the_handler() {
     let mut tester = contract().await;
     tester
-        .fire_with("form:contact", "action", &[("action", "mail"), ("id", "3")])
+        .fire_with("form:contact", ACTION_EVENT, &[("action", "mail"), ("id", "3")])
         .await;
     tester.assert_updated("acted").assert_text("acted", "mail Juana Ríos");
 
     let mut tester = options().await;
     tester
-        .fire_with("form:find", "action", &[("action", "keep"), ("id", "5")])
+        .fire_with("form:find", ACTION_EVENT, &[("action", "keep"), ("id", "5")])
         .await;
     tester.assert_updated("picked").assert_text("picked", "Mariana Paz");
 }
@@ -940,7 +940,7 @@ async fn an_action_with_a_tooltip_none_and_a_key_of_no_choice_are_refused() {
         [("action", "mail"), ("id", "")],
     ] {
         let mut tester = contract().await;
-        tester.fire_with("form:contact", "action", &sent).await;
+        tester.fire_with("form:contact", ACTION_EVENT, &sent).await;
         tester.assert_status(StatusCode::BAD_REQUEST);
     }
 }
