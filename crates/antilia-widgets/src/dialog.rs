@@ -112,7 +112,7 @@
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use bails::component::{child_of, for_each_child_of};
+use bails::component::{child_ids_of, child_of, for_each_child_of};
 use bails::components::LabelValue;
 use bails::markup::StaticElement;
 use bails::{
@@ -908,6 +908,10 @@ where
         self.for_each_child_in(markup, state, visit)
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
+    }
+
     fn for_each_closed_child(
         &self,
         markup: &Markup,
@@ -1182,6 +1186,10 @@ where
         self.dialog.for_each_child_in(confirm_markup(), state, visit)
     }
 
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(confirm_markup())
+    }
+
     fn for_each_closed_child(
         &self,
         _markup: &Markup,
@@ -1285,5 +1293,9 @@ impl<S> Component<S> for DiscardButton<S> {
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.children, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 }

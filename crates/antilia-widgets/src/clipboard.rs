@@ -28,7 +28,7 @@
 //! A browser that runs no script cannot copy: `@antilia/rendered`'s style sheet `server/clipboard.css` hides the
 //! element, but one copied by a double click, where `@media (scripting: none)` holds.
 
-use bails::component::{child_of, for_each_child_of};
+use bails::component::{child_ids_of, child_of, for_each_child_of};
 use bails::markup::ElementKind;
 use bails::{
     Child, Children, Component, Error, ErrorKind, EventContext, Head, Markup, Model, RenderContext, Result,
@@ -203,6 +203,10 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.children, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {

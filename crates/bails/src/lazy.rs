@@ -448,6 +448,10 @@ impl<S, C: Component<S>, R: ContentReady<S>> Component<S> for LazyPanel<C, R> {
         self.inner.for_each_child(markup, state, visit)
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.inner.child_ids(markup)
+    }
+
     fn for_each_closed_child(
         &self,
         markup: &Markup,
