@@ -13,7 +13,7 @@ use bails::{
 };
 
 use super::charts::{ByName, Charting, GroupsOf, More, Opened, caption};
-use super::{CrudState, Within, ancestor};
+use super::{CrudState, Within};
 use crate::chart::{keyed_event, shown, unhex};
 use crate::look::{self, Part};
 
@@ -102,7 +102,8 @@ where
                         }
                     }
                     if cx.is_ajax() {
-                        cx.add(ancestor(cx.path(), 2).as_str());
+                        let crud = cx.around(GROUPS);
+                        cx.add(&crud);
                     }
                 }),
                 list: list(false),
@@ -245,7 +246,7 @@ where
                 format!("`{}` is no event of the groups", event.name()),
             ))));
         };
-        let crud = ancestor(cx.path(), 2);
+        let crud = cx.around(if self.rest { REST } else { GROUPS });
         let found = (self.groups)(state)
             .find(&value)
             .and_then(|group| group.criterion.clone())

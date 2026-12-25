@@ -12,7 +12,7 @@ use bails::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Crud, CrudState, Panel, Records, RowsOf, Within, ancestor, below};
+use super::{Crud, CrudState, Panel, Records, RowsOf, Within, below};
 use crate::dialog::{Dialog, DialogSize};
 use crate::look::{self, Part};
 use crate::table::{Selection, TableData};
@@ -158,7 +158,7 @@ where
         let cancel = {
             let state = Arc::clone(&self.state);
             Link::new(move |tree: &mut T, cx: &mut EventContext<'_>| {
-                let crud = ancestor(cx.path(), 2);
+                let crud = cx.around(PICK);
                 if let Some(panel) = state.get_mut(tree) {
                     panel.picking = None;
                     panel.pick.close(cx, below(&crud, &[PICK]));
@@ -173,7 +173,7 @@ where
                 if let Some(label) = &label {
                     keep_labels(&*state, &*rows, &**label, tree);
                 }
-                let crud = ancestor(cx.path(), 2);
+                let crud = cx.around(PICK);
                 let shown: Vec<String> = rows(tree).rows().iter().map(|row| row.key().to_string()).collect();
                 let Some(panel) = state.get_mut(tree) else {
                     return;

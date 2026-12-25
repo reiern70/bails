@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::facets::Chosen;
 use super::filters::Drafts;
-use super::{CrudState, Records, ancestor, below, say};
+use super::{CrudState, Records, below, say};
 use crate::look::{self, Part};
 use crate::table::ColumnsState;
 
@@ -794,7 +794,7 @@ where
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let crud = ancestor(cx.path(), 2);
+            let crud = cx.around(SAVED);
             if let Some((asked, id)) = asked(event.name()) {
                 if !is_id(id) {
                     return Err(Error::new(ErrorKind::BadRequest, "no view has such an id"));
@@ -840,7 +840,7 @@ impl<T: 'static> Component<T> for List {
 
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         let entries = Load::new(self.listing.clone(), Vec::clone).get(state);
-        let form = ancestor(cx.path(), 1);
+        let form = cx.path().parent().unwrap_or_default();
         let enabled = cx.is_enabled();
         let shared = cx.text("antilia-crud-saved-view-shared-mark")?;
         let delete = cx.text("antilia-crud-saved-view-delete")?;
