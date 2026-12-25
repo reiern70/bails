@@ -10,6 +10,122 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Unreleased
 
+- **Security**: SVG and other XML answers get the Content Security Policy, `X-Frame-Options` and
+  `Cross-Origin-Opener-Policy`, as HTML ones do (#1667). An SVG image opened by itself is a document that runs
+  scripts, and had none of the three. Its policy has no nonce, so under the strict policy no script written in it
+  runs; the image in an `<img>` shows as before.
+- **Security**: a client can no longer pass for the trusted proxy with a second forwarded header (#1669). When
+  `X-Forwarded-For` and `Forwarded` disagree, or one of them cannot be read, the client's address is not known, where
+  it was the proxy's. To do: a handler that asks for the address has to do without it there.
+- **Security**: a host that `X-Forwarded-Host` and `Forwarded` disagree on is not used (#1677). To do: have the proxy
+  set or remove both headers; the documentation of `behind_proxy` says how.
+- **Security**: on Rocket, `body_idle_timeout` covers the start of a URL-encoded form too (#1670), which Rocket reads
+  before it routes the request, so a client that sent only the head held its connection as long as it liked. It takes
+  a `Watched` listener, as the start page of `bails-rocket` shows.
+- **Security**: `bails-actix` asks for `actix-http` 3.21.3 and `actix-web` 4.18.2 (#1676), as an older `actix-http`
+  let a request be smuggled behind a chunked body. **It needs Rust 1.89** for that. Bails' own lock has `serde_json`
+  and `ammonia` without their advisories too. To do, on any server: `cargo update`, as your own `Cargo.lock` decides
+  which versions of those you have.
+- **Crudifier**, security: the MCP server it writes leaves out more columns that look like secrets by their names, as
+  `jwt`, `passhash` and `contrasena` (#1665). It stays a guess: look over the columns in `src/mcp/tables.rs`. An
+  application generated before needs `cargo bails admin --update`.
+- **Breaking, for code that names these types or matches on these enums.** Most applications have nothing to do:
+  - `LazyPanel<C>` is `LazyPanel<C, R>`, and `FnLens` has a fifth parameter (#1588, #1587). Both have a default, so
+    only a function that takes any of them, as `fn themed<C>(panel: LazyPanel<C>)`, has to name it.
+    `lazy_panel::themed` of Antilia Widgets has that parameter too, for a call that names its types.
+  - `TabsAt`, `DesktopAt`, `CodeEditorAt`, `RichTextEditorAt` and `SplitPanelAt` have no lifetime (#1524, #1533):
+    write `TabsAt` for `TabsAt<'_>`. They are no longer `Copy`; their methods borrow them, so one serves for many calls.
+  - `Saved` and `Written` have `Refused`, for a write the database refuses (#1531), and `RichTextColor` and
+    `RichTextBackground` have `Own` (#1225): a `match` on them needs the new arm.
+  - `RichTextColor`, `RichTextBackground`, `RichTextTool`, `RichTextImageType` and `RichTextAttachmentFormat` have
+    variants with values (#1225), so `as` no longer makes a number of them.
+  - `AjaxResponse` has the field `page` (#1611), and `Piece` of `bails-template` has `LabelName` and `HeadItems`
+    (#1583, #1579).
+- **A component of your own that wraps another forwards the new methods**: of `Component`, `for_each_closed_child`
+  (#1714), `child_ids`, `handleless` and `is_handleless`, `loadless` and `is_loadless`; of `Field`, `bound_to`; of
+  `FormHandler`, `checks_dependents`, `takes_inner_submits` and `limits`. Each has a default, so it compiles without
+  them, but what it wraps loses what they tell. `Probe` of `bails-test` finds those a component misses.
+- **A form's validator that names the fields it reads runs once those passed** (#1580), whatever the other fields did,
+  so one empty field no longer hides its message. `Depending` names them for any validator, `Validator::depends_on`
+  for one of your own. **`Equal` names its two fields by itself**, so it shows its error beside those of other fields,
+  and is left out when one of its fields is hidden or not on the page. Other validators run as before.
+- **Dates take the years 1 to 9999** (#1677): a field took others, which it then could not show in a form it reads
+  back.
+- **The attributes of the rows and cells of a table refuse what they could not do safely** (#1581): `TagAttributes`
+  takes no attribute the component writes itself, and no URL that may be code.
+- **An Ajax event of any name the browser has** (#1605), such as `scroll`, `toggle` or `ended`, whether it bubbles or
+  not; those a browser sends many times a second are held for 200 ms by default. A name may have dots, colons and
+  underscores, as `shown.bs.modal` (#1632). To do: where a script of yours sends an event with `Bails.fire` whose name
+  the browser has too, say `AjaxAttributes::fired_by_script`, or it is sent twice.
+- **The client waits for the promise that a function called by an answer returns** (#1604): the next call, the updates
+  and the next request come once it settles, or after the request's timeout. To do: a function that starts something
+  long on purpose returns nothing.
+- **Pages take events without a session or a stored state** (#1611): a page that says so with `stateless_events` is
+  made again from its URL for each event. Its downloads, the resources of its components and its lazy panels work too
+  (#1652).
+- **Signing in** (#1593): `SignInPanel` is the whole form around your check of a name and a password, with staying
+  signed in and a limit of attempts if asked; `SignOut` is the button that ends the session, and `SignedOutPage` the
+  page after it.
+- **Forms**:
+  - `Constraints` checks the rules of a type that derives the `validator` crate's `Validate`, with the feature
+    `validator`, and shows each error at its field (#1587).
+  - `Form::body_limit`, `file_limit` and `file_count_limit` are a form's own, larger or smaller than the application's
+    (#1584).
+  - `Form::takes_inner_submits`: a submit of a form inside it checks and writes the whole (#1609).
+  - Text fields of a `bool` and of a `char` (#1585), and `Mask`, as `Mask::new("(###) ###-####")` (#1586).
+  - `ChoiceRenderer::with_attributes` and `with_label_attributes` give the attributes of each option and its label
+    (#1581), also in Antilia Widgets' `Palette`, `Dropdown` and `MultiDropdown` (#1649).
+  - `<bails:label>` inside a label marks the text that names the field in its messages (#1583).
+  - `FeedbackPanel::with_items`, `list_class` and `item_class` change the markup and the classes of the messages
+    (#1582).
+  - `AjaxAttributes::element_fields` sends the fields inside an element with its event, without a form (#1595).
+- **Lazy panels wait until their content is ready** (#1588): `LazyPanel::ready_when` says whether it is, and one
+  request asks for all the waiting panels of the page. `on_content_loaded` hears that it came.
+- **The application hears the pages' connections open and end** (#1596), with `AppBuilder::connection_listener`, and
+  `Pusher::connections` and `connection_count` tell who is connected.
+- **Pages, their heads and their markup**:
+  - `DataPage::policy` adds sources to the Content Security Policy for one page, and says who may frame it (#1592).
+  - `<bails:head-items/>` says where a template has its head items, or a named place for some of them (#1579); `needs`
+    of an `Asset` or a `HeadItem` names what is written before it (#1578).
+  - An Ajax answer changes a `<meta>` of the page and swaps a style sheet named with `HeadItem::named` (#1606).
+  - Templates of XML, such as a feed or a site map, and resources that answer with them (#1591).
+  - A resource that says the hash of its content, with `Resource::content_hash`, has it in its URL, and browsers keep
+    it for a year (#1576).
+  - `Transformed` rewrites the markup its body rendered (#1590), and `AppBuilder::configure_listener` hides or
+    disables any component of the application (#1589).
+  - `col_attributes` gives the attributes of a table column's `<col>` (#1597).
+- **Components near the one whose event runs** (#1748): `cx.add_child("confirm")`, `cx.add_beside("error")` and
+  `cx.around("form")` name its child, one beside it, and the one around it whose child `form` it is in, as a part of a
+  widget reaches the widget; `ComponentPath::around` gives the last of a path.
+- **The client**: a page's scripts hear that an Ajax call waits, on `/ajax/call/queued`, or never goes, on
+  `/ajax/call/dropped` with the reason (#1608); a call whose element left the page while it waited is not sent
+  (#1607); and a script that the network lost is asked for again (#1713).
+- **`bails-test`**: `Tester::session` and `change_session` read and change the session's data, also before a page
+  starts (#1610). `Tester::state`, `assert_component` and `component_tree` give the page's state, the type of a
+  component and the tree of them all (#1599).
+- `bails-macros` compiles in an application that does not happen to turn on the feature `clone-impls` of `syn`
+  (#1587).
+- A handler that updates a closed dialog and, by its handle, a component inside it no longer fails (#1714).
+- **Antilia Widgets**, new:
+  - the rich text editor takes colors, picture types and file formats of the application's own (#1225);
+  - `infinite_list::remove_entry` takes one entry out, and a push those whose rows are gone (#1523);
+  - `DesktopState::close` and `DesktopAt::close` close a window from a handler (#1526);
+  - a wizard's own button keeps the step's input with `keep_input`, or takes one field of it with `take_input`
+    (#1527);
+  - `Breadcrumb::structured_data` writes the trail for search engines, as a `BreadcrumbList` of schema.org (#1530);
+  - `Range` takes a `DateTime<Utc>`, and a `ZonedDatePicker` writes its bounds and tells its errors on its zone's
+    clock (#1543, #1552);
+  - the date and time pickers, the search box, the code editor and the box of the chips follow their validators: they
+    offer what is allowed and stop at the longest text (#1521, #1522, #1551).
+- **Antilia Widgets**, corrected:
+  - in the dialog of a CRUD panel, the hooks, behaviors, visibility and handlers of the fields take effect (#1520,
+    #1534);
+  - a wizard's Previous and First keep no password, nor input longer than its field takes (#1542);
+  - the wizard and the desktop ask `configure` of their steps and windows (#1622);
+  - the panel of a closed tab leaves the page, without a placeholder in its place (#1525);
+  - notifications work on a page that has no state (#1529);
+  - a file attached to a Markdown text is a file again as the text loads (#1229);
+  - a column dragged by its header moves under a copy of the header, not the browser's box of a link (#1559).
 - **Security**: the database crates are on `sqlx` 0.9, which takes the patched `libsqlite3-sys` (RUSTSEC-2026-0459) and `rsa`
   (RUSTSEC-2023-0071) (#1686). `bails-sqlx` and `bails-crudifier` need **Rust 1.94** for it, and so do the applications
   Crudifier writes and `antilia-widgets` with its feature `sqlx`; the other crates stay at their versions, 1.88 for
@@ -133,7 +249,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - The example `moved` (#35): a Wicket application of our own, what `cargo bails-convert` wrote of it, and the Bails
   application it became, with the same tests; the guide says what that took and what the skeletons leave open.
 - The showcase's page of panels has a `Border`: a titled box around markup of the page, which its title folds (#1754).
-- **Crudifier** reads MySQL and MariaDB (#1253) and SQLite (#1252) besides PostgreSQL.
+- **Crudifier** reads MySQL and MariaDB (#1253) and SQLite (#1252) besides PostgreSQL. An edit leaves the values a form
+  cannot show as they are: MySQL's zero dates, its times beyond a day and the empty value of an enum (#1532, #1544); and
+  SQLite's that are not of their column's type show as they are stored (#1568).
 - **Crudifier**, security: a user who may not read a table no longer sees what names its rows, such as a customer's
   name, through the references of the tables they may read (#1659): not in the lists, their filters and facets, the
   forms and their search, nor the page of a row's details; they see the key instead. An application generated before
@@ -242,10 +360,7 @@ JavaScript. Rust 1.88 or later (edition 2024). Licensed under the Apache License
   `MarkdownPreview::following` and the target of `ThemeChoice` and `LookChoice` (#1377). `cx.add_inside`, `cx.call_on`
   and `cx.call_on_inside` add a component inside another and call a function of the page's script with the id of a
   component's element; `RenderContext::path_of`, `path_near`, `id_of` and `element_id` find them while a component
-  renders. Paths and ids work everywhere as before. `cx.add_child("confirm")`, `cx.add_beside("error")` and
-  `cx.around("form")` name a component by where the one whose event runs is: its child, one beside it, and the one around
-  it whose child `form` it is in, as a part of a widget reaches the widget (#1748); `ComponentPath::around` gives the last
-  of a path.
+  renders. Paths and ids work everywhere as before.
 - **Component visitor** (#1378): `cx.visit_children(&handle, |found, visit| …)` visits the components below one, as
   Wicket's `visitChildren`, once the handler is done: the visitor tells them by type (`found.is::<AddressPanel>()`), by
   handle or as the fields of a form, whether the page shows them and they take events, and adds, focuses or calls a
