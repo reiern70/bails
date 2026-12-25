@@ -26,8 +26,8 @@ use bails::asset::Asset;
 use bails::component::{child_ids_of, child_of, for_each_child_of};
 use bails::lifecycle::{Rendered, Resolved};
 use bails::{
-    App, AppBuilder, Args, Child, Children, Component, ComponentExt, Container, DataPage, Error, ErrorKind, Head,
-    Label, Link, ListView, Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, SessionEndGuard, Text,
+    App, AppBuilder, Args, Child, Children, Component, ComponentExt, Container, DataPage, Error, ErrorKind, Handle,
+    Head, Label, Link, ListView, Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, SessionEndGuard, Text,
     Texts, WithChildren, template,
 };
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,12 @@ pub static STYLE: Asset = Asset::new(
     "text/css; charset=utf-8",
     include_bytes!("page.css"),
 );
+
+/// The sections of the page, which a click updates.
+const THIS_REQUEST: Handle = Handle::new();
+const SESSIONS: Handle = Handle::new();
+const PAGES: Handle = Handle::new();
+const REQUESTS: Handle = Handle::new();
 
 /// The user the page signs in.
 pub const USER: &str = "Ana";
@@ -124,7 +130,7 @@ impl DataPage for LifecyclePage {
                     // Answered by Ajax with what was heard of the click, and what the journal counted since.
                     click: Link::new(|page: &mut View, cx| {
                         page.clicks += 1;
-                        for section in ["page:this_request", "page:sessions", "page:pages", "page:requests"] {
+                        for section in [&THIS_REQUEST, &SESSIONS, &PAGES, &REQUESTS] {
                             cx.add(section);
                         }
                     }),
@@ -132,7 +138,7 @@ impl DataPage for LifecyclePage {
                     // The journal's page listener refuses its events before they reach this handler.
                     refused: Link::new(|page: &mut View, _cx| page.clicks += 1000),
                 })
-                .with_markup_id(),
+                .handle(THIS_REQUEST),
                 sessions: Container::new(page::Sessions {
                     live: Label::text("sessions-live", |page: &View| {
                         Args::new().with("count", counts(page).sessions.live())
@@ -159,7 +165,7 @@ impl DataPage for LifecyclePage {
                     sign_out: Link::new(|_page: &mut View, cx| cx.end_session())
                         .visible_when(|page: &View| page.data().user.is_some()),
                 })
-                .with_markup_id(),
+                .handle(SESSIONS),
                 pages: Container::new(page::Pages {
                     made: Label::new(|page: &View| counts(page).pages.made),
                     shown_again: Label::new(|page: &View| counts(page).pages.shown_again),
@@ -169,7 +175,7 @@ impl DataPage for LifecyclePage {
                     saved: Label::new(|page: &View| counts(page).pages.saved),
                     expired: Label::new(|page: &View| counts(page).pages.expired),
                 })
-                .with_markup_id(),
+                .handle(PAGES),
                 requests: Container::new(page::Requests {
                     answered: Label::text("answered", |page: &View| {
                         Args::new().with("count", counts(page).answered)
@@ -206,7 +212,7 @@ impl DataPage for LifecyclePage {
                         },
                     ),
                 })
-                .with_markup_id(),
+                .handle(REQUESTS),
             })
             .with_markup_id(),
         })

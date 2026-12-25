@@ -456,7 +456,7 @@ where
         let mut path = cx.path().clone();
         path.pop();
         path.pop();
-        Box::pin(std::future::ready(self.list.handle(event, path.as_str(), state, cx)))
+        Box::pin(std::future::ready(self.list.handle(event, &path, state, cx)))
     }
 }
 
@@ -769,7 +769,7 @@ where
         Ok(())
     }
 
-    fn handle(&self, event: &Event, path: &str, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+    fn handle(&self, event: &Event, path: &ComponentPath, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
         let (action, key) = requested(event)?.ok_or_else(|| {
             Error::new(
                 ErrorKind::NotFound,
@@ -799,7 +799,7 @@ where
                 self.state_mut(state)?.table_mut().set_page(page);
             }
             if adds {
-                add_after(cx, path, ENTRIES_SEGMENT, ADDED_CALL);
+                add_after(cx, path.as_str(), ENTRIES_SEGMENT, ADDED_CALL);
             } else {
                 cx.add(path);
             }
@@ -861,7 +861,7 @@ where
                 format!("the infinite list at `{}` takes no pushes to another topic", cx.path()),
             ));
         };
-        let path = cx.path().as_str().to_owned();
+        let path = cx.path().clone();
         match push {
             RowsPush::Changed(keys) => {
                 let data = (self.rows)(state);
@@ -994,7 +994,7 @@ where
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
-        let path = cx.path().as_str().to_owned();
+        let path = cx.path().clone();
         let handled = match &self.pushed {
             Some(topic) if event.name() == PUSH_EVENT => self.on_push(event, topic, state, cx),
             _ if event.name() == TIMER_EVENT && self.poll.is_some() => {
