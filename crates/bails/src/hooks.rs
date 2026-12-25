@@ -272,16 +272,9 @@ fn row_path(widget: &ComponentPath, key: &str) -> Result<ComponentPath> {
         })
 }
 
-/// The paths of the components of `root`, built with `state`, that carry each of `handles` (#1373), in their order.
-/// The whole tree is walked, [deaf](Component::is_deaf) components too.
-pub(crate) fn carriers<S>(root: &dyn Component<S>, state: &S, handles: &[Handle]) -> Result<Vec<Vec<ComponentPath>>> {
-    let mut found = vec![Vec::new(); handles.len()];
-    let mut path = ComponentPath::root();
-    find_carriers(root, Markup::empty(), state, &mut path, handles, false, &mut found)?;
-    Ok(found)
-}
-
-/// The paths of the components of `root`, built with `state`, that carry `handle` (#1373): see [`carriers`].
+/// The paths of the components of `root`, built with `state`, that carry `handle` (#1373), in their order.
+/// The tree is walked, [deaf](Component::is_deaf) components too, but for the
+/// [handleless](Component::is_handleless) ones (#1747).
 pub(crate) fn carriers_of<S>(root: &dyn Component<S>, state: &S, handle: Handle) -> Result<Vec<ComponentPath>> {
     carriers_within(root, Markup::empty(), &ComponentPath::root(), state, handle)
 }
@@ -294,53 +287,108 @@ pub(crate) fn carriers_within<S>(
     state: &S,
     handle: Handle,
 ) -> Result<Vec<ComponentPath>> {
-    let mut found = [Vec::new()];
-    find_carriers(
-        component,
-        markup,
-        state,
-        &mut path.clone(),
-        &[handle],
-        false,
-        &mut found,
-    )?;
-    let [found] = found;
+    let mut found = Vec::new();
+    find_carriers(component, markup, state, &mut path.clone(), handle, false, &mut found)?;
     Ok(found)
 }
 
 /// As [`carriers_of`], those that components hold back while they are closed too, as those in a closed dialog (#1714).
 pub(crate) fn closed_carriers_of<S>(root: &dyn Component<S>, state: &S, handle: Handle) -> Result<Vec<ComponentPath>> {
-    let mut found = [Vec::new()];
+    let mut found = Vec::new();
     let mut path = ComponentPath::root();
-    find_carriers(root, Markup::empty(), state, &mut path, &[handle], true, &mut found)?;
-    let [found] = found;
+    find_carriers(root, Markup::empty(), state, &mut path, handle, true, &mut found)?;
     Ok(found)
 }
 
-/// Adds to `found`, for each of `handles`, the paths of `component`, at `path`, and of those inside it, that carry it;
-/// with `closed`, of those it holds back while it is closed too.
+/// The paths of the components of `root`, built with `state`, that carry `handle` nearest to `sender` (#1747): those
+/// [`Handle::nearest`] takes among [`carriers_of`], none when nothing carries it. They are looked for from `sender`
+/// outwards, so that a row that carries it is found without the other rows of its list.
+pub(crate) fn nearest_carriers<S>(
+    root: &dyn Component<S>,
+    state: &S,
+    handle: Handle,
+    sender: &ComponentPath,
+) -> Result<Vec<ComponentPath>> {
+    let toward: Vec<&str> = sender.segments().collect();
+    let mut found = Vec::new();
+    let mut path = ComponentPath::root();
+    find_nearest(root, Markup::empty(), state, &mut path, &toward, handle, &mut found)?;
+    Ok(found)
+}
+
+/// Adds to `found` the paths of `component`, at `path`, and of those inside it, that carry `handle` nearest to the
+/// component at `toward` below it: those inside its child on the way there, or else all the others.
+fn find_nearest<S>(
+    component: &dyn Component<S>,
+    markup: &Markup,
+    state: &S,
+    path: &mut ComponentPath,
+    toward: &[&str],
+    handle: Handle,
+    found: &mut Vec<ComponentPath>,
+) -> Result<()> {
+    if component.is_handleless() {
+        return Ok(());
+    }
+    let Some((next, rest)) = toward.split_first() else {
+        return find_carriers(component, markup, state, path, handle, false, found);
+    };
+    let child = crate::configure::asking(markup, path.as_str(), || component.child(markup, state, next));
+    let searched = child.is_some();
+    if let Some(child) = child {
+        within(path, next, |path| {
+            find_nearest(child.component(), child.markup(), state, path, rest, handle, found)
+        })?;
+        if !found.is_empty() {
+            return Ok(());
+        }
+    }
+    if component.carries(handle) {
+        found.push(path.clone());
+    }
+    let _asked = crate::configure::mark(markup, path.as_str());
+    component.for_each_child(markup, state, &mut |id, child| {
+        if searched && id == *next {
+            return Ok(());
+        }
+        within(path, id, |path| {
+            find_carriers(child.component(), child.markup(), state, path, handle, false, found)
+        })
+    })
+}
+
+/// Runs `f` with `path` at its child `id`, and brings it back.
+fn within(path: &mut ComponentPath, id: &str, f: impl FnOnce(&mut ComponentPath) -> Result<()>) -> Result<()> {
+    let len = path.as_str().len();
+    path.push(id)
+        .map_err(|error| crate::Error::internal("a child's id makes no path", error))?;
+    let walked = f(path);
+    path.truncate(len);
+    walked
+}
+
+/// Adds to `found` the paths of `component`, at `path`, and of those inside it, that carry `handle`; with `closed`, of
+/// those it holds back while it is closed too.
 fn find_carriers<S>(
     component: &dyn Component<S>,
     markup: &Markup,
     state: &S,
     path: &mut ComponentPath,
-    handles: &[Handle],
+    handle: Handle,
     closed: bool,
-    found: &mut [Vec<ComponentPath>],
+    found: &mut Vec<ComponentPath>,
 ) -> Result<()> {
-    for (handle, paths) in handles.iter().zip(found.iter_mut()) {
-        if component.carries(*handle) {
-            paths.push(path.clone());
-        }
+    if component.is_handleless() {
+        return Ok(());
+    }
+    if component.carries(handle) {
+        found.push(path.clone());
     }
     let _asked = crate::configure::mark(markup, path.as_str());
     let mut visit = |id: &str, child: Child<'_, S>| {
-        let len = path.as_str().len();
-        path.push(id)
-            .map_err(|error| crate::Error::internal("a child's id makes no path", error))?;
-        let walked = find_carriers(child.component(), child.markup(), state, path, handles, closed, found);
-        path.truncate(len);
-        walked
+        within(path, id, |path| {
+            find_carriers(child.component(), child.markup(), state, path, handle, closed, found)
+        })
     };
     component.for_each_child(markup, state, &mut visit)?;
     if closed {

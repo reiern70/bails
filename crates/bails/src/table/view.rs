@@ -87,6 +87,14 @@ where
         <C as Children<S>>::all_loadless()
     }
 
+    fn handleless() -> bool {
+        <C as Children<S>>::all_handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <C as Children<S>>::all_handleless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a DataView")?;
         let rows = (self.rows)(state).rows();
@@ -207,6 +215,14 @@ where
         <T as Children<S>>::all_loadless()
     }
 
+    fn handleless() -> bool {
+        <T as Children<S>>::all_handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <T as Children<S>>::all_handleless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a GridView")?;
         let rows = (self.rows)(state).rows();
@@ -273,6 +289,14 @@ where
 
     fn is_loadless(&self) -> bool {
         <C as Children<S>>::all_loadless()
+    }
+
+    fn handleless() -> bool {
+        <C as Children<S>>::all_handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <C as Children<S>>::all_handleless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {

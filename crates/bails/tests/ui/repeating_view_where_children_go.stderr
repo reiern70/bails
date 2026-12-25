@@ -10,7 +10,7 @@ error[E0277]: the trait bound `RepeatingView<()>: WithChildren` is not satisfied
              Border<V, C, B>
              CheckGroup<L, C, K, W>
              DataView<S, R, B>
-             Decorated<S, C, PRESENCE>
+             Decorated<S, C, PRESENCE, HANDLED>
              GridCells<C>
              GridView<S, R, W, B>
              InState<C>

@@ -157,6 +157,14 @@ where
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a Label")?;
         if self.links
@@ -292,6 +300,14 @@ where
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a TrustedLabel")?;
         let html = self.model.get(state);
@@ -348,6 +364,14 @@ impl<S, C: Children<S>> Component<S> for Container<C> {
 
     fn is_loadless(&self) -> bool {
         <C as Children<S>>::all_loadless()
+    }
+
+    fn handleless() -> bool {
+        <C as Children<S>>::all_handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <C as Children<S>>::all_handleless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
@@ -445,6 +469,14 @@ where
 
     fn is_loadless(&self) -> bool {
         <C as Children<S>>::all_loadless()
+    }
+
+    fn handleless() -> bool {
+        <C as Children<S>>::all_handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <C as Children<S>>::all_handleless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
@@ -697,6 +729,14 @@ impl<S, C: Children<S>> Component<S> for PageLink<S, C> {
         <C as Children<S>>::all_loadless()
     }
 
+    fn handleless() -> bool {
+        <C as Children<S>>::all_handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <C as Children<S>>::all_handleless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         // In XML any element may have the link, as the `<link>` of an Atom feed (#1591).
         if !cx.is_xml() && !markup.element().is_some_and(|element| element.is("a")) {
@@ -802,6 +842,14 @@ where
 
     fn is_loadless(&self) -> bool {
         <C as Children<S>>::all_loadless()
+    }
+
+    fn handleless() -> bool {
+        <C as Children<S>>::all_handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <C as Children<S>>::all_handleless()
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
@@ -1236,7 +1284,7 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// Carries `handle` (#1373), so a handler can [add](crate::EventContext::add) or
     /// [focus](crate::EventContext::focus) it without its path, and [writes its markup id](Self::with_markup_id). See
     /// [`Handle`](crate::Handle).
-    fn handle(self, handle: crate::Handle) -> Decorated<S, Self> {
+    fn handle(self, handle: crate::Handle) -> Decorated<S, Self, false, true> {
         Decorated::new(self).handle(handle)
     }
 
@@ -2061,7 +2109,11 @@ impl<S, C: Component<S>> ComponentExt<S> for C {}
 /// [`on_remove`](ComponentExt::on_remove), [`on_readded`](ComponentExt::on_readded)) or a [`Behavior`], which may hear
 /// its removal: they give it as `true`. One without them, around a component of a [deaf](Component::deaf) type, is of a deaf type too (#842), so a list of such
 /// rows is not walked for the presence hooks.
-pub struct Decorated<S, C, const PRESENCE: bool = false> {
+///
+/// `HANDLED` says whether it carries a [handle](ComponentExt::handle), which gives it as `true`. One without, around a
+/// component of a [handleless](Component::handleless) type, is of a handleless type too (#1747), so a list of such rows
+/// is not walked to find the components that carry one.
+pub struct Decorated<S, C, const PRESENCE: bool = false, const HANDLED: bool = false> {
     inner: C,
     own: Decorations<S>,
 }
@@ -2284,9 +2336,9 @@ impl<S, C> Decorated<S, C> {
     }
 }
 
-impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
+impl<S, C, const PRESENCE: bool, const HANDLED: bool> Decorated<S, C, PRESENCE, HANDLED> {
     /// The same, with presence hooks (#842).
-    fn heard(self) -> Decorated<S, C, true> {
+    fn heard(self) -> Decorated<S, C, true, HANDLED> {
         Decorated {
             inner: self.inner,
             own: self.own,
@@ -2340,21 +2392,27 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     pub fn on_initialize(
         self,
         hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static,
-    ) -> Decorated<S, C, true> {
+    ) -> Decorated<S, C, true, HANDLED> {
         let mut heard = self.heard();
         heard.own.presences.push((Presence::Initialized, Box::new(hook)));
         heard
     }
 
     /// Runs `hook` when it is removed, after those given before: see [`ComponentExt::on_remove`].
-    pub fn on_remove(self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Decorated<S, C, true> {
+    pub fn on_remove(
+        self,
+        hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static,
+    ) -> Decorated<S, C, true, HANDLED> {
         let mut heard = self.heard();
         heard.own.presences.push((Presence::Removed, Box::new(hook)));
         heard
     }
 
     /// Runs `hook` when it is readded, after those given before: see [`ComponentExt::on_readded`].
-    pub fn on_readded(self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Decorated<S, C, true> {
+    pub fn on_readded(
+        self,
+        hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static,
+    ) -> Decorated<S, C, true, HANDLED> {
         let mut heard = self.heard();
         heard.own.presences.push((Presence::Readded, Box::new(hook)));
         heard
@@ -2371,7 +2429,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     /// # Panics
     ///
     /// As [`ComponentExt::with_behavior`].
-    pub fn with_behavior<B: Behavior<S> + 'static>(self, behavior: B) -> Decorated<S, C, true> {
+    pub fn with_behavior<B: Behavior<S> + 'static>(self, behavior: B) -> Decorated<S, C, true, HANDLED> {
         let mut heard = self.heard();
         let events = behavior.events();
         let events = if events.trim().is_empty() {
@@ -2432,9 +2490,13 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     }
 
     /// Carries `handle`, besides those it carried: see [`ComponentExt::handle`].
-    pub fn handle(mut self, handle: crate::Handle) -> Self {
-        self.own.handles.push(handle);
-        self.with_markup_id()
+    pub fn handle(self, handle: crate::Handle) -> Decorated<S, C, PRESENCE, true> {
+        let mut handled = Decorated {
+            inner: self.inner,
+            own: self.own,
+        };
+        handled.own.handles.push(handle);
+        handled.with_markup_id()
     }
 
     /// Writes its markup id on its element: see [`ComponentExt::with_markup_id`].
@@ -3211,7 +3273,9 @@ impl<S> Decorations<S> {
     }
 }
 
-impl<S, C: WithChildren, const PRESENCE: bool> WithChildren for Decorated<S, C, PRESENCE> {
+impl<S, C: WithChildren, const PRESENCE: bool, const HANDLED: bool> WithChildren
+    for Decorated<S, C, PRESENCE, HANDLED>
+{
     type Children = C::Children;
 }
 
@@ -3597,7 +3661,9 @@ impl<S: Send> Decorations<S> {
     }
 }
 
-impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<S, C, PRESENCE> {
+impl<S: Send, C: Component<S>, const PRESENCE: bool, const HANDLED: bool> Component<S>
+    for Decorated<S, C, PRESENCE, HANDLED>
+{
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         self.own.render(&self.inner, markup, state, cx)
     }
@@ -3658,6 +3724,14 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
 
     fn is_loadless(&self) -> bool {
         self.own.loaders.is_empty() && self.inner.is_loadless()
+    }
+
+    fn handleless() -> bool {
+        !HANDLED && C::handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        self.own.handles.is_empty() && self.inner.is_handleless()
     }
 
     fn presence(&self, state: &S, presence: Presence, cx: &mut HookContext<'_>) {

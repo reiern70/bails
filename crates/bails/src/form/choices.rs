@@ -160,6 +160,14 @@ where
         true
     }
 
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let choices = self.choices.get(state);
         let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
@@ -383,6 +391,14 @@ where
     }
 
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 

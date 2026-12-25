@@ -1189,6 +1189,9 @@ pub(crate) trait PagePanels: Sync {
     /// it. The page is walked once for each handle.
     fn carriers(&self, handle: Handle) -> Result<Arc<[ComponentPath]>>;
 
+    /// The paths of those of [`carriers`](Self::carriers) nearest to `sender`, looked for from there outwards (#1747).
+    fn carriers_near(&self, handle: Handle, sender: &ComponentPath) -> Result<Arc<[ComponentPath]>>;
+
     /// As [`carriers`](Self::carriers), the components held back by a closed one too (#1714); walked at each call.
     fn closed_carriers(&self, handle: Handle) -> Result<Vec<ComponentPath>>;
 
@@ -1251,6 +1254,9 @@ fn id_of(markup: &Markup, path: &str) -> String {
     )
 }
 
+/// The components that carry a handle nearest to the one that asked for it.
+type NearestCarriers = HashMap<(Handle, ComponentPath), Arc<[ComponentPath]>>;
+
 /// The feedback panels of the page at `root`, built with `state`.
 pub(crate) struct Panels<'a, S> {
     root: &'a dyn Component<S>,
@@ -1261,6 +1267,8 @@ pub(crate) struct Panels<'a, S> {
     rendered: Option<Rendered<'a>>,
     /// The components that carry the handles asked for so far.
     carriers: Mutex<HashMap<Handle, Arc<[ComponentPath]>>>,
+    /// Those nearest to a component that asked for them.
+    nearest: Mutex<NearestCarriers>,
 }
 
 impl<'a, S: Sync> Panels<'a, S> {
@@ -1271,6 +1279,7 @@ impl<'a, S: Sync> Panels<'a, S> {
             look,
             rendered: None,
             carriers: Mutex::default(),
+            nearest: Mutex::default(),
         }
     }
 
@@ -1489,6 +1498,18 @@ impl<S: Sync> PagePanels for Panels<'_, S> {
         Ok(found)
     }
 
+    fn carriers_near(&self, handle: Handle, sender: &ComponentPath) -> Result<Arc<[ComponentPath]>> {
+        let known = || self.nearest.lock().unwrap_or_else(PoisonError::into_inner);
+        let asked = (handle, sender.clone());
+        if let Some(found) = known().get(&asked) {
+            return Ok(found.clone());
+        }
+        let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
+        let found: Arc<[ComponentPath]> = crate::hooks::nearest_carriers(self.root, self.state, handle, sender)?.into();
+        known().insert(asked, found.clone());
+        Ok(found)
+    }
+
     fn closed_carriers(&self, handle: Handle) -> Result<Vec<ComponentPath>> {
         let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
         crate::hooks::closed_carriers_of(self.root, self.state, handle)
@@ -1515,6 +1536,14 @@ impl<S> Component<S> for FeedbackPanel {
     }
 
     fn is_loadless(&self) -> bool {
+        true
+    }
+
+    fn handleless() -> bool {
+        true
+    }
+
+    fn is_handleless(&self) -> bool {
         true
     }
 

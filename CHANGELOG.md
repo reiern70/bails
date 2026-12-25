@@ -97,6 +97,13 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and
   `TableRows::load_for_event` answers it for a data table, so a sort or a search reads the rows once. Components that
   load nothing are no longer walked for loaders.
+- **Breaking: a component is found by its handle without the rows of the page's lists (#1747)**: it is looked for from
+  the component whose event runs outwards, and a list whose rows are of types that carry no handle
+  (`Component::handleless`) builds none of them. So `.handle(…)` gives a component of another type, as `on_remove` does,
+  `Decorated<S, C, PRESENCE, true>`. To do, where that does not compile: name that type where a function gives a
+  `Decorated` with a handle, and in place of `if own { label.handle(OWN) } else { label }` box both, or end each branch
+  with what takes the component. A component of your own that holds others may say `handleless` and `is_handleless`, as
+  `loadless`; without them it is walked as before.
 - **`FileBacking` costs far less** (#1679): it keeps the versions of a page in one file, not one file each, so small
   pages take about a tenth of the CPU for a write, and a third of the disk. It writes the files of an older version anew when
   it opens; going back to 0.1.0 does not find the pages written since. `Queued` no longer writes a version forgotten

@@ -104,7 +104,11 @@ impl Page for AnswerPage {
             shelf: Container::new(answer_view::Shelf {
                 books: board.books.iter().fold(RepeatingView::new(), |books, book| {
                     let label = Label::new(Constant(book.clone())).with_markup_id();
-                    books.child(book.clone(), if book == "gamma" { label.handle(gamma) } else { label })
+                    if book == "gamma" {
+                        books.child(book.clone(), label.handle(gamma))
+                    } else {
+                        books.child(book.clone(), label)
+                    }
                 }),
             })
             .handle(shelf),

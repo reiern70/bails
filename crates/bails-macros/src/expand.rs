@@ -1464,6 +1464,8 @@ fn level(
     let mut are_deaf = Vec::new();
     // And of a loadless one (#1655).
     let mut loadless = Vec::new();
+    // And of a handleless one (#1747).
+    let mut handleless = Vec::new();
     let mut extra_generics = Vec::new();
     let mut module_items = Vec::new();
     if let Some(layout) = layout {
@@ -1474,6 +1476,7 @@ fn level(
         deaf.push(quote!(<#generic as ::bails::Children<__S>>::all_deaf()));
         are_deaf.push(quote!(<#generic as ::bails::Children<__S>>::are_deaf(&self.layout)));
         loadless.push(quote!(<#generic as ::bails::Children<__S>>::all_loadless()));
+        handleless.push(quote!(<#generic as ::bails::Children<__S>>::all_handleless()));
     }
     let own = usize::from(layout.is_some());
 
@@ -1538,6 +1541,7 @@ fn level(
         deaf.push(quote!(<#generic as ::bails::Component<__S>>::deaf()));
         are_deaf.push(quote!(<#generic as ::bails::Component<__S>>::is_deaf(&self.#field)));
         loadless.push(quote!(<#generic as ::bails::Component<__S>>::loadless()));
+        handleless.push(quote!(<#generic as ::bails::Component<__S>>::handleless()));
         ids.push(&child.id);
         fields.push((field, generic));
     }
@@ -1584,6 +1588,10 @@ fn level(
 
             fn all_loadless() -> bool {
                 true #(&& #loadless)*
+            }
+
+            fn all_handleless() -> bool {
+                true #(&& #handleless)*
             }
         }
     });
