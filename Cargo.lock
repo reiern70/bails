@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "account"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "axum",
@@ -265,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "album"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "axum",
@@ -323,7 +323,7 @@ dependencies = [
 
 [[package]]
 name = "antilia-widgets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ammonia",
  "bails",
@@ -638,7 +638,7 @@ dependencies = [
 
 [[package]]
 name = "bails"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails-macros",
  "bails-template",
@@ -691,7 +691,7 @@ dependencies = [
 
 [[package]]
 name = "bails-actix"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "actix-http",
  "actix-service",
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "bails-axum"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "bails",
@@ -745,7 +745,7 @@ dependencies = [
 
 [[package]]
 name = "bails-browser-tests"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "account",
  "album",
@@ -781,7 +781,7 @@ dependencies = [
 
 [[package]]
 name = "bails-convert"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "bails",
@@ -794,7 +794,7 @@ dependencies = [
 
 [[package]]
 name = "bails-crudifier"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libsqlite3-sys",
  "percent-encoding",
@@ -809,7 +809,7 @@ dependencies = [
 
 [[package]]
 name = "bails-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails-template",
  "proc-macro2",
@@ -819,7 +819,7 @@ dependencies = [
 
 [[package]]
 name = "bails-poem"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails",
  "bytes",
@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "bails-redis"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails",
  "bails-test",
@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "bails-rocket"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails",
  "bytes",
@@ -882,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "bails-salvo"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails",
  "bytes",
@@ -906,7 +906,7 @@ dependencies = [
 
 [[package]]
 name = "bails-site"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "account",
  "album",
@@ -944,7 +944,7 @@ dependencies = [
 
 [[package]]
 name = "bails-sqlx"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails",
  "bails-test",
@@ -963,11 +963,11 @@ dependencies = [
 
 [[package]]
 name = "bails-template"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "bails-test"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails",
  "brotli",
@@ -1138,7 +1138,7 @@ dependencies = [
 
 [[package]]
 name = "booking"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "axum",
@@ -1415,7 +1415,7 @@ dependencies = [
 
 [[package]]
 name = "claims"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "axum",
@@ -1495,7 +1495,7 @@ dependencies = [
 
 [[package]]
 name = "contacts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "axum",
@@ -1572,7 +1572,7 @@ dependencies = [
 
 [[package]]
 name = "counter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "axum",
@@ -1588,7 +1588,7 @@ dependencies = [
 
 [[package]]
 name = "coupons"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "axum",
@@ -2106,7 +2106,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "favicon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "http-body-util",
@@ -2251,7 +2251,7 @@ dependencies = [
 
 [[package]]
 name = "frameworks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "bails",
@@ -2442,7 +2442,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "guestbook"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "axum",
@@ -2458,7 +2458,7 @@ dependencies = [
 
 [[package]]
 name = "guide"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "axum",
@@ -3543,7 +3543,7 @@ dependencies = [
 
 [[package]]
 name = "lifecycle"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "axum",
@@ -3725,7 +3725,7 @@ dependencies = [
 
 [[package]]
 name = "moved"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "bails",
@@ -3814,7 +3814,7 @@ dependencies = [
 
 [[package]]
 name = "notes"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "axum",
@@ -4154,7 +4154,7 @@ dependencies = [
 
 [[package]]
 name = "people"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "axum",
@@ -4311,7 +4311,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plain-hyper"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails",
  "bytes",
@@ -5406,7 +5406,7 @@ dependencies = [
 
 [[package]]
 name = "serverless-lambda"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails",
  "bytes",
@@ -5424,7 +5424,7 @@ dependencies = [
 
 [[package]]
 name = "serverless-workers"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails",
  "bytes",
@@ -5504,7 +5504,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "showcase"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "axum",
@@ -5570,7 +5570,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "site-bar"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "bails",
@@ -5984,7 +5984,7 @@ checksum = "876fef147edbcbddc8ac5cbbba92c7b86519e314e86638596c09673b2ed01e7f"
 
 [[package]]
 name = "tasks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "axum",
@@ -6072,7 +6072,7 @@ dependencies = [
 
 [[package]]
 name = "themes"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "antilia-widgets",
  "axum",
@@ -7325,7 +7325,7 @@ dependencies = [
 
 [[package]]
 name = "workshop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "bails",

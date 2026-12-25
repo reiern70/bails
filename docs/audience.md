@@ -53,7 +53,7 @@ its issue. The first version, built in the milestone
   [Moving a Wicket application to Bails](migrating-from-wicket.md), [Bails and Apache Wicket](comparison.md),
   [Layouts](layouts.md), [Reusing components](reusing-components.md),
   [the CRUD panel](crud.md), [the Ajax protocol](ajax-protocol.md), [the benchmarks](benchmarks.md) and the
-  [examples](../examples/), each with its tests; one release, 0.1.0, and its [changelog](../CHANGELOG.md).
+  [examples](../examples/), each with its tests; two releases, 0.1.0 and 0.2.0, and their [changelog](../CHANGELOG.md).
 
 Each point gets its answer in #33: [Bails and Apache Wicket](comparison.md) for Wicket; the
 release notes, the CHANGELOG and a release rhythm for trust.

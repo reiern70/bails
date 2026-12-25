@@ -59,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "antilia-widgets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails",
  "base64 0.23.1",
@@ -165,7 +165,7 @@ dependencies = [
 
 [[package]]
 name = "bails"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails-macros",
  "bails-template",
@@ -214,7 +214,7 @@ dependencies = [
 
 [[package]]
 name = "bails-axum"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "bails",
@@ -227,7 +227,7 @@ dependencies = [
 
 [[package]]
 name = "bails-crudifier"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "percent-encoding",
  "serde",
@@ -240,7 +240,7 @@ dependencies = [
 
 [[package]]
 name = "bails-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails-template",
  "proc-macro2",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "bails-sqlx"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails",
  "bytes",
@@ -264,11 +264,11 @@ dependencies = [
 
 [[package]]
 name = "bails-template"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "bails-test"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bails",
  "brotli",

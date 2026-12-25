@@ -40,7 +40,7 @@ Around them:
 - **Tests**: [`bails-test`](crates/bails-test/README.md) drives an application as a browser does, without a browser.
 - **Examples**: [`examples/`](examples/), small applications to run and read, and the showcase of the widgets.
 
-The crates are on [crates.io](https://crates.io/crates/bails) at version 0.1.0, with their documentation on
+The crates are on [crates.io](https://crates.io/crates/bails) at version 0.2.0, with their documentation on
 [docs.rs](https://docs.rs/bails). A new application served by Axum, tested with the tester, starts with:
 
 ```sh
@@ -54,8 +54,8 @@ The [tutorial](docs/tutorial.md) goes on from there, from a first page to a smal
 [the guide](docs/README.md) has the rest, by where you come from. `mdbook serve --open` shows it as one site, with a
 search ([mdBook](https://rust-lang.github.io/mdBook/), 0.5.4).
 
-`main` is ahead of 0.1.0; [the changelog](CHANGELOG.md) says what is not released yet. To use it, depend on the
-repository: `bails = { git = "https://github.com/reiern70/bails" }`, and the same for each other crate of Bails.
+`main` may be ahead of the released version; [the changelog](CHANGELOG.md) says what is not released yet. To use it,
+depend on the repository: `bails = { git = "https://github.com/reiern70/bails" }`, and the same for each other crate of Bails.
 
 The examples run online: <https://bails.antiliacode.com> is the showcase of the widgets, and links the other
 examples, each at a host of its own (<https://people.bails.antiliacode.com>, …).
@@ -205,7 +205,7 @@ cargo test -p bails-browser-tests -- --ignored
 
 ## Status
 
-Bails 0.1.0, the first version, was published on crates.io on 2026-12-23. Bails is young: 0.x versions may change
+The first version of Bails, 0.1.0, was published on crates.io on 2026-12-23, and 0.2.0 is the current one. Bails is young: 0.x versions may change
 interfaces in a minor version, and [the changelog](CHANGELOG.md) says what changed. Axum is the server Bails is built
 and tested with first; [the other servers](#servers) have adapters or examples of their own.
 

@@ -232,7 +232,7 @@ impl RequestListener for ToWicketsSignIn {
 A Wicket template is most of a Bails one, and `cargo bails-convert` writes the rest:
 
 ```sh
-cargo install --git https://github.com/reiern70/bails bails-convert
+cargo install --locked bails-convert
 cargo bails-convert templates src/main/java src/main/resources                  # says what it would do
 cargo bails-convert templates src/main/java src/main/resources --out templates  # writes the new templates
 ```
