@@ -12,7 +12,7 @@ categories = ["web-programming", "database"]
 
 [features]
 # A feature per dialect; none by default, so an application builds only the driver it uses.
-sqlite = ["sqlx/sqlite"]
+sqlite = ["sqlx/sqlite", "dep:libsqlite3-sys"]
 postgres = ["sqlx/postgres"]
 # With the encryption of the password that MySQL asks for on a connection without TLS, which sqlx 0.9 has apart (#1686).
 mysql = ["sqlx/mysql", "sqlx/mysql-rsa"]
@@ -30,6 +30,8 @@ chrono = ["dep:chrono", "sqlx/chrono"]
 bails.workspace = true
 bytes.workspace = true
 chrono = { workspace = true, optional = true }
+# No code uses it: it is here for its minimum version alone, for RUSTSEC-2026-0459 (#1686).
+libsqlite3-sys = { workspace = true, optional = true }
 serde.workspace = true
 sqlx.workspace = true
 testcontainers-modules = { workspace = true, optional = true, features = ["mariadb", "mysql", "postgres"] }

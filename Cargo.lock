@@ -796,6 +796,7 @@ dependencies = [
 name = "bails-crudifier"
 version = "0.1.0"
 dependencies = [
+ "libsqlite3-sys",
  "percent-encoding",
  "serde",
  "serde_json",
@@ -950,6 +951,7 @@ dependencies = [
  "bytes",
  "chrono",
  "http 1.6.0",
+ "libsqlite3-sys",
  "serde",
  "serde_json",
  "sqlx",

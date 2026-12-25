@@ -17,7 +17,7 @@ default = ["mysql", "sqlite", "tls"]
 # The databases of MySQL and MariaDB, besides PostgreSQL's.
 mysql = ["sqlx/mysql", "sqlx/mysql-rsa"]
 # The databases of SQLite.
-sqlite = ["sqlx/sqlite"]
+sqlite = ["sqlx/sqlite", "dep:libsqlite3-sys"]
 # TLS to PostgreSQL, MySQL and MariaDB, for the URLs that require it (#1671).
 tls = ["sqlx/tls-rustls-ring-native-roots"]
 # The tests against the databases in Docker, through testcontainers; without it they need `BAILS_CRUDIFIER_PG_URL` and
@@ -25,6 +25,8 @@ tls = ["sqlx/tls-rustls-ring-native-roots"]
 containers = ["dep:testcontainers-modules"]
 
 [dependencies]
+# No code uses it: it is here for its minimum version alone, for RUSTSEC-2026-0459 (#1686).
+libsqlite3-sys = { workspace = true, optional = true }
 percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
