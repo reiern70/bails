@@ -39,13 +39,24 @@ pub enum Source {
         /// The revision, if not the default branch's last.
         rev: Option<String>,
     },
+    /// The version of this generator, on crates.io: an update moves the project to its own.
+    Release,
 }
 
+/// Bails' repository.
+pub(crate) const REPOSITORY: &str = "https://github.com/reiern70/bails";
+
 impl Default for Source {
+    /// [`Release`](Self::Release) for a generator that came from crates.io itself, else Bails' repository, at its
+    /// default branch.
     fn default() -> Self {
-        Self::Git {
-            url: "https://github.com/reiern70/bails".to_owned(),
-            rev: None,
+        if cfg!(released) {
+            Self::Release
+        } else {
+            Self::Git {
+                url: REPOSITORY.to_owned(),
+                rev: None,
+            }
         }
     }
 }
@@ -1319,6 +1330,7 @@ fn source(options: &WriteOptions, name: &str) -> String {
             Some(rev) => format!("git = {}, rev = {}", lit(url), lit(rev)),
             None => format!("git = {}", lit(url)),
         },
+        Source::Release => format!("version = {}", lit(env!("CARGO_PKG_VERSION"))),
     }
 }
 
