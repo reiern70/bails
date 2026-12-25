@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::fmt::Display;
 
-use bails::push::{DATA_FIELD, Push, TOPIC_FIELD, Topic};
+use bails::push::{DATA_FIELD, Fire, Push, TOPIC_FIELD, Topic, TopicOf};
 use bails::{Error, ErrorKind, Event, Result};
 use serde::{Deserialize, Serialize};
 
@@ -14,17 +14,19 @@ pub const MOST_PUSHED_KEYS: usize = 1000;
 const LONGEST_KEY: usize = 200;
 
 /// What a push to the topic of an [`AntiliaTable`](super::AntiliaTable) asks of it (#413), as the data that
-/// [`fire`](Self::fire) gives the topic: the table renders again, in the page's own request, from its state and the rows
+/// [`fire_of`](Self::fire_of) gives the topic: the table renders again, in the page's own request, from its state and the rows
 /// the page loads, and the browser repaints in place the rows that changed, keeping the others, the focus and the
 /// scroll. Whoever pushes names rows by their keys, never their content, which each page reads for itself.
 ///
 /// ```
 /// use antilia_widgets::table::RowsPush;
-/// use bails::push::Audience;
+/// use bails::push::TopicOf;
+///
+/// const USERS: TopicOf<RowsPush> = TopicOf::new("users");
 ///
 /// // The rows of the users 3 and 7 changed: the tables of the topic `users` that show one of them render again.
-/// let push = RowsPush::changed([3, 7]).fire("users");
-/// # let _ = (push, Audience::topic("users"));
+/// let push = RowsPush::changed([3, 7]).fire_of(USERS); // `pusher.send(USERS, push)`
+/// # let _ = push;
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -50,14 +52,32 @@ impl RowsPush {
         Self::Order(keys.into_iter().map(|key| key.to_string()).collect())
     }
 
-    /// The push that fires `topic` with it, to send to the pages of an [`Audience`](bails::push::Audience).
+    /// The push that fires `topic` with it, to send to the pages of an [`Audience`](bails::push::Audience), such as
+    /// those of the topic. The topic is a [`TopicOf`], declared once, or a [`Topic`] whose name is known only at run
+    /// time.
+    pub fn fire_of(&self, topic: impl Into<TopicOf<Self>>) -> Push {
+        let data = serde_json::to_value(self).unwrap_or_default();
+        Push {
+            fire: vec![Fire {
+                topic: topic.into().into(),
+                data,
+            }],
+            ..Push::new()
+        }
+    }
+
+    /// [`fire_of`](Self::fire_of) for a topic given as text.
     ///
     /// # Panics
     ///
     /// As [`Topic::new`], when `topic` is no topic's name: a mistake of the code.
+    #[deprecated(
+        since = "0.2.0",
+        note = "declare the topic, `const ORDERS: TopicOf<RowsPush> = TopicOf::new(\"orders\")`, and write `.fire_of(ORDERS)`; \
+                for a name known only at run time, `.fire_of(Topic::parse(name)?)`"
+    )]
     pub fn fire(&self, topic: impl Into<Cow<'static, str>>) -> Push {
-        let data = serde_json::to_value(self).unwrap_or_default();
-        Push::new().fire(Topic::new(topic).as_str().to_owned(), data)
+        self.fire_of(Topic::new(topic))
     }
 
     /// What the push event `event` asks, which the browser sent for a push that fired `topic`; `None` for another
@@ -92,6 +112,22 @@ impl RowsPush {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PEOPLE: TopicOf<RowsPush> = TopicOf::new("people");
+
+    #[test]
+    #[allow(deprecated)]
+    fn a_topic_given_as_text_is_fired_as_the_typed_one() {
+        let push = RowsPush::changed([3, 7]);
+        let typed = push.fire_of(PEOPLE);
+        assert_eq!(push.fire("people"), typed);
+        assert_eq!(push.fire_of(Topic::parse("people").unwrap()), typed);
+        assert_eq!(
+            serde_json::to_value(typed).unwrap(),
+            serde_json::json!({ "v": 1, "fire": [{ "topic": "people", "data": { "changed": ["3", "7"] } }] })
+        );
+        assert_eq!(Push::new().fire_of(PEOPLE, &push).unwrap(), push.fire_of(PEOPLE));
+    }
 
     #[test]
     fn the_data_names_the_keys_as_text() {

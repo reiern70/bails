@@ -56,7 +56,7 @@ use bails::handle::Address;
 use bails::hooks::{HookContext, KeptRow, Presence, RowHooks, RowPresence};
 use bails::markup::Node;
 use bails::path::find_each;
-use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic};
+use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic, TopicOf};
 use bails::table::last_page;
 use bails::{
     Announcement, Answer, Args, BoxFuture, Child, Component, ComponentPath, Download, EachChild, Error, ErrorKind,
@@ -1534,25 +1534,41 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     /// ```
     /// # use antilia_widgets::table::{AntiliaTable, RowsPush, TableData, TableState};
     /// # use bails::{InState, Loaded, lens};
+    /// use bails::push::TopicOf;
     /// # #[derive(Clone, serde::Serialize)] struct Order { id: u32 }
     /// # impl bails::Keyed for Order { type Key = u32; fn key(&self) -> u32 { self.id } }
     /// # struct Shown { orders: TableState }
     /// # struct Rows { orders: TableData<Order> }
     /// # type View = Loaded<Shown, Rows>;
+    ///
+    /// const ORDERS: TopicOf<RowsPush> = TopicOf::new("orders");
+    ///
     /// let table = AntiliaTable::new(InState(lens!(Shown => orders)), |page: &View| &page.data().orders)
-    ///     .pushed_rows("orders");
-    /// // Elsewhere, once the orders 4 and 9 changed: `pusher.send(Audience::topic("orders"), …)`.
-    /// let push = RowsPush::changed([4, 9]).fire("orders");
+    ///     .rows_topic(ORDERS);
+    /// // Elsewhere, once the orders 4 and 9 changed: `pusher.send(ORDERS, …)`.
+    /// let push = RowsPush::changed([4, 9]).fire_of(ORDERS);
     /// # let _: &dyn bails::Component<View> = &table;
     /// # let _ = push;
     /// ```
     ///
+    /// A [`Topic`] whose name is known only at run time is taken too.
+    pub fn rows_topic(mut self, topic: impl Into<TopicOf<RowsPush>>) -> Self {
+        self.pushed = Some(topic.into().into());
+        self
+    }
+
+    /// [`rows_topic`](Self::rows_topic) for a topic given as text.
+    ///
     /// # Panics
     ///
     /// As [`Topic::new`], when `topic` is no topic's name: a mistake of the code.
-    pub fn pushed_rows(mut self, topic: impl Into<Cow<'static, str>>) -> Self {
-        self.pushed = Some(Topic::new(topic));
-        self
+    #[deprecated(
+        since = "0.2.0",
+        note = "declare the topic, `const ORDERS: TopicOf<RowsPush> = TopicOf::new(\"orders\")`, and write `.rows_topic(ORDERS)`; \
+                for a name known only at run time, `.rows_topic(Topic::parse(name)?)`"
+    )]
+    pub fn pushed_rows(self, topic: impl Into<Cow<'static, str>>) -> Self {
+        self.rows_topic(Topic::new(topic))
     }
 
     /// The same table, whose rows hear their presence with `hooks` (#782), each by its key, at `<table>:rows:<key>`: a
@@ -1570,7 +1586,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     /// filtered as the page reads them, a request asking for at most [`MOST_ROWS_ASKED`]. When the rows it fetched
     /// count otherwise than the table's navigation, it sends [`RECOUNT_ACTION`], and the table renders again; an
     /// [infinite](Reading::infinite) one (#660) fetches its next rows as its last row comes into sight, and its state
-    /// follows them. A [push](Self::pushed_rows) gives the module the rows that changed, and [`row_again`] and
+    /// follows them. A [push](Self::rows_topic) gives the module the rows that changed, and [`row_again`] and
     /// [`rows_again`] give it rows from a handler.
     ///
     /// The module fills a placeholder in a cell's text or in its `aria-label`, `aria-description`, `title`, `alt`,
@@ -4604,6 +4620,45 @@ mod tests {
     use bails::Params;
 
     use super::*;
+
+    #[derive(Clone, serde::Serialize)]
+    struct Order {
+        id: u32,
+    }
+
+    impl bails::Keyed for Order {
+        type Key = u32;
+
+        fn key(&self) -> u32 {
+            self.id
+        }
+    }
+
+    struct Shown {
+        orders: TableState,
+    }
+
+    struct Rows {
+        orders: TableData<Order>,
+    }
+
+    type View = bails::Loaded<Shown, Rows>;
+
+    #[test]
+    #[allow(deprecated)]
+    fn a_topic_given_as_text_is_the_typed_one() {
+        const ORDERS: TopicOf<RowsPush> = TopicOf::new("orders");
+
+        let table = || {
+            AntiliaTable::new(bails::InState(bails::lens!(Shown => orders)), |page: &View| {
+                &page.data().orders
+            })
+        };
+        let topic = Some(Topic::new("orders"));
+        assert_eq!(table().pushed_rows("orders").pushed, topic);
+        assert_eq!(table().rows_topic(ORDERS).pushed, topic);
+        assert_eq!(table().rows_topic(Topic::parse("orders").unwrap()).pushed, topic);
+    }
 
     #[test]
     fn the_events_of_links_hold_their_action_and_key() {

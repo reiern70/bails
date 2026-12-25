@@ -1,4 +1,4 @@
-//! Panics (#156): a page's `init`, `load` or `build`, a handler, an `on_push` handler, a form's submit, an Ajax request
+//! Panics (#156): a page's `init`, `load` or `build`, a handler, an `on_topic` handler, a form's submit, an Ajax request
 //! listener and a resource that panic are answered with a `500`, as an internal error, by Ajax with the text the
 //! client turns into `bails:error`, and without the client with the error page; the page goes on from the state it
 //! had, the session the request changed is not kept, and what its handler pushed is not sent. Each panic is logged
@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, Once, PoisonError};
 
 use bails::form::{Button, Form, TextField};
 use bails::lens;
-use bails::push::{Audience, PUSH_EVENT, Push, TOPIC_FIELD};
+use bails::push::{PUSH_EVENT, Push, TOPIC_FIELD, TopicOf};
 use bails::state::SESSION_COOKIE;
 use bails::{
     AjaxAnswerContext, Answer, App, AppBuilder, BoxFuture, Component, ComponentExt, Container, DataPage, ErrorPage,
@@ -31,6 +31,8 @@ use serde_json::json;
 use tracing::field::{self, Field};
 use tracing::span;
 use tracing::{Event, Level, Metadata};
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 #[template("templates/panics.html")]
 struct PanicsView;
@@ -90,7 +92,7 @@ impl Page for PanicsPage {
             news: Container::new(panics_view::News {
                 heard: Label::new(|tally: &Tally| tally.heard),
             })
-            .on_push("news", |tally: &mut Tally, _cx, _data| {
+            .on_topic(NEWS, |tally: &mut Tally, _cx, ()| {
                 tally.heard += 1;
                 panic!("the push handler failed");
             }),
@@ -102,11 +104,11 @@ impl Page for PanicsPage {
             boom: Link::new(|tally: &mut Tally, cx| {
                 tally.count += 100;
                 cx.session::<Visit>().expect("the session").user = Some("eve".into());
-                cx.push(Audience::topic("news"), Push::new().message(json!("lost")));
+                cx.push(NEWS, Push::new().message(json!("lost")));
                 panic!("boom <b>{}</b>", tally.count);
             }),
             tell: Link::new(|_: &mut Tally, cx| {
-                cx.push(Audience::topic("news"), Push::new().message(json!("told")));
+                cx.push(NEWS, Push::new().message(json!("told")));
                 cx.keep_page();
             }),
             who: Link::new(|tally: &mut Tally, cx| {

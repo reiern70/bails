@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use bails::ajax::Call;
 use bails::form::FeedbackPanel;
+use bails::push::TopicOf;
 use bails::{
     AjaxAnswerContext, AjaxRequestListener, AjaxResponse, App, AppBuilder, Component, ComponentExt, ComponentPath,
     Container, Label, Link, Mode, Page, PageContext, Result, template,
@@ -15,6 +16,8 @@ use bails::{
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 #[template("templates/listened.html")]
 struct ListenedView;
@@ -46,7 +49,7 @@ impl Page for ListenedPage {
             news: Container::new(listened_view::News {
                 heard: Label::new(|basket: &Basket| basket.heard),
             })
-            .on_push("news", |basket: &mut Basket, cx, _data| {
+            .on_topic(NEWS, |basket: &mut Basket, cx, ()| {
                 basket.heard += 1;
                 cx.add("news");
             })

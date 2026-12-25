@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bails::access::{Access, AccessContext, AccessRule, Requested, Shown};
+use bails::push::TopicOf;
 use bails::state::SESSION_COOKIE;
 use bails::{
     Answer, App, AppBuilder, BoxFuture, Callers, Component, ComponentExt, DataPage, Error, EventContext, Label, Link,
@@ -17,6 +18,8 @@ use http::{HeaderName, Method, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 /// What the session keeps: who signed in, their roles, and the orders and notes that are theirs.
 #[derive(Default, Serialize, Deserialize)]
@@ -163,7 +166,7 @@ impl DataPage for OrderPage {
             tab: Label::new(|order: &Loaded<Order, ()>| order.tab.clone().unwrap_or_else(|| "-".to_owned())),
             count: Label::new(|order: &Loaded<Order, ()>| order.count).with_markup_id(),
             // A page with a push has a socket (#14).
-            news: Label::new(|_: &Loaded<Order, ()>| 0).on_push("news", |_: &mut Loaded<Order, ()>, _cx, _data| {}),
+            news: Label::new(|_: &Loaded<Order, ()>| 0).on_topic(NEWS, |_: &mut Loaded<Order, ()>, _cx, ()| {}),
             export: Export,
             add: Link::new(|order: &mut Loaded<Order, ()>, cx| {
                 order.count += 1;

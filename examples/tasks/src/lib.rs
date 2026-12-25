@@ -34,14 +34,13 @@ use antilia_widgets::{Notifications, NotifyExt, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_ids_of, child_of, for_each_child_of};
 use bails::form::{FormTextsExt, Length, Level};
-use bails::push::{Audience, Push, Topic};
+use bails::push::{PageKey, Push, Topic, TopicOf};
 use bails::{
     App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, DataPage, EventContext,
     FeedbackPanel, Form, Handle, Head, InState, Label, Link, ListView, Loaded, Markup, Mode, PageContext,
     RenderContext, Result, Text, TextField, Texts, WithChildren, lens, template,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
 
 const FORM: Handle = Handle::new();
@@ -55,7 +54,34 @@ struct PageView;
 pub static STYLE: Asset = bails::asset!("page.css");
 
 /// The topic every page of a [`Board::new`] subscribes to, and the start of the topic of a [`Board::apart`].
-pub const TOPIC: &str = "tasks";
+pub const TOPIC: TopicOf<News> = TopicOf::new("tasks");
+
+/// What a push to a board's topic says happened.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct News {
+    /// The page that did it, which needs no telling.
+    pub page: PageKey,
+    /// Who did it.
+    pub by: String,
+    /// What they did.
+    pub did: Did,
+    /// The task's text.
+    pub text: String,
+}
+
+/// What happened to a task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Did {
+    /// It is new.
+    Added,
+    /// It is done.
+    Done,
+    /// It is to do again.
+    Reopened,
+    /// It is gone.
+    Removed,
+}
 
 /// The most characters a task has.
 pub const TASK_LENGTH: usize = 100;
@@ -83,7 +109,7 @@ pub struct Task {
 pub struct Board {
     tasks: Arc<Mutex<(u64, Vec<Task>)>>,
     /// The topic its pages subscribe to, and its pushes go to.
-    topic: String,
+    topic: TopicOf<News>,
     /// The most tasks it keeps.
     limit: Option<usize>,
 }
@@ -99,7 +125,7 @@ impl Board {
     pub fn new() -> Self {
         Self {
             tasks: Arc::default(),
-            topic: TOPIC.to_owned(),
+            topic: TOPIC,
             limit: None,
         }
     }
@@ -112,9 +138,8 @@ impl Board {
     ///
     /// When `tasks.<id>` is no topic's name ([`Topic::new`]): a mistake of the code.
     pub fn apart(id: &str) -> Self {
-        let topic = Topic::new(format!("{TOPIC}.{id}"));
         Self {
-            topic: topic.as_str().to_owned(),
+            topic: Topic::new(format!("{}.{id}", TOPIC.as_str())).into(),
             ..Self::new()
         }
     }
@@ -127,8 +152,8 @@ impl Board {
 
     /// The topic its pages subscribe to, and its pushes go to: `tasks`, or `tasks.<id>` for a board
     /// [apart](Self::apart).
-    pub fn topic(&self) -> &str {
-        &self.topic
+    pub fn topic(&self) -> TopicOf<News> {
+        self.topic.clone()
     }
 
     /// The tasks, in the order they were added.
@@ -197,10 +222,10 @@ pub struct Desk {
 pub struct WebSockets;
 
 /// What a request loads for the page: its board's topic, and the tasks.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Listed {
     /// The topic of the request's board, which the page subscribes to.
-    pub topic: String,
+    pub topic: TopicOf<News>,
     /// The tasks, in the order they were added.
     pub tasks: Vec<Task>,
 }
@@ -233,11 +258,11 @@ impl DataPage for TasksPage {
         Ok(cx
             .extension::<Board>()
             .map(|board| Listed {
-                topic: board.topic().to_owned(),
+                topic: board.topic(),
                 tasks: board.tasks(),
             })
             .unwrap_or_else(|| Listed {
-                topic: TOPIC.to_owned(),
+                topic: TOPIC,
                 tasks: Vec::new(),
             }))
     }
@@ -270,7 +295,7 @@ impl DataPage for TasksPage {
                         let text = std::mem::take(&mut page.draft);
                         if let Some(board) = cx.extension::<Board>().cloned() {
                             let task = board.add(text.trim(), page.name.clone());
-                            tell(cx, &board, &page.name, "added", &task);
+                            tell(cx, &board, &page.name, Did::Added, &task);
                         }
                         cx.add(&FORM);
                         cx.add(&TASKS);
@@ -295,7 +320,7 @@ impl DataPage for TasksPage {
                                     if let Some(board) = cx.extension::<Board>().cloned()
                                         && let Some(task) = board.toggle(id)
                                     {
-                                        let did = if task.done { "done" } else { "reopened" };
+                                        let did = if task.done { Did::Done } else { Did::Reopened };
                                         tell(cx, &board, &page.name, did, &task);
                                     }
                                     cx.add(&TASKS);
@@ -319,7 +344,7 @@ impl DataPage for TasksPage {
                                     if let Some(board) = cx.extension::<Board>().cloned()
                                         && let Some(task) = board.remove(id)
                                     {
-                                        tell(cx, &board, &page.name, "removed", &task);
+                                        tell(cx, &board, &page.name, Did::Removed, &task);
                                     }
                                     cx.add(&TASKS);
                                 }),
@@ -340,12 +365,12 @@ impl DataPage for TasksPage {
                 })
                 // Another page changed the board: this one renders its list again, from the board as it is now, and
                 // says who did what. The page that did it has its list already.
-                .on_push(topic, |_page: &mut View, cx, data| {
-                    if data["page"].as_str() == Some(cx.page_key().as_str()) {
+                .on_topic(topic, |_page: &mut View, cx, news| {
+                    if news.page == cx.page_key() {
                         return;
                     }
                     cx.add(&TASKS);
-                    if let Some(text) = news(cx, data) {
+                    if let Some(text) = told(cx, news) {
                         cx.notify(Level::Info, text);
                     }
                 })
@@ -364,29 +389,28 @@ impl DataPage for TasksPage {
 
 /// Pushes to every page of `board` that `name` did `did` to `task`, with the key of the page that did it, which
 /// needs no telling.
-fn tell(cx: &mut EventContext<'_>, board: &Board, name: &str, did: &str, task: &Task) {
-    let page = cx.page_key();
-    cx.push(
-        Audience::topic(board.topic().to_owned()),
-        Push::new().fire(
-            board.topic().to_owned(),
-            json!({ "page": page.as_str(), "by": name, "did": did, "text": task.text }),
-        ),
-    );
+fn tell(cx: &mut EventContext<'_>, board: &Board, name: &str, did: Did, task: &Task) {
+    let news = News {
+        page: cx.page_key(),
+        by: name.to_owned(),
+        did,
+        text: task.text.clone(),
+    };
+    match Push::new().fire_of(board.topic(), &news) {
+        Ok(push) => cx.push(board.topic(), push),
+        Err(error) => cx.fail(error),
+    }
 }
 
 /// What a push to the topic says happened, as a notification in the event's language: `Bea added «Buy milk».`
-fn news(cx: &EventContext<'_>, data: &Value) -> Option<String> {
-    let by = data["by"].as_str()?;
-    let text = data["text"].as_str()?;
-    let key = match data["did"].as_str()? {
-        "added" => "news-added",
-        "done" => "news-done",
-        "reopened" => "news-reopened",
-        "removed" => "news-removed",
-        _ => return None,
+fn told(cx: &EventContext<'_>, news: News) -> Option<String> {
+    let key = match news.did {
+        Did::Added => "news-added",
+        Did::Done => "news-done",
+        Did::Reopened => "news-reopened",
+        Did::Removed => "news-removed",
     };
-    let args = Args::new().with("by", by.to_owned()).with("text", text.to_owned());
+    let args = Args::new().with("by", news.by).with("text", news.text);
     cx.text_with(key, &args).ok()
 }
 

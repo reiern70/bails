@@ -1,10 +1,12 @@
 //! A Bails application served by Hyper itself, without an adapter (#678): a page whose link pushes to every page open,
 //! over their WebSockets. Run it with `cargo run --example plain-hyper` and open <http://127.0.0.1:3000/> in two tabs.
 
-use bails::push::{Audience, Push};
+use bails::push::{Push, TopicOf};
 use bails::{App, Component, ComponentExt, Container, Handle, Label, Link, Mode, Page, PageContext, Result, template};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
+
+const TALKING: TopicOf<()> = TopicOf::new("talk");
 
 const TALK: Handle = Handle::new();
 
@@ -31,12 +33,12 @@ impl Page for TalkPage {
             talk: Container::new(talk_view::Talk {
                 count: Label::new(|said: &Said| said.count),
             })
-            .subscribe("talk")
+            .subscribe_to(TALKING)
             .handle(TALK),
             say: Link::new(|said: &mut Said, cx| {
                 said.count += 1;
                 cx.add(&TALK);
-                cx.push(Audience::topic("talk"), Push::new().message(serde_json::json!("said")));
+                cx.push(TALKING, Push::new().message(serde_json::json!("said")));
             }),
         })
     }

@@ -1814,49 +1814,90 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// token in [`PUSH_ATTRIBUTE`], signed for the page and its session, and the page opens its connection to the
     /// server, which brings it the pushes to the topic, to its session and to itself (see [`push`](crate::push)). For a
     /// component whose element gets what is pushed by itself, as a widget that reads the messages of
-    /// `Bails.onMessage`; [`on_push`](Self::on_push) runs a handler on the server.
+    /// `Bails.onMessage`; [`on_topic`](Self::on_topic) runs a handler on the server.
     ///
-    /// The component must write an element of its own.
+    /// The topic is a [`TopicOf`], declared once with the type of its data, or a [`Topic`] whose name is known only at
+    /// run time. The component must write an element of its own.
+    ///
+    /// ```
+    /// # use bails::{ComponentExt, Container};
+    /// # use bails::push::TopicOf;
+    /// # struct Board;
+    /// const NEWS: TopicOf<()> = TopicOf::new("news");
+    ///
+    /// let news = Container::empty().subscribe_to(NEWS);
+    /// # let _: &dyn bails::Component<Board> = &news;
+    /// ```
+    fn subscribe_to(self, topic: impl Into<Topic>) -> Decorated<S, Self> {
+        Decorated::new(self).subscribe_to(topic)
+    }
+
+    /// [`subscribe_to`](Self::subscribe_to) for a topic given as text.
     ///
     /// # Panics
     ///
     /// When `topic` is no topic's name ([`Topic::new`]): a mistake of the code.
+    #[deprecated(
+        since = "0.2.0",
+        note = "declare the topic, `const NOTES: TopicOf<Note> = TopicOf::new(\"notes\")`, and write `.subscribe_to(NOTES)`; \
+                for a name known only at run time, `.subscribe_to(Topic::parse(name)?)`"
+    )]
     fn subscribe(self, topic: impl Into<Cow<'static, str>>) -> Decorated<S, Self> {
-        Decorated::new(self).subscribe(topic)
+        Decorated::new(self).subscribe_to(Topic::new(topic))
     }
 
-    /// Subscribes the page to the pushes to `topic`, as [`subscribe`](Self::subscribe), and runs `handler` when a push
-    /// that reaches the page fires the topic ([`Push::fire`](crate::push::Push::fire)), with the data the push gave it
-    /// (`null` for none), as [`on`](Self::on) runs its handler: the element sends the event [`PUSH_EVENT`] by Ajax, in
+    /// [`on_topic`](Self::on_topic) for a topic given as text, whose handler gets its data as any JSON, `null` for none.
+    ///
+    /// # Panics
+    ///
+    /// When `topic` is no topic's name ([`Topic::new`]): a mistake of the code.
+    #[deprecated(
+        since = "0.2.0",
+        note = "declare the topic, `const NOTES: TopicOf<Note> = TopicOf::new(\"notes\")`, and write \
+                `.on_topic(NOTES, |state, cx, note| …)`, whose handler gets the `Note`; for a name known only at run time, \
+                `.on_topic(Topic::parse(name)?, |state, cx, data: serde_json::Value| …)`"
+    )]
+    fn on_push<F>(self, topic: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>, &serde_json::Value) + Send + Sync + 'static,
+    {
+        #[allow(deprecated)]
+        Decorated::new(self).on_push(topic, handler)
+    }
+
+    /// Subscribes the page to the pushes to `topic`, as [`subscribe_to`](Self::subscribe_to), and runs `handler` when a
+    /// push that reaches the page fires the topic ([`Push::fire_of`](crate::push::Push::fire_of)), with the data the push
+    /// gave it, as the topic's type, as [`on`](Self::on) runs its handler: the element sends the event [`PUSH_EVENT`] by Ajax, in
     /// order with the page's other events, and the handler changes the state and [adds](EventContext::add) the
     /// components to render again, in a request of the page's own session, with its current state and data. So a page
     /// shows what changed for its own user, whoever pushed:
     ///
     /// ```no_run
     /// # use bails::{ComponentExt, Container};
-    /// # struct Board { notes: Vec<String> }
-    /// let notes = Container::empty().on_push("notes", |_: &mut Board, cx, _data| cx.add_self());
+    /// # use bails::push::TopicOf;
+    /// # struct Board { last: String }
+    /// #[derive(serde::Serialize, serde::Deserialize)]
+    /// struct Note {
+    ///     from: String,
+    /// }
+    ///
+    /// const NOTES: TopicOf<Note> = TopicOf::new("notes");
+    ///
+    /// let notes = Container::empty().on_topic(NOTES, |board: &mut Board, cx, note| {
+    ///     board.last = note.from;
+    ///     cx.add_self();
+    /// });
     /// ```
     ///
+    /// The topic is a [`TopicOf`], declared once with the type of its data, or a [`Topic`] whose name is known only at
+    /// run time, whose data is of the type the handler says, such as [`serde_json::Value`] for any.
+    ///
     /// The data comes back from the browser, which could change it: take it as the user's input, as an event's
-    /// parameters, not as what the server sent. While the component or one around it is disabled, the element sends no
+    /// parameters, not as what the server sent. Data that is no `T` is refused as a bad request, and `handler` does not
+    /// run. While the component or one around it is disabled, the element sends no
     /// event. Without JavaScript nothing is pushed.
-    ///
-    /// # Panics
-    ///
-    /// As [`subscribe`](Self::subscribe).
-    fn on_push<F>(self, topic: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
-    where
-        S: 'static,
-        F: Fn(&mut S, &mut EventContext<'_>, &serde_json::Value) + Send + Sync + 'static,
-    {
-        Decorated::new(self).on_push(topic, handler)
-    }
-
-    /// [`on_push`](Self::on_push) for a topic whose data has a type (#1708), which `handler` gets it as: see
-    /// [`TopicOf`]. Data that is no `T`, which the browser could send, is refused as a bad request, and `handler` does
-    /// not run.
-    fn on_topic<T, F>(self, topic: TopicOf<T>, handler: F) -> Decorated<S, Self>
+    fn on_topic<T, F>(self, topic: impl Into<TopicOf<T>>, handler: F) -> Decorated<S, Self>
     where
         S: 'static,
         T: serde::de::DeserializeOwned + 'static,
@@ -2824,21 +2865,37 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         self.append_attribute(CALL_LISTENERS_ATTRIBUTE, Constant(name.into_owned()), " ")
     }
 
-    /// Subscribes the page to the pushes to `topic` while the component is on it: see [`ComponentExt::subscribe`].
-    ///
-    /// # Panics
-    ///
-    /// When `topic` is no topic's name.
-    pub fn subscribe(self, topic: impl Into<Cow<'static, str>>) -> Self {
-        self.topic(Topic::new(topic), None)
+    /// Subscribes the page to the pushes to `topic` while the component is on it: see
+    /// [`ComponentExt::subscribe_to`].
+    pub fn subscribe_to(self, topic: impl Into<Topic>) -> Self {
+        self.topic(topic.into(), None)
     }
 
-    /// Subscribes the page to the pushes to `topic`, and runs `handler` when one fires it: see
-    /// [`ComponentExt::on_push`].
+    /// [`subscribe_to`](Self::subscribe_to) for a topic given as text: see [`ComponentExt::subscribe`].
     ///
     /// # Panics
     ///
     /// When `topic` is no topic's name.
+    #[deprecated(
+        since = "0.2.0",
+        note = "declare the topic, `const NOTES: TopicOf<Note> = TopicOf::new(\"notes\")`, and write `.subscribe_to(NOTES)`; \
+                for a name known only at run time, `.subscribe_to(Topic::parse(name)?)`"
+    )]
+    pub fn subscribe(self, topic: impl Into<Cow<'static, str>>) -> Self {
+        self.subscribe_to(Topic::new(topic))
+    }
+
+    /// [`on_topic`](Self::on_topic) for a topic given as text, whose data is any JSON: see [`ComponentExt::on_push`].
+    ///
+    /// # Panics
+    ///
+    /// When `topic` is no topic's name.
+    #[deprecated(
+        since = "0.2.0",
+        note = "declare the topic, `const NOTES: TopicOf<Note> = TopicOf::new(\"notes\")`, and write \
+                `.on_topic(NOTES, |state, cx, note| …)`, whose handler gets the `Note`; for a name known only at run time, \
+                `.on_topic(Topic::parse(name)?, |state, cx, data: serde_json::Value| …)`"
+    )]
     pub fn on_push<F>(self, topic: impl Into<Cow<'static, str>>, handler: F) -> Self
     where
         S: 'static,
@@ -2847,19 +2904,22 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         self.topic(Topic::new(topic), Some(Box::new(handler)))
     }
 
-    /// [`on_push`](Self::on_push) for a topic whose data has a type: see [`ComponentExt::on_topic`].
-    pub fn on_topic<T, F>(self, topic: TopicOf<T>, handler: F) -> Self
+    /// Subscribes the page to the pushes to `topic`, and runs `handler` when one fires it, with its data: see
+    /// [`ComponentExt::on_topic`].
+    pub fn on_topic<T, F>(self, topic: impl Into<TopicOf<T>>, handler: F) -> Self
     where
         S: 'static,
         T: serde::de::DeserializeOwned + 'static,
         F: Fn(&mut S, &mut EventContext<'_>, T) + Send + Sync + 'static,
     {
-        self.on_push(
-            topic,
-            move |state: &mut S, cx: &mut EventContext<'_>, data| match crate::push::read(data) {
+        let topic = topic.into();
+        let read = topic.clone();
+        self.topic(
+            topic.into(),
+            Some(Box::new(move |state, cx, data| match crate::push::read(&read, data) {
                 Ok(data) => handler(state, cx, data),
                 Err(error) => cx.fail(error),
-            },
+            })),
         )
     }
 

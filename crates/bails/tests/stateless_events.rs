@@ -8,6 +8,7 @@ use std::time::Duration;
 use bails::access::{Access, AccessContext};
 use bails::form::{FeedbackPanel, Level, UploadedFile};
 use bails::lifecycle::{PageInfo, PageListener};
+use bails::push::TopicOf;
 use bails::{
     App, AppBuilder, Button, Component, ComponentExt, EventContext, FileField, Form, Label, Link, Mode, Page,
     PageContext, Result, SealedStore, SealingKey, StatelessEvents, TextField, lens, template,
@@ -19,6 +20,8 @@ use http::{HeaderMap, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 const SITE: &str = "Sec-Fetch-Site";
 
@@ -129,7 +132,7 @@ impl<const KEPT: bool> Page for Board<KEPT> {
                     file: FileField::new(lens!(Tally => file)),
                 }),
             }),
-            Holds::Topic => Box::new(Label::new(|_: &Tally| "news").subscribe("news")),
+            Holds::Topic => Box::new(Label::new(|_: &Tally| "news").subscribe_to(NEWS)),
         };
         Box::new(BoardView {
             messages: FeedbackPanel::new(),

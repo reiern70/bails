@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bails::access::{Access, AccessContext, AccessRule, Requested};
-use bails::push::{MARK_META, MARK_PARAM, MemoryPushBus, PUSH_ATTRIBUTE, PUSH_PATH, Push, TOKEN_PARAM, Timer, Topic};
+use bails::push::{MARK_META, MARK_PARAM, MemoryPushBus, PUSH_ATTRIBUTE, PUSH_PATH, Push, TOKEN_PARAM, Timer, TopicOf};
 use bails::session::SESSION_DATA_COOKIE;
 use bails::socket::{Accepted, Outgoing, SOCKET_PATH, Socket, Upgrades};
 use bails::state::SESSION_COOKIE;
@@ -28,6 +28,8 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 use tower_service::Service;
 
+const ORDERS: TopicOf<()> = TopicOf::new("orders");
+
 /// What the session keeps: whether a request took the user's right away.
 #[derive(Default, Serialize, Deserialize)]
 struct Visit {
@@ -39,7 +41,7 @@ struct OrdersView;
 
 fn orders() -> Box<dyn Component<()>> {
     Box::new(OrdersView {
-        orders: Container::empty().subscribe("orders"),
+        orders: Container::empty().subscribe_to(ORDERS),
         demote: Link::new(|_: &mut (), cx| {
             cx.session::<Visit>().expect("the session").demoted = true;
         }),
@@ -150,7 +152,7 @@ impl Page for ShelfPage {
 
     fn build(_state: &Shelf) -> Box<dyn Component<Shelf>> {
         Box::new(OrdersView {
-            orders: Container::empty().subscribe("orders"),
+            orders: Container::empty().subscribe_to(ORDERS),
             demote: Link::new(|shelf: &mut Shelf, _cx| shelf.tab = Some("closed".to_owned())),
         })
     }
@@ -442,8 +444,7 @@ async fn a_connection_that_opens_again_is_asked_again() {
     let app = builder(&gate, &keys).build();
     let mut ana = opened(&app, false).await;
     ana.connect().await;
-    app.pusher()
-        .send(Topic::new("orders"), Push::new().message(json!("first")));
+    app.pusher().send(ORDERS, Push::new().message(json!("first")));
     ana.receive().await;
     ana.disconnect();
     let (query, cookie) = (query(&ana), cookie(&ana));
@@ -475,7 +476,7 @@ async fn a_right_taken_away_stops_the_pushes_within_a_check_however_busy_the_top
     let busy = tokio::spawn(async move {
         for n in 0_u32..=u32::MAX {
             tokio::time::sleep(Duration::from_secs(4)).await;
-            pusher.send(Topic::new("orders"), Push::new().message(json!(n)));
+            pusher.send(ORDERS, Push::new().message(json!(n)));
         }
     });
     for n in 0..10 {
@@ -570,8 +571,7 @@ async fn end_session_closes_one_session_s_connections_on_every_server_and_they_c
     bea.assert_no_push();
     assert!(bea.is_connected(), "other sessions keep theirs");
 
-    one.pusher()
-        .send(Topic::new("orders"), Push::new().message(json!("meanwhile")));
+    one.pusher().send(ORDERS, Push::new().message(json!("meanwhile")));
     bea.receive().await;
     ana.connect().await.receive().await;
     assert_eq!(ana.pushed().unwrap().messages, [json!("meanwhile")], "what it missed");
@@ -594,7 +594,7 @@ async fn a_push_cannot_close_connections_as_end_session_does() {
     // A push read from JSON that says it, as one that came from elsewhere: a push has no such mark, which is the bus'
     // envelope's, and Bails' own.
     let push: Push = serde_json::from_value(json!({ "v": 1, "reconnect": true, "messages": ["hi"] })).unwrap();
-    app.pusher().send(Topic::new("orders"), push);
+    app.pusher().send(ORDERS, push);
     ana.receive().await;
     assert_eq!(ana.pushed().unwrap().messages, [json!("hi")]);
     let sent = serde_json::to_value(ana.pushed().unwrap()).unwrap();
@@ -825,8 +825,7 @@ async fn a_right_taken_away_stops_the_pushes_of_a_page_that_reads_slower_than_th
         let ana = opened(&app, true).await;
         let mut reader = Reader::open(&app, &ana, socket).await;
         let push = |text: &str| {
-            app.pusher()
-                .send(Topic::new("orders"), Push::new().message(json!(text)));
+            app.pusher().send(ORDERS, Push::new().message(json!(text)));
         };
 
         // Two pushes for each one read, so something always waits.
@@ -876,7 +875,7 @@ async fn a_page_that_read_nothing_for_long_gets_nothing_that_waited_once_its_rig
         gate.set(DENY);
         for n in 0..5 {
             app.pusher()
-                .send(Topic::new("orders"), Push::new().message(json!(format!("late {n}"))));
+                .send(ORDERS, Push::new().message(json!(format!("late {n}"))));
         }
         // The browser reads again only after ten minutes, and the store takes its time to answer the check.
         store.slow.store(true, Ordering::Relaxed);

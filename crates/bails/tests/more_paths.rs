@@ -3,7 +3,7 @@
 
 use bails::access::{Access, AccessContext, AccessRule};
 use bails::https::Https;
-use bails::push::{Push, Topic};
+use bails::push::{Push, TopicOf};
 use bails::state::SESSION_COOKIE;
 use bails::{
     App, AppBuilder, Body, Component, ComponentExt, Constant, Label, Link, Mode, Page, PageContext, PageLink, Result,
@@ -15,6 +15,8 @@ use http::header::LOCATION;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tower_service::Service;
+
+const ORDERS: TopicOf<()> = TopicOf::new("orders");
 
 #[template("templates/more_paths.html")]
 struct OrderView;
@@ -48,7 +50,7 @@ impl Page for OrderPage {
             id: Label::new(|order: &Order| order.id),
             clicks: Label::new(|order: &Order| order.clicks)
                 .with_markup_id()
-                .subscribe("orders"),
+                .subscribe_to(ORDERS),
             add: Link::new(|order: &mut Order, cx| {
                 order.clicks += 1;
                 cx.add("clicks");
@@ -121,8 +123,7 @@ async fn the_pushes_reach_the_page_at_each_path() {
         assert!(tester.cookie(SESSION_COOKIE).is_some());
         tester.connect().await;
         assert!(tester.is_connected(), "{url}");
-        app.pusher()
-            .send(Topic::new("orders"), Push::new().message(json!("new")));
+        app.pusher().send(ORDERS, Push::new().message(json!("new")));
         tester.receive().await;
     }
 }

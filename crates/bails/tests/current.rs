@@ -1,12 +1,12 @@
 //! The current request from anywhere in its code (#187): what code that is given no context reads of the request, the
 //! page, route, component and event it reached, its language, its session and the application's values, in a page's
 //! `init`, `load` and `build`, while rendering, in a handler by Ajax, without JavaScript and over the socket, in an
-//! `on_push` handler, in a mounted resource and a component's, at a download's URL and in the error pages; never in a
+//! `on_topic` handler, in a mounted resource and a component's, at a download's URL and in the error pages; never in a
 //! task the request spawns unless it carries it on purpose, and never outside a request.
 
 use std::sync::{Arc, Mutex};
 
-use bails::push::{Audience, Push};
+use bails::push::{Push, TopicOf};
 use bails::{
     Answer, App, ComponentExt, DataPage, Download, ErrorPage, Label, Link, Loaded, Markup, Mode, PageContext,
     RenderContext, Resource, ResourceContext, Result, current, template,
@@ -14,7 +14,8 @@ use bails::{
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 /// What the code of the requests saw, in order.
 #[derive(Clone, Default)]
@@ -147,7 +148,7 @@ impl DataPage for ShopPage {
                     .expect("the files have a resource");
             }),
             pushed: Label::new(|page: &View| page.pushed)
-                .on_push("news", |page: &mut View, cx, _data| {
+                .on_topic(NEWS, |page: &mut View, cx, ()| {
                     note("push");
                     page.pushed += 1;
                     cx.add("pushed");
@@ -332,8 +333,7 @@ async fn events_over_the_socket_and_pushes_read_the_current_request() {
         "{lines:#?}"
     );
 
-    app.pusher()
-        .send(Audience::topic("news"), Push::new().fire("news", json!(null)));
+    app.pusher().send(NEWS, Push::new().fire_of(NEWS, &()).unwrap());
     tester.receive().await;
     tester.assert_text("pushed", "1");
     let lines = seen.take();

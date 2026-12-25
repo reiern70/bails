@@ -15,12 +15,25 @@ use axum::extract::Request;
 use axum::http::{Method, StatusCode};
 use axum::middleware::{Next, from_fn};
 use bails::access::{Access, AccessContext, AccessRule};
-use bails::push::{Audience, PUSH_PATH, Push};
+use bails::push::{PUSH_PATH, Push, TopicOf};
 use bails::{App, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, SessionKey, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, eventually};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const NOTES: TopicOf<Option<Note>> = TopicOf::new("notes");
+const OTHERS: TopicOf<()> = TopicOf::new("others");
+
+/// What a push to the notes says.
+#[derive(Serialize, Deserialize)]
+struct Note {
+    from: String,
+}
+
+fn note(from: &str) -> Option<Note> {
+    Some(Note { from: from.to_owned() })
+}
 
 #[template("push.html")]
 struct PushView;
@@ -48,17 +61,14 @@ impl Page for NotesPage {
                 count: Label::new(|notes: &Notes| notes.count).with_markup_id(),
                 last: Label::new(|notes: &Notes| notes.last.clone()).with_markup_id(),
             })
-            .on_push("notes", |notes: &mut Notes, cx, data| {
+            .on_topic(NOTES, |notes: &mut Notes, cx, note| {
                 notes.count += 1;
-                notes.last = data["from"].as_str().unwrap_or("someone").to_owned();
+                notes.last = note.map_or_else(|| "someone".to_owned(), |note| note.from);
                 cx.add("notes");
             })
             .with_markup_id(),
             post: Link::new(|_: &mut Notes, cx| {
-                cx.push(
-                    Audience::topic("notes"),
-                    Push::new().fire("notes", json!({ "from": "Ana" })),
-                );
+                cx.push(NOTES, Push::new().fire_of(NOTES, &note("Ana")).unwrap());
                 // The page stays as it is: the push updates it, as every other page.
                 cx.keep_page();
             })
@@ -119,8 +129,7 @@ async fn a_push_updates_every_page_subscribed_and_runs_their_handlers() {
         "a push, and the events of its topics, show no veil"
     );
 
-    app.pusher()
-        .send(Audience::topic("notes"), Push::new().message(json!({ "hi": "there" })));
+    app.pusher().send(NOTES, Push::new().message(json!({ "hi": "there" })));
     two.wait_for("window.got.length === 1 && window.got[0].hi === 'there'")
         .await;
     browser.close().await;
@@ -142,8 +151,7 @@ async fn after_a_logout_the_page_connects_for_its_new_session() {
     tab.wait_for("window.Bails !== undefined").await;
     tab.run("window.got = []; Bails.onMessage((message) => window.got.push(message))")
         .await;
-    app.pusher()
-        .send(Audience::topic("notes"), Push::new().message(json!("again")));
+    app.pusher().send(NOTES, Push::new().message(json!("again")));
     tab.wait_for("window.got.length === 1 && window.got[0] === 'again'")
         .await;
     browser.close().await;
@@ -159,10 +167,8 @@ async fn a_push_that_comes_while_a_click_is_on_its_way_sends_its_event_from_the_
     server.hold();
     tab.click("#bails-bump").await;
     server.wait_for_ajax(1).await;
-    app.pusher().send(
-        Audience::topic("notes"),
-        Push::new().fire("notes", json!({ "from": "Bo" })),
-    );
+    app.pusher()
+        .send(NOTES, Push::new().fire_of(NOTES, &note("Bo")).unwrap());
     // The push comes over the page's connection, which the server does not hold, and waits in the client's queue.
     tokio::time::sleep(Duration::from_millis(300)).await;
     server.open();
@@ -250,10 +256,8 @@ async fn a_page_that_loads_again_after_an_event_gets_what_was_pushed_while_it_lo
     let mark = &server.connections()[1].uri;
     assert!(mark.contains("mark="), "{mark}");
 
-    app.pusher().send(
-        Audience::topic("notes"),
-        Push::new().fire("notes", json!({ "from": "Ana" })),
-    );
+    app.pusher()
+        .send(NOTES, Push::new().fire_of(NOTES, &note("Ana")).unwrap());
     gate.open();
 
     tab.wait_for("document.getElementById('bails-notes:count').textContent === '1'")
@@ -271,12 +275,9 @@ async fn a_page_reloads_when_the_server_no_longer_keeps_what_was_pushed_while_it
     tab.run("window.before = true").await;
 
     // The server keeps the last push alone: the page's is dropped.
-    app.pusher().send(
-        Audience::topic("notes"),
-        Push::new().fire("notes", json!({ "from": "Ana" })),
-    );
     app.pusher()
-        .send(Audience::topic("others"), Push::new().message(json!("not for it")));
+        .send(NOTES, Push::new().fire_of(NOTES, &note("Ana")).unwrap());
+    app.pusher().send(OTHERS, Push::new().message(json!("not for it")));
     gate.open();
 
     tab.wait_for("window.Bails !== undefined && window.before === undefined")
@@ -379,8 +380,7 @@ async fn a_page_whose_session_end_session_closed_connects_again_and_reloads_when
 
     app.pusher().end_session(&key);
     server.wait_for_connections(2).await;
-    app.pusher()
-        .send(Audience::topic("notes"), Push::new().message(json!("again")));
+    app.pusher().send(NOTES, Push::new().message(json!("again")));
     tab.wait_for("window.got.length === 1 && window.got[0] === 'again' && window.before === true")
         .await;
 

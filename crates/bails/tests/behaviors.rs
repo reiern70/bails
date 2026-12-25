@@ -8,13 +8,15 @@ use bails::ajax::{AjaxAttributes, TIMER_ATTRIBUTE, Timer};
 use bails::behavior::{Behavior, Tag};
 use bails::configure::Configure;
 use bails::hooks::HookContext;
-use bails::push::{PUSH_ATTRIBUTE, Topic};
+use bails::push::{PUSH_ATTRIBUTE, Topic, TopicOf};
 use bails::{
     Announcement, Answer, App, Component, ComponentExt, Constant, Event, EventContext, Head, Label, Link, ListView,
     Mode, Page, PageContext, Params, RenderContext, ResourceContext, Result, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const ORDERS: TopicOf<u32> = TopicOf::new("orders");
 
 #[template("templates/behaviors.html")]
 struct CountView;
@@ -231,7 +233,7 @@ impl Behavior<Orders> for Live {
     }
 
     fn topics(&self) -> Vec<Topic> {
-        vec![Topic::new("orders")]
+        vec![ORDERS.into()]
     }
 
     fn on_push(&self, topic: &Topic, data: &serde_json::Value, orders: &mut Orders, cx: &mut EventContext<'_>) {
@@ -302,7 +304,7 @@ impl Page for Library {
                 .with_behavior(Live("two"))
                 .with_behavior(Ticking)
                 .with_resource("rows", |_, _, _| Ok(Answer::text("own")))
-                .on_push("orders", |orders: &mut Orders, _, _| orders.said += "[own push]")
+                .on_topic(ORDERS, |orders: &mut Orders, _, _| orders.said += "[own push]")
                 .on_announce(|_: &Saved, orders: &mut Orders, _| orders.said += "[own saved]")
                 .with_placeholder(),
             save: Link::new(|_: &mut Orders, cx| cx.announce(Saved)),

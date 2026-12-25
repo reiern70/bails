@@ -7,7 +7,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::header::{CONTENT_TYPE, COOKIE, HOST};
 use axum::http::{Request, StatusCode};
-use bails::push::{Audience, PUSH_ATTRIBUTE, PUSH_PATH, Push, TOKEN_PARAM};
+use bails::push::{PUSH_ATTRIBUTE, PUSH_PATH, Push, TOKEN_PARAM, TopicOf};
 use bails::{App, Mode};
 use bails_axum::RouterExt;
 use http_body_util::BodyExt;
@@ -18,6 +18,8 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::browser::Browser;
 use crate::pages::NewsPage;
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 async fn connect(address: std::net::SocketAddr) -> hyper::client::conn::http1::SendRequest<Body> {
     let stream = TcpStream::connect(address).await.unwrap();
@@ -71,8 +73,7 @@ async fn a_page_s_connection_brings_what_is_pushed_and_beats_while_nothing_is() 
     let mut body = response.into_body();
     assert_eq!(next(&mut body).await, ":\n\n");
 
-    app.pusher()
-        .send(Audience::topic("news"), Push::new().message(json!("hi")));
+    app.pusher().send(NEWS, Push::new().message(json!("hi")));
     let event = next(&mut body).await;
     assert!(event.starts_with("id: ") && event.ends_with("\n\n"), "{event}");
     assert!(event.contains(r#""messages":["hi"]"#), "{event}");

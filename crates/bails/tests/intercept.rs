@@ -8,6 +8,7 @@ use std::time::Duration;
 use bails::lifecycle::{
     EventInfo, FailureInfo, Mapped, PageInfo, PageListener, PageStart, RequestInfo, RequestListener,
 };
+use bails::push::TopicOf;
 use bails::{
     Answer, App, AppBuilder, BoxFuture, Component, ComponentExt, Error, ErrorKind, EventContext, Label, Link, Markup,
     MemorySessionStore, Mode, Page, PageContext, Params, RenderContext, Resource, ResourceContext, Result,
@@ -17,6 +18,8 @@ use bails_test::Tester;
 use bytes::Bytes;
 use http::{HeaderName, StatusCode};
 use serde::{Deserialize, Serialize};
+
+const NEWS: TopicOf<()> = TopicOf::new("news");
 
 /// What the session keeps: who signed in.
 #[derive(Default, Serialize, Deserialize)]
@@ -64,7 +67,7 @@ impl Page for OrderPage {
             tab: Label::new(|order: &Order| order.tab.clone().unwrap_or_else(|| "-".to_owned())),
             count: Label::new(|order: &Order| order.count),
             // A page with a push has a socket (#14).
-            news: Label::new(|order: &Order| order.news).on_push("news", |order: &mut Order, cx, _data| {
+            news: Label::new(|order: &Order| order.news).on_topic(NEWS, |order: &mut Order, cx, ()| {
                 order.news += 1;
                 cx.add("news");
             }),

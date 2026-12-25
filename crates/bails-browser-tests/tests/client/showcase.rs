@@ -7,7 +7,6 @@ use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::get;
 use bails::Mode;
-use bails::push::Audience;
 use bails::socket::SOCKET_PATH;
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path, eventually, saved};
@@ -1749,8 +1748,8 @@ async fn a_row_of_the_json_grid_pushed_while_its_action_is_pressed_keeps_the_cli
     ))
     .await;
     app.pusher().send(
-        Audience::topic(showcase::progress::TOPIC),
-        RowsPush::changed([key.as_str()]).fire(showcase::progress::TOPIC),
+        showcase::progress::TOPIC,
+        RowsPush::changed([key.as_str()]).fire_of(showcase::progress::TOPIC),
     );
     // The columns are laid out again before the next paint (#991): the action stays where it was pressed.
     tab.wait_for(&format!("{bar}.getAttribute('value') !== '0.5'")).await;
@@ -1809,8 +1808,8 @@ async fn either_grid_keeps_its_columns_laid_out_as_the_server_draws_it_again() {
                 None => {
                     let key: String = tab.eval("document.querySelector('tr[data-key]').dataset.key").await;
                     app.pusher().send(
-                        Audience::topic(showcase::progress::TOPIC),
-                        RowsPush::changed([key.as_str()]).fire(showcase::progress::TOPIC),
+                        showcase::progress::TOPIC,
+                        RowsPush::changed([key.as_str()]).fire_of(showcase::progress::TOPIC),
                     );
                 }
             }

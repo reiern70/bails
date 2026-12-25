@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bails::push::{Audience, MemoryPushBus, PUSH_ATTRIBUTE, PUSH_PATH, Push, TOKEN_PARAM};
+use bails::push::{MemoryPushBus, PUSH_ATTRIBUTE, PUSH_PATH, Push, TOKEN_PARAM, TopicOf};
 use bails::socket::SOCKET_PATH;
 use bails::{App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
 use bytes::Bytes;
@@ -21,6 +21,8 @@ use lambda_http::{Body, Context, RequestExt};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use serverless_lambda::{DEADLINE_MARGIN, Served, Streamed, stateless};
+
+const TALK: TopicOf<()> = TopicOf::new("talk");
 
 #[template("counter.html")]
 struct CounterView;
@@ -67,11 +69,11 @@ impl Page for TalkPage {
             talk: Container::new(talk_view::Talk {
                 count: Label::new(|counter: &Counter| counter.count),
             })
-            .subscribe("talk")
+            .subscribe_to(TALK)
             .with_markup_id(),
             say: Link::new(|counter: &mut Counter, cx| {
                 counter.count += 1;
-                cx.push(Audience::topic("talk"), Push::new().message(json!("said")));
+                cx.push(TALK, Push::new().message(json!("said")));
             }),
         })
     }
