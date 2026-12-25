@@ -51,7 +51,9 @@ impl DataPage for Page {
         cx: &PageContext<'_>,
     ) -> bails::Result<Option<Shown>> {
         let rows = state.crud.rows_for_event(&RECORDS, PER_PAGE, "crud", target, cx).await?;
-        Ok(rows.map(|rows| Shown { rows }))
+        Ok(rows.map(|rows| Shown {
+            rows,
+        }))
     }
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {
