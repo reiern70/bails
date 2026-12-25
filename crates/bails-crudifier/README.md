@@ -16,55 +16,18 @@ The demo runs two applications as Crudifier wrote them, with their databases:
 - **Pagila**, a film rental: films, actors, customers, rentals and payments, some 20 tables.
 - **AdventureWorks**, a bicycle maker: people, production, purchasing and sales, some 70 tables in five schemas.
 
-You need [Docker](https://docs.docker.com/get-docker/) with Compose 2.17 or later, and nothing else: no Rust, no
-PostgreSQL, no checkout of this repository. Put the file that describes the demo into a folder of its own, and start
-it:
+The demo's container images, `ghcr.io/reiern70/crudifier-demo-*`, are **not public yet**: downloading them is refused.
+Until they are, build them on your machine from this repository. You need [Git](https://git-scm.com/) and
+[Docker](https://docs.docker.com/get-docker/) with Compose 2.17 or later; no Rust and no PostgreSQL. Get the repository,
+then build and start Pagila:
 
 ```sh
-mkdir crudifier-demo
-cd crudifier-demo
-curl -fLO https://raw.githubusercontent.com/reiern70/bails/main/deploy/admin/compose.yaml
-docker compose up --wait
+git clone --depth 1 https://github.com/reiern70/bails
+cd bails
+deploy/admin/demo.sh build pagila
 ```
 
-The first time, Docker downloads the images, some 300 MB, and the databases are loaded, which takes a minute or so. The
-applications are then at:
-
-| Application | Address |
-|---|---|
-| Pagila | <http://localhost:3101> |
-| AdventureWorks | <http://localhost:3102> |
-
-Sign in as `demo`, with the password `demo`. Change what you like: only your own machine reaches the applications, and
-the data can be put back.
-
-```sh
-docker compose exec database reset.sh     # puts the data back as it was loaded
-docker compose stop                       # stops the demo, keeping the data
-docker compose up --wait                  # starts it again
-docker compose down --volumes --rmi all   # removes it, with its data and its images
-docker compose pull                       # gets newer images
-```
-
-If a port is taken, choose others in a file `.env` beside `compose.yaml`: `PAGILA_PORT=8101` and
-`ADVENTUREWORKS_PORT=8102`, a line each.
-
-The images are for Intel and AMD processors (`linux/amd64`); on a Mac with Apple's processors, Docker Desktop runs them
-by emulation.
-
-### The images
-
-| Image | What is in it |
-|---|---|
-| `ghcr.io/reiern70/crudifier-demo-pagila` | The application of Pagila |
-| `ghcr.io/reiern70/crudifier-demo-adventureworks` | The application of AdventureWorks |
-| `ghcr.io/reiern70/crudifier-demo-database` | PostgreSQL 17 with both databases |
-
-They are a demo: their passwords are public, so do not put them on a server.
-
-### Build them yourself
-
-From a checkout of this repository, a script generates and compiles the applications instead of downloading them:
+The script generates and compiles the application, loads the database and starts both:
 
 | Command | Builds and starts | Memory Docker needs | The first time |
 |---|---|---|---|
@@ -72,7 +35,29 @@ From a checkout of this repository, a script generates and compiles the applicat
 | `deploy/admin/demo.sh build` | Pagila and AdventureWorks | 16 GB | some 20 minutes |
 
 It takes some 15 GB of disk. Docker Desktop's memory is under *Settings, Resources*. If the build ends with `signal: 9`
-or `Killed`, it had too little: give it more, or build Pagila alone. On Windows, run the script in WSL or Git Bash.
+or `Killed`, it had too little: give it more, or build Pagila alone. On Windows, run the commands in WSL.
+
+The applications are then at:
+
+| Application | Address |
+|---|---|
+| Pagila | <http://localhost:3101> |
+| AdventureWorks, if you built it | <http://localhost:3102> |
+
+Sign in as `demo`, with the password `demo`. Change what you like: only your own machine reaches the applications, and
+the data can be put back. In the folder `bails`:
+
+```sh
+deploy/admin/demo.sh reset                             # puts the data back as it was loaded
+deploy/admin/demo.sh stop                              # stops the demo, keeping the data
+docker compose -f deploy/admin/compose.yaml start      # starts it again
+deploy/admin/demo.sh remove                            # removes it, with its data and its images
+```
+
+If a port is taken, choose others in a file `deploy/admin/.env`: `PAGILA_PORT=8101` and `ADVENTUREWORKS_PORT=8102`, a
+line each.
+
+The demo is only that: its passwords are public, so do not put it on a server.
 
 ## What the applications do
 
