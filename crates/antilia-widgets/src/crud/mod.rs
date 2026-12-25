@@ -3293,6 +3293,21 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
             })
     }
 
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        state: &T,
+        visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
+    ) -> Result<()> {
+        let Some(record) = self.draft.get(state) else {
+            return Ok(());
+        };
+        self.inner()
+            .for_each_closed_child(self.own_markup(markup), record, &mut |id, child| {
+                visit(id, self.below(state, id, child))
+            })
+    }
+
     fn on_event<'b>(
         &'b self,
         event: &'b Event,

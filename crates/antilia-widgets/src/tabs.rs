@@ -1933,6 +1933,20 @@ impl<S> Component<S> for Panel<'_, S> {
         }
     }
 
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        if self.rendered {
+            self.inner.component().for_each_closed_child(markup, state, visit)
+        } else {
+            self.inner.component().for_each_child(markup, state, visit)?;
+            self.inner.component().for_each_closed_child(markup, state, visit)
+        }
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,

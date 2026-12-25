@@ -2239,7 +2239,14 @@ fn found_by_handles(
     let nearest = |sought: &Sought| sought.handle.nearest(&panels.carriers(sought.handle)?, &sought.from);
     let one = |sought: &Sought| sought.handle.one(&panels.carriers(sought.handle)?, &sought.from);
     for (sought, inner) in &asked.updates {
-        for path in nearest(sought)? {
+        // One in a closed dialog is as its path: left out with the dialog's update, an error without it (#1714).
+        let paths = if panels.carriers(sought.handle)?.is_empty() {
+            let closed = panels.closed_carriers(sought.handle)?;
+            sought.handle.nearest(&closed, &sought.from)?
+        } else {
+            nearest(sought)?
+        };
+        for path in paths {
             let path = inside(path, inner.as_deref())?;
             if path.is_root() {
                 return Ok(None);

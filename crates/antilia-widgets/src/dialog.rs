@@ -632,9 +632,28 @@ where
         state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
-        if !self.is_open(state) {
-            return Ok(());
+        if self.is_open(state) {
+            self.for_each_held_in(body, visit)
+        } else {
+            Ok(())
         }
+    }
+
+    /// As [`for_each_child_in`](Self::for_each_child_in), while it is closed (#1714).
+    fn for_each_closed_child_in(
+        &self,
+        body: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        if self.is_open(state) {
+            Ok(())
+        } else {
+            self.for_each_held_in(body, visit)
+        }
+    }
+
+    fn for_each_held_in(&self, body: &Markup, visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>) -> Result<()> {
         for_each_child_of(body, &self.children, visit)?;
         if let Discard::Asks(confirm) = &self.discard {
             visit(ASK, Child::borrowed(&**confirm, confirm_markup()))?;
@@ -887,6 +906,15 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         self.for_each_child_in(markup, state, visit)
+    }
+
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        self.for_each_closed_child_in(markup, state, visit)
     }
 
     /// The user asked to close the dialog in the browser, asked the server first ([`closing`](Dialog::closing)), or
@@ -1152,6 +1180,15 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         self.dialog.for_each_child_in(confirm_markup(), state, visit)
+    }
+
+    fn for_each_closed_child(
+        &self,
+        _markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        self.dialog.for_each_closed_child_in(confirm_markup(), state, visit)
     }
 
     fn on_event<'a>(

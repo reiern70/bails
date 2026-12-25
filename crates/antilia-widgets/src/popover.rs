@@ -571,6 +571,18 @@ where
         for_each_child_of(markup, &self.children, visit)
     }
 
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        if self.is_open(state) {
+            return Ok(());
+        }
+        for_each_child_of(markup, &self.children, visit)
+    }
+
     /// The user closed the popover in the browser: it closes, and its handler runs.
     fn on_event<'a>(
         &'a self,

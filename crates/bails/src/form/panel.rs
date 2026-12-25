@@ -235,6 +235,18 @@ where
         })
     }
 
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        let parts = Arc::new(self.parts(state));
+        self.inner.for_each_closed_child(markup, &parts, &mut |id, child| {
+            visit(id, Inside::child_of(child, parts.clone(), self))
+        })
+    }
+
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
         self.inner.head(&self.parts(state), head)
     }
@@ -432,6 +444,19 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Component<S> for Inside<'_, S, P
         self.child
             .component()
             .for_each_child(markup, &self.parts, &mut |id, child| {
+                visit(id, Inside::child_of(child, self.parts.clone(), self.panel))
+            })
+    }
+
+    fn for_each_closed_child(
+        &self,
+        markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        self.child
+            .component()
+            .for_each_closed_child(markup, &self.parts, &mut |id, child| {
                 visit(id, Inside::child_of(child, self.parts.clone(), self.panel))
             })
     }
