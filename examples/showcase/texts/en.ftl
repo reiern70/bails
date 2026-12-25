@@ -453,6 +453,7 @@ demo-lists-explanation-1 = A ListView repeats its element for each item of a lis
 demo-lists-explanation-2 = A RepeatingView takes children built in code, each of its own type under a key of its own, repeating its element for each: the days of the week here, the weekend's with a class of their own. A DataTable shows rows a page at a time, read from a DataProvider at each request and never kept: the page keeps the table's page, sort and filter alone. Its headers sort the users and its navigator turns their pages, via Ajax or loading the page.
 demo-panels-explanation-1 = A panel is a component with a template of its own, <bails:panel>, and texts of its own: the contact card here, written once and shown twice, each card with its part of the page's state, its calls and whether it is a favourite. Its links update the card alone via Ajax; its texts, «Call» and «Called 2 times», come from its own bundle. Every page of this demo extends a layout, demo.html, which extends the frame's, as Wicket's markup inheritance.
 demo-panels-explanation-2 = A fragment is a piece of a page's template rendered where the code puts it: the note is read in one fragment and edited in another, the state choosing which, as Wicket's Fragment. An enclosure shows the markup around a component only while the component is visible: the discount's line, its label and all, goes with the discount, as Wicket's <wicket:enclosure>. Without JavaScript every link and the form work too.
+demo-panels-explanation-3 = A border is a component whose template surrounds the markup the page writes inside its element, as Wicket's Border: the titled box here brings its frame and its title, and the page the T-shirts in it. A click on the title hides the body alone, with Border::body_visible_when: the title stays, and the components of the hidden body take no events.
 demo-partial-updates-explanation-1 = An Ajax event changes the page's state on the server and names the components to draw again; the answer brings them alone, and the rest of the page stays as it is, with the focus and what was typed. A field's change, with on_update, sends its value first: the product's choice brings the variants and the price; with on_change each pause in the typing does, and the text comes back in capitals with its length.
 demo-partial-updates-explanation-2 = A timer, on_timer, sends an event every second while the state says it runs: the clock is drawn again, and Stop ends it. An announcement reaches the components that listen for its type: the add links name neither the cart nor the last product, which hear the product added and add themselves to the answer, as Wicket's events. A component hidden with a placeholder keeps its id in the page, so an answer can show it there.
 
@@ -1039,6 +1040,15 @@ panels-discount-line = Discount:
 panels-discount = { $percent }% off
 panels-discount-apply = Apply a discount
 panels-discount-remove = Remove the discount
+panels-box-title = A border
+panels-box-hint = The box has its template, around markup the page writes inside its element; its title folds that markup alone.
+panels-bag-title = Shopping bag
+panels-bag-items = { $count ->
+    [0] The bag is empty
+    [one] One T-shirt
+   *[other] { $count } T-shirts
+}
+panels-bag-put = Put a T-shirt in
 
 # The Partial updates demo.
 updates-choice-title = A choice updating another
