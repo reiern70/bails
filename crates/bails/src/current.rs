@@ -86,7 +86,7 @@ use http::{HeaderName, HeaderValue};
 use crate::access::{AccessContext, Answers, Requested, Target};
 use crate::ajax::Call;
 use crate::app::{Exchange, Inner};
-use crate::handle::{Address, Named};
+use crate::handle::{Address, Handle, Named};
 use crate::resource::{STATE_HEADER, TOKEN_HEADER};
 use crate::session::SessionGuard;
 use crate::text;
@@ -355,18 +355,20 @@ pub fn extension<T: Clone + Send + Sync + 'static>() -> Option<T> {
 /// the answer is written. See [The partial page answer](self#the-partial-page-answer).
 ///
 /// ```
-/// use bails::current;
+/// use bails::{Handle, current};
+///
+/// const CHART: Handle = Handle::new();
 ///
 /// /// A service a handler calls, which takes no context: the chart it changed shows the change.
-/// fn refreshed(chart: &str) {
+/// fn refreshed(chart: &Handle) {
 ///     if let Some(target) = current::target() {
 ///         target.update(chart);
-///         target.call("chart.redraw", vec![chart.into()]);
+///         target.call("sales.changed", Vec::new());
 ///     }
 /// }
 ///
 /// assert!(current::target().is_none());
-/// refreshed("dashboard:chart");
+/// refreshed(&CHART);
 /// ```
 pub fn target() -> Option<CurrentTarget> {
     held().filter(|scope| scope.target_open()).map(CurrentTarget)
@@ -378,10 +380,17 @@ pub fn target() -> Option<CurrentTarget> {
 pub struct CurrentTarget(Arc<Scope>);
 
 impl CurrentTarget {
-    /// Renders `component`, named by its path or its [`Handle`](crate::Handle) (#1374), again in the answer, as
-    /// [`EventContext::add`](crate::EventContext::add) does.
-    pub fn update(&self, component: impl Named) {
+    /// Renders the component that carries `component` again in the answer, as
+    /// [`EventContext::add`](crate::EventContext::add) does (#1374).
+    pub fn update(&self, component: &Handle) {
         let address = component.address();
+        self.0.queue(|queued| queued.updates.push(address));
+    }
+
+    /// Renders the component at `path` again in the answer, as [`EventContext::add_path`](crate::EventContext::add_path)
+    /// does (#1784).
+    pub fn update_path(&self, path: impl AsRef<str>) {
+        let address = path.as_ref().address();
         self.0.queue(|queued| queued.updates.push(address));
     }
 
@@ -395,10 +404,17 @@ impl CurrentTarget {
         self.0.queue(|queued| queued.calls.push(call));
     }
 
-    /// Moves the focus to the element of `component`, named by its path or its [`Handle`](crate::Handle) (#1374), as
-    /// [`EventContext::focus`](crate::EventContext::focus) does: the last one asked for wins.
-    pub fn focus(&self, component: impl Named) {
+    /// Moves the focus to the element of the component that carries `component`, as
+    /// [`EventContext::focus`](crate::EventContext::focus) does (#1374): the last one asked for wins.
+    pub fn focus(&self, component: &Handle) {
         let address = component.address();
+        self.0.queue(|queued| queued.focus = Some(address));
+    }
+
+    /// Moves the focus to the element of the component at `path`, as
+    /// [`EventContext::focus_path`](crate::EventContext::focus_path) does (#1784).
+    pub fn focus_path(&self, path: impl AsRef<str>) {
+        let address = path.as_ref().address();
         self.0.queue(|queued| queued.focus = Some(address));
     }
 }

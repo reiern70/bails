@@ -29,6 +29,19 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **Crudifier**, security: the MCP server it writes leaves out more columns that look like secrets by their names, as
   `jwt`, `passhash` and `contrasena` (#1665). It stays a guess: look over the columns in `src/mcp/tables.rs`. An
   application generated before needs `cargo bails admin --update`.
+- **Breaking: the calls of a handler that name a component take a `Handle` only** (#1784), so one that names it wrong is
+  an error of the compiler, not of the event: `cx.add`, `focus`, `remove`, `insert`, `call_on` and `visit_children`,
+  their `…_inside`, and `update` and `focus` of `current::target()`. To do, where yours names a path:
+  - best, give the component a handle: `const NAME: Handle = Handle::new();`, `.handle(NAME)` on it and `cx.add(&NAME)`;
+  - `cx.add_self()`, `cx.add_child("confirm")` or `cx.add_beside("error")` for one near the component whose event runs;
+  - `cx.add_page()` for the whole page, in place of `cx.add("")`;
+  - where there is only a path, the same call with `_path`: `cx.add_path(path)`, `focus_path`, `remove_path`,
+    `insert_path`, `call_on_path`, `visit_children_path`, `update_path`, and `cx.add_path_inside(path, inner)`;
+  - `cx.insert(&row, &list, Some(&next))` for `cx.insert_before`, which is gone, as `before` is a handle too, and
+    `cx.insert_inside(&list, "rows:12", None, None)` for a new row named by its path.
+
+  An application's Ajax request listener has `add`, `focus` and `remove`, and their `_path`, in the same way. The
+  tester, and the widgets' functions such as `dialog.open(cx, &dialog)`, take either, as before.
 - **Breaking, for code that names these types or matches on these enums.** Most applications have nothing to do:
   - `LazyPanel<C>` is `LazyPanel<C, R>`, and `FnLens` has a fifth parameter (#1588, #1587). Both have a default, so
     only a function that takes any of them, as `fn themed<C>(panel: LazyPanel<C>)`, has to name it.

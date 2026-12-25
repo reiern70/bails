@@ -1,0 +1,12 @@
+page-title = D'autres champs · Bails Widgets (BW)
+title-label = Voyage
+notes-label = Notes
+form-destination-label = Destination
+form-phone-label = Téléphone
+form-budget-label = Budget
+form-budget-amount-label = Montant
+form-budget-currency-label = Devise
+form-seat-label = Siège
+form-meals-label = Repas
+form-flight-label = Vol
+form-extras-label = Suppléments

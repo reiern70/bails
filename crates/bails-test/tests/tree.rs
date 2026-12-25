@@ -55,7 +55,7 @@ impl Page for ShelfPage {
             }),
             cut: Link::new(|shelf: &mut Shelf, cx| {
                 shelf.rows.retain(|row| *row != 1);
-                cx.remove("list:rows:1");
+                cx.remove_path("list:rows:1");
             }),
             off: Link::new(|_: &mut Shelf, _| {}).enabled_when(Constant(false)),
             leave: Link::new(|_: &mut Shelf, cx| cx.redirect::<OtherPage>(()).unwrap()),

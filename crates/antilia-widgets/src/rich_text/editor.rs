@@ -3082,7 +3082,7 @@ impl RichTextEditorAt {
     /// the answer is applied.
     pub fn saved(&self, cx: &mut EventContext<'_>, text: &str) {
         let text = text.to_owned();
-        cx.call_on(self.editor.clone(), SAVED_CALL, move |id| {
+        cx.call_on_named(self.editor.clone(), SAVED_CALL, move |id| {
             vec![id.into(), text.as_str().into()]
         });
     }

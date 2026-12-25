@@ -70,7 +70,7 @@ impl Page for ShopPage {
                     cx.add(&COUNT);
                     cx.add(&WARNING);
                     cx.add(&GONE_HANDLE);
-                    cx.focus("increment");
+                    cx.focus_path("increment");
                 })
                 .handle(COUNT),
             increment: Link::new(|shop: &mut Shop, _| shop.count += 1).with_markup_id(),

@@ -84,7 +84,7 @@ impl Page for AnswersPage {
             act: Link::new(|answers: &mut Answers, cx| {
                 answers.count += 1;
                 cx.add(&COUNT);
-                answers.updates.split_whitespace().for_each(|path| cx.add(path));
+                answers.updates.split_whitespace().for_each(|path| cx.add_path(path));
                 if let Some(level) = answers.says {
                     cx.message(level, "Said.");
                 }

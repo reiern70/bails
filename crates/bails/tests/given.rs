@@ -139,7 +139,7 @@ impl Component<Board> for Shown {
 fn again(paths: &'static [&'static str]) -> impl Component<Board> {
     Link::new(move |_: &mut Board, cx: &mut EventContext<'_>| {
         for path in paths {
-            cx.add(*path);
+            cx.add_path(path);
         }
     })
 }

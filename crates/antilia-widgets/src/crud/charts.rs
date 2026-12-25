@@ -327,7 +327,7 @@ where
                     }
                     let crud = cx.around(VIEWS);
                     if cx.is_ajax() {
-                        cx.add(crud.as_str());
+                        cx.add_path(crud.as_str());
                     }
                 }),
             }
@@ -408,7 +408,7 @@ where
                 }
                 if cx.is_ajax() {
                     let charted = cx.around("form");
-                    cx.add(&charted);
+                    cx.add_path(&charted);
                 }
             }),
             chart,
@@ -434,7 +434,7 @@ pub(super) fn narrowed<'g>(
 /// Shows the table again, and the tabs, after a click on a bar: the whole panel at `crud`.
 pub(super) fn shown_again(cx: &mut EventContext<'_>, crud: &ComponentPath) {
     if cx.is_ajax() {
-        cx.add(crud.as_str());
+        cx.add_path(crud.as_str());
     }
 }
 

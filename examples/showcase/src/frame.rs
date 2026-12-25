@@ -358,14 +358,14 @@ fn chosen<S: Framed>(state: &mut S, cx: &mut EventContext<'_>) {
     if let Err(error) = cx.set_cookie(cookie) {
         return cx.fail(error);
     }
-    cx.add("");
+    cx.add_page();
 }
 
 /// Keeps the language and reloads.
 fn chose_language<S: Framed>(state: &mut S, cx: &mut EventContext<'_>) {
     let language = Language::parse(&state.frame().language);
     cx.set_language(language);
-    cx.add("");
+    cx.add_page();
 }
 
 /// Puts the theme and look on `<html>` and their sheets in the head.
