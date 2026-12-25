@@ -73,6 +73,14 @@ where
         <C as Children<S>>::all_loadless()
     }
 
+    fn handleless() -> bool {
+        <C as Children<S>>::all_handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <C as Children<S>>::all_handleless()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a Transformed")?;
         cx.open_tag(markup);

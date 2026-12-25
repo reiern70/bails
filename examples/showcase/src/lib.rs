@@ -29,6 +29,7 @@ mod json_list;
 mod labels;
 mod lazy_panel;
 mod links;
+mod links_window;
 mod lists;
 mod logged_out;
 mod looks;
@@ -106,6 +107,7 @@ pub use json_list::JsonListPage;
 pub use labels::LabelsPage;
 pub use lazy_panel::LazyPanelPage;
 pub use links::LinksPage;
+pub use links_window::LinksWindowPage;
 pub use lists::ListsPage;
 pub use logged_out::LoggedOutPage;
 pub use looks::{LooksPage, LooksParams};
@@ -495,6 +497,7 @@ fn builder_of(mode: Mode, folder: &Path, products: Products) -> AppBuilder {
         .mount::<ProgressBarPage>("/progress-bar")
         .mount::<PopoversPage>("/popovers")
         .mount::<LinksPage>("/links")
+        .mount::<LinksWindowPage>("/links/window")
         .mount::<FormsPage>("/forms")
         .mount::<FieldsPage>("/fields")
         .mount::<ValidationPage>("/validation")

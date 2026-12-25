@@ -6,6 +6,8 @@
 //! input a form refused, which the page shows whenever that version renders.
 
 use std::any::{TypeId, type_name};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::future::ready;
 use std::marker::PhantomData;
 use std::sync::OnceLock;
@@ -2169,7 +2171,7 @@ pub(super) async fn updated<P: DataPage>(
     } = updating;
     let cx = PageContext::new(exchange, &app.routes, P::template());
     let wanted = by_visits::<P>(wanted, visits, page, target)?;
-    let carriers = |handle| carriers_of::<P>(page, handle);
+    let carriers = |handle: Handle, sender: &ComponentPath| carriers_near::<P>(page, handle, sender);
     // The application's Ajax listeners see what the handler asked for, and add to it (#152).
     let mut listened = AjaxAnswerContext::new::<P>(
         PageContext::new(exchange, &app.routes, P::template()),
@@ -2282,11 +2284,12 @@ fn found_by_handles(
     download: Option<(Sought, &mut Option<ComponentPath>)>,
     panels: &dyn PagePanels,
 ) -> Result<Option<Wanted>> {
-    let nearest = |sought: &Sought| sought.handle.nearest(&panels.carriers(sought.handle)?, &sought.from);
-    let one = |sought: &Sought| sought.handle.one(&panels.carriers(sought.handle)?, &sought.from);
+    let near = |sought: &Sought| panels.carriers_near(sought.handle, &sought.from);
+    let nearest = |sought: &Sought| sought.handle.nearest(&near(sought)?, &sought.from);
+    let one = |sought: &Sought| sought.handle.one(&near(sought)?, &sought.from);
     for (sought, inner) in &asked.updates {
         // One in a closed dialog is as its path: left out with the dialog's update, an error without it (#1714).
-        let paths = if panels.carriers(sought.handle)?.is_empty() {
+        let paths = if near(sought)?.is_empty() {
             let closed = panels.closed_carriers(sought.handle)?;
             sought.handle.nearest(&closed, &sought.from)?
         } else {
@@ -2304,7 +2307,7 @@ fn found_by_handles(
         wanted.focus(one(sought)?, false);
     }
     for (placed, from) in &asked.places {
-        wanted.place(placed, &|handle| handle.one(&panels.carriers(handle)?, from))?;
+        wanted.place(placed, &|handle| handle.one(&panels.carriers_near(handle, from)?, from))?;
     }
     let mut calls = Vec::with_capacity(asked.calls.len());
     for call in &asked.calls {
@@ -2332,20 +2335,24 @@ async fn removals<P: DataPage>(
     stored: &StoredState,
     asked: Vec<Removal>,
 ) -> Result<Vec<ComponentPath>> {
-    let mut handles: Vec<Handle> = Vec::new();
-    for removal in &asked {
-        if let Address::Handle(handle) = removal.component
-            && !handles.contains(&handle)
-        {
-            handles.push(handle);
-        }
-    }
-    let mut carriers = Vec::new();
-    if !handles.is_empty() {
+    let mut carriers: HashMap<(Handle, ComponentPath), Vec<ComponentPath>> = HashMap::new();
+    if asked.iter().any(|removal| removal.component.handle().is_some()) {
         let (state, ..) = open::<P>(app, route, &stored.state)?;
         let old = load::<P>(state, &PageContext::new(exchange, &app.routes, P::template())).await?;
         crate::configure::forget();
-        carriers = crate::hooks::carriers(P::build(&old).as_ref(), &old, &handles)?;
+        let root = P::build(&old);
+        for removal in &asked {
+            if let Address::Handle(handle) = removal.component
+                && let Entry::Vacant(entry) = carriers.entry((handle, removal.from.clone()))
+            {
+                entry.insert(crate::hooks::nearest_carriers(
+                    root.as_ref(),
+                    &old,
+                    handle,
+                    &removal.from,
+                )?);
+            }
+        }
         crate::configure::forget();
     }
     let mut paths = Vec::with_capacity(asked.len());
@@ -2353,8 +2360,9 @@ async fn removals<P: DataPage>(
         let found = match &removal.component {
             Address::Path(path) => vec![read(path)?],
             Address::Handle(handle) => {
-                let at = handles.iter().position(|one| one == handle);
-                let carriers = at.map_or(&[][..], |at| &carriers[at]);
+                let carriers = carriers
+                    .get(&(*handle, removal.from.clone()))
+                    .map_or(&[][..], Vec::as_slice);
                 if removal.lenient && carriers.is_empty() {
                     continue;
                 }
@@ -2375,10 +2383,14 @@ async fn removals<P: DataPage>(
     Ok(paths)
 }
 
-/// The paths of the components of `page` that carry `handle` (#1373).
-fn carriers_of<P: DataPage>(page: &Loaded<P::State, P::Data>, handle: Handle) -> Result<Vec<ComponentPath>> {
+/// The paths of the components of `page` that carry `handle` (#1373) nearest to `sender`.
+fn carriers_near<P: DataPage>(
+    page: &Loaded<P::State, P::Data>,
+    handle: Handle,
+    sender: &ComponentPath,
+) -> Result<Vec<ComponentPath>> {
     crate::configure::forget();
-    let found = crate::hooks::carriers_of(P::build(page).as_ref(), page, handle);
+    let found = crate::hooks::nearest_carriers(P::build(page).as_ref(), page, handle, sender);
     crate::configure::forget();
     found
 }
@@ -2400,7 +2412,7 @@ fn by_visits<P: DataPage>(
         let from = match from {
             Address::Path(path) => vec![read(&path)?],
             Address::Handle(handle) => {
-                let carriers = crate::hooks::carriers(root.as_ref(), page, &[handle])?.concat();
+                let carriers = crate::hooks::nearest_carriers(root.as_ref(), page, handle, sender)?;
                 handle.nearest(&carriers, sender)?
             }
         };

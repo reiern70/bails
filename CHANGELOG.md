@@ -97,6 +97,13 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and
   `TableRows::load_for_event` answers it for a data table, so a sort or a search reads the rows once. Components that
   load nothing are no longer walked for loaders.
+- **Breaking: a component is found by its handle without the rows of the page's lists (#1747)**: it is looked for from
+  the component whose event runs outwards, and a list whose rows are of types that carry no handle
+  (`Component::handleless`) builds none of them. So `.handle(…)` gives a component of another type, as `on_remove` does,
+  `Decorated<S, C, PRESENCE, true>`. To do, where that does not compile: name that type where a function gives a
+  `Decorated` with a handle, and in place of `if own { label.handle(OWN) } else { label }` box both, or end each branch
+  with what takes the component. A component of your own that holds others may say `handleless` and `is_handleless`, as
+  `loadless`; without them it is walked as before.
 - **`FileBacking` costs far less** (#1679): it keeps the versions of a page in one file, not one file each, so small
   pages take about a tenth of the CPU for a write, and a third of the disk. It writes the files of an older version anew when
   it opens; going back to 0.1.0 does not find the pages written since. `Queued` no longer writes a version forgotten
@@ -148,6 +155,7 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   longer takes some forty times the memory of its body (#1674).
 - The browser's offset from UTC, as `ClientInfo` gives it, is within eighteen hours for `-32768` too, which passed the
   limit, or panicked in a debug build (#1672).
+- The showcase's page of links opens a popup window, closes it by its own link and counts its closings (#1755).
 
 - **The rich text editor deletes no other user's file (#1661).** A user could write the address of another's image or
   file into a text of their own, save it, open it again and take it out, which had the store delete it. A store is now
@@ -225,7 +233,10 @@ JavaScript. Rust 1.88 or later (edition 2024). Licensed under the Apache License
   `MarkdownPreview::following` and the target of `ThemeChoice` and `LookChoice` (#1377). `cx.add_inside`, `cx.call_on`
   and `cx.call_on_inside` add a component inside another and call a function of the page's script with the id of a
   component's element; `RenderContext::path_of`, `path_near`, `id_of` and `element_id` find them while a component
-  renders. Paths and ids work everywhere as before.
+  renders. Paths and ids work everywhere as before. `cx.add_child("confirm")`, `cx.add_beside("error")` and
+  `cx.around("form")` name a component by where the one whose event runs is: its child, one beside it, and the one around
+  it whose child `form` it is in, as a part of a widget reaches the widget (#1748); `ComponentPath::around` gives the last
+  of a path.
 - **Component visitor** (#1378): `cx.visit_children(&handle, |found, visit| …)` visits the components below one, as
   Wicket's `visitChildren`, once the handler is done: the visitor tells them by type (`found.is::<AddressPanel>()`), by
   handle or as the fields of a form, whether the page shows them and they take events, and adds, focuses or calls a

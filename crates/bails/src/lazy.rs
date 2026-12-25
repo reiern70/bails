@@ -406,6 +406,14 @@ impl<S, C: Component<S>, R: ContentReady<S>> Component<S> for LazyPanel<C, R> {
         self.inner.is_deaf()
     }
 
+    fn handleless() -> bool {
+        C::handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        self.inner.is_handleless()
+    }
+
     fn carries(&self, handle: crate::Handle) -> bool {
         self.inner.carries(handle)
     }

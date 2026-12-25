@@ -181,7 +181,7 @@ use crate::component::shown;
 use crate::form::FormPart;
 use crate::given::{Gifts, Given};
 use crate::handle::Handle;
-use crate::hooks::carriers_of;
+use crate::hooks::nearest_carriers;
 use crate::text::Scope;
 use crate::{Component, ComponentPath, Error, ErrorKind, EventContext, Markup, Result};
 
@@ -599,7 +599,7 @@ fn hearers<S>(root: &dyn Component<S>, state: &S, queued: &Queued, app: &[AppLis
         Reach::Within(path) => within(root, state, path, payload, true, &mut found)?,
         Reach::Component(path) => found.push(Hearer::Component(path.clone())),
         Reach::WithinHandle(handle) => {
-            let nearest = handle.nearest(&carriers_of(root, state, *handle)?, &queued.by)?;
+            let nearest = handle.nearest(&nearest_carriers(root, state, *handle, &queued.by)?, &queued.by)?;
             // One inside another hears with it, once.
             for path in nearest
                 .iter()
@@ -609,7 +609,7 @@ fn hearers<S>(root: &dyn Component<S>, state: &S, queued: &Queued, app: &[AppLis
             }
         }
         Reach::Handle(handle) => {
-            let nearest = handle.nearest(&carriers_of(root, state, *handle)?, &queued.by)?;
+            let nearest = handle.nearest(&nearest_carriers(root, state, *handle, &queued.by)?, &queued.by)?;
             found.extend(nearest.into_iter().map(Hearer::Component));
         }
     }

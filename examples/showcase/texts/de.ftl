@@ -443,6 +443,7 @@ demo-labels-explanation-1 = Ein Label zeigt einen Wert aus dem Zustand der Seite
 demo-labels-explanation-2 = Ein Label eines Text zeigt einen Text der Bündel in der Sprache der Seite, mit Argumenten, seinen Plural nach den Regeln der Sprache; eines einer Number, eines Date oder einer DateTime schreibt sie, wie das Gebietsschema der Seite es tut: Wechseln Sie oben die Sprache. Auch seine Attribute folgen dem Zustand: Der Status des Tickets setzt seine Klasse und seinen Tooltip.
 demo-links-explanation-1 = Ein Link führt beim Klick einen Handler auf dem Server aus. Ein Handler, der die zu aktualisierenden Komponenten nennt, aktualisiert nur diese per Ajax, wie «Per Ajax zählen»; einer, der keine nennt, «Zählen und Seite laden», lässt den Browser die neue Version der Seite ganz laden. Ohne JavaScript werden beide als einfache Links zur Version der Seite verfolgt, und die Seite lädt mit der Zählung.
 demo-links-explanation-2 = Ein Link zu einer Seite nach ihrem Typ und ihren Parametern schreibt ihre URL als Lesezeichen, die Looks in daisyUI; ein Handler schickt den Browser mit cx.redirect zu einer Seite, den Reitern der Monate, oder mit cx.redirect_to_site zu einer anderen Website, nur einer Origin, die die Anwendung auflistet: hier github.com, also wird die nicht aufgelistete Website abgelehnt. Ein deaktivierter Link hat keine Adresse, und der Server führt keinen seiner Handler aus.
+demo-links-explanation-3 = Ein Link öffnet seine Seite mit opens_popup in einem Popup-Fenster; ein Popup gibt den Namen, die Größe und die Leisten des Fensters an: Ein zweiter Klick zeigt wieder dasselbe Fenster. Darin schließt ein PageLink mit closes_popup das Fenster. publishes_closed des Popups nennt ein Thema, das der Browser in der Seite, die das Fenster geöffnet hat, veröffentlicht, sobald es geschlossen ist, wer es auch schloss: Ein Skript abonniert es und sendet das Ereignis, das der Server zählt. Ohne JavaScript öffnet sich die Seite des Fensters wie jede andere, und ihr Link führt hierher zurück.
 demo-forms-explanation-1 = Ein Form sendet seine Felder, mit JavaScript per Ajax oder ohne es, wie der Browser es tut, und der Server verarbeitet sie in der Reihenfolge von Wicket: Jedes Feld liest seine Eingabe und wandelt sie in den Typ seines Platzes im Zustand um, einen String, ein Option<u32>, ein NaiveDate, ein Decimal, gelesen wie das Gebietsschema der Seite es schreibt, ein bool, eine Auswahl aus einer Liste oder mehrere, eine UploadedFile; dann läuft der Handler des Buttons. Hier behält er das Gespeicherte, das die Seite unten zeigt.
 demo-forms-explanation-2 = Eine Eingabe, die sich nicht umwandeln lässt, ein Alter von «abc», wird abgelehnt: Der Zustand bleibt, wie er war, das Feld zeigt das Getippte, als ungültig markiert, und die Meldung sagt warum, hier in einer Benachrichtigung. «Zurücksetzen» überspringt die Felder: Sein Handler läuft, ohne sie zu lesen. Das Formular sendet eine Datei als Multipart, und der Server behält sie, solange die Seite sie nutzt.
 demo-fields-explanation-1 = Mehr als die üblichen Felder: Ein EditableLabel ist ein Text, der beim Anklicken zum Feld wird und sich selbst speichert, außerhalb jedes Formulars. Ein OptionalChoice schreibt die leere Option eines Option selbst, und ChoiceGroups ordnet die Optionen in Gruppen. Ein ListChoice zeigt seine Optionen als Listenfeld, und ein ListMultipleChoice nimmt mehrere. Eine Mask ist der Konverter eines TextField: Das Feld zeigt (555) 123-4567, und der Zustand hat 5551234567.
@@ -928,6 +929,17 @@ links-guarded = Hallo sagen
 links-guarded-clicked = Hallo vom Server!
 links-disable = Deaktivieren
 links-enable = Aktivieren
+links-popup-title = Ein Popup-Fenster
+links-popup-hint = Ein Link öffnet ein Fenster von 480 mal 320 Pixeln. Wie es auch geschlossen wird, diese Seite erfährt es.
+links-open-window = Das Fenster öffnen
+links-closings = { $closings ->
+    [0] Noch wurde kein Fenster geschlossen.
+    [1] Das Fenster wurde einmal geschlossen.
+   *[other] Das Fenster wurde { $closings } Mal geschlossen.
+}
+links-window-title = Ein eigenes Fenster
+links-window-text = Schließen Sie es mit dem Link oder wie jedes andere Fenster: Die Seite, die es geöffnet hat, erfährt beides.
+links-close-window = Das Fenster schließen
 
 # Die Formulare und Felder.
 forms-profile-title = Ein Profil

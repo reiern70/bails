@@ -15,7 +15,7 @@ use bails::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{CrudState, Lookup, ancestor, below};
+use super::{CrudState, Lookup, below};
 use crate::look::{self, Part};
 use crate::{Autocomplete, ChoiceProvider, CollapsiblePanel, DatePicker, Dropdown, table};
 
@@ -299,7 +299,8 @@ impl<F> Filtering<F> {
                             crud.table.set_filter(filter);
                         }
                         let whole = clear.get(state).is_some_and(CrudState::shows_groups);
-                        refreshed(cx, &ancestor(cx.path(), 3), whole, collapsible);
+                        let crud = cx.around(FILTERS);
+                        refreshed(cx, &crud, whole, collapsible);
                     })
                     .skip_validation(),
                     &[Part::BUTTON],
@@ -315,7 +316,8 @@ impl<F> Filtering<F> {
                     crud.table.set_filter(filter);
                 }
                 let whole = apply.get(state).is_some_and(CrudState::shows_groups);
-                refreshed(cx, &ancestor(cx.path(), 2), whole, collapsible);
+                let crud = cx.around(FILTERS);
+                refreshed(cx, &crud, whole, collapsible);
             }),
         };
         if !collapsible {
@@ -400,7 +402,7 @@ fn refreshed(cx: &mut EventContext<'_>, crud: &ComponentPath, whole: bool, colla
         super::refresh(cx, crud, true);
     } else if cx.is_ajax() {
         if collapsible {
-            cx.add(below(crud, &[FILTERS]));
+            cx.add_inside(crud, FILTERS);
         } else {
             cx.add(below(crud, &[FILTERS, "form"]));
         }

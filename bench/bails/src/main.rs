@@ -44,8 +44,8 @@ use axum::routing::{get, post};
 use bails::lifecycle::{ComponentInfo, ComponentListener, ComponentTag};
 use bails::state::{BackedStore, FileBacking, MemoryStoreLimits, Queued};
 use bails::{
-    App, Component, ComponentExt, Constant, Container, DataPage, Label, Link, ListView, Loaded, MemoryStore, Mode,
-    PageContext, Result, SealedSessionStore, SealedStore, SealingKey, template,
+    App, Component, ComponentExt, Constant, Container, DataPage, Handle, Label, Link, ListView, Loaded, MemoryStore,
+    Mode, PageContext, Result, SealedSessionStore, SealedStore, SealingKey, template,
 };
 use bails_axum::RouterExt;
 use bails_redis::RedisStore;
@@ -110,6 +110,9 @@ type View = Loaded<Clicks, Arc<Vec<Customer>>>;
 /// Whether the table is under a look of Antilia Widgets: `BENCH_WIDGETS=look`.
 static LOOK: LazyLock<bool> = LazyLock::new(|| env("BENCH_WIDGETS", "off") == "look");
 
+/// The clicks of a row, which its link updates.
+static CLICKS: Handle = Handle::new();
+
 /// The table of the customers, a row each: a macro, as the template's struct asks for the type of its children.
 macro_rules! table {
     () => {
@@ -130,12 +133,11 @@ macro_rules! table {
                         let id = page.data()[index].id;
                         page.by_customer.get(&id).copied().unwrap_or(0)
                     })
-                    .with_markup_id(),
+                    .handle(CLICKS),
                     click: Link::new(move |page: &mut View, cx| {
                         let id = page.data()[index].id;
                         *page.by_customer.entry(id).or_default() += 1;
-                        // By its path: finding a handle would build every row (#1747).
-                        cx.add(format!("table:rows:{index}:clicks"));
+                        cx.add(&CLICKS);
                     }),
                 },
             ),

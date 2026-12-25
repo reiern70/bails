@@ -146,6 +146,12 @@ impl ComponentPath {
         std::iter::successors(Some(self.clone()), ComponentPath::parent)
     }
 
+    /// The path of the component around this one that has it in its child `id`, the nearest of several (#1748): of
+    /// `page:editor:form:apply`, `page:editor` for `form`. `None` when no segment is `id`.
+    pub fn around(&self, id: &str) -> Option<Self> {
+        self.ancestors().find(|path| path.id() == Some(id))?.parent()
+    }
+
     /// The path of its ancestor at `depth`, as text; the whole path when it is not as deep.
     pub(crate) fn prefix(&self, depth: usize) -> &str {
         if depth == 0 {
@@ -504,6 +510,16 @@ mod tests {
         assert!(!name.is_within(&path("for")));
         assert!(!name.is_within(&path("form:name:first")));
         assert!(!path("formx").is_within(&path("form")));
+    }
+
+    #[test]
+    fn the_component_around_is_the_parent_of_the_nearest_child_of_that_id() {
+        let deep = path("form:editor:form:rows:value");
+        assert_eq!(deep.around("form"), Some(path("form:editor")));
+        assert_eq!(deep.around("value"), Some(path("form:editor:form:rows")));
+        assert_eq!(path("form:apply").around("form"), Some(ComponentPath::root()));
+        assert_eq!(deep.around("for"), None);
+        assert_eq!(ComponentPath::root().around("form"), None);
     }
 
     #[test]

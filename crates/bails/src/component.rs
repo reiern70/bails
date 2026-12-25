@@ -165,6 +165,24 @@ pub trait Component<S>: Send + Sync {
         false
     }
 
+    /// Whether no component of this type, nor one below it, ever [carries](Self::carries) a [`Handle`], whatever the
+    /// state (#1747): what a list asks of the type of its rows, as [`deaf`](Self::deaf).
+    ///
+    /// The default, `false`, does not know. A type that says `true` never carries any, or it is not found by them.
+    fn handleless() -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
+
+    /// Whether neither this component nor one below it [carries](Self::carries) a [`Handle`] (#1747): the walks that
+    /// find the components that carry one then skip it, and build nothing below it, as a list's rows. The default,
+    /// `false`, walks it.
+    fn is_handleless(&self) -> bool {
+        false
+    }
+
     /// The component was initialized, removed or readded (#766): see [`hooks`](crate::hooks).
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
         let _ = (state, presence, cx);
@@ -437,6 +455,15 @@ pub trait Children<S>: Send + Sync {
     {
         false
     }
+
+    /// Whether all its components are of [handleless](Component::handleless) types (#1747), which the `#[template]`
+    /// macro tells. The default, `false`, does not know.
+    fn all_handleless() -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
 }
 
 /// What `find` gives for each of `ids`: compiled once for a state, not for each component that has
@@ -457,6 +484,10 @@ impl<S> Children<S> for () {
     }
 
     fn all_loadless() -> bool {
+        true
+    }
+
+    fn all_handleless() -> bool {
         true
     }
 }
@@ -576,6 +607,14 @@ where
 
     fn is_loadless(&self) -> bool {
         <T as Children<S>>::all_loadless()
+    }
+
+    fn handleless() -> bool {
+        <T as Children<S>>::all_handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        <T as Children<S>>::all_handleless()
     }
 
     fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
@@ -706,6 +745,14 @@ where
 
     fn is_loadless(&self) -> bool {
         self.inner.is_loadless()
+    }
+
+    fn handleless() -> bool {
+        <T as Component<S>>::handleless()
+    }
+
+    fn is_handleless(&self) -> bool {
+        self.inner.is_handleless()
     }
 
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
@@ -884,6 +931,14 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn is_loadless(&self) -> bool {
         (**self).is_loadless()
+    }
+
+    fn handleless() -> bool {
+        false
+    }
+
+    fn is_handleless(&self) -> bool {
+        (**self).is_handleless()
     }
 
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {

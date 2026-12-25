@@ -1263,6 +1263,61 @@ impl<'r> EventContext<'r> {
         self.add(self.path.clone());
     }
 
+    /// [Adds](Self::add) the component at `inner` below the one whose event runs, its child or one deeper: in a dialog's
+    /// own handler, `cx.add_child("confirm")` adds its confirm (#1748).
+    ///
+    /// It is that one and no other, where a [`Handle`] means the nearest components that carry it.
+    pub fn add_child(&mut self, inner: impl AsRef<str>) {
+        self.add_inside(self.path.clone(), inner);
+    }
+
+    /// [Adds](Self::add) the component `id` beside the one whose event runs, another child of the same parent: in the
+    /// handler of a row's field, `cx.add_beside("error")` adds the row's message (#1748).
+    ///
+    /// The page's root has none beside it, so there the event fails.
+    pub fn add_beside(&mut self, id: impl AsRef<str>) {
+        match self.path.parent() {
+            Some(parent) => self.add_inside(parent, id),
+            None => self.fail(crate::Error::new(
+                crate::ErrorKind::Internal,
+                format!("no component `{}` is beside the page's root", id.as_ref()),
+            )),
+        }
+    }
+
+    /// The component around the one whose event runs that has it in its child `id`: that child is the running component
+    /// or is around it (#1748). So a part of a widget, however deep, names the widget by the child it is in, as
+    /// [`ComponentPath::around`]:
+    ///
+    /// ```
+    /// use bails::{Button, EventContext};
+    ///
+    /// // In the form `form` of a widget: updates the whole widget, or its child `summary` alone.
+    /// let apply = Button::new(|_: &mut (), cx: &mut EventContext<'_>| {
+    ///     let widget = cx.around("form");
+    ///     cx.add(&widget);
+    /// });
+    /// let check = Button::new(|_: &mut (), cx: &mut EventContext<'_>| {
+    ///     let widget = cx.around("form");
+    ///     cx.add_inside(&widget, "summary");
+    /// });
+    /// ```
+    ///
+    /// When it is in no child `id`, the event fails with an error of kind [`Internal`](crate::ErrorKind::Internal), and
+    /// this gives the running component's own path.
+    pub fn around(&mut self, id: &str) -> ComponentPath {
+        match self.path.around(id) {
+            Some(around) => around,
+            None => {
+                self.fail(crate::Error::new(
+                    crate::ErrorKind::Internal,
+                    format!("the component at `{}` is in no child `{id}`", self.path),
+                ));
+                self.path.clone()
+            }
+        }
+    }
+
     /// [Adds](Self::add_self) the component whose event runs, or that hears what was announced, only when the event left
     /// messages it shows: when some of those `messages` gives of the event's are shown by no visible
     /// [`FeedbackPanel`](crate::FeedbackPanel) the Ajax answer renders (#1528), as

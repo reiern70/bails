@@ -446,6 +446,7 @@ demo-labels-explanation-1 = Un Label affiche une valeur de l'état de la page à
 demo-labels-explanation-2 = Un Label d'un Text affiche un texte des paquets dans la langue de la page, avec des arguments, son pluriel choisi par les règles de la langue ; celui d'un Number, d'un Date ou d'un DateTime l'écrit comme le font les paramètres régionaux de la page : changez la langue ci-dessus. Ses attributs suivent aussi l'état : le statut du ticket fixe sa classe et son infobulle.
 demo-links-explanation-1 = Un Link exécute un gestionnaire sur le serveur quand on clique dessus. Un gestionnaire qui nomme les composants à mettre à jour ne met à jour qu'eux via Ajax, comme « Compter via Ajax » ; un qui n'en nomme aucun, « Compter en rechargeant la page », fait charger au navigateur la nouvelle version de la page entière. Sans JavaScript, les deux sont suivis comme de simples liens vers la version de la page, qui se charge avec le compte.
 demo-links-explanation-2 = Un lien vers une page par son type et ses paramètres écrit son URL à garder en favori, les styles en daisyUI ; un gestionnaire envoie le navigateur vers une page avec cx.redirect, les onglets des mois, ou vers un autre site avec cx.redirect_to_site, seulement d'une origine que l'application liste : ici github.com, donc le site non listé est refusé. Un lien désactivé n'a pas d'adresse, et le serveur n'exécute aucun de ses gestionnaires.
+demo-links-explanation-3 = Un lien ouvre sa page dans une fenêtre pop-up avec opens_popup ; un Popup donne le nom, la taille et les barres de la fenêtre : un second clic montre de nouveau la même fenêtre. Dans celle-ci, un PageLink avec closes_popup ferme la fenêtre. Le publishes_closed du Popup nomme un sujet que le navigateur publie dans la page qui a ouvert la fenêtre dès qu'elle est fermée, par qui que ce soit : un script s'y abonne et envoie l'événement que le serveur compte. Sans JavaScript, la page de la fenêtre s'ouvre comme une autre, et son lien ramène ici.
 demo-forms-explanation-1 = Un Form envoie ses champs, avec JavaScript via Ajax ou sans lui comme le fait le navigateur, et le serveur les traite dans l'ordre de Wicket : chaque champ lit sa saisie et la convertit dans le type de sa place dans l'état, un String, un Option<u32>, un NaiveDate, un Decimal lu comme l'écrivent les paramètres régionaux de la page, un bool, un choix d'une liste ou plusieurs, un UploadedFile ; puis le gestionnaire du bouton s'exécute. Ici il garde ce qui a été enregistré, que la page montre en dessous.
 demo-forms-explanation-2 = Une saisie qui ne se convertit pas, un âge de « abc », est refusée : l'état reste tel qu'il était, le champ montre ce qui a été saisi, marqué invalide, et le message dit pourquoi, ici dans une notification. « Réinitialiser » saute les champs : son gestionnaire s'exécute sans les lire. Le formulaire envoie un fichier en multipart, et le serveur le garde tant que la page l'utilise.
 demo-fields-explanation-1 = Au-delà des champs habituels : un EditableLabel est un texte qui devient un champ quand on clique dessus et s'enregistre seul, hors de tout formulaire. Un OptionalChoice écrit lui-même l'option vide d'un Option, et ChoiceGroups met les options en groupes. Un ListChoice montre ses options dans une liste, et un ListMultipleChoice en prend plusieurs. Un Mask est le convertisseur d'un TextField : le champ montre (555) 123-4567 et l'état a 5551234567.
@@ -931,6 +932,17 @@ links-guarded = Dire bonjour
 links-guarded-clicked = Bonjour du serveur !
 links-disable = Le désactiver
 links-enable = L'activer
+links-popup-title = Une fenêtre pop-up
+links-popup-hint = Un lien ouvre une fenêtre de 480 sur 320 pixels. Quelle que soit la façon de la fermer, cette page l'apprend.
+links-open-window = Ouvrir la fenêtre
+links-closings = { $closings ->
+    [0] Aucune fenêtre n'a encore été fermée.
+    [1] La fenêtre a été fermée une fois.
+   *[other] La fenêtre a été fermée { $closings } fois.
+}
+links-window-title = Une fenêtre à part
+links-window-text = Fermez-la avec le lien ou comme toute autre fenêtre : la page qui l'a ouverte l'apprend dans les deux cas.
+links-close-window = Fermer la fenêtre
 
 # Les formulaires et champs.
 forms-profile-title = Un profil

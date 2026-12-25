@@ -1013,18 +1013,9 @@ where
         let disposed = desktop.launched.len() != launched_before;
         *self.state_mut(state)? = desktop;
         if disposed {
-            self.add_taskbar(cx)?;
+            cx.add_child(TASKBAR);
         }
         self.changed(state, cx);
-        Ok(())
-    }
-
-    fn add_taskbar(&self, cx: &mut EventContext<'_>) -> Result<()> {
-        let taskbar = cx
-            .path()
-            .child(TASKBAR)
-            .map_err(|error| Error::new(ErrorKind::Internal, error.to_string()))?;
-        cx.add(taskbar.as_str());
         Ok(())
     }
 
@@ -1076,7 +1067,7 @@ where
                 .map_err(|error| Error::new(ErrorKind::Internal, error.to_string()))
         };
         cx.insert(child(&key)?.as_str(), child(AREA)?.as_str(), None);
-        self.add_taskbar(cx)?;
+        cx.add_child(TASKBAR);
         self.changed(state, cx);
         Ok(())
     }
@@ -1094,7 +1085,7 @@ where
         }
         desktop.close(&key);
         *self.state_mut(state)? = desktop;
-        self.add_taskbar(cx)?;
+        cx.add_child(TASKBAR);
         self.changed(state, cx);
         Ok(())
     }
