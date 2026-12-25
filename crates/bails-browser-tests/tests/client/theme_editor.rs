@@ -5,7 +5,7 @@
 //! the values the browser computes for it (#479).
 
 use antilia_widgets::theme_editor::{EditedTheme, Property, ThemeEditor};
-use antilia_widgets::{Theme, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{Shade, Theme, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::asset::Asset;
 use bails::{
@@ -40,7 +40,7 @@ static LAGOON_CSS: Asset = Asset::new(
 );
 
 fn lagoon() -> Theme {
-    Theme::custom("lagoon", "app-lagoon", false).expect("a theme of the test's own")
+    Theme::custom("lagoon", "app-lagoon", Shade::Light).expect("a theme of the test's own")
 }
 
 /// The element that asks for Lagoon's style sheet.

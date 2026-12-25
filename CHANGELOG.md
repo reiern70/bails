@@ -40,6 +40,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **A name that a widget does not have is logged as a warning (#1707)**, once: of a step, a tab, a window, an action or
   a column that a call such as `Wizard::validator` or `AntiliaTable::confirm` gives. The page shows as before; the call
   still does nothing, so the validator never runs and the question is never asked.
+- **Breaking: `Desktop::panes` and `Theme::custom` take an enum instead of `bool`s (#1733)**, so a call says what it
+  asks for. To do: `.panes(false, _)` is `.panes(Panes::Hidden)`, `.panes(true, false)` is `.panes(Panes::Fixed)` and
+  `.panes(true, true)`, the default, `.panes(Panes::Editable)`; the last argument of `Theme::custom` is `Shade::Light`
+  for `false` and `Shade::Dark` for `true`, in the Rust the theme editor writes too. The state kept of a theme is the
+  same.
 - **A page left with several editors changed keeps the text of each (#1704).** What each sends as the page is left ran at
   the same time over the same version of the page, so a reload could show all but one of them without the last typing.
   Such events now run one after the other.

@@ -90,7 +90,7 @@ use crate::dropdown::Dropdown;
 use crate::input;
 use crate::look::{Look, Part, dressed};
 use crate::style::bootstrap_mode;
-use crate::theme::{Theme, ThemeError, ThemeLabels};
+use crate::theme::{Shade, Theme, ThemeError, ThemeLabels};
 
 #[bails::template("theme_editor.html")]
 struct EditorView;
@@ -805,7 +805,7 @@ fn sized(text: &str) -> std::result::Result<(), ValidationError> {
 /// The theme's name, as [`Theme::custom`] takes it.
 fn read_name(text: &str) -> std::result::Result<String, ValidationError> {
     sized(text)?;
-    Theme::custom(text, "antilia-x", false)
+    Theme::custom(text, "antilia-x", Shade::Light)
         .map(|_| text.to_owned())
         .map_err(theme_error)
 }
@@ -813,7 +813,7 @@ fn read_name(text: &str) -> std::result::Result<String, ValidationError> {
 /// The theme's class, as [`Theme::custom`] takes it.
 fn read_class(text: &str) -> std::result::Result<String, ValidationError> {
     sized(text)?;
-    Theme::custom("x", text, false)
+    Theme::custom("x", text, Shade::Light)
         .map(|_| text.to_owned())
         .map_err(theme_error)
 }
@@ -1284,7 +1284,7 @@ impl<S: Send + Sync> Component<S> for Sample<S> {
         let editor = cx.path().parent().unwrap_or_default();
         let dark = self.theme.get(state).is_some_and(EditedTheme::dark);
         let class = draft_class(&editor);
-        let theme = Theme::custom(&class, &class, dark).unwrap_or_default();
+        let theme = Theme::custom(&class, &class, Shade::of(dark)).unwrap_or_default();
         cx.append_attribute("class", &theme.classes(), " ");
         let look = Look::around(cx);
         for (attribute, mode) in look.modes(Some(&theme)) {
@@ -1625,7 +1625,7 @@ mod tests {
         assert_eq!(class.len(), DRAFT_CLASS_PREFIX.len() + 16);
         assert_eq!(class, draft_class(&path("editor")));
         assert_ne!(class, draft_class(&path("other:editor")));
-        assert!(Theme::custom(&class, &class, false).is_ok());
+        assert!(Theme::custom(&class, &class, Shade::Light).is_ok());
     }
 
     #[test]

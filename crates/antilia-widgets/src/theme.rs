@@ -52,6 +52,29 @@ enum Kind {
     Custom(Arc<Custom>),
 }
 
+/// Whether an application's own theme ([`Theme::custom`]) is light or dark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Shade {
+    /// Dark text on light surfaces.
+    Light,
+    /// Light text on dark surfaces.
+    Dark,
+}
+
+impl Shade {
+    pub(crate) fn of(dark: bool) -> Self {
+        if dark { Self::Dark } else { Self::Light }
+    }
+
+    /// Its name in Rust, for the code the theme editor writes.
+    pub(crate) fn variant(self) -> &'static str {
+        match self {
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+}
+
 #[derive(PartialEq, Eq, Hash)]
 struct Custom {
     name: String,
@@ -139,12 +162,12 @@ impl Theme {
 
     /// An application's own theme: `name`, which the page's state keeps and whose label is the text
     /// `antilia-theme-<name>`; the class `class`, whose custom properties the application's own style sheet sets, as
-    /// `antilia-theme.css` sets those of Advanced Widgets' themes; and whether it is `dark`, which tells the browser
-    /// how to draw the canvas, the scroll bars and the form controls.
+    /// `antilia-theme.css` sets those of Advanced Widgets' themes; and its `shade`, light or dark, which tells the
+    /// browser how to draw the canvas, the scroll bars and the form controls.
     ///
     /// The name and the class are made of lowercase ASCII letters, digits and `-`; the name is none of Advanced
     /// Widgets' nor `browser`, and the class none of their classes, which the error says.
-    pub fn custom(name: &str, class: &str, dark: bool) -> std::result::Result<Theme, ThemeError> {
+    pub fn custom(name: &str, class: &str, shade: Shade) -> std::result::Result<Theme, ThemeError> {
         let plain = |text: &str| {
             !text.is_empty()
                 && text
@@ -168,7 +191,7 @@ impl Theme {
         Ok(Theme(Kind::Custom(Arc::new(Custom {
             name: name.to_owned(),
             class: class.to_owned(),
-            dark,
+            dark: shade == Shade::Dark,
         }))))
     }
 
@@ -304,7 +327,7 @@ impl<'de> Deserialize<'de> for Theme {
         };
         Ok(match custom {
             None => Theme::named(&name).unwrap_or_default(),
-            Some((class, dark)) => Theme::custom(&name, &class, dark).map_err(de::Error::custom)?,
+            Some((class, dark)) => Theme::custom(&name, &class, Shade::of(dark)).map_err(de::Error::custom)?,
         })
     }
 }
@@ -470,32 +493,35 @@ mod tests {
 
     #[test]
     fn an_applications_own_theme_takes_no_name_or_class_of_another() {
-        let teal = Theme::custom("teal", "my-theme-teal", false).unwrap();
+        let teal = Theme::custom("teal", "my-theme-teal", Shade::Light).unwrap();
         assert_eq!(teal.classes(), "antilia-theme my-theme-teal");
         assert_eq!(teal.is_dark(), Some(false));
         assert!(teal.is_custom());
 
         assert_eq!(
-            Theme::custom("blue", "my-blue", false),
+            Theme::custom("blue", "my-blue", Shade::Light),
             Err(ThemeError::Taken("blue".into()))
         );
         assert_eq!(
-            Theme::custom("browser", "my-browser", true),
+            Theme::custom("browser", "my-browser", Shade::Dark),
             Err(ThemeError::Taken("browser".into()))
         );
         assert_eq!(
-            Theme::custom("mine", "antilia-theme-dark", true),
+            Theme::custom("mine", "antilia-theme-dark", Shade::Dark),
             Err(ThemeError::Taken("antilia-theme-dark".into()))
         );
         assert_eq!(
-            Theme::custom("Teal", "teal", false),
+            Theme::custom("Teal", "teal", Shade::Light),
             Err(ThemeError::Name("Teal".into()))
         );
         assert_eq!(
             Theme::custom("teal", "teal\" onclick=\"x", false),
             Err(ThemeError::Class("teal\" onclick=\"x".into()))
         );
-        assert_eq!(Theme::custom("teal", "", false), Err(ThemeError::Class(String::new())));
+        assert_eq!(
+            Theme::custom("teal", "", Shade::Light),
+            Err(ThemeError::Class(String::new()))
+        );
     }
 
     #[test]
@@ -504,7 +530,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<Theme>("\"navy\"").unwrap(), Theme::NAVY);
         assert_eq!(serde_json::from_str::<Theme>("\"teal\"").unwrap(), Theme::BROWSER);
 
-        let teal = Theme::custom("teal", "my-theme-teal", true).unwrap();
+        let teal = Theme::custom("teal", "my-theme-teal", Shade::Dark).unwrap();
         let kept = serde_json::to_string(&teal).unwrap();
         assert_eq!(kept, r#"{"name":"teal","class":"my-theme-teal","dark":true}"#);
         assert_eq!(serde_json::from_str::<Theme>(&kept).unwrap(), teal);
@@ -513,7 +539,7 @@ mod tests {
 
     #[test]
     fn a_theme_is_kept_too_in_a_format_that_does_not_say_what_it_holds_as_the_pages_states() {
-        let teal = Theme::custom("teal", "my-theme-teal", true).unwrap();
+        let teal = Theme::custom("teal", "my-theme-teal", Shade::Dark).unwrap();
         for theme in Theme::all().into_iter().chain([teal]) {
             let kept = postcard::to_allocvec(&theme).unwrap();
             assert_eq!(postcard::from_bytes::<Theme>(&kept).unwrap(), theme);
