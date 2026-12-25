@@ -6140,3 +6140,204 @@ async fn the_lazy_panels_load_after_the_page_one_fails_and_one_in_a_tab_loads_wh
     }
     assert!(browser.take_violations().is_empty());
 }
+
+/// The JavaScript expression of the node `key` of the showcase's tree at `path`.
+fn taxon(path: &str, key: &str) -> String {
+    format!("byPath({path:?}).querySelector('li[data-key=\"{key}\"]')")
+}
+
+/// The JavaScript expression of whether the user sees the node `key` of the showcase's tree at `path`.
+fn taxon_seen(path: &str, key: &str) -> String {
+    format!("(({}?.getClientRects().length ?? 0) > 0)", taxon(path, key))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_trees_open_their_branches_by_click_and_by_keys_and_show_the_card_of_the_node_chosen() {
+    let (_server, browser, tab) = page("/tree").await;
+    assert!(tab.eval::<bool>("byPath('details:none') !== null").await);
+
+    for tree in ["server", "json"] {
+        let node = |key: &str| format!("{} li[data-key=\"{key}\"] > .antilia-tree-row", by_path(tree));
+        assert!(!tab.eval::<bool>(&taxon_seen(tree, "tyrannosaurus")).await, "{tree}");
+        tab.click(&format!("{} > .antilia-tree-toggle", node("theropods")))
+            .await;
+        tab.wait_for(&taxon_seen(tree, "tyrannosaurus")).await;
+        tab.wait_for(IDLE).await;
+        tab.click(&format!("{} > .antilia-tree-content", node("tyrannosaurus")))
+            .await;
+        tab.wait_for("byPath('details:species:name')?.textContent === 'Tyrannosaurus rex'")
+            .await;
+        assert_eq!(
+            tab.eval::<String>("byPath('details:group:name').textContent").await,
+            "Theropods"
+        );
+        assert!(tab.eval::<bool>("byPath('details:none') === null").await);
+        tab.wait_for(&format!(
+            "{}.getAttribute('aria-selected') === 'true'",
+            taxon(tree, "tyrannosaurus")
+        ))
+        .await;
+        tab.wait_for(IDLE).await;
+
+        assert!(!tab.eval::<bool>(&taxon_seen(tree, "pteranodon")).await, "{tree}");
+        tab.run(&format!("{}.focus()", taxon(tree, "pterosaurs"))).await;
+        tab.press("ArrowRight").await;
+        tab.wait_for(&taxon_seen(tree, "pteranodon")).await;
+        tab.wait_for(IDLE).await;
+        tab.wait_for(&format!("document.activeElement === {}", taxon(tree, "pterosaurs")))
+            .await;
+        tab.press("ArrowRight").await;
+        tab.wait_for(&format!("document.activeElement === {}", taxon(tree, "pteranodon")))
+            .await;
+        tab.press("Enter").await;
+        tab.wait_for("byPath('details:species:name')?.textContent === 'Pteranodon'")
+            .await;
+        assert_eq!(
+            tab.eval::<String>("byPath('details:group:name').textContent").await,
+            "Pterosaurs"
+        );
+        tab.wait_for(IDLE).await;
+    }
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_message_typed_with_tags_shows_as_text_and_the_messages_are_counted() {
+    let (_server, browser, tab) = page("/labels").await;
+
+    tab.run("byPath('echo:typed').value = ''").await;
+    tab.type_into(&by_path("echo:typed"), "<i>hi</i> & <img src=x>").await;
+    tab.click(&by_path("echo:show")).await;
+    tab.wait_for("byPath('echoed').textContent.trim() === '<i>hi</i> & <img src=x>'")
+        .await;
+    assert!(
+        tab.eval::<bool>("byPath('echoed').querySelector('i, img') === null")
+            .await,
+        "the tags typed make no element"
+    );
+    tab.wait_for(IDLE).await;
+
+    assert_eq!(
+        tab.eval::<String>("byPath('messages').textContent").await,
+        "One new message"
+    );
+    for (link, told) in [
+        ("more", "2 new messages"),
+        ("fewer", "One new message"),
+        ("fewer", "No new messages"),
+    ] {
+        tab.click(&by_path(link)).await;
+        tab.wait_for(&format!("byPath('messages').textContent === {told:?}"))
+            .await;
+        tab.wait_for(IDLE).await;
+    }
+    assert_eq!(
+        tab.eval::<String>("byPath('fewer').getAttribute('aria-disabled')")
+            .await,
+        "true"
+    );
+    tab.click(&by_path("more")).await;
+    tab.wait_for(
+        "byPath('messages').textContent === 'One new message' && !byPath('fewer').hasAttribute('aria-disabled')",
+    )
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_profile_keeps_an_input_refused_is_sent_with_its_file_and_is_reset() {
+    let (_server, browser, tab) = page("/forms").await;
+
+    tab.run("byPath('form:name').value = ''; byPath('form:budget').value = ''")
+        .await;
+    tab.type_into(&by_path("form:name"), "Grace Hopper").await;
+    tab.type_into(&by_path("form:budget"), "abc").await;
+    tab.click(&by_path("form:save")).await;
+    tab.wait_for("byPath('form:budget').getAttribute('aria-invalid') === 'true'")
+        .await;
+    assert_eq!(
+        tab.eval::<String>("[byPath('form:name').value, byPath('form:budget').value].join()")
+            .await,
+        "Grace Hopper,abc"
+    );
+    assert!(tab.eval::<bool>("byPath('saved:values') === null").await);
+    tab.wait_for(IDLE).await;
+
+    tab.run("byPath('form:budget').value = ''").await;
+    tab.type_into(&by_path("form:budget"), "2,500.75").await;
+    chosen(
+        &tab,
+        &by_path("form:attachment"),
+        &[("note.txt", "text/plain", b"hello\n".to_vec())],
+    )
+    .await;
+    tab.click(&by_path("form:save")).await;
+    tab.wait_for("byPath('saved:values:saved_attachment')?.textContent === 'note.txt, 6 bytes'")
+        .await;
+    assert_eq!(
+        tab.eval::<String>(
+            "['name', 'budget', 'plan'].map((field) => byPath(`saved:values:saved_${field}`).textContent).join('|')"
+        )
+        .await,
+        "Grace Hopper|€2,500.75|Pro"
+    );
+    assert!(
+        tab.eval::<bool>("!byPath('form:budget').matches('[aria-invalid=true]')")
+            .await
+    );
+    tab.wait_for(IDLE).await;
+
+    tab.run("byPath('form:budget').value = ''").await;
+    tab.type_into(&by_path("form:budget"), "abc").await;
+    tab.click(&by_path("form:reset")).await;
+    tab.wait_for("byPath('saved:nothing') !== null && byPath('saved:values') === null")
+        .await;
+    assert_eq!(
+        tab.eval::<String>("[byPath('form:name').value, byPath('form:budget').value].join()")
+            .await,
+        "Ada Lovelace,1250.50"
+    );
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_card_is_updated_without_the_other_and_the_note_is_edited() {
+    let (_server, browser, tab) = page("/panels").await;
+
+    // What the page wrote into the other card stays only if no answer renders that card.
+    tab.run("byPath('grace:calls').textContent = 'left alone'").await;
+    tab.click(&by_path("ada:call")).await;
+    tab.wait_for("byPath('ada:calls').textContent !== 'No calls yet'").await;
+    tab.wait_for(IDLE).await;
+    tab.click(&by_path("ada:favourite")).await;
+    tab.wait_for("byPath('ada:favourite').getAttribute('aria-pressed') === 'true'")
+        .await;
+    tab.wait_for(IDLE).await;
+    assert_eq!(
+        tab.eval::<String>(
+            "[byPath('grace:calls').textContent, byPath('grace:favourite').getAttribute('aria-pressed')].join()"
+        )
+        .await,
+        "left alone,false"
+    );
+
+    tab.click(&by_path("notes:note:edit")).await;
+    tab.wait_for("byPath('notes:note:edit_form:text')?.value === 'Buy milk.\\nCall Grace about the compiler.'")
+        .await;
+    tab.wait_for(IDLE).await;
+    tab.run("byPath('notes:note:edit_form:text').value = ''").await;
+    tab.type_into(&by_path("notes:note:edit_form:text"), "Order <b>tea</b>.")
+        .await;
+    tab.click(&by_path("notes:note:edit_form:done")).await;
+    tab.wait_for("byPath('notes:note:shown')?.textContent === 'Order <b>tea</b>.'")
+        .await;
+    assert!(
+        tab.eval::<bool>("byPath('notes:note:edit_form') === null && byPath('notes:note:shown').children.length === 0")
+            .await
+    );
+    assert!(browser.take_violations().is_empty());
+}
