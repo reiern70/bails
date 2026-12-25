@@ -311,14 +311,33 @@ impl Writer<'_> {
             Part::Layout => "What the layout's components keep in the state of each page",
             Part::Panel => "What the panel keeps in the state of its page",
         };
-        let fields = fields
-            .iter()
-            .map(|(name, kind)| format!("    pub {}: {kind},\n", ident(name)));
+        let mut passwords = BTreeSet::new();
+        Self::passwords(&self.plan.nodes, &mut passwords);
+        let fields = fields.iter().map(|(name, kind)| {
+            let kept = if passwords.contains(name.as_str()) {
+                "    /// Never stored with the page's state.\n    #[serde(skip)]\n"
+            } else {
+                ""
+            };
+            format!("{kept}    pub {}: {kind},\n", ident(name))
+        });
         format!(
             "\n/// {what}.\n#[derive(Clone, Default, Serialize, Deserialize)]\npub struct {}State {{\n{}}}\n",
             self.plan.stem,
             fields.collect::<String>()
         )
+    }
+
+    /// Adds the fields of the state that `nodes` keep passwords in.
+    fn passwords<'n>(nodes: &'n [Node], found: &mut BTreeSet<&'n str>) {
+        for node in nodes {
+            if let What::Field { bails, field, .. } = &node.what
+                && *bails == "PasswordField"
+            {
+                found.insert(field);
+            }
+            Self::passwords(&node.children, found);
+        }
     }
 
     /// Adds the fields of the state of the templates in `nodes`.
@@ -622,8 +641,11 @@ impl Writer<'_> {
             } => {
                 self.used.insert(bails);
                 let lens = self.lens(field);
-                if node.required && *bails != "PasswordField" {
-                    calls.push("required()".to_owned());
+                // A password is the one that is required by itself.
+                match (*bails == "PasswordField", node.required) {
+                    (false, true) => calls.push("required()".to_owned()),
+                    (true, false) => calls.push("optional()".to_owned()),
+                    _ => {}
                 }
                 if let Some(update) = update {
                     self.used.insert("ComponentExt");
