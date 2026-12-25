@@ -719,3 +719,38 @@ fn a_parent_that_is_not_read_is_a_note() {
     );
     has(&shop.said, &["BasePage.java:2:26: onConfigure of `BasePage`"]);
 }
+
+/// What Wicket's own fields do without the page saying so: a password is required, and is not kept, and the fields of an
+/// address check it.
+#[test]
+fn what_a_field_does_by_itself_is_not_lost() {
+    let java = "class TwoPage extends WebPage { TwoPage() {
+        add(new PasswordTextField(\"secret\"));
+        add(new PasswordTextField(\"again\").setRequired(false));
+        add(new EmailTextField(\"mail\"));
+        add(new UrlTextField(\"site\", Model.of(\"\")));
+        add(new LocalDateTextField(\"day\", \"yyyy-MM-dd\"));
+    } }";
+    let ids = ["secret", "again", "mail", "site", "day"];
+    let html: String = ids.iter().map(|id| format!("<input wicket:id=\"{id}\">")).collect();
+    let shop = Shop::of("fields", &[("TwoPage.java", java), ("TwoPage.html", &html)]);
+    has(
+        &shop.two(),
+        &[
+            "#[serde(skip)]\n    pub secret: String,",
+            "#[serde(skip)]\n    pub again: String,",
+            "    pub mail: String,",
+            "secret: PasswordField::new(lens!(TwoState => secret)),",
+            "again: PasswordField::new(lens!(TwoState => again)).optional(),",
+        ],
+    );
+    assert!(!shop.two().contains("#[serde(skip)]\n    pub mail"), "{}", shop.two());
+    has(
+        &shop.said,
+        &[
+            "Wicket's `EmailTextField` checks its value: add the validator `Email`",
+            "Wicket's `UrlTextField` checks its value: add the validator `Url`",
+            "write a `TextField` of a `chrono::NaiveDate`",
+        ],
+    );
+}

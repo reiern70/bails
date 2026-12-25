@@ -1,0 +1,9 @@
+page-title = La biblioteca
+menu-home = Inicio
+menu-books = Libros
+menu-guestbook = Libro de visitas
+menu-join = Hacerse socio
+menu-members = Socios
+menu-signIn = Entrar
+menu-signOut = Salir
+hours = Abierta de lunes a viernes, de 9 a 17.

@@ -930,6 +930,12 @@ impl<'j> Planner<'_, 'j> {
                         "bool".clone_into(&mut kind);
                     }
                     node.required = required;
+                    let class_of_wicket = first.unwrap_or(name);
+                    if let Some(validator) = kinds::checks(class_of_wicket) {
+                        let message =
+                            format!("Wicket's `{class_of_wicket}` checks its value: add the validator `{validator}`");
+                        self.todo(class, creation.place, message, &mut node.todos);
+                    }
                     What::Field {
                         bails,
                         field: self.field(path, &kind),
@@ -1077,6 +1083,7 @@ impl<'j> Planner<'_, 'j> {
             let call = &file.calls[*call];
             match call.name.as_str() {
                 "setRequired" if is_field && file.is_word(call, "true") => node.required = true,
+                "setRequired" if is_field && file.is_word(call, "false") => node.required = false,
                 "setDefaultFormProcessing" if is_button && file.is_word(call, "false") => node.skips_validation = true,
                 name if syntax::GATES.contains(&name) => {
                     if !file.is_word(call, "true") {

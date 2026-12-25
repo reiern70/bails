@@ -1,0 +1,9 @@
+page-title = Guestbook
+empty = Nobody wrote yet.
+write = Write too
+name = Your name
+message = Your message
+hint = What did you find in the library?
+sign = Sign
+thanks = Thank you for writing, { $name }!
+form-message-required = Please write a message.

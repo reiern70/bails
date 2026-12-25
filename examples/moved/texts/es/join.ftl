@@ -1,0 +1,17 @@
+page-title = Hacerse socio
+name = Su nombre
+email = Su correo electrónico
+age = Su edad
+start = Socio desde
+branch = Su sucursal
+branch-empty-choice = Elija una
+card = Su carné
+newsletter = Quiero recibir el boletín
+about = ¿Qué le gusta leer?
+join = Hacerme socio
+joined = ¡Bienvenido, { $name }! Recoja su carné en el mostrador.
+Branch-CENTRE = El centro
+Branch-HARBOUR = El puerto
+Branch-STATION = La estación
+Card-SMALL = Tres libros a la vez
+Card-LARGE = Diez libros a la vez

@@ -1,0 +1,9 @@
+page-title = Libro de visitas
+empty = Nadie ha escrito todavía.
+write = Escriba usted también
+name = Su nombre
+message = Su mensaje
+hint = ¿Qué encontró en la biblioteca?
+sign = Firmar
+thanks = ¡Gracias por escribir, { $name }!
+form-message-required = Por favor, escriba un mensaje.

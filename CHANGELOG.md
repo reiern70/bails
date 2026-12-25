@@ -83,6 +83,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - `bails-convert`: the command `cargo bails-convert pages` writes a skeleton of each page and panel of a Wicket
   application from its template and its Java class: the struct, the parameters, the state and a component for each id, with
   a `todo!()` that names the Java method in the place of its logic (#35).
+  It keeps a password out of the stored state, writes `optional()` for one that is not required, and says which
+  validator an `EmailTextField` and a `UrlTextField` have by themselves.
+- The example `moved` (#35): a Wicket application of our own, what `cargo bails-convert` wrote of it, and the Bails
+  application it became, with the same tests; the guide says what that took and what the skeletons leave open.
 - **Crudifier** reads MySQL and MariaDB (#1253) and SQLite (#1252) besides PostgreSQL.
 - **Crudifier**, security: a user who may not read a table no longer sees what names its rows, such as a customer's
   name, through the references of the tables they may read (#1659): not in the lists, their filters and facets, the
