@@ -61,9 +61,9 @@ impl Page for LooksPage {
             }),
             greet: Link::new(|_: &mut Looks, cx| {
                 cx.info("Hello.");
-                for path in ["styled:inside", "own", "outside"] {
-                    cx.add(path);
-                }
+                cx.add_inside(&STYLED, "inside");
+                cx.add_beside("own");
+                cx.add_beside("outside");
             }),
         })
     }

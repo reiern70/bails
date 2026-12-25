@@ -686,7 +686,7 @@ where
             }
         }
         if cx.is_ajax() {
-            cx.add(below(crud, &[SAVED, "form"]));
+            cx.add_path(below(crud, &[SAVED, "form"]));
         }
         Ok(())
     }
@@ -716,7 +716,7 @@ where
                 self.crud(state)?.show(shown);
                 // The search, the filters, the facets and the table all change: the whole panel renders again.
                 if cx.is_ajax() {
-                    cx.add(crud.clone());
+                    cx.add_path(crud);
                 }
                 Ok(())
             }
@@ -730,7 +730,7 @@ where
                 )?;
                 say(cx, crud, Level::Success, text);
                 if cx.is_ajax() {
-                    cx.add(below(crud, &[SAVED, "form"]));
+                    cx.add_path(below(crud, &[SAVED, "form"]));
                 }
                 Ok(())
             }
@@ -743,7 +743,7 @@ fn gone(cx: &mut EventContext<'_>, crud: &ComponentPath) -> Result<()> {
     let text = cx.text("antilia-crud-saved-view-gone")?;
     say(cx, crud, Level::Warning, text);
     if cx.is_ajax() {
-        cx.add(below(crud, &[SAVED, "form"]));
+        cx.add_path(below(crud, &[SAVED, "form"]));
     }
     Ok(())
 }

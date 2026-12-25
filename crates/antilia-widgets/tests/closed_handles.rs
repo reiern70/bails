@@ -62,7 +62,7 @@ impl Page for DeskPage {
         Box::new(DeskView {
             path: Link::new(|desk: &mut Desk, cx| {
                 desk.edit.close(cx, "edit");
-                cx.add("edit:name");
+                cx.add_path("edit:name");
             }),
             handle: Link::new(|desk: &mut Desk, cx| {
                 desk.edit.close(cx, &EDIT);

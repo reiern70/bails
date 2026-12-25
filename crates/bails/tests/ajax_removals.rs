@@ -68,7 +68,7 @@ impl Page for InboxPage {
                             cx.remove(&ROW);
                             cx.add(&COUNT);
                         }),
-                        hide: Link::new(move |_: &mut Inbox, cx| cx.remove(format!("list:messages:{key}"))),
+                        hide: Link::new(move |_: &mut Inbox, cx| cx.remove_path(format!("list:messages:{key}"))),
                     }
                     .handle(ROW)
                     .on_remove(move |_: &Inbox, cx| cx.call("left", vec![json!(key)]));
@@ -79,26 +79,26 @@ impl Page for InboxPage {
             first: Link::new(move |inbox: &mut Inbox, cx| {
                 inbox.delete(1);
                 cx.remove_inside(&list, "messages:1");
-                cx.remove("list:messages:1");
+                cx.remove_path("list:messages:1");
             }),
             first_with_list: Link::new(move |inbox: &mut Inbox, cx| {
                 inbox.delete(1);
-                cx.remove("list:messages:1");
+                cx.remove_path("list:messages:1");
                 cx.add(&list);
             }),
             keep_and_list: Link::new(move |_: &mut Inbox, cx| {
-                cx.remove("list:messages:2");
+                cx.remove_path("list:messages:2");
                 cx.add(&list);
             }),
-            absent: Link::new(|_: &mut Inbox, cx| cx.remove("list:messages:9")),
+            absent: Link::new(|_: &mut Inbox, cx| cx.remove_path("list:messages:9")),
             no_handle: Link::new(|_: &mut Inbox, cx| cx.remove(&ABSENT)),
-            root: Link::new(|_: &mut Inbox, cx| cx.remove("")),
-            malformed: Link::new(|_: &mut Inbox, cx| cx.remove("list::1")),
+            root: Link::new(|_: &mut Inbox, cx| cx.remove_path("")),
+            malformed: Link::new(|_: &mut Inbox, cx| cx.remove_path("list::1")),
             nothing: Link::new(|_: &mut Inbox, cx| cx.keep_page()),
             form: Form::new(inbox_view::Form {
                 name: TextField::new(lens!(Inbox => name)).required(),
             })
-            .on_error(|_: &mut Inbox, cx| cx.remove("list:messages:1")),
+            .on_error(|_: &mut Inbox, cx| cx.remove_path("list:messages:1")),
         })
     }
 }
@@ -109,7 +109,7 @@ fn app() -> App {
         .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| {
             cx.remove(&ABSENT);
             if cx.path().as_str() == "nothing" {
-                cx.remove("list:messages:3");
+                cx.remove_path("list:messages:3");
             }
         })
         .mode(Mode::Development)

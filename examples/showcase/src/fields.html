@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/BasicsPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="basics-demo">
+<section class="basics-demo__card basics-demo__card--wide">
+<h3><bails:message key="fields-label-title">A label edited in place</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="fields-label-hint">Click a text to change it: Enter or leaving it saves, Escape gives up. In the notes Enter starts a line and Ctrl+Enter saves. This one needs JavaScript.</bails:message></p>
+<div class="fields-demo__labels">
+<dl class="basics-demo__values">
+<dt><bails:message key="fields-title">Trip</bails:message></dt><dd><input type="text" class="fields-demo__label" bails:id="title" bails:message-aria-label="fields-title"></dd>
+<dt><bails:message key="fields-notes">Notes</bails:message></dt><dd><textarea rows="3" class="fields-demo__label" bails:id="notes" bails:message-aria-label="fields-notes"></textarea></dd>
+</dl>
+<div class="basics-demo__output" bails:id="held">
+<strong><bails:message key="fields-held-title">The server has</bails:message></strong>
+<dl class="basics-demo__values">
+<dt><bails:message key="fields-title">Trip</bails:message></dt><dd bails:id="held_title">Summer holidays</dd>
+<dt><bails:message key="fields-notes">Notes</bails:message></dt><dd class="fields-demo__notes" bails:id="held_notes">none</dd>
+</dl>
+</div>
+</div>
+</section>
+<section class="basics-demo__card basics-demo__card--wide">
+<h3><bails:message key="fields-trip-title">Book it</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="fields-trip-hint">A choice that may stay empty, its countries in groups; a phone in a mask; an amount and its currency as one field; two lists; radio buttons and check boxes in the rows of a table.</bails:message></p>
+<form bails:id="form" class="forms-demo__form">
+<label class="basics-demo__field"><bails:message key="fields-destination">Destination</bails:message> <select bails:id="destination"></select></label>
+<label class="basics-demo__field"><bails:message key="fields-phone">Phone, as (###) ###-####</bails:message> <input type="tel" bails:id="phone"></label>
+<fieldset class="basics-demo__field fields-demo__group"><legend><bails:message key="fields-budget">Budget, 100 to 9999</bails:message></legend><div class="fields-demo__budget" bails:id="budget"></div></fieldset>
+<label class="basics-demo__field"><bails:message key="fields-seat">Seat</bails:message> <select bails:id="seat"></select></label>
+<label class="basics-demo__field"><bails:message key="fields-meals">Meals</bails:message> <select multiple bails:id="meals"></select></label>
+<fieldset class="fields-demo__group"><legend><bails:message key="fields-flight">Flight</bails:message></legend>
+<table class="fields-demo__table" bails:id="flight">
+<tr bails:id="flights"><td><label><input type="radio" bails:id="pick"> <span bails:id="number">BW 101</span></label></td><td><span bails:id="leaves">08:15</span> <em bails:id="full"><bails:message key="fields-full">full</bails:message></em></td></tr>
+</table>
+</fieldset>
+<fieldset class="fields-demo__group"><legend><bails:message key="fields-extras">Extras</bails:message></legend>
+<table class="fields-demo__table" bails:id="extras">
+<thead><tr><th colspan="2"><label><input type="checkbox" bails:id="all"> <bails:message key="fields-all">All</bails:message></label></th></tr></thead>
+<tbody><tr bails:id="offers"><td><label><input type="checkbox" bails:id="pick"> <span bails:id="extra">Luggage</span></label></td><td bails:id="price">35 EUR</td></tr></tbody>
+</table>
+</fieldset>
+<p class="basics-demo__row forms-demo__wide">
+<button class="ant-button ant-button--primary" bails:id="save"><bails:message key="fields-save">Save</bails:message></button>
+<button class="ant-button" bails:id="reset"><bails:message key="fields-reset">Reset</bails:message></button>
+</p>
+</form>
+</section>
+<section class="basics-demo__card basics-demo__card--wide" bails:id="saved">
+<h3><bails:message key="fields-saved-title">What the server took</bails:message></h3>
+<p class="basics-demo__hint" bails:id="nothing"><bails:message key="fields-nothing">Nothing saved yet: change the fields and save.</bails:message></p>
+<dl class="basics-demo__values" bails:id="values">
+<dt><bails:message key="fields-destination">Destination</bails:message></dt><dd bails:id="saved_destination">Panama</dd>
+<dt><bails:message key="fields-phone-short">Phone</bails:message></dt><dd bails:id="saved_phone">5551234567</dd>
+<dt><bails:message key="fields-budget-short">Budget</bails:message></dt><dd bails:id="saved_budget">900 EUR</dd>
+<dt><bails:message key="fields-seat">Seat</bails:message></dt><dd bails:id="saved_seat">Window</dd>
+<dt><bails:message key="fields-meals">Meals</bails:message></dt><dd bails:id="saved_meals">Breakfast</dd>
+<dt><bails:message key="fields-flight">Flight</bails:message></dt><dd bails:id="saved_flight">BW 101</dd>
+<dt><bails:message key="fields-extras">Extras</bails:message></dt><dd bails:id="saved_extras">Luggage</dd>
+</dl>
+</section>
+</div>
+</bails:extend>
+</body>
+</html>

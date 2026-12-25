@@ -110,6 +110,9 @@ type View = Loaded<Clicks, Arc<Vec<Customer>>>;
 /// Whether the table is under a look of Antilia Widgets: `BENCH_WIDGETS=look`.
 static LOOK: LazyLock<bool> = LazyLock::new(|| env("BENCH_WIDGETS", "off") == "look");
 
+/// The table, which the link above it reverses.
+static TABLE: Handle = Handle::new();
+
 /// The clicks of a row, which its link updates.
 static CLICKS: Handle = Handle::new();
 
@@ -142,7 +145,7 @@ macro_rules! table {
                 },
             ),
         })
-        .with_markup_id()
+        .handle(TABLE)
     };
 }
 
@@ -168,7 +171,7 @@ impl DataPage for BigPage {
     fn build(_page: &View) -> Box<dyn Component<View>> {
         let reverse = Link::new(|page: &mut View, cx| {
             page.descending = !page.descending;
-            cx.add("table");
+            cx.add(&TABLE);
         });
         if *LOOK {
             Box::new(PageView {

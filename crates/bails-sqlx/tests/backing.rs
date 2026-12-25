@@ -125,8 +125,9 @@ async fn the_sqlite_backing_keeps_a_row_for_each_version_and_one_for_each_page()
     }
     assert_eq!(database.rows(&session).await, 3);
 
-    for instance in 2..=3 {
-        backing.write(record(&session, instance, 1, 0)).await.unwrap();
+    // Each lasts a second longer than the one before, as pages written in the same millisecond have no oldest.
+    for (instance, later) in [(2, 1_000), (3, 2_000)] {
+        backing.write(record(&session, instance, 1, later)).await.unwrap();
     }
     assert_eq!(database.rows(&session).await, 4);
 
