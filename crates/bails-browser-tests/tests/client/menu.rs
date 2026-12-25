@@ -11,7 +11,7 @@
 use antilia_widgets::menu::{Design, Orientation};
 use antilia_widgets::{Menu, MenuIcon, MenuItem, WidgetTextsExt, WidgetsExt};
 use axum::Router;
-use bails::{App, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, Texts, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Result, Texts, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
 use http::StatusCode;
@@ -19,6 +19,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::Forgetful;
 use crate::markup_contract;
+
+const BAR: Handle = Handle::new();
+const COUNT: Handle = Handle::new();
+const LAST: Handle = Handle::new();
+const SIDE: Handle = Handle::new();
 
 /// Waits until the menu whose element has the `id` is in the page: its bar is a menu bar.
 async fn started(tab: &Tab, id: &str) {
@@ -162,7 +167,7 @@ struct MenusPage;
 fn said(key: &'static str) -> MenuItem<Menus> {
     MenuItem::event(key, move |menus: &mut Menus, cx| {
         menus.last = key.to_owned();
-        cx.add("last");
+        cx.add(&LAST);
     })
 }
 
@@ -183,13 +188,13 @@ impl Page for MenusPage {
             .with_markup_id(),
             again: Link::new(|menus: &mut Menus, cx| {
                 menus.again += 1;
-                cx.add("bar");
-                cx.add("side");
-                cx.add("count");
+                cx.add(&BAR);
+                cx.add(&SIDE);
+                cx.add(&COUNT);
             })
             .with_markup_id(),
-            last: Label::new(|menus: &Menus| menus.last.clone()).with_markup_id(),
-            count: Label::new(|menus: &Menus| menus.again).with_markup_id(),
+            last: Label::new(|menus: &Menus| menus.last.clone()).handle(LAST),
+            count: Label::new(|menus: &Menus| menus.again).handle(COUNT),
             bar: Menu::new()
                 .open_on_hover()
                 .item(MenuItem::submenu(
@@ -211,7 +216,8 @@ impl Page for MenusPage {
                         said("paste").enabled_when(|menus: &Menus| menus.again > 0),
                     ],
                 ))
-                .item(said("about")),
+                .item(said("about"))
+                .handle(BAR),
             side: Menu::new()
                 .orientation(Orientation::Vertical)
                 .design(Design::Sidebar)
@@ -223,7 +229,8 @@ impl Page for MenusPage {
                         MenuItem::submenu("api", [said("types"), said("traits")]),
                     ],
                 ))
-                .item(said("news")),
+                .item(said("news"))
+                .handle(SIDE),
         })
     }
 }

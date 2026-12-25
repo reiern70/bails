@@ -7,10 +7,13 @@ use antilia_widgets::font_awesome::ERASER;
 use antilia_widgets::{
     Button, ButtonOptions, ButtonSize, CollapsibleActions, CollapsiblePanel, Look, LookExt, WidgetsExt,
 };
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const ACTIONS_PANEL: Handle = Handle::new();
+const OUTER_INNER_TOGGLES: Handle = Handle::new();
 
 #[template("templates/collapsible.html")]
 struct CollapsiblesView;
@@ -69,10 +72,11 @@ impl Page for CollapsiblesPage {
                     .visible_when(|book: &Book| !book.countries.is_empty())
                     .on("click", |book: &mut Book, cx| {
                         book.countries.clear();
-                        cx.add("actions_panel");
+                        cx.add(&ACTIONS_PANEL);
                     }),
                 }),
-            }),
+            })
+            .handle(ACTIONS_PANEL),
             outer: CollapsiblePanel::new(lens!(Book => outer), |_: &Book| "Outer".to_owned())
                 .remember()
                 .with_children(collapsibles_view::Outer {
@@ -80,10 +84,10 @@ impl Page for CollapsiblesPage {
                         .remember()
                         .on_toggle(|book: &mut Book, cx| {
                             book.toggles += 1;
-                            cx.add("outer:inner:toggles");
+                            cx.add(&OUTER_INNER_TOGGLES);
                         })
                         .with_children(collapsibles_view::outer::Inner {
-                            toggles: Label::new(|book: &Book| book.toggles.to_string()).with_markup_id(),
+                            toggles: Label::new(|book: &Book| book.toggles.to_string()).handle(OUTER_INNER_TOGGLES),
                         }),
                 }),
             bootstrap: CollapsiblePanel::new(lens!(Book => bootstrap), country).look(|_: &Book| Look::BOOTSTRAP),

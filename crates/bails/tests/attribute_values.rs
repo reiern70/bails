@@ -1,7 +1,11 @@
 //! Attributes with an integer or a `bool` as their value, and classes the state adds and takes out (#1139).
 
-use bails::{App, Component, ComponentExt, Container, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Container, Handle, Link, Mode, Page, PageContext, Result, template};
 use bails_test::Tester;
+
+const BARE: Handle = Handle::new();
+const CELL: Handle = Handle::new();
+const LONE: Handle = Handle::new();
 
 #[template("templates/attribute_values.html")]
 struct CellsView;
@@ -20,9 +24,9 @@ impl Page for Cells {
         Box::new(CellsView {
             cell: Link::new(|on: &mut bool, cx| {
                 *on = !*on;
-                cx.add("cell");
-                cx.add("lone");
-                cx.add("bare");
+                cx.add(&CELL);
+                cx.add(&LONE);
+                cx.add(&BARE);
             })
             .set_attribute("data-span", |on: &bool| if *on { 2_u32 } else { 3 })
             .set_attribute("data-shift", |_: &bool| -1_i64)
@@ -30,15 +34,15 @@ impl Page for Cells {
             .set_attribute("inert", |on: &bool| !*on)
             .class_when("due", |on: &bool| *on)
             .class_when("a&b paid", |on: &bool| !*on)
-            .with_markup_id(),
+            .handle(CELL),
             lone: Container::empty()
                 .set_attribute("hidden", |on: &bool| *on)
                 .class_when("due", |on: &bool| *on)
-                .with_markup_id(),
+                .handle(LONE),
             bare: Container::empty()
                 .class_when("new", |on: &bool| !*on)
                 .append_attribute("class", |_: &bool| "last", " ")
-                .with_markup_id(),
+                .handle(BARE),
         })
     }
 }

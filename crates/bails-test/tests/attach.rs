@@ -8,12 +8,15 @@ use std::sync::{Arc, Mutex};
 
 use bails::form::{Field, FilePart, FileParts, FileSink, FormPart, ValidationError};
 use bails::{
-    App, BoxFuture, Button, Component, ComponentExt, Constant, Container, Form, Label, Markup, Mode, Page, PageContext,
-    RenderContext, Result, TextField, lens, template,
+    App, BoxFuture, Button, Component, ComponentExt, Constant, Container, Form, Handle, Label, Markup, Mode, Page,
+    PageContext, RenderContext, Result, TextField, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::header::CONTENT_TYPE;
 use serde::{Deserialize, Serialize};
+
+const GOT: Handle = Handle::new();
+const SENT: Handle = Handle::new();
 
 #[template("templates/attach.html")]
 struct AttachView;
@@ -71,8 +74,8 @@ macro_rules! fields {
             kind: Kind,
             save: Button::new(|attach: &mut Attach, cx| {
                 attach.got = format!("{} | {}", attach.title, attach.photo);
-                cx.add("got");
-                cx.add("sent");
+                cx.add(&GOT);
+                cx.add(&SENT);
             }),
         }
     };
@@ -91,8 +94,8 @@ impl Page for AttachPage {
 
     fn build(_state: &Attach) -> Box<dyn Component<Attach>> {
         Box::new(AttachView {
-            got: Label::new(|attach: &Attach| attach.got.clone()).with_markup_id(),
-            sent: Label::new(|attach: &Attach| attach.sent.clone()).with_markup_id(),
+            got: Label::new(|attach: &Attach| attach.got.clone()).handle(GOT),
+            sent: Label::new(|attach: &Attach| attach.sent.clone()).handle(SENT),
             form: Form::new(fields!()),
         })
     }
@@ -111,8 +114,8 @@ impl Page for PlainPage {
 
     fn build(_state: &Attach) -> Box<dyn Component<Attach>> {
         Box::new(AttachView {
-            got: Label::new(|attach: &Attach| attach.got.clone()).with_markup_id(),
-            sent: Label::new(|attach: &Attach| attach.sent.clone()).with_markup_id(),
+            got: Label::new(|attach: &Attach| attach.got.clone()).handle(GOT),
+            sent: Label::new(|attach: &Attach| attach.sent.clone()).handle(SENT),
             form: Form::new(fields!()).set_attribute("enctype", Constant("application/x-www-form-urlencoded")),
         })
     }

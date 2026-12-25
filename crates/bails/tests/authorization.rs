@@ -8,8 +8,8 @@ use bails::access::{Access, AccessContext, AccessRule, Requested, Shown};
 use bails::push::TopicOf;
 use bails::state::SESSION_COOKIE;
 use bails::{
-    Answer, App, AppBuilder, BoxFuture, Callers, Component, ComponentExt, DataPage, Error, EventContext, Label, Link,
-    Loaded, Markup, Mode, Page, PageContext, Params, RenderContext, Resource, ResourceContext, Result, template,
+    Answer, App, AppBuilder, BoxFuture, Callers, Component, ComponentExt, DataPage, Error, EventContext, Handle, Label,
+    Link, Loaded, Markup, Mode, Page, PageContext, Params, RenderContext, Resource, ResourceContext, Result, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
@@ -18,6 +18,8 @@ use http::{HeaderName, Method, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const COUNT: Handle = Handle::new();
 
 const NEWS: TopicOf<()> = TopicOf::new("news");
 
@@ -164,24 +166,24 @@ impl DataPage for OrderPage {
         Box::new(OrderView {
             id: Label::new(|order: &Loaded<Order, ()>| order.id),
             tab: Label::new(|order: &Loaded<Order, ()>| order.tab.clone().unwrap_or_else(|| "-".to_owned())),
-            count: Label::new(|order: &Loaded<Order, ()>| order.count).with_markup_id(),
+            count: Label::new(|order: &Loaded<Order, ()>| order.count).handle(COUNT),
             // A page with a push has a socket (#14).
             news: Label::new(|_: &Loaded<Order, ()>| 0).on_topic(NEWS, |_: &mut Loaded<Order, ()>, _cx, ()| {}),
             export: Export,
             add: Link::new(|order: &mut Loaded<Order, ()>, cx| {
                 order.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             // Two components that need the same: the rule is asked once a request for it.
             purge: Link::new(|order: &mut Loaded<Order, ()>, cx| {
                 order.count = 0;
-                cx.add("count");
+                cx.add(&COUNT);
             })
             .needs("admin"),
             archive: Label::new(|_: &Loaded<Order, ()>| "Archive").needs("admin"),
             edit: Link::new(|order: &mut Loaded<Order, ()>, cx| {
                 order.count += 10;
-                cx.add("count");
+                cx.add(&COUNT);
             })
             .needs("editor"),
             drop: Link::new(|order: &mut Loaded<Order, ()>, cx| {
@@ -278,10 +280,10 @@ impl DataPage for NotePage {
     fn build(_page: &Loaded<Note, ()>) -> Box<dyn Component<Loaded<Note, ()>>> {
         Box::new(NoteView {
             id: Label::new(|note: &Loaded<Note, ()>| note.id),
-            count: Label::new(|note: &Loaded<Note, ()>| note.count).with_markup_id(),
+            count: Label::new(|note: &Loaded<Note, ()>| note.count).handle(COUNT),
             add: Link::new(|note: &mut Loaded<Note, ()>, cx| {
                 note.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
         })
     }

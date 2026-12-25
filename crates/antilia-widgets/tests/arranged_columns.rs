@@ -6,10 +6,12 @@ use antilia_widgets::table::{ColumnsState, MOVE_COLUMN_ACTION, RESIZE_COLUMNS_AC
 use antilia_widgets::{ArrangedColumns, WidgetTextsExt};
 use bails::text::Texts;
 use bails::{
-    App, Component, ComponentExt, Label, Markup, Mode, Page, PageContext, RenderContext, Result, lens, template,
+    App, Component, ComponentExt, Handle, Label, Markup, Mode, Page, PageContext, RenderContext, Result, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const TOLD: Handle = Handle::new();
 
 #[template("templates/arranged_columns.html")]
 struct CitiesView;
@@ -85,14 +87,14 @@ impl<const BROKEN: bool> Page for CitiesPage<BROKEN> {
                 .fixed(["river"])
                 .on_resize(|state: &mut State, cx| {
                     state.heard.push_str("resized ");
-                    cx.add("told");
+                    cx.add(&TOLD);
                 })
                 .on_move(|state: &mut State, cx| {
                     state.heard.push_str("moved ");
-                    cx.add("told");
+                    cx.add(&TOLD);
                 }),
             locked: ArrangedColumns::new(Cities(|state| &state.locked), COLUMNS, lens!(State => locked)),
-            told: Label::new(|state: &State| state.heard.clone()).with_markup_id(),
+            told: Label::new(|state: &State| state.heard.clone()).handle(TOLD),
         })
     }
 }

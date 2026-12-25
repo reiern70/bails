@@ -6,11 +6,14 @@
 use antilia_widgets::{Chips, WidgetTextsExt, WidgetsExt};
 use bails::form::Length;
 use bails::{
-    App, Button, Component, ComponentExt, FeedbackPanel, Form, HeadKind, Label, Mode, Page, PageContext, Result, Texts,
-    lens, template,
+    App, Button, Component, ComponentExt, FeedbackPanel, Form, Handle, HeadKind, Label, Mode, Page, PageContext,
+    Result, Texts, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const CHANGES: Handle = Handle::new();
+const TOPICS_SHOWN: Handle = Handle::new();
 
 #[derive(Default, Serialize, Deserialize)]
 struct Post {
@@ -39,8 +42,8 @@ impl Page for PostPage {
     fn build(_post: &Post) -> Box<dyn Component<Post>> {
         Box::new(PostView {
             tags_shown: Label::new(|post: &Post| post.tags.join(" | ")),
-            topics_shown: Label::new(|post: &Post| post.topics.join(" | ")).with_markup_id(),
-            changes: Label::new(|post: &Post| post.changes.to_string()).with_markup_id(),
+            topics_shown: Label::new(|post: &Post| post.topics.join(" | ")).handle(TOPICS_SHOWN),
+            changes: Label::new(|post: &Post| post.changes.to_string()).handle(CHANGES),
             messages: FeedbackPanel::new(),
             form: Form::new(post_view::Form {
                 tags: Chips::new(lens!(Post => tags)).suggestions(|_: &Post| {
@@ -54,8 +57,8 @@ impl Page for PostPage {
                     .max_values(3)
                     .on_update("change", |post: &mut Post, cx| {
                         post.changes += 1;
-                        cx.add("topics-shown");
-                        cx.add("changes");
+                        cx.add(&TOPICS_SHOWN);
+                        cx.add(&CHANGES);
                     }),
                 labels: Chips::new(lens!(Post => labels))
                     .validator(Length::max(30))

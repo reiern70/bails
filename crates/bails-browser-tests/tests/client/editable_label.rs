@@ -3,14 +3,16 @@
 
 use axum::Router;
 use bails::{
-    App, Button, Component, ComponentExt, EditableLabel, Form, Label, Mode, Page, PageContext, Result, TextField, lens,
-    template,
+    App, Button, Component, ComponentExt, EditableLabel, Form, Handle, Label, Mode, Page, PageContext, Result,
+    TextField, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, by_path};
 use serde::{Deserialize, Serialize};
 
 use crate::no_client::text_of;
+
+const SAID: Handle = Handle::new();
 
 #[template("editable_label.html")]
 struct PersonView;
@@ -42,14 +44,14 @@ impl Page for PersonPage {
                 )
                 .on_save(|person: &mut Person, cx| {
                     person.said.push_str(&format!("[{}]", person.name));
-                    cx.add("said");
+                    cx.add(&SAID);
                 }),
                 send: Button::new(|person: &mut Person, cx| {
                     person.said.push_str("sent");
-                    cx.add("said");
+                    cx.add(&SAID);
                 }),
             }),
-            said: Label::new(|person: &Person| person.said.clone()).with_markup_id(),
+            said: Label::new(|person: &Person| person.said.clone()).handle(SAID),
         })
     }
 }

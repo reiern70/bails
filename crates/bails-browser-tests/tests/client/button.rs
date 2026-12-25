@@ -5,12 +5,14 @@ use std::time::Duration;
 
 use antilia_widgets::{Button, ButtonOptions, WidgetsExt};
 use axum::Router;
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server};
 use serde::{Deserialize, Serialize};
 
 use crate::markup_contract;
+
+const SAVED: Handle = Handle::new();
 
 #[template("button_page.html")]
 struct SaveView;
@@ -38,9 +40,9 @@ impl Page for SavePage {
                     // A slow call, which the button waits for.
                     std::thread::sleep(Duration::from_millis(800));
                     saves.count += 1;
-                    cx.add("saved");
+                    cx.add(&SAVED);
                 }),
-            saved: Label::new(|saves: &Saves| saves.count.to_string()).with_markup_id(),
+            saved: Label::new(|saves: &Saves| saves.count.to_string()).handle(SAVED),
         })
     }
 }

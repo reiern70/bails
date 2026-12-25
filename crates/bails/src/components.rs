@@ -2061,7 +2061,7 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     ///
     /// let summary = Container::empty().on_announce(|_saved: &Saved, shop: &mut Shop, cx| {
     ///     shop.saved += 1;
-    ///     cx.add(cx.path().clone());
+    ///     cx.add_self();
     /// });
     /// ```
     ///
@@ -2901,8 +2901,7 @@ impl<S, C, const PRESENCE: bool, const HANDLED: bool> Decorated<S, C, PRESENCE, 
     /// Renders the component again at each tick of `timer`: see [`ComponentExt::self_updating`].
     pub fn self_updating(self, timer: Timer<S>) -> Self {
         self.with_markup_id().on_timer(timer, |_: &mut S, cx| {
-            let path = cx.path().to_string();
-            cx.add(path);
+            cx.add_self();
         })
     }
 

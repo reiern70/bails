@@ -2,11 +2,13 @@
 //! for the promises of the functions the answer calls.
 
 use axum::Router;
-use bails::{App, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, by_id};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const COUNT: Handle = Handle::new();
 
 #[template("suspend_calls.html")]
 struct FadesView;
@@ -28,11 +30,11 @@ impl Page for FadesPage {
 
     fn build(_count: &Count) -> Box<dyn Component<Count>> {
         Box::new(FadesView {
-            count: Label::new(|count: &Count| count.count).with_markup_id(),
+            count: Label::new(|count: &Count| count.count).handle(COUNT),
             increment: Link::new(|count: &mut Count, cx| {
                 count.count += 1;
                 cx.prepend_call("fade", vec![json!("out"), json!(1), json!(0)]);
-                cx.add("count");
+                cx.add(&COUNT);
                 cx.call("fade", vec![json!("in"), json!(0), json!(1)]);
             })
             .with_markup_id(),

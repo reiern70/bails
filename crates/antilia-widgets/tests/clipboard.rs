@@ -8,10 +8,12 @@ mod markup_contract;
 use std::collections::BTreeSet;
 
 use antilia_widgets::{Clipboard, ClipboardOptions, CopyOn, WidgetTextsExt, WidgetsExt};
-use bails::{App, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, Texts, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Result, Texts, template};
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const PLAIN: Handle = Handle::new();
 
 #[template("templates/clipboard.html")]
 struct CopyView;
@@ -35,7 +37,7 @@ impl Page for CopyPage {
 
     fn build(_order: &Order) -> Box<dyn Component<Order>> {
         Box::new(CopyView {
-            plain: Clipboard::copying(|order: &Order| order.number.clone()).with_markup_id(),
+            plain: Clipboard::copying(|order: &Order| order.number.clone()).handle(PLAIN),
             own: Clipboard::new(|_: &Order| ClipboardOptions::new("A-1").copied("Done")),
             code: Label::new(|order: &Order| order.number.clone()),
             cell: Clipboard::new(|order: &Order| ClipboardOptions::new(order.number.clone()).on(CopyOn::DoubleClick))
@@ -44,7 +46,7 @@ impl Page for CopyPage {
                 }),
             next: Link::new(|order: &mut Order, cx| {
                 order.number = "B-2".to_owned();
-                cx.add("plain");
+                cx.add(&PLAIN);
             }),
             share: Link::new(|order: &mut Order, cx| Clipboard::copy(cx, order.number.clone())),
         })
@@ -145,8 +147,9 @@ async fn the_element_is_the_template_s_with_the_text_its_words_and_its_check_mar
             concat!(
                 r#"<button type="button" bails:id="plain" data-antilia-copy="A-1 &quot;&lt;&amp;&gt;&#39;" "#,
                 r#"data-antilia-copied="Copied" data-antilia-host-class="antilia-clipboard-host" "#,
-                r#"id="bails-plain" bails:path="plain">Copy{}</button>"#,
+                r#"id="bails-plain" bails:path="plain" bails:handle="{}">Copy{}</button>"#,
             ),
+            PLAIN.name(),
             PARTS
         ))
         .assert_contains(&format!(

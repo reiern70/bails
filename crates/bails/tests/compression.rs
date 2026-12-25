@@ -28,6 +28,7 @@ struct Rows {
 
 fn grow(rows: &mut Rows, cx: &mut EventContext<'_>, by: u32) {
     rows.rows += by;
+    // By its path: the size of the answers is measured, and a handle writes an attribute in development.
     cx.add("rows");
 }
 

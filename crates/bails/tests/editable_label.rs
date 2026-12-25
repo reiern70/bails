@@ -1,11 +1,14 @@
 //! A label edited in place (#1133).
 
 use bails::{
-    App, Component, ComponentExt, DropDownChoice, EditableLabel, FeedbackPanel, Label, Mode, Page, PageContext, Result,
-    TextArea, TextField, lens, template,
+    App, Component, ComponentExt, DropDownChoice, EditableLabel, FeedbackPanel, Handle, Label, Mode, Page, PageContext,
+    Result, TextArea, TextField, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const FEEDBACK: Handle = Handle::new();
+const SAID: Handle = Handle::new();
 
 #[template("templates/editable.html")]
 struct PersonView;
@@ -43,7 +46,7 @@ impl Page for PersonPage {
 
     fn build(_person: &Person) -> Box<dyn Component<Person>> {
         Box::new(PersonView {
-            feedback: FeedbackPanel::new().with_markup_id(),
+            feedback: FeedbackPanel::new().handle(FEEDBACK),
             name: EditableLabel::new(
                 lens!(Person => editing_name),
                 |person: &Person| person.name.clone(),
@@ -52,10 +55,10 @@ impl Page for PersonPage {
             .on_save(|person: &mut Person, cx| {
                 person.said = format!("saved {}", person.name);
                 person.locked = person.name == "lock";
-                cx.add("said");
-                cx.add("feedback");
+                cx.add(&SAID);
+                cx.add(&FEEDBACK);
             })
-            .on_error(|_, cx| cx.add("feedback"))
+            .on_error(|_, cx| cx.add(&FEEDBACK))
             .enabled_when(|person: &Person| !person.locked),
             notes: EditableLabel::new(
                 lens!(Person => editing_notes),
@@ -67,13 +70,13 @@ impl Page for PersonPage {
                 Box::pin(async move {
                     tokio::task::yield_now().await;
                     person.said = format!("noted {}", person.notes);
-                    cx.add("said");
+                    cx.add(&SAID);
                 })
             })
             .on_error_async(|_, cx| {
                 Box::pin(async move {
                     tokio::task::yield_now().await;
-                    cx.add("feedback");
+                    cx.add(&FEEDBACK);
                 })
             }),
             size: EditableLabel::new(
@@ -81,7 +84,7 @@ impl Page for PersonPage {
                 |person: &Person| format!("size {}", person.size),
                 DropDownChoice::new(lens!(Person => size), |_: &Person| vec![1, 2, 3]),
             ),
-            said: Label::new(|person: &Person| person.said.clone()).with_markup_id(),
+            said: Label::new(|person: &Person| person.said.clone()).handle(SAID),
         })
     }
 }

@@ -2,10 +2,13 @@
 
 use bails::form::FeedbackPanel;
 use bails::{
-    App, Button, Component, ComponentExt, Form, Label, Mode, Page, PageContext, Result, TextField, lens, template,
+    App, Button, Component, ComponentExt, Form, Handle, Label, Mode, Page, PageContext, Result, TextField, lens,
+    template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const MESSAGES: Handle = Handle::new();
 
 #[template("templates/button_errors.html")]
 struct ErrorsView;
@@ -28,7 +31,7 @@ impl Page for ErrorsPage {
 
     fn build(_letter: &Letter) -> Box<dyn Component<Letter>> {
         Box::new(ErrorsView {
-            messages: FeedbackPanel::new(),
+            messages: FeedbackPanel::new().handle(MESSAGES),
             log: Label::new(|letter: &Letter| letter.log.clone()).with_markup_id(),
             form: Form::new(errors_view::Form {
                 name: TextField::new(lens!(Letter => name)).required(),
@@ -37,7 +40,7 @@ impl Page for ErrorsPage {
                         letter.log.push_str(" save refused");
                         let button = cx.path().to_string();
                         cx.info(format!("Not saved by {button}."));
-                        cx.add("messages");
+                        cx.add(&MESSAGES);
                     },
                 ),
                 send: Button::new(|letter: &mut Letter, _| letter.log.push_str(" sent"))

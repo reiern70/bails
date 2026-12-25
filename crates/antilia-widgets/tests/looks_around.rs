@@ -9,11 +9,13 @@ use antilia_widgets::{
 };
 use bails::asset::Asset;
 use bails::{
-    App, AppBuilder, Component, ComponentExt, Container, Link, Mode, Page, PageContext, Result, TextField, Texts, lens,
-    template,
+    App, AppBuilder, Component, ComponentExt, Container, Handle, Link, Mode, Page, PageContext, Result, TextField,
+    Texts, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const STYLED: Handle = Handle::new();
 
 #[template("templates/looks_around.html")]
 struct LooksView;
@@ -48,14 +50,14 @@ impl Page for LooksPage {
                 inside: Notifications::new().feedback(),
             })
             .look(|looks: &Looks| looks.look)
-            .with_markup_id(),
+            .handle(STYLED),
             // In their own, whatever is around them.
             own: Notifications::new().feedback().look(|_: &Looks| Look::DAISYUI),
             // In the application's, if it has one.
             outside: Notifications::new().feedback(),
             look: LookChoice::updating(lens!(Looks => look), Look::all(), |_: &mut Looks, cx| {
                 cx.info("Look changed.");
-                cx.add("styled");
+                cx.add(&STYLED);
             }),
             greet: Link::new(|_: &mut Looks, cx| {
                 cx.info("Hello.");

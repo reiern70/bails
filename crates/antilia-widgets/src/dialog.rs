@@ -722,7 +722,7 @@ where
                 }
                 self.close_asked(state, cx);
                 if self.is_open(state) {
-                    cx.add(format!("{}{}{ASK}", cx.path(), ComponentPath::SEPARATOR));
+                    cx.add_inside(cx.path().clone(), ASK);
                 }
             }
         }

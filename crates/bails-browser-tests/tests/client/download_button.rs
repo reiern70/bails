@@ -6,12 +6,15 @@ use std::time::Duration;
 use antilia_widgets::{ButtonExt, ButtonOptions, DownloadButton, WidgetsExt};
 use axum::Router;
 use bails::{
-    Answer, App, Button, Component, ComponentExt, Container, Download, DownloadMode, Form, Label, Mode, Page,
+    Answer, App, Button, Component, ComponentExt, Container, Download, DownloadMode, Form, Handle, Label, Mode, Page,
     PageContext, Result, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_path, saved};
 use serde::{Deserialize, Serialize};
+
+const ENDED: Handle = Handle::new();
+const FORM: Handle = Handle::new();
 
 #[template("download_button.html")]
 struct ExportsView;
@@ -32,7 +35,7 @@ fn export(mode: DownloadMode) -> impl Component<Exports> {
     )
     .on_success(|exports: &mut Exports, _| exports.ended = "came".into())
     .on_failure(|exports: &mut Exports, _, failure| exports.ended = format!("failed {}", failure.status()))
-    .on_completed(|_, cx| cx.add("ended"))
+    .on_completed(|_, cx| cx.add(&ENDED))
 }
 
 struct ExportsPage;
@@ -55,17 +58,18 @@ impl Page for ExportsPage {
             window: export(DownloadMode::NewWindow),
             form: Form::new(exports_view::Form {
                 send: Button::new(|_: &mut Exports, cx| {
-                    cx.add("form");
+                    cx.add(&FORM);
                     cx.download(slow(DownloadMode::Frame))
                         .expect("the table has a resource");
                 })
                 .drawn_as_button(|_: &Exports| ButtonOptions::new("Send").busy_while_calling())
                 .on_downloaded(|exports: &mut Exports, cx| {
                     exports.ended = "sent".into();
-                    cx.add("ended");
+                    cx.add(&ENDED);
                 }),
-            }),
-            ended: Label::new(|exports: &Exports| exports.ended.clone()).with_markup_id(),
+            })
+            .handle(FORM),
+            ended: Label::new(|exports: &Exports| exports.ended.clone()).handle(ENDED),
         })
     }
 }

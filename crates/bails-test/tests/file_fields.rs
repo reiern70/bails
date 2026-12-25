@@ -6,11 +6,13 @@ use std::io;
 
 use bails::form::{FilePart, FileParts, FileSink, FilesField, UploadedFile, ValidationError};
 use bails::{
-    App, Button, Component, ComponentExt, FileField, Form, Label, Mode, Page, PageContext, Result, TextField, lens,
-    template,
+    App, Button, Component, ComponentExt, FileField, Form, Handle, Label, Mode, Page, PageContext, Result, TextField,
+    lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const GOT: Handle = Handle::new();
 
 #[template("templates/papers.html")]
 struct PapersView;
@@ -36,7 +38,7 @@ impl Page for PapersPage {
 
     fn build(_state: &Papers) -> Box<dyn Component<Papers>> {
         Box::new(PapersView {
-            got: Label::new(|papers: &Papers| papers.got.clone()).with_markup_id(),
+            got: Label::new(|papers: &Papers| papers.got.clone()).handle(GOT),
             form: Form::new(papers_view::Form {
                 name: TextField::new(lens!(Papers => name)),
                 photo: FileField::new(lens!(Papers => photo)).max_size(1024),
@@ -53,7 +55,7 @@ impl Page for PapersPage {
                     let photo = papers.photo.as_ref().map(read).unwrap_or_default();
                     let scans: Vec<String> = papers.scans.iter().map(read).collect();
                     papers.got = format!("{} | {photo} | {} | {}", papers.name, scans.join(","), papers.signed);
-                    cx.add("got");
+                    cx.add(&GOT);
                 }),
             }),
         })

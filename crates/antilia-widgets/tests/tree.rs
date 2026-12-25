@@ -11,6 +11,8 @@ use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+const CHOSEN: Handle = Handle::new();
+
 #[template("templates/tree.html")]
 struct TreesView;
 
@@ -136,11 +138,11 @@ impl Page for TreesPage {
                 .height(240)
                 .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = taxon.name.to_owned();
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 })
                 .action("info", |garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = format!("info {}", taxon.rank);
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 })
                 .action("update", |_: &mut Garden, taxon: &Taxon, cx| {
                     update_node(cx, "taxa", taxon.key);
@@ -148,7 +150,7 @@ impl Page for TreesPage {
                 })
                 .on_not_found(|garden: &mut Garden, action, key, cx| {
                     garden.chosen = format!("{action} {key} is gone");
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 }),
             json: Tree::new(lens!(Garden => json), Taxa { empty: false })
                 .json()
@@ -156,7 +158,7 @@ impl Page for TreesPage {
                 .node_icon(own_icon)
                 .handle(JSON),
             bare: Tree::new(lens!(Garden => bare), Taxa { empty: true }),
-            chosen: Label::new(|garden: &Garden| garden.chosen.clone()).with_markup_id(),
+            chosen: Label::new(|garden: &Garden| garden.chosen.clone()).handle(CHOSEN),
         })
     }
 }

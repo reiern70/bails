@@ -8,6 +8,8 @@ use bails::{
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 
+const FORM: Handle = Handle::new();
+
 #[template("templates/dependent_validators.html")]
 struct SignupView;
 
@@ -98,7 +100,7 @@ impl Page for SignupPage {
             },
             save: Button::new(|signup: &mut Signup, _| signup.saved = true),
         })
-        .validating(|_: &mut Signup, cx| cx.add("form"));
+        .validating(|_: &mut Signup, cx| cx.add(&FORM));
         let equal = Equal::new(lens!(Signup => first), lens!(Signup => second), "pair:second");
         Box::new(SignupView {
             form: match signup.case.validators.as_str() {
@@ -120,7 +122,8 @@ impl Page for SignupPage {
                     "pair:second",
                 )),
                 _ => form,
-            },
+            }
+            .handle(FORM),
         })
     }
 }

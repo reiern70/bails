@@ -9,8 +9,8 @@
 use antilia_widgets::{DatePicker, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::{
-    App, Button, Component, ComponentExt, FeedbackPanel, Form, Label, Link, Mode, Page, PageContext, Result, Texts,
-    lens, template,
+    App, Button, Component, ComponentExt, FeedbackPanel, Form, Handle, Label, Link, Mode, Page, PageContext, Result,
+    Texts, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path, eventually};
@@ -19,6 +19,10 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::markup_contract;
+
+const FORM_DAY: Handle = Handle::new();
+const FORM_MEETING: Handle = Handle::new();
+const SAID: Handle = Handle::new();
 
 #[template("date_picker_page.html")]
 struct DatesView;
@@ -62,10 +66,10 @@ impl Page for DatesPage {
             }),
             close: Link::new(|dates: &mut Dates, cx| {
                 dates.closed = !dates.closed;
-                cx.add("form:meeting");
+                cx.add(&FORM_MEETING);
             }),
-            again: Link::new(|_: &mut Dates, cx| cx.add("form:day")),
-            said: Label::new(|dates: &Dates| dates.said.clone()).with_markup_id(),
+            again: Link::new(|_: &mut Dates, cx| cx.add(&FORM_DAY)),
+            said: Label::new(|dates: &Dates| dates.said.clone()).handle(SAID),
             messages: FeedbackPanel::new().with_markup_id(),
             form: Form::new(dates_view::Form {
                 day: DatePicker::new(lens!(Dates => day))
@@ -73,16 +77,18 @@ impl Page for DatesPage {
                     .max("2027-03-20")
                     .on_update("change", |dates: &mut Dates, cx| {
                         dates.said = format!("day {}", shown(dates.day));
-                        cx.add("said");
+                        cx.add(&SAID);
                     })
-                    .enabled_when(|dates: &Dates| !dates.locked),
+                    .enabled_when(|dates: &Dates| !dates.locked)
+                    .handle(FORM_DAY),
                 meeting: DatePicker::new(lens!(Dates => meeting))
                     .configure(|options| options.minute_step = Some(15))
                     .on_update("change", |dates: &mut Dates, cx| {
                         dates.said = format!("meeting {}", shown(dates.meeting));
-                        cx.add("said");
+                        cx.add(&SAID);
                     })
-                    .set_attribute("readonly", |dates: &Dates| dates.closed),
+                    .set_attribute("readonly", |dates: &Dates| dates.closed)
+                    .handle(FORM_MEETING),
                 fixed: DatePicker::new(lens!(Dates => fixed)),
                 send: Button::new(|dates: &mut Dates, _| {
                     dates.said = format!("sent {} / {}", shown(dates.day), shown(dates.meeting));

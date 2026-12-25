@@ -3,12 +3,16 @@
 
 use axum::Router;
 use bails::form::DEFAULT_BUTTON_CLASS;
-use bails::{App, Button, Component, ComponentExt, Form, Label, Mode, Page, PageContext, Result, TextField, template};
+use bails::{
+    App, Button, Component, ComponentExt, Form, Handle, Label, Mode, Page, PageContext, Result, TextField, template,
+};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Server, by_path};
 use serde::{Deserialize, Serialize};
 
 use crate::no_client::{open, text_of, without_client};
+
+const SAID: Handle = Handle::new();
 
 #[template("default_button.html")]
 struct PersonView;
@@ -36,11 +40,11 @@ impl Page for PersonPage {
                 name: TextField::new(bails::lens!(Person => name)),
                 save: Button::new(|person: &mut Person, cx| {
                     person.said = format!("saved {}", person.name);
-                    cx.add("said");
+                    cx.add(&SAID);
                 }),
             })
             .default_button("save"),
-            said: Label::new(|person: &Person| person.said.clone()).with_markup_id(),
+            said: Label::new(|person: &Person| person.said.clone()).handle(SAID),
         })
     }
 }

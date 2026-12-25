@@ -4,10 +4,14 @@
 use antilia_widgets::font_awesome::ERASER;
 use antilia_widgets::{Button, ButtonOptions, ButtonSize, CollapsibleActions, CollapsiblePanel, WidgetsExt};
 use axum::Router;
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab};
 use serde::{Deserialize, Serialize};
+
+const COUNTRIES: Handle = Handle::new();
+const INNER_TOGGLES: Handle = Handle::new();
+const OUTER_TOGGLES: Handle = Handle::new();
 
 #[template("collapsible_page.html")]
 struct CountriesView;
@@ -40,21 +44,21 @@ impl Page for CountriesPage {
 
     fn build(_countries: &Countries) -> Box<dyn Component<Countries>> {
         Box::new(CountriesView {
-            outer_toggles: Label::new(|c: &Countries| c.outer_toggles.to_string()).with_markup_id(),
-            inner_toggles: Label::new(|c: &Countries| c.inner_toggles.to_string()).with_markup_id(),
+            outer_toggles: Label::new(|c: &Countries| c.outer_toggles.to_string()).handle(OUTER_TOGGLES),
+            inner_toggles: Label::new(|c: &Countries| c.inner_toggles.to_string()).handle(INNER_TOGGLES),
             plain: CollapsiblePanel::new(lens!(Countries => plain), |_: &Countries| "Plain".to_owned()),
             outer: CollapsiblePanel::new(lens!(Countries => outer), |_: &Countries| "Outer".to_owned())
                 .remember()
                 .on_toggle(|c: &mut Countries, cx| {
                     c.outer_toggles += 1;
-                    cx.add("outer_toggles");
+                    cx.add(&OUTER_TOGGLES);
                 })
                 .with_children(countries_view::Outer {
                     inner: CollapsiblePanel::new(lens!(Countries => inner), |_: &Countries| "Inner".to_owned())
                         .remember()
                         .on_toggle(|c: &mut Countries, cx| {
                             c.inner_toggles += 1;
-                            cx.add("inner_toggles");
+                            cx.add(&INNER_TOGGLES);
                         }),
                 }),
             countries: CollapsiblePanel::new(lens!(Countries => listed), |c: &Countries| {
@@ -71,10 +75,11 @@ impl Page for CountriesPage {
                     })
                     .on("click", |c: &mut Countries, cx| {
                         c.countries.clear();
-                        cx.add("countries");
+                        cx.add(&COUNTRIES);
                     }),
                 }),
-            }),
+            })
+            .handle(COUNTRIES),
         })
     }
 }

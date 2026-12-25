@@ -7,10 +7,12 @@ use antilia_widgets::{Icon, Tree, TreeProvider, TreeState, WidgetTextsExt, Widge
 use axum::Router;
 use bails::headers::{Csp, SecurityHeaders};
 use bails::text::Texts;
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, eventually};
 use serde::{Deserialize, Serialize};
+
+const CHOSEN_HANDLE: Handle = Handle::new();
 
 #[template("tree_page.html")]
 struct TreeView;
@@ -136,11 +138,11 @@ impl Page for GardenPage {
                 .height(HEIGHT)
                 .on_not_found(|garden: &mut Garden, action, key, cx| {
                     garden.chosen = format!("{action} {key} is gone");
-                    cx.add("chosen");
+                    cx.add(&CHOSEN_HANDLE);
                 })
                 .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = taxon.name.to_owned();
-                    cx.add("chosen");
+                    cx.add(&CHOSEN_HANDLE);
                 }),
             json: Tree::new(lens!(Garden => json), Taxa)
                 .json()
@@ -148,11 +150,11 @@ impl Page for GardenPage {
                 .label("taxa")
                 .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = taxon.name.to_owned();
-                    cx.add("chosen");
+                    cx.add(&CHOSEN_HANDLE);
                 })
                 .action("info", |garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = format!("info {}", taxon.rank);
-                    cx.add("chosen");
+                    cx.add(&CHOSEN_HANDLE);
                 }),
             chosen: Label::new(|garden: &Garden| garden.chosen.clone())
                 .on("rename", |garden: &mut Garden, cx| {
@@ -164,7 +166,7 @@ impl Page for GardenPage {
                     garden.gone.push("rose".to_owned());
                     update_node(cx, "json", "rose");
                 })
-                .with_markup_id(),
+                .handle(CHOSEN_HANDLE),
         })
     }
 }

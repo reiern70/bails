@@ -16,6 +16,8 @@ use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+const FORM_SETTINGS: Handle = Handle::new();
+
 const SETTINGS: Handle = Handle::new();
 
 /// What no component carries.
@@ -61,14 +63,15 @@ impl Page for SettingsPage {
                     })
                     .saved(lens!(Settings => saved))
                     .check(|_: &Settings, text: &str| json_problems(text))
-                    .on_change(|_: &mut Settings, cx| cx.add("form:settings"))
+                    .on_change(|_: &mut Settings, cx| cx.add(&FORM_SETTINGS))
                     .on_save(|settings: &mut Settings, cx| {
                         if json_problems(&settings.json).is_empty() {
                             settings.saved.clone_from(&settings.json);
                             CodeEditorAt::new(&SETTINGS).saved(cx, &settings.saved);
                         }
                     })
-                    .handle(SETTINGS),
+                    .handle(SETTINGS)
+                    .handle(FORM_SETTINGS),
                 notes: CodeEditor::new(lens!(Settings => notes), lens!(Settings => notes_view))
                     .options(CodeEditorOptions::of(CodeLanguage::Markdown)),
                 preview: MarkdownPreview::following("form:notes").in_step(|settings: &Settings| settings.in_step),

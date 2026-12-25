@@ -10,12 +10,14 @@ use antilia_widgets::{Clipboard, Dropdown, Theme, ThemeChoice, ThemeExt, WidgetT
 use axum::Router;
 use bails::data::{DataProvider, Query};
 use bails::{
-    App, Component, ComponentExt, Container, DataPage, DuplicateTabs, Form, InState, Keyed, Link, Loaded, Mode,
+    App, Component, ComponentExt, Container, DataPage, DuplicateTabs, Form, Handle, InState, Keyed, Link, Loaded, Mode,
     PageContext, Result, Texts, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Tab, by_id, by_path, eventually};
 use serde::{Deserialize, Serialize};
+
+const PAGE: Handle = Handle::new();
 
 #[template("look_ajax.html")]
 struct LooksView;
@@ -124,7 +126,7 @@ impl DataPage for LooksPage {
                 ),
             })
             .theme(|page: &View| page.theme.clone())
-            .with_markup_id(),
+            .handle(PAGE),
         })
     }
 }
@@ -133,7 +135,7 @@ impl DataPage for LooksPage {
 fn theme(chosen: Theme) -> impl Component<View> {
     Link::new(move |page: &mut View, cx| {
         page.theme = chosen.clone();
-        cx.add("page");
+        cx.add(&PAGE);
     })
 }
 

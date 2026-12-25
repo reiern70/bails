@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bails::ajax::AJAX_HEADER;
 use bails::{
-    Answer, App, BoxFuture, Button, Component, ComponentExt, ComponentPath, Container, EventContext, Form, Label,
-    Language, Link, Markup, Mode, Page, PageContext, Params, Reach, RenderContext, ResourceContext, Result, TextField,
-    Texts, lens, template,
+    Answer, App, BoxFuture, Button, Component, ComponentExt, ComponentPath, Container, EventContext, Form, Handle,
+    Label, Language, Link, Markup, Mode, Page, PageContext, Params, Reach, RenderContext, ResourceContext, Result,
+    TextField, Texts, lens, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
@@ -21,6 +21,9 @@ use http::{Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const PHONE: Handle = Handle::new();
+const TITLE: Handle = Handle::new();
 
 #[template("templates/enclosures/contact.html")]
 struct ContactView;
@@ -69,11 +72,11 @@ fn view() -> impl Component<Contact> {
         // What the page heard.
         title: Label::new(|contact: &Contact| contact.heard)
             .on_announce(|_: &Ping, contact: &mut Contact, _: &mut EventContext<'_>| contact.heard += 1)
-            .with_markup_id(),
+            .handle(TITLE),
         // An id, to show the enclosure's after it.
         phone: Label::new(|contact: &Contact| contact.phone.clone().unwrap_or_default())
             .visible_when(|contact: &Contact| contact.phone.is_some())
-            .with_markup_id(),
+            .handle(PHONE),
         // Visible itself: only the enclosure hides it.
         call: Link::new(|contact: &mut Contact, _: &mut EventContext<'_>| contact.calls += 1)
             .on_announce(|_: &Ping, contact: &mut Contact, _: &mut EventContext<'_>| contact.heard += 10),
@@ -98,14 +101,15 @@ fn view() -> impl Component<Contact> {
         }),
         phone_on: Link::new(|contact: &mut Contact, cx: &mut EventContext<'_>| {
             contact.phone = Some("555 0100".into());
-            cx.add("phone");
+            cx.add(&PHONE);
         }),
         phone_off: Link::new(|contact: &mut Contact, cx: &mut EventContext<'_>| {
             contact.phone = None;
-            cx.add("phone");
+            cx.add(&PHONE);
         }),
         mail_off: Link::new(|contact: &mut Contact, cx: &mut EventContext<'_>| {
             contact.mail = None;
+            // By their paths, as a handle has its component write its id: these write none.
             cx.add("mail");
         }),
         city_on: Link::new(|contact: &mut Contact, cx: &mut EventContext<'_>| {
@@ -125,7 +129,7 @@ fn view() -> impl Component<Contact> {
         ping: Link::new(|_: &mut Contact, cx: &mut EventContext<'_>| {
             cx.announce(Ping);
             cx.announce_to(Reach::Component("call".parse().unwrap()), Ping);
-            cx.add("title");
+            cx.add(&TITLE);
         }),
     }
 }

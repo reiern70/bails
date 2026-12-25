@@ -7,13 +7,15 @@ use axum::Router;
 use bails::asset::{Asset, Bundle};
 use bails::headers::{Csp, Directive, SecurityHeaders};
 use bails::{
-    App, Children, Component, ComponentExt, Head, Link, Markup, Mode, Page, PageContext, RenderContext, Result,
+    App, Children, Component, ComponentExt, Handle, Head, Link, Markup, Mode, Page, PageContext, RenderContext, Result,
     template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const MAP: Handle = Handle::new();
 
 #[template("head.html")]
 struct HeadView;
@@ -91,13 +93,14 @@ impl Page for BoardPage {
             second: Drawn(&CHART_CSS, &CHART_JS),
             show: Link::new(|board: &mut Board, cx| {
                 board.map = true;
-                cx.add("map");
+                cx.add(&MAP);
                 cx.call("drawMap", vec![json!("bails-map")]);
             })
             .with_markup_id(),
             map: Drawn(&MAP_CSS, &MAP_JS)
                 .visible_when(|board: &Board| board.map)
-                .with_placeholder(),
+                .with_placeholder()
+                .handle(MAP),
         })
     }
 }

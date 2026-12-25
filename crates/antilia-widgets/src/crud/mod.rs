@@ -188,7 +188,7 @@
 //!         Changed::Deleted { key } => format!("#{key}"),
 //!         _ => return,
 //!     };
-//!     cx.add(cx.path().clone());
+//!     cx.add_self();
 //! });
 //! ```
 //!
@@ -3108,8 +3108,7 @@ where
 
     /// Shows the input refused in the dialog, which stays open.
     fn refuse<'a>(&'a self, _state: &'a mut T, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
-        let form = cx.path().as_str().to_owned();
-        cx.add(form);
+        cx.add_self();
         Box::pin(std::future::ready(()))
     }
 

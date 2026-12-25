@@ -14,11 +14,16 @@ use std::collections::BTreeSet;
 use antilia_widgets::{Palette, PaletteMatch, PaletteMatcher, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::{
-    App, Button, Component, ComponentExt, FeedbackPanel, Form, Label, Link, Mode, Page, PageContext, Result, Texts,
-    lens, template,
+    App, Button, Component, ComponentExt, FeedbackPanel, Form, Handle, Label, Link, Mode, Page, PageContext, Result,
+    Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const CHANGES: Handle = Handle::new();
+const COLORS_SHOWN: Handle = Handle::new();
+const COLUMNS_SHOWN: Handle = Handle::new();
+const FORM_COLUMNS: Handle = Handle::new();
 
 /// The colours of the palettes, by their values and labels: black disabled.
 const COLORS: [(&str, &str); 5] = [
@@ -109,18 +114,18 @@ impl Page for ReportPage {
     fn build(_report: &Report) -> Box<dyn Component<Report>> {
         Box::new(ReportView {
             messages: FeedbackPanel::new(),
-            colors_shown: Label::new(|report: &Report| report.colors.join(",")).with_markup_id(),
-            columns_shown: Label::new(|report: &Report| report.columns.join(",")).with_markup_id(),
-            changes: Label::new(|report: &Report| report.changes.to_string()).with_markup_id(),
+            colors_shown: Label::new(|report: &Report| report.colors.join(",")).handle(COLORS_SHOWN),
+            columns_shown: Label::new(|report: &Report| report.columns.join(",")).handle(COLUMNS_SHOWN),
+            changes: Label::new(|report: &Report| report.changes.to_string()).handle(CHANGES),
             lock: Link::new(|report: &mut Report, cx| {
                 report.locked = true;
-                cx.add("form:columns");
+                cx.add(&FORM_COLUMNS);
             }),
             form: Form::new(report_view::Form {
                 colors: Palette::new(lens!(Report => colors), values(&COLORS))
                     .renderer(shown(&COLORS))
                     .disabled_choices(black)
-                    .on_update("change", |_: &mut Report, cx| cx.add("colors-shown")),
+                    .on_update("change", |_: &mut Report, cx| cx.add(&COLORS_SHOWN)),
                 columns: Palette::new(lens!(Report => columns), values(&COLUMNS))
                     .renderer(shown(&COLUMNS))
                     .disabled_choices(id)
@@ -129,10 +134,11 @@ impl Page for ReportPage {
                     .required()
                     .on_update("change", |report: &mut Report, cx| {
                         report.changes += 1;
-                        cx.add("columns-shown");
-                        cx.add("changes");
+                        cx.add(&COLUMNS_SHOWN);
+                        cx.add(&CHANGES);
                     })
-                    .enabled_when(|report: &Report| !report.locked),
+                    .enabled_when(|report: &Report| !report.locked)
+                    .handle(FORM_COLUMNS),
                 save: Button::new(|_: &mut Report, cx| cx.success("Saved.")),
             }),
         })

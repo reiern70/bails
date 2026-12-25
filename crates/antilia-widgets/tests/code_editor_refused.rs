@@ -5,9 +5,14 @@ use antilia_widgets::code_editor::{BLUR_EVENT, json_problems};
 use antilia_widgets::{CodeEditor, CodeEditorOptions, CodeView, WidgetTextsExt};
 use bails::form::{FormTextsExt, Length};
 use bails::text::Texts;
-use bails::{App, Button, Component, ComponentExt, Form, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{
+    App, Button, Component, ComponentExt, Form, Handle, Label, Mode, Page, PageContext, Result, lens, template,
+};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const FORM: Handle = Handle::new();
+const SAVED: Handle = Handle::new();
 
 #[template("templates/code_editor_refused.html")]
 struct RefusedView;
@@ -48,12 +53,13 @@ impl<const REQUIRED: bool, const READ_ONLY: bool, const SHOWN: bool> Page for Re
                 code: if REQUIRED { editor.required() } else { editor },
                 save: Button::new(|settings: &mut Settings, cx| {
                     settings.saved = format!("saved {}", settings.code);
-                    cx.add("form");
-                    cx.add("saved");
+                    cx.add(&FORM);
+                    cx.add(&SAVED);
                 })
-                .on_error(|_: &mut Settings, cx| cx.add("form")),
-            }),
-            saved: Label::new(|settings: &Settings| settings.saved.clone()).with_markup_id(),
+                .on_error(|_: &mut Settings, cx| cx.add(&FORM)),
+            })
+            .handle(FORM),
+            saved: Label::new(|settings: &Settings| settings.saved.clone()).handle(SAVED),
         })
     }
 }

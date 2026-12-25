@@ -6,11 +6,14 @@ use std::sync::{Arc, Mutex};
 
 use bails::form::{Awaiting, FeedbackPanel, Length, ValidationError, Validator};
 use bails::{
-    App, Button, Component, ComponentExt, DropDownChoice, Form, Label, Mode, Page, PageContext, Result, TextField,
-    lens, template,
+    App, Button, Component, ComponentExt, DropDownChoice, Form, Handle, Label, Mode, Page, PageContext, Result,
+    TextField, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const MESSAGES: Handle = Handle::new();
+const SUMMARY: Handle = Handle::new();
 
 #[template("templates/awaiting_validators.html")]
 struct SignupView;
@@ -67,9 +70,9 @@ impl Page for SignupPage {
 
     fn build(_signup: &Signup) -> Box<dyn Component<Signup>> {
         Box::new(SignupView {
-            messages: FeedbackPanel::new(),
+            messages: FeedbackPanel::new().handle(MESSAGES),
             summary: Label::new(|signup: &Signup| format!("{:?} {:?} {}", signup.name, signup.plan, signup.saved))
-                .with_markup_id(),
+                .handle(SUMMARY),
             signup: Form::new(signup_view::Signup {
                 name: TextField::new(lens!(Signup => name))
                     .validator(Awaiting::new(|name: &String, cx: &PageContext<'_>| {
@@ -79,8 +82,8 @@ impl Page for SignupPage {
                         free("second", name, cx)
                     }))
                     .validator(Length::min(3))
-                    .on_update("change", |_: &mut Signup, cx| cx.add("summary"))
-                    .on_update_error(|_: &mut Signup, cx| cx.add("messages")),
+                    .on_update("change", |_: &mut Signup, cx| cx.add(&SUMMARY))
+                    .on_update_error(|_: &mut Signup, cx| cx.add(&MESSAGES)),
                 plan: DropDownChoice::new(lens!(Signup => plan), |_: &Signup| {
                     vec![String::new(), "free".to_owned(), "taken".to_owned()]
                 })
@@ -93,7 +96,7 @@ impl Page for SignupPage {
                 let check = free("form", &format!("{}/{}", signup.name, signup.plan), cx);
                 async move { check.await.map_err(|error| error.at("name")) }
             }))
-            .validating(|_: &mut Signup, cx| cx.add("messages")),
+            .validating(|_: &mut Signup, cx| cx.add(&MESSAGES)),
         })
     }
 }

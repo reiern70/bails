@@ -16,6 +16,8 @@ use serde_json::json;
 use tracing::field::{Field, Visit};
 use tracing::{Event, Metadata, Subscriber, span};
 
+const COUNT: Handle = Handle::new();
+
 #[template("templates/inbox.html")]
 struct InboxView;
 
@@ -56,7 +58,7 @@ impl Page for InboxPage {
     fn build(inbox: &Inbox) -> Box<dyn Component<Inbox>> {
         let list = Handle::new();
         Box::new(InboxView {
-            count: Label::new(|inbox: &Inbox| inbox.messages.len()).with_markup_id(),
+            count: Label::new(|inbox: &Inbox| inbox.messages.len()).handle(COUNT),
             list: Container::new(inbox_view::List {
                 messages: inbox.messages.iter().fold(RepeatingView::new(), |rows, &key| {
                     let row = MessagePanel {
@@ -64,7 +66,7 @@ impl Page for InboxPage {
                         delete: Link::new(move |inbox: &mut Inbox, cx| {
                             inbox.delete(key);
                             cx.remove(&ROW);
-                            cx.add("count");
+                            cx.add(&COUNT);
                         }),
                         hide: Link::new(move |_: &mut Inbox, cx| cx.remove(format!("list:messages:{key}"))),
                     }

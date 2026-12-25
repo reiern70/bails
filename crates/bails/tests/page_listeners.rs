@@ -10,8 +10,8 @@ use bails::lifecycle::{EventInfo, PageInfo, PageListener, PageStart, Rendered};
 use bails::push::TopicOf;
 use bails::state::SESSION_COOKIE;
 use bails::{
-    Answer, App, AppBuilder, Component, ComponentExt, Error, ErrorKind, Label, Link, Markup, Mode, Page, PageContext,
-    RenderContext, Result, template,
+    Answer, App, AppBuilder, Component, ComponentExt, Error, ErrorKind, Handle, Label, Link, Markup, Mode, Page,
+    PageContext, RenderContext, Result, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
@@ -20,6 +20,8 @@ use http::{Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const COUNT: Handle = Handle::new();
 
 const COUNTS: TopicOf<()> = TopicOf::new("counts");
 
@@ -84,12 +86,12 @@ impl Page for GuardedPage {
         Box::new(GuardedView {
             count: Label::new(|state: &Count| state.count)
                 .subscribe_to(COUNTS)
-                .with_markup_id(),
+                .handle(COUNT),
             add: Link::new(|state: &mut Count, cx| {
                 state.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
-            same: Link::new(|_: &mut Count, cx| cx.add("count")),
+            same: Link::new(|_: &mut Count, cx| cx.add(&COUNT)),
             away: Link::new(|_: &mut Count, cx| {
                 cx.redirect::<GuardedPage>(Owner { owner: "ana".into() })
                     .expect("the page is mounted");
@@ -104,7 +106,7 @@ impl Page for GuardedPage {
                 bails::ajax::Timer::every(Duration::from_secs(1)),
                 |state: &mut Count, cx| {
                     state.count += 1;
-                    cx.add("count");
+                    cx.add(&COUNT);
                 },
             ),
         })

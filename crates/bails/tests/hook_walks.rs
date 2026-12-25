@@ -6,7 +6,8 @@
 //! are of [deaf](bails::Component::deaf) types is not walked for the hooks: made, it builds its rows twice, and an event
 //! that updates no row builds none. Nor is one whose rows are of [loadless](bails::Component::loadless) types walked for
 //! what they load (#1655): made, it builds them for its render alone. Nor is one whose rows are of
-//! [handleless](bails::Component::handleless) types walked to find the component a handle names (#1747). A walk more fails here, before a release shows it in the benchmarks (#844).
+//! [handleless](bails::Component::handleless) types walked to find the component a handle names (#1747). A walk more fails
+//! here, before a release shows it in the benchmarks (#844).
 
 mod common;
 

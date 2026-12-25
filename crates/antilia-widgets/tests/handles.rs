@@ -20,6 +20,9 @@ use bails::{
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 
+const MAIN_WITHIN: Handle = Handle::new();
+const MAIN_WITHOUT: Handle = Handle::new();
+
 #[template("templates/handles.html")]
 struct DeskView;
 
@@ -190,13 +193,18 @@ impl Page for DeskPage {
                 form: Form::new(desk_view::main::Form {
                     say: Link::new(|_: &mut Desk, cx| {
                         cx.error("Said in the form.");
-                        cx.add("main:within");
-                        cx.add("main:without");
+                        cx.add(&MAIN_WITHIN);
+                        cx.add(&MAIN_WITHOUT);
                     }),
                 })
                 .handle(FORM),
-                within: Notifications::new().feedback_within(desk.at("form", FORM)),
-                without: Notifications::new().feedback().feedback_without(desk.at("form", FORM)),
+                within: Notifications::new()
+                    .feedback_within(desk.at("form", FORM))
+                    .handle(MAIN_WITHIN),
+                without: Notifications::new()
+                    .feedback()
+                    .feedback_without(desk.at("form", FORM))
+                    .handle(MAIN_WITHOUT),
                 preview: MarkdownPreview::following(desk.at("main:list", LIST)),
                 dressed: Container::new(desk_view::main::Dressed {
                     theme: ThemeChoice::new(lens!(Desk => theme), desk.at("main:dressed", DRESSED)),

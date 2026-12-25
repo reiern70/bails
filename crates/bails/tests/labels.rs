@@ -2,11 +2,16 @@
 //! the component's control, wherever the component is.
 
 use bails::{
-    App, CheckBox, Component, ComponentExt, Form, Keyed, Label, ListView, Markup, Mode, Page, PageContext,
+    App, CheckBox, Component, ComponentExt, Form, Handle, Keyed, Label, ListView, Markup, Mode, Page, PageContext,
     RenderContext, Result, TextField, keys, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const CAPTION: Handle = Handle::new();
+const HELD: Handle = Handle::new();
+const KEPT: Handle = Handle::new();
+const NOTE: Handle = Handle::new();
 
 #[template("templates/labels.html")]
 struct LabelsView;
@@ -84,19 +89,22 @@ impl Page for LabelsPage {
                 terms: CheckBox::new(lens!(Order => terms)),
                 guest: text(),
                 caption: Label::new(|_: &Order| "Own")
-                    .with_markup_id()
+                    .handle(CAPTION)
                     .on("click", |order: &mut Order, cx| {
                         order.shown = !order.shown;
-                        for id in ["caption", "kept", "note", "held"] {
-                            cx.add(format!("form:{id}"));
+                        for part in [&CAPTION, &KEPT, &NOTE, &HELD] {
+                            cx.add(part);
                         }
                     }),
                 own: text(),
                 widget: Widget,
-                kept: Widget.visible_when(|order: &Order| order.shown).with_placeholder(),
+                kept: Widget
+                    .visible_when(|order: &Order| order.shown)
+                    .with_placeholder()
+                    .handle(KEPT),
                 gone: text().visible_when(|order: &Order| order.shown),
-                note: text().visible_when(|order: &Order| order.shown),
-                held: text().visible_when(|order: &Order| order.shown),
+                note: text().visible_when(|order: &Order| order.shown).handle(NOTE),
+                held: text().visible_when(|order: &Order| order.shown).handle(HELD),
                 lines: ListView::new(keys(lens!(Order => lines)), |key: u32| labels_view::form::Lines {
                     name: TextField::new(lens!(Order => lines[key].name)),
                 }),

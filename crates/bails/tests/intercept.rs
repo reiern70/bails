@@ -10,14 +10,17 @@ use bails::lifecycle::{
 };
 use bails::push::TopicOf;
 use bails::{
-    Answer, App, AppBuilder, BoxFuture, Component, ComponentExt, Error, ErrorKind, EventContext, Label, Link, Markup,
-    MemorySessionStore, Mode, Page, PageContext, Params, RenderContext, Resource, ResourceContext, Result,
+    Answer, App, AppBuilder, BoxFuture, Component, ComponentExt, Error, ErrorKind, EventContext, Handle, Label, Link,
+    Markup, MemorySessionStore, Mode, Page, PageContext, Params, RenderContext, Resource, ResourceContext, Result,
     SessionStore, current, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
 use http::{HeaderName, StatusCode};
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
+const NEWS_HANDLE: Handle = Handle::new();
 
 const NEWS: TopicOf<()> = TopicOf::new("news");
 
@@ -65,16 +68,18 @@ impl Page for OrderPage {
         Box::new(OrderView {
             id: Label::new(|order: &Order| order.id),
             tab: Label::new(|order: &Order| order.tab.clone().unwrap_or_else(|| "-".to_owned())),
-            count: Label::new(|order: &Order| order.count),
+            count: Label::new(|order: &Order| order.count).handle(COUNT),
             // A page with a push has a socket (#14).
-            news: Label::new(|order: &Order| order.news).on_topic(NEWS, |order: &mut Order, cx, ()| {
-                order.news += 1;
-                cx.add("news");
-            }),
+            news: Label::new(|order: &Order| order.news)
+                .on_topic(NEWS, |order: &mut Order, cx, ()| {
+                    order.news += 1;
+                    cx.add(&NEWS_HANDLE);
+                })
+                .handle(NEWS_HANDLE),
             export: Export,
             add: Link::new(|order: &mut Order, cx| {
                 order.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             // The user signs out, and the session and the page stay: the page's next event is refused.
             forget: Link::new(|_: &mut Order, cx| {

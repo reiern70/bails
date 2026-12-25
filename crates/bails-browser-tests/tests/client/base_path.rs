@@ -7,12 +7,16 @@ use axum::Router;
 use axum::http::StatusCode;
 use bails::push::{Push, TopicOf};
 use bails::{
-    Answer, App, Button, Component, ComponentExt, Container, Download, Form, Label, Link, Mode, Page, PageContext,
-    Result, TextField, lens, template,
+    Answer, App, Button, Component, ComponentExt, Container, Download, Form, Handle, Label, Link, Mode, Page,
+    PageContext, Result, TextField, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, saved};
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
+const HEARD: Handle = Handle::new();
+const SAVED: Handle = Handle::new();
 
 const NEWS: TopicOf<()> = TopicOf::new("news");
 
@@ -51,16 +55,16 @@ impl Page for ShopPage {
     fn build(_shop: &Shop) -> Box<dyn Component<Shop>> {
         Box::new(BasePathView {
             user: Label::new(|shop: &Shop| shop.user.clone()).with_markup_id(),
-            count: Label::new(|shop: &Shop| shop.count).with_markup_id(),
+            count: Label::new(|shop: &Shop| shop.count).handle(COUNT),
             heard: Label::new(|shop: &Shop| shop.heard)
                 .on_topic(NEWS, |shop: &mut Shop, cx, ()| {
                     shop.heard += 1;
-                    cx.add("heard");
+                    cx.add(&HEARD);
                 })
-                .with_markup_id(),
+                .handle(HEARD),
             post: Link::new(|shop: &mut Shop, cx| {
                 shop.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
                 cx.push(NEWS, Push::new().fire_of(NEWS, &()).unwrap());
             })
             .with_markup_id(),
@@ -86,9 +90,8 @@ impl Page for ShopPage {
                 name: TextField::new(lens!(Shop => name)),
                 save: Button::new(|shop: &mut Shop, _| shop.saves += 1).with_markup_id(),
             })
-            .on("submit", |_: &mut Shop, cx| cx.add("saved")),
-            saved: Label::new(|shop: &Shop| format!("Saved {} times, as {:?}.", shop.saves, shop.name))
-                .with_markup_id(),
+            .on("submit", |_: &mut Shop, cx| cx.add(&SAVED)),
+            saved: Label::new(|shop: &Shop| format!("Saved {} times, as {:?}.", shop.saves, shop.name)).handle(SAVED),
         })
     }
 }

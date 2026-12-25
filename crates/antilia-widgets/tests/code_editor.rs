@@ -7,9 +7,13 @@ use antilia_widgets::{
 };
 use bails::form::Length;
 use bails::text::Texts;
-use bails::{App, Button, Component, ComponentExt, Form, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{
+    App, Button, Component, ComponentExt, Form, Handle, Label, Mode, Page, PageContext, Result, lens, template,
+};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const KNOWN: Handle = Handle::new();
 
 #[template("templates/code_editor.html")]
 struct EditorsView;
@@ -47,7 +51,7 @@ impl Page for EditorsPage {
         let heard = |what: &'static str| {
             move |sources: &mut Sources, cx: &mut bails::EventContext<'_>| {
                 sources.heard.push(what.to_owned());
-                cx.add("known");
+                cx.add(&KNOWN);
             }
         };
         Box::new(EditorsView {
@@ -65,7 +69,7 @@ impl Page for EditorsPage {
                     .on_save(|sources: &mut Sources, cx| {
                         sources.saved = sources.java.clone();
                         sources.heard.push("save".to_owned());
-                        cx.add("known");
+                        cx.add(&KNOWN);
                     }),
                 notes: CodeEditor::new(lens!(Sources => notes), lens!(Sources => notes_view))
                     .options_with(|sources: &Sources| CodeEditorOptions {
@@ -87,7 +91,7 @@ impl Page for EditorsPage {
                     .placeholder("empty"),
                 save: Button::new(|sources: &mut Sources, cx| {
                     sources.heard.push("submit".to_owned());
-                    cx.add("known");
+                    cx.add(&KNOWN);
                 }),
             }),
             locked: CodeEditor::new(lens!(Sources => locked), lens!(Sources => locked_view))
@@ -115,7 +119,7 @@ impl Page for EditorsPage {
                     sources.saved,
                 )
             })
-            .with_markup_id(),
+            .handle(KNOWN),
         })
     }
 }

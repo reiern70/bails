@@ -15,7 +15,7 @@ use bails::lifecycle::{FailureInfo, Mapped, RequestBegun, RequestEnd, RequestInf
 use bails::push::TopicOf;
 use bails::{
     Answer, App, AppBuilder, BoxFuture, Component, ComponentExt, Container, Download, Error, ErrorKind, EventContext,
-    Label, Language, Link, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, template,
+    Handle, Label, Language, Link, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
@@ -24,6 +24,8 @@ use http::{HeaderName, Method, Request, Response};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
+
+const SAID: Handle = Handle::new();
 
 const ORDERS: TopicOf<()> = TopicOf::new("orders");
 
@@ -74,8 +76,8 @@ impl Page for OrderPage {
             said: Container::new(order_view::Said {
                 language: Label::new(|_: &Order| bails::current::language().map(|l| l.to_string()).unwrap_or_default()),
             })
-            .with_markup_id()
-            .on_topic(ORDERS, |_: &mut Order, cx, ()| cx.add("said")),
+            .handle(SAID)
+            .on_topic(ORDERS, |_: &mut Order, cx, ()| cx.add(&SAID)),
             // The URL of the next order, as the current request writes it.
             next: Label::new(|order: &Order| {
                 bails::current::request()
@@ -88,7 +90,7 @@ impl Page for OrderPage {
             table: Container::empty().with_resource("csv", |_params, order: &mut Order, _cx| {
                 Ok(Answer::bytes("text/csv; charset=utf-8", format!("order,{}", order.id)).download("order.csv"))
             }),
-            again: Link::new(|_: &mut Order, cx| cx.add("said")),
+            again: Link::new(|_: &mut Order, cx| cx.add(&SAID)),
             following: Link::new(|order: &mut Order, cx| {
                 cx.redirect::<OrderPage>(OrderId { id: order.id + 1 })
                     .expect("the page is mounted");
@@ -97,7 +99,7 @@ impl Page for OrderPage {
                 if let Err(error) = cx.set_cookie(Cookie::new("units", "metric")) {
                     cx.fail(error);
                 }
-                cx.add("said");
+                cx.add(&SAID);
             }),
             french: Link::new(|_: &mut Order, cx| cx.set_language(Language::parse("fr"))),
             export: Link::new(|_: &mut Order, cx| {

@@ -9,11 +9,13 @@ use axum::Router;
 use bails::asset::Asset;
 use bails::form::{ChoiceRenderer, DisplayChoices, TagAttributes};
 use bails::{
-    App, Button, Component, ComponentExt, Form, Label, Mode, Page, PageContext, Result, Texts, lens, template,
+    App, Button, Component, ComponentExt, Form, Handle, Label, Mode, Page, PageContext, Result, Texts, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
 use serde::{Deserialize, Serialize};
+
+const SAID: Handle = Handle::new();
 
 #[template("palette_page.html")]
 struct PaletteView;
@@ -95,7 +97,7 @@ impl Page for PalettePage {
 
     fn build(_choices: &Choices) -> Box<dyn Component<Choices>> {
         Box::new(PaletteView {
-            said: Label::new(|choices: &Choices| choices.said.clone()).with_markup_id(),
+            said: Label::new(|choices: &Choices| choices.said.clone()).handle(SAID),
             form: Form::new(palette_view::Form {
                 colors: Palette::new(lens!(Choices => colors), colors)
                     .renderer(DisplayChoices.with_attributes(|color: &String| {
@@ -107,14 +109,14 @@ impl Page for PalettePage {
                     .disabled_choices(|color: &String| color == "Black")
                     .on_update("change", |choices: &mut Choices, cx| {
                         choices.said = format!("colors {}", choices.colors.join(", "));
-                        cx.add("said");
+                        cx.add(&SAID);
                     }),
                 columns: Palette::new(lens!(Choices => columns), columns)
                     .ordered()
                     .numbered()
                     .on_update("change", |choices: &mut Choices, cx| {
                         choices.said = format!("columns {}", choices.columns.join(", "));
-                        cx.add("said");
+                        cx.add(&SAID);
                     }),
                 countries: Palette::new(lens!(Choices => countries), countries).configure(|options| {
                     options.matches = PaletteMatch::Words;

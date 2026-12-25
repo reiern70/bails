@@ -34,6 +34,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tower_service::Service;
 
+const GREETED: Handle = Handle::new();
+
 const PEOPLE_ROWS: TopicOf<antilia_widgets::table::RowsPush> = TopicOf::new("people");
 
 // The database: a thousand people, every tenth of them hidden from the users.
@@ -216,7 +218,7 @@ fn view(table: AntiliaTable<View, Person, String>) -> Box<dyn Component<View>> {
         })
         .action("greet", |page: &mut View, person: &Person, cx| {
             page.greeted = Some(person.name.clone());
-            cx.add("greeted");
+            cx.add(&GREETED);
         })
         .row_actions(|person: &Person| match person.id {
             991.. => RowActions::new().hide("greet"),
@@ -234,7 +236,7 @@ fn view(table: AntiliaTable<View, Person, String>) -> Box<dyn Component<View>> {
         sort: Link::new(|page: &mut View, _| page.people.sort_by("name")),
         search: Link::new(|page: &mut View, _| page.people.set_filter("7".into())),
         nobody: Link::new(|page: &mut View, _| page.people.set_filter("nobody".into())),
-        greeted: Label::new(InState(lens!(Shown => greeted?))).with_markup_id(),
+        greeted: Label::new(InState(lens!(Shown => greeted?))).handle(GREETED),
         selected: Label::new(|page: &View| page.people.selected().len()),
     })
 }
@@ -282,7 +284,7 @@ impl DataPage for MissedPage {
             .confirm("greet", Confirmation::new("greet", "greet"))
             .on_not_found_action(|page: &mut View, action, key, person: Option<&Person>, cx| {
                 page.greeted = Some(format!("{action} {key} {:?}", person.map(|person| person.id)));
-                cx.add("greeted");
+                cx.add(&GREETED);
             });
         view(table)
     }
@@ -399,7 +401,7 @@ impl DataPage for TwoPage {
         let greet = |table: &'static str| {
             move |page: &mut TwoLoaded, person: &Person, cx: &mut bails::EventContext<'_>| {
                 page.greeted = Some(format!("{} in {table}", person.name));
-                cx.add("greeted");
+                cx.add(&GREETED);
             }
         };
         Box::new(TwoView {
@@ -422,7 +424,7 @@ impl DataPage for TwoPage {
                     greet: Column::new(fields!(Person: name)),
                 })
                 .action("greet", greet("others")),
-            greeted: Label::new(InState(lens!(Two => greeted?))).with_markup_id(),
+            greeted: Label::new(InState(lens!(Two => greeted?))).handle(GREETED),
         })
     }
 }
@@ -582,6 +584,14 @@ fn try_link(tester: &Tester, path: &str, action: &str, key: Option<&str>) -> Opt
 }
 
 // The tests.
+
+/// What the page writes of the label that greets, with `text`.
+fn greeted(text: &str) -> String {
+    format!(
+        "id=\"bails-greeted\" bails:path=\"greeted\" bails:handle=\"{}\">{text}</span>",
+        GREETED.name()
+    )
+}
 
 #[tokio::test]
 async fn the_table_writes_its_rows_headers_navigation_and_footer_as_advanced_widgets_draws_them() {
@@ -2854,7 +2864,7 @@ impl<const CLEAR: bool> DataPage for GridPage<CLEAR> {
                 .body_height(Some(BodyHeight::Pixels(320)))
                 .toolbar_action(ToolbarAction::new("add", "add", PLUS), |page: &mut View, cx| {
                     page.greeted = Some("a new one".to_owned());
-                    cx.add("greeted");
+                    cx.add(&GREETED);
                 })
                 .waiting_toolbar_action(
                     ToolbarAction::new("wait", "add", PLUS),
@@ -2871,20 +2881,20 @@ impl<const CLEAR: bool> DataPage for GridPage<CLEAR> {
                             })
                             .await;
                             page.greeted = Some("waited".to_owned());
-                            cx.add("greeted");
+                            cx.add(&GREETED);
                         })
                     },
                 )
                 .on_selection(|page: &mut View, cx| {
                     page.greeted = Some(format!("{} selected", page.people.selected_count(900)));
-                    cx.add("greeted");
+                    cx.add(&GREETED);
                 })
                 .on_navigation(|page: &mut View, cx| {
                     if CLEAR {
                         return;
                     }
                     page.greeted = Some(format!("at page {}", page.people.page()));
-                    cx.add("greeted");
+                    cx.add(&GREETED);
                 }),
         )
     }
@@ -3067,7 +3077,7 @@ async fn every_row_the_filter_keeps_is_selected_from_the_bar_counted_and_cleared
         .assert_contains("<span>All 20 rows on this page are selected.</span>")
         .assert_contains(">Select all 900 rows</a>")
         .assert_contains("<span role=\"status\">20 selected</span>")
-        .assert_contains("id=\"bails-greeted\" bails:path=\"greeted\">20 selected</span>");
+        .assert_contains(&greeted("20 selected"));
     assert_eq!(
         parts_check(
             &tester,
@@ -3096,11 +3106,11 @@ async fn every_row_the_filter_keeps_is_selected_from_the_bar_counted_and_cleared
     act(&mut tester, "_antilia-deselect", &first).await;
     tester
         .assert_contains("<span role=\"status\">19 selected</span>")
-        .assert_contains("id=\"bails-greeted\" bails:path=\"greeted\">19 selected</span>");
+        .assert_contains(&greeted("19 selected"));
 
     act(&mut tester, "_antilia-clear-selection", "").await;
     assert!(!tester.html().contains("ant-data-table-selection-count"));
-    tester.assert_contains("id=\"bails-greeted\" bails:path=\"greeted\">0 selected</span>");
+    tester.assert_contains(&greeted("0 selected"));
 
     // Without JavaScript, the bar's link selects them all.
     act(&mut tester, "_antilia-select-page", "").await;
@@ -3112,8 +3122,8 @@ async fn every_row_the_filter_keeps_is_selected_from_the_bar_counted_and_cleared
 #[tokio::test]
 async fn the_selection_is_kept_or_cleared_when_the_grid_shows_another_page() {
     for (clear, kept) in [
-        (false, "<span role=\"status\">1 selected</span>"),
-        (true, "id=\"bails-greeted\" bails:path=\"greeted\">0 selected</span>"),
+        (false, "<span role=\"status\">1 selected</span>".to_owned()),
+        (true, greeted("0 selected")),
     ] {
         let mut tester = tester();
         if clear {
@@ -3124,7 +3134,7 @@ async fn the_selection_is_kept_or_cleared_when_the_grid_shows_another_page() {
         let first = rows(&tester)[0].key.to_string();
         act(&mut tester, "_antilia-select", &first).await;
         act(&mut tester, "_antilia-page:2", "").await;
-        tester.assert_contains(kept);
+        tester.assert_contains(&kept);
         choose_rows(&mut tester, "50").await;
         tester.assert_contains(">Showing 1 to 50 of 900</div>");
     }
@@ -3165,7 +3175,7 @@ async fn an_action_of_the_grid_runs_its_handler_and_no_row_takes_it() {
     );
     act(&mut tester, "add", "").await;
     tester.assert_status(StatusCode::OK);
-    tester.assert_contains("id=\"bails-greeted\" bails:path=\"greeted\">a new one</span>");
+    tester.assert_contains(&greeted("a new one"));
 
     let first = rows(&tester)[0].key.to_string();
     act(&mut tester, "add", &first).await;
@@ -3201,7 +3211,7 @@ async fn an_action_of_the_grid_that_waits_answers_once_its_handler_is_done() {
     tester.assert_contains("data-dt-action=\"wait\"");
     act(&mut tester, "wait", "").await;
     tester.assert_status(StatusCode::OK);
-    tester.assert_contains("id=\"bails-greeted\" bails:path=\"greeted\">waited</span>");
+    tester.assert_contains(&greeted("waited"));
 
     let first = rows(&tester)[0].key.to_string();
     act(&mut tester, "wait", &first).await;

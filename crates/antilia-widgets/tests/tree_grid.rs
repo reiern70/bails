@@ -12,6 +12,8 @@ use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+const CHOSEN: Handle = Handle::new();
+
 #[template("templates/tree_grid.html")]
 struct TreeGridsView;
 
@@ -152,11 +154,11 @@ impl Page for TreeGridsPage {
                 .height(240)
                 .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = taxon.name.to_owned();
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 })
                 .on_not_found(|garden: &mut Garden, event, key, cx| {
                     garden.chosen = format!("{event} {key} is gone");
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 }),
             leaves: TreeGrid::new(lens!(Garden => leaves), Taxa { empty: false })
                 .columns(tree_grids_view::Leaves {
@@ -201,15 +203,15 @@ impl Page for TreeGridsPage {
                 })
                 .action("info", |garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = format!("info {}", taxon.rank);
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 })
                 .on_not_found(|garden: &mut Garden, action, key, cx| {
                     garden.chosen = format!("{action} {key} is gone");
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 }),
             chosen: Label::new(|garden: &Garden| garden.chosen.clone())
                 .on("update", |_: &mut Garden, cx| update_node(cx, &JSON, "cat"))
-                .with_markup_id(),
+                .handle(CHOSEN),
         })
     }
 }

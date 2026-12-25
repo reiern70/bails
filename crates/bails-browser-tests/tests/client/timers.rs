@@ -5,10 +5,12 @@ use std::time::Duration;
 
 use axum::Router;
 use bails::ajax::Timer;
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab};
 use serde::{Deserialize, Serialize};
+
+const TICKS: Handle = Handle::new();
 
 #[template("timers.html")]
 struct TimersView;
@@ -35,10 +37,10 @@ impl Page for TimersPage {
                     Timer::every(Duration::from_millis(200)).when(|ticks: &Ticks| ticks.count < 3),
                     |ticks: &mut Ticks, cx| {
                         ticks.count += 1;
-                        cx.add("ticks");
+                        cx.add(&TICKS);
                     },
                 )
-                .with_markup_id(),
+                .handle(TICKS),
         })
     }
 }

@@ -6,12 +6,15 @@ use std::time::Duration;
 
 use axum::Router;
 use bails::{
-    App, Component, ComponentExt, Container, Error, ErrorKind, Label, LazyPanel, Markup, Mode, Page, PageContext,
-    RenderContext, Result, Spinner, template,
+    App, Component, ComponentExt, Container, Error, ErrorKind, Handle, Label, LazyPanel, Markup, Mode, Page,
+    PageContext, RenderContext, Result, Spinner, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab};
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
+const HEARD: Handle = Handle::new();
 
 #[template("lazy.html")]
 struct LazyView;
@@ -51,12 +54,12 @@ impl Page for LazyPage {
 
     fn build(_counter: &Counter) -> Box<dyn Component<Counter>> {
         Box::new(LazyView {
-            count: Label::new(|counter: &Counter| counter.count).with_markup_id(),
+            count: Label::new(|counter: &Counter| counter.count).handle(COUNT),
             increment: Container::empty()
                 .with_markup_id()
                 .on("click", |counter: &mut Counter, cx| {
                     counter.count += 1;
-                    cx.add("count");
+                    cx.add(&COUNT);
                 }),
             first: LazyPanel::new(Label::new(|counter: &Counter| format!("First {}", counter.count))),
             second: LazyPanel::new(Label::new(|counter: &Counter| format!("Second {}", counter.count)))
@@ -178,13 +181,13 @@ impl Page for ReadyPage {
     fn build(_counter: &Counter) -> Box<dyn Component<Counter>> {
         let ready = |_: &Counter, _: &PageContext<'_>| READY.load(Ordering::SeqCst);
         Box::new(ReadyView {
-            heard: Label::new(|counter: &Counter| counter.count).with_markup_id(),
+            heard: Label::new(|counter: &Counter| counter.count).handle(HEARD),
             first: LazyPanel::new(Label::new(|_: &Counter| "First"))
                 .ready_when(ready)
                 .ask_every(Duration::from_millis(200))
                 .on_content_loaded(|counter: &mut Counter, cx| {
                     counter.count += 1;
-                    cx.add("heard");
+                    cx.add(&HEARD);
                 }),
             second: LazyPanel::new(Label::new(|_: &Counter| "Second"))
                 .ready_when(ready)

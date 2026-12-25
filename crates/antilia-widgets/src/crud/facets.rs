@@ -838,8 +838,7 @@ where
                 }
                 // An opened group counts its values now; a closed one keeps what it shows.
                 if open {
-                    let group = cx.path().clone();
-                    cx.add(group.as_str());
+                    cx.add_self();
                 }
             }
         };

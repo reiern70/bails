@@ -3,12 +3,14 @@
 
 use bails::lazy::LAZY_ATTRIBUTE;
 use bails::{
-    Answer, App, Component, ComponentExt, Label, LazyPanel, Link, Markup, MemoryStore, Mode, Page, PageContext, Params,
-    RenderContext, Result, SealedStore, SealingKey, template,
+    Answer, App, Component, ComponentExt, Handle, Label, LazyPanel, Link, Markup, MemoryStore, Mode, Page, PageContext,
+    Params, RenderContext, Result, SealedStore, SealingKey, template,
 };
 use bails_test::Tester;
 use http::header::REFERER;
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
 
 #[template("templates/long_state.html")]
 struct LongView;
@@ -34,10 +36,10 @@ impl Page for LongPage {
 
     fn build(_long: &Long) -> Box<dyn Component<Long>> {
         Box::new(LongView {
-            count: Label::new(|long: &Long| long.count).with_markup_id(),
+            count: Label::new(|long: &Long| long.count).handle(COUNT),
             more: Link::new(|long: &mut Long, cx| {
                 long.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             other: Link::new(|long: &mut Long, _cx| long.count += 10),
             lazy: LazyPanel::new(Label::new(|long: &Long| format!("Loaded {}", long.count))),

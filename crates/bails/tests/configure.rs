@@ -7,10 +7,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bails::configure::Configure;
 use bails::{
-    App, Component, ComponentExt, Container, Label, Link, ListView, Mode, Page, PageContext, Result, template,
+    App, Component, ComponentExt, Container, Handle, Label, Link, ListView, Mode, Page, PageContext, Result, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const LESS: Handle = Handle::new();
+const PANEL: Handle = Handle::new();
 
 #[template("templates/configure/page.html")]
 struct ConfigureView;
@@ -53,18 +56,18 @@ impl<const T: usize> Page for ShopPage<T> {
                     configure.set_visible(shop.count > 0);
                 }),
             })
-            .with_markup_id(),
+            .handle(PANEL),
             more: Link::new(|shop: &mut Shop, cx| {
                 shop.count += 1;
-                cx.add("panel");
-                cx.add("less");
+                cx.add(&PANEL);
+                cx.add(&LESS);
             })
             .on_configure(|_: &Shop, _: &mut Configure| counted::<T>(MORE)),
             less: Link::new(|shop: &mut Shop, cx| {
                 shop.count -= 1;
-                cx.add("panel");
+                cx.add(&PANEL);
             })
-            .with_markup_id()
+            .handle(LESS)
             .on_configure(|shop: &Shop, configure: &mut Configure| configure.set_enabled(shop.count > 0)),
             rows: ListView::new(
                 |_: &Shop| vec![1_u32, 2, 3],

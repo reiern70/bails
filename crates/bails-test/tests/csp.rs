@@ -2,9 +2,11 @@
 //! the browser would refuse fails the test, as an inline style here.
 
 use bails::headers::{Csp, SecurityHeaders};
-use bails::{App, Component, ComponentExt, Container, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Container, Handle, Link, Mode, Page, PageContext, Result, template};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const RED: Handle = Handle::new();
 
 #[template("templates/painted.html")]
 struct PaintedView;
@@ -28,10 +30,11 @@ impl Page for PaintedPage {
         Box::new(PaintedView {
             red: Container::empty()
                 .visible_when(|painted: &Painted| painted.red)
-                .with_placeholder(),
+                .with_placeholder()
+                .handle(RED),
             paint: Link::new(|painted: &mut Painted, cx| {
                 painted.red = true;
-                cx.add("red");
+                cx.add(&RED);
             }),
         })
     }

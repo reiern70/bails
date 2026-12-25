@@ -5,11 +5,15 @@ use std::time::Duration;
 use bails::ajax::AjaxAttributes;
 use bails::form::FeedbackPanel;
 use bails::{
-    App, Component, ComponentExt, EventContext, Form, Label, Mode, Page, PageContext, Result, TextField, lens, template,
+    App, Component, ComponentExt, EventContext, Form, Handle, Label, Mode, Page, PageContext, Result, TextField, lens,
+    template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const LOG: Handle = Handle::new();
+const MESSAGES: Handle = Handle::new();
 
 #[template("templates/submit_on.html")]
 struct SearchView;
@@ -27,8 +31,8 @@ struct Search {
 fn log(entry: &'static str) -> impl Fn(&mut Search, &mut EventContext<'_>) + Send + Sync {
     move |search, cx| {
         search.log.push(format!("{entry}@{}", cx.path()));
-        cx.add("log");
-        cx.add("messages");
+        cx.add(&LOG);
+        cx.add(&MESSAGES);
     }
 }
 
@@ -50,7 +54,7 @@ impl Page for SearchPage {
                     .submit_on("change keyup", log("kind"))
                     .on_submit_error(|_: &mut Search, cx| {
                         cx.warning("Nothing was searched.");
-                        cx.add("messages");
+                        cx.add(&MESSAGES);
                     })
                     .ajax_attributes("change", AjaxAttributes::new().debounce(Duration::from_millis(300))),
                 locked: TextField::new(lens!(Search => locked))
@@ -63,9 +67,9 @@ impl Page for SearchPage {
             })
             .on_submit(log("filter")),
             far: TextField::new(lens!(Search => far)).submit_form_on("filter", "change", log("far")),
-            messages: FeedbackPanel::new().with_markup_id(),
+            messages: FeedbackPanel::new().handle(MESSAGES),
             log: Label::new(|search: &Search| format!("{}/{} {}", search.term, search.kind, search.log.join(" ")))
-                .with_markup_id(),
+                .handle(LOG),
         })
     }
 }

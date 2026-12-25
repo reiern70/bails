@@ -1,12 +1,14 @@
 //! A page sets the status and the headers of its answer (#1122), and stays a page that takes events.
 
 use bails::{
-    App, Component, ComponentExt, DataPage, ErrorKind, Label, Link, Loaded, Mode, PageContext, Result, template,
+    App, Component, ComponentExt, DataPage, ErrorKind, Handle, Label, Link, Loaded, Mode, PageContext, Result, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use http::header::{CACHE_CONTROL, CONTENT_TYPE, HeaderName, HeaderValue, SET_COOKIE, X_FRAME_OPTIONS};
 use serde::{Deserialize, Serialize};
+
+const STATE: Handle = Handle::new();
 
 const ROBOTS: HeaderName = HeaderName::from_static("x-robots-tag");
 
@@ -45,10 +47,10 @@ impl DataPage for ProductPage {
 
     fn build(_page: &Loaded<Shown, ()>) -> Box<dyn Component<Loaded<Shown, ()>>> {
         Box::new(ProductView {
-            state: Label::new(|page: &Loaded<Shown, ()>| format!("asked {}", page.asked)).with_markup_id(),
+            state: Label::new(|page: &Loaded<Shown, ()>| format!("asked {}", page.asked)).handle(STATE),
             notify: Link::new(|page: &mut Loaded<Shown, ()>, cx: &mut bails::EventContext<'_>| {
                 page.asked += 1;
-                cx.add("state");
+                cx.add(&STATE);
             }),
         })
     }

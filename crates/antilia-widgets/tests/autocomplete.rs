@@ -23,12 +23,19 @@ use antilia_widgets::{
 };
 use bails::form::{Length, TextBounds, ValidationError, Validator};
 use bails::{
-    App, BoxFuture, Button, Component, ComponentExt, EventContext, FeedbackPanel, Form, Label, Link, Mode, Page,
-    PageContext, Result, TextField, Texts, TrustedHtml, lens, template,
+    App, BoxFuture, Button, Component, ComponentExt, EventContext, FeedbackPanel, Form, Handle, Label, Link, Mode,
+    Page, PageContext, Result, TextField, Texts, TrustedHtml, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const ACTED: Handle = Handle::new();
+const CHANGES: Handle = Handle::new();
+const CUSTOMER_SHOWN: Handle = Handle::new();
+const FORM_CUSTOMER: Handle = Handle::new();
+const MESSAGES: Handle = Handle::new();
+const PICKED: Handle = Handle::new();
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Customer {
@@ -183,7 +190,7 @@ impl Page for InvoicePage {
             customer_shown: Label::new(|invoice: &Invoice| {
                 invoice.customer.as_ref().map(|c| c.name.clone()).unwrap_or_default()
             })
-            .with_markup_id(),
+            .handle(CUSTOMER_SHOWN),
             copies_shown: Label::new(|invoice: &Invoice| {
                 invoice
                     .copies
@@ -192,11 +199,11 @@ impl Page for InvoicePage {
                     .collect::<Vec<_>>()
                     .join(", ")
             }),
-            changes: Label::new(|invoice: &Invoice| invoice.changes.to_string()).with_markup_id(),
+            changes: Label::new(|invoice: &Invoice| invoice.changes.to_string()).handle(CHANGES),
             messages: FeedbackPanel::new(),
             lock: Link::new(|invoice: &mut Invoice, cx| {
                 invoice.locked = true;
-                cx.add("form:customer");
+                cx.add(&FORM_CUSTOMER);
             }),
             form: Form::new(invoice_view::Form {
                 customer: Autocomplete::new(lens!(Invoice => customer), Customers)
@@ -204,10 +211,11 @@ impl Page for InvoicePage {
                     .max_choices(2)
                     .on_update("change", |invoice: &mut Invoice, cx| {
                         invoice.changes += 1;
-                        cx.add("customer-shown");
-                        cx.add("changes");
+                        cx.add(&CUSTOMER_SHOWN);
+                        cx.add(&CHANGES);
                     })
-                    .enabled_when(|invoice: &Invoice| !invoice.locked),
+                    .enabled_when(|invoice: &Invoice| !invoice.locked)
+                    .handle(FORM_CUSTOMER),
                 copies: MultiAutocomplete::new(lens!(Invoice => copies), Customers)
                     .configure(|options| options.min_length = Some(2)),
                 agent: Autocomplete::new(lens!(Invoice => agent), Agents)
@@ -279,8 +287,8 @@ impl Page for OptionsPage {
                     .collect::<Vec<_>>()
                     .join(", ")
             })
-            .with_markup_id(),
-            messages: FeedbackPanel::new(),
+            .handle(PICKED),
+            messages: FeedbackPanel::new().handle(MESSAGES),
             form: Form::new(options_view::Form {
                 every: Autocomplete::new(lens!(Order => every), Customers)
                     .submit_on_choose()
@@ -290,12 +298,12 @@ impl Page for OptionsPage {
                 typed: Autocomplete::new(lens!(Order => typed), Customers),
                 find: FindAutocomplete::new(Customers, |order: &mut Order, customer, cx: &mut EventContext<'_>| {
                     order.picked.push(customer);
-                    cx.add("picked");
+                    cx.add(&PICKED);
                 })
                 .action(AutocompleteAction::new("keep", TrustedHtml::trust("+")).label("Keep {0}"))
                 .on_action(|order: &mut Order, _: &str, customer, cx: &mut EventContext<'_>| {
                     order.picked.push(customer);
-                    cx.add("picked");
+                    cx.add(&PICKED);
                 }),
                 rows: MultiAutocomplete::new(lens!(Order => rows), Customers).row(TrustedHtml::trust(
                     "<b>{{ @index }}.</b> {{{@labelMatch}}} #{{@id}} <i>{{note}}</i> {{fax}}",
@@ -306,9 +314,9 @@ impl Page for OptionsPage {
                     .on_choose(|order: &mut Order, customer, cx: &mut EventContext<'_>| {
                         let name = format!("{} as {}", customer.name, order.query);
                         order.picked.push(Customer { name, ..customer });
-                        cx.add("picked");
+                        cx.add(&PICKED);
                     })
-                    .on_update_error(|_: &mut Order, cx| cx.add("messages")),
+                    .on_update_error(|_: &mut Order, cx| cx.add(&MESSAGES)),
                 bounded: SearchAutocomplete::new(lens!(Order => bounded), Customers)
                     .validator(Length::between(2, 40).in_browser())
                     .validator(Length::max(6))
@@ -355,7 +363,7 @@ impl Page for ContractPage {
 
     fn build(_copies: &Copies) -> Box<dyn Component<Copies>> {
         Box::new(ContractView {
-            acted: Label::new(|copies: &Copies| copies.acted.join(", ")).with_markup_id(),
+            acted: Label::new(|copies: &Copies| copies.acted.join(", ")).handle(ACTED),
             form: Form::new(contract_view::Form {
                 customer: Autocomplete::new(lens!(Copies => customer), Customers)
                     .required()
@@ -384,7 +392,7 @@ impl Page for ContractPage {
                     .on_action(
                         |copies: &mut Copies, action: &str, customer, cx: &mut EventContext<'_>| {
                             copies.acted.push(format!("{action} {}", customer.name));
-                            cx.add("acted");
+                            cx.add(&ACTED);
                         },
                     ),
             }),

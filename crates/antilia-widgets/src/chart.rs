@@ -199,7 +199,7 @@ impl<S: Send + Sync> Component<S> for Chart<S> {
             .any(|point| point.key.as_deref() == Some(key.as_str()));
         if !shown {
             // A point no longer shown, as after another user's change: the chart again.
-            cx.add(cx.path().clone());
+            cx.add_self();
             return Box::pin(ready(Ok(())));
         }
         Box::pin(ready(handler(state, &key, cx)))

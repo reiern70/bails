@@ -6,10 +6,12 @@ mod markup_contract;
 use antilia_widgets::{
     Look, LookExt, Popover, PopoverDesign, PopoverOptions, PopoverPlacement, PopoverState, PopoverVariant, WidgetsExt,
 };
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+const CLOSINGS: Handle = Handle::new();
 
 #[template("templates/popover.html")]
 struct PopoversView;
@@ -56,7 +58,7 @@ impl Page for PopoversPage {
             closed: Popover::new(lens!(Desk => closed), status),
             status: Popover::new(lens!(Desk => status), status).on_close(|desk: &mut Desk, cx| {
                 desk.closings += 1;
-                cx.add("closings");
+                cx.add(&CLOSINGS);
             }),
             untitled: Popover::new(lens!(Desk => untitled), |_: &Desk| {
                 PopoverOptions::new().text("All systems run <&>")
@@ -75,7 +77,7 @@ impl Page for PopoversPage {
                 .with_children(popovers_view::Rename {
                     note: Label::new(|desk: &Desk| format!("Closed {} times", desk.closings)),
                 }),
-            closings: Label::new(|desk: &Desk| desk.closings.to_string()).with_markup_id(),
+            closings: Label::new(|desk: &Desk| desk.closings.to_string()).handle(CLOSINGS),
             bootstrap: Popover::new(lens!(Desk => bootstrap), status).look(|_: &Desk| Look::BOOTSTRAP),
         })
     }

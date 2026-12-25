@@ -6,8 +6,8 @@ use bails::https::Https;
 use bails::push::{Push, TopicOf};
 use bails::state::SESSION_COOKIE;
 use bails::{
-    App, AppBuilder, Body, Component, ComponentExt, Constant, Label, Link, Mode, Page, PageContext, PageLink, Result,
-    template,
+    App, AppBuilder, Body, Component, ComponentExt, Constant, Handle, Label, Link, Mode, Page, PageContext, PageLink,
+    Result, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::Request;
@@ -15,6 +15,8 @@ use http::header::LOCATION;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tower_service::Service;
+
+const CLICKS: Handle = Handle::new();
 
 const ORDERS: TopicOf<()> = TopicOf::new("orders");
 
@@ -49,11 +51,11 @@ impl Page for OrderPage {
         Box::new(OrderView {
             id: Label::new(|order: &Order| order.id),
             clicks: Label::new(|order: &Order| order.clicks)
-                .with_markup_id()
+                .handle(CLICKS)
                 .subscribe_to(ORDERS),
             add: Link::new(|order: &mut Order, cx| {
                 order.clicks += 1;
-                cx.add("clicks");
+                cx.add(&CLICKS);
             }),
             seven: PageLink::to::<OrderPage>(Constant(OrderId { id: 7 })),
             eight: PageLink::to::<OrderPage>(Constant(OrderId { id: 8 })),

@@ -8,8 +8,8 @@
 
 use bails::ajax::{AJAX_HEADER, Call, Update};
 use bails::{
-    AjaxResponse, Answer, App, Children, Component, ComponentExt, Constant, Container, Label, Link, ListView, Markup,
-    Mode, Page, PageContext, RenderContext, RepeatingView, Resource, ResourceContext, Result, template,
+    AjaxResponse, Answer, App, Children, Component, ComponentExt, Constant, Container, Handle, Label, Link, ListView,
+    Markup, Mode, Page, PageContext, RenderContext, RepeatingView, Resource, ResourceContext, Result, template,
 };
 use bails_test::{StatusCode, Tester, without_answer_bytes, without_renders};
 use bytes::Bytes;
@@ -19,6 +19,14 @@ use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tower_service::Service;
+
+const COUNT: Handle = Handle::new();
+const FOUND: Handle = Handle::new();
+const LIST: Handle = Handle::new();
+const PANEL: Handle = Handle::new();
+const PANEL_NOTE: Handle = Handle::new();
+const PHOTO: Handle = Handle::new();
+const WARNING: Handle = Handle::new();
 
 // The page.
 
@@ -91,8 +99,8 @@ impl Page for BoardPage {
         Box::new(AjaxView {
             title: Label::new(|board: &Board| format!("Clicked the title {} times", board.clicks))
                 .on("click", |board: &mut Board, _| board.clicks += 1),
-            count: Label::new(|board: &Board| board.count).with_markup_id(),
-            photo: PhotoLink.with_markup_id(),
+            count: Label::new(|board: &Board| board.count).handle(COUNT),
+            photo: PhotoLink.handle(PHOTO),
             increment: Link::new(|board: &mut Board, cx| {
                 board.count += 1;
                 for path in ["count", "photo", "warning", "panel:note", "panel:more"] {
@@ -102,33 +110,34 @@ impl Page for BoardPage {
             reload: Link::new(|board: &mut Board, _| board.count += 10),
             reset: Container::empty().on("dblclick", |board: &mut Board, cx| {
                 board.count = 0;
-                cx.add("count");
-                cx.add("photo");
-                cx.add("warning");
+                cx.add(&COUNT);
+                cx.add(&PHOTO);
+                cx.add(&WARNING);
                 cx.focus("search");
                 cx.call("highlight", vec![json!("bails-count"), json!(300)]);
                 cx.call("scrollToTop", Vec::new());
             }),
             warning: Container::empty()
                 .visible_when(|board: &Board| board.count >= 2)
-                .with_placeholder(),
+                .with_placeholder()
+                .handle(WARNING),
             toggle: Link::new(|board: &mut Board, cx| {
                 board.panel = !board.panel;
-                cx.add("panel:note");
-                cx.add("panel");
-                cx.add("panel");
+                cx.add(&PANEL_NOTE);
+                cx.add(&PANEL);
+                cx.add(&PANEL);
             }),
             panel: Container::new(ajax_view::Panel {
-                note: Label::new(|board: &Board| format!("Note {}", board.count)).with_markup_id(),
+                note: Label::new(|board: &Board| format!("Note {}", board.count)).handle(PANEL_NOTE),
                 more: Link::new(|board: &mut Board, cx| {
                     board.count += 1;
-                    cx.add("count");
+                    cx.add(&COUNT);
                 })
                 .with_markup_id(),
             })
             .visible_when(|board: &Board| board.panel)
             .enabled_when(|board: &Board| board.count < 3)
-            .with_markup_id(),
+            .handle(PANEL),
             list: Container::new(ajax_view::List {
                 items: ListView::new(
                     |board: &Board| board.items.clone(),
@@ -136,12 +145,12 @@ impl Page for BoardPage {
                         name: Label::new(Constant(key.clone())),
                         remove: Link::new(move |board: &mut Board, cx| {
                             board.items.retain(|item| *item != key);
-                            cx.add("list");
+                            cx.add(&LIST);
                         }),
                     },
                 ),
             })
-            .with_markup_id(),
+            .handle(LIST),
             shelf: Container::new(ajax_view::Shelf {
                 books: state.books.iter().fold(RepeatingView::new(), |books, book| {
                     books.child(book.clone(), Label::new(Constant(book.clone())).with_markup_id())
@@ -158,9 +167,9 @@ impl Page for BoardPage {
             }),
             search: Container::empty().on("input", |board: &mut Board, cx| {
                 board.query = cx.params().get("q").unwrap_or_default().to_owned();
-                cx.add("found");
+                cx.add(&FOUND);
             }),
-            found: Label::new(|board: &Board| format!("Looking for {:?}", board.query)).with_markup_id(),
+            found: Label::new(|board: &Board| format!("Looking for {:?}", board.query)).handle(FOUND),
             broken: Link::new(|board: &mut Board, cx| cx.add(&board.broken)),
         })
     }
@@ -547,7 +556,7 @@ async fn an_input_brings_the_controls_value_and_its_answer_is_json() {
             "url": format!("/board?s={}", without_renders(&state)),
             "updates": [{
                 "id": "bails-found",
-                "html": "<p bails:id=\"found\" id=\"bails-found\" bails:path=\"found\">Looking for &quot;pears &amp; plums&quot;</p>",
+                "html": format!("<p bails:id=\"found\" id=\"bails-found\" bails:path=\"found\" bails:handle=\"{}\">Looking for &quot;pears &amp; plums&quot;</p>", FOUND.name()),
             }],
         })
     );
@@ -555,8 +564,10 @@ async fn an_input_brings_the_controls_value_and_its_answer_is_json() {
         answer.updates,
         [Update {
             id: "bails-found".into(),
-            html: "<p bails:id=\"found\" id=\"bails-found\" bails:path=\"found\">Looking for &quot;pears &amp; plums&quot;</p>"
-                .into(),
+            html: format!(
+                "<p bails:id=\"found\" id=\"bails-found\" bails:path=\"found\" bails:handle=\"{}\">Looking for &quot;pears &amp; plums&quot;</p>",
+                FOUND.name()
+            ),
             place: None,
         }]
     );

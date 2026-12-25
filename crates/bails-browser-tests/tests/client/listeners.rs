@@ -8,14 +8,18 @@ use axum::Router;
 use bails::form::FeedbackPanel;
 use bails::push::{Push, TopicOf};
 use bails::{
-    AjaxAnswerContext, Answer, App, AppBuilder, Children, Component, ComponentExt, Head, Label, Link, Markup, Mode,
-    Page, PageContext, RenderContext, Resource, ResourceContext, Result, template,
+    AjaxAnswerContext, Answer, App, AppBuilder, Children, Component, ComponentExt, Handle, Head, Label, Link, Markup,
+    Mode, Page, PageContext, RenderContext, Resource, ResourceContext, Result, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const COUNT: Handle = Handle::new();
+const FEEDBACK: Handle = Handle::new();
+const HEARD: Handle = Handle::new();
 
 const NEWS: TopicOf<()> = TopicOf::new("news");
 
@@ -97,18 +101,18 @@ impl Page for BasketPage {
     fn build(_basket: &Basket) -> Box<dyn Component<Basket>> {
         Box::new(ListenersView {
             watch: Watch,
-            feedback: FeedbackPanel::new(),
-            count: Label::new(|basket: &Basket| basket.count).with_markup_id(),
+            feedback: FeedbackPanel::new().handle(FEEDBACK),
+            count: Label::new(|basket: &Basket| basket.count).handle(COUNT),
             heard: Label::new(|basket: &Basket| basket.heard)
                 .on_topic(NEWS, |basket: &mut Basket, cx, ()| {
                     basket.heard += 1;
-                    cx.add("heard");
+                    cx.add(&HEARD);
                 })
-                .with_markup_id(),
+                .handle(HEARD),
             add: Link::new(|basket: &mut Basket, cx| {
                 basket.count += 1;
                 cx.success(format!("Added {}.", basket.count));
-                cx.add("count");
+                cx.add(&COUNT);
             })
             .ajax_call_listener("confirm-add")
             .with_markup_id(),
@@ -127,7 +131,7 @@ fn builder() -> AppBuilder {
         .mount_resource::<WatchJs>("/watch.js")
         .mode(Mode::Production)
         // Every answer that updates a page updates its feedback panel too.
-        .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| cx.add("feedback"))
+        .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| cx.add(&FEEDBACK))
 }
 
 async fn open(app: App) -> (Server, Browser, Tab) {

@@ -6,11 +6,13 @@ use std::sync::{Arc, Mutex};
 
 use bails::state::{BackedStore, Backing, FileBacking, Found, InstanceId, Record};
 use bails::{
-    App, BoxFuture, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, SessionId, StateKey,
+    App, BoxFuture, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Result, SessionId, StateKey,
     template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
 
 #[template("templates/replaced.html")]
 struct ReplacedView;
@@ -32,13 +34,13 @@ impl Page for CounterPage {
 
     fn build(_state: &Count) -> Box<dyn Component<Count>> {
         Box::new(ReplacedView {
-            count: Label::new(|count: &Count| count.count).with_markup_id(),
+            count: Label::new(|count: &Count| count.count).handle(COUNT),
             update: Link::new(|count: &mut Count, cx| {
                 count.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             increment: Link::new(|count: &mut Count, _cx| count.count += 1),
-            same: Link::new(|_count: &mut Count, cx| cx.add("count")),
+            same: Link::new(|_count: &mut Count, cx| cx.add(&COUNT)),
         })
     }
 }

@@ -4,10 +4,12 @@
 use bails::asset::{Asset, Bundle};
 use bails::head::{GlobalHeadItem, HeadContext, HeadItems};
 use bails::{
-    AjaxResponse, App, AppBuilder, Children, Component, ComponentExt, Head, HeadItem, Link, Markup, Mode, Page,
+    AjaxResponse, App, AppBuilder, Children, Component, ComponentExt, Handle, Head, HeadItem, Link, Markup, Mode, Page,
     PageContext, RenderContext, Result, template,
 };
 use bails_test::{StatusCode, Tester};
+
+const CHART_HANDLE: Handle = Handle::new();
 
 const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
@@ -50,8 +52,8 @@ impl Page for ChartPage {
 
     fn build(_state: &()) -> Box<dyn Component<()>> {
         Box::new(View {
-            chart: Chart.with_markup_id(),
-            again: Link::new(|_: &mut (), cx| cx.add("chart")),
+            chart: Chart.handle(CHART_HANDLE),
+            again: Link::new(|_: &mut (), cx| cx.add(&CHART_HANDLE)),
         })
     }
 }

@@ -6,8 +6,8 @@
 
 use bails::ajax::AJAX_HEADER;
 use bails::{
-    Answer, App, BoxFuture, Component, ComponentExt, DataPage, Error, ErrorKind, Label, Link, Loaded, Markup, Mode,
-    PageContext, Params, RenderContext, ResourceContext, Result, Texts, template,
+    Answer, App, BoxFuture, Component, ComponentExt, DataPage, Error, ErrorKind, Handle, Label, Link, Loaded, Markup,
+    Mode, PageContext, Params, RenderContext, ResourceContext, Result, Texts, template,
 };
 use bails_test::{Tester, without_renders};
 use bytes::Bytes;
@@ -17,6 +17,9 @@ use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tower_service::Service;
+
+const ARCHIVE: Handle = Handle::new();
+const ORDERS: Handle = Handle::new();
 
 // The page.
 
@@ -137,7 +140,7 @@ impl DataPage for OrdersPage {
                     .collect();
                 Answer::json(&json!({ "customer": page.customer, "page": number, "rows": rows }))
             })
-            .with_markup_id(),
+            .handle(ORDERS),
             export: WithUrl {
                 attribute: "href",
                 resource: "csv",
@@ -155,7 +158,8 @@ impl DataPage for OrdersPage {
             }
             .with_resource("data", |_params, _page: &mut View, _cx| Answer::json(&"archived"))
             .visible_when(|page: &View| page.archived)
-            .with_placeholder(),
+            .with_placeholder()
+            .handle(ARCHIVE),
             locked: WithUrl {
                 attribute: "data-url",
                 resource: "data",
@@ -166,8 +170,8 @@ impl DataPage for OrdersPage {
             count: Label::new(|page: &View| page.notes.len()),
             show: Link::new(|page: &mut View, cx| {
                 page.archived = true;
-                cx.add("orders");
-                cx.add("archive");
+                cx.add(&ORDERS);
+                cx.add(&ARCHIVE);
             }),
         })
     }

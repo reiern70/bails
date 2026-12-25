@@ -5,11 +5,17 @@
 //! of their values (`RenderContext::show_input`), after the input a form refused.
 
 use bails::{
-    App, Button, Child, Children, Component, ComponentExt, ComponentPath, EventContext, Form, Label, Link, Markup,
-    Mode, Page, PageContext, RenderContext, Result, Template, TextField, form::FormPart, lens, template,
+    App, Button, Child, Children, Component, ComponentExt, ComponentPath, EventContext, Form, Handle, Label, Link,
+    Markup, Mode, Page, PageContext, RenderContext, Result, Template, TextField, form::FormPart, lens, template,
 };
 use bails_test::{Tester, without_renders};
 use serde::{Deserialize, Serialize};
+
+const CLICKS: Handle = Handle::new();
+const FORM: Handle = Handle::new();
+const HERE: Handle = Handle::new();
+const NEXT: Handle = Handle::new();
+const SHOWN: Handle = Handle::new();
 
 // The page.
 
@@ -104,24 +110,24 @@ impl Page for FinderPage {
 
     fn build(_finder: &Finder) -> Box<dyn Component<Finder>> {
         Box::new(FinderView {
-            shown: Label::new(|finder: &Finder| format!("{} {}", finder.q, finder.page)).with_markup_id(),
+            shown: Label::new(|finder: &Finder| format!("{} {}", finder.q, finder.page)).handle(SHOWN),
             next: Link::new(|finder: &mut Finder, cx: &mut EventContext<'_>| {
                 finder.page += 1;
-                cx.add("shown");
-                cx.add("next");
-                cx.add("here");
+                cx.add(&SHOWN);
+                cx.add(&NEXT);
+                cx.add(&HERE);
             })
-            .with_markup_id(),
+            .handle(NEXT),
             count: Link::new(|finder: &mut Finder, cx: &mut EventContext<'_>| {
                 finder.clicks += 1;
-                cx.add("clicks");
+                cx.add(&CLICKS);
             }),
             keep: Link::new(|finder: &mut Finder, cx: &mut EventContext<'_>| {
                 finder.kept = Some("typed".into());
-                cx.add("form");
+                cx.add(&FORM);
             }),
-            clicks: Label::new(|finder: &Finder| finder.clicks).with_markup_id(),
-            here: Here.with_markup_id(),
+            clicks: Label::new(|finder: &Finder| finder.clicks).handle(CLICKS),
+            here: Here.handle(HERE),
             form: Keeping(Form::new(finder_view::Form {
                 q: TextField::new(lens!(Finder => q)).required(),
                 note: TextField::new(lens!(Finder => note)),
@@ -129,7 +135,8 @@ impl Page for FinderPage {
                     finder.page = 1;
                     finder.kept = None;
                 }),
-            })),
+            }))
+            .handle(FORM),
         })
     }
 

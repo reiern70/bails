@@ -2,11 +2,15 @@
 //! new version, and no Ajax request goes; the form's other button still sends it by Ajax.
 
 use axum::Router;
-use bails::{App, Button, Component, ComponentExt, Form, Label, Mode, Page, PageContext, Result, TextField, template};
+use bails::{
+    App, Button, Component, ComponentExt, Form, Handle, Label, Mode, Page, PageContext, Result, TextField, template,
+};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, by_id};
 use http::Method;
 use serde::{Deserialize, Serialize};
+
+const SAID: Handle = Handle::new();
 
 #[template("page_submit.html")]
 struct UploadView;
@@ -35,10 +39,10 @@ impl Page for UploadPage {
                     .posts_page(),
                 send: Button::new(|upload: &mut Upload, cx| {
                     upload.said = format!("sent {}", upload.name);
-                    cx.add("said");
+                    cx.add(&SAID);
                 }),
             }),
-            said: Label::new(|upload: &Upload| upload.said.clone()).with_markup_id(),
+            said: Label::new(|upload: &Upload| upload.said.clone()).handle(SAID),
         })
     }
 }

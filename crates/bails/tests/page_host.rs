@@ -4,10 +4,12 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bails::{
-    App, Component, ComponentExt, DataPage, Label, Link, Loaded, Mode, PageContext, PageHost, Result, template,
+    App, Component, ComponentExt, DataPage, Handle, Label, Link, Loaded, Mode, PageContext, PageHost, Result, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
 
 #[template("templates/counter.html")]
 struct CounterView;
@@ -41,10 +43,10 @@ impl<const T: usize> DataPage for CountPage<T> {
         BUILDS[T].fetch_add(1, Ordering::SeqCst);
         Box::new(CounterView {
             count: Label::new(|page: &Loaded<Count, &'static str>| format!("{} {}", page.clicks, page.data()))
-                .with_markup_id(),
+                .handle(COUNT),
             increment: Link::new(|page: &mut Loaded<Count, &'static str>, cx| {
                 page.clicks += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
         })
     }

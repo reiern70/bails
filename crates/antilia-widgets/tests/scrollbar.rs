@@ -5,11 +5,15 @@
 mod markup_contract;
 
 use antilia_widgets::{Button, ButtonOptions, ScrollTo, Scrollbar, ScrollbarAxis, WidgetsExt, scroll};
-use bails::{App, Component, ComponentExt, Container, EventContext, Label, Mode, Page, PageContext, Result, template};
+use bails::{
+    App, Component, ComponentExt, Container, EventContext, Handle, Label, Mode, Page, PageContext, Result, template,
+};
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+const REFUSALS: Handle = Handle::new();
 
 #[template("templates/scrollbar.html")]
 struct ScrollbarsView;
@@ -66,10 +70,10 @@ impl Page for ScrollbarsPage {
                             notes.refusals += 1;
                         }
                     }
-                    cx.add("refusals");
+                    cx.add(&REFUSALS);
                 },
             ),
-            refusals: Label::new(|notes: &Notes| notes.refusals.to_string()).with_markup_id(),
+            refusals: Label::new(|notes: &Notes| notes.refusals.to_string()).handle(REFUSALS),
         })
     }
 }

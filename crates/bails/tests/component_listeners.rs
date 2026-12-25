@@ -9,14 +9,16 @@ use std::sync::{Arc, Mutex};
 
 use bails::lifecycle::{ComponentInfo, ComponentListener, ComponentTag};
 use bails::{
-    App, Button, Component, ComponentExt, Constant, Form, Label, Link, ListView, Markup, Mode, Page, PageContext,
-    RenderContext, Result, TextField, lens, template,
+    App, Button, Component, ComponentExt, Constant, Form, Handle, Label, Link, ListView, Markup, Mode, Page,
+    PageContext, RenderContext, Result, TextField, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use tracing::field::{self, Field};
 use tracing::{Event, Level, Metadata, span};
+
+const TITLE: Handle = Handle::new();
 
 #[template("templates/component_listeners.html")]
 struct RenderedView;
@@ -52,7 +54,7 @@ impl Page for RenderedPage {
 
     fn build(_state: &Shown) -> Box<dyn Component<Shown>> {
         Box::new(RenderedView {
-            title: Label::new(|state: &Shown| state.clicks).with_markup_id(),
+            title: Label::new(|state: &Shown| state.clicks).handle(TITLE),
             hidden: Label::new(Constant("Hidden")).visible_when(Constant(false)),
             rows: ListView::new(Constant(vec![1_u32, 2]), |key: u32| rendered_view::Rows {
                 cell: Label::new(Constant(key)),
@@ -63,7 +65,7 @@ impl Page for RenderedPage {
             }),
             go: Link::new(|state: &mut Shown, cx| {
                 state.clicks += 1;
-                cx.add("title");
+                cx.add(&TITLE);
             }),
             plain: Label::new(Constant("Plain")),
             picture: Bare,

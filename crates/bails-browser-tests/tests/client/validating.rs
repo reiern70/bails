@@ -8,12 +8,17 @@ use std::time::Duration;
 use axum::Router;
 use bails::form::{FeedbackPanel, Length};
 use bails::{
-    App, Button, CheckBoxMultipleChoice, Component, ComponentExt, Form, Label, ListMultipleChoice, Mode, Page,
+    App, Button, CheckBoxMultipleChoice, Component, ComponentExt, Form, Handle, Label, ListMultipleChoice, Mode, Page,
     PageContext, RadioChoice, Result, TextField, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
 use serde::{Deserialize, Serialize};
+
+const CHOSEN: Handle = Handle::new();
+const SIGNUP_FEEDBACK: Handle = Handle::new();
+const SIGNUP_NAME: Handle = Handle::new();
+const SIGNUP_SAUCES: Handle = Handle::new();
 
 #[template("validating.html")]
 struct ValidatingView;
@@ -43,28 +48,30 @@ impl Page for ValidatingPage {
     fn build(_signup: &Signup) -> Box<dyn Component<Signup>> {
         Box::new(ValidatingView {
             signup: Form::new(validating_view::Signup {
-                feedback: FeedbackPanel::new(),
+                feedback: FeedbackPanel::new().handle(SIGNUP_FEEDBACK),
                 name: TextField::new(lens!(Signup => name))
                     .required()
-                    .validator(Length::min(3)),
+                    .validator(Length::min(3))
+                    .handle(SIGNUP_NAME),
                 toppings: CheckBoxMultipleChoice::new(lens!(Signup => toppings), |_: &Signup| {
                     strings(&["Cheese", "Olives", "Basil"])
                 })
-                .on_change(|_: &mut Signup, cx| cx.add("chosen")),
+                .on_change(|_: &mut Signup, cx| cx.add(&CHOSEN)),
                 size: RadioChoice::new(lens!(Signup => size), |_: &Signup| strings(&["S", "M", "L"]))
-                    .on_change(|_: &mut Signup, cx| cx.add("chosen")),
+                    .on_change(|_: &mut Signup, cx| cx.add(&CHOSEN)),
                 sauces: ListMultipleChoice::new(lens!(Signup => sauces), |_: &Signup| {
                     strings(&["Pesto", "Salt", "Chili"])
                 })
                 .on_change(|_: &mut Signup, cx| {
-                    cx.add("chosen");
-                    cx.add("signup:sauces");
-                }),
+                    cx.add(&CHOSEN);
+                    cx.add(&SIGNUP_SAUCES);
+                })
+                .handle(SIGNUP_SAUCES),
                 save: Button::new(|_: &mut Signup, _| {}),
             })
             .validating(|_: &mut Signup, cx| {
-                cx.add("signup:feedback");
-                cx.add("signup:name");
+                cx.add(&SIGNUP_FEEDBACK);
+                cx.add(&SIGNUP_NAME);
             }),
             chosen: Label::new(|signup: &Signup| {
                 format!(
@@ -74,7 +81,7 @@ impl Page for ValidatingPage {
                     signup.sauces.join(",")
                 )
             })
-            .with_markup_id(),
+            .handle(CHOSEN),
         })
     }
 }

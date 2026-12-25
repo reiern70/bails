@@ -22,6 +22,9 @@ use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
 
+const COUNT: Handle = Handle::new();
+const HEARD: Handle = Handle::new();
+
 #[template("templates/stateless_resources.html")]
 struct SheetView;
 
@@ -128,11 +131,11 @@ impl<const KEPT: bool> Page for Sheet<KEPT> {
                 .param("year", "26")
         };
         Box::new(SheetView {
-            count: Label::new(|counted: &Counted| counted.count).with_markup_id(),
-            heard: Label::new(|counted: &Counted| counted.heard).with_markup_id(),
+            count: Label::new(|counted: &Counted| counted.count).handle(COUNT),
+            heard: Label::new(|counted: &Counted| counted.heard).handle(HEARD),
             bump: Link::new(|counted: &mut Counted, cx| {
                 counted.count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
             rows: Rows.handle(rows),
             report: LazyPanel::new(Container::new(sheet_view::Report {
@@ -144,7 +147,7 @@ impl<const KEPT: bool> Page for Sheet<KEPT> {
             })
             .on_downloaded(|counted: &mut Counted, cx| {
                 counted.heard += 1;
-                cx.add("heard");
+                cx.add(&HEARD);
             }),
             export: Link::new(move |_: &mut Counted, cx| cx.download(csv()).expect("the rows' resource")),
             grow: Link::new(move |counted: &mut Counted, cx| {

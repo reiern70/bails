@@ -4,12 +4,16 @@
 use std::time::Duration;
 
 use bails::{
-    App, AppBuilder, Component, ComponentExt, Constant, Container, Error, ErrorKind, Label, Link, ListView, Mode, Page,
-    PageContext, Result, template,
+    App, AppBuilder, Component, ComponentExt, Constant, Container, Error, ErrorKind, Handle, Label, Link, ListView,
+    Mode, Page, PageContext, Result, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::HeaderName;
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
+const GONE_HANDLE: Handle = Handle::new();
+const WARNING: Handle = Handle::new();
 
 #[template("templates/shop.html")]
 struct ShopView;
@@ -63,20 +67,21 @@ impl Page for ShopPage {
             count: Label::new(|shop: &Shop| shop.count)
                 .on("dblclick", |shop: &mut Shop, cx| {
                     shop.count += 5;
-                    cx.add("count");
-                    cx.add("warning");
-                    cx.add("gone");
+                    cx.add(&COUNT);
+                    cx.add(&WARNING);
+                    cx.add(&GONE_HANDLE);
                     cx.focus("increment");
                 })
-                .with_markup_id(),
+                .handle(COUNT),
             increment: Link::new(|shop: &mut Shop, _| shop.count += 1).with_markup_id(),
             reset: Link::new(|shop: &mut Shop, _| shop.count = 0).enabled_when(|shop: &Shop| shop.count > 0),
             warning: Container::empty()
                 .visible_when(|shop: &Shop| shop.count >= 2)
                 .with_placeholder()
-                .append_attribute("class", |shop: &Shop| (shop.count >= 3).then_some("loud"), " "),
+                .append_attribute("class", |shop: &Shop| (shop.count >= 3).then_some("loud"), " ")
+                .handle(WARNING),
             secret: Container::empty().visible_when(Constant(false)),
-            gone: Container::empty().visible_when(Constant(false)).with_markup_id(),
+            gone: Container::empty().visible_when(Constant(false)).handle(GONE_HANDLE),
             items: ListView::new(
                 |shop: &Shop| shop.items.clone(),
                 |key: String| shop_view::Items {
@@ -143,7 +148,10 @@ async fn a_page_starts_by_its_type_and_shows_its_components() {
     assert_eq!(count.attribute("bails:path"), Some("count"));
     assert_eq!(
         count.html(),
-        r#"<span class="count" bails:id="count" data-bails-on-dblclick="/shops/7?e=count.dblclick" id="bails-count" bails:path="count">0</span>"#
+        format!(
+            r#"<span class="count" bails:id="count" data-bails-on-dblclick="/shops/7?e=count.dblclick" id="bails-count" bails:path="count" bails:handle="{}">0</span>"#,
+            COUNT.name()
+        )
     );
 }
 
@@ -201,7 +209,7 @@ async fn an_ajax_answer_updates_the_current_page_in_place() {
             &format!("s={}&amp;e=", answer.state.as_deref().unwrap()),
         )
         .replace(
-            r#"<span class="count" bails:id="count" data-bails-on-dblclick="/shops/7?e=count.dblclick" id="bails-count" bails:path="count">0</span>"#,
+            &format!(r#"<span class="count" bails:id="count" data-bails-on-dblclick="/shops/7?e=count.dblclick" id="bails-count" bails:path="count" bails:handle="{}">0</span>"#, COUNT.name()),
             &answer.updates[0].html,
         )
         .replace(old_warning, &answer.updates[1].html);

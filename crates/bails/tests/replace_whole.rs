@@ -2,9 +2,12 @@
 //! element, and the application's default, carried by the page's meta element.
 
 use bails::ajax::{REPLACE_ATTRIBUTE, REPLACE_META};
-use bails::{App, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
+
+const COUNT: Handle = Handle::new();
+const KEPT: Handle = Handle::new();
 
 #[template("templates/replace_whole.html")]
 struct View;
@@ -27,15 +30,15 @@ impl Page for CountPage {
     fn build(_state: &Count) -> Box<dyn Component<Count>> {
         Box::new(View {
             count: Label::new(|count: &Count| count.n)
-                .with_markup_id()
+                .handle(COUNT)
                 .replaced_on_update(true),
             kept: Label::new(|count: &Count| count.n)
-                .with_markup_id()
+                .handle(KEPT)
                 .replaced_on_update(false),
             more: Link::new(|count: &mut Count, cx| {
                 count.n += 1;
-                cx.add("count");
-                cx.add("kept");
+                cx.add(&COUNT);
+                cx.add(&KEPT);
             }),
         })
     }

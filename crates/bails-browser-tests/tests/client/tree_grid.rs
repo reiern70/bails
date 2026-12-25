@@ -7,10 +7,12 @@ use antilia_widgets::tree_grid::update_node;
 use antilia_widgets::{Icon, TreeGrid, TreeGridState, TreeProvider, WidgetTextsExt, WidgetsExt, fields};
 use axum::Router;
 use bails::text::Texts;
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
+use bails::{App, Component, ComponentExt, Handle, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab};
 use serde::{Deserialize, Serialize};
+
+const CHOSEN: Handle = Handle::new();
 
 #[template("tree_grid_page.html")]
 struct TreeGridView;
@@ -141,16 +143,16 @@ impl Page for GardenPage {
                 .height(HEIGHT)
                 .action("info", |garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = format!("info {}", taxon.rank);
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 })
                 .resizable(Some(Resizing::Fit))
                 .on_not_found(|garden: &mut Garden, event, key, cx| {
                     garden.chosen = format!("{event} {key} is gone");
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 })
                 .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = taxon.name.to_owned();
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 }),
             json: TreeGrid::new(lens!(Garden => json), Taxa)
                 .columns(tree_grid_view::Json {
@@ -164,11 +166,11 @@ impl Page for GardenPage {
                 .open_on_select()
                 .action("info", |garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = format!("info {}", taxon.rank);
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 })
                 .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = taxon.name.to_owned();
-                    cx.add("chosen");
+                    cx.add(&CHOSEN);
                 }),
             chosen: Label::new(|garden: &Garden| garden.chosen.clone())
                 .on("rename", |garden: &mut Garden, cx| {
@@ -180,7 +182,7 @@ impl Page for GardenPage {
                     garden.gone.push("rose".to_owned());
                     update_node(cx, "json", "rose");
                 })
-                .with_markup_id(),
+                .handle(CHOSEN),
         })
     }
 }

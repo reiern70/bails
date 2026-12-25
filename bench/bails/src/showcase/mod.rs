@@ -8,8 +8,8 @@ use bails::form::{DropDownChoice, Email, Length, Range};
 use bails::table::{DataTable, PanelColumn, PropertyColumn, TableRows, TableState, Toolbar};
 use bails::{
     AppBuilder, BoxFuture, Button, Component, ComponentExt, ComponentPath, Constant, DataPage, Error, ErrorKind,
-    EventContext, FeedbackPanel, Form, InState, Label, Link, ListView, Loaded, Page, PageContext, PageLink, Result,
-    TextField, Texts, lens, template,
+    EventContext, FeedbackPanel, Form, Handle, InState, Label, Link, ListView, Loaded, Page, PageContext, PageLink,
+    Result, TextField, Texts, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +62,8 @@ struct Shown {
 
 type ListingView = Loaded<Listing, Shown>;
 
+const CUSTOMERS: Handle = Handle::new();
+
 struct CustomersPage;
 
 impl DataPage for CustomersPage {
@@ -95,7 +97,7 @@ impl DataPage for CustomersPage {
                 find: Button::new(|page: &mut ListingView, cx| {
                     let text = page.search.clone();
                     page.customers.set_filter(text);
-                    cx.add("customers");
+                    cx.add(&CUSTOMERS);
                 }),
             }),
             customers: DataTable::new(InState(lens!(Listing => customers)), |page: &ListingView| {
@@ -110,7 +112,8 @@ impl DataPage for CustomersPage {
                 edit: PageLink::to::<CustomerPage>(Constant(CustomerId { id: customer.id })),
             }))
             .top_toolbars([Toolbar::Navigation, Toolbar::Headers])
-            .bottom_toolbars([Toolbar::NoRecords]),
+            .bottom_toolbars([Toolbar::NoRecords])
+            .handle(CUSTOMERS),
         })
     }
 }
@@ -181,6 +184,8 @@ fn save<'a>(customer: &'a mut Customer, cx: &'a mut EventContext<'_>) -> BoxFutu
 #[template("button.html")]
 struct ButtonView;
 
+const COUNT: Handle = Handle::new();
+
 struct ButtonPage;
 
 impl Page for ButtonPage {
@@ -193,10 +198,10 @@ impl Page for ButtonPage {
 
     fn build(_count: &u32) -> Box<dyn Component<u32>> {
         Box::new(ButtonView {
-            count: Label::new(|count: &u32| *count).with_markup_id(),
+            count: Label::new(|count: &u32| *count).handle(COUNT),
             click: Link::new(|count: &mut u32, cx| {
                 *count += 1;
-                cx.add("count");
+                cx.add(&COUNT);
             }),
         })
     }

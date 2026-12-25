@@ -5,14 +5,16 @@
 
 use axum::Router;
 use bails::{
-    Answer, App, Component, ComponentExt, Container, DataPage, Download, DownloadMode, Error, ErrorKind, Label, Link,
-    Loaded, Mode, PageContext, Result, template,
+    Answer, App, Component, ComponentExt, Container, DataPage, Download, DownloadMode, Error, ErrorKind, Handle, Label,
+    Link, Loaded, Mode, PageContext, Result, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_path, files, saved};
 use serde::{Deserialize, Serialize};
 
 use crate::no_client::without_client;
+
+const OUTCOME_HANDLE: Handle = Handle::new();
 
 #[template("downloads.html")]
 struct DownloadsView;
@@ -33,11 +35,11 @@ fn export(mode: DownloadMode) -> impl Component<View> {
     })
     .on_downloaded(|page: &mut View, cx| {
         page.outcome = "done".into();
-        cx.add("outcome");
+        cx.add(&OUTCOME_HANDLE);
     })
     .on_download_failed(|page: &mut View, cx, failure| {
         page.outcome = format!("failed {} {}", failure.status(), failure.text());
-        cx.add("outcome");
+        cx.add(&OUTCOME_HANDLE);
     })
 }
 
@@ -75,7 +77,7 @@ impl DataPage for DownloadsPage {
                 page.broken = true;
                 cx.keep_page();
             }),
-            outcome: Label::new(|page: &View| page.outcome.clone()).with_markup_id(),
+            outcome: Label::new(|page: &View| page.outcome.clone()).handle(OUTCOME_HANDLE),
         })
     }
 }

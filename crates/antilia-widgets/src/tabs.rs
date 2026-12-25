@@ -1559,12 +1559,12 @@ impl<S, C: Children<S>> Tabs<S, C> {
             {
                 loaded.push(key.to_owned());
             }
-            cx.add(format!("{}{}{key}", cx.path(), ComponentPath::SEPARATOR));
+            cx.add_inside(cx.path().clone(), key);
         }
         if let Some(before) = before
             && self.loading_of(&before) == Loading::EachTime
         {
-            cx.add(format!("{}{}{before}", cx.path(), ComponentPath::SEPARATOR));
+            cx.add_inside(cx.path().clone(), before);
         }
         if let Some(on_select) = &self.on_select {
             on_select(state, cx, key);

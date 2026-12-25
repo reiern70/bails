@@ -3,11 +3,16 @@
 
 use bails::form::{FilesField, UploadedFile};
 use bails::{
-    App, Button, Component, ComponentExt, FeedbackPanel, Form, Label, Mode, Page, PageContext, Result, TextArea, lens,
-    template,
+    App, Button, Component, ComponentExt, FeedbackPanel, Form, Handle, Label, Mode, Page, PageContext, Result,
+    TextArea, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+const GOT: Handle = Handle::new();
+const LARGE: Handle = Handle::new();
+const OUTER_INNER: Handle = Handle::new();
+const SMALL: Handle = Handle::new();
 
 #[template("templates/album.html")]
 struct AlbumView;
@@ -26,7 +31,7 @@ fn take(album: &mut Album, cx: &mut bails::EventContext<'_>) {
     album.got = format!("{} and {} files", album.text.len(), album.files.len());
     album.files.clear();
     album.text.clear();
-    cx.add("got");
+    cx.add(&GOT);
 }
 
 impl Page for AlbumPage {
@@ -39,7 +44,7 @@ impl Page for AlbumPage {
 
     fn build(_state: &Album) -> Box<dyn Component<Album>> {
         Box::new(AlbumView {
-            got: Label::new(|album: &Album| album.got.clone()).with_markup_id(),
+            got: Label::new(|album: &Album| album.got.clone()).handle(GOT),
             large: Form::new(album_view::Large {
                 errors: FeedbackPanel::new(),
                 text: TextArea::new(lens!(Album => text)).max_length(100_000),
@@ -49,7 +54,8 @@ impl Page for AlbumPage {
             .body_limit(20_000)
             .file_limit(5000)
             .file_count_limit(4)
-            .on_error(|_, cx| cx.add("large")),
+            .on_error(|_, cx| cx.add(&LARGE))
+            .handle(LARGE),
             small: Form::new(album_view::Small {
                 errors: FeedbackPanel::new(),
                 text: TextArea::new(lens!(Album => text)).max_length(100_000),
@@ -59,7 +65,8 @@ impl Page for AlbumPage {
             .body_limit(1000)
             .file_limit(100)
             .file_count_limit(1)
-            .on_error(|_, cx| cx.add("small")),
+            .on_error(|_, cx| cx.add(&SMALL))
+            .handle(SMALL),
             plain: Form::new(album_view::Plain {
                 errors: FeedbackPanel::new(),
                 text: TextArea::new(lens!(Album => text)).max_length(100_000),
@@ -72,7 +79,8 @@ impl Page for AlbumPage {
                     text: TextArea::new(lens!(Album => text)).required().max_length(100_000),
                     save: Button::new(take),
                 })
-                .on_error(|_, cx| cx.add("outer:inner")),
+                .on_error(|_, cx| cx.add(&OUTER_INNER))
+                .handle(OUTER_INNER),
             })
             .body_limit(20_000),
             outside: Button::new(take).submits("outer:inner"),
