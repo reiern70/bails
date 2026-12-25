@@ -634,7 +634,7 @@ pub struct CodeEditorAt {
 }
 
 impl CodeEditorAt {
-    /// The editor `editor` names, by its path, `form:editor`, or its [`Handle`](bails::Handle) (#1533).
+    /// The editor `editor` names, by its [`Handle`](bails::Handle) (#1533) or its path, `form:editor`.
     pub fn new(editor: impl Named) -> Self {
         Self {
             editor: editor.address(),

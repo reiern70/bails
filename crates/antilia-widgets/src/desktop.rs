@@ -2183,7 +2183,7 @@ pub struct DesktopAt {
 }
 
 impl DesktopAt {
-    /// The desktop `desktop` names, by its path or its [`Handle`](bails::Handle) (#1524).
+    /// The desktop `desktop` names, by its [`Handle`](bails::Handle) (#1524) or its path.
     pub fn new(desktop: impl Named) -> Self {
         Self {
             desktop: desktop.address(),

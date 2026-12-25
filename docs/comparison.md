@@ -257,11 +257,13 @@ add(new AjaxLink<Void>("again") {
 again: Link::new(move |order: &mut Order, cx| {
     order.saved += 1;
     cx.add(&saved);
-    cx.call("shop.flash", vec!["saved".into()]);
+    cx.call_on(&saved, "shop.flash", |id| vec![id.into()]);
 }),
 ```
 
-The two differ in the last line. Wicket's takes a string of JavaScript. Bails' takes the name of a function and its
+Wicket's handler names the component by the object it kept, Bails' by its `Handle`, `saved`, which the page gave the
+label with `.handle(saved)`; both find it wherever it is on the page. The two differ in the last line. Wicket's takes a
+string of JavaScript. Bails' takes the name of a function and its
 arguments as JSON values: there is no method that takes a script.
 
 ### How the click is bound
@@ -307,7 +309,7 @@ And by Bails, as `application/json` (without the `bails:` attributes that develo
   "state": "16667607810987461047.1~GiilTXM3aSVwLz0Rbby0o0RB9kHuWNuW",
   "url": "/?s=16667607810987461047.1",
   "updates": [{ "id": "bails-saved", "html": "<span class=\"highlighted\" id=\"bails-saved\">1</span>" }],
-  "append": [{ "name": "shop.flash", "args": ["saved"] }]
+  "append": [{ "name": "shop.flash", "args": ["bails-saved"] }]
 }
 ```
 
@@ -354,7 +356,7 @@ The application's code is in its own files, and registers by name what the serve
 
 ```js
 // /assets/shop.js
-Bails.register('shop.flash', (path) => { /* … */ });
+Bails.register('shop.flash', (id) => { /* … */ });
 ```
 
 The client keeps the functions in a map. A call looks its name up and passes the arguments, parsed from JSON; a name

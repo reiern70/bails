@@ -683,7 +683,7 @@ pub struct TabsAt {
 }
 
 impl TabsAt {
-    /// The tabs `tabs` names, by their path, `cases:documents`, or their [`Handle`](bails::Handle) (#1524). Their
+    /// The tabs `tabs` names, by their [`Handle`](bails::Handle) (#1524) or their path, `cases:documents`. Their
     /// element and panels carry no `id` of the template's.
     pub fn new(tabs: impl Named) -> Self {
         Self { tabs: tabs.address() }

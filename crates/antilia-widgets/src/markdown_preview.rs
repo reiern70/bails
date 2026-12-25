@@ -76,8 +76,8 @@ pub struct MarkdownPreview<S> {
 }
 
 impl<S> MarkdownPreview<S> {
-    /// A preview of the text of `editor`, a [`CodeEditor`](crate::CodeEditor) in the same page, named by its path,
-    /// `form:editor`, or its [`Handle`](bails::Handle) (#1377).
+    /// A preview of the text of `editor`, a [`CodeEditor`](crate::CodeEditor) in the same page, named by its
+    /// [`Handle`](bails::Handle) (#1377) or its path, `form:editor`.
     pub fn following(editor: impl Named) -> Self {
         Self::of_source(Source::Editor(editor.address()))
     }

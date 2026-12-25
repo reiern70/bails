@@ -1265,9 +1265,8 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     }
 
     /// Writes its markup id, `id="bails-<path>"`, on its element (#140), so a handler can
-    /// [add](crate::EventContext::add) it to an Ajax answer, [focus](crate::EventContext::focus) it, or another element
-    /// can point at it, as with `aria-controls`: as Wicket's `setOutputMarkupId(true)`. A page writes only the ids it
-    /// needs: those of the components that render a [placeholder](Self::with_placeholder), of forms and fields, and
+    /// [add](crate::EventContext::add_self) it to an Ajax answer without a handle, or another element can point at it,
+    /// as with `aria-controls`: as Wicket's `setOutputMarkupId(true)`. A page writes only the ids it needs: those of the components that render a [placeholder](Self::with_placeholder), of forms and fields, and
     /// of the components declared with this. See [`Component::has_markup_id`].
     ///
     /// ```no_run
@@ -1739,7 +1738,7 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// # struct Search { text: String }
     /// # let rows = Handle::new();
     /// let field = TextField::new(lens!(Search => text))
-    ///     .on_filter(&Filter::new().veil("rows"), move |_: &mut Search, cx| cx.add(&rows));
+    ///     .on_filter(&Filter::new().veil(&rows), move |_: &mut Search, cx| cx.add(&rows));
     /// ```
     ///
     /// # Panics

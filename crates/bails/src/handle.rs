@@ -1,6 +1,6 @@
 //! A [`Handle`] names a component by what it is rather than by its path (#1373): a handler
 //! [adds](crate::EventContext::add) or [focuses](crate::EventContext::focus) the component that carries it, wherever
-//! the component is in the tree.
+//! the component is in the tree. [`Handle`] says [when a path is right](Handle#when-a-path-is-right) instead.
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -51,6 +51,23 @@ use crate::{Error, ErrorKind, Result};
 ///
 /// A page's state may keep one, as that of a popover keeps what it points at: it is serialized as a number made from
 /// the place, so a version of the application that has the place elsewhere finds no component by it.
+///
+/// # When a path is right
+///
+/// The calls of a handler that name a component take a handle, and each has a twin that takes a path, as
+/// [`add_path`](crate::EventContext::add_path) of [`add`](crate::EventContext::add) (#1784). The compiler checks no
+/// path, so a twin is only for a place that has nothing else:
+///
+/// - **The parts of a widget**, which its own handlers name. Every copy of the widget would carry the same handles, so
+///   where one copy is inside another, two parts can be equally near to the component whose event runs, and both would
+///   be updated. [`add_self`](crate::EventContext::add_self), [`add_child`](crate::EventContext::add_child) and
+///   [`add_beside`](crate::EventContext::add_beside) name one part of one copy, and so does a path made from the running
+///   component's own, with [`around`](crate::EventContext::around).
+/// - **A path that is data**: one a caller gives, or the page's state keeps.
+///
+/// A row of a list, or a part of a ready-made widget, needs no path from the page's root: it is named below the handle
+/// of the list or the widget, `cx.add_inside(&orders, "rows:12")`
+/// ([`add_inside`](crate::EventContext::add_inside)).
 #[derive(Clone, Copy)]
 pub struct Handle {
     /// The place, as a number: what tells it from the others.

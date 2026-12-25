@@ -264,7 +264,7 @@ type Actions<S, N> = Vec<(Cow<'static, str>, NodeHandler<S, N>)>;
 /// Compares two nodes by a key.
 type Compare<N> = Box<dyn Fn(&N, &N, &str) -> Ordering + Send + Sync>;
 
-/// Renders the row of `key` of the [`TreeGrid`] `grid`, named by its path or its [`Handle`](bails::Handle) (#1377),
+/// Renders the row of `key` of the [`TreeGrid`] `grid`, named by its [`Handle`](bails::Handle) (#1377) or its path,
 /// again, alone, as its provider gives it now: after its fields changed. When its children changed, add the grid
 /// itself.
 pub fn update_node(cx: &mut EventContext<'_>, grid: &(impl NamedRef + ?Sized), key: &str) {
