@@ -515,7 +515,7 @@ mod tests {
             Err(ThemeError::Name("Teal".into()))
         );
         assert_eq!(
-            Theme::custom("teal", "teal\" onclick=\"x", false),
+            Theme::custom("teal", "teal\" onclick=\"x", Shade::Light),
             Err(ThemeError::Class("teal\" onclick=\"x".into()))
         );
         assert_eq!(
