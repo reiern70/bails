@@ -406,6 +406,10 @@ where
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Field(self))
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
+    }
 }
 
 impl<S, L, T, K, C> Field<S> for TextField<L, T, K, C>
@@ -534,6 +538,10 @@ where
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Field(self))
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
+    }
 }
 
 impl<S, L, T, K, C> Field<S> for TextArea<L, T, K, C>
@@ -660,6 +668,10 @@ where
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Field(self))
     }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
+    }
 }
 
 impl<S, L, T, K> Field<S> for PasswordField<L, T, K>
@@ -777,6 +789,10 @@ where
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Field(self))
+    }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
     }
 }
 
@@ -1094,6 +1110,10 @@ where
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Field(self))
+    }
+
+    fn child_ids(&self, _markup: &Markup) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
     }
 }
 

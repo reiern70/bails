@@ -40,7 +40,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bails::ajax::{AjaxAttributes, Timer};
 use bails::asset::{Asset, Bundle};
 use bails::client_info::ClientInfo;
-use bails::component::{child_of, for_each_child_of};
+use bails::component::{child_ids_of, child_of, for_each_child_of};
 use bails::form::{FeedbackPanel, FormTextsExt, Length};
 use bails::head::{HeadContext, HeadItem, HeadItems};
 use bails::{
@@ -427,6 +427,10 @@ impl<C: Children<Workshop>> Component<Workshop> for Body<C> {
         visit: &mut dyn FnMut(&str, Child<'_, Workshop>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.0, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 
     fn head(&self, _workshop: &Workshop, head: &mut Head<'_>) -> Result<()> {

@@ -783,6 +783,10 @@ where
         self.form.for_each_child(markup, state, visit)
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.form.child_ids(markup)
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,

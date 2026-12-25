@@ -1948,6 +1948,10 @@ impl<S> Component<S> for Panel<'_, S> {
         }
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        self.inner.component().child_ids(markup)
+    }
+
     fn for_each_closed_child(
         &self,
         markup: &Markup,

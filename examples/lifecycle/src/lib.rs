@@ -23,7 +23,7 @@ mod journal;
 
 use antilia_widgets::WidgetTextsExt;
 use bails::asset::Asset;
-use bails::component::{child_of, for_each_child_of};
+use bails::component::{child_ids_of, child_of, for_each_child_of};
 use bails::lifecycle::{Rendered, Resolved};
 use bails::{
     App, AppBuilder, Args, Child, Children, Component, ComponentExt, Container, DataPage, Error, ErrorKind, Head,
@@ -321,6 +321,10 @@ impl<C: Children<View>> Component<View> for Body<C> {
         for_each_child_of(markup, &self.0, visit)
     }
 
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
+    }
+
     fn head(&self, _page: &View, head: &mut Head<'_>) -> Result<()> {
         head.style(STYLE.url());
         Ok(())
@@ -384,6 +388,10 @@ impl<C: Children<()>> Component<()> for Unguarded<C> {
         visit: &mut dyn FnMut(&str, Child<'_, ()>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(markup, &self.0, visit)
+    }
+
+    fn child_ids(&self, markup: &Markup) -> Option<Vec<&'static str>> {
+        child_ids_of(markup)
     }
 
     fn head(&self, _state: &(), head: &mut Head<'_>) -> Result<()> {

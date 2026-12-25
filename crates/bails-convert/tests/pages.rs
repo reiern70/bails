@@ -293,6 +293,28 @@ fn odd_names_become_names_of_rust() {
     assert_eq!(folder.read("src/x/mod.rs"), "pub mod lib_page;\n");
 }
 
+/// The state of a panel that only fields of Java are in is read by no component yet, which Rust warns of (#35).
+#[test]
+fn a_state_that_no_component_reads_yet_is_no_warning() {
+    let folder = Folder::of(
+        "state-not-read",
+        &[
+            (
+                "java/a/CountPanel.java",
+                "public class CountPanel extends Panel { private int count;\n public CountPanel(String id) { super(id); } }",
+            ),
+            ("java/a/CountPanel.html", "<wicket:panel>x</wicket:panel>"),
+        ],
+    );
+    folder.templates("src");
+    folder.pages(Some("src")).unwrap();
+    let written = folder.read("src/count_panel.rs");
+    assert!(
+        written.contains("    _state: impl Lens<S, Target = CountPanelState>"),
+        "{written}"
+    );
+}
+
 /// What a skeleton has no place for is said, and is behind a `todo!()` where a component would be.
 #[test]
 fn what_is_not_known_is_never_guessed() {
