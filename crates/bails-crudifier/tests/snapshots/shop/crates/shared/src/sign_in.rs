@@ -2,7 +2,7 @@
 //! to where they were going. After too many wrong passwords for a name from an address, both wait a while. The text of the environment variable `BAILS_ADMIN_NOTICE`, if any, shows above the form.
 
 use antilia_widgets::{FieldExt, Notifications, Position};
-use bails::app::ClientAddress;
+use bails::app::{ClientAddress, PeerAddress};
 use bails::{
     Component, ComponentExt, EventContext, Form, Label, PageContext, PasswordField, TextField, lens, template,
 };
@@ -60,7 +60,11 @@ fn notice() -> Option<String> {
 /// there were too many attempts, whose password is not even looked at.
 fn sign_in(state: &mut State, cx: &mut EventContext<'_>) {
     let password = std::mem::take(&mut state.password);
-    let client = cx.extension::<ClientAddress>().map(|client| client.0);
+    // A client whose address the proxies do not say for certain counts by its proxy's, never by none.
+    let client = cx
+        .extension::<ClientAddress>()
+        .map(|client| client.0)
+        .or_else(|| cx.extension::<PeerAddress>().map(|peer| peer.0.ip()));
     let Some(rights) = cx.extension::<Rights>().cloned() else {
         return refuse("sign-in-failed", cx);
     };

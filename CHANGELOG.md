@@ -89,6 +89,10 @@ what an application has to change.
   and fifty from an address, then refuses more until they end (#1664). Behind a proxy, set the new `BAILS_HOST` and
   `BAILS_PROXIES`, or all its users share one count. `bails::sign_in::SignInLimit::begin` gives a sign-in form of an
   application's own the same limit.
+- **Crudifier**, security: that limit counts a client whose address its proxies do not say for certain by the proxy's
+  address, as `SignInPanel` does. To do: an application generated before needs `cargo bails admin --update`; a sign-in
+  form of your own that calls `SignInLimit::begin` takes the `PeerAddress` when there is no `ClientAddress`, as its
+  documentation shows; and the proxy overwrites `X-Forwarded-For` and removes `Forwarded`, or the reverse.
 - **Security**: the fields of a form are taken apart only after the request token is checked, so a refused request no
   longer takes some forty times the memory of its body (#1674).
 - **The rich text editor deletes no other user's file (#1661).** A user could write the address of another's image or

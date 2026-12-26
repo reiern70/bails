@@ -136,8 +136,10 @@ the feature `tls-rustls-ring-native-roots` of `sqlx` in its `Cargo.toml`.
 
 After five wrong passwords in fifteen minutes for a name from one address, or fifty from an address whatever the
 names, no more are tried until the fifteen minutes end. Behind a proxy, set `BAILS_HOST` and `BAILS_PROXIES`: without
-them every request seems to come from the proxy, and one person's wrong passwords keep the others out too. Each server
-counts on its own, and starts anew when it is restarted.
+them every request seems to come from the proxy, and one person's wrong passwords keep the others out too. The proxy
+must overwrite `X-Forwarded-For` and remove `Forwarded`, or the reverse, never pass on what a browser sent in them;
+where they do not agree on who a request came from, it counts as the proxy's. Each server counts on its own, and starts
+anew when it is restarted.
 
 The MCP server gives no column that looks like a secret by its name, such as `password_hash` or `jwt`. That is a guess:
 the columns it gives are listed in `src/mcp/tables.rs`. Look them over, and take out those an agent must not read;
