@@ -1120,6 +1120,62 @@ The issue's guesses, for these pages:
 Every number is in the results of the [first run](../bench/results/2026-12-24-showcase/summary.md), with Bails as of
 `d0a774d2`, and of the [second](../bench/results/2026-12-24-1655/summary.md), as of `faa5437e`.
 
+## Generated lists of ten million rows (#1768)
+
+The admin application that `cargo bails admin` generates, over a table `orders` of 10 million rows (1 GB, and 0.9 GB of
+indexes) that refers to one of 100,000 customers, and over a view of it. Each row is what a user waits for after one
+click: the time of the whole request, in process, so without a network or a browser, and with the queries of the list,
+its count and its three facets, which run at the same time where they can. The median of three runs, with the lowest
+and the highest:
+
+| Step | Time | What takes it |
+|---|---:|---|
+| The first page | 0.19 s (0.17 to 0.22) | the count |
+| The next page | 0.32 s (0.24 to 0.32) | the count, read twice |
+| Page 1,000 | 0.24 s (0.24 to 0.26) | the count |
+| The page in the middle | **4.1 s** (4.1 to 4.2) | the labels of the rows skipped ([#1802]) |
+| The last page | **7.8 s** (7.6 to 8.4) | the same |
+| Sort by a column with an index | 0.11 s (0.11 to 0.12) | the count |
+| Sort by a column without one | 0.65 s (0.63 to 0.65) | the sort |
+| Sort by a reference, which sorts by its label | **7.6 s** (7.5 to 7.8) | the labels of all the rows ([#1802]) |
+| Search, one row found | **6.5 s** (6.5 to 6.5) | the rows, looked for in the key's order ([#1803]) |
+| Search, 625,000 rows found | **1.5 s** (1.5 to 1.5) | the count ([#1803]) |
+| Search, nothing found | **1.6 s** (1.6 to 1.8) | the count ([#1803]) |
+| Filter a column by a text, one row found | **3.6 s** (3.6 to 3.8) | a scan for each facet ([#1804]) |
+| One day of a column with an index | 0.16 s (0.16 to 0.19) | the count of all the rows |
+| A range of a column without one | **1.2 s** (0.9 to 1.2) | a scan for each facet ([#1804]) |
+| A value of a facet | 0.41 s (0.41 to 0.41) | the counts |
+| Groups by a state | **1.9 s** (1.9 to 2.1) | the groups shown before ([#1806]) |
+| Groups by the reference | **2.5 s** (2.5 to 2.7) | the labels of all the rows ([#1802]) |
+| Groups by month | **3.8 s** (3.4 to 6.3) | the grouping, and the groups shown before ([#1806]) |
+| Open a record | 0.28 s (0.28 to 0.30) | the count |
+| The view: its first page | **2.4 s** (2.4 to 2.4) | the numbers of all its rows ([#1805]) |
+| The view: the page in the middle | **4.5 s** (4.4 to 4.8) | the same |
+| The view: a sort | **2.6 s** (2.6 to 2.6) | the same |
+| The view: search, one row found | **6.4 s** (6.3 to 12.0) | the same |
+
+What does not answer in about a second is in bold, with the issue that has the cause and what was tried against it. The
+facets themselves are cheap while their filter keeps many rows, as they count the first 10,000 only.
+
+An index for texts (`pg_trgm`, on the expression that the list searches, 383 MB for the three searched columns) brought
+the search that finds nothing to 8 ms and the filter by a text to 0.4 s, but the search for one row to 2.3 s only
+([#1803]).
+
+Intel Core Ultra 9 275HX, 8 cores for the machine, 15 GB of memory; Linux 7.0, Rust 1.100.1, PostgreSQL 17 in Docker on
+the same machine with 2 GB of `shared_buffers` and its other settings for queries as they come. Bails at `24354167`, a
+release build with `Mode::Development`, which the test's client needs, so the pages carry a little more HTML. The table
+was in memory. The machine was not idle: other sessions had been building on it when the run began, and Bails' own
+builds were held back during it. The values are arithmetic on the row's number, so real data will have other plans.
+
+Every query of 20 ms and more is in [the results](../bench/results/2026-12-26-lists/report.txt);
+[`bench/lists/run.sh`](../bench/lists/run.sh) runs it again.
+
+[#1802]: https://github.com/reiern70/bails/issues/1802
+[#1803]: https://github.com/reiern70/bails/issues/1803
+[#1804]: https://github.com/reiern70/bails/issues/1804
+[#1805]: https://github.com/reiern70/bails/issues/1805
+[#1806]: https://github.com/reiern70/bails/issues/1806
+
 ## What this part does not cover yet
 
 - Bails' SQL stores, for the pages' states.
@@ -1137,6 +1193,7 @@ bench/run.sh build cluster       # two servers: needs Docker, for Redis, and ss
 bench/run.sh showcase            # the pages with PostgreSQL, about 4 hours: needs Docker (bench/showcase.sh)
 bench/run.sh build rates limits  # some of its steps
 bench/run.sh build awake         # the button, with the server's cores kept from sleeping
+bench/lists/run.sh               # the generated lists of ten million rows: needs Docker
 bench/run.sh regress             # before a release: against bench/baseline.json, the last release's (#844)
 bench/run.sh baseline            # writes the numbers of this checkout there
 ```

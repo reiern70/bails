@@ -1,0 +1,78 @@
+first page: 191 ms (166 to 217); Showing 1 to 20 of 10000000
+         167 ms  SELECT COUNT(*) FROM orders
+next page: 321 ms (235 to 324); Showing 21 to 40 of 10000000
+         308 ms  SELECT COUNT(*) FROM orders
+page 1,000: 244 ms (237 to 257); Showing 19981 to 20000 of 10000000
+         215 ms  SELECT COUNT(*) FROM orders
+          21 ms  SELECT *, (SELECT bails_joined_0.name FROM customer AS bails_joined_0 WHERE bails_joined_0.customer_id = orders.customer_id) AS bails_label_1 FROM orders ORDER BY order_id ASC LIMIT $1 OFFSET $2
+the page in the middle: 4,143 ms (4,106 to 4,176); Showing 5000001 to 5000020 of 10000000
+       3,920 ms  SELECT *, (SELECT bails_joined_0.name FROM customer AS bails_joined_0 WHERE bails_joined_0.customer_id = orders.customer_id) AS bails_label_1 FROM orders ORDER BY order_id ASC LIMIT $1 OFFSET $2
+         215 ms  SELECT COUNT(*) FROM orders
+last page: 7,775 ms (7,629 to 8,429); Showing 9999981 to 10000000 of 10000000
+       7,555 ms  SELECT *, (SELECT bails_joined_0.name FROM customer AS bails_joined_0 WHERE bails_joined_0.customer_id = orders.customer_id) AS bails_label_1 FROM orders ORDER BY order_id ASC LIMIT $1 OFFSET $2
+         261 ms  SELECT COUNT(*) FROM orders
+sort by placed_at, indexed: 107 ms (107 to 118); Showing 1 to 20 of 10000000
+         100 ms  SELECT COUNT(*) FROM orders
+sort by amount, no index: 652 ms (629 to 653); Showing 1 to 20 of 10000000
+         540 ms  SELECT *, (SELECT bails_joined_0.name FROM customer AS bails_joined_0 WHERE bails_joined_0.customer_id = orders.customer_id) AS bails_label_1 FROM orders ORDER BY amount ASC, order_id ASC LIMIT $1 OFFSET $2
+         102 ms  SELECT COUNT(*) FROM orders
+sort by customer_id, indexed: 7,626 ms (7,502 to 7,848); Showing 1 to 20 of 10000000
+       7,520 ms  SELECT *, (SELECT bails_joined_0.name FROM customer AS bails_joined_0 WHERE bails_joined_0.customer_id = orders.customer_id) AS bails_label_1 FROM orders ORDER BY bails_label_1 ASC, order_id ASC LIMIT $1 OFFSET $2
+         106 ms  SELECT COUNT(*) FROM orders
+search, one row found: 6,502 ms (6,468 to 6,509); Showing 1 to 1 of 1
+       4,936 ms  SELECT *, (SELECT bails_joined_0.name FROM customer AS bails_joined_0 WHERE bails_joined_0.customer_id = orders.customer_id) AS bails_label_1 FROM orders WHERE (CAST(reference AS TEXT) ILIKE $1 ESCAPE '\' OR CAST(country AS TEXT) ILIKE $2 ESCAPE '\' OR CAST(note AS TEXT) ILIKE $3 ESCAPE '\') ORDER BY order_id ASC LIMIT $4 OFFSET $5
+       1,557 ms  SELECT COUNT(*) FROM orders WHERE (CAST(reference AS TEXT) ILIKE $1 ESCAPE '\' OR CAST(country AS TEXT) ILIKE $2 ESCAPE '\' OR CAST(note AS TEXT) ILIKE $3 ESCAPE '\')
+search, 1 of 16 rows found: 1,456 ms (1,453 to 1,463); Showing 1 to 20 of 625000
+       1,447 ms  SELECT COUNT(*) FROM orders WHERE (CAST(reference AS TEXT) ILIKE $1 ESCAPE '\' OR CAST(country AS TEXT) ILIKE $2 ESCAPE '\' OR CAST(note AS TEXT) ILIKE $3 ESCAPE '\')
+search, nothing found: 1,625 ms (1,569 to 1,810); No Records Found
+       1,615 ms  SELECT COUNT(*) FROM orders WHERE (CAST(reference AS TEXT) ILIKE $1 ESCAPE '\' OR CAST(country AS TEXT) ILIKE $2 ESCAPE '\' OR CAST(note AS TEXT) ILIKE $3 ESCAPE '\')
+filter reference by text: 3,597 ms (3,557 to 3,756); Showing 1 to 1 of 1
+       1,532 ms  SELECT CASE WHEN gift THEN 'yes' ELSE 'no' END AS bails_facet_value, COUNT(*) AS bails_facet_count, CAST(SUM(COUNT(*)) OVER () AS BIGINT) AS bails_facet_rows FROM (SELECT gift FROM orders WHERE CAST(reference AS TEXT) ILIKE $1 ESCAPE '\' AND gift IS NOT NULL LIMIT $2) AS bails_facet_rows GROUP BY gift ORDER BY bails_facet_count DESC, bails_facet_value ASC LIMIT $3
+       1,518 ms  SELECT CAST(country AS TEXT) AS bails_facet_value, COUNT(*) AS bails_facet_count, CAST(SUM(COUNT(*)) OVER () AS BIGINT) AS bails_facet_rows FROM (SELECT country FROM orders WHERE CAST(reference AS TEXT) ILIKE $1 ESCAPE '\' AND country IS NOT NULL LIMIT $2) AS bails_facet_rows GROUP BY country ORDER BY bails_facet_count DESC, bails_facet_value ASC LIMIT $3
+       1,442 ms  SELECT CAST(status AS TEXT) AS bails_facet_value, COUNT(*) AS bails_facet_count, CAST(SUM(COUNT(*)) OVER () AS BIGINT) AS bails_facet_rows FROM (SELECT status FROM orders WHERE CAST(reference AS TEXT) ILIKE $1 ESCAPE '\' AND status IS NOT NULL LIMIT $2) AS bails_facet_rows GROUP BY status ORDER BY bails_facet_count DESC, bails_facet_value ASC LIMIT $3
+       1,041 ms  SELECT *, (SELECT bails_joined_0.name FROM customer AS bails_joined_0 WHERE bails_joined_0.customer_id = orders.customer_id) AS bails_label_1 FROM orders WHERE CAST(reference AS TEXT) ILIKE $1 ESCAPE '\' ORDER BY order_id ASC LIMIT $2 OFFSET $3
+         809 ms  SELECT COUNT(*) FROM orders WHERE CAST(reference AS TEXT) ILIKE $1 ESCAPE '\'
+         130 ms  SELECT COUNT(*) FROM orders
+one day of placed_at, indexed: 163 ms (162 to 192); Showing 1 to 20 of 5760
+         129 ms  SELECT COUNT(*) FROM orders
+a range of amount, no index: 1,156 ms (939 to 1,157); Showing 1 to 20 of 1010
+         498 ms  SELECT CAST(status AS TEXT) AS bails_facet_value, COUNT(*) AS bails_facet_count, CAST(SUM(COUNT(*)) OVER () AS BIGINT) AS bails_facet_rows FROM (SELECT status FROM orders WHERE amount >= $1 AND amount <= $2 AND status IS NOT NULL LIMIT $3) AS bails_facet_rows GROUP BY status ORDER BY bails_facet_count DESC, bails_facet_value ASC LIMIT $4
+         493 ms  SELECT CAST(country AS TEXT) AS bails_facet_value, COUNT(*) AS bails_facet_count, CAST(SUM(COUNT(*)) OVER () AS BIGINT) AS bails_facet_rows FROM (SELECT country FROM orders WHERE amount >= $1 AND amount <= $2 AND country IS NOT NULL LIMIT $3) AS bails_facet_rows GROUP BY country ORDER BY bails_facet_count DESC, bails_facet_value ASC LIMIT $4
+         478 ms  SELECT CASE WHEN gift THEN 'yes' ELSE 'no' END AS bails_facet_value, COUNT(*) AS bails_facet_count, CAST(SUM(COUNT(*)) OVER () AS BIGINT) AS bails_facet_rows FROM (SELECT gift FROM orders WHERE amount >= $1 AND amount <= $2 AND gift IS NOT NULL LIMIT $3) AS bails_facet_rows GROUP BY gift ORDER BY bails_facet_count DESC, bails_facet_value ASC LIMIT $4
+         318 ms  SELECT COUNT(*) FROM orders WHERE amount >= $1 AND amount <= $2
+         142 ms  SELECT COUNT(*) FROM orders
+          54 ms  SELECT *, (SELECT bails_joined_0.name FROM customer AS bails_joined_0 WHERE bails_joined_0.customer_id = orders.customer_id) AS bails_label_1 FROM orders WHERE amount >= $1 AND amount <= $2 ORDER BY order_id ASC LIMIT $3 OFFSET $4
+          44 ms  SELECT *, (SELECT bails_joined_0.name FROM customer AS bails_joined_0 WHERE bails_joined_0.customer_id = orders.customer_id) AS bails_label_1 FROM orders ORDER BY order_id ASC LIMIT $1 OFFSET $2
+status: shipped: 412 ms (410 to 414); Showing 1 to 20 of 1666667
+         243 ms  SELECT COUNT(*) FROM orders WHERE CAST(status AS TEXT) IN ($1)
+         101 ms  SELECT COUNT(*) FROM orders
+          34 ms  SELECT *, (SELECT bails_joined_0.name FROM customer AS bails_joined_0 WHERE bails_joined_0.customer_id = orders.customer_id) AS bails_label_1 FROM orders ORDER BY order_id ASC LIMIT $1 OFFSET $2
+country: AT: 432 ms (423 to 458); Showing 1 to 20 of 833334
+         261 ms  SELECT COUNT(*) FROM orders WHERE CAST(country AS TEXT) IN ($1)
+         107 ms  SELECT COUNT(*) FROM orders
+          34 ms  SELECT *, (SELECT bails_joined_0.name FROM customer AS bails_joined_0 WHERE bails_joined_0.customer_id = orders.customer_id) AS bails_label_1 FROM orders ORDER BY order_id ASC LIMIT $1 OFFSET $2
+          31 ms  SELECT CAST(status AS TEXT) AS bails_facet_value, COUNT(*) AS bails_facet_count, CAST(SUM(COUNT(*)) OVER () AS BIGINT) AS bails_facet_rows FROM (SELECT status FROM orders WHERE CAST(country AS TEXT) IN ($1) AND status IS NOT NULL LIMIT $2) AS bails_facet_rows GROUP BY status ORDER BY bails_facet_count DESC, bails_facet_value ASC LIMIT $3
+          28 ms  SELECT CASE WHEN gift THEN 'yes' ELSE 'no' END AS bails_facet_value, COUNT(*) AS bails_facet_count, CAST(SUM(COUNT(*)) OVER () AS BIGINT) AS bails_facet_rows FROM (SELECT gift FROM orders WHERE CAST(country AS TEXT) IN ($1) AND gift IS NOT NULL LIMIT $2) AS bails_facet_rows GROUP BY gift ORDER BY bails_facet_count DESC, bails_facet_value ASC LIMIT $3
+groups by status: 1,912 ms (1,911 to 2,083); -
+       1,239 ms  SELECT CAST(orders.customer_id AS TEXT) AS bails_group, (SELECT bails_joined_g.name FROM customer AS bails_joined_g WHERE bails_joined_g.customer_id = orders.customer_id) AS bails_group_label, COUNT(*) AS bails_group_count, CAST(NULL AS DOUBLE PRECISION) AS bails_group_total, CAST(SUM(CAST(amount AS DOUBLE PRECISION)) AS DOUBLE PRECISION) AS bails_group_sum0 FROM orders GROUP BY orders.customer_id ORDER BY COUNT(*) DESC, orders.customer_id ASC LIMIT $1
+         663 ms  SELECT CAST(orders.status AS TEXT) AS bails_group, NULL AS bails_group_label, COUNT(*) AS bails_group_count, CAST(NULL AS DOUBLE PRECISION) AS bails_group_total, CAST(SUM(CAST(amount AS DOUBLE PRECISION)) AS DOUBLE PRECISION) AS bails_group_sum0 FROM orders GROUP BY orders.status ORDER BY COUNT(*) DESC, orders.status ASC LIMIT $1
+groups by customer_id: 2,529 ms (2,478 to 2,686); -
+       2,512 ms  SELECT CAST(orders.customer_id AS TEXT) AS bails_group, (SELECT bails_joined_g.name FROM customer AS bails_joined_g WHERE bails_joined_g.customer_id = orders.customer_id) AS bails_group_label, COUNT(*) AS bails_group_count, CAST(NULL AS DOUBLE PRECISION) AS bails_group_total, CAST(SUM(CAST(amount AS DOUBLE PRECISION)) AS DOUBLE PRECISION) AS bails_group_sum0 FROM orders GROUP BY orders.customer_id ORDER BY COUNT(*) DESC, orders.customer_id ASC LIMIT $1
+groups by the month of placed_at: 3,777 ms (3,424 to 6,302); -
+       2,285 ms  SELECT to_char(placed_at, 'YYYY-MM') AS bails_group, NULL AS bails_group_label, COUNT(*) AS bails_group_count, CAST(NULL AS DOUBLE PRECISION) AS bails_group_total, CAST(SUM(CAST(amount AS DOUBLE PRECISION)) AS DOUBLE PRECISION) AS bails_group_sum0 FROM orders WHERE placed_at IS NOT NULL GROUP BY to_char(placed_at, 'YYYY-MM') ORDER BY to_char(placed_at, 'YYYY-MM') DESC LIMIT $1
+       1,310 ms  SELECT CAST(orders.customer_id AS TEXT) AS bails_group, (SELECT bails_joined_g.name FROM customer AS bails_joined_g WHERE bails_joined_g.customer_id = orders.customer_id) AS bails_group_label, COUNT(*) AS bails_group_count, CAST(NULL AS DOUBLE PRECISION) AS bails_group_total, CAST(SUM(CAST(amount AS DOUBLE PRECISION)) AS DOUBLE PRECISION) AS bails_group_sum0 FROM orders GROUP BY orders.customer_id ORDER BY COUNT(*) DESC, orders.customer_id ASC LIMIT $1
+open a record: 283 ms (281 to 299); Showing 1 to 20 of 10000000
+         233 ms  SELECT COUNT(*) FROM orders
+          41 ms  SELECT *, (SELECT bails_joined_0.name FROM customer AS bails_joined_0 WHERE bails_joined_0.customer_id = orders.customer_id) AS bails_label_1 FROM orders ORDER BY order_id ASC LIMIT $1 OFFSET $2
+view: first page: 2,422 ms (2,410 to 2,425); Showing 1 to 20 of 10000000
+       2,308 ms  SELECT * FROM (SELECT *, CAST(ROW_NUMBER() OVER (ORDER BY order_id, reference, status, country, placed_at, amount) AS BIGINT) AS bails_place FROM order_report) AS bails_placed ORDER BY bails_place ASC LIMIT $1 OFFSET $2
+         104 ms  SELECT COUNT(*) FROM order_report
+view: the page in the middle: 4,463 ms (4,405 to 4,777); Showing 5000001 to 5000020 of 10000000
+       4,216 ms  SELECT * FROM (SELECT *, CAST(ROW_NUMBER() OVER (ORDER BY order_id, reference, status, country, placed_at, amount) AS BIGINT) AS bails_place FROM order_report) AS bails_placed ORDER BY bails_place ASC LIMIT $1 OFFSET $2
+         207 ms  SELECT COUNT(*) FROM order_report
+view: sort by amount: 2,578 ms (2,558 to 2,593); Showing 1 to 20 of 10000000
+       2,464 ms  SELECT * FROM (SELECT *, CAST(ROW_NUMBER() OVER (ORDER BY order_id, reference, status, country, placed_at, amount) AS BIGINT) AS bails_place FROM order_report) AS bails_placed ORDER BY amount ASC, bails_place ASC LIMIT $1 OFFSET $2
+         107 ms  SELECT COUNT(*) FROM order_report
+view: search, one row found: 6,363 ms (6,320 to 11,973); Showing 1 to 1 of 1
+       5,133 ms  SELECT * FROM (SELECT *, CAST(ROW_NUMBER() OVER (ORDER BY order_id, reference, status, country, placed_at, amount) AS BIGINT) AS bails_place FROM order_report) AS bails_placed WHERE (CAST(reference AS TEXT) ILIKE $1 ESCAPE '\' OR CAST(country AS TEXT) ILIKE $2 ESCAPE '\') ORDER BY bails_place ASC LIMIT $3 OFFSET $4
+       1,225 ms  SELECT COUNT(*) FROM order_report WHERE (CAST(reference AS TEXT) ILIKE $1 ESCAPE '\' OR CAST(country AS TEXT) ILIKE $2 ESCAPE '\')
