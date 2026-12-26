@@ -90,20 +90,21 @@ what an application has to change.
   `BAILS_PROXIES`, or all its users share one count. `bails::sign_in::SignInLimit::begin` gives a sign-in form of an
   application's own the same limit.
 - **Crudifier**, security: that limit counts a client whose address its proxies do not say for certain by the proxy's
-  address, as `SignInPanel` does. To do: an application generated before needs `cargo bails admin --update`; a sign-in
-  form of your own that calls `SignInLimit::begin` takes the `PeerAddress` when there is no `ClientAddress`, as its
-  documentation shows; and the proxy overwrites `X-Forwarded-For` and removes `Forwarded`, or the reverse.
-- **Security**: `bails_sqlx::records::Table::unlogged` names the columns whose values the audit log does not keep, such as
-  a password's hash: a change of one is logged as `(changed, not kept)`. To do: name yours, where your own records
-  are `audited` and write such a column; the log keeps the values it has, until you delete them.
+  address, as `SignInPanel` does (GHSA-2h7x-f883-qq73); such a client had no limit of its address. To do: an application
+  generated before needs `cargo bails admin --update`; a sign-in form of your own that calls `SignInLimit::begin` takes
+  the `PeerAddress` when there is no `ClientAddress`, as its documentation shows; and the proxy overwrites
+  `X-Forwarded-For` and removes `Forwarded`, or the reverse.
+- **Security**: `bails_sqlx::records::Table::unlogged` names the columns whose values the audit log does not keep, such
+  as a password's hash (GHSA-cqw2-7583-jqmg): a change of one is logged as `(changed, not kept)`. To do: name yours,
+  where your own records are `audited` and write such a column; the log keeps the values it has, until you delete them.
 - **Crudifier**, security: the pages it writes no longer show a column that looks like a secret by its name, as
-  `password_hash` or `api_key`: not in the lists, their search, sorts, filters, charts, groups and exports, nor as what
-  names a row. A form takes a new value for it, and left empty keeps the one the row has, so it cannot empty one. The
-  audit log says only that it changed. A table whose key looks like a secret has no pages. It is a guess: the generator
-  lists what it hides, and its new option `--show schema.table.column` shows a column that is no secret. To do, for an
-  application generated before: `cargo bails admin --update`, with a `--show` for each such column, then build and
-  deploy it. `bails_audit` keeps the values written until then: delete its rows that hold secrets, and change the
-  secrets that somebody may have seen there or in the lists who should not.
+  `password_hash` or `api_key` (GHSA-7f24-mfj5-8f35): not in the lists, their search, sorts, filters, charts, groups and
+  exports, nor as what names a row. A form takes a new value for it, and left empty keeps the one the row has, so it
+  cannot empty one. The audit log says only that it changed. A table whose key looks like a secret has no pages. It is a
+  guess: the generator lists what it hides, and its new option `--show schema.table.column` shows a column that is no
+  secret. To do, for an application generated before: `cargo bails admin --update`, with a `--show` for each such
+  column, then build and deploy it. `bails_audit` keeps the values written until then: delete its rows that hold
+  secrets, and change the secrets that somebody may have seen there or in the lists who should not.
 - **Security**: the fields of a form are taken apart only after the request token is checked, so a refused request no
   longer takes some forty times the memory of its body (#1674).
 - **The rich text editor deletes no other user's file (#1661).** A user could write the address of another's image or
