@@ -4020,6 +4020,7 @@ impl Inner {
             fields: form,
             refused,
             files,
+            pending,
             instances,
             spent,
             counted: _counted,
@@ -4054,6 +4055,7 @@ impl Inner {
             let params: Params = query.iter().chain(&form).cloned().collect();
             let event = Event::new(name, params)
                 .with_form(form.into_iter().collect())
+                .with_pending_files(pending)
                 .with_brought(size);
             return Ok(page
                 .stateless_event(
@@ -4127,6 +4129,7 @@ impl Inner {
                 .with_form(form.into_iter().collect())
                 .with_refused_files(refused)
                 .with_files(files)
+                .with_pending_files(pending)
                 .with_brought(size);
             Ok(page.event(self, route, exchange, stored, target, event, render).await?)
         };

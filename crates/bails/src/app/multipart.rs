@@ -35,12 +35,14 @@ const HEADROOM: u64 = 1024 * 1024;
 
 /// What a `multipart/form-data` body brought: its fields, a file's field with the text the application gave in its
 /// place, or the id of the file Bails keeps for its file field (#177), the files the application or the fields' limits
-/// refused, by their fields' names, the files kept for Bails' file fields, the page instances their grants name, and
-/// the render the body spent before its files came (#176).
+/// refused, by their fields' names, the files kept for Bails' file fields, those the application's sinks took and are to
+/// keep once the event may reach its component, each with the place of its field, the page instances their grants name,
+/// and the render the body spent before its files came (#176).
 pub(crate) struct Submitted {
     pub(crate) fields: Vec<(String, String)>,
     pub(crate) refused: Vec<(String, ValidationError)>,
     pub(crate) files: UploadedFiles,
+    pub(crate) pending: Vec<(usize, Box<dyn FileSink>)>,
     pub(crate) instances: Vec<InstanceId>,
     pub(crate) spent: Option<SpentEarly>,
     /// The upload, counted until its submit is handled (#1347).
@@ -72,6 +74,7 @@ impl Submitted {
             fields,
             refused: Vec::new(),
             files: UploadedFiles::default(),
+            pending: Vec::new(),
             instances: Vec::new(),
             spent: None,
             counted: None,
@@ -114,7 +117,8 @@ impl Inner {
     /// `photo~<grant>`, is kept by Bails, within the limits the grant carries and the room the application gives the
     /// files kept at once (#307), as its bytes come; any other goes to the application's
     /// [`FileParts`](crate::form::FileParts). The files are kept only once the whole body came: a failure, or the
-    /// request's future dropped, drops them, and gives back the room they took.
+    /// request's future dropped, drops them, and gives back the room they took. Those of the application are not kept
+    /// here, but once the page, its access and the event's component were asked.
     ///
     /// The limits are `ceilings`, which a form may raise for its own events (#1584).
     ///
@@ -148,7 +152,7 @@ impl Inner {
         let mut reader = Reader::new(stream, boundary, bounds);
         let mut fields: Vec<(String, String)> = Vec::new();
         let mut refused: Vec<(String, ValidationError)> = Vec::new();
-        // The files kept once the whole body came, each with the place of its field's text among the fields.
+        // The files kept once the event may reach its component, each with the place of its field's text among the fields.
         let mut pending: Vec<(usize, Box<dyn FileSink>)> = Vec::new();
         let mut spooled: Vec<(usize, Box<Spool<'_>>)> = Vec::new();
         let mut tallies: HashMap<String, Tally> = HashMap::new();
@@ -338,11 +342,6 @@ impl Inner {
             }
         }
 
-        for (at, sink) in pending {
-            fields[at].1 = sink.finish().map_err(|error| {
-                Error::new(ErrorKind::Internal, "a file of the body could not be kept").with_source(error)
-            })?;
-        }
         let mut kept = Vec::with_capacity(spooled.len());
         for (at, spool) in spooled {
             let id = hex(&random_bytes::<16>());
@@ -353,6 +352,7 @@ impl Inner {
             fields,
             refused,
             files: UploadedFiles::new(kept),
+            pending,
             instances,
             spent,
             counted,

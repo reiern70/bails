@@ -4,8 +4,10 @@
 //! error, and a file is kept only once the whole body came within the limits. A form that holds a control that takes
 //! files is `multipart/form-data` without JavaScript too (#124).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use bails::access::{Access, AccessContext, AccessRule};
 use bails::form::{FeedbackPanel, Field, FilePart, FileParts, FileSink, FormPart, ValidationError};
 use bails::{
     App, BoxFuture, Button, Component, ComponentExt, Constant, Form, Label, Markup, Mode, Page, PageContext,
@@ -331,6 +333,20 @@ fn tokens(tester: &Tester) -> (String, String) {
 /// offers; the answer's status, and when it sends the browser to the page's new version, that page becomes the current
 /// one.
 async fn post(tester: &mut Tester, parts: &[Part<'_>]) -> StatusCode {
+    let url = submit_url(tester);
+    post_to(tester, &url, parts).await
+}
+
+/// The URL the form on the current page submits to.
+fn submit_url(tester: &Tester) -> String {
+    tester
+        .element("form")
+        .and_then(|form| form.attribute("data-bails-on-submit").map(str::to_owned))
+        .expect("the form takes a submit")
+}
+
+/// Posts `parts` as [`post`] does, to `url`.
+async fn post_to(tester: &mut Tester, url: &str, parts: &[Part<'_>]) -> StatusCode {
     let mut body = Vec::new();
     for part in parts {
         body.extend_from_slice(format!("--{BOUNDARY}\r\n").as_bytes());
@@ -353,17 +369,19 @@ async fn post(tester: &mut Tester, parts: &[Part<'_>]) -> StatusCode {
         body.extend_from_slice(b"\r\n");
     }
     body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
-    send(tester, &format!("multipart/form-data; boundary={BOUNDARY}"), body).await
+    send_to(tester, url, &format!("multipart/form-data; boundary={BOUNDARY}"), body).await
 }
 
 /// Posts `body`, of `content_type`, as a submit of the form on the current page, which no page offers; the answer's
 /// status, and when it sends the browser to the page's new version, that page becomes the current one.
 async fn send(tester: &mut Tester, content_type: &str, body: Vec<u8>) -> StatusCode {
-    let url = tester
-        .element("form")
-        .and_then(|form| form.attribute("data-bails-on-submit").map(str::to_owned))
-        .expect("the form takes a submit");
-    let request = Request::post(&url)
+    let url = submit_url(tester);
+    send_to(tester, &url, content_type, body).await
+}
+
+/// Posts `body` as [`send`] does, to `url`.
+async fn send_to(tester: &mut Tester, url: &str, content_type: &str, body: Vec<u8>) -> StatusCode {
+    let request = Request::post(url)
         .header(HOST, bails_test::HOST_NAME)
         .header(ORIGIN, "http://bails.test")
         .header(
@@ -504,6 +522,73 @@ async fn a_submit_with_files_sent_again_runs_once_and_keeps_its_files_once() {
             "finish a.png",
         ]
     );
+}
+
+/// Refuses the attach page to everybody once it is shut.
+struct Shut(Arc<AtomicBool>);
+
+impl AccessRule for Shut {
+    type Need = ();
+
+    fn page(&self, cx: &AccessContext<'_>) -> Access {
+        match cx.is::<AttachPage>() && self.0.load(Ordering::Relaxed) {
+            true => Access::Deny,
+            false => Access::Allow,
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_files_of_a_submit_no_page_or_component_takes_are_not_kept() {
+    let shut = Arc::new(AtomicBool::new(false));
+    let log = Log::default();
+    let app = App::builder()
+        .mount::<AttachPage>("/attach")
+        .access_rule(Shut(shut.clone()))
+        .file_parts(Files { log: log.clone() })
+        .mode(Mode::Development)
+        .build();
+    let mut tester = attach(app).await;
+    let (state, token) = tokens(&tester);
+    let parts = [
+        Part::Text("bails-state", &state),
+        Part::Text("bails-token", &token),
+        Part::Text("title", "Trip"),
+        Part::File("photo", "a.png", "image/png", b"PNG!"),
+        Part::Text("save", ""),
+    ];
+    let started_and_dropped = [
+        "start photo a.png image/png after bails-state,bails-token,title",
+        "dropped a.png",
+    ];
+
+    shut.store(true, Ordering::Relaxed);
+    let denied = post(&mut tester, &parts).await;
+
+    assert_eq!(denied, StatusCode::FORBIDDEN);
+    assert_eq!(logged(&log), started_and_dropped);
+
+    shut.store(false, Ordering::Relaxed);
+    log.lock().unwrap().clear();
+    let mut tester = attach(tester.app().clone()).await;
+    let (state, token) = tokens(&tester);
+    let url = submit_url(&tester);
+    let elsewhere = url.replace("form.submit", "nowhere.submit");
+    assert_ne!(elsewhere, url);
+    let unknown = post_to(
+        &mut tester,
+        &elsewhere,
+        &[
+            Part::Text("bails-state", &state),
+            Part::Text("bails-token", &token),
+            Part::Text("title", "Trip"),
+            Part::File("photo", "a.png", "image/png", b"PNG!"),
+        ],
+    )
+    .await;
+
+    assert!(unknown.is_client_error(), "{unknown}");
+    assert_eq!(logged(&log), started_and_dropped);
 }
 
 #[tokio::test]
