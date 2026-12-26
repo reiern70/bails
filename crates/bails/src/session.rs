@@ -417,9 +417,18 @@ struct Kept {
     expires: Instant,
 }
 
-/// Whether `session` is the record of a session that holds none of the application's data; not when it cannot be read.
+/// Whether `session` is the record of a session that holds none of the application's data; not when it does not read up
+/// to there. The store asks it under the lock of all its sessions, so it reads whether there are data and not the data,
+/// however many they are.
 fn is_blank(session: &[u8]) -> bool {
-    matches!(Record::decode(session, SESSION_FORMAT), Read::Known(record, _) if record.data.is_none())
+    /// The fields of a [`Record`] up to its data, which every format has.
+    type UpToData = (u64, u64, Option<String>, Option<()>);
+
+    let Some((&format, rest)) = session.split_first() else {
+        return false;
+    };
+    let mut fields = Reader { format, rest };
+    (1..=SESSION_FORMAT).contains(&format) && matches!(fields.read::<UpToData>(1), Ok((_, _, _, None)))
 }
 
 impl MemorySessions {
@@ -2483,6 +2492,36 @@ mod tests {
             next: None,
         };
         record.encode(SESSION_FORMAT).unwrap()
+    }
+
+    #[test]
+    fn a_session_is_blank_by_what_comes_before_its_data() {
+        for format in 1..=SESSION_FORMAT {
+            for language in [None, Some("es".to_owned())] {
+                for data in [None, Some(Vec::new()), Some(vec![0; 300])] {
+                    let blank = data.is_none();
+                    let record = Record {
+                        language: language.clone(),
+                        data,
+                        ..fixture(SESSION_FORMAT)
+                    };
+                    assert_eq!(is_blank(&record.encode(format).unwrap()), blank, "format {format}");
+                }
+            }
+        }
+
+        assert!(is_blank(&[SESSION_FORMAT, 0, 0, 0, 0]), "what follows is not read");
+        let others: [&[u8]; 6] = [
+            &[],
+            &[0],
+            &[0, 0, 0, 0, 0],
+            &[SESSION_FORMAT, 0xff],
+            &[SESSION_FORMAT, 0, 0, 0],
+            &[SESSION_FORMAT + 1, 0, 0, 0, 0],
+        ];
+        for other in others {
+            assert!(!is_blank(other), "{other:?}");
+        }
     }
 
     #[tokio::test]
