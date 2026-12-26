@@ -384,6 +384,11 @@ impl<T: SessionStore + ?Sized> SessionStore for Arc<T> {
 /// Keeps the sessions in the server's memory, bounded: when it holds more than its limit, the expired ones go, and
 /// then those that would expire first, or move to disk when it [spills](Self::spill) (#569).
 ///
+/// A request without a session can start one, as when it asks for a page that needs a sign-in. So those that hold none
+/// of the application's [data](SessionData) go before the others, as long as they are more than a quarter of the limit:
+/// many requests of visitors who did not sign in sign nobody out. Where a visitor's session gets data before they sign
+/// in, as a cart, a public site limits the requests of an address in front of the application.
+///
 /// It is the default store, and suits one server; with several behind a load balancer, use a store they share or
 /// [`SealedSessionStore`].
 ///
@@ -412,6 +417,11 @@ struct Kept {
     expires: Instant,
 }
 
+/// Whether `session` is the record of a session that holds none of the application's data; not when it cannot be read.
+fn is_blank(session: &[u8]) -> bool {
+    matches!(Record::decode(session, SESSION_FORMAT), Read::Known(record, _) if record.data.is_none())
+}
+
 impl MemorySessions {
     /// Notes that `id` was forgotten, `why`, keeping the newest it may.
     fn forgot(&mut self, id: SessionId, why: Forgotten) {
@@ -423,7 +433,9 @@ impl MemorySessions {
 
     /// Keeps `session` for `id` in memory, and makes room for it.
     fn keep(&mut self, id: &SessionId, session: Kept, now: Instant, limit: usize) {
-        self.sessions.insert(id.clone(), session.session, session.expires);
+        let blank = is_blank(&session.session);
+        self.sessions
+            .insert(id.clone(), session.session, session.expires, blank);
         if self.sessions.len() > limit {
             for id in self.sessions.expired(now, usize::MAX) {
                 self.sessions.remove(&id);
@@ -433,7 +445,7 @@ impl MemorySessions {
         while self.sessions.len() > limit {
             let first = self
                 .sessions
-                .first(Some(id))
+                .first(limit, Some(id))
                 .cloned()
                 .expect("there are other sessions");
             let (session, expires) = self.sessions.remove(&first).expect("it is kept");
@@ -2453,6 +2465,40 @@ mod tests {
             store.take_expired(10).await.unwrap(),
             [(ids[1].clone(), Forgotten::Evicted)]
         );
+    }
+
+    /// The record of a session that holds `data` of the application's.
+    fn kept(data: Option<Vec<u8>>) -> Bytes {
+        let record = Record {
+            created: 0,
+            seen: 0,
+            language: None,
+            data,
+            calls: None,
+            spent: Vec::new(),
+            client: None,
+            destination: None,
+            style: None,
+            slowdown: None,
+            next: None,
+        };
+        record.encode(SESSION_FORMAT).unwrap()
+    }
+
+    #[tokio::test]
+    async fn many_visitors_sign_no_user_out_of_the_memory_store() {
+        let store = MemorySessionStore::with_limit(8);
+        let (user, visitor) = (SessionId::generate(), SessionId::generate());
+        store.save(&user, kept(Some(b"ana".to_vec())), HOUR).await.unwrap();
+        store.save(&visitor, kept(None), HOUR).await.unwrap();
+
+        for _ in 0..100 {
+            store.save(&SessionId::generate(), kept(None), HOUR * 2).await.unwrap();
+        }
+
+        assert_eq!(store.lock().sessions.len(), 8);
+        assert!(store.load(&user, None).await.unwrap().is_some());
+        assert_eq!(store.load(&visitor, None).await.unwrap(), None);
     }
 
     #[tokio::test]
