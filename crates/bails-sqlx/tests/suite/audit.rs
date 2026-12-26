@@ -6,7 +6,7 @@ use std::sync::Arc;
 use bails::data::filter::Filters;
 use bails::data::{DataProvider, Query};
 use bails::{Answer, App, BoxFuture, Error, ErrorKind, Mode, PageContext, Resource, ResourceContext, Result};
-use bails_sqlx::records::AuditEntry;
+use bails_sqlx::records::{AuditEntry, NOT_LOGGED};
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -168,4 +168,43 @@ pub async fn check(notes: Arc<dyn Ops>, log: Arc<dyn Log>, lost: Arc<dyn Ops>) {
     );
     assert_eq!(run(&mut tester(&notes, None), op("count")).await, json!(1));
     assert_eq!(listed(&log, "").await["count"], json!(4));
+}
+
+/// Checks `notes`, the notes of an empty table whose `text` is not logged, audited into the empty log `log`: it says when
+/// a text changed, and never what it was or is.
+#[allow(
+    dead_code,
+    reason = "it does not depend on the database: the tests on SQLite check it"
+)]
+pub async fn check_unlogged(notes: Arc<dyn Ops>, log: Arc<dyn Log>) {
+    let mut ana = tester(&notes, Some(1));
+    assert_eq!(run(&mut ana, insert("pear", 3)).await, json!(1));
+    for (text, rank) in [("plum", 3), ("plum", 4)] {
+        let update = crate::suite::Op {
+            key: 1,
+            version: version(&notes, 1, 1).await,
+            text: text.to_owned(),
+            rank,
+            ..op("update")
+        };
+        assert_eq!(run(&mut ana, update).await, json!("Updated"));
+    }
+    let at = version(&notes, 1, 1).await;
+    assert_eq!(run(&mut ana, keyed("delete", 1, at)).await, json!("Done"));
+
+    let listed = listed(&log, "").await;
+    let changes: Vec<[&Value; 3]> = (listed["rows"].as_array().expect("rows").iter())
+        .map(|row| [&row["action"], &row["before"], &row["after"]])
+        .collect();
+    let (three, four) = (json!(r#"{"rank":"3"}"#), json!(r#"{"rank":"4"}"#));
+    let changed = json!(format!(r#"{{"text":"{NOT_LOGGED}","rank":"3"}}"#));
+    assert_eq!(
+        changes,
+        [
+            [&json!("insert"), &Value::Null, &changed],
+            [&json!("update"), &three, &changed],
+            [&json!("update"), &three, &four],
+            [&json!("delete"), &four, &Value::Null],
+        ]
+    );
 }

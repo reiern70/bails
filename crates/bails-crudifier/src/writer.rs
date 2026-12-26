@@ -18,6 +18,7 @@ mod crates;
 mod engine;
 mod limits;
 mod mcp;
+pub(crate) mod secrets;
 
 /// The languages of the application's own texts.
 const LANGUAGES: [&str; 4] = ["en", "de", "es", "fr"];
@@ -83,6 +84,10 @@ pub struct WriteOptions {
     /// (#1512).
     #[serde(default)]
     pub crates: Option<BTreeMap<String, String>>,
+    /// The columns whose values the pages show though they look like secrets by their names, each as
+    /// `schema.table.column`.
+    #[serde(default)]
+    pub shown: Vec<String>,
 }
 
 /// The themes of Bails Widgets, by their names: the styles of a project. The first, which is light or dark as the
@@ -120,6 +125,7 @@ impl Default for WriteOptions {
             mcp: false,
             views: default_views(),
             crates: Some(BTreeMap::new()),
+            shown: Vec::new(),
         }
     }
 }
@@ -318,6 +324,8 @@ struct Field<'a> {
     refers: Option<Refers>,
     /// The validators of its value in the form, as Rust.
     validators: Vec<String>,
+    /// Whether it is a secret: the form writes it, and nothing reads it.
+    secret: bool,
 }
 
 /// A foreign key of one column to the key of a table with a page and a column that labels its rows: the record holds
@@ -353,6 +361,12 @@ impl Field<'_> {
         self.mapping.shown.is_some()
     }
 
+    /// Whether it is a secret a new row must have a value of. One left empty has its column's default, and in a row
+    /// that is there, what it had.
+    fn required_secret(&self) -> bool {
+        self.secret && self.column.not_null && self.column.default.is_none()
+    }
+
     /// The name the records read it as when it is only shown.
     fn shown_as(&self) -> String {
         format!("bails_shown_{}", self.place)
@@ -369,6 +383,9 @@ impl Field<'_> {
 
     /// The expression that reads it from a row: a reference with the label of the row it refers to.
     fn read(&self) -> String {
+        if self.secret {
+            return "None".to_owned();
+        }
         if let Some(shown) = self.mapping.shown {
             let name = lit(&self.shown_as());
             let read = match self.engine {
@@ -570,7 +587,7 @@ impl Field<'_> {
 
     /// The kind `bails-sqlx` filters it as, if it does.
     fn filtered(&self) -> Option<(&'static str, &'static str)> {
-        if self.only_shown() {
+        if self.only_shown() || self.secret {
             return None;
         }
         if self.refers.is_some() {
@@ -590,7 +607,7 @@ impl Field<'_> {
     /// The kind of facet it is chosen by, if it has few values: a reference, an enum, yes or no, or a text of few
     /// values. A key has a value of its own in each row.
     fn facet(&self) -> Option<&'static str> {
-        if self.only_shown() {
+        if self.only_shown() || self.secret {
             return None;
         }
         let few = self.refers.is_some()
@@ -618,7 +635,7 @@ impl Field<'_> {
 
     /// Whether the table is sorted by it.
     fn sorted(&self) -> bool {
-        self.mapping.rust != RustType::Json && !self.only_shown()
+        self.mapping.rust != RustType::Json && !self.only_shown() && !self.secret
     }
 
     /// Whether its cells show it as the request's locale writes it, rather than as it is.
@@ -723,6 +740,11 @@ impl Page<'_> {
         self.key.iter().map(|&k| &self.fields[k])
     }
 
+    /// The fields a list has a column of: all but the secrets.
+    fn listed(&self) -> impl Iterator<Item = &Field<'_>> {
+        self.fields.iter().filter(|f| !f.secret)
+    }
+
     /// The fields the records write: those the form edits, without the key the database gives; none of rows only
     /// listed.
     fn written(&self) -> impl Iterator<Item = &Field<'_>> {
@@ -793,9 +815,15 @@ impl Page<'_> {
         }
     }
 
-    /// Whether its forms use `ComponentExt`: for a picker, or for a date that is required unless it is a zero one.
+    /// Whether its form has a secret a new row must have a value of.
+    fn requires_secrets(&self) -> bool {
+        self.edited().any(Field::required_secret)
+    }
+
+    /// Whether its forms use `ComponentExt`: for a picker, for a date that is required unless it is a zero one, or for a
+    /// secret, required of a new row.
     fn extends_components(&self) -> bool {
-        !self.pickers.is_empty() || self.zero_dates().any(Field::required)
+        !self.pickers.is_empty() || self.zero_dates().any(Field::required) || self.requires_secrets()
     }
 
     /// Whether the user writes the key in the form: it is not the database's.
@@ -924,6 +952,7 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         .notes
         .iter()
         .filter(|n| !(n.column.is_none() && n.message.starts_with("listed read-only")))
+        .filter(|n| !(n.message.starts_with("shown, ") && hidden(database, n, options)))
         .cloned()
         .collect();
     let crates = crates::Crates::of(database.engine, plan, options);
@@ -951,7 +980,7 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
                 Engine::MySql => plan.schemas.len() > 1,
                 Engine::Sqlite => false,
             };
-            match page(database.engine, plan, schema, relation_plan, relation, &mut note) {
+            match page(database, options, plan, schema, relation_plan, relation, &mut note) {
                 Ok(page) => pages.push(Page {
                     qualified,
                     shared,
@@ -980,7 +1009,7 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         .iter()
         .flat_map(|(_, pages)| pages)
         .flat_map(|p| &p.fields)
-        .any(|f| f.mapping.rust == RustType::Json);
+        .any(|f| f.mapping.rust == RustType::Json && !f.secret);
     files.insert("src/main.rs".to_owned(), main_rs(database.engine, options));
     for (path, text) in FIXED {
         let shared = crates.is_some() && path.starts_with("src/");
@@ -1074,15 +1103,25 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
     Project { files, notes }
 }
 
+/// Whether the pages hide the column `note` is about.
+fn hidden(database: &Database, note: &Note, options: &WriteOptions) -> bool {
+    let relation = database.relation(&note.schema, &note.relation);
+    let column = relation.and_then(|r| Some((r, r.column(note.column.as_deref()?)?)));
+    column.is_some_and(|(relation, column)| secrets::hides(database, relation, column, &options.shown))
+}
+
 /// The page of `relation`, or why it has none.
 fn page<'a>(
-    engine: Engine,
+    database: &'a Database,
+    options: &WriteOptions,
     plan: &'a Plan,
     schema: &'a SchemaPlan,
     relation_plan: &'a RelationPlan,
     relation: &'a Relation,
     note: &mut impl FnMut(Option<&str>, String),
 ) -> Result<Page<'a>, String> {
+    let engine = database.engine;
+    let hides = |column: &Column| secrets::hides(database, relation, column, &options.shown);
     let read_only = relation_plan.read_only.is_some();
     let key_columns = if read_only {
         &[]
@@ -1093,6 +1132,13 @@ fn page<'a>(
             .map(|k| k.columns.as_slice())
             .unwrap_or_default()
     };
+    // The key names a row everywhere: in the addresses of the pages, in the lists and in the audit log.
+    if let Some(key) = key_columns.iter().find(|key| relation.column(key).is_some_and(hides)) {
+        let show = secrets::show(relation, key);
+        return Err(format!(
+            "its key column {key} looks like a secret; {show} writes its pages"
+        ));
+    }
     let mut fields = Vec::new();
     for field in &relation_plan.fields {
         let FieldPlan { column, ident, mapping } = field;
@@ -1100,6 +1146,23 @@ fn page<'a>(
         let Some(column) = relation.column(column) else {
             continue;
         };
+        let secret = hides(column);
+        if secret {
+            let show = secrets::show(relation, &column.name);
+            let written = !read_only && !column.computed && mapping.shown.is_none();
+            let how = if written {
+                "the form writes it, and no page shows it"
+            } else {
+                "the pages leave it out"
+            };
+            note(
+                Some(&column.name),
+                format!("looks like a secret: {how}; {show} shows it"),
+            );
+            if !written {
+                continue;
+            }
+        }
         let rust = match &mapping.rust {
             RustType::Enum(schema, name) => enum_path(plan, schema, name).ok_or("an enum without its plan")?,
             other => other.path("").to_owned(),
@@ -1139,7 +1202,11 @@ fn page<'a>(
             edit,
             refers: None,
             validators: Vec::new(),
+            secret,
         });
+    }
+    if fields.is_empty() {
+        return Err("it has no column to show".to_owned());
     }
     if let Some(why) = &relation_plan.read_only {
         if fields.iter().any(|f| f.ident == PLACE) {
@@ -1238,7 +1305,7 @@ const LABELS: [&str; 6] = ["name", "title", "label", "code", "description", "ema
 /// to another row, the one named as a label most often is, else the first.
 fn label_of(relation: &Relation, fields: &[Field<'_>], key: &[usize]) -> Option<usize> {
     let texts: Vec<usize> = (0..fields.len())
-        .filter(|n| !key.contains(n) && !fields[*n].only_shown())
+        .filter(|n| !key.contains(n) && !fields[*n].only_shown() && !fields[*n].secret)
         .filter(|n| fields[*n].mapping.rust == RustType::Text && fields[*n].mapping.cast.is_none())
         .filter(|n| {
             let name = &fields[*n].column.name;
@@ -1424,7 +1491,7 @@ fn picker(n: usize, f: &Field<'_>, target: &Page<'_>, module: String) -> Picker 
     );
     let mut html = format!("<div bails:id=\"{id}\">\n  <table bails:id=\"columns\">\n");
     let mut ftl = String::new();
-    for f in &target.fields {
+    for f in target.listed() {
         html.push_str(&cell(f, false));
         let _ = writeln!(ftl, "{} = {}", key(f.ident), fluent(&caption(&f.column.name)));
     }
@@ -2006,7 +2073,7 @@ const FIXED: &[(&str, &str)] = &[
 ];
 
 /// The keys of the application's own texts, of [`TEXTS`] in each language.
-const APP_TEXTS: [&str; 19] = [
+const APP_TEXTS: [&str; 20] = [
     "tables",
     "zone",
     "choose-zone",
@@ -2026,10 +2093,11 @@ const APP_TEXTS: [&str; 19] = [
     "audit-create",
     "audit-update",
     "audit-delete",
+    "secret-kept",
 ];
 
 /// The application's own texts, in the order of [`LANGUAGES`].
-const TEXTS: [[&str; 19]; 4] = [
+const TEXTS: [[&str; 20]; 4] = [
     [
         "Tables",
         "Time zone",
@@ -2050,6 +2118,7 @@ const TEXTS: [[&str; 19]; 4] = [
         "created",
         "changed",
         "deleted",
+        "Not shown. Leave it empty to keep what it holds.",
     ],
     [
         "Tabellen",
@@ -2071,6 +2140,7 @@ const TEXTS: [[&str; 19]; 4] = [
         "angelegt",
         "geändert",
         "gelöscht",
+        "Wird nicht angezeigt. Lassen Sie es leer, um den Inhalt zu behalten.",
     ],
     [
         "Tablas",
@@ -2092,6 +2162,7 @@ const TEXTS: [[&str; 19]; 4] = [
         "creada",
         "cambiada",
         "borrada",
+        "No se muestra. Déjelo vacío para conservar lo que contiene.",
     ],
     [
         "Tables",
@@ -2113,6 +2184,7 @@ const TEXTS: [[&str; 19]; 4] = [
         "créée",
         "modifiée",
         "supprimée",
+        "N'est pas affiché. Laissez-le vide pour garder ce qu'il contient.",
     ],
 ];
 
@@ -2340,7 +2412,7 @@ use antilia_widgets::table::{{Column, TableData}};
     );
     let detailed = page.scoped().next().is_some();
     let mut data = vec!["Filters"];
-    if !page.read_only && (page.label.is_none() || !page.details.is_empty()) {
+    if !page.read_only && (page.label.is_none() || !page.details.is_empty() || page.requires_secrets()) {
         data.push("Identifiable");
     }
     if detailed {
@@ -2464,7 +2536,11 @@ pub struct {record} {{
             None => format!("The column {}.", lit(&f.column.name)),
         };
         let _ = writeln!(rs, "    /// {doc}");
+        if f.secret {
+            rs.push_str("    ///\n    /// A secret: written, but never read nor sent; `None` leaves it as it is.\n");
+        }
         match f.mapping.rust {
+            _ if f.secret => rs.push_str("    #[serde(skip)]\n"),
             RustType::Decimal => rs.push_str("    #[serde(with = \"rust_decimal::serde::str_option\")]\n"),
             RustType::Json => rs.push_str("    #[serde(with = \"crate::json_text\")]\n"),
             _ => {}
@@ -2557,7 +2633,13 @@ impl TableRecord<sqlx::{driver}> for {record} {{
         rs.push_str("        values");
         for f in &written {
             let borrow = if f.copied() { "" } else { "&" };
-            if page.keeps_odd() {
+            if f.secret {
+                let _ = write!(
+                    rs,
+                    "\n            .add_unless(self.{0}.is_none(), {borrow}self.{0})",
+                    f.ident
+                );
+            } else if page.keeps_odd() {
                 let value = if f.refers.is_some() {
                     format!("self.{0}.as_ref().map(|{0}| {borrow}{0}.id)", f.ident)
                 } else if let Some(counted) = f.counted() {
@@ -2620,6 +2702,10 @@ pub fn records(pool: {pool}) -> Records {{
     rs.push_str("        .without_version()\n");
     let names = |fields: Vec<&Field<'_>>| fields.iter().map(|f| lit(&f.sql())).collect::<Vec<_>>().join(", ");
     let _ = writeln!(rs, "        .columns([{}])", names(written.clone()));
+    let secrets: Vec<&Field<'_>> = written.iter().copied().filter(|f| f.secret).collect();
+    if !secrets.is_empty() {
+        let _ = writeln!(rs, "        .unlogged([{}])", names(secrets));
+    }
     for f in &page.fields {
         if let Some(refers) = &f.refers {
             let _ = writeln!(
@@ -3024,7 +3110,9 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
             continue;
         }
         let lens = format!("lens!({record} => {})", f.ident);
-        let widget = if let Some(refers) = &f.refers {
+        let widget = if f.secret {
+            format!("bails::PasswordField::new({lens}).optional()")
+        } else if let Some(refers) = &f.refers {
             format!(
                 "antilia_widgets::Autocomplete::new(\n                        {lens},\n                        {},\n                    )",
                 lookup(page, refers, 24)
@@ -3067,7 +3155,10 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
             (true, true) => ".drawn_as_field()",
             (true, false) => "\n                        .drawn_as_field()",
         };
-        let (required, unless_zero) = if !f.required() {
+        let (required, unless) = if f.required_secret() {
+            let rule = format!("\n                        .required_when(|record: &{record}| record.id().is_none())");
+            ("", rule)
+        } else if f.secret || !f.required() {
             ("", String::new())
         } else if page.zero_dates().any(|zero| zero.ident == f.ident) {
             let rule = format!(
@@ -3081,7 +3172,7 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
         };
         let _ = writeln!(
             form,
-            "                    {}: {widget}{required}{validators}{drawn}{unless_zero},",
+            "                    {}: {widget}{required}{validators}{drawn}{unless},",
             f.ident
         );
     }
@@ -3270,7 +3361,7 @@ fn searched_sorted_filtered(page: &Page<'_>, rs: &mut String) {
     let searched: Vec<String> = page
         .fields
         .iter()
-        .filter(|f| f.mapping.rust == RustType::Text && !f.only_shown())
+        .filter(|f| f.mapping.rust == RustType::Text && !f.only_shown() && !f.secret)
         .map(|f| lit(&f.sql()))
         .collect();
     let _ = writeln!(rs, "        .searched([{}])", searched.join(", "));
@@ -3375,7 +3466,7 @@ fn narrowing(page: &Page<'_>, scoped: Option<&Field<'_>>, key: &dyn Fn(&str) -> 
 /// field's; with `exports`, the panel has exports.
 fn columns(page: &Page<'_>, record: &str, key: &dyn Fn(&str) -> String, exports: bool, rs: &mut String) {
     let odd = page.keeps_odd().then(|| page.zero_ident());
-    for f in &page.fields {
+    for f in page.listed() {
         let mut column = format!("Column::new(fields!({record}: {}))", f.ident);
         let header = key(f.ident);
         if header != f.ident {
@@ -3707,7 +3798,7 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
   <table bails:id=\"columns\">
 "
     );
-    for f in &page.fields {
+    for f in page.listed() {
         html.push_str(&cell(f, true));
     }
     if page.read_only {
@@ -3724,15 +3815,27 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
             "<bails:message key=\"{ident}\">{}</bails:message>",
             escaped(&caption(&f.column.name))
         );
-        let (described, help) = match f.column.comment.as_deref().and_then(help) {
-            Some(text) => (
+        let mut texts: Vec<String> = Vec::new();
+        if let Some(text) = f.column.comment.as_deref().and_then(help) {
+            texts.push(format!(
+                "<bails:message key=\"{ident}-help\">{}</bails:message>",
+                escaped(&text)
+            ));
+        }
+        if f.secret {
+            let text = TEXTS[0][APP_TEXTS.len() - 1];
+            texts.push(format!("<bails:message key=\"secret-kept\">{text}</bails:message>"));
+        }
+        let (described, help) = if texts.is_empty() {
+            (String::new(), String::new())
+        } else {
+            (
                 format!(" aria-describedby=\"help-{ident}\""),
                 format!(
-                    "\n      <small id=\"help-{ident}\" class=\"help\"><bails:message key=\"{ident}-help\">{}</bails:message></small>",
-                    escaped(&text)
+                    "\n      <small id=\"help-{ident}\" class=\"help\">{}</small>",
+                    texts.join(" ")
                 ),
-            ),
-            None => (String::new(), String::new()),
+            )
         };
         let named = format!("bails:id=\"{ident}\"");
         if f.only_shown() {
@@ -3743,6 +3846,9 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
             continue;
         }
         let line = match f.edit {
+            _ if f.secret => format!(
+                "<label>{label}\n      <input type=\"password\" bails:id=\"{ident}\" autocomplete=\"new-password\"></label>"
+            ),
             _ if f.refers.is_some() => {
                 format!(
                     "<label bails:for=\"{ident}\">{label}</label>\n      <input type=\"text\" bails:id=\"{ident}\">"
@@ -3773,7 +3879,11 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
                 format!("<label bails:for=\"{ident}\">{label}</label>\n      <select bails:id=\"{ident}\"></select>")
             }
         };
-        let class = if f.edit == Edit::Json { "field wide" } else { "field" };
+        let class = if f.edit == Edit::Json && !f.secret {
+            "field wide"
+        } else {
+            "field"
+        };
         let line = line.replacen(&named, &format!("{named}{described}"), 1);
         let _ = writeln!(html, "    <div class=\"{class}\">{line}{help}</div>");
     }
@@ -4124,6 +4234,169 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<td bails:id=\"counter_id\" class=\"number\">"), "{html}");
+    }
+
+    #[test]
+    fn what_looks_like_a_secret_is_written_by_the_form_and_labels_lists_and_logs_no_row() {
+        let text = |name: &str| column(name, "text", TypeKind::Base, false);
+        let id = |name: &str| Column {
+            generated_key: true,
+            ..column(name, "int4", TypeKind::Base, true)
+        };
+        let foreign = |column: &str, table: &str, target: &str| ForeignKey {
+            name: format!("{column}_fkey"),
+            columns: vec![column.to_owned()],
+            target_schema: "public".to_owned(),
+            target_table: table.to_owned(),
+            target_columns: vec![target.to_owned()],
+            on_delete: Action::NoAction,
+            on_update: Action::NoAction,
+        };
+        let member = relation(
+            "member",
+            RelationKind::Table,
+            &["member_id"],
+            vec![
+                id("member_id"),
+                column("password", "text", TypeKind::Base, true),
+                Column {
+                    default: Some("''".to_owned()),
+                    ..column("salt", "text", TypeKind::Base, true)
+                },
+                text("nick"),
+                column("secret_data", "jsonb", TypeKind::Base, false),
+                column(
+                    "recovery_codes",
+                    "_text",
+                    TypeKind::Array(Box::new(text("code").data_type)),
+                    false,
+                ),
+                column("password_changed_at", "timestamptz", TypeKind::Base, false),
+                column("has_passkey", "bool", TypeKind::Base, true),
+                column("token_id", "int4", TypeKind::Base, false),
+            ],
+        );
+        let session = relation("session", RelationKind::Table, &["token"], vec![text("token")]);
+        let api_token = relation(
+            "api_token",
+            RelationKind::Table,
+            &["id"],
+            vec![id("id"), text("token"), text("purpose")],
+        );
+        let visit = Relation {
+            foreign_keys: vec![
+                foreign("session", "session", "token"),
+                foreign("api_token", "api_token", "id"),
+            ],
+            ..relation(
+                "visit",
+                RelationKind::Table,
+                &["visit_id"],
+                vec![
+                    id("visit_id"),
+                    text("session"),
+                    column("api_token", "int4", TypeKind::Base, false),
+                ],
+            )
+        };
+        let view = relation(
+            "member_list",
+            RelationKind::View,
+            &[],
+            vec![text("nick"), text("password")],
+        );
+        let database = Database {
+            engine: Engine::Postgres,
+            schemas: vec!["public".to_owned()],
+            relations: vec![member, session, api_token, visit, view],
+            domains: Vec::new(),
+            enums: Vec::new(),
+        };
+        let mut options = WriteOptions {
+            crates: None,
+            ..WriteOptions::default()
+        };
+        let project = write(&database, &plan(&database), &options);
+        let notes: Vec<String> = project
+            .notes
+            .iter()
+            .filter(|note| note.message.contains("secret"))
+            .map(|note| {
+                format!(
+                    "{}.{}: {}",
+                    note.relation,
+                    note.column.as_deref().unwrap_or_default(),
+                    note.message
+                )
+            })
+            .collect();
+        let written = |name: &str| {
+            format!(
+                "{name}: looks like a secret: the form writes it, and no page shows it; --show public.{name} shows it"
+            )
+        };
+        let left_out =
+            |name: &str| format!("{name}: looks like a secret: the pages leave it out; --show public.{name} shows it");
+        assert_eq!(
+            notes,
+            [
+                written("member.password"),
+                written("member.salt"),
+                written("member.secret_data"),
+                left_out("member.recovery_codes"),
+                "session.: left out: its key column token looks like a secret; --show public.session.token writes its \
+                 pages"
+                    .to_owned(),
+                written("api_token.token"),
+                written("visit.session"),
+                left_out("member_list.password"),
+            ]
+        );
+        assert!(!project.notes.iter().any(|note| note.message.starts_with("shown, ")));
+
+        let member = &project.files["src/public/member.rs"];
+        for code in [
+            "    #[serde(skip)]\n    pub password: Option<String>,\n",
+            "    #[serde(skip)]\n    pub secret_data: Option<serde_json::Value>,\n",
+            "            password: None,\n",
+            "            .add_unless(self.password.is_none(), &self.password)\n",
+            "        .unlogged([\"password\", \"salt\", \"secret_data\"])\n",
+            "        .searched([\"nick\"])\n",
+            "    record.nick.as_deref()",
+            "                    password: bails::PasswordField::new(lens!(Member => password)).optional().drawn_as_field()\n                        .required_when(|record: &Member| record.id().is_none()),\n",
+            "                    salt: bails::PasswordField::new(lens!(Member => salt)).optional().drawn_as_field(),\n",
+            "password_changed_at: Column::new(",
+            "has_passkey: Column::new(",
+            "token_id: Column::new(",
+        ] {
+            assert!(member.contains(code), "{code}: {member}");
+        }
+        for code in [
+            "fields!(Member: password)",
+            "(\"password\", ",
+            "recovery_codes",
+            "json_text",
+        ] {
+            assert!(!member.contains(code), "{code}: {member}");
+        }
+        assert!(!project.files["src/lib.rs"].contains("mod json_text"));
+        assert!(!project.files["src/public/member_list.rs"].contains("password"));
+        assert!(!project.files.contains_key("src/public/session.rs"));
+        let visit = &project.files["src/public/visit.rs"];
+        assert!(visit.contains("session: bails::PasswordField::new("), "{visit}");
+        assert!(
+            visit.contains("Join::new(\"api_token\", \"api_token\", \"purpose\")"),
+            "{visit}"
+        );
+
+        // What is shown when asked for is a column as any other.
+        options.shown = vec!["public.session.token".to_owned(), "public.member.password".to_owned()];
+        let project = write(&database, &plan(&database), &options);
+        assert!(project.files["src/public/session.rs"].contains("fields!(Session: token)"));
+        assert!(!project.files["src/public/visit.rs"].contains("PasswordField"));
+        let member = &project.files["src/public/member.rs"];
+        assert!(member.contains(".unlogged([\"salt\", \"secret_data\"])"), "{member}");
+        assert!(member.contains("password: bails::TextField::new("), "{member}");
     }
 
     /// The code of the schema of an enum of the values `values` (#1532).

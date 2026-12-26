@@ -96,6 +96,15 @@ create table badge (
     photo blob not null
 );
 
+-- Its secrets are written, one of which every row must have, and shown nowhere; when its password was changed is.
+create table member (
+    member_id integer primary key,
+    password_hash text not null,
+    name varchar(40) not null,
+    api_key varchar(80),
+    password_changed_at datetime
+);
+
 create table import_log (
     line text,
     loose

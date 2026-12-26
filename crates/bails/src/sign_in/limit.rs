@@ -106,12 +106,16 @@ impl SignInLimit {
     ///
     /// ```
     /// use bails::EventContext;
-    /// use bails::app::ClientAddress;
+    /// use bails::app::{ClientAddress, PeerAddress};
     /// use bails::sign_in::SignInLimit;
     ///
     /// # fn check(name: &str, password: &str) -> bool { false }
     /// fn sign_in(limit: &SignInLimit, name: &str, password: &str, cx: &mut EventContext<'_>) {
-    ///     let client = cx.extension::<ClientAddress>().map(|client| client.0);
+    ///     // A client whose address the proxies do not say for certain counts by its proxy's, never by none.
+    ///     let client = cx
+    ///         .extension::<ClientAddress>()
+    ///         .map(|client| client.0)
+    ///         .or_else(|| cx.extension::<PeerAddress>().map(|peer| peer.0.ip()));
     ///     let Some(attempt) = limit.begin(client, name) else {
     ///         return cx.error("Too many attempts. Wait a while before you try again.");
     ///     };
