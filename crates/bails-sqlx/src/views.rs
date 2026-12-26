@@ -1,17 +1,14 @@
 //! The saved views of the lists of an application's screens (#903) in a table of its database, so that they outlive
-//! the server: [`ViewTable`], on a table [`saved_view_table`] creates. A view is a text the widgets write, kept with
+//! the server: [`ViewTable`], on a table [`create_saved_views`] creates. A view is a text the widgets write, kept with
 //! the key of its list, its id, its owner, its name and whether it is shared.
 //!
 //! ```
 //! # #[cfg(feature = "sqlite")]
 //! # async fn example(pool: bails_sqlx::sqlx::SqlitePool) -> bails::Result<()> {
 //! use bails_sqlx::Sqlite;
-//! use bails_sqlx::views::{SavedRow, ViewTable, saved_view_table};
+//! use bails_sqlx::views::{SavedRow, ViewTable, create_saved_views};
 //!
-//! bails_sqlx::sqlx::query(bails_sqlx::sqlx::AssertSqlSafe(saved_view_table::<Sqlite>("saved_view")))
-//!     .execute(&pool)
-//!     .await
-//!     .expect("the table is created");
+//! create_saved_views::<Sqlite>(&pool, "saved_view").await?;
 //! let views = ViewTable::<Sqlite>::new(pool, "saved_view");
 //! views
 //!     .put(SavedRow {
@@ -35,7 +32,7 @@ use bails::{Error, ErrorKind, Result};
 use sqlx::Pool;
 
 use crate::sql::{Sql, Value};
-use crate::{Dialect, checked, numbered};
+use crate::{Dialect, checked, create_unless_there, numbered};
 
 /// The most characters of a list's key, a view's id, a user's name and a view's name that the table holds.
 pub const MOST_KEY: usize = 255;
@@ -85,6 +82,22 @@ pub fn saved_view_table<D: ViewsDialect>(table: &str) -> String {
         checked(table),
         D::long_text()
     )
+}
+
+/// Creates the table `table` of [`ViewTable`] in the database of `pool` with [`saved_view_table`], unless it is there.
+/// When it is, the user of the database needs no right to create tables, which PostgreSQL, MySQL and MariaDB ask for the
+/// statement alone (#1793).
+///
+/// # Errors
+///
+/// When the table is not there and the database refuses to create it, or does not answer.
+///
+/// # Panics
+///
+/// As [`saved_view_table`].
+pub async fn create_saved_views<D: ViewsDialect>(pool: &Pool<D::Database>, table: &str) -> Result<()> {
+    let statement = saved_view_table::<D>(table);
+    create_unless_there::<D>(pool, "", &D::unquoted(table), &statement).await
 }
 
 /// A saved view, as [`ViewTable`] keeps it.

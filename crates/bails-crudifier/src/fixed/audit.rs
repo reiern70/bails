@@ -6,7 +6,7 @@ use antilia_widgets::fields;
 use antilia_widgets::table::{Column, TableData};
 use bails::data::{Filters, InRequest};
 use bails::{Component, ComponentPath, DataPage, InState, Loaded, PageContext, lens, template};
-use bails_sqlx::records::{AuditEntry, SqlCrud, audit_log_table};
+use bails_sqlx::records::{AuditEntry, SqlCrud, create_audit_log};
 use sqlx::postgres::PgPool;
 
 /// The table of the log, in the first schema of the application's.
@@ -20,16 +20,14 @@ pub fn records(pool: PgPool) -> Records {
     SqlCrud::new(pool, AuditEntry::table(LOG))
 }
 
-/// Creates the log in the database of `pool`, unless it is there.
+/// Creates the log in the database of `pool`, unless it is there; only then does the user of the database need the right
+/// to create tables.
 ///
 /// # Errors
 ///
-/// When the database refuses.
-pub async fn create(pool: &PgPool) -> Result<(), sqlx::Error> {
-    sqlx::query(sqlx::AssertSqlSafe(audit_log_table::<bails_sqlx::Postgres>(LOG)))
-        .execute(pool)
-        .await?;
-    Ok(())
+/// When the log is not there and the database refuses to create it, or does not answer.
+pub async fn create(pool: &PgPool) -> bails::Result<()> {
+    create_audit_log::<bails_sqlx::Postgres>(pool, LOG).await
 }
 
 #[template("audit.html")]

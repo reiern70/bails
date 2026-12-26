@@ -1477,6 +1477,37 @@ pub(crate) fn checked(name: &str) -> &str {
     name
 }
 
+/// Creates the table `name`, of the schema `schema`, or of the one new tables go to when it is empty, with `statement`,
+/// unless it is there (#1793). A user who may not create tables gets no error when it is.
+pub(crate) async fn create_unless_there<D: Dialect>(
+    pool: &Pool<D::Database>,
+    schema: &str,
+    name: &str,
+    statement: &str,
+) -> bails::Result<()> {
+    if let Some(find) = D::find_table() {
+        let values = vec![Value::Text(schema.to_owned()), Value::Text(name.to_owned())];
+        let found = D::Database::fetch_texts(pool, find, values)
+            .await
+            .map_err(|error| Error::internal(format!("cannot find out whether the table {name} is there"), error))?;
+        if !found.is_empty() {
+            return Ok(());
+        }
+    }
+    D::Database::execute(pool, statement, Vec::new())
+        .await
+        .map_err(|error| {
+            Error::internal(
+                format!(
+                    "the table {name} is not there and cannot be created: the user of the database needs the right to \
+                     create tables, or another user has to create it first"
+                ),
+                error,
+            )
+        })?;
+    Ok(())
+}
+
 /// An error unless the tables can hold the session id.
 fn check_length(session: &SessionId) -> bails::Result<()> {
     if session.as_str().len() > SESSION_ID_LEN {

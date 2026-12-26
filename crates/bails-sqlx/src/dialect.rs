@@ -62,6 +62,20 @@ pub trait Dialect: Send + Sync + 'static {
         let _ = pool;
         None
     }
+
+    /// The query that gives the name of a table when it is there, whatever the user may do with it (#1793): binds its
+    /// schema, empty for the one new tables go to, and its name. `None` where `CREATE TABLE IF NOT EXISTS` asks for no
+    /// right when the table is there.
+    #[doc(hidden)]
+    fn find_table() -> Option<&'static str> {
+        None
+    }
+
+    /// `name`, written without quotes in a statement, as the database keeps it.
+    #[doc(hidden)]
+    fn unquoted(name: &str) -> String {
+        name.to_owned()
+    }
 }
 
 /// The statements of the marks of the renders a [`SpentSet`](bails::SpentSet) spent (#198), for a store on a table
@@ -202,6 +216,20 @@ impl Dialect for Postgres {
 
     fn undecided_tls(pool: &sqlx::Pool<Self::Database>) -> Option<String> {
         crate::tls::postgres(&pool.connect_options())
+    }
+
+    /// `CREATE TABLE IF NOT EXISTS` is refused to a user without the right to create, even when the table is there.
+    fn find_table() -> Option<&'static str> {
+        Some(
+            "SELECT CAST(c.relname AS TEXT) FROM pg_catalog.pg_class c \
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+             WHERE CAST(n.nspname AS TEXT) = COALESCE(NULLIF(CAST($1 AS TEXT), ''), CAST(current_schema() AS TEXT)) \
+             AND CAST(c.relname AS TEXT) = CAST($2 AS TEXT) AND c.relkind IN ('r', 'p', 'v', 'f')",
+        )
+    }
+
+    fn unquoted(name: &str) -> String {
+        name.to_ascii_lowercase()
     }
 
     fn parameter(n: usize) -> String {
@@ -345,6 +373,14 @@ impl Dialect for MySql {
 
     fn undecided_tls(pool: &sqlx::Pool<Self::Database>) -> Option<String> {
         crate::tls::mysql(&pool.connect_options())
+    }
+
+    /// As on PostgreSQL. The server lists the tables on which the user has some right.
+    fn find_table() -> Option<&'static str> {
+        Some(
+            "SELECT CAST(table_name AS CHAR) FROM information_schema.tables \
+             WHERE table_schema = COALESCE(NULLIF(?, ''), DATABASE()) AND table_name = ?",
+        )
     }
 
     fn create_table(table: &str) -> Vec<String> {
