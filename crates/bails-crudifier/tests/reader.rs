@@ -30,6 +30,7 @@ async fn it_reads_the_tables_and_views_of_every_schema_but_partitions() {
             ("public", "language", RelationKind::Table),
             ("public", "rating_fee", RelationKind::Table),
             ("sales", "Note", RelationKind::Table),
+            ("sales", "badge", RelationKind::Table),
             ("sales", "coupon", RelationKind::Table),
             ("sales", "import_log", RelationKind::Table),
             ("sales", "payment", RelationKind::PartitionedTable),
@@ -155,11 +156,20 @@ async fn it_reads_keys_and_constraints() {
     assert_eq!(
         checks,
         [
+            ("film_free", &["title".to_owned(), "rental_rate".to_owned()][..]),
             ("film_length_check", &["length".to_owned()][..]),
             ("film_rental_rate_check", &["rental_rate".to_owned()][..])
         ]
     );
-    assert_eq!(film.checks[1].definition, "CHECK ((rental_rate >= (0)::numeric))");
+    assert_eq!(film.checks[2].definition, "CHECK ((rental_rate >= (0)::numeric))");
+
+    let [year] = database.domains.as_slice() else {
+        panic!("{:?}", database.domains)
+    };
+    assert_eq!(
+        (year.name.as_str(), year.checks[0].name.as_str()),
+        ("year", "year_check")
+    );
 
     let actor = database.relation("public", "actor").unwrap();
     let uniques: Vec<(&str, &[String])> = actor
@@ -258,8 +268,10 @@ async fn it_plans_the_shop() {
     assert_eq!(
         notes,
         [
-            "public.film.special_features: left out: arrays (text[]) have no field yet",
+            "public.film.special_features: shown, not written: arrays (text[]) have no field yet",
             "public.film.fulltext: left out: tsvector has no field yet",
+            "sales.badge.photo: shown, not written: bytea has no field yet",
+            "sales.badge.valid: shown, not written: ranges (daterange) have no field yet",
             "sales.import_log: listed read-only: it has no primary key",
         ]
     );

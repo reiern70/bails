@@ -32,6 +32,7 @@ create table film (
         on update cascade on delete restrict,
     constraint film_rate check (rental_rate >= 0),
     constraint film_length check (length > 0),
+    constraint film_free check (rental_rate > 0 or title <> 'Free'),
     key film_title_part (title(10))
 ) comment 'A film the shop rents';
 
@@ -59,6 +60,8 @@ create table rental (
     returned_at timestamp null,
     due datetime,
     day date,
+    kind varchar(10),
+    constraint rental_kind check (kind in ('gift', 'sale')),
     constraint rental_film foreign key (film_id) references film (film_id)
 );
 
@@ -66,7 +69,8 @@ create table payment (
     payment_id int not null,
     paid_on date not null,
     amount decimal(5,2) not null,
-    primary key (paid_on, payment_id)
+    primary key (paid_on, payment_id),
+    constraint payment_paid check (paid_on >= '2000-01-01')
 ) partition by range (year(paid_on)) (
     partition p2026 values less than (2027),
     partition p2027 values less than (2028)
@@ -90,13 +94,22 @@ create table `Note` (
 
 create table coupon (
     coupon_id char(36) not null primary key default (uuid()),
-    percent smallint not null,
+    percent smallint not null check (percent between 1 and 100),
     access_token varchar(80)
 );
 
 create table rating_fee (
     rating enum('G', 'PG', 'it''s') not null primary key,
     fee decimal(4,2) not null
+);
+
+-- A photograph no form writes, which every row must have.
+create table badge (
+    badge_id int not null auto_increment primary key,
+    name varchar(40) not null,
+    photo blob not null,
+    flags bit(8),
+    place point
 );
 
 create table import_log (

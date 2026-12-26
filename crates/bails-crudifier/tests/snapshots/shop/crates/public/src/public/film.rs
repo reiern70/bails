@@ -30,6 +30,8 @@ pub struct State {
 pub struct Shown {
     /// The records of the page of the list shown.
     pub rows: TableData<Film>,
+    /// The groups of the panel's chart, or of its rows, while it shows them.
+    pub groups: bails::data::Groups,
 }
 
 /// What the address of the page asks: the record it opens, if any, by its key as text.
@@ -68,6 +70,7 @@ impl DataPage for Page {
     async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {
         Ok(Shown {
             rows: state.crud.rows(&RECORDS, PER_PAGE, cx).await?,
+            groups: state.crud.groups(&RECORDS, cx).await?,
         })
     }
 
@@ -79,6 +82,7 @@ impl DataPage for Page {
         let rows = state.crud.rows_for_event(&RECORDS, PER_PAGE, "crud", target, cx).await?;
         Ok(rows.map(|rows| Shown {
             rows,
+            groups: bails::data::Groups::default(),
         }))
     }
 
@@ -90,6 +94,7 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .permits(|write| shop_admin_shared::access::permits("public.film", write))
+            .views(shop_admin_shared::views::of("/public/film", "public.film"))
             .row_action("sales-rental-film_id", antilia_widgets::font_awesome::LIST, |_, record: &Film, cx| {
                 if let Some(key) = record.id() {
                     shop_admin_shared::pages::open("/sales/rental/film_id", &key, cx);
@@ -117,6 +122,8 @@ impl DataPage for Page {
             .filter(ColumnFilter::range("length", "length"))
             .facet(antilia_widgets::crud::Facet::values("rating", "rating"))
             .filter(ColumnFilter::range("title_length", "title_length"))
+            .chart(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
+            .grouped(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
                     film_id: Column::new(fields!(Film: film_id))
@@ -154,6 +161,9 @@ impl DataPage for Page {
                         .sortable("rating")
                         .hideable()
                         .movable(),
+                    special_features: Column::new(fields!(Film: special_features))
+                        .hideable()
+                        .movable(),
                     title_length: Column::new(fields!(Film: title_length))
                         .sortable("title_length")
                         .hideable()
@@ -162,21 +172,40 @@ impl DataPage for Page {
                 form: Container::new(view::crud::Form {
                     title: bails::TextField::new(lens!(Film => title)).required().drawn_as_field(),
                     description: bails::TextField::new(lens!(Film => description)).drawn_as_field(),
-                    release_year: bails::TextField::new(lens!(Film => release_year)).drawn_as_field(),
+                    release_year: bails::TextField::new(lens!(Film => release_year))
+                        .validator(bails::form::Range::between(1901_i32, 2155_i32))
+                        .drawn_as_field(),
                     language_id: antilia_widgets::Autocomplete::new(
                         lens!(Film => language_id),
                         antilia_widgets::crud::Lookup::new(shop_admin_shared::public::language::RECORDS, shop_admin_shared::public::language::label)
                             .read_when(|_| shop_admin_shared::access::reads("/public/language")),
                     ).required(),
-                    rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized().required().drawn_as_field(),
-                    length: bails::TextField::new(lens!(Film => length)).drawn_as_field(),
+                    rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized().required()
+                        .validator(bails::form::Digits::new(4, 2))
+                        .validator(bails::form::Range::min(rust_decimal::Decimal::new(0, 0)))
+                        .drawn_as_field(),
+                    length: bails::TextField::new(lens!(Film => length))
+                        .validator(bails::form::Range::min(1_i16))
+                        .drawn_as_field(),
                     rating: antilia_widgets::Dropdown::new(lens!(Film => rating), |_: &Film| shop_admin_shared::public::MpaaRating::choices())
                         .renderer((shop_admin_shared::public::MpaaRating::choice_name, shop_admin_shared::public::MpaaRating::choice_name)),
+                    special_features: bails::Label::new(|record: &Film| record.special_features.clone().unwrap_or_default()),
                 }),
             })
             .describe(label),
         })
     }
+}
+
+/// The columns the chart and the groups group the rows by, and the amounts they sum and average.
+fn charting() -> antilia_widgets::crud::Charting {
+    antilia_widgets::crud::Charting::new()
+        .by("description", "description")
+        .by("language_id", "language_id")
+        .by("rating", "rating")
+        .number("rental_rate", "rental_rate")
+        .number("length", "length")
+        .number("title_length", "title_length")
 }
 
 /// The page of the rows of the table "film" whose column "language_id" refers to one row of "language": a detail of it,
@@ -258,6 +287,7 @@ pub mod by_language_id {
                     .crud
                     .detail_rows(&RECORDS, PER_PAGE, &shop_admin_shared::public::language::RECORDS, key.as_ref(), cx)
                     .await?,
+                groups: state.crud.detail_groups(&RECORDS, &shop_admin_shared::public::language::RECORDS, key.as_ref(), cx).await?,
             })
         }
 
@@ -281,6 +311,7 @@ pub mod by_language_id {
                 .await?;
             Ok(rows.map(|rows| Shown {
                 rows,
+                groups: bails::data::Groups::default(),
             }))
         }
 
@@ -293,6 +324,7 @@ pub mod by_language_id {
                 })
                 .rows_per_page(PER_PAGE)
                 .permits(|write| shop_admin_shared::access::permits("public.film", write))
+                .views(shop_admin_shared::views::of("/public/film/language_id", "public.film"))
                 .detail_of(shop_admin_shared::public::language::RECORDS, |page: &Loaded<State, Shown>| master(page))
                 .on_new(|page: &Loaded<State, Shown>, record: &mut Film| {
                     record.language_id = master(page).map(|key| Reference::new(key, master_label(page)));
@@ -323,6 +355,8 @@ pub mod by_language_id {
                 .filter(ColumnFilter::range("length", "length"))
                 .facet(antilia_widgets::crud::Facet::values("rating", "rating"))
                 .filter(ColumnFilter::range("title_length", "title_length"))
+                .chart(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
+                .grouped(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
                 .with_children(view::Crud {
                     columns: Columns::new(view::crud::Columns {
                         film_id: Column::new(fields!(Film: film_id))
@@ -360,6 +394,9 @@ pub mod by_language_id {
                             .sortable("rating")
                             .hideable()
                             .movable(),
+                        special_features: Column::new(fields!(Film: special_features))
+                            .hideable()
+                            .movable(),
                         title_length: Column::new(fields!(Film: title_length))
                             .sortable("title_length")
                             .hideable()
@@ -368,15 +405,33 @@ pub mod by_language_id {
                     form: Container::new(view::crud::Form {
                         title: bails::TextField::new(lens!(Film => title)).required().drawn_as_field(),
                         description: bails::TextField::new(lens!(Film => description)).drawn_as_field(),
-                        release_year: bails::TextField::new(lens!(Film => release_year)).drawn_as_field(),
-                        rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized().required().drawn_as_field(),
-                        length: bails::TextField::new(lens!(Film => length)).drawn_as_field(),
+                        release_year: bails::TextField::new(lens!(Film => release_year))
+                            .validator(bails::form::Range::between(1901_i32, 2155_i32))
+                            .drawn_as_field(),
+                        rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized().required()
+                            .validator(bails::form::Digits::new(4, 2))
+                            .validator(bails::form::Range::min(rust_decimal::Decimal::new(0, 0)))
+                            .drawn_as_field(),
+                        length: bails::TextField::new(lens!(Film => length))
+                            .validator(bails::form::Range::min(1_i16))
+                            .drawn_as_field(),
                         rating: antilia_widgets::Dropdown::new(lens!(Film => rating), |_: &Film| shop_admin_shared::public::MpaaRating::choices())
                             .renderer((shop_admin_shared::public::MpaaRating::choice_name, shop_admin_shared::public::MpaaRating::choice_name)),
+                        special_features: bails::Label::new(|record: &Film| record.special_features.clone().unwrap_or_default()),
                     }),
                 })
                 .describe(label),
             })
         }
+    }
+
+    /// The columns the chart and the groups group the rows by, and the amounts they sum and average.
+    fn charting() -> antilia_widgets::crud::Charting {
+        antilia_widgets::crud::Charting::new()
+            .by("description", "description")
+            .by("rating", "rating")
+            .number("rental_rate", "rental_rate")
+            .number("length", "length")
+            .number("title_length", "title_length")
     }
 }

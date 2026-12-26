@@ -12,10 +12,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{Column, Database, Engine, Relation};
 use crate::plan::{EnumPlan, FieldPlan, Note, Plan, RelationPlan, SchemaPlan};
-use crate::types::{Mapping, RustType};
+use crate::types::{Mapping, RustType, Shown};
 
 mod crates;
 mod engine;
+mod limits;
 mod mcp;
 
 /// The languages of the application's own texts.
@@ -74,6 +75,9 @@ pub struct WriteOptions {
     /// Whether the application has an MCP server.
     #[serde(default)]
     pub mcp: bool,
+    /// Whether users save views of the lists, which the application keeps in a table it creates (#1766).
+    #[serde(default = "default_views")]
+    pub views: bool,
     /// The crate of the pages of each table, by the names of the crate's folder and of the table, `schema.table`;
     /// [`place`](Self::place) names those of tables without one. None for a project of one crate, as they were before
     /// (#1512).
@@ -103,6 +107,10 @@ fn default_theme() -> String {
     THEMES[0].to_owned()
 }
 
+fn default_views() -> bool {
+    true
+}
+
 impl Default for WriteOptions {
     fn default() -> Self {
         Self {
@@ -110,6 +118,7 @@ impl Default for WriteOptions {
             bails: Source::default(),
             theme: default_theme(),
             mcp: false,
+            views: default_views(),
             crates: Some(BTreeMap::new()),
         }
     }
@@ -296,6 +305,8 @@ enum Edit {
 struct Field<'a> {
     engine: Engine,
     ident: &'a str,
+    /// Its place among the fields.
+    place: usize,
     column: &'a Column,
     mapping: &'a Mapping,
     /// The Rust type, an enum by its path.
@@ -305,6 +316,8 @@ struct Field<'a> {
     edit: Edit,
     /// The row of another table's page it holds the key of, if it is a foreign key to one.
     refers: Option<Refers>,
+    /// The validators of its value in the form, as Rust.
+    validators: Vec<String>,
 }
 
 /// A foreign key of one column to the key of a table with a page and a column that labels its rows: the record holds
@@ -335,8 +348,39 @@ impl Field<'_> {
         self.engine.ident(&self.column.name)
     }
 
+    /// Whether it is only shown: its type has no field.
+    fn only_shown(&self) -> bool {
+        self.mapping.shown.is_some()
+    }
+
+    /// The name the records read it as when it is only shown.
+    fn shown_as(&self) -> String {
+        format!("bails_shown_{}", self.place)
+    }
+
+    /// The text of it, only shown, of the reference `record`, in a form.
+    fn shown_text(&self, shared: &str) -> String {
+        if self.mapping.shown == Some(Shown::Size) {
+            format!("{shared}::shown::size(record.{})", self.ident)
+        } else {
+            format!("record.{}.clone().unwrap_or_default()", self.ident)
+        }
+    }
+
     /// The expression that reads it from a row: a reference with the label of the row it refers to.
     fn read(&self) -> String {
+        if let Some(shown) = self.mapping.shown {
+            let name = lit(&self.shown_as());
+            let read = match self.engine {
+                Engine::Postgres => format!("row.try_get({name})?"),
+                Engine::MySql => format!("row.try_get_unchecked({name})?"),
+                Engine::Sqlite => format!("odd.read(row, {name})?"),
+            };
+            return match shown {
+                Shown::Size => read,
+                _ => format!("bails_sqlx::records::cut({read})"),
+            };
+        }
         if self.engine == Engine::Sqlite {
             return self.read_stored();
         }
@@ -410,6 +454,9 @@ impl Field<'_> {
     /// The text its cells show, of the reference `record`, where they do not show it as it is; `odd` is the record's
     /// field of the odd values of a row of SQLite.
     fn cell(&self, odd: Option<&str>, shared: &str) -> Option<String> {
+        if self.only_shown() {
+            return (self.mapping.shown == Some(Shown::Size)).then(|| self.shown_text(shared));
+        }
         let shown = self
             .localized()
             .then(|| format!("{shared}::shown::Shown::shown(&record.{})", self.ident));
@@ -428,6 +475,9 @@ impl Field<'_> {
     /// Its value in an export of the reference `record`, where that is not its JSON's; `odd` is the record's field of
     /// the odd values of a row of SQLite.
     fn exported(&self, odd: Option<&str>, shared: &str) -> Option<String> {
+        if self.only_shown() {
+            return None;
+        }
         let ident = self.ident;
         let typed = if self.refers.is_some() {
             Some(format!("record.{ident}.as_ref().map(|{ident}| {ident}.label.clone())"))
@@ -520,6 +570,9 @@ impl Field<'_> {
 
     /// The kind `bails-sqlx` filters it as, if it does.
     fn filtered(&self) -> Option<(&'static str, &'static str)> {
+        if self.only_shown() {
+            return None;
+        }
         if self.refers.is_some() {
             return Some(("Reference", "refers"));
         }
@@ -537,6 +590,9 @@ impl Field<'_> {
     /// The kind of facet it is chosen by, if it has few values: a reference, an enum, yes or no, or a text of few
     /// values. A key has a value of its own in each row.
     fn facet(&self) -> Option<&'static str> {
+        if self.only_shown() {
+            return None;
+        }
         let few = self.refers.is_some()
             || matches!(self.mapping.rust, RustType::Enum(..))
             || (self.mapping.rust == RustType::Text && self.column.few_values);
@@ -545,6 +601,24 @@ impl Field<'_> {
         } else {
             (self.mapping.rust == RustType::Bool).then_some("yes_no")
         }
+    }
+
+    /// Whether it is an amount a group of rows sums and averages: a number that measures its row, neither a key nor a
+    /// reference, whose name does not look like a secret's, nor like that of a number that names or dates.
+    fn summed(&self) -> bool {
+        const NAMES: [&str; 9] = ["id", "key", "code", "number", "no", "year", "order", "rank", "position"];
+        let named = || {
+            let words = crate::names::words(&self.column.name);
+            words
+                .last()
+                .is_some_and(|word| NAMES.contains(&word.to_ascii_lowercase().as_str()))
+        };
+        self.filtered() == Some(("Number", "range")) && !mcp::secret(&self.column.name) && !named()
+    }
+
+    /// Whether the table is sorted by it.
+    fn sorted(&self) -> bool {
+        self.mapping.rust != RustType::Json && !self.only_shown()
     }
 
     /// Whether its cells show it as the request's locale writes it, rather than as it is.
@@ -603,6 +677,10 @@ struct Page<'a> {
     details: Vec<Detail>,
     /// The panels that pick the rows of large tables its references are narrowed to.
     pickers: Vec<Picker>,
+    /// The column without a field that a new row must have a value of, if there is one: no row is created then.
+    unwritable: Option<&'a str>,
+    /// Whether users save views of its lists.
+    views: bool,
 }
 
 /// A panel of a page that picks the rows of a large table another field's facet is narrowed to (#897), in the place
@@ -650,7 +728,7 @@ impl Page<'_> {
     fn written(&self) -> impl Iterator<Item = &Field<'_>> {
         self.fields.iter().enumerate().filter_map(|(n, f)| {
             let key = self.key.contains(&n);
-            (!self.read_only && !f.column.computed && !key).then_some(f)
+            (!self.read_only && !f.column.computed && !f.only_shown() && !key).then_some(f)
         })
     }
 
@@ -659,9 +737,18 @@ impl Page<'_> {
     fn edited(&self) -> impl Iterator<Item = &Field<'_>> {
         let typed = self.typed_key();
         self.fields.iter().enumerate().filter_map(move |(n, f)| {
-            let written = !self.read_only && !f.column.computed;
+            let written = !self.read_only && !f.column.computed && !f.only_shown();
             (written && (!self.key.contains(&n) || typed)).then_some(f)
         })
+    }
+
+    /// The fields the form has, in the columns' order: those it edits, and those only shown.
+    fn in_form(&self) -> impl Iterator<Item = &Field<'_>> {
+        let edited: HashSet<&str> = self.edited().map(|f| f.ident).collect();
+        let shown = !self.read_only;
+        self.fields
+            .iter()
+            .filter(move |f| edited.contains(f.ident) || (shown && f.only_shown()))
     }
 
     /// The columns the records write that may hold a zero date.
@@ -766,6 +853,34 @@ impl Page<'_> {
         self.fields.iter().any(|f| filters(&f)) || self.pickers.iter().any(|p| p.panel.contains("ColumnFilter::"))
     }
 
+    /// Whether `f` is of its key.
+    fn is_keyed_by(&self, f: &Field<'_>) -> bool {
+        self.key.iter().any(|&k| self.fields[k].ident == f.ident)
+    }
+
+    /// The columns the chart and the groups of its panel, or of that of its rows that refer by `scoped` to one row,
+    /// group its rows by, as calls of the builder of its `Charting`: those of few values and the dates. None groups
+    /// a panel without one.
+    fn grouping(&self, scoped: Option<&Field<'_>>) -> Vec<String> {
+        let grouping = |f: &Field<'_>| {
+            let name = lit(f.ident);
+            if scoped.is_some_and(|scoped| scoped.ident == f.ident) {
+                None
+            } else if facet_of(self, f).is_some() {
+                Some(format!(".by({name}, {name})"))
+            } else {
+                let dated = f.filtered() == Some(("Date", "dates")) && !self.is_keyed_by(f);
+                dated.then(|| format!(".by_date({name}, {name})"))
+            }
+        };
+        self.fields.iter().filter_map(grouping).collect()
+    }
+
+    /// Whether its panel, or one of a row's details, has a chart and groups.
+    fn has_groups(&self) -> bool {
+        !self.grouping(None).is_empty()
+    }
+
     /// What it is: a table or a view.
     fn kind(&self) -> &'static str {
         if self.relation.kind.is_table() { "table" } else { "view" }
@@ -790,6 +905,11 @@ impl Page<'_> {
     /// The path of its record's module in the records' crate.
     fn module(&self) -> String {
         format!("{}::{}", self.schema.module, self.plan.module)
+    }
+
+    /// The key of its caption in the menu.
+    fn menu_key(&self) -> String {
+        format!("table-{}", self.template_name())
     }
 
     /// Its name among the tables of `admin.toml`.
@@ -835,6 +955,7 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
                 Ok(page) => pages.push(Page {
                     qualified,
                     shared,
+                    views: options.views,
                     ..page
                 }),
                 Err(why) => note(None, format!("left out: {why}")),
@@ -843,6 +964,9 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         schemas.push((schema, pages));
     }
     refer(&mut schemas);
+    for page in schemas.iter_mut().flat_map(|(_, pages)| pages) {
+        limits::limit(database, page, &mut notes);
+    }
     let mut pickers = pickers(&schemas);
     for (schema, pages) in &mut schemas {
         for page in pages {
@@ -857,10 +981,7 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         .flat_map(|(_, pages)| pages)
         .flat_map(|p| &p.fields)
         .any(|f| f.mapping.rust == RustType::Json);
-    files.insert(
-        "src/main.rs".to_owned(),
-        main_rs(database.engine, &options.name.replace('-', "_"), options.mcp),
-    );
+    files.insert("src/main.rs".to_owned(), main_rs(database.engine, options));
     for (path, text) in FIXED {
         let shared = crates.is_some() && path.starts_with("src/");
         let folder = if shared { crates::SHARED } else { "" };
@@ -872,6 +993,13 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
             text.push_str(HELD);
         }
         files.insert(format!("{folder}{path}"), text);
+    }
+    if options.views {
+        let folder = if crates.is_some() { crates::SHARED } else { "" };
+        files.insert(
+            format!("{folder}src/views.rs"),
+            database.engine.code(include_str!("fixed/views.rs")),
+        );
     }
     match &crates {
         Some(crates) => crates.write(options, plan, &schemas, has_json, &mut files),
@@ -932,8 +1060,16 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
             for f in page.scoped() {
                 files.insert(format!("{template}-{}.html", f.ident), table_html(page, Some(f)));
             }
-            files.insert(format!("texts/en/{}.ftl", page.template_name()), table_ftl(page));
+            for language in LANGUAGES {
+                files.insert(
+                    format!("texts/{language}/{}.ftl", page.template_name()),
+                    table_ftl(page, language),
+                );
+            }
         }
+    }
+    for language in LANGUAGES {
+        files.insert(format!("texts/{language}/menu.ftl"), menu_ftl(&schemas, language));
     }
     Project { files, notes }
 }
@@ -995,12 +1131,14 @@ fn page<'a>(
         fields.push(Field {
             engine,
             ident,
+            place: fields.len(),
             column,
             mapping,
             rust,
             unlisted,
             edit,
             refers: None,
+            validators: Vec::new(),
         });
     }
     if let Some(why) = &relation_plan.read_only {
@@ -1022,6 +1160,8 @@ fn page<'a>(
             label: None,
             details: Vec::new(),
             pickers: Vec::new(),
+            unwritable: None,
+            views: false,
         });
     }
     let mut key = Vec::new();
@@ -1043,6 +1183,17 @@ fn page<'a>(
     }
     let generated_key = key.len() == 1 && fields[key[0]].column.generated_key;
     let label = label_of(relation, &fields, &key);
+    let unwritable = relation.columns.iter().find(|c| {
+        let given = c.default.is_some() || c.generated_key || c.computed;
+        c.not_null && !given && !fields.iter().any(|f| f.column.name == c.name && !f.only_shown())
+    });
+    let unwritable = unwritable.map(|c| c.name.as_str());
+    if let Some(column) = unwritable {
+        note(
+            Some(column),
+            "no row can be created: it must have a value, and has no field".to_owned(),
+        );
+    }
     Ok(Page {
         engine,
         schema,
@@ -1057,6 +1208,8 @@ fn page<'a>(
         label,
         details: Vec::new(),
         pickers: Vec::new(),
+        unwritable,
+        views: false,
     })
 }
 
@@ -1085,7 +1238,8 @@ const LABELS: [&str; 6] = ["name", "title", "label", "code", "description", "ema
 /// to another row, the one named as a label most often is, else the first.
 fn label_of(relation: &Relation, fields: &[Field<'_>], key: &[usize]) -> Option<usize> {
     let texts: Vec<usize> = (0..fields.len())
-        .filter(|n| !key.contains(n) && fields[*n].mapping.rust == RustType::Text && fields[*n].mapping.cast.is_none())
+        .filter(|n| !key.contains(n) && !fields[*n].only_shown())
+        .filter(|n| fields[*n].mapping.rust == RustType::Text && fields[*n].mapping.cast.is_none())
         .filter(|n| {
             let name = &fields[*n].column.name;
             !relation.foreign_keys.iter().any(|f| f.columns.contains(name))
@@ -1357,7 +1511,7 @@ fn cargo_toml(engine: Engine, options: &WriteOptions) -> String {
         "[package]\nname = {}\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.94\"\npublish = false\n\n[dependencies]\n",
         lit(&options.name)
     );
-    toml.push_str(&dependency("antilia-widgets", ""));
+    toml.push_str(&dependency("antilia-widgets", widgets_features(options)));
     toml.push_str(&dependency("bails", ""));
     toml.push_str(&dependency("bails-axum", ""));
     toml.push_str(&dependency("bails-crudifier", &crudifier_features(engine)));
@@ -1391,17 +1545,31 @@ uuid = { version = \"1\", features = [\"serde\"] }
     toml
 }
 
-fn main_rs(engine: Engine, crate_name: &str, mcp: bool) -> String {
-    let router = if mcp {
+/// The features of the widgets: those of the store of the saved views.
+fn widgets_features(options: &WriteOptions) -> &'static str {
+    if options.views { ", features = [\"sqlx\"]" } else { "" }
+}
+
+fn main_rs(engine: Engine, options: &WriteOptions) -> String {
+    let crate_name = options.name.replace('-', "_");
+    let (created, views) = if options.views {
+        (
+            "the audit log and the table of the saved views unless they are",
+            format!("    {crate_name}::views::create(&pool).await.map_err(std::io::Error::other)?;\n"),
+        )
+    } else {
+        ("the audit log unless it is", String::new())
+    };
+    let router = if options.mcp {
         format!("{crate_name}::mcp::from_env(&pool, &rights, &drift).map_err(std::io::Error::other)?")
     } else {
         "axum::Router::new()".to_owned()
     };
     format!(
         "//! Serves the admin application at `BAILS_ADDR`, `127.0.0.1:3000` by default, on the database `DATABASE_URL`, to the
-//! users of `BAILS_ADMIN_USERS` with the roles of `admin.toml`; it creates the audit log unless it is there, and warns
-//! of the tables changed since `schema.json`, which get no pages. `BAILS_MODE=production` shows no details of an error
-//! and answers requests from anywhere, behind a proxy that serves HTTPS; `BAILS_HOST` is then the host the browsers use
+//! users of `BAILS_ADMIN_USERS` with the roles of `admin.toml`; it creates {created}
+//! there, and warns of the tables changed since `schema.json`, which get no pages. `BAILS_MODE=production` shows no
+//! details of an error and answers requests from anywhere, behind a proxy that serves HTTPS; `BAILS_HOST` is then the host the browsers use
 //! and `BAILS_PROXIES` the proxy's address, so that wrong passwords count for who sent them and not for the proxy.
 
 use std::net::{{IpAddr, SocketAddr}};
@@ -1416,7 +1584,7 @@ async fn main() -> std::io::Result<()> {{
     let pool = {crate_name}::connect(&url).map_err(std::io::Error::other)?;
     let rights = {crate_name}::access::Rights::from_env(include_str!(\"../admin.toml\")).map_err(std::io::Error::other)?;
     {crate_name}::audit::create(&pool).await.map_err(std::io::Error::other)?;
-    let drift = {crate_name}::drift(&pool).await.map_err(std::io::Error::other)?;
+{views}    let drift = {crate_name}::drift(&pool).await.map_err(std::io::Error::other)?;
     for change in &drift {{
         eprintln!(\"warning: {{change}}\");
     }}
@@ -1493,6 +1661,9 @@ pub mod layout;
         rs.push_str("pub mod mcp;\n");
     }
     rs.push_str("pub mod shown;\npub mod sign_in;\n");
+    if options.views {
+        rs.push_str("pub mod views;\n");
+    }
     for (schema, _) in schemas {
         let _ = writeln!(rs, "pub mod {};", schema.module);
     }
@@ -1507,6 +1678,9 @@ pub mod layout;
         .extension(audit::records(pool.clone()))
 ",
     );
+    if options.views {
+        rs.push_str("        .extension(views::Views::new(pool.clone()))\n");
+    }
     for (_, pages) in schemas {
         mounts(pages.iter(), &mut rs);
     }
@@ -1716,22 +1890,21 @@ pub fn texts() -> bails::Texts {
     for language in LANGUAGES {
         let _ = writeln!(
             rs,
-            "        .add(\"{language}\", include_str!(\"../texts/{language}.ftl\"))"
+            "        .add(\"{language}\", include_str!(\"../texts/{language}.ftl\"))
+        .add(\"{language}\", include_str!(\"../texts/{language}/menu.ftl\"))"
         );
     }
     for (_, pages) in schemas {
         for page in pages {
             let name = page.template_name();
-            let _ = writeln!(
-                rs,
-                "        .add_template(\"{name}\", \"en\", include_str!(\"../texts/en/{name}.ftl\"))"
-            );
-            for f in page.scoped() {
-                let _ = writeln!(
-                    rs,
-                    "        .add_template(\"{name}-{}\", \"en\", include_str!(\"../texts/en/{name}.ftl\"))",
-                    f.ident
-                );
+            let scoped = page.scoped().map(|f| format!("{name}-{}", f.ident));
+            for template in std::iter::once(name.clone()).chain(scoped) {
+                for language in LANGUAGES {
+                    let _ = writeln!(
+                        rs,
+                        "        .add_template(\"{template}\", \"{language}\", include_str!(\"../texts/{language}/{name}.ftl\"))"
+                    );
+                }
             }
         }
     }
@@ -1761,21 +1934,17 @@ pub const TITLE: &str = {};
 /// The style of its pages until the user chooses one: the name of a theme of Bails Widgets.
 pub const THEME: &str = {};
 
-/// The menu: each schema with a page, and the path and the caption of the page of each of its tables.
+/// The menu: the key of the caption of each schema with a page, and the path of the page of each of its tables with the
+/// key of its caption, texts of `menu.ftl`.
 pub const MENU: &[(&str, &[(&str, &str)])] = &[
 ",
         lit(&caption(&options.name.replace('-', "_"))),
         lit(&options.theme)
     );
     for (schema, pages) in schemas.iter().filter(|(_, pages)| !pages.is_empty()) {
-        let _ = writeln!(rs, "    (\n        {},\n        &[", lit(&schema.schema));
+        let _ = writeln!(rs, "    (\n        {},\n        &[", lit(&schema_key(schema)));
         for page in pages {
-            let _ = writeln!(
-                rs,
-                "            ({}, {}),",
-                lit(&page.path()),
-                lit(&caption(&page.relation.name))
-            );
+            let _ = writeln!(rs, "            ({}, {}),", lit(&page.path()), lit(&page.menu_key()));
         }
         rs.push_str("        ],\n    ),\n");
     }
@@ -2506,7 +2675,9 @@ fn page_items(page: &Page<'_>, rs: &mut String) {
     }
     let record = &page.plan.type_name;
     let shared = page.shared;
-    let [mut states, mut rows, mut loads, mut asked, mut none, mut panels] = [const { String::new() }; 6];
+    let [mut states, mut asked, mut panels] = [const { String::new() }; 3];
+    let [mut rows, mut loads, mut none] = groups_loaded(page, None);
+    let no_groups = none.replace("            ", "                ");
     if page.scoped().next().is_some() {
         states.push_str(
             "    /// The row whose rows a page of a row's details lists, by its key as text, once its records gave it.
@@ -2558,7 +2729,7 @@ fn page_items(page: &Page<'_>, rs: &mut String) {
             return Ok({id}.map(|{id}| Shown {{
                 rows: TableData::default(),
                 {id},
-{others}            }}));
+{no_groups}{others}            }}));
         }}",
             id_lit = lit(id),
             route = lit(route)
@@ -2645,6 +2816,7 @@ impl DataPage for Page {{
         page.path(),
         panel(page, None),
     );
+    rs.push_str(&charting_rs(page, None));
 }
 
 /// The function that names a record of `page`, if a column does.
@@ -2753,10 +2925,16 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
     );
     let _ = writeln!(
         rs,
-        "            .permits(|write| {}::access::permits({}, write))",
+        "            .permits(|write| {}{}::access::permits({}, write))",
+        if page.unwritable.is_some() {
+            "write != antilia_widgets::crud::Write::Create && "
+        } else {
+            ""
+        },
         page.shared,
         lit(&page.rights_name())
     );
+    views(page, scoped, &mut rs);
     if let Some(f) = scoped {
         let ident = f.ident;
         let refers = f.refers.as_ref().expect("a scoped field refers to a row");
@@ -2832,8 +3010,17 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
     }
     filters_and_columns(page, scoped, &mut rs);
     let mut form = String::new();
-    for f in page.edited() {
+    for f in page.in_form() {
         if scoped.is_some_and(|scoped| scoped.ident == f.ident) {
+            continue;
+        }
+        if f.only_shown() {
+            let _ = writeln!(
+                form,
+                "                    {}: bails::Label::new(|record: &{record}| {}),",
+                f.ident,
+                f.shown_text(page.shared)
+            );
             continue;
         }
         let lens = format!("lens!({record} => {})", f.ident);
@@ -2870,7 +3057,16 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
                 ),
             }
         };
-        let drawn = if f.drawn_as_field() { ".drawn_as_field()" } else { "" };
+        let validators: String = f
+            .validators
+            .iter()
+            .map(|validator| format!("\n                        .validator({validator})"))
+            .collect();
+        let drawn = match (f.drawn_as_field(), f.validators.is_empty()) {
+            (false, _) => "",
+            (true, true) => ".drawn_as_field()",
+            (true, false) => "\n                        .drawn_as_field()",
+        };
         let (required, unless_zero) = if !f.required() {
             ("", String::new())
         } else if page.zero_dates().any(|zero| zero.ident == f.ident) {
@@ -2885,7 +3081,7 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
         };
         let _ = writeln!(
             form,
-            "                    {}: {widget}{required}{drawn}{unless_zero},",
+            "                    {}: {widget}{required}{validators}{drawn}{unless_zero},",
             f.ident
         );
     }
@@ -2920,11 +3116,12 @@ fn scoped_rs(page: &Page<'_>, f: &Field<'_>) -> String {
     } else {
         format!("|cx: &PageContext<'_>| Master::key::<{id_type}>(cx).map(|key| key.0)")
     };
-    let rows: String = page
+    let pickers: String = page
         .pickers
         .iter()
         .map(|picker| format!("            {}: TableData::default(),\n", picker.id))
         .collect();
+    let [_, groups, no_groups] = groups_loaded(page, Some((f, &master)));
     let module = format!(
         "
 /// The page of the rows of the {kind} {table} whose column {column_lit} refers to one row of {referred}: a detail of it,
@@ -3006,7 +3203,7 @@ impl DataPage for Page {{
                 .crud
                 .detail_rows(&RECORDS, PER_PAGE, &{master}::RECORDS, key.as_ref(), cx)
                 .await?,
-{rows}        }})
+{groups}{pickers}        }})
     }}
 
     async fn load_for_event(
@@ -3029,7 +3226,7 @@ impl DataPage for Page {{
             .await?;
         Ok(rows.map(|rows| Shown {{
             rows,
-{rows}        }}))
+{no_groups}{pickers}        }}))
     }}
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
@@ -3039,7 +3236,7 @@ impl DataPage for Page {{
 {panel}        }})
     }}
 }}
-}}
+{charting}}}
 ",
         kind = page.kind(),
         table = lit(&page.relation.name),
@@ -3049,6 +3246,7 @@ impl DataPage for Page {{
         path = page.path(),
         template = lit(&format!("{}-{ident}.html", page.template_name())),
         panel = panel(page, Some(f)),
+        charting = charting_rs(page, Some(f)),
     );
     // The module's body, a level in.
     let lines: Vec<&str> = module.lines().collect();
@@ -3072,12 +3270,21 @@ fn searched_sorted_filtered(page: &Page<'_>, rs: &mut String) {
     let searched: Vec<String> = page
         .fields
         .iter()
-        .filter(|f| f.mapping.rust == RustType::Text)
+        .filter(|f| f.mapping.rust == RustType::Text && !f.only_shown())
         .map(|f| lit(&f.sql()))
         .collect();
     let _ = writeln!(rs, "        .searched([{}])", searched.join(", "));
     for f in &page.fields {
-        if f.mapping.rust != RustType::Json {
+        if let Some(shown) = f.mapping.shown {
+            let _ = writeln!(
+                rs,
+                "        .shown({}, bails_sqlx::records::ShownAs::{}, {})",
+                lit(&f.sql()),
+                shown.name(),
+                lit(&f.shown_as())
+            );
+        }
+        if f.sorted() {
             let column = f
                 .refers
                 .as_ref()
@@ -3180,7 +3387,7 @@ fn columns(page: &Page<'_>, record: &str, key: &dyn Fn(&str) -> String, exports:
         if let Some(value) = f.exported(odd.as_deref(), page.shared).filter(|_| exports) {
             let _ = write!(column, "\n                        .export(|record: &{record}| {value})");
         }
-        if f.mapping.rust != RustType::Json {
+        if f.sorted() {
             let _ = write!(column, "\n                        .sortable({})", lit(f.ident));
         }
         let _ = writeln!(
@@ -3207,6 +3414,7 @@ fn filters_and_columns(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut Str
         lit(&format!("{file}.xlsx"))
     );
     narrowing(page, scoped, &str::to_owned, true, rs);
+    charts(page, scoped, rs);
     rs.push_str(
         "            .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
@@ -3267,7 +3475,7 @@ pub fn records(pool: {pool}) -> Records {{
     let placed: Vec<String> = page
         .fields
         .iter()
-        .filter(|f| f.mapping.rust != RustType::Json)
+        .filter(|f| f.sorted())
         .map(|f| lit(&f.sql()))
         .collect();
     let _ = write!(
@@ -3280,9 +3488,82 @@ pub fn records(pool: {pool}) -> Records {{
     );
 }
 
+/// The chart and the groups of the list of `page`, or of that of its rows that refer by `scoped` to one row, if a
+/// column groups them.
+fn charts(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut String) {
+    if page.grouping(scoped).is_empty() {
+        return;
+    }
+    for tab in ["chart", "grouped"] {
+        let _ = writeln!(
+            rs,
+            "            .{tab}(charting(), |page: &Loaded<State, Shown>| &page.data().groups)"
+        );
+    }
+}
+
+/// The function that says what [`charts`] group by, and the amounts whose sum and average they show.
+fn charting_rs(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
+    let mut calls = page.grouping(scoped);
+    if calls.is_empty() {
+        return String::new();
+    }
+    let amounts = page.fields.iter().filter(|f| f.summed() && !page.is_keyed_by(f));
+    calls.extend(amounts.map(|f| format!(".number({0}, {0})", lit(f.ident))));
+    let calls: String = calls.iter().map(|call| format!("\n        {call}")).collect();
+    format!(
+        "
+/// The columns the chart and the groups group the rows by, and the amounts they sum and average.
+fn charting() -> antilia_widgets::crud::Charting {{
+    antilia_widgets::crud::Charting::new(){calls}
+}}
+"
+    )
+}
+
+/// The lines of the page of `page`, or of that of its rows that refer by `scoped` to one row, that keep the groups of
+/// its panel: the field of what it loads, how that is read, and none of them for an event that needs none.
+fn groups_loaded(page: &Page<'_>, scoped: Option<(&Field<'_>, &str)>) -> [String; 3] {
+    if !page.has_groups() {
+        return Default::default();
+    }
+    let read = match scoped {
+        _ if page.grouping(scoped.map(|(f, _)| f)).is_empty() => "bails::data::Groups::default()".to_owned(),
+        Some((_, master)) => {
+            format!("state.crud.detail_groups(&RECORDS, &{master}::RECORDS, key.as_ref(), cx).await?")
+        }
+        None => "state.crud.groups(&RECORDS, cx).await?".to_owned(),
+    };
+    [
+        "    /// The groups of the panel's chart, or of its rows, while it shows them.\n    pub groups: bails::data::Groups,\n"
+            .to_owned(),
+        format!("            groups: {read},\n"),
+        "            groups: bails::data::Groups::default(),\n".to_owned(),
+    ]
+}
+
+/// The views users save of the list of `page`, or of that of its rows that refer by `scoped` to one row, if they may.
+fn views(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut String) {
+    if !page.views {
+        return;
+    }
+    let route = match scoped {
+        Some(f) => format!("{}/{}", page.path(), f.ident),
+        None => page.path(),
+    };
+    let _ = writeln!(
+        rs,
+        "            .views({}::views::of({}, {}))",
+        page.shared,
+        lit(&route),
+        lit(&page.rights_name())
+    );
+}
+
 /// The page of `page`, whose rows are only listed.
 fn list_page_items(page: &Page<'_>, rs: &mut String) {
     let record = &page.plan.type_name;
+    let [field, groups, none] = groups_loaded(page, None);
     let _ = write!(
         rs,
         "
@@ -3300,7 +3581,7 @@ pub struct State {{
 pub struct Shown {{
     /// The rows of the page of the list shown.
     pub rows: TableData<{record}>,
-}}
+{field}}}
 
 /// The page of the {kind}, at `{}`.
 pub struct Page;
@@ -3317,7 +3598,7 @@ impl DataPage for Page {{
     async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {{
         Ok(Shown {{
             rows: state.crud.rows(&RECORDS, PER_PAGE, cx).await?,
-        }})
+{groups}        }})
     }}
 
     async fn load_for_event(
@@ -3326,7 +3607,9 @@ impl DataPage for Page {{
         cx: &PageContext<'_>,
     ) -> bails::Result<Option<Shown>> {{
         let rows = state.crud.rows_for_event(&RECORDS, PER_PAGE, \"crud\", target, cx).await?;
-        Ok(rows.map(|rows| Shown {{ rows }}))
+        Ok(rows.map(|rows| Shown {{
+            rows,
+{none}        }}))
     }}
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
@@ -3341,8 +3624,10 @@ impl DataPage for Page {{
         page.shared,
         kind = page.kind(),
     );
+    views(page, None, rs);
     filters_and_columns(page, None, rs);
     rs.push_str("            }),\n        })\n    }\n}\n");
+    rs.push_str(&charting_rs(page, None));
 }
 
 /// `text` escaped for HTML.
@@ -3397,6 +3682,17 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
     } else {
         ""
     };
+    let comment = page
+        .relation
+        .comment
+        .as_deref()
+        .and_then(help)
+        .map_or_else(String::new, |text| {
+            format!(
+                "<p class=\"admin-comment\"><bails:message key=\"page-comment\">{}</bails:message></p>\n",
+                escaped(&text)
+            )
+        });
     let layout = if page.apart() { crates::LAYOUT } else { "../layout.html" };
     let mut html = format!(
         "<!DOCTYPE html>
@@ -3407,7 +3703,7 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
 <body>
 <bails:extend layout=\"{layout}\">
 <h1><bails:message key=\"page-title\">{title}</bails:message></h1>
-{master}<div bails:id=\"crud\">
+{comment}{master}<div bails:id=\"crud\">
   <table bails:id=\"columns\">
 "
     );
@@ -3419,7 +3715,7 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
         return html;
     }
     html.push_str("  </table>\n  <div bails:id=\"form\" class=\"admin-form\">\n");
-    for f in page.edited() {
+    for f in page.in_form() {
         if scoped.is_some_and(|scoped| scoped.ident == f.ident) {
             continue;
         }
@@ -3428,6 +3724,24 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
             "<bails:message key=\"{ident}\">{}</bails:message>",
             escaped(&caption(&f.column.name))
         );
+        let (described, help) = match f.column.comment.as_deref().and_then(help) {
+            Some(text) => (
+                format!(" aria-describedby=\"help-{ident}\""),
+                format!(
+                    "\n      <small id=\"help-{ident}\" class=\"help\"><bails:message key=\"{ident}-help\">{}</bails:message></small>",
+                    escaped(&text)
+                ),
+            ),
+            None => (String::new(), String::new()),
+        };
+        let named = format!("bails:id=\"{ident}\"");
+        if f.only_shown() {
+            let _ = writeln!(
+                html,
+                "    <div class=\"field\"><span>{label}</span>\n      <output {named}></output>{help}</div>"
+            );
+            continue;
+        }
         let line = match f.edit {
             _ if f.refers.is_some() => {
                 format!(
@@ -3460,7 +3774,8 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
             }
         };
         let class = if f.edit == Edit::Json { "field wide" } else { "field" };
-        let _ = writeln!(html, "    <div class=\"{class}\">{line}</div>");
+        let line = line.replacen(&named, &format!("{named}{described}"), 1);
+        let _ = writeln!(html, "    <div class=\"{class}\">{line}{help}</div>");
     }
     html.push_str("  </div>\n</div>\n");
     if scoped.is_none() {
@@ -3472,17 +3787,66 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
     html
 }
 
-fn table_ftl(page: &Page<'_>) -> String {
+/// The most characters of a comment of the database that a page shows.
+const MAX_HELP: usize = 300;
+
+/// `comment` as a page shows it, on one line and cut, unless it says nothing.
+fn help(comment: &str) -> Option<String> {
+    let mut text = one_line(comment);
+    if let Some((end, _)) = text.char_indices().nth(MAX_HELP) {
+        text.truncate(end);
+        text.push('…');
+    }
+    (!text.is_empty()).then_some(text)
+}
+
+/// What the head of a file of texts in `language` adds: those of the database's names are English, or whatever the
+/// names are.
+fn to_translate(language: &str) -> &'static str {
+    if language == LANGUAGES[0] { "" } else { ", to translate" }
+}
+
+/// The key of the caption of `schema` in the menu.
+fn schema_key(schema: &SchemaPlan) -> String {
+    format!("schema-{}", schema.module)
+}
+
+/// The captions of the menu and the home page in `language`, copies of the first one's.
+fn menu_ftl(schemas: &[(&SchemaPlan, Vec<Page<'_>>)], language: &str) -> String {
     let mut ftl = format!(
-        "# The texts of the page of the table {}.\n\npage-title = {}\n",
+        "# The captions of the menu and the home page: the schemas, and their tables{}.\n",
+        to_translate(language)
+    );
+    for (schema, pages) in schemas.iter().filter(|(_, pages)| !pages.is_empty()) {
+        let _ = writeln!(ftl, "\n{} = {}", schema_key(schema), fluent(&schema.schema));
+        for page in pages {
+            let _ = writeln!(ftl, "{} = {}", page.menu_key(), fluent(&caption(&page.relation.name)));
+        }
+    }
+    ftl
+}
+
+/// The texts of the page of `page` in `language`, copies of the first one's.
+fn table_ftl(page: &Page<'_>, language: &str) -> String {
+    let mut ftl = format!(
+        "# The texts of the page of the table {}{}.\n\npage-title = {}\n",
         one_line(&page.relation.name),
+        to_translate(language),
         fluent(&caption(&page.relation.name))
     );
+    if let Some(text) = page.relation.comment.as_deref().and_then(help) {
+        let _ = writeln!(ftl, "page-comment = {}", fluent(&text));
+    }
+    let in_form: HashSet<&str> = page.in_form().map(|f| f.ident).collect();
     for f in &page.fields {
         let _ = writeln!(ftl, "{} = {}", f.ident, fluent(&caption(&f.column.name)));
         // What a message about the field calls it.
         if page.edited().any(|edited| edited.ident == f.ident) {
             let _ = writeln!(ftl, "{0}-label = {{ {0} }}", f.ident);
+        }
+        let text = f.column.comment.as_deref().and_then(help);
+        if let Some(text) = text.filter(|_| in_form.contains(f.ident)) {
+            let _ = writeln!(ftl, "{}-help = {}", f.ident, fluent(&text));
         }
     }
     for detail in &page.details {
@@ -3601,6 +3965,7 @@ mod tests {
                     ],
                 ),
             ],
+            domains: Vec::new(),
             enums: vec![EnumType {
                 schema: "public".to_owned(),
                 name: "item_kind".to_owned(),
@@ -3673,6 +4038,7 @@ mod tests {
                     )
                 },
             ],
+            domains: Vec::new(),
             enums: Vec::new(),
         };
         let options = WriteOptions {
@@ -3812,6 +4178,7 @@ mod tests {
             engine: Engine::MySql,
             schemas: vec!["public".to_owned()],
             relations: vec![relation("task", RelationKind::Table, &["id"], columns)],
+            domains: Vec::new(),
             enums: Vec::new(),
         };
         let options = WriteOptions {
@@ -3863,6 +4230,7 @@ mod tests {
                     vec![column("id", "int4", TypeKind::Base, true)],
                 ),
             ],
+            domains: Vec::new(),
             enums: vec![EnumType {
                 schema: "public".to_owned(),
                 name: bidi.to_owned(),
@@ -3948,10 +4316,19 @@ mod tests {
                 "src/shown.rs",
                 "src/sign_in.html",
                 "src/sign_in.rs",
+                "src/views.rs",
                 "texts/de.ftl",
                 "texts/de/audit.ftl",
+                "texts/de/menu.ftl",
+                "texts/de/public-item.ftl",
+                "texts/de/public-item_2.ftl",
+                "texts/de/public-item_list.ftl",
+                "texts/de/public-tag.ftl",
+                "texts/de/public-token.ftl",
+                "texts/de/sales-tag.ftl",
                 "texts/en.ftl",
                 "texts/en/audit.ftl",
+                "texts/en/menu.ftl",
                 "texts/en/public-item.ftl",
                 "texts/en/public-item_2.ftl",
                 "texts/en/public-item_list.ftl",
@@ -3960,8 +4337,22 @@ mod tests {
                 "texts/en/sales-tag.ftl",
                 "texts/es.ftl",
                 "texts/es/audit.ftl",
+                "texts/es/menu.ftl",
+                "texts/es/public-item.ftl",
+                "texts/es/public-item_2.ftl",
+                "texts/es/public-item_list.ftl",
+                "texts/es/public-tag.ftl",
+                "texts/es/public-token.ftl",
+                "texts/es/sales-tag.ftl",
                 "texts/fr.ftl",
                 "texts/fr/audit.ftl",
+                "texts/fr/menu.ftl",
+                "texts/fr/public-item.ftl",
+                "texts/fr/public-item_2.ftl",
+                "texts/fr/public-item_list.ftl",
+                "texts/fr/public-tag.ftl",
+                "texts/fr/public-token.ftl",
+                "texts/fr/sales-tag.ftl",
             ]
         );
         let notes: Vec<String> = project
@@ -4039,6 +4430,41 @@ mod tests {
         assert!(
             sales.contains("Table::new(\"\\\"Sales\\\".tag\")"),
             "a table of a later schema is qualified"
+        );
+    }
+
+    #[test]
+    fn a_list_is_grouped_by_its_columns_of_few_values_and_its_dates_and_sums_its_amounts_alone() {
+        let mut database = database();
+        let numbers = ["price_list_id", "pin_code", "secret", "build_year", "rank", "weight"];
+        let numbers = numbers.map(|name| column(name, "int4", TypeKind::Base, false));
+        database.relations[0].columns.extend(numbers);
+        let options = WriteOptions {
+            crates: None,
+            ..WriteOptions::default()
+        };
+        let project = write(&database, &plan(&database), &options);
+        let item = &project.files["src/public/item.rs"];
+        assert!(
+            item.contains(
+                "    antilia_widgets::crud::Charting::new()
+        .by(\"kind\", \"kind\")
+        .by(\"active\", \"active\")
+        .by(\"checked\", \"checked\")
+        .by_date(\"added\", \"added\")
+        .by_date(\"seen\", \"seen\")
+        .number(\"price\", \"price\")
+        .number(\"weight\", \"weight\")
+}
+"
+            ),
+            "{item}"
+        );
+        assert!(item.contains(".grouped(charting(), |page: &Loaded<State, Shown>| &page.data().groups)"));
+        assert!(project.files["src/public/item_list.rs"].contains("groups: state.crud.groups(&RECORDS, cx).await?"));
+        assert!(
+            !project.files["src/public/tag.rs"].contains("roups"),
+            "no column groups it"
         );
     }
 
@@ -4133,6 +4559,29 @@ mod tests {
                 .iter()
                 .any(|n| n.column.as_deref() == Some("api_key") && n.message.contains("secret"))
         );
+    }
+
+    #[test]
+    fn a_project_without_saved_views_has_nothing_of_them() {
+        let database = database();
+        let of = |views, crates| {
+            let options = WriteOptions {
+                views,
+                crates,
+                ..WriteOptions::default()
+            };
+            write(&database, &plan(&database), &options)
+        };
+        for crates in [None, Some(BTreeMap::new())] {
+            let with = of(true, crates.clone());
+            assert!(with.files["src/main.rs"].contains("admin::views::create(&pool)"));
+            assert!(with.files.values().any(|text| text.contains(".views(")));
+            let without = of(false, crates);
+            assert!(without.files.keys().all(|path| !path.ends_with("views.rs")));
+            for (path, text) in &without.files {
+                assert!(!text.contains("views::") && !text.contains("views,"), "{path}: {text}");
+            }
+        }
     }
 
     #[test]

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{Database, Relation};
 use crate::names::{Scope, camel_case, snake_case};
-use crate::types::{Mapping, map};
+use crate::types::{Mapping, map, shown};
 
 /// The generated project's layout.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,8 +62,15 @@ pub struct FieldPlan {
     pub column: String,
     /// The field's name.
     pub ident: String,
-    /// How it is read and written, or why it has no field yet and is left out of the record.
+    /// How it is read and written, or only shown, or why it is left out of the record.
     pub mapping: Result<Mapping, String>,
+}
+
+impl FieldPlan {
+    /// Whether a value of it is written: its type has a field.
+    fn is_field(&self) -> bool {
+        self.mapping.as_ref().is_ok_and(|mapping| mapping.shown.is_none())
+    }
 }
 
 /// Something the generator left out or made read-only, and why.
@@ -95,10 +102,19 @@ const ROOT_MODULES: &[&str] = &[
     "shown",
     "access",
     "sign_in",
+    "views",
 ];
 
 /// The table of the generated application's audit log, which it creates: not one of the database's own.
 pub const AUDIT_LOG: &str = "bails_audit";
+
+/// The table of the views users of the generated application save of its lists, which it creates.
+pub const SAVED_VIEWS: &str = "bails_view";
+
+/// Whether `relation` is a table the generated application creates for itself.
+pub fn is_own(relation: &Relation) -> bool {
+    [AUDIT_LOG, SAVED_VIEWS].contains(&relation.name.as_str())
+}
 
 /// The names of the generator's own items and imports in a table's module, and of the prelude, which records and enums
 /// do not take.
@@ -198,7 +214,7 @@ pub fn plan(database: &Database) -> Plan {
             let relations = database
                 .relations
                 .iter()
-                .filter(|r| &r.schema == schema && r.name != AUDIT_LOG)
+                .filter(|r| &r.schema == schema && !is_own(r))
                 .map(|r| relation_plan(r, database, modules.claim(snake_case(&r.name)), &mut types, &mut notes))
                 .collect();
             SchemaPlan {
@@ -230,10 +246,16 @@ fn relation_plan(
         .columns
         .iter()
         .map(|c| {
-            let mapping = map(&c.data_type, database);
-            if let Err(why) = &mapping {
-                notes.push(note(Some(&c.name), format!("left out: {why}")));
-            }
+            let mapping = map(&c.data_type, database).or_else(|why| {
+                let shown = shown(&c.data_type);
+                let how = if shown.is_some() {
+                    "shown, not written"
+                } else {
+                    "left out"
+                };
+                notes.push(note(Some(&c.name), format!("{how}: {why}")));
+                shown.ok_or(why)
+            });
             FieldPlan {
                 column: c.name.clone(),
                 ident: idents.claim(snake_case(&c.name)),
@@ -244,7 +266,7 @@ fn relation_plan(
     let unmapped_key = relation.primary_key.as_ref().and_then(|key| {
         key.columns
             .iter()
-            .find(|k| fields.iter().any(|f| &&f.column == k && f.mapping.is_err()))
+            .find(|k| fields.iter().any(|f| &&f.column == k && !f.is_field()))
     });
     let read_only = if !relation.kind.is_table() {
         Some("a view".to_owned())
@@ -353,6 +375,7 @@ mod tests {
                     vec![column("title", "text", TypeKind::Base)],
                 ),
             ],
+            domains: Vec::new(),
             enums: vec![EnumType {
                 schema: "public".to_owned(),
                 name: "mpaa_rating".to_owned(),
@@ -413,7 +436,7 @@ mod tests {
                 Some(RustType::Text),
                 Some(RustType::Text),
                 Some(RustType::Enum("public".to_owned(), "mpaa_rating".to_owned())),
-                None,
+                Some(RustType::Text),
                 Some(RustType::Decimal)
             ]
         );
@@ -441,7 +464,11 @@ mod tests {
         assert_eq!(
             notes,
             [
-                ("film", Some("features"), "left out: arrays (text[]) have no field yet"),
+                (
+                    "film",
+                    Some("features"),
+                    "shown, not written: arrays (text[]) have no field yet"
+                ),
                 ("Film", None, "listed read-only: it has no primary key"),
                 ("tagged", Some("tags"), "left out: tsvector has no field yet"),
                 ("tagged", None, "listed read-only: its key column tags has no field"),
@@ -450,18 +477,23 @@ mod tests {
     }
 
     #[test]
-    fn it_leaves_out_the_audit_log_of_the_application_it_wrote() {
+    fn it_leaves_out_the_tables_of_the_application_it_wrote() {
         let mut database = database();
-        database.relations.push(relation(
-            AUDIT_LOG,
-            RelationKind::Table,
-            Some("id"),
-            vec![column("id", "int8", TypeKind::Base)],
-        ));
+        for own in [AUDIT_LOG, SAVED_VIEWS] {
+            database.relations.push(relation(
+                own,
+                RelationKind::Table,
+                Some("id"),
+                vec![column("id", "int8", TypeKind::Base)],
+            ));
+        }
         let plan = plan(&database);
         assert!(
-            plan.schemas[0].relations.iter().all(|r| r.name != AUDIT_LOG),
-            "the log is the application's"
+            plan.schemas[0]
+                .relations
+                .iter()
+                .all(|r| ![AUDIT_LOG, SAVED_VIEWS].contains(&r.name.as_str())),
+            "they are the application's"
         );
     }
 }

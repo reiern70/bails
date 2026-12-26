@@ -153,6 +153,7 @@ async fn read(connection: &mut MySqlConnection, schemas: &[String]) -> Result<Da
         schemas,
         relations: relations.all,
         enums,
+        domains: Vec::new(),
     })
 }
 
@@ -534,10 +535,10 @@ async fn read_checks(
         .fetch_one(&mut *connection)
         .await?;
     // MariaDB names a check once in a table, and MySQL once in a schema.
-    let same_table = if version.to_ascii_lowercase().contains("mariadb") {
-        "and c.table_name = t.table_name"
+    let (same_table, enforced) = if version.to_ascii_lowercase().contains("mariadb") {
+        ("and c.table_name = t.table_name", "")
     } else {
-        ""
+        ("", "and t.enforced = 'YES'")
     };
     let found: Vec<[Option<String>; 4]> = rows(
         connection,
@@ -545,7 +546,7 @@ async fn read_checks(
             "select {} from information_schema.table_constraints t \
              join information_schema.check_constraints c on c.constraint_schema = t.constraint_schema \
              and c.constraint_name = t.constraint_name {same_table} \
-             where t.table_schema in ({{schemas}}) and t.constraint_type = 'CHECK'",
+             where t.table_schema in ({{schemas}}) and t.constraint_type = 'CHECK' {enforced}",
             texts(&["t.table_schema", "t.table_name", "t.constraint_name", "c.check_clause"])
         ),
         schemas,

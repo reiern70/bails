@@ -157,6 +157,25 @@ h2 {
 	font-weight: 600;
 }
 
+/* What the database says of a table, and of a column. */
+.admin-comment,
+.field > .help {
+	opacity: 0.75;
+}
+
+.field > .help {
+	display: block;
+	margin-top: 0.2em;
+	overflow-wrap: anywhere;
+}
+
+/* A value only shown, of a type without a field. */
+.field > output {
+	max-height: 8rem;
+	overflow: auto;
+	overflow-wrap: anywhere;
+}
+
 .field label > :is(.antilia-input, .antilia-textarea) {
 	margin-top: 0.2em;
 }

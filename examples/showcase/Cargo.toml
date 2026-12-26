@@ -19,6 +19,7 @@ bails.workspace = true
 antilia-widgets = { workspace = true, features = ["languagetool"] }
 bails-sqlx = { path = "../../crates/bails-sqlx", features = ["sqlite"] }
 chrono.workspace = true
+chrono-tz.workspace = true
 flate2.workspace = true
 frameworks.workspace = true
 futures-util.workspace = true

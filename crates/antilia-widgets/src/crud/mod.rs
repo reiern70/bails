@@ -234,7 +234,8 @@ use bails::configure::{self, Configure};
 #[cfg(doc)]
 use bails::data::CrudProvider;
 use bails::data::{
-    Constraint, DataProvider, Faceted, Filters, Identifiable, Master, Reference, Saved, Searched, Versioned, Written,
+    Constraint, DataProvider, Faceted, Filters, GroupedProvider, Groups, Identifiable, Master, Reference, Saved,
+    Searched, Versioned, Written,
 };
 use bails::form::{
     FeedbackPanel, Field, FormHandler, FormLimits, FormPart, FormRules, FormSubmitter, Level, SentTwice, Submitter,
@@ -911,6 +912,30 @@ impl<R, F> CrudState<R, F> {
         }
     }
 
+    /// Reads the groups of a detail panel's chart or groups of rows, as [`groups`](Self::groups) does another's, of the
+    /// records of the master `key` [`detail_rows`](Self::detail_rows) lists; none without a master.
+    pub async fn detail_groups<P, M>(
+        &self,
+        records: &P,
+        master: &M,
+        key: Option<&<M::Row as Keyed>::Key>,
+        cx: &PageContext<'_>,
+    ) -> Result<Groups>
+    where
+        P: GroupedProvider<Filter = F>,
+        F: Send + Sync,
+        M: DataProvider<Row: Identifiable>,
+    {
+        let master = match key {
+            Some(key) if self.shows_chart() || self.shows_groups() => Master::check(master, key, cx).await?,
+            _ => None,
+        };
+        match master {
+            Some(master) => self.groups(records, &master.context(cx)).await,
+            None => Ok(Groups::default()),
+        }
+    }
+
     /// Opens the dialog on the record of `records` whose id is `id`, as a row's «Edit» does, from the page's
     /// [`init`](bails::Page::init) or [`load`](bails::DataPage::load), as for the page a link to a record shows
     /// ([`Crud::link_to`], #888): `false`, the dialog closed, when `records` give the user no such record.
@@ -1316,6 +1341,7 @@ where
             let mut filter = crud.table.filter().clone();
             filter.set(&by, Some(criterion.clone()));
             crud.table.set_filter(filter);
+            crud.faceting.choose(&by, &criterion);
             crud.filtering
                 .insert(by, filters::draft_of(&criterion, label.as_deref()));
             crud.charted.shown = charts::Shown::Table;

@@ -259,6 +259,8 @@
 //! | `out-of-range` | `$min`, `$max` | Name must be between 1 and 9. |
 //! | `not-more-than`, `not-less-than` | `$min`, `$max` | Name must be more than 0. |
 //! | `off-step` | `$step`, `$min` | Name must go in steps of 5 from 1. |
+//! | `not-one-of` | `$values` | Name must be one of these: open, closed. |
+//! | `too-many-digits` | `$whole`, `$decimals` | Name takes at most 2 digits before the decimal point and 2 after it. |
 //! | `no-match` | `$pattern` | Name is not in the expected form. |
 //! | `not-an-email` | | Name must be an email address, such as `name@example.com`. |
 //! | `not-a-url` | `$schemes` | Name must be a web address, such as `https://example.com`. |
@@ -392,12 +394,14 @@ pub use rules::{Constrained, Constraint, FormRules, Rules};
 pub use text_choices::{ChoiceKey, TextChoices};
 pub(crate) use unshown::{Told, note_shown, warn_unshown};
 pub use uploaded::UploadedFile;
+#[cfg(feature = "decimal")]
+pub use validate::Digits;
 pub(crate) use validate::Later;
 #[cfg(feature = "regex")]
 pub use validate::Pattern;
 pub use validate::{
-    Awaiting, CardNetwork, Checked, Checks, Count, CreditCard, Email, Equal, EqualValue, FormTextsExt, Length, Range,
-    StepRange, Steps, Unchecked, Url, ValidationError, Validator, form_text_languages, validate_changing,
+    Awaiting, CardNetwork, Checked, Checks, Count, CreditCard, Email, Equal, EqualValue, FormTextsExt, Length, OneOf,
+    Range, StepRange, Steps, Unchecked, Url, ValidationError, Validator, form_text_languages, validate_changing,
     validate_within,
 };
 

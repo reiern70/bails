@@ -26,6 +26,8 @@ pub struct State {
 pub struct Shown {
     /// The records of the page of the list shown.
     pub rows: TableData<Language>,
+    /// The groups of the panel's chart, or of its rows, while it shows them.
+    pub groups: bails::data::Groups,
 }
 
 /// What the address of the page asks: the record it opens, if any, by its key as text.
@@ -64,6 +66,7 @@ impl DataPage for Page {
     async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {
         Ok(Shown {
             rows: state.crud.rows(&RECORDS, PER_PAGE, cx).await?,
+            groups: state.crud.groups(&RECORDS, cx).await?,
         })
     }
 
@@ -75,6 +78,7 @@ impl DataPage for Page {
         let rows = state.crud.rows_for_event(&RECORDS, PER_PAGE, "crud", target, cx).await?;
         Ok(rows.map(|rows| Shown {
             rows,
+            groups: bails::data::Groups::default(),
         }))
     }
 
@@ -86,6 +90,7 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .permits(|write| shop_admin_shared::access::permits("public.language", write))
+            .views(shop_admin_shared::views::of("/public/language", "public.language"))
             .row_action("public-film-language_id", antilia_widgets::font_awesome::LIST, |_, record: &Language, cx| {
                 if let Some(key) = record.id() {
                     shop_admin_shared::pages::open("/public/film/language_id", &key, cx);
@@ -101,6 +106,8 @@ impl DataPage for Page {
             .filter(ColumnFilter::text("name", "name"))
             .filter(ColumnFilter::dates("last_update", "last_update"))
             .collapsible_filters()
+            .chart(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
+            .grouped(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
                     language_id: Column::new(fields!(Language: language_id))
@@ -119,11 +126,19 @@ impl DataPage for Page {
                         .movable(),
                 }),
                 form: Container::new(view::crud::Form {
-                    name: bails::TextField::new(lens!(Language => name)).required().drawn_as_field(),
+                    name: bails::TextField::new(lens!(Language => name)).required()
+                        .validator(bails::form::Length::max(20))
+                        .drawn_as_field(),
                     last_update: antilia_widgets::ZonedDatePicker::new(lens!(Language => last_update), |_: &Language| shop_admin_shared::zone()).required(),
                 }),
             })
             .describe(label),
         })
     }
+}
+
+/// The columns the chart and the groups group the rows by, and the amounts they sum and average.
+fn charting() -> antilia_widgets::crud::Charting {
+    antilia_widgets::crud::Charting::new()
+        .by_date("last_update", "last_update")
 }

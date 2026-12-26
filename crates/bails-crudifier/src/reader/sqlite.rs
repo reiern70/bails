@@ -101,6 +101,7 @@ async fn read(connection: &mut SqliteConnection, schema: String) -> Result<Datab
         schemas: vec![schema],
         relations,
         enums: Vec::new(),
+        domains: Vec::new(),
     })
 }
 

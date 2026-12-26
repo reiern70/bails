@@ -1,6 +1,7 @@
 #!/bin/sh
 # Loads each sample into its seed, <sample>_seed, which reset.sh copies; PostgreSQL's image runs it at its first start.
-# The role `demo`, the applications', reads and writes the rows and creates the audit log, and owns nothing else.
+# The role `demo`, the applications', reads and writes the rows and creates the audit log and the table of the
+# saved views, and owns nothing else.
 set -eu
 
 run() {

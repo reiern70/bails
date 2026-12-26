@@ -222,6 +222,14 @@ pub trait RecordsDialect: Dialect {
         format!("CAST({expression} AS DOUBLE PRECISION)")
     }
 
+    /// The value of `column` that a record only shows `shown`: a text, or for [`ShownAs::Size`] a `BIGINT`.
+    fn shown(column: &str, shown: ShownAs) -> String {
+        match shown {
+            ShownAs::Size => Self::whole(&format!("OCTET_LENGTH({column})")),
+            ShownAs::Text | ShownAs::Bits | ShownAs::Geometry => Self::text(column),
+        }
+    }
+
     /// The time now as an audit log keeps it, a text.
     fn now() -> String {
         Self::text("CURRENT_TIMESTAMP")
@@ -320,6 +328,16 @@ impl RecordsDialect for crate::Sqlite {
     /// The digits of a blob, which any column may hold and may be no text.
     fn text(expression: &str) -> String {
         format!("CASE typeof({expression}) WHEN 'blob' THEN hex({expression}) ELSE CAST({expression} AS TEXT) END")
+    }
+
+    fn shown(column: &str, shown: ShownAs) -> String {
+        match shown {
+            ShownAs::Size => format!("LENGTH(CAST({column} AS BLOB))"),
+            // Of a long blob, no more digits than are read.
+            _ => format!(
+                "CASE typeof({column}) WHEN 'blob' THEN hex(SUBSTR({column}, 1, {MAX_SHOWN})) ELSE CAST({column} AS TEXT) END"
+            ),
+        }
     }
 
     /// With its offset, as PostgreSQL writes it.
@@ -452,6 +470,15 @@ impl RecordsDialect for crate::MySql {
 
     fn text(expression: &str) -> String {
         format!("CAST({expression} AS CHAR)")
+    }
+
+    fn shown(column: &str, shown: ShownAs) -> String {
+        match shown {
+            ShownAs::Text => Self::text(column),
+            ShownAs::Size => Self::whole(&format!("OCTET_LENGTH({column})")),
+            ShownAs::Bits => format!("BIN({column})"),
+            ShownAs::Geometry => format!("ST_ASTEXT({column})"),
+        }
     }
 
     fn whole(expression: &str) -> String {
@@ -656,6 +683,33 @@ impl Filtered {
     }
 }
 
+/// How a column whose type a record has no value of is read, for [`Table::shown`] (#1764).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShownAs {
+    /// As its text, as an array or a range of PostgreSQL.
+    Text,
+    /// How many bytes it has, as a `bytea` or a `blob`.
+    Size,
+    /// The digits of its bits, as a `bit(8)` of MySQL; elsewhere its text.
+    Bits,
+    /// The text of a geometry of MySQL, `POINT(1 2)`; elsewhere its text.
+    Geometry,
+}
+
+/// How many characters of a text only shown are read, one more than [`cut`] keeps.
+const MAX_SHOWN: usize = 501;
+
+/// The `text` of a column only [shown](Table::shown), its first 500 characters and `…` when it has more.
+pub fn cut(text: Option<String>) -> Option<String> {
+    text.map(|mut text| {
+        if let Some((end, _)) = text.char_indices().nth(MAX_SHOWN - 1) {
+            text.truncate(end);
+            text.push('…');
+        }
+        text
+    })
+}
+
 /// The table of [`SqlCrud`]: its name and its columns, each a name of the application's code, checked to be
 /// letters, digits and underscores, starting with a letter or an underscore, or a quoted name, as `"Order"`, with
 /// each `"` inside written twice, written as given. The table's name may follow its schema's and a dot, as
@@ -674,6 +728,7 @@ pub struct Table {
     counted: Vec<(&'static str, Counted)>,
     constraints: Vec<(Constraint, &'static str, Vec<&'static str>)>,
     fields: Vec<(&'static str, &'static str)>,
+    shown: Vec<(&'static str, ShownAs, &'static str)>,
 }
 
 impl Table {
@@ -698,6 +753,7 @@ impl Table {
             counted: Vec::new(),
             constraints: Vec::new(),
             fields: Vec::new(),
+            shown: Vec::new(),
         }
     }
 
@@ -801,6 +857,14 @@ impl Table {
         self
     }
 
+    /// The same table, whose records read `column`, of a type they have no value of, as `shown` says, by the name
+    /// `read_as`, and never write it (#1764): a text of 501 characters at most, which [`cut`] cuts, or the number of its
+    /// bytes, an `i64`.
+    pub fn shown(mut self, column: &'static str, shown: ShownAs, read_as: &'static str) -> Self {
+        self.shown.push((column_name(column), shown, column_name(read_as)));
+        self
+    }
+
     /// Why the database refused a write by the constraint of the kind `constraint` that `broken` tells of, and whether
     /// that is its key: another record has it.
     fn refusal(&self, constraint: Constraint, broken: Broken) -> (Refusal, bool) {
@@ -880,9 +944,16 @@ impl Table {
     }
 
     /// The labels of the references, each a subquery named as it is read, or no text where the request of `cx` may
-    /// not read it.
+    /// not read it; and the columns only shown.
     fn labels<D: RecordsDialect>(&self, cx: &PageContext<'_>) -> impl Iterator<Item = String> {
-        self.joins.iter().enumerate().map(|(n, join)| {
+        let shown = self.shown.iter().map(|&(column, shown, read_as)| {
+            let value = D::shown(column, shown);
+            match shown {
+                ShownAs::Size => format!("{value} AS {read_as}"),
+                _ => format!("SUBSTR({value}, 1, {MAX_SHOWN}) AS {read_as}"),
+            }
+        });
+        let labels = self.joins.iter().enumerate().map(|(n, join)| {
             let Join {
                 column,
                 table,
@@ -898,7 +969,8 @@ impl Table {
                 "(SELECT {JOINED}{n}.{label} FROM {table} AS {JOINED}{n} WHERE {JOINED}{n}.{key} = {}.{column}) AS {read_as}",
                 self.name
             )
-        })
+        });
+        labels.chain(shown)
     }
 
     /// The conditions that the key's columns hold the values bound next.
@@ -2320,114 +2392,134 @@ where
     /// a column it filters as a [`Filtered::Number`], and sums such columns. Another key, a period of a column not of
     /// dates, or none of one of dates, is a bad request.
     async fn groups(&self, filter: &Filters, grouping: &Grouping, cx: &PageContext<'_>) -> Result<Groups> {
-        let table = &self.table;
-        let refused = |message: String| Error::new(ErrorKind::BadRequest, message);
-        let Some(&(_, column, kind)) = table.filters.iter().find(|(key, ..)| *key == grouping.by()) else {
-            return Err(refused(format!("the records are not grouped by {:?}", grouping.by())));
-        };
-        let period = grouping.by_period();
-        if kind.dates() != period.is_some() {
-            return Err(refused(format!(
-                "{:?} is grouped by {}",
-                grouping.by(),
-                if kind.dates() { "a period" } else { "its values" }
-            )));
-        }
-        let number = |key: &str| match table.filters.iter().find(|(other, ..)| *other == key) {
-            Some(&(_, column, Filtered::Number)) => Ok(column),
-            _ => Err(refused(format!("the records are not measured by {key:?}"))),
-        };
-        let measured = grouping.measured().key().map(number).transpose()?;
-        let mut sums = String::new();
-        for (n, key) in grouping.sums().iter().enumerate() {
-            let summed = number(key)?;
-            let sum = D::fraction(&format!("SUM({})", D::fraction(summed)));
-            let _ = write!(sums, ", {sum} AS {GROUP_SUM}{n}");
-        }
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
         conditions.extend(self.filtered(filter, &mut values)?);
-        let name = table.name;
-        let (grouped, label) = match period {
-            Some(period) => {
-                conditions.push(format!("{column} IS NOT NULL"));
-                let grouped = D::period(&table.dated::<D>(column), period);
-                (grouped, "NULL".to_owned())
-            }
-            None => {
-                let label = match table
-                    .joins
-                    .iter()
-                    .find(|join| join.column == column && join.is_read(cx))
-                {
-                    Some(join) => format!(
-                        "(SELECT {JOINED}g.{} FROM {} AS {JOINED}g WHERE {JOINED}g.{} = {name}.{column})",
-                        join.label, join.table, join.key
-                    ),
-                    None => "NULL".to_owned(),
-                };
-                (format!("{name}.{column}"), label)
-            }
-        };
-        let total = match (grouping.measured(), measured) {
-            (Measure::Sum(_), Some(measured)) => D::fraction(&format!("SUM({})", D::fraction(measured))),
-            (Measure::Average(_), Some(measured)) => D::fraction(&format!("AVG({})", D::fraction(measured))),
-            _ => D::fraction("NULL"),
-        };
-        let order = match (period, grouping.measured()) {
-            (Some(_), _) => format!("{grouped} DESC"),
-            (None, Measure::Count) => format!("COUNT(*) DESC, {grouped} ASC"),
-            (None, _) => format!("COALESCE({total}, 0) DESC, {grouped} ASC"),
-        };
-        let most = grouping.most_groups();
-        values.add(i64::from(most) + 1);
-        let sql = statement::<D>(&format!(
-            "SELECT {} AS {GROUP}, {label} AS {GROUP_LABEL}, COUNT(*) AS {GROUP_COUNT}, \
-             {total} AS {GROUP_TOTAL}{sums} FROM {name}{} GROUP BY {grouped} ORDER BY {order} LIMIT ?",
-            // A period is a text already, and MySQL takes it as grouped by only as it is.
-            if period.is_some() {
-                grouped.clone()
-            } else {
-                D::text(&grouped)
-            },
-            where_clause(&conditions)
-        ));
-        let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
-            .await
-            .map_err(failed)?;
-        let mut groups = Vec::with_capacity(rows.len());
-        for row in &rows {
-            let value = D::Database::text(row, GROUP).map_err(failed)?;
-            let value = match (kind, value) {
-                (Filtered::YesNo, Some(value)) => Some(yes(&value).to_string()),
-                (_, value) => value,
-            };
-            let criterion = value.as_deref().and_then(|value| match (kind, period) {
-                (_, Some(period)) => period.criterion(value),
-                (Filtered::YesNo, None) => Some(Criterion::Is(value == "true")),
-                (Filtered::Reference, None) => Some(Criterion::refers(value)),
-                (Filtered::Number, None) => Number::parse(value).map(|n| Criterion::Between(Some(n), Some(n))),
-                (_, None) => Some(Criterion::any_of([value])),
-            });
-            groups.push(Group {
-                value,
-                label: D::Database::text(row, GROUP_LABEL).map_err(failed)?,
-                count: u64::try_from(D::Database::number(row, GROUP_COUNT).map_err(failed)?).unwrap_or(0),
-                total: D::Database::fraction(row, GROUP_TOTAL).map_err(failed)?,
-                sums: (0..grouping.sums().len())
-                    .map(|n| D::Database::fraction(row, &format!("{GROUP_SUM}{n}")))
-                    .collect::<sqlx::Result<_>>()
-                    .map_err(failed)?,
-                criterion,
-            });
-        }
-        let more = groups.len() > usize::try_from(most).unwrap_or(usize::MAX);
-        groups.truncate(usize::try_from(most).unwrap_or(usize::MAX));
-        if period.is_some() {
-            groups.reverse();
-        }
-        Ok(Groups { groups, more })
+        grouped::<D>(&self.pool, &self.table, conditions, values, grouping, cx).await
     }
+}
+
+/// The groups of the rows of `table` that meet `conditions`, whose values are `values`: see the
+/// [`GroupedProvider`] of [`SqlCrud`].
+async fn grouped<'a, D>(
+    pool: &'a Pool<D::Database>,
+    table: &Table,
+    mut conditions: Vec<String>,
+    mut values: Values<'a, D::Database>,
+    grouping: &Grouping,
+    cx: &PageContext<'_>,
+) -> Result<Groups>
+where
+    D: RecordsDialect,
+    D::Database: RecordsSql,
+    i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+{
+    let refused = |message: String| Error::new(ErrorKind::BadRequest, message);
+    let Some(&(_, column, kind)) = table.filters.iter().find(|(key, ..)| *key == grouping.by()) else {
+        return Err(refused(format!("the records are not grouped by {:?}", grouping.by())));
+    };
+    let period = grouping.by_period();
+    if kind.dates() != period.is_some() {
+        return Err(refused(format!(
+            "{:?} is grouped by {}",
+            grouping.by(),
+            if kind.dates() { "a period" } else { "its values" }
+        )));
+    }
+    let number = |key: &str| match table.filters.iter().find(|(other, ..)| *other == key) {
+        Some(&(_, column, Filtered::Number)) => Ok(column),
+        _ => Err(refused(format!("the records are not measured by {key:?}"))),
+    };
+    let measured = grouping.measured().key().map(number).transpose()?;
+    let mut sums = String::new();
+    for (n, key) in grouping.sums().iter().enumerate() {
+        let summed = number(key)?;
+        let sum = D::fraction(&format!("SUM({})", D::fraction(summed)));
+        let _ = write!(sums, ", {sum} AS {GROUP_SUM}{n}");
+    }
+    let name = table.name;
+    let (grouped, label) = match period {
+        Some(period) => {
+            conditions.push(format!("{column} IS NOT NULL"));
+            let grouped = D::period(&table.dated::<D>(column), period);
+            (grouped, "NULL".to_owned())
+        }
+        None => {
+            let label = match table
+                .joins
+                .iter()
+                .find(|join| join.column == column && join.is_read(cx))
+            {
+                Some(join) => format!(
+                    "(SELECT {JOINED}g.{} FROM {} AS {JOINED}g WHERE {JOINED}g.{} = {name}.{column})",
+                    join.label, join.table, join.key
+                ),
+                None => "NULL".to_owned(),
+            };
+            (format!("{name}.{column}"), label)
+        }
+    };
+    let total = match (grouping.measured(), measured) {
+        (Measure::Sum(_), Some(measured)) => D::fraction(&format!("SUM({})", D::fraction(measured))),
+        (Measure::Average(_), Some(measured)) => D::fraction(&format!("AVG({})", D::fraction(measured))),
+        _ => D::fraction("NULL"),
+    };
+    let order = match (period, grouping.measured()) {
+        (Some(_), _) => format!("{grouped} DESC"),
+        (None, Measure::Count) => format!("COUNT(*) DESC, {grouped} ASC"),
+        (None, _) => format!("COALESCE({total}, 0) DESC, {grouped} ASC"),
+    };
+    let most = grouping.most_groups();
+    values.add(i64::from(most) + 1);
+    let sql = statement::<D>(&format!(
+        "SELECT {} AS {GROUP}, {label} AS {GROUP_LABEL}, COUNT(*) AS {GROUP_COUNT}, \
+         {total} AS {GROUP_TOTAL}{sums} FROM {name}{} GROUP BY {grouped} ORDER BY {order} LIMIT ?",
+        // A period is a text already, and MySQL takes it as grouped by only as it is.
+        if period.is_some() {
+            grouped.clone()
+        } else {
+            D::text(&grouped)
+        },
+        where_clause(&conditions)
+    ));
+    let rows = D::Database::fetch_all(pool, sql, values.into_arguments()?)
+        .await
+        .map_err(failed)?;
+    let mut groups = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let value = D::Database::text(row, GROUP).map_err(failed)?;
+        let value = match (kind, value) {
+            (Filtered::YesNo, Some(value)) => Some(yes(&value).to_string()),
+            (_, value) => value,
+        };
+        let criterion = value.as_deref().and_then(|value| match (kind, period) {
+            (_, Some(period)) => period.criterion(value),
+            (Filtered::YesNo, None) => Some(Criterion::Is(value == "true")),
+            (Filtered::Reference, None) => Some(Criterion::refers(value)),
+            (Filtered::Number, None) => Number::parse(value).map(|n| Criterion::Between(Some(n), Some(n))),
+            (_, None) => Some(Criterion::any_of([value])),
+        });
+        groups.push(Group {
+            value,
+            // A `char(n)` is padded.
+            label: D::Database::text(row, GROUP_LABEL)
+                .map_err(failed)?
+                .map(|label| label.trim_end().to_owned()),
+            count: u64::try_from(D::Database::number(row, GROUP_COUNT).map_err(failed)?).unwrap_or(0),
+            total: D::Database::fraction(row, GROUP_TOTAL).map_err(failed)?,
+            sums: (0..grouping.sums().len())
+                .map(|n| D::Database::fraction(row, &format!("{GROUP_SUM}{n}")))
+                .collect::<sqlx::Result<_>>()
+                .map_err(failed)?,
+            criterion,
+        });
+    }
+    let more = groups.len() > usize::try_from(most).unwrap_or(usize::MAX);
+    groups.truncate(usize::try_from(most).unwrap_or(usize::MAX));
+    if period.is_some() {
+        groups.reverse();
+    }
+    Ok(Groups { groups, more })
 }
 
 /// Whether a yes-or-no value read as text is yes: `1` on SQLite and MySQL, or the bit of a `BIT(1)`, `true` on
@@ -2981,6 +3073,13 @@ mod tests {
         assert!(table.takes("rank", &Criterion::Between(None, None)));
         assert!(!table.takes("name", &Criterion::Is(true)));
         assert!(!table.takes("owner", &Criterion::contains("a")));
+    }
+
+    #[test]
+    fn a_text_only_shown_is_cut() {
+        assert_eq!(cut(None), None);
+        assert_eq!(cut(Some("é".repeat(500))), Some("é".repeat(500)));
+        assert_eq!(cut(Some("é".repeat(501))), Some(format!("{}…", "é".repeat(500))));
     }
 
     #[test]

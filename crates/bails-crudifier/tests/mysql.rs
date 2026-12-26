@@ -121,6 +121,7 @@ async fn reads_the_shop(maria: bool) {
         [
             "Note",
             "actor",
+            "badge",
             "coupon",
             "film",
             "film_actor",
@@ -163,6 +164,7 @@ async fn reads_the_shop(maria: bool) {
     assert_eq!(
         checks,
         [
+            ("film_free", &["title".to_owned(), "rental_rate".to_owned()][..]),
             ("film_length", &["length".to_owned()][..]),
             ("film_rate", &["rental_rate".to_owned()][..])
         ]
@@ -206,8 +208,11 @@ async fn reads_the_shop(maria: bool) {
     assert_eq!(
         notes,
         [
-            "film.special_features: left out: set('Trailers','Commentaries') has no field yet",
-            "film.poster: left out: blob has no field yet",
+            "badge.photo: shown, not written: blob has no field yet",
+            "badge.flags: shown, not written: bit(8) has no field yet",
+            "badge.place: shown, not written: point has no field yet",
+            "film.special_features: shown, not written: set('Trailers','Commentaries') has no field yet",
+            "film.poster: shown, not written: blob has no field yet",
             "import_log.: listed read-only: it has no primary key",
         ]
     );

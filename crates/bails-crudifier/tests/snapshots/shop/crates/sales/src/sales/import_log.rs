@@ -25,6 +25,8 @@ pub struct State {
 pub struct Shown {
     /// The rows of the page of the list shown.
     pub rows: TableData<ImportLog>,
+    /// The groups of the panel's chart, or of its rows, while it shows them.
+    pub groups: bails::data::Groups,
 }
 
 /// The page of the table, at `/sales/import_log`.
@@ -42,6 +44,7 @@ impl DataPage for Page {
     async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {
         Ok(Shown {
             rows: state.crud.rows(&RECORDS, PER_PAGE, cx).await?,
+            groups: state.crud.groups(&RECORDS, cx).await?,
         })
     }
 
@@ -51,7 +54,10 @@ impl DataPage for Page {
         cx: &PageContext<'_>,
     ) -> bails::Result<Option<Shown>> {
         let rows = state.crud.rows_for_event(&RECORDS, PER_PAGE, "crud", target, cx).await?;
-        Ok(rows.map(|rows| Shown { rows }))
+        Ok(rows.map(|rows| Shown {
+            rows,
+            groups: bails::data::Groups::default(),
+        }))
     }
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {
@@ -61,6 +67,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .views(shop_admin_shared::views::of("/sales/import_log", "sales.import_log"))
             .json_rows(|rows| rows)
             .table(|table| {
                 table
@@ -70,6 +77,8 @@ impl DataPage for Page {
             .filter(ColumnFilter::text("line", "line"))
             .filter(ColumnFilter::dates("read_at", "read_at"))
             .collapsible_filters()
+            .chart(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
+            .grouped(charting(), |page: &Loaded<State, Shown>| &page.data().groups)
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
                     line: Column::new(fields!(ImportLog: line))
@@ -86,4 +95,10 @@ impl DataPage for Page {
             }),
         })
     }
+}
+
+/// The columns the chart and the groups group the rows by, and the amounts they sum and average.
+fn charting() -> antilia_widgets::crud::Charting {
+    antilia_widgets::crud::Charting::new()
+        .by_date("read_at", "read_at")
 }

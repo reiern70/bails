@@ -14,6 +14,8 @@ pub struct Coupon {
     pub percent: Option<i16>,
     /// The column "access_token".
     pub access_token: Option<String>,
+    /// The column "kind".
+    pub kind: Option<String>,
 }
 
 impl Identifiable for Coupon {
@@ -30,6 +32,7 @@ impl FromRow<'_, PgRow> for Coupon {
             coupon_id: row.try_get("coupon_id")?,
             percent: row.try_get("percent")?,
             access_token: row.try_get("access_token")?,
+            kind: row.try_get("kind")?,
         })
     }
 }
@@ -38,7 +41,8 @@ impl TableRecord<sqlx::Postgres> for Coupon {
     fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Postgres>) {
         values
             .add(self.percent)
-            .add(&self.access_token);
+            .add(&self.access_token)
+            .add(&self.kind);
     }
 }
 
@@ -50,14 +54,18 @@ pub fn records(pool: PgPool) -> Records {
     let table = Table::new("coupon")
         .written_key(["coupon_id"])
         .without_version()
-        .columns(["percent", "access_token"])
+        .columns(["percent", "access_token", "kind"])
         .constraint(bails::data::Constraint::Unique, "coupon_pkey", ["coupon_id"])
-        .searched(["access_token"])
+        .constraint(bails::data::Constraint::Check, "coupon_kind_check", ["kind"])
+        .constraint(bails::data::Constraint::Check, "coupon_percent_check", ["percent"])
+        .searched(["access_token", "kind"])
         .sort("coupon_id", "coupon_id")
         .sort("percent", "percent")
         .sort("access_token", "access_token")
+        .sort("kind", "kind")
         .filter("percent", "percent", Filtered::Number)
-        .filter("access_token", "access_token", Filtered::Text);
+        .filter("access_token", "access_token", Filtered::Text)
+        .filter("kind", "kind", Filtered::Text);
     SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)
 }
 

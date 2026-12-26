@@ -104,6 +104,19 @@ pub fn moment(text: &str) -> String {
         .map_or_else(|_| text.to_owned(), |moment| moment.with_timezone(&Utc).shown())
 }
 
+/// The size of a value of so many `bytes`, as a cell shows it: `512 B`, `1.5 KB`; empty for none.
+pub fn size(bytes: Option<i64>) -> String {
+    let Some(bytes) = bytes else {
+        return String::new();
+    };
+    let units = ["KB", "MB", "GB"];
+    let Some(unit) = (0..units.len()).rev().find(|unit| bytes >= 1024_i64.pow(*unit as u32 + 1)) else {
+        return format!("{bytes} B");
+    };
+    let size = bytes as f64 / 1024_f64.powi(unit as i32 + 1);
+    format!("{} {}", ((size * 10.0).round() / 10.0).shown(), units[unit])
+}
+
 /// A value an export holds as a number, a date or a time, which its JSON is not.
 pub trait Exported {
     /// Its value in the export.

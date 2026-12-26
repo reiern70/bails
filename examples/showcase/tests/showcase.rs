@@ -791,6 +791,53 @@ async fn the_dates_are_told_below_the_form() {
         .assert_contains("<li>12月</li>");
 }
 
+#[tokio::test]
+async fn a_time_alone_is_told_below_the_form_and_refused_out_of_its_range() {
+    let mut tester = dates().await;
+    tester.assert_contains("The shop opens at 9:30\u{202f}AM and closes at 6:00\u{202f}PM;");
+
+    tester.fire_with("form:opens", "change", &[("opens", "08:15")]).await;
+    tester
+        .assert_updated("choices")
+        .assert_contains("The shop opens at 8:15\u{202f}AM and");
+
+    tester.form("form").fill("opens", "06:45").submit_with("send").await;
+    tester
+        .assert_contains("Shop opens must be 7:00\u{202f}AM or later.")
+        .assert_not_contains("Sent: ");
+
+    tester.click("about_open").await;
+    tester
+        .assert_updated("about")
+        .assert_contains("The TimeField takes a time of day alone")
+        .assert_contains("The ZonedDatePicker takes a moment");
+}
+
+#[tokio::test]
+async fn a_moment_is_picked_on_the_clock_of_the_zone_chosen() {
+    let mut tester = dates().await;
+    tester
+        .fire_with("form:call", "change", &[("call", "2030-02-03T09:30")])
+        .await;
+    tester
+        .assert_updated("choices")
+        .assert_contains("the video call, in UTC: Feb 3, 2030, 8:30\u{202f}AM.");
+
+    // The moment stays, on the clock of the other zone.
+    tester
+        .fire_with("form:call_zone", "change", &[("call_zone", "Asia/Tokyo")])
+        .await;
+    tester
+        .assert_updated("form:call")
+        .assert_contains("value=\"2030-02-03T17:30\"")
+        .assert_contains(">Asia/Tokyo</span>");
+
+    tester
+        .fire_with("form:call", "change", &[("call", "2030-02-03T18:00")])
+        .await;
+    tester.assert_contains("the video call, in UTC: Feb 3, 2030, 9:00\u{202f}AM.");
+}
+
 /// A page that fails as its path says.
 struct FailingPage;
 

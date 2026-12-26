@@ -12,7 +12,7 @@ use bails::{
     RenderContext, Result, Template,
 };
 
-use super::charts::{ByName, Charting, GroupsOf, More, Opened, caption};
+use super::charts::{ByName, Charting, GroupsOf, More, Opened, caption, named};
 use super::{CrudState, Within};
 use crate::chart::{keyed_event, shown, unhex};
 use crate::look::{self, Part};
@@ -197,7 +197,7 @@ where
             } else {
                 "<li class=\"antilia-crud-group\">"
             });
-            let name = group.shown().unwrap_or(NONE);
+            let name = named(group);
             match &link {
                 Some((href, url)) => {
                     out.markup("<a class=\"antilia-crud-group-name\"");
@@ -210,12 +210,12 @@ where
                     }
                     out.attribute("aria-expanded", if open { "true" } else { "false" });
                     out.markup(">");
-                    out.text(name);
+                    out.text(&name);
                     out.markup("</a>");
                 }
                 None => {
                     out.markup("<span class=\"antilia-crud-group-name\">");
-                    out.text(name);
+                    out.text(&name);
                     out.markup("</span>");
                 }
             }

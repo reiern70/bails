@@ -103,12 +103,77 @@ pub struct Mapping {
     /// The type the column is cast to in SQL to read it, and from to write it, where the driver knows the column's
     /// own type by no Rust type: `text` for `citext`.
     pub cast: Option<String>,
+    /// How it is shown, if its type has no field: then it is never written, and its Rust type is that of what is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<Shown>,
 }
 
-/// The mapping of a column of type `data_type`, or why it has none yet: such a column is shown read-only.
+/// How a column whose type has no field is shown (#1764).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shown {
+    /// As the text the database writes it as.
+    Text,
+    /// Its size in bytes.
+    Size,
+    /// The digits of its bits.
+    Bits,
+    /// The text of a geometry.
+    Geometry,
+}
+
+impl Shown {
+    /// Its name in `bails_sqlx::records::ShownAs`.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Text => "Text",
+            Self::Size => "Size",
+            Self::Bits => "Bits",
+            Self::Geometry => "Geometry",
+        }
+    }
+}
+
+/// The mapping of a column of type `data_type`, which has no field, to show it, unless it is not worth showing: the
+/// words of a `tsvector` are those of other columns.
+pub fn shown(data_type: &DataType) -> Option<Mapping> {
+    let data_type = data_type.base();
+    let name = data_type.name.as_str();
+    let shown = match data_type.schema.as_str() {
+        "pg_catalog" if name == "tsvector" => return None,
+        "pg_catalog" if name == "bytea" => Shown::Size,
+        MYSQL => match name {
+            "tinyblob" | "blob" | "mediumblob" | "longblob" | "binary" | "varbinary" | "vector" => Shown::Size,
+            "bit" => Shown::Bits,
+            "geometry" | "point" | "linestring" | "polygon" | "multipoint" | "multilinestring" | "multipolygon"
+            | "geometrycollection" | "geomcollection" => Shown::Geometry,
+            _ => Shown::Text,
+        },
+        SQLITE if name.contains("blob") => Shown::Size,
+        _ => Shown::Text,
+    };
+    let rust = if shown == Shown::Size {
+        RustType::I64
+    } else {
+        RustType::Text
+    };
+    Some(Mapping {
+        rust,
+        cast: None,
+        shown: Some(shown),
+    })
+}
+
+/// The mapping of a column of type `data_type`, or why it has none yet: such a column is only [`shown`].
 pub fn map(data_type: &DataType, database: &Database) -> Result<Mapping, String> {
     let data_type = data_type.base();
-    let plain = |rust| Ok(Mapping { rust, cast: None });
+    let plain = |rust| {
+        Ok(Mapping {
+            rust,
+            cast: None,
+            shown: None,
+        })
+    };
     match &data_type.kind {
         TypeKind::Enum => match database.enum_type(&data_type.schema, &data_type.name) {
             Some(e) => plain(RustType::Enum(e.schema.clone(), e.name.clone())),
@@ -136,6 +201,7 @@ pub fn map(data_type: &DataType, database: &Database) -> Result<Mapping, String>
             (_, "citext") => Ok(Mapping {
                 rust: RustType::Text,
                 cast: Some("text".to_owned()),
+                shown: None,
             }),
             (MYSQL, name) => match mysql(name) {
                 Some(rust) => plain(rust),

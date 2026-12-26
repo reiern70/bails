@@ -74,7 +74,7 @@ impl bails::Page for Page {
             schemas: ListView::new(
                 |_: &State| schemas(),
                 |n: usize| view::Schemas {
-                    schema: CollapsiblePanel::new(Expanded(n), move |_: &State| crate::MENU[n].0.to_owned())
+                    schema: CollapsiblePanel::new(Expanded(n), move |_: &State| crate::layout::text(crate::MENU[n].0))
                         .remember()
                         .with_children(view::schemas::Schema {
                             links: ListView::new(
@@ -83,7 +83,7 @@ impl bails::Page for Page {
                                     let (path, caption) = crate::MENU[n].1[m];
                                     view::schemas::schema::Links {
                                         link: Button::new(move |_: &State| {
-                                            ButtonOptions::new(caption).variant(ButtonVariant::Ghost)
+                                            ButtonOptions::new(crate::layout::text(caption)).variant(ButtonVariant::Ghost)
                                         })
                                         .set_attribute("href", Constant(path.to_owned())),
                                     }

@@ -12,6 +12,7 @@ pub const TABLES: &[Table] = &[
         sql: "actor",
         about: "",
         read_only: false,
+        creates: true,
         columns: &[
             Column {
                 name: "actor_id",
@@ -65,6 +66,7 @@ pub const TABLES: &[Table] = &[
         sql: "film",
         about: "A film the shop rents",
         read_only: false,
+        creates: true,
         columns: &[
             Column {
                 name: "film_id",
@@ -173,6 +175,7 @@ pub const TABLES: &[Table] = &[
         sql: "film_actor",
         about: "",
         read_only: false,
+        creates: true,
         columns: &[
             Column {
                 name: "actor_id",
@@ -204,6 +207,7 @@ pub const TABLES: &[Table] = &[
         sql: "film_list",
         about: "",
         read_only: true,
+        creates: false,
         columns: &[
             Column {
                 name: "film_id",
@@ -246,6 +250,7 @@ pub const TABLES: &[Table] = &[
         sql: "language",
         about: "",
         read_only: false,
+        creates: true,
         columns: &[
             Column {
                 name: "language_id",
@@ -288,6 +293,7 @@ pub const TABLES: &[Table] = &[
         sql: "rating_fee",
         about: "",
         read_only: false,
+        creates: true,
         columns: &[
             Column {
                 name: "rating",
@@ -319,6 +325,7 @@ pub const TABLES: &[Table] = &[
         sql: "\"Note\"",
         about: "",
         read_only: false,
+        creates: true,
         columns: &[
             Column {
                 name: "id",
@@ -378,11 +385,44 @@ pub const TABLES: &[Table] = &[
         ],
     },
     Table {
+        tool: "sales_badge",
+        name: "sales.badge",
+        sql: "badge",
+        about: "",
+        read_only: false,
+        creates: false,
+        columns: &[
+            Column {
+                name: "badge_id",
+                sql: "badge_id",
+                cast: "pg_catalog.int4",
+                kind: Kind::Integer,
+                about: "",
+                key: true,
+                filled: true,
+                required: false,
+                written: false,
+            },
+            Column {
+                name: "name",
+                sql: "name",
+                cast: "pg_catalog.text",
+                kind: Kind::Text,
+                about: "",
+                key: false,
+                filled: true,
+                required: true,
+                written: true,
+            },
+        ],
+    },
+    Table {
         tool: "sales_coupon",
         name: "sales.coupon",
         sql: "coupon",
         about: "",
         read_only: false,
+        creates: true,
         columns: &[
             Column {
                 name: "coupon_id",
@@ -406,6 +446,17 @@ pub const TABLES: &[Table] = &[
                 required: true,
                 written: true,
             },
+            Column {
+                name: "kind",
+                sql: "kind",
+                cast: "pg_catalog.varchar",
+                kind: Kind::Text,
+                about: "",
+                key: false,
+                filled: false,
+                required: false,
+                written: true,
+            },
         ],
     },
     Table {
@@ -414,6 +465,7 @@ pub const TABLES: &[Table] = &[
         sql: "import_log",
         about: "",
         read_only: true,
+        creates: false,
         columns: &[
             Column {
                 name: "line",
@@ -445,6 +497,7 @@ pub const TABLES: &[Table] = &[
         sql: "payment",
         about: "",
         read_only: false,
+        creates: true,
         columns: &[
             Column {
                 name: "payment_id",
@@ -498,6 +551,7 @@ pub const TABLES: &[Table] = &[
         sql: "refund",
         about: "",
         read_only: false,
+        creates: true,
         columns: &[
             Column {
                 name: "refund_id",
@@ -540,6 +594,7 @@ pub const TABLES: &[Table] = &[
         sql: "rental",
         about: "",
         read_only: false,
+        creates: true,
         columns: &[
             Column {
                 name: "rental_id",
@@ -593,6 +648,7 @@ pub const TABLES: &[Table] = &[
         sql: "revenue",
         about: "",
         read_only: true,
+        creates: false,
         columns: &[
             Column {
                 name: "month",

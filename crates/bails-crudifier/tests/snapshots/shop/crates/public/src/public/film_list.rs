@@ -51,7 +51,9 @@ impl DataPage for Page {
         cx: &PageContext<'_>,
     ) -> bails::Result<Option<Shown>> {
         let rows = state.crud.rows_for_event(&RECORDS, PER_PAGE, "crud", target, cx).await?;
-        Ok(rows.map(|rows| Shown { rows }))
+        Ok(rows.map(|rows| Shown {
+            rows,
+        }))
     }
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {
@@ -61,6 +63,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .views(shop_admin_shared::views::of("/public/film_list", "public.film_list"))
             .json_rows(|rows| rows)
             .table(|table| {
                 table

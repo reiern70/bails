@@ -86,6 +86,7 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .permits(|write| shop_admin_shared::access::permits("sales.payment", write))
+            .views(shop_admin_shared::views::of("/sales/payment", "sales.payment"))
             .key_fields(["paid_at", "payment_id"])
             .json_rows(|rows| rows)
             .table(|table| {
@@ -125,7 +126,9 @@ impl DataPage for Page {
                 form: Container::new(view::crud::Form {
                     payment_id: bails::TextField::new(lens!(Payment => payment_id)).required().drawn_as_field(),
                     rental_id: bails::TextField::new(lens!(Payment => rental_id)).drawn_as_field(),
-                    amount: bails::TextField::new(lens!(Payment => amount)).localized().required().drawn_as_field(),
+                    amount: bails::TextField::new(lens!(Payment => amount)).localized().required()
+                        .validator(bails::form::Digits::new(5, 2))
+                        .drawn_as_field(),
                     paid_at: antilia_widgets::ZonedDatePicker::new(lens!(Payment => paid_at), |_: &Payment| shop_admin_shared::zone()).required(),
                 }),
             })

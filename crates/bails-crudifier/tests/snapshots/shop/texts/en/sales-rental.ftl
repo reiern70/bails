@@ -16,4 +16,5 @@ picker0-language_id = Language id
 picker0-rental_rate = Rental rate
 picker0-length = Length
 picker0-rating = Rating
+picker0-special_features = Special features
 picker0-title_length = Title length

@@ -9,6 +9,7 @@ use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
 use antilia_widgets::table::ACTION_EVENT;
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
+use shop_admin::access::Rights;
 use shop_admin::{audit, builder, home, shop, sign_in};
 use sqlx::mysql::MySqlPool;
 use sqlx::{AssertSqlSafe, Row};
@@ -181,9 +182,12 @@ async fn a_film_is_added_with_its_numbers_edited_and_refused() {
         texts(&pool, read).await,
         ["Coco 2 3.50 2017 18446744073709551614 -3 0.25 21:15:00 PG-13 6"]
     );
-    // What the database checks, a rate and what a trigger raises, and a number too large, which the form refuses.
+    // What the database checks, a film without a rate and what a trigger raises; and a rate below its check, of too many
+    // digits, and a number too large, which the form refuses.
     for (title, field, value, told) in [
-        ("Rate", "fields:rental_rate", "-1", "The database does not accept this value"),
+        ("Free", "fields:rental_rate", "0", "The database does not accept this value"),
+        ("Rate", "fields:rental_rate", "-1", "must be at least 0"),
+        ("Digits", "fields:rental_rate", "1.234", "takes at most 2 digits before"),
         ("Stars", "fields:stars", "1000", "aria-invalid"),
         ("refused", "fields:stars", "1", "The database refused this record"),
     ] {
@@ -201,7 +205,7 @@ async fn a_film_is_added_with_its_numbers_edited_and_refused() {
             .assert_status(StatusCode::OK)
             .assert_contains(told)
             .assert_not_contains("the shop refuses this title");
-        if title == "Rate" {
+        if field == "fields:rental_rate" {
             tester.assert_attribute("crud:edit:form:fields:rental_rate", "aria-invalid", "true");
         }
         let there = format!("select title from film where title = '{title}'");
@@ -534,4 +538,208 @@ async fn a_table_that_changed_has_no_page() {
     let drift = shop_admin::drift(&pool).await.unwrap();
     let changes: Vec<String> = drift.iter().map(ToString::to_string).collect();
     assert_eq!(changes, ["shop.actor: column email is gone"]);
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
+async fn a_value_whose_type_has_no_field_is_shown_and_left_as_it_is() {
+    let (mut tester, pool) = shop("crudifier_shop_shown").await;
+    sqlx::raw_sql(
+        "update film set special_features = 'Trailers,Commentaries', poster = repeat('x', 1536) where film_id = 1;
+         insert into badge (name, photo, flags, place) values ('Ana', x'010203', b'101', point(1, 2));",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    tester.start::<shop::film::Page>(shop::film::Opened::default()).await;
+    tester.assert_status(StatusCode::OK).assert_contains(">Trailers,Commentaries<").assert_contains(">1.5 KB<");
+    tester.start::<shop::badge::Page>(shop::badge::Opened::default()).await;
+    // Its photograph is required, and no form writes it.
+    tester
+        .assert_status(StatusCode::OK).assert_contains(">3 B<").assert_contains(">101<").assert_contains(">POINT(1 2)<")
+        .assert_contains(EDIT_ACTION)
+        .assert_invisible("crud:toolbar:new");
+
+    act(&mut tester, EDIT_ACTION, "1").await;
+    tester.assert_contains("<output");
+    tester
+        .form("crud:edit:form")
+        .fill("fields:name", "Ana Lopez")
+        .submit_with("save")
+        .await;
+    assert_eq!(texts(&pool, "select concat_ws(' ', name, hex(photo), bin(flags), st_astext(place)) from badge").await, ["Ana Lopez 010203 101 POINT(1 2)"]);
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
+async fn a_page_says_the_comments_of_its_table_and_its_columns() {
+    let (mut tester, _pool) = shop("crudifier_shop_comments").await;
+    tester.start::<shop::film::Page>(shop::film::Opened::default()).await;
+    tester.assert_contains("<p class=\"admin-comment\">A film the shop rents</p>");
+    tester.click("crud:toolbar:new").await;
+    tester
+        .assert_attribute("crud:edit:form:fields:title", "aria-describedby", "help-title")
+        .assert_contains(">As the poster has it</small>");
+}
+
+#[test]
+fn every_language_has_every_text() {
+    shop_admin::texts().check().unwrap();
+}
+
+/// The link of the list shown that asks to `ask` the view `id`, if it has one.
+fn view_link(tester: &Tester, ask: &str, id: &str) -> Option<String> {
+    let html = tester.html();
+    let mut links = html.split("href=\"").skip(1).filter_map(|rest| rest.split('"').next());
+    let link = links.find(|link| link.contains(&format!("view-{ask}-{id}")))?;
+    Some(link.replace("&amp;", "&"))
+}
+
+/// Opens the view `id` of the list shown, or deletes it, by its link.
+async fn ask_view(tester: &mut Tester, ask: &str, id: &str) {
+    let link = view_link(tester, ask, id).expect("the list has the view");
+    tester.get(&link).await;
+    tester.assert_status(StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
+async fn a_view_is_saved_for_its_user_or_shared_and_shows_its_reader_no_more_than_the_list_does() {
+    let (mut ana, pool) = shop("crudifier_shop_views").await;
+    // A name that no other text of the page holds.
+    sqlx::raw_sql("update language set name = 'Latin' where language_id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let user = async |name: &str, roles: &str| {
+        let rights = Rights::new(roles, &format!("{name}:{name}:secret")).unwrap();
+        let mut tester = Tester::new(builder(&pool, rights, &[], Mode::Development).build());
+        tester.start::<sign_in::Page>(()).await;
+        let form = tester.form("sign_in").fill("name", name).fill("password", "secret");
+        form.submit().await;
+        tester.start::<shop::film::Page>(shop::film::Opened::default()).await;
+        tester
+    };
+    ana.start::<shop::film::Page>(shop::film::Opened::default()).await;
+    ana.assert_contains(">Alien<").assert_contains(">100% Wolf<");
+    ana.form("crud:facets:form")
+        .select_many("groups:language_id:values", &["1"])
+        .submit_with("apply")
+        .await;
+    ana.assert_contains("Latin");
+    ana.assert_contains(">Alien<").assert_not_contains(">100% Wolf<");
+    ana.form("crud:saved:form").fill("name", "Mine").submit_with("save").await;
+    ana.form("crud:saved:form")
+        .fill("name", "Ours")
+        .check("shared", true)
+        .submit_with("save")
+        .await;
+    ana.assert_contains(">Mine</a>").assert_contains(">Ours</a>");
+    let id = async |name: &str| {
+        texts(&pool, &format!("select id from bails_view where view_name = '{name}'"))
+            .await
+            .remove(0)
+    };
+    let (mine, ours) = (id("Mine").await, id("Ours").await);
+
+    // A reader of the films alone sees the view shared, and the key of its language, not its name.
+    let mut dan = user("dan", "[roles.dan]\n\"shop.film\" = [\"read\"]").await;
+    dan.assert_status(StatusCode::OK)
+        .assert_contains(">Ours</a>")
+        .assert_not_contains(">Mine</a>");
+    ask_view(&mut dan, "open", &ours).await;
+    dan.assert_contains(">Alien<")
+        .assert_not_contains(">100% Wolf<")
+        .assert_not_contains("Latin");
+    // Another's view is not theirs to delete; their own is.
+    assert_eq!(view_link(&dan, "delete", &ours), None);
+    dan.form("crud:saved:form").fill("name", "Dan's").submit_with("save").await;
+    let names = "select view_name from bails_view order by view_name";
+    assert_eq!(texts(&pool, names).await, ["Dan's", "Mine", "Ours"]);
+    ask_view(&mut dan, "delete", &id("Dan''s").await).await;
+    assert_eq!(texts(&pool, names).await, ["Mine", "Ours"]);
+    let open = view_link(&dan, "open", &ours).unwrap();
+    for (ask, id) in [("open", &mine), ("delete", &ours)] {
+        dan.get(&open.replace(&format!("view-open-{ours}"), &format!("view-{ask}-{id}")))
+            .await;
+        dan.assert_status(StatusCode::FORBIDDEN);
+    }
+    assert_eq!(texts(&pool, names).await, ["Mine", "Ours"]);
+
+    // Who may not read the films gets no page, and so no view of them.
+    let eve = user("eve", "[roles.eve]\n\"shop.actor\" = [\"read\"]").await;
+    eve.assert_status(StatusCode::FORBIDDEN).assert_not_contains("Ours");
+}
+
+/// The bars or points of the chart shown, as `label: value`, in their order.
+fn drawn(tester: &Tester) -> Vec<String> {
+    let html = tester.html();
+    let titles = html.split("antilia-chart-svg").skip(1).flat_map(|chart| chart.split("<title>").skip(1));
+    titles
+        .filter_map(|rest| rest.split("</title>").next().map(str::to_owned))
+        .collect()
+}
+
+/// Draws the chart of the list shown, grouped by `by` and measured by `measure`.
+async fn chart(tester: &mut Tester, by: &str, measure: &str) {
+    tester.click("crud:views:chart").await;
+    let form = tester.form("crud:table:form").select("by", by).select("measure", measure);
+    form.submit_with("show").await;
+    tester.assert_status(StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_MYSQL_URL"]
+async fn a_list_is_drawn_and_grouped_by_its_columns_with_the_sums_of_its_amounts() {
+    let (mut tester, pool) = shop("crudifier_shop_charts").await;
+    sqlx::raw_sql(
+        "update language set name = 'Latin' where language_id = 1;
+         insert into film (title, language_id, rental_rate) values ('Up', 1, 3);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    tester.start::<shop::film::Page>(shop::film::Opened::default()).await;
+    chart(&mut tester, "language_id", "sum:rental_rate").await;
+    assert_eq!(drawn(&tester), ["Latin: 5.99", "Spanish: 1"]);
+    chart(&mut tester, "in_stock", "count").await;
+    assert_eq!(drawn(&tester), ["Yes: 2", "No: 1"]);
+
+    // A bar shows its rows, and is chosen among the facets, which keep it when they are sent.
+    chart(&mut tester, "language_id", "average:rental_rate").await;
+    let html = tester.html();
+    let mut links = html.split("href=\"").skip(1).filter_map(|rest| rest.split('"').next());
+    let english = links.find(|link| link.contains(".point-31~")).unwrap().replace("&amp;", "&");
+    tester.get(&english).await;
+    tester.assert_text("crud:chips:chip:0:text", "Latin");
+    tester.assert_contains(">Alien<").assert_not_contains(">100% Wolf<");
+    tester.form("crud:facets:form").submit_with("apply").await;
+    tester.assert_contains(">Alien<").assert_not_contains(">100% Wolf<");
+
+    tester.click("crud:views:groups").await;
+    let form = tester.form("crud:groups:form").select("by", "language_id");
+    form.submit_with("show").await;
+    tester
+        .assert_contains(">Latin<")
+        .assert_contains("2 rows")
+        .assert_contains("Sum of Rental rate: 5.99")
+        .assert_not_contains("Spanish: ");
+
+    // Those of one language, a detail of it.
+    let of = shop::film::by_language_id::Opened::of(&1);
+    tester.start::<shop::film::by_language_id::Page>(of).await;
+    chart(&mut tester, "in_stock", "sum:rental_rate").await;
+    assert_eq!(drawn(&tester).len(), 1, "{:?}", drawn(&tester));
+    assert!(drawn(&tester)[0].ends_with(": 5.99"));
+
+    // Who may not read the languages sees their keys.
+    let rights = Rights::new("[roles.dan]\n\"shop.film\" = [\"read\"]", "dan:dan:secret").unwrap();
+    let mut dan = Tester::new(builder(&pool, rights, &[], Mode::Development).build());
+    dan.start::<sign_in::Page>(()).await;
+    let form = dan.form("sign_in").fill("name", "dan").fill("password", "secret");
+    form.submit().await;
+    dan.start::<shop::film::Page>(shop::film::Opened::default()).await;
+    chart(&mut dan, "language_id", "count").await;
+    assert_eq!(drawn(&dan), ["1: 2", "2: 1"]);
+    dan.assert_not_contains("Latin");
 }

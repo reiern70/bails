@@ -73,6 +73,7 @@ async fn the_schema_is_read() {
             "Film",
             "Note",
             "actor",
+            "badge",
             "coupon",
             "film_actor",
             "film_list",
@@ -153,8 +154,9 @@ async fn the_schema_is_read() {
     assert_eq!(
         notes,
         [
-            "Film.poster: left out: BLOB has no field yet",
-            "Note.anything: left out: it declares no type",
+            "Film.poster: shown, not written: BLOB has no field yet",
+            "Note.anything: shown, not written: it declares no type",
+            "badge.photo: shown, not written: BLOB has no field yet",
             "import_log.: listed read-only: it has no primary key",
         ]
     );

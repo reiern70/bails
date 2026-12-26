@@ -58,7 +58,7 @@ const SECRET_CODES: [&str; 6] = ["recovery", "backup", "security", "verification
 
 /// Whether the column `name` looks like a secret, which no tool gives: rather one too many than one too few. It is a
 /// guess by the name; the list the project keeps, in its `src/mcp/tables.rs`, is what counts.
-fn secret(name: &str) -> bool {
+pub(super) fn secret(name: &str) -> bool {
     let words: Vec<String> = words(name).iter().map(|w| w.to_ascii_lowercase()).collect();
     let joined = words.concat();
     SECRETS.iter().any(|s| joined.contains(s))
@@ -114,15 +114,20 @@ pub const TABLES: &[Table] = &[
         sql: {},
         about: {},
         read_only: {},
+        creates: {},
         columns: &[",
                 lit(&tools.claim(tool)),
                 lit(&page.rights_name()),
                 lit(&page.raw_name()),
                 lit(page.relation.comment.as_deref().unwrap_or_default()),
-                page.read_only
+                page.read_only,
+                !page.read_only && page.unwritable.is_none()
             );
             for (n, f) in page.fields.iter().enumerate() {
                 let column = f.column;
+                if f.only_shown() {
+                    continue;
+                }
                 if secret(&column.name) {
                     note(column);
                     continue;

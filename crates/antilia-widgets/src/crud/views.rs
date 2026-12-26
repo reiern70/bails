@@ -18,7 +18,7 @@ use bails::{
 use serde::{Deserialize, Serialize};
 
 use super::facets::Chosen;
-use super::filters::Drafts;
+use super::filters::{Draft, Drafts};
 use super::{CrudState, Records, below, say};
 use crate::look::{self, Part};
 use crate::table::ColumnsState;
@@ -385,17 +385,22 @@ impl SavedViews {
         Ok(views)
     }
 
-    /// The view whose id is `id`, when the user of `cx` may see it; `None` as well when there is no such view.
+    /// The view whose id is `id`, when the user of `cx` may see it; `None` as well when there is no such view. One of
+    /// another user's names the rows its filters refer to by their keys, for its reader may not read their table.
     pub async fn read(&self, id: &str, cx: &PageContext<'_>) -> Result<Option<SavedView>> {
         if !is_id(id) {
             return Ok(None);
         }
         let user = self.user(cx)?;
-        Ok(self
-            .store
-            .find(&self.panel, id)
-            .await?
-            .filter(|view| view.panel == self.panel && view.readable_by(user.as_deref())))
+        let found = self.store.find(&self.panel, id).await?;
+        Ok(found
+            .filter(|view| view.panel == self.panel && view.readable_by(user.as_deref()))
+            .map(|mut view| {
+                if user.as_deref() != Some(view.owner.as_str()) {
+                    view.drafts.values_mut().for_each(Draft::unlabel);
+                }
+                view
+            }))
     }
 
     /// Saves what `state` shows as the user's view `name`, shared or not, in place of their view of that name: `None`
@@ -899,7 +904,6 @@ mod tests {
     use bails::data::filter::{Criterion, Date, Number};
     use bails::data::{Reference, SortOrder};
 
-    use super::super::filters::Draft;
     use super::*;
 
     fn view(filters: Filters, drafts: Drafts) -> SavedView {
@@ -983,6 +987,17 @@ mod tests {
         assert_ne!(new_id(), new_id());
         assert!(!is_id("F".repeat(32).as_str()));
         assert!(!is_id("0123"));
+    }
+
+    #[test]
+    fn a_draft_of_another_user_names_a_row_by_its_key() {
+        let mut draft: Draft = serde_json::from_value(
+            serde_json::json!({ "from": "", "to": "", "values": [], "refers": Reference::new("7", "Acme") }),
+        )
+        .expect("a draft reads");
+        draft.unlabel();
+        let draft = serde_json::to_string(&draft).expect("a draft writes");
+        assert!(draft.contains('7') && !draft.contains("Acme"), "{draft}");
     }
 
     #[test]

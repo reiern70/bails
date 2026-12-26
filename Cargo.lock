@@ -5513,6 +5513,7 @@ dependencies = [
  "bails-sqlx",
  "bails-test",
  "chrono",
+ "chrono-tz",
  "favicon",
  "flate2",
  "frameworks",
