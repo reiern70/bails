@@ -418,6 +418,8 @@ what an application has to change.
   - The facets that count the same filtered rows read them once, in one query, on PostgreSQL and SQLite (#1804).
     `Faceted::facets_at_once` does it, which a provider of your own may leave out.
   - A list of a view numbers the rows of the page alone, unless it is filtered or sorted (#1805).
+  - The tabs of a panel's chart and groups, and the choice of what they group by, no longer read the former rows and
+    groups first (#1806).
 
 ## 0.1.0 (2026-12-23)
 

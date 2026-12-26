@@ -808,10 +808,11 @@ impl<R, F> CrudState<R, F> {
 
     /// What the event sent to `target` needs of the rows before its handler runs, for
     /// [`DataPage::load_for_event`] (#1678), `path` being the path of the panel and
-    /// `per_page` as [`rows`](Self::rows) takes it: nothing for the panel's search and its [filters](Crud::filter),
-    /// and for its table's own events what [`Reading::load_for_event`] says, with the same care for the page's
-    /// handlers, that of [`Crud::on_search`] too. `None` for any other event: the rows are to be loaded, as `rows`
-    /// does.
+    /// `per_page` as [`rows`](Self::rows) takes it: nothing for the panel's search, its
+    /// [filters](Crud::filter), its tabs and the forms that choose what its chart and its groups group by (its groups
+    /// need not be read either, #1806), and for its table's own events what [`Reading::load_for_event`] says, with the
+    /// same care for the page's handlers, that of [`Crud::on_search`] too. `None` for any other event: the rows are to
+    /// be loaded, as `rows` does.
     pub async fn rows_for_event<P>(
         &self,
         records: &P,
@@ -2638,6 +2639,9 @@ fn needs(crud: &str, target: &ComponentPath, cx: &PageContext<'_>) -> Needs {
         (Some("toolbar"), Some("search")) | (Some(filters::FILTERS), Some("form")) | (Some(TABLE), Some(SEARCH)) => {
             Needs::Nothing
         }
+        // The tabs, and the forms that choose what the chart and the groups group by, read neither rows nor groups
+        // (#1806).
+        (Some(charts::VIEWS), _) | (Some(charts::CHARTED | grouped::GROUPS), Some("form")) => Needs::Nothing,
         (Some(TABLE), _) => Needs::of(&format!("{crud}:{TABLE}"), target, cx.event()),
         _ => Needs::Rows,
     }
