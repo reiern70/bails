@@ -59,8 +59,8 @@ async fn started(tab: &Tab) {
         "window.Bails !== undefined && document.readyState === 'complete' && \
          !document.documentElement.classList.contains('antilia-page-loading') && \
          !document.documentElement.classList.contains('bails-busy') && \
-         [...document.querySelectorAll('select.antilia-dropdown-native, input.antilia-datepicker-native, \
-         input.antilia-autocomplete-native')]\
+         [...document.querySelectorAll('select.antilia-dropdown-native, \
+         input.antilia-datepicker-native:not([type=time]), input.antilia-autocomplete-native')]\
          .every((field) => field.getAttribute('aria-hidden') === 'true')",
     )
     .await;
@@ -287,6 +287,37 @@ async fn the_dates_are_told_below_the_form_and_the_calendars_take_the_locale_cho
     .await;
     tab.wait_for("byPath('choices').textContent.startsWith('Born Feb 3, 1991;')")
         .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_time_alone_is_told_and_a_moment_shows_on_the_clock_of_the_zone_chosen() {
+    let (_server, browser, tab) = page("/date-picker").await;
+
+    let hour = format!("{} .antilia-datepicker-hour", by_id("bails-form:opens"));
+    tab.click(&hour).await;
+    tab.run(&format!("document.querySelector({hour:?}).select()")).await;
+    tab.type_text("11").await;
+    tab.press("Tab").await;
+    tab.wait_for("/The shop opens at 11:30\\sAM/.test(byPath('choices').textContent)")
+        .await;
+
+    tab.run(
+        "const box = document.getElementById('bails-form:call-control-text'); box.value = '02/03/2030, 09:30 AM'; \
+         box.dispatchEvent(new Event('change', { bubbles: true }))",
+    )
+    .await;
+    tab.wait_for("/in UTC: Feb 3, 2030, 8:30\\sAM/.test(byPath('choices').textContent)")
+        .await;
+    choose(&tab, "form:call_zone", "Asia/Tokyo").await;
+    tab.wait_for("document.getElementById('bails-form:call-control-text')?.value === '02/03/2030, 05:30 PM'")
+        .await;
+    assert_eq!(
+        tab.text(&format!("{} .antilia-datepicker-zone", by_id("bails-form:call")))
+            .await,
+        "Asia/Tokyo"
+    );
     assert!(browser.take_violations().is_empty());
 }
 

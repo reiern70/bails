@@ -2,11 +2,12 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use antilia_widgets::{DatePicker, Dropdown};
+use antilia_widgets::{DatePicker, Dropdown, TimeField, ZonedDatePicker};
 use bails::{
-    Args, Button, Component, ComponentExt, EventContext, Form, Handle, Label, Page, PageContext, Result, template,
+    Args, Button, Component, ComponentExt, EventContext, Form, Handle, Label, Page, PageContext, Result, Text, template,
 };
-use chrono::{Days, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
+use chrono::{DateTime, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Utc};
+use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
@@ -14,6 +15,7 @@ use crate::frame::{Frame, Framed, demo, text, text_with};
 
 const FORM: Handle = Handle::new();
 const CHOICES: Handle = Handle::new();
+const CALL: Handle = Handle::new();
 
 #[template("date_picker.html")]
 pub struct DatePickerView;
@@ -22,6 +24,14 @@ pub const PAGE_LOCALE: &str = "page";
 
 pub const LOCALES: [&str; 7] = [PAGE_LOCALE, "en-US", "en-GB", "de-DE", "es-ES", "fr-FR", "ja-JP"];
 
+pub const ZONES: [Tz; 5] = [
+    Tz::Europe__Madrid,
+    Tz::America__Costa_Rica,
+    Tz::America__New_York,
+    Tz::Asia__Kolkata,
+    Tz::Asia__Tokyo,
+];
+
 #[derive(Serialize, Deserialize)]
 pub struct Dates {
     pub frame: Frame,
@@ -29,6 +39,10 @@ pub struct Dates {
     pub start: Option<NaiveDate>,
     pub appointment: Option<NaiveDateTime>,
     pub departure: Option<NaiveDateTime>,
+    pub opens: Option<NaiveTime>,
+    pub closes: Option<NaiveTime>,
+    pub call: Option<DateTime<Utc>>,
+    pub call_zone: String,
     pub deadline: Option<NaiveDate>,
     pub disabled: Option<NaiveDate>,
     pub calendar_locale: String,
@@ -70,6 +84,13 @@ impl Dates {
                 .checked_add_days(Days::new(7))
                 .and_then(|day| day.and_hms_opt(10, 0, 0)),
             departure: None,
+            opens: NaiveTime::from_hms_opt(9, 30, 0),
+            closes: NaiveTime::from_hms_opt(18, 0, 0),
+            call: today
+                .checked_add_days(Days::new(7))
+                .and_then(|day| day.and_hms_opt(15, 0, 0))
+                .map(|when| when.and_utc()),
+            call_zone: ZONES[0].name().into(),
             deadline: None,
             disabled: NaiveDate::from_ymd_opt(2026, 1, 1),
             calendar_locale: PAGE_LOCALE.into(),
@@ -86,12 +107,30 @@ impl Dates {
             Some(when) => text_with("date-time-medium", &Args::new().with("value", when)),
             None => text("nothing"),
         };
+        let time = |value: Option<NaiveTime>| match value {
+            Some(time) => text_with(
+                "time-short",
+                &Args::new().with("value", NaiveDate::default().and_time(time)),
+            ),
+            None => text("nothing"),
+        };
         let args = Args::new()
             .with("born", date(self.born))
             .with("start", date(self.start))
             .with("appointment", date_time(self.appointment))
-            .with("departure", date_time(self.departure));
+            .with("departure", date_time(self.departure))
+            .with("opens", time(self.opens))
+            .with("closes", time(self.closes))
+            .with("call", date_time(self.call.map(|call| call.naive_utc())));
         text_with("dates-choices", &args)
+    }
+
+    /// The zone chosen, or the first one for a name that is not offered.
+    fn zone(&self) -> Tz {
+        ZONES
+            .into_iter()
+            .find(|zone| zone.name() == self.call_zone)
+            .unwrap_or(ZONES[0])
     }
 
     /// `None` for the page's locale.
@@ -147,6 +186,27 @@ impl Page for DatePickerPage {
                 departure: DatePicker::new(bails::lens!(Dates => departure))
                     .configure(in_locale())
                     .on_update("change", told),
+                opens: TimeField::new(bails::lens!(Dates => opens))
+                    .min("07:00")
+                    .max("12:00")
+                    .minute_step(15)
+                    .label(|_: &Dates| Text::new("opens"))
+                    .on_update("change", told),
+                closes: TimeField::new(bails::lens!(Dates => closes))
+                    .hour12(false)
+                    .label(|_: &Dates| Text::new("closes"))
+                    .on_update("change", told),
+                call_zone: Dropdown::new(bails::lens!(Dates => call_zone), |_: &Dates| {
+                    ZONES.map(|zone| zone.name().to_owned()).to_vec()
+                })
+                .required()
+                .on_update("change", |_: &mut Dates, cx: &mut EventContext<'_>| cx.add(&CALL)),
+                call: ZonedDatePicker::new(bails::lens!(Dates => call), Dates::zone)
+                    .min(now.and_utc())
+                    .configure(in_locale())
+                    .label(|_: &Dates| Text::new("call"))
+                    .on_update("change", told)
+                    .handle(CALL),
                 deadline: DatePicker::new(bails::lens!(Dates => deadline)).configure(in_locale()),
                 calendar_locale: Dropdown::new(bails::lens!(Dates => calendar_locale), |_: &Dates| {
                     LOCALES.map(str::to_owned).to_vec()
