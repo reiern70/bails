@@ -195,6 +195,31 @@ APP_STATES=sqlite:/var/lib/contacts/states.db?mode=rwc
 In a container the proxy is another machine: listen on `0.0.0.0`, and give `behind_proxy` the proxy's address, not
 `127.0.0.1`. [`deploy/`](../deploy/) has the image and the Compose file of the examples' site.
 
+## Limit the requests of an address
+
+A site anyone can reach needs a limit on the requests of one address, in the proxy or in front of it: Bails has none.
+Opening a page needs no account and no cookie, and each time the server renders it and keeps its state.
+
+Bails sees to it that visitors who only open pages do not push out the others. `MemoryStore`, the default, keeps 10,000
+pages, and when it is full lets go of those no event used first; `MemorySessionStore` keeps 100,000 sessions, and lets go
+first of those that hold none of the application's data. That makes a flood dearer, and does not stop one: somebody who
+clicks on the pages they open takes the others' places, and a store on disk or in a database grows until its states'
+time is over.
+
+Caddy needs a [module](https://github.com/mholt/caddy-ratelimit) for it. nginx has it built in:
+
+```nginx
+# in http { }: 10 requests a second for each address, and 40 more at once, as when a page loads
+limit_req_zone $binary_remote_addr zone=visitors:10m rate=10r/s;
+
+# in the location that passes the requests on
+limit_req zone=visitors burst=40 nodelay;
+limit_req_status 429;
+```
+
+Behind a content delivery network the address nginx sees is the network's: limit there instead. The
+[limit of sign-ins](signing-in.md) is another one, by name and address, in the application.
+
 ## What a restart keeps
 
 With the secret and the store above, a deploy of a new version signs nobody out, and the pages people have open go on

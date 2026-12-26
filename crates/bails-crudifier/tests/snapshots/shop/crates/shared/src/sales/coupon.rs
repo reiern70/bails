@@ -13,6 +13,9 @@ pub struct Coupon {
     /// The column "percent".
     pub percent: Option<i16>,
     /// The column "access_token".
+    ///
+    /// A secret: written, but never read nor sent; `None` leaves it as it is.
+    #[serde(skip)]
     pub access_token: Option<String>,
     /// The column "kind".
     pub kind: Option<String>,
@@ -31,7 +34,7 @@ impl FromRow<'_, PgRow> for Coupon {
         Ok(Self {
             coupon_id: row.try_get("coupon_id")?,
             percent: row.try_get("percent")?,
-            access_token: row.try_get("access_token")?,
+            access_token: None,
             kind: row.try_get("kind")?,
         })
     }
@@ -41,7 +44,7 @@ impl TableRecord<sqlx::Postgres> for Coupon {
     fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Postgres>) {
         values
             .add(self.percent)
-            .add(&self.access_token)
+            .add_unless(self.access_token.is_none(), &self.access_token)
             .add(&self.kind);
     }
 }
@@ -55,16 +58,15 @@ pub fn records(pool: PgPool) -> Records {
         .written_key(["coupon_id"])
         .without_version()
         .columns(["percent", "access_token", "kind"])
+        .unlogged(["access_token"])
         .constraint(bails::data::Constraint::Unique, "coupon_pkey", ["coupon_id"])
         .constraint(bails::data::Constraint::Check, "coupon_kind_check", ["kind"])
         .constraint(bails::data::Constraint::Check, "coupon_percent_check", ["percent"])
-        .searched(["access_token", "kind"])
+        .searched(["kind"])
         .sort("coupon_id", "coupon_id")
         .sort("percent", "percent")
-        .sort("access_token", "access_token")
         .sort("kind", "kind")
         .filter("percent", "percent", Filtered::Number)
-        .filter("access_token", "access_token", Filtered::Text)
         .filter("kind", "kind", Filtered::Text);
     SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)
 }
@@ -72,7 +74,7 @@ pub fn records(pool: PgPool) -> Records {
 /// The records of the request, which the application puts into its extensions.
 pub const RECORDS: InRequest<Records> = InRequest::new();
 
-/// What names a record: its "access_token", as a reference to it shows it.
+/// What names a record: its "kind", as a reference to it shows it.
 pub fn label(record: &Coupon) -> String {
-    record.access_token.as_deref().unwrap_or_default().trim().to_owned()
+    record.kind.as_deref().unwrap_or_default().trim().to_owned()
 }

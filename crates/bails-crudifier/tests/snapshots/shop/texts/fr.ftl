@@ -19,3 +19,4 @@ no = Non
 audit-create = créée
 audit-update = modifiée
 audit-delete = supprimée
+secret-kept = N'est pas affiché. Laissez-le vide pour garder ce qu'il contient.

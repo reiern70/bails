@@ -128,7 +128,7 @@ pub const TABLES: &[Table] = &[
                 if f.only_shown() {
                     continue;
                 }
-                if secret(&column.name) {
+                if f.secret || secret(&column.name) {
                     note(column);
                     continue;
                 }

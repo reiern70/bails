@@ -33,6 +33,10 @@
 //! [`PeerAddress`] (#272); a request over TLS is marked [`Tls`]; a page's socket is upgraded with Rocket's own upgrade
 //! once the application took it (#14). Stop the application with [`App::stop`] once Rocket stopped.
 //!
+//! Rocket drops the request headers whose value is not UTF-8. So [behind a proxy](bails::https::Https::behind_proxy) the
+//! client's address and the forwarded host are read only when `X-Forwarded-For` and `X-Forwarded-Host` name them, never
+//! from `Forwarded` alone ([`LossyHeaders`]): have the proxy set these two, and remove the browser's `Forwarded`.
+//!
 //! Rocket reads the start of a URL-encoded form's body before routing it, so it answers `Expect: 100-continue` itself
 //! for those alone (#754): the application asks for every other body when it reads it. Only on a [`Watched`] listener
 //! does the application's [idle timeout](bails::AppBuilder::body_idle_timeout) cover that start (#1670). And it runs each request to its
@@ -45,7 +49,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 
 use bails::app::{Detach, PeerAddress};
-use bails::https::Tls;
+use bails::https::{LossyHeaders, Tls};
 use bails::push::Timer;
 use bails::socket::{Accepted, Close, Outgoing, SOCKET_PATH, Socket, Upgrades};
 use bails::{App, Body};
@@ -173,6 +177,8 @@ impl Bailed {
         };
         let extensions = converted.extensions_mut();
         extensions.insert(self.timer.clone());
+        // Rocket dropped the headers whose value is no UTF-8 before it routed the request.
+        extensions.insert(LossyHeaders);
         if let Some(peer) = request.remote().and_then(Endpoint::socket_addr) {
             extensions.insert(PeerAddress(peer));
         }

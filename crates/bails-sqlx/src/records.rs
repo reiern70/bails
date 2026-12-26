@@ -142,8 +142,8 @@
 //! Records [`audited`](SqlCrud::audited) write each insert, update and delete in a transaction with a row of the
 //! application's audit log, a table [`audit_log_table`] creates: who, as the application finds the user of the
 //! request, when, the table, the record's key, the action, and the values of the columns the records write before and
-//! after, read in the transaction, as a JSON object of texts. A write that changed nothing logs nothing; records not
-//! audited log nothing:
+//! after, read in the transaction, as a JSON object of texts, but of the columns [`Table::unlogged`] names, such as a
+//! password's hash, only that they changed. A write that changed nothing logs nothing; records not audited log nothing:
 //!
 //! ```sql
 //! UPDATE note SET text = ?, version = version + 1 WHERE id = ? AND owner = ? AND version = ?
@@ -729,6 +729,7 @@ pub struct Table {
     constraints: Vec<(Constraint, &'static str, Vec<&'static str>)>,
     fields: Vec<(&'static str, &'static str)>,
     shown: Vec<(&'static str, ShownAs, &'static str)>,
+    unlogged: Vec<&'static str>,
 }
 
 impl Table {
@@ -754,6 +755,7 @@ impl Table {
             constraints: Vec::new(),
             fields: Vec::new(),
             shown: Vec::new(),
+            unlogged: Vec::new(),
         }
     }
 
@@ -862,6 +864,32 @@ impl Table {
     /// bytes, an `i64`.
     pub fn shown(mut self, column: &'static str, shown: ShownAs, read_as: &'static str) -> Self {
         self.shown.push((column_name(column), shown, column_name(read_as)));
+        self
+    }
+
+    /// The same table, whose [audit log](self#audit-log) never keeps the values of `columns`, such as a password's hash
+    /// or a token: when a change gave one another value, the values after it have [`NOT_LOGGED`] in its place, and when it
+    /// did not, or the row is deleted, nothing of it.
+    ///
+    /// ```
+    /// use bails_sqlx::records::Table;
+    ///
+    /// let table = Table::new("member").columns(["name", "password_hash"]).unlogged(["password_hash"]);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When one of `columns` is not among those of [`columns`](Self::columns), called before, by the same name: a mistake
+    /// of the code, which would log its values.
+    pub fn unlogged(mut self, columns: impl IntoIterator<Item = &'static str>) -> Self {
+        self.unlogged = columns.into_iter().map(column_name).collect();
+        for column in &self.unlogged {
+            assert!(
+                self.columns.contains(column),
+                "the table `{}` writes no column `{column}`, which its audit log leaves out",
+                self.name
+            );
+        }
         self
     }
 
@@ -1687,8 +1715,9 @@ impl<D: Dialect, R, N> SqlCrud<D, R, N> {
 
     /// The same records, each insert, update and delete of which writes a row into the audit log `log`, in the same
     /// transaction: who made it, as `user` gives for the request (`None` for nobody), when, the table, the record's
-    /// key, and the values of the columns the records write before and after it, as JSON. An error of `user` is the
-    /// write's, which writes nothing. See [Audit log](self#audit-log).
+    /// key, and the values of the columns the records write before and after it, as JSON, but of those
+    /// [`Table::unlogged`] names. An error of `user` is the write's, which writes nothing. See
+    /// [Audit log](self#audit-log).
     ///
     /// # Panics
     ///
@@ -2075,11 +2104,21 @@ where
     }
 }
 
-/// `values` of `columns`, as a JSON object whose members are texts or `null`.
-fn json(columns: &[&str], values: &[Option<String>]) -> String {
+/// What an audit log has in place of the new value of a column [`Table::unlogged`] names.
+pub const NOT_LOGGED: &str = "(changed, not kept)";
+
+/// `values` of the columns `table` writes, as a JSON object whose members are texts or `null`; of those it does not log,
+/// only which `changed`.
+fn json(table: &Table, values: &[Option<String>], changed: impl Fn(usize) -> bool) -> String {
     let mut out = String::from("{");
-    for (n, (column, value)) in columns.iter().zip(values).enumerate() {
-        if n > 0 {
+    for (n, (column, value)) in table.columns.iter().zip(values).enumerate() {
+        let mark = Some(NOT_LOGGED.to_owned());
+        let value = match table.unlogged.contains(column) {
+            true if changed(n) => &mark,
+            true => continue,
+            false => value,
+        };
+        if out.len() > 1 {
             out.push(',');
         }
         json_text(&mut out, &bare(column));
@@ -3061,15 +3100,21 @@ where
         let Some(audit) = &self.audit else {
             return Ok(());
         };
-        let columns = &self.table.columns;
+        // What an insert leaves empty did not change.
+        let was = |n: usize| before.as_ref().and_then(|read| read[n].as_ref());
+        let changed = |n: usize| after.as_ref().is_some_and(|read| read[n].as_ref() != was(n));
+        let [before, after] = [
+            before.as_ref().map(|read| json(&self.table, read, |_| false)),
+            after.as_ref().map(|read| json(&self.table, read, changed)),
+        ];
         let mut values = Values::new();
         values
             .add((audit.user)(cx)?)
             .add(self.table.name.to_owned())
             .add(key.to_string())
             .add(action.to_owned())
-            .add(before.map(|read| json(columns, &read)))
-            .add(after.map(|read| json(columns, &read)));
+            .add(before)
+            .add(after);
         let sql = statement::<D>(&format!(
             "INSERT INTO {} ({}) VALUES ({}, ?, ?, ?, ?, ?, ?)",
             audit.log,

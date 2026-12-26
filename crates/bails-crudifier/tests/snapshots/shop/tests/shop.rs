@@ -15,9 +15,14 @@
 
 use std::cell::Cell;
 use std::marker::PhantomData;
+use std::net::SocketAddr;
 
 use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
 use antilia_widgets::table::{ACTION_EVENT, NEXT_PAGE_ACTION, SELECT_ACTION, SORT_ACTION_PREFIX};
+use axum::http::HeaderName;
+use axum::http::header::FORWARDED;
+use bails::app::PeerAddress;
+use bails::https::Https;
 use bails::{Component, ComponentPath, DataPage, Loaded, Mode, PageContext};
 use bails_test::{StatusCode, Tester};
 use shop_admin::access::Rights;
@@ -975,6 +980,29 @@ async fn after_five_wrong_passwords_a_name_waits_even_with_the_right_one_and_oth
 
     sign_in_as(&mut tester, "rita", "also secret").await;
     tester.assert_page::<home::Page>();
+}
+
+/// The names tried from an address have a limit of their own, which is the proxy's when its headers do not agree on who
+/// the client is.
+#[tokio::test]
+async fn the_names_tried_by_a_client_no_proxy_says_for_certain_are_limited_by_the_proxy_s_address() {
+    let pool = connect("postgres://127.0.0.1:1/none").unwrap();
+    let proxy: SocketAddr = "10.0.0.1:4000".parse().unwrap();
+    let app = builder(&pool, rights(), &[], Mode::Development)
+        .https(Https::host("localhost").behind_proxy([proxy.ip()]))
+        .build();
+    let mut tester = Tester::new(app).with_extension(PeerAddress(proxy));
+    tester.set_header(HeaderName::from_static("x-forwarded-for"), "198.51.100.1");
+    let limited = "Too many attempts.";
+    for name in 0..50 {
+        tester.set_header(FORWARDED, &format!("for=203.0.113.{name}"));
+        sign_in_as(&mut tester, &format!("name-{name}"), "wrong").await;
+        tester
+            .assert_contains("The name or the password is wrong.")
+            .assert_not_contains(limited);
+    }
+    sign_in_as(&mut tester, "one more", "wrong").await;
+    tester.assert_page::<sign_in::Page>().assert_contains(limited);
 }
 
 #[tokio::test]

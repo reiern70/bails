@@ -80,6 +80,7 @@ async fn the_schema_is_read() {
             "film_text",
             "import_log",
             "language",
+            "member",
             "rental",
             "shelf",
             "shift",
@@ -254,6 +255,50 @@ async fn the_project_is_written_checked_and_updated() {
         "{updated:?}"
     );
     assert_eq!(check(&checking).await.unwrap(), Vec::<String>::new());
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[tokio::test]
+async fn a_column_that_looks_like_a_secret_is_shown_when_it_is_asked_for_and_stays_so() {
+    let folder = folder("sqlite-secrets");
+    let (url, _pool) = shop(&folder.join("shop.db")).await;
+    let out = folder.join("out");
+    let to = out.to_string_lossy();
+    let mut writing = admin(&["--from", &url, "--out", &to, "--show", "shop.member.password"]);
+    let refused = run(&writing).await.unwrap_err();
+    assert!(
+        refused.contains("\"shop.member.password\" is not a column"),
+        "{refused}"
+    );
+    assert!(!out.exists(), "nothing is written");
+
+    writing.options.shown = vec!["shop.member.api_key".to_owned()];
+    let written = run(&writing).await.expect("the project is written");
+    let secrets = |notes: &[String]| -> Vec<String> {
+        let mut secrets = notes.to_vec();
+        secrets.retain(|note| note.contains("secret"));
+        secrets
+    };
+    let hidden = "looks like a secret: the form writes it, and no page shows it; --show";
+    assert_eq!(
+        secrets(&written.notes),
+        [
+            format!("shop.coupon.access_token: {hidden} shop.coupon.access_token shows it"),
+            format!("shop.member.password_hash: {hidden} shop.member.password_hash shows it"),
+        ]
+    );
+    let member = || fs::read_to_string(out.join("crates/shared/src/shop/member.rs")).unwrap();
+    assert!(member().contains(".unlogged([\"password_hash\"])"), "{}", member());
+    assert!(member().contains(".sort(\"api_key\", \"api_key\")"), "{}", member());
+
+    let updating = ["--update", "--from", &url, "--out", &to];
+    let show = ["--show", "shop.member.password_hash"];
+    for asked in [[&updating[..], &show[..]].concat(), updating.to_vec()] {
+        let (updated, notes) = update(&admin(&asked)).await.expect("the project is updated");
+        assert_eq!(updated.conflicts, Vec::<String>::new());
+        assert_eq!(secrets(&notes).len(), 1, "{notes:?}");
+        assert!(!member().contains("unlogged"), "{}", member());
+    }
     fs::remove_dir_all(&folder).unwrap();
 }
 

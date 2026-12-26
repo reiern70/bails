@@ -17,7 +17,8 @@ use crate::SessionKey;
 /// the application's `FileParts`, which says where its bytes go ([`FileSink`]) and gives the text the field gets in
 /// place of the file, such as the id it keeps the file under. The field reads it as it reads any input
 /// ([`Field::update`](super::Field::update)). No file reaches the application before the request proved it comes from
-/// one of its pages, with the session's request token.
+/// one of its pages, with the session's request token. That says who sent it, not that they may: the page's access and
+/// the application's rule are asked once the body came, and only then is a file kept ([`FileSink::finish`]).
 ///
 /// A file the application refuses, as too large or of a type the field does not take, gives the field an error
 /// ([`ValidationError`]), which the form shows as it shows any refused input; the rest of its bytes are dropped.
@@ -31,10 +32,10 @@ pub trait FileParts: Send + Sync + 'static {
 
 /// Where the bytes of a file part go, as they come: a file the [`FileParts`] opened.
 ///
-/// Its bytes come to [`write`](Self::write), then [`end`](Self::end) hears they ended, and once the whole body came
-/// [`finish`](Self::finish) keeps the file. A sink dropped without `finish`, as when the request broke off, another
-/// part of it was refused, or a refusal of its own stopped it, deletes what it kept: a file is kept only when the whole
-/// body came.
+/// Its bytes come to [`write`](Self::write), then [`end`](Self::end) hears they ended, and once the whole body came and
+/// the event may reach its component [`finish`](Self::finish) keeps the file. A sink dropped without `finish`, as when
+/// the request broke off, the page's access refused it, or a refusal of its own stopped it, deletes what it kept: a file
+/// is kept only when the whole body came, for an event that runs.
 pub trait FileSink: Send {
     /// Takes the next bytes of the file; why it is refused, as when they make it too large or show a type its field
     /// does not take. A refusal drops the sink and the rest of the file's bytes.
@@ -46,8 +47,9 @@ pub trait FileSink: Send {
         Ok(())
     }
 
-    /// The whole body came: keeps the file, and gives the text its field gets in place of it, as the id it is kept
-    /// under. An error fails the request.
+    /// The whole body came, and the page, its access and the event's component were asked: keeps the file, and gives the
+    /// text its field gets in place of it, as the id it is kept under. Until then the field's text is empty. An error
+    /// fails the request.
     fn finish(self: Box<Self>) -> io::Result<String>;
 }
 

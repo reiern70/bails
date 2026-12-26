@@ -1,6 +1,7 @@
 //! Events sent to components, and what their handlers can do (#6, #9, #10).
 
-use std::sync::{Mutex, PoisonError};
+use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use http::request::Parts;
 use serde::{Deserialize, Serialize};
@@ -19,7 +20,7 @@ use crate::client_info::ClientInfo;
 use crate::cookie::Cookie;
 use crate::download::{Download, Ordered};
 use crate::form::{Brought, EventMessages, MessagesOf};
-use crate::form::{Feedback, Level, Message, MessageText, UploadedFiles, ValidationError};
+use crate::form::{Feedback, FileSink, Level, Message, MessageText, UploadedFiles, ValidationError};
 use crate::given::{self, Gifts};
 use crate::handle::{Address, Handle, Named};
 use crate::push::{Audience, PageKey, Push};
@@ -40,8 +41,35 @@ pub struct Event {
     form: Params,
     refused: RefusedFiles,
     files: UploadedFiles,
+    pending: PendingFiles,
     brought: Brought,
     sent_twice: bool,
+}
+
+/// The files of a submit the application's sinks took and have not kept yet, each with the places of its field's text
+/// among the event's parameters and among those of its form. Dropped with the event, they are dropped unkept.
+#[derive(Clone, Default)]
+struct PendingFiles(Arc<Mutex<Vec<PendingFile>>>);
+
+struct PendingFile {
+    param: usize,
+    field: usize,
+    sink: Box<dyn FileSink>,
+}
+
+impl PartialEq for PendingFiles {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for PendingFiles {}
+
+impl fmt::Debug for PendingFiles {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let pending = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        f.debug_tuple("PendingFiles").field(&pending.len()).finish()
+    }
 }
 
 /// Whether `name` can name an event (#1632): ASCII letters, digits, `-`, `_`, `.` and `:`, one at least.
@@ -68,6 +96,7 @@ impl Event {
             form: Params::new(),
             refused: RefusedFiles::default(),
             files: UploadedFiles::default(),
+            pending: PendingFiles::default(),
             brought: Brought::default(),
             sent_twice: false,
         }
@@ -89,6 +118,33 @@ impl Event {
     pub(crate) fn with_files(mut self, files: UploadedFiles) -> Self {
         self.files = files;
         self
+    }
+
+    /// The same event, whose submit brought the files of `pending` for the application's sinks, each with the place of
+    /// its field among those of the form, which are the last of the event's parameters.
+    pub(crate) fn with_pending_files(mut self, pending: Vec<(usize, Box<dyn FileSink>)>) -> Self {
+        let query = self.params.0.len() - self.form.0.len();
+        let pending = pending.into_iter().map(|(field, sink)| PendingFile {
+            param: query + field,
+            field,
+            sink,
+        });
+        self.pending = PendingFiles(Arc::new(Mutex::new(pending.collect())));
+        self
+    }
+
+    /// Has the application's sinks keep the files of the submit, whose fields get the texts they give: once the page,
+    /// its access and the event's component were asked, as a request refused before keeps no file.
+    pub(crate) fn keep_files(&mut self) -> Result<()> {
+        let pending = std::mem::take(&mut *self.pending.0.lock().unwrap_or_else(PoisonError::into_inner));
+        for PendingFile { param, field, sink } in pending {
+            let text = sink.finish().map_err(|error| {
+                Error::new(ErrorKind::Internal, "a file of the body could not be kept").with_source(error)
+            })?;
+            self.form.0[field].1.clone_from(&text);
+            self.params.0[param].1 = text;
+        }
+        Ok(())
     }
 
     /// The same event, whose request `brought` as much (#1584).

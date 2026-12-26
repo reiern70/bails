@@ -519,6 +519,10 @@ hexadecimal digits as a secret.
 from Wicket and no "Wicket" in a name, Rust's naming without an `I` before a trait, how Wicket's interfaces and
 classes become traits, structs and closures, and the checks before a pull request.
 
+## Security
+
+Report a security problem in private, not in an issue: [SECURITY.md](SECURITY.md) says how, and what happens then.
+
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE).

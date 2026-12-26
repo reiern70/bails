@@ -1,6 +1,6 @@
 //! A state store in the server's memory.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::future::ready;
 use std::hash::{BuildHasher, RandomState};
 use std::num::NonZeroUsize;
@@ -26,12 +26,16 @@ const PAGES_PER_PART: usize = 256;
 /// The most parts of a [`MemoryStore`] for each CPU (#843).
 const PARTS_PER_CPU: usize = 4;
 
+/// The part of the pages a [`MemoryStore`] keeps, one in so many, that those no event used have for themselves: past it,
+/// they go first.
+const UNUSED_SHARE: usize = 4;
+
 /// How much a [`MemoryStore`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MemoryStoreLimits {
-    /// Page instances in all, over all sessions; the least recently used go first. A [`MemoryStore`] of at least 512
-    /// splits its sessions into parts, each with its share of them and a lock of its own (#843): the least recently
-    /// used of a part go first, when the part is full.
+    /// Page instances in all, over all sessions; the least recently used go first, those no event used before the
+    /// others while they are more than a quarter. A [`MemoryStore`] of at least 512 splits its sessions into parts, each
+    /// with its share of them and a lock of its own (#843), and lets go of a part's pages when the part is full.
     pub pages: usize,
     /// Page instances of one session; its least recently used go first.
     pub pages_per_session: usize,
@@ -61,6 +65,12 @@ impl Default for MemoryStoreLimits {
 /// within each session, and each instance keeps its last versions. Its tokens are `<instance>.<version>`, looked up
 /// within the session that asks.
 ///
+/// Anyone who opens a page takes a place in it, without a session, so many requests at once, of a crawler or of somebody
+/// who means it, could push everybody's pages out. So when the store is full, the pages no event used yet go first, as
+/// long as they are more than a quarter of it: whoever only opens pages takes the places of others who did the same, not
+/// of the users at work. Someone who sends events too still takes theirs, so a public site limits the requests of an
+/// address in front of the application, or keeps the states elsewhere.
+///
 /// It spends the renders of its pages (#176) under the lock of their session: each instance remembers its last 64 spent
 /// renders, for as long as a version is kept, and the highest number it gave a version, so a new one is always higher.
 /// It remembers too when the newest render it forgot past the 64 was made, and refuses as expired a render it does not
@@ -71,8 +81,7 @@ impl Default for MemoryStoreLimits {
 /// server on several cores would wait for it (#821). So a store of at least 512 pages splits its sessions into parts,
 /// up to 4 for each CPU and of at least 256 pages each, by a hash of the session's id, and each part has its own lock
 /// and its share of [`pages`](MemoryStoreLimits::pages) (#843). A session's pages are all in one part, so the limits
-/// of a session and of a tab hold exactly; the limit of all pages holds within each part, whose least recently used
-/// pages go first.
+/// of a session and of a tab hold exactly; the limit of all pages holds within each part, which lets go of its own.
 ///
 /// It [sets aside](StateStore::set_aside) the pages of a session that ended on its own for the user a login
 /// [claimed](StateStore::claim) it for (#578), in memory and within its limits, as the pages of one more session: the
@@ -106,6 +115,8 @@ struct Inner {
     pages: HashMap<PageKey, Page>,
     /// The pages by when they were last used, oldest first.
     used: BTreeMap<u64, PageKey>,
+    /// When those of them no event used were last used.
+    unused: BTreeSet<u64>,
     sessions: HashMap<SessionId, usize>,
     clock: u64,
     /// The user each session was claimed for (#578), until when it is remembered.
@@ -116,6 +127,8 @@ struct Inner {
 struct Page {
     versions: VecDeque<Version>,
     used: u64,
+    /// Whether an event spent a render of it.
+    by_event: bool,
     /// The highest version number saved or given to an event (#176).
     next: u32,
     /// The renders spent, the latest last (#176).
@@ -238,7 +251,9 @@ impl MemoryStore {
     }
 
     fn spend_in(&self, inner: &mut Inner, render: &RenderKey, ttl: Duration) -> Result<Spend> {
-        let page = self.used_page(inner, &(render.session.clone(), render.instance));
+        let page_key = (render.session.clone(), render.instance);
+        self.used_page(inner, &page_key);
+        let page = inner.used_by_event(&page_key);
         let now = Instant::now();
         page.renders.retain(|spent| spent.expires > now);
         if let Some(spent) = page.renders.iter().find(|spent| spent.is(render)) {
@@ -315,6 +330,9 @@ impl MemoryStore {
             Some(page) => {
                 let previous = std::mem::replace(&mut page.used, used);
                 inner.used.remove(&previous);
+                if inner.unused.remove(&previous) {
+                    inner.unused.insert(used);
+                }
                 if let Some(tab) = tab.filter(|tab| page.tab.as_ref() != Some(*tab)) {
                     page.tab = Some(tab.clone());
                     moved = true;
@@ -327,6 +345,7 @@ impl MemoryStore {
                     Page {
                         versions: VecDeque::new(),
                         used,
+                        by_event: false,
                         next: 0,
                         renders: VecDeque::new(),
                         forgotten: None,
@@ -335,6 +354,7 @@ impl MemoryStore {
                         tab: tab.cloned(),
                     },
                 );
+                inner.unused.insert(used);
                 *inner.sessions.entry(page_key.0.clone()).or_default() += 1;
                 true
             }
@@ -354,10 +374,7 @@ impl MemoryStore {
                     .expect("it has pages");
                 inner.remove(&oldest);
             }
-            while inner.pages.len() > self.part_pages {
-                let oldest = inner.used.values().next().cloned().expect("there are pages");
-                inner.remove(&oldest);
-            }
+            inner.limit_pages(self.part_pages);
         }
         inner.pages.get_mut(page_key).expect("the page was just used")
     }
@@ -384,6 +401,9 @@ impl MemoryStore {
         let page = inner.pages.get_mut(&page_key).expect("the page is there");
         let previous = std::mem::replace(&mut page.used, used);
         inner.used.remove(&previous);
+        if inner.unused.remove(&previous) {
+            inner.unused.insert(used);
+        }
         inner.used.insert(used, page_key);
         Some(StoredState {
             key: StateKey {
@@ -499,11 +519,15 @@ impl MemoryStore {
             let gone = renders.pop_front().expect("there are renders");
             forgotten = forgotten.max(Some(gone.render >> RENDER_RANDOM_BITS));
         }
+        let by_event = !renders.is_empty() || forgotten.is_some();
         page.renders = renders;
         page.forgotten = forgotten;
         page.next = page.next.max(spending.next);
         page.stamp = page.stamp.max(spending.stamp);
         page.known = true;
+        if by_event {
+            inner.used_by_event(&(session.clone(), instance));
+        }
     }
 
     /// Puts a version the backing kept into memory, unless one of its number is there.
@@ -640,9 +664,33 @@ impl Inner {
         self.take(key);
     }
 
+    /// The page `key`, which is kept, now one an event used.
+    fn used_by_event(&mut self, key: &PageKey) -> &mut Page {
+        let page = self.pages.get_mut(key).expect("the page is kept");
+        page.by_event = true;
+        self.unused.remove(&page.used);
+        page
+    }
+
+    /// Removes pages until `limit` are left, the least recently used first: of those no event used while they are more
+    /// than their share, else of all. Never the most recently used, as their share is one at least.
+    fn limit_pages(&mut self, limit: usize) {
+        let share = (limit / UNUSED_SHARE).max(1);
+        while self.pages.len() > limit {
+            let unused = self.unused.first().filter(|_| self.unused.len() > share);
+            let oldest = match unused {
+                Some(used) => self.used.get(used),
+                None => self.used.values().next(),
+            };
+            let oldest = oldest.cloned().expect("there are pages");
+            self.remove(&oldest);
+        }
+    }
+
     fn take(&mut self, key: &PageKey) -> Option<Page> {
         let page = self.pages.remove(key)?;
         self.used.remove(&page.used);
+        self.unused.remove(&page.used);
         let session = &key.0;
         if let Some(count) = self.sessions.get_mut(session) {
             *count -= 1;
@@ -685,14 +733,14 @@ impl Inner {
             }
             page.used = self.tick();
             self.used.insert(page.used, key.clone());
+            if !page.by_event {
+                self.unused.insert(page.used);
+            }
             *self.sessions.entry(session.clone()).or_default() += 1;
             self.pages.insert(key, page);
         }
         self.limit_session(session, per_session);
-        while self.pages.len() > part_pages {
-            let oldest = self.used.values().next().cloned().expect("there are pages");
-            self.remove(&oldest);
-        }
+        self.limit_pages(part_pages);
     }
 
     /// Removes the least recently used pages of `session` until it holds `limit`.
@@ -1234,5 +1282,76 @@ mod tests {
         assert_eq!(store.len(), 2);
         assert_eq!(load(&store, &sessions[0], &tokens[0]).await, None);
         assert!(load(&store, &sessions[2], &tokens[2]).await.is_some());
+    }
+
+    /// A store of `pages` pages, one of which, of the session given back, an event used.
+    async fn with_a_used_page(pages: usize) -> (MemoryStore, SessionId, StateToken) {
+        let store = MemoryStore::with_limits(MemoryStoreLimits {
+            pages,
+            ..MemoryStoreLimits::default()
+        });
+        let session = SessionId::generate();
+        let token = store.save(&key(&session, 1, 0), state("used"), HOUR).await.unwrap();
+        store.spend(&render(&session, 1), HOUR).await.unwrap();
+        (store, session, token)
+    }
+
+    #[tokio::test]
+    async fn many_pages_only_opened_push_out_one_another_and_not_the_pages_in_use() {
+        let (store, ana, used) = with_a_used_page(8).await;
+        let opened = SessionId::generate();
+        let first = store.save(&key(&opened, 1, 0), state("opened"), HOUR).await.unwrap();
+
+        for _ in 0..100 {
+            store
+                .save(&key(&SessionId::generate(), 1, 0), state("flood"), HOUR)
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(store.len(), 8);
+        assert_eq!(load(&store, &ana, &used).await.unwrap(), "used");
+        assert_eq!(load(&store, &opened, &first).await, None, "no event used it");
+    }
+
+    #[tokio::test]
+    async fn the_pages_in_use_leave_those_only_opened_a_quarter_of_the_store() {
+        let (store, ana, oldest) = with_a_used_page(8).await;
+        let mut used = Vec::new();
+        for _ in 0..7 {
+            let session = SessionId::generate();
+            let token = store.save(&key(&session, 1, 0), state("used"), HOUR).await.unwrap();
+            store.spend(&render(&session, 1), HOUR).await.unwrap();
+            used.push((session, token));
+        }
+        let mut opened = Vec::new();
+        for _ in 0..3 {
+            let session = SessionId::generate();
+            let token = store.save(&key(&session, 1, 0), state("opened"), HOUR).await.unwrap();
+            opened.push((session, token));
+        }
+
+        assert_eq!(store.len(), 8);
+        assert_eq!(store.parts[0].lock().unwrap().unused.len(), 2);
+        assert_eq!(
+            load(&store, &ana, &oldest).await,
+            None,
+            "the least recently used of all"
+        );
+        let mut there = Vec::new();
+        for (session, token) in used.iter().chain(&opened) {
+            there.push(load(&store, session, token).await.is_some());
+        }
+        let (gone, kept) = (false, true);
+        assert_eq!(
+            there,
+            [gone, kept, kept, kept, kept, kept, kept, gone, kept, kept],
+            "the third opened took the place of the first"
+        );
+        assert_eq!(
+            store.parts[0].lock().unwrap().unused.len(),
+            2,
+            "a page loaded again counts once"
+        );
     }
 }

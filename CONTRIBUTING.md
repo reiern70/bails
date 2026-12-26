@@ -91,6 +91,8 @@ common interfaces with the trait each one is in Bails, or the issue that will br
 1. **An issue first.** Every change starts in an issue of [reiern70/bails](https://github.com/reiern70/bails/issues)
    that says why and what. A gap found on the way, such as something Wicket has and Bails does not, gets an issue of
    its own, and the guide's [list of what is missing](docs/for-wicket-developers.md#what-is-still-missing) links it.
+   **A security problem is the exception:** it starts in a private advisory, and nothing public tells of it before the
+   release that corrects it. [SECURITY.md](SECURITY.md) says how.
 2. **A branch in a worktree.** The branch is `issue-<number>-<topic>`, such as `issue-192-contributing`, made from
    `origin/main` in a worktree of its own, never in the main checkout:
 
@@ -169,6 +171,8 @@ checks catch such a change.
   machine is not compared; write one on this machine from the last release's commit with `bench/run.sh baseline`,
   then come back. It needs Rust alone, not the Java and Maven of Wicket's side; the
   [benchmarks](docs/benchmarks.md#running-it-again) say more.
+
+The security checks of a release are in [SECURITY.md](SECURITY.md#before-each-release).
 
 ## Questions
 

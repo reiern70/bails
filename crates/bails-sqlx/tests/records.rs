@@ -642,6 +642,26 @@ async fn the_records_of_sqlite_write_their_changes_into_an_audit_log() {
     }
 }
 
+#[tokio::test]
+async fn the_audit_log_says_that_a_column_it_does_not_keep_changed_and_not_its_values() {
+    for versioned in [true, false] {
+        let pool = audited_notes(versioned).await;
+        let mut table = Table::new("note").columns(["text", "rank"]).unlogged(["text"]);
+        if !versioned {
+            table = table.without_version();
+        }
+        let notes: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table).audited("audit", audit::who);
+        let log: SqlCrud<Sqlite, AuditEntry> = SqlCrud::new(pool, AuditEntry::table("audit"));
+        audit::check_unlogged(Arc::new(notes), Arc::new(log)).await;
+    }
+}
+
+#[test]
+#[should_panic = "writes no column `txt`"]
+fn a_column_left_out_of_the_log_is_one_the_table_writes() {
+    let _ = Table::new("note").columns(["text", "rank"]).unlogged(["txt"]);
+}
+
 impl FromRow<'_, SqliteRow> for list::Line {
     fn from_row(row: &SqliteRow) -> Result<Self, sqlx::Error> {
         Ok(Self {

@@ -47,9 +47,13 @@ pub struct CleanedMarkdown {
 
 /// The cleaning of Markdown's addresses: a link goes to a relative address, `http`, `https` or `mailto`; an image
 /// loads from the site alone unless [other sites](Self::images_from_other_sites) are allowed. Each address is read
-/// as a renderer reads it, its escapes and references to characters decoded; one that fails is written `#`, the
-/// rest of the text left as it is. A definition of a reference, `[name]: address`, is held to the rule of images,
-/// which may use it.
+/// as the renderers of CommonMark and of GitHub's Markdown read it, its escapes and references to characters decoded;
+/// where they differ, it holds as each reads it. One that fails is written `#`, the rest of the text left as it is. A
+/// definition of a reference, `[name]: address`, is held to the rule of images, which may use it. The links of other
+/// extensions, such as `[[address]]`, are not looked for.
+///
+/// Render the Markdown without the HTML written in it, and, when others see it, clean the HTML the renderer gives with
+/// [`RichTextPolicy`](super::RichTextPolicy) too, which looks at each address the browser gets.
 ///
 /// ```
 /// use antilia_widgets::MarkdownPolicy;
@@ -80,6 +84,8 @@ impl MarkdownPolicy {
         let mut report = CleaningReport::default();
         let mut out = String::with_capacity(markdown.len());
         let mut copied = 0;
+        // whether what is written so far ends in a `<` and what an autolink may have after it
+        let mut in_autolink = false;
         for destination in destinations(markdown) {
             if destination.range.start < copied || self.keeps(&destination) {
                 continue;
@@ -91,8 +97,18 @@ impl MarkdownPolicy {
                     "img"
                 },
             );
-            out.push_str(&markdown[copied..destination.range.start]);
+            let before = &markdown[copied..destination.range.start];
+            let run = before.rfind(|c: char| c.is_ascii_whitespace() || matches!(c, '<' | '>'));
+            if let Some(end) = run {
+                in_autolink = before[end..].starts_with('<');
+            }
+            out.push_str(before);
             out.push('#');
+            // the address may have been what kept the `>` after it from ending an autolink
+            if in_autolink && !before.ends_with('<') {
+                out.push(' ');
+                in_autolink = false;
+            }
             copied = destination.range.end;
         }
         out.push_str(&markdown[copied..]);
@@ -103,18 +119,21 @@ impl MarkdownPolicy {
         if destination.long {
             return false;
         }
-        let address = destination.address.as_str();
         // a renderer may take the angle brackets of an address it reads as bare away
-        let bracketed = address
-            .strip_prefix('<')
-            .map(|rest| rest.strip_suffix('>').unwrap_or(rest));
-        [Some(address), bracketed]
+        let bracketed = |address: &'_ str| {
+            address
+                .strip_prefix('<')
+                .map(|rest| rest.strip_suffix('>').unwrap_or(rest).to_owned())
+        };
+        [Some(&destination.address), destination.references_first.as_ref()]
             .into_iter()
             .flatten()
+            .flat_map(|address| [Some(address.clone()), bracketed(address)])
+            .flatten()
             .all(|address| match destination.kind {
-                Kind::Link | Kind::Autolink => is_safe_url(address),
-                Kind::Image | Kind::Definition if self.other_sites => is_safe_url(address),
-                Kind::Image | Kind::Definition => is_site_url(address),
+                Kind::Link | Kind::Autolink => is_safe_url(&address),
+                Kind::Image | Kind::Definition if self.other_sites => is_safe_url(&address),
+                Kind::Image | Kind::Definition => is_site_url(&address),
             })
     }
 }
@@ -153,6 +172,8 @@ pub(super) struct Destination {
     pub(super) long: bool,
     /// As a renderer reads it.
     pub(super) address: String,
+    /// As one reads it that decodes the references to characters before the escapes, when that differs.
+    references_first: Option<String>,
     pub(super) kind: Kind,
 }
 
@@ -170,17 +191,18 @@ pub(super) fn destinations(markdown: &str) -> Vec<Destination> {
                 brackets.open(at > 0 && bytes[at - 1] == b'!');
                 continue;
             }
+            // a blank line for every renderer: of blanks and tabs alone
             b'\n'
                 if bytes[at + 1..]
                     .iter()
                     .take_while(|&&next| next != b'\n')
-                    .all(u8::is_ascii_whitespace) =>
+                    .all(|next| matches!(next, b' ' | b'\t' | b'\r')) =>
             {
                 brackets = Brackets::default();
                 continue;
             }
             b']' => {
-                let image = brackets.close(escaped(bytes, at), matches!(bytes.get(at + 1), Some(b'(' | b'[')));
+                let image = brackets.close(escaped(bytes, at), bytes.get(at + 1).copied());
                 match bytes.get(at + 1) {
                     Some(b'(') if image => Kind::Image,
                     Some(b'(') => Kind::Link,
@@ -188,7 +210,12 @@ pub(super) fn destinations(markdown: &str) -> Vec<Destination> {
                     _ => continue,
                 }
             }
+            b'`' | b'$' | b'>' => {
+                brackets.hide(byte);
+                continue;
+            }
             b'<' => {
+                brackets.hide(byte);
                 if let Some(range) = autolink(bytes, at + 1) {
                     found.push(destination(markdown, range, false, Kind::Autolink));
                 }
@@ -205,15 +232,20 @@ pub(super) fn destinations(markdown: &str) -> Vec<Destination> {
 }
 
 /// The brackets of a paragraph, as far as they tell an image from a link. Any doubt makes an image, held to the
-/// stricter rule: a `]` without its `[`, one within an image's text, or after an image's `[` a code span or an
-/// escape may have closed.
+/// stricter rule: a `]` without its `[`, one within an image's text, or after an image's `[` that a `]` may have
+/// closed which a renderer does not see, as it is escaped or within a code span, a formula, a tag, or the address or
+/// title of a link.
 #[derive(Default)]
 struct Brackets {
     /// The `[` not closed yet, each whether a `!` comes before it.
     open: Vec<bool>,
     /// How many of them a `!` comes before.
     images: usize,
-    /// Whether the `[` of an image was closed by a `]` that ended no image.
+    /// Whether something that may hide brackets started in the text of an image.
+    hiding: bool,
+    /// Whether the `[` of an image was closed after that, so that the end of what hides makes a doubt.
+    unsure: bool,
+    /// Whether a renderer may see the `[` of an image still open that was closed here.
     doubt: bool,
 }
 
@@ -223,13 +255,23 @@ impl Brackets {
         self.images += usize::from(image);
     }
 
-    /// Closes the last `[` by an unescaped `]`, answering whether it ends an image, or may.
-    fn close(&mut self, escaped: bool, followed: bool) -> bool {
+    /// Notes `byte`, which may start or end what hides brackets: a code span, a formula or a tag.
+    fn hide(&mut self, byte: u8) {
+        self.doubt |= self.unsure && byte != b'<';
+        self.hiding |= self.images > 0 && byte != b'>';
+    }
+
+    /// Closes the last `[` by an unescaped `]`, answering whether it ends an image, or may; `next` comes after it.
+    fn close(&mut self, escaped: bool, next: Option<u8>) -> bool {
         let closed = if escaped { None } else { self.open.pop() };
         if closed == Some(true) {
             self.images -= 1;
-            self.doubt |= !followed;
+            self.doubt |= !matches!(next, Some(b'(' | b'['));
+            self.unsure |= self.hiding;
         }
+        // Within the text of an image, what is hidden may have closed the `[` of another than here; and an address and
+        // its title hide brackets, and take them along when the address is taken out.
+        self.doubt |= self.images > 0 && (self.hiding || matches!(next, Some(b'(' | b':')));
         closed.is_none_or(|image| image) || self.images > 0 || self.doubt
     }
 }
@@ -243,22 +285,31 @@ fn destination(markdown: &str, mut range: Range<usize>, long: bool, kind: Kind) 
     while !markdown.is_char_boundary(range.end) {
         range.end -= 1;
     }
+    let written = &markdown[range.clone()];
+    let address = decoded(written, true, true);
+    let references_first = decoded(&decoded(written, false, true), true, false);
     Destination {
-        address: decoded(&markdown[range.clone()]),
+        references_first: (references_first != address).then_some(references_first),
+        address,
         range,
         long,
         kind,
     }
 }
 
-/// The address starting at `from`, past blanks and line breaks: within angle brackets, or up to a blank or a
-/// parenthesis that closes none; and whether it runs on past [`MOST_SCANNED`] bytes, or `left` when fewer, where its reading stops.
+/// The address starting at `from`, past blanks, line breaks and the marks of a quote that goes on after them: within
+/// angle brackets, or up to a blank or a parenthesis that closes none; and whether it runs on past [`MOST_SCANNED`]
+/// bytes, or `left` when fewer, where its reading stops.
 fn address(bytes: &[u8], from: usize, left: usize) -> Option<(Range<usize>, bool)> {
+    let mut quoted = false;
     let start = from
         + bytes
             .get(from..)?
             .iter()
-            .take_while(|byte| byte.is_ascii_whitespace())
+            .take_while(|&&byte| {
+                quoted |= matches!(byte, b'\n' | b'\r');
+                matches!(byte, b'\t'..=b'\r' | b' ') || quoted && byte == b'>'
+            })
             .count();
     // one byte at least, so that an address not read is told rather than missed
     let scanned = left.clamp(1, MOST_SCANNED);
@@ -314,16 +365,16 @@ fn autolink(bytes: &[u8], from: usize) -> Option<Range<usize>> {
         + scheme
         + bytes[from + scheme..]
             .iter()
-            .take_while(|&&byte| byte > b' ' && byte != 0x7f && byte != b'<' && byte != b'>')
+            .take_while(|&&byte| !matches!(byte, b'\t'..=b'\r' | b' ' | b'<' | b'>'))
             .count();
     (bytes.get(end) == Some(&b'>')).then_some(from..end)
 }
 
-/// `address` as a renderer reads it: its backslash escapes and its references to characters decoded.
-fn decoded(address: &str) -> String {
+/// `address` with its backslash escapes decoded when `escapes`, and its references to characters when `references`.
+fn decoded(address: &str, escapes: bool, references: bool) -> String {
     let mut out = String::with_capacity(address.len());
     let mut rest = address;
-    while let Some(at) = rest.find(['\\', '&']) {
+    while let Some(at) = rest.find(|c| escapes && c == '\\' || references && c == '&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
         let (text, used) = if let Some(after) = rest.strip_prefix('\\') {
@@ -408,7 +459,7 @@ mod tests {
     #[test]
     fn decodes_escapes_and_references() {
         assert_eq!(
-            decoded(r"java\script&colon;x&#40;&#x29;\:&amp;&bogus;&"),
+            decoded(r"java\script&colon;x&#40;&#x29;\:&amp;&bogus;&", true, true),
             r"java\script:x():&&bogus;&"
         );
     }
@@ -439,6 +490,59 @@ mod tests {
         }
         let links = MarkdownPolicy::new().clean(&format!("![dot](/dot.png) and [far]({far})\n\n[far]({far})"));
         assert!(links.report.is_empty());
+    }
+
+    #[test]
+    fn reads_the_address_of_a_link_as_each_renderer_does() {
+        for (text, cleaned) in [
+            // a quote goes on after the line break
+            ("> [x](\n> javascript:y)", "> [x](\n> #)"),
+            ("> > [x](\r\n> >javascript:y)", "> > [x](\r\n> >#)"),
+            ("> [x]\n>\n> [x]:\n> javascript:y", "> [x]\n>\n> [x]:\n> #"),
+            // a vertical tab is a blank, and an autolink takes a delete character, and a null, which one replaces first
+            ("[x](\u{b}javascript:y)", "[x](\u{b}#)"),
+            ("<javascript:y//\0>", "<#>"),
+            ("<javascript:y//\u{7f}>", "<#>"),
+            // the reference decoded before the escape
+            (r"[x](javascript\&#58;y)", "[x](#)"),
+            (r"[x](<javascript\&colon;y>)", "[x](<#>)"),
+            (r"![x](/\&#47;far.org/dot.png)", "![x](#)"),
+        ] {
+            assert_eq!(MarkdownPolicy::new().clean(text).markdown, cleaned, "{text}");
+        }
+        // the address taken out was what kept the autolink from its end
+        let cleaned = MarkdownPolicy::new().clean("<javascript:y](javascript:<b>)>");
+        assert_eq!(cleaned.markdown, "<javascript:y](# )>");
+        for text in ["> [x](\n> /y)", "[x](https://a.org/?b=1&c=2\\&d)", "a > b [x](/y)"] {
+            assert!(MarkdownPolicy::new().clean(text).report.is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_image_whose_bracket_seems_closed_where_a_renderer_sees_none_is_an_image() {
+        for text in [
+            "![``][``](FAR)",
+            "![`](`x`[`](FAR)",
+            "![$][$](FAR)",
+            "![a <b c=\"][\">](FAR)",
+            "![a [x](/u \"][\") b](FAR)",
+            "![a [x](][) b](FAR)",
+            "![a [b `]` c](/l \"[\") d](FAR)",
+            "![a\n\u{c}\n`][`](FAR)",
+            "[![[a]: /x](/y[z] ](FAR)",
+            "![a\\](/x][z) b](FAR)",
+        ] {
+            let text = text.replace("FAR", "https://far.org/dot.png");
+            let cleaned = MarkdownPolicy::new().clean(&text);
+            assert_eq!(cleaned.report.names(), ["<img>"], "{text}");
+        }
+        for text in [
+            "![the `dot`](/dot.png) and [far](https://far.org)",
+            "`code` ![dot](/dot.png) `code` <b> [far](https://far.org)",
+            "[![dot](/dot.png)](https://far.org) `code` [far](https://far.org)",
+        ] {
+            assert!(MarkdownPolicy::new().clean(text).report.is_empty(), "{text}");
+        }
     }
 
     #[test]

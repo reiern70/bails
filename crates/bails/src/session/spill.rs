@@ -11,7 +11,7 @@ use bytes::Bytes;
 use sha2::{Digest, Sha256};
 
 use super::by_expiry::ByExpiry;
-use super::{Forgotten, Kept, now_millis};
+use super::{Forgotten, Kept, is_blank, now_millis};
 use crate::state::{SealingKey, SessionId, hex, random_bytes};
 
 /// The format of a session's file, its first byte.
@@ -108,7 +108,8 @@ impl Disk {
             {
                 let bytes = entry.metadata()?.len();
                 disk.bytes += bytes;
-                disk.files.insert(head.id, bytes, expires);
+                // Its data is not read here, so it counts as one that has some.
+                disk.files.insert(head.id, bytes, expires, false);
             } else {
                 remove(&path)?;
                 forgotten.push((head.id, Forgotten::Expired));
@@ -156,7 +157,8 @@ impl Disk {
             return vec![(id, Forgotten::Evicted)];
         }
         self.bytes += bytes;
-        self.files.insert(id.clone(), bytes, kept.expires);
+        self.files
+            .insert(id.clone(), bytes, kept.expires, is_blank(&kept.session));
         self.trim(Some(&id), now)
     }
 
@@ -210,7 +212,7 @@ impl Disk {
             }
         }
         while self.over() {
-            let Some(first) = self.files.first(kept).or(kept).cloned() else {
+            let Some(first) = self.files.first(self.limits.sessions, kept).or(kept).cloned() else {
                 break;
             };
             self.discard(&first);

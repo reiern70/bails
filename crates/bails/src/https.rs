@@ -180,6 +180,9 @@ impl Https {
         }
         let headers = request.headers();
         let plain = last(headers, &X_FORWARDED_HOST)?;
+        if plain.is_none() && is_lossy(request) {
+            return None;
+        }
         let forwarded =
             last(headers, &FORWARDED)?.and_then(|element| element.split(';').find_map(|pair| pair_value(pair, "host")));
         match (plain, forwarded) {
@@ -213,6 +216,19 @@ impl fmt::Debug for Https {
 /// requests came over HTTPS](self#which-requests-came-over-https).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Tls;
+
+/// The mark a server puts into the extensions of its requests when it drops the headers whose value is no UTF-8, as
+/// Rocket does, instead of handing them on unread. A dropped header may be the one the proxy wrote, after bytes the
+/// browser sent to have it dropped. So of a marked request behind a [trusted proxy](Https::behind_proxy), `Forwarded`
+/// alone names no client and no host, since it may be the browser's own, and without `X-Forwarded-For` the client is not
+/// known, where it would be the proxy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct LossyHeaders;
+
+/// Whether the server that took `request` drops the headers it cannot read.
+fn is_lossy<B>(request: &Request<B>) -> bool {
+    request.extensions().get::<LossyHeaders>().is_some()
+}
 
 /// Whether the request came over HTTPS, as [`Https`] judged it, in its extensions: what the cookies and the downloads
 /// read then.
@@ -296,7 +312,8 @@ fn forwarded_https(headers: &HeaderMap) -> bool {
 /// first one from the right of `X-Forwarded-For` or `Forwarded: for=` that is no trusted proxy's. An entry that is no
 /// address ends the search at the proxy that wrote it. When both headers name clients and differ, one may be the
 /// browser's own, passed on, so the client is not known, as when one cannot be read: `None`, never the proxy's address,
-/// which the browser would so take for its own (#1669).
+/// which the browser would so take for its own (#1669). Nor is it known without `X-Forwarded-For` when the server
+/// [drops](LossyHeaders) the headers it cannot read.
 pub(crate) fn client_address<B>(request: &Request<B>, https: Option<&Https>) -> Option<IpAddr> {
     let PeerAddress(peer) = request.extensions().get::<PeerAddress>()?;
     let peer = peer.ip().to_canonical();
@@ -307,6 +324,9 @@ pub(crate) fn client_address<B>(request: &Request<B>, https: Option<&Https>) -> 
     let (Some(plain), Some(forwarded)) = (elements(headers, &X_FORWARDED_FOR), elements(headers, &FORWARDED)) else {
         return None;
     };
+    if plain.is_empty() && is_lossy(request) {
+        return None;
+    }
     let past = |named: &mut dyn Iterator<Item = Option<&str>>| {
         let mut client = peer;
         while https.trusts(client)
@@ -563,6 +583,39 @@ mod tests {
             .headers_mut()
             .insert(X_FORWARDED_FOR, HeaderValue::from_bytes(b"\xff").unwrap());
         assert_eq!(client_address(&unread, Some(&https)), None);
+    }
+
+    #[test]
+    fn a_server_that_drops_headers_is_believed_for_the_ones_a_browser_cannot_have_dropped() {
+        let https = behind_loopback();
+        let lossy = |headers: &[(&str, &str)]| {
+            let mut request = request("/", Some("127.0.0.1:4000"), headers);
+            request.extensions_mut().insert(LossyHeaders);
+            request
+        };
+        let client =
+            |headers: &[(&str, &str)]| client_address(&lossy(headers), Some(&https)).map(|client| client.to_string());
+        assert_eq!(
+            client(&[("x-forwarded-for", "203.0.113.9")]).as_deref(),
+            Some("203.0.113.9")
+        );
+        assert_eq!(
+            client(&[("forwarded", "for=6.6.6.6")]),
+            None,
+            "it may be the browser's own"
+        );
+        assert_eq!(client(&[]), None, "not the proxy's");
+        let host = |headers: &[(&str, &str)]| https.forwarded_host(&lossy(headers));
+        assert_eq!(
+            host(&[("x-forwarded-host", "app.example")]).as_deref(),
+            Some("app.example")
+        );
+        assert_eq!(host(&[("forwarded", "host=evil.example")]), None);
+        // From a peer that is no trusted proxy, the peer's own, as ever.
+        let mut direct = request("/", Some("198.51.100.7:4000"), &[]);
+        direct.extensions_mut().insert(LossyHeaders);
+        let direct = client_address(&direct, Some(&https)).map(|client| client.to_string());
+        assert_eq!(direct.as_deref(), Some("198.51.100.7"));
     }
 
     #[test]

@@ -95,7 +95,6 @@ impl DataPage for Page {
                     .export(antilia_widgets::table::Export::xlsx(RECORDS).file_name("coupon.xlsx"))
             })
             .filter(ColumnFilter::range("percent", "percent"))
-            .filter(ColumnFilter::text("access_token", "access_token"))
             .filter(ColumnFilter::text("kind", "kind"))
             .collapsible_filters()
             .with_children(view::Crud {
@@ -108,10 +107,6 @@ impl DataPage for Page {
                         .sortable("percent")
                         .hideable()
                         .movable(),
-                    access_token: Column::new(fields!(Coupon: access_token))
-                        .sortable("access_token")
-                        .hideable()
-                        .movable(),
                     kind: Column::new(fields!(Coupon: kind))
                         .sortable("kind")
                         .hideable()
@@ -122,7 +117,7 @@ impl DataPage for Page {
                     percent: bails::TextField::new(lens!(Coupon => percent)).required()
                         .validator(bails::form::Range::between(1_i16, 100_i16))
                         .drawn_as_field(),
-                    access_token: bails::TextField::new(lens!(Coupon => access_token)).drawn_as_field(),
+                    access_token: bails::PasswordField::new(lens!(Coupon => access_token)).optional().drawn_as_field(),
                     kind: bails::TextField::new(lens!(Coupon => kind))
                         .validator(bails::form::Length::max(10))
                         .validator(bails::form::OneOf::new(["gift", "sale"]))

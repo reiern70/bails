@@ -89,6 +89,22 @@ what an application has to change.
   and fifty from an address, then refuses more until they end (#1664). Behind a proxy, set the new `BAILS_HOST` and
   `BAILS_PROXIES`, or all its users share one count. `bails::sign_in::SignInLimit::begin` gives a sign-in form of an
   application's own the same limit.
+- **Crudifier**, security: that limit counts a client whose address its proxies do not say for certain by the proxy's
+  address, as `SignInPanel` does (GHSA-2h7x-f883-qq73); such a client had no limit of its address. To do: an application
+  generated before needs `cargo bails admin --update`; a sign-in form of your own that calls `SignInLimit::begin` takes
+  the `PeerAddress` when there is no `ClientAddress`, as its documentation shows; and the proxy overwrites
+  `X-Forwarded-For` and removes `Forwarded`, or the reverse.
+- **Security**: `bails_sqlx::records::Table::unlogged` names the columns whose values the audit log does not keep, such
+  as a password's hash (GHSA-cqw2-7583-jqmg): a change of one is logged as `(changed, not kept)`. To do: name yours,
+  where your own records are `audited` and write such a column; the log keeps the values it has, until you delete them.
+- **Crudifier**, security: the pages it writes no longer show a column that looks like a secret by its name, as
+  `password_hash` or `api_key` (GHSA-7f24-mfj5-8f35): not in the lists, their search, sorts, filters, charts, groups and
+  exports, nor as what names a row. A form takes a new value for it, and left empty keeps the one the row has, so it
+  cannot empty one. The audit log says only that it changed. A table whose key looks like a secret has no pages. It is a
+  guess: the generator lists what it hides, and its new option `--show schema.table.column` shows a column that is no
+  secret. To do, for an application generated before: `cargo bails admin --update`, with a `--show` for each such
+  column, then build and deploy it. `bails_audit` keeps the values written until then: delete its rows that hold
+  secrets, and change the secrets that somebody may have seen there or in the lists who should not.
 - **Security**: the fields of a form are taken apart only after the request token is checked, so a refused request no
   longer takes some forty times the memory of its body (#1674).
 - **The rich text editor deletes no other user's file (#1661).** A user could write the address of another's image or
@@ -105,6 +121,28 @@ what an application has to change.
   50,000 cells more than they have, the editor takes the spans out of those that ask for too many, and keeps only the
   content of a table whose rows still fall too far short of its widest. The server keeps a `colspan` of 1,000 and
   a `rowspan` of 65,534 at most, as HTML does.
+- **Security**: visitors who only open pages no longer push out the pages of those at work, nor sign users out, with the
+  stores in memory (GHSA-fj24-22m8-vwmr). When `MemoryStore` is full, the pages no event used go first, and in
+  `MemorySessionStore` the sessions that hold none of the application's data, as long as they are more than a quarter;
+  before, it was whoever had waited longest. To do, for a site anyone can reach: limit the requests of an address in
+  front of the application, as [Deploying a first application](docs/deploying.md) shows now, since this makes a flood
+  dearer and does not stop one.
+- **Security**: on Rocket behind a proxy, a client can no longer choose the address and the host the application takes
+  it for (GHSA-rv46-452g-fhhm). Rocket drops a header whose value is not UTF-8, so the proxy's own could be made to
+  disappear. Without `X-Forwarded-For` the client's address is not known there now, and without `X-Forwarded-Host` the
+  forwarded host is not used. To do, on Rocket: have the proxy set both, and remove `Forwarded`, which alone is not read
+  any more. An adapter of your own for a server that drops headers puts the new `bails::https::LossyHeaders` into its
+  requests.
+- **Security**: a file for the application's `FileParts` is kept only once the page's access rule let the submit in and
+  its form was found (GHSA-3w69-m279-f43c). `FileSink::finish` ran before, so a request that was then refused left its
+  files. It runs right before the event's handler now, and a sink of a refused submit is dropped unfinished, as one of a
+  body that broke off.
+- **Security**: `body_idle_timeout` holds for the requests that set the cookies of a WebSocket's answers too
+  (GHSA-9hwc-hhrq-xv36), which waited for their body as long as the client liked.
+- **Security**: `MarkdownPolicy` finds the addresses of links and images that it missed and a renderer did not
+  (GHSA-gg9f-xp72-wwhw), so a `javascript:` link or another site's image could stay in the Markdown of a rich text. To
+  do, for Markdown kept before: clean it again as it is shown, or clean the HTML your renderer gives with
+  `RichTextPolicy`, which is good to do in any case.
 
 ### Breaking changes
 

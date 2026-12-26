@@ -537,7 +537,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
         exchange: &'a Exchange,
         stored: StoredState,
         target: ComponentPath,
-        event: Event,
+        mut event: Event,
         render: EventRender,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
@@ -703,6 +703,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     version
                 }
             };
+            // Only now does the application keep the files of the submit: nothing refuses the event any more.
+            event.keep_files()?;
             // A form that refuses its input puts the stored state back: the version it makes is the stored one with
             // other feedback, which may take what the limit leaves (#379).
             let room = feedback_room(
