@@ -372,7 +372,9 @@ what an application has to change.
   new validators `OneOf`, of a list of values, and `Digits`, of a decimal's, and `Range::more_than` and
   `Range::less_than`, whose bound is refused; their messages are `not-one-of` and `too-many-digits`, which an
   application that writes every message itself has to add. `cargo bails admin --update` gives an application written
-  before its validators.
+  before its validators. The list of a text ignores case on MySQL, MariaDB and SQLite, whose columns may (#1807); on
+  MySQL and MariaDB the form still refuses a text that differs from the list's by an accent alone, which their default
+  collations take.
 - **The generated application shows the values whose type has no field (#1764).** Arrays, ranges and the other types a
   database writes as text are read as their first 500 characters, and the binary ones as their size, in the list and in
   the dialog, and never written; a `tsvector` stays out. A table with such a column that must have a value, and has no
@@ -390,6 +392,11 @@ what an application has to change.
   `--update` adds them to one written before, or takes them out with `--no-views`. `bails_sqlx::views::saved_view_table`
   creates its table unless it is there. In `antilia-widgets`, a view another user shares names the row a filter refers
   to by its key, not by the label its owner saw.
+- **A generated application starts for a user of the database who may not create tables (#1793)**, once its own two,
+  `bails_audit` and `bails_view`, are there. It created them with `CREATE TABLE IF NOT EXISTS`, which PostgreSQL, MySQL
+  and MariaDB refuse to such a user even when the table is there. When one is missing, the error names it.
+  `cargo bails admin --update` gives it to an application written before. In `bails-sqlx`, `records::create_audit_log`
+  and `views::create_saved_views` do it.
 - **The lists of a generated application have a chart and groups (#1767).** One whose table or view has a column of few
   values (an enum, a reference, yes or no, a text) or of dates has the tabs Chart and Groups, with the count of each
   group's rows and the sum and the average of their amounts: its numbers but keys, references, those that look like

@@ -6,9 +6,8 @@
 mod suite;
 
 use bails_sqlx::Sqlite;
-use bails_sqlx::sqlx;
 use bails_sqlx::sqlx::sqlite::SqlitePoolOptions;
-use bails_sqlx::views::{ViewTable, saved_view_table};
+use bails_sqlx::views::{ViewTable, create_saved_views, saved_view_table};
 
 #[tokio::test]
 async fn the_views_in_a_table_of_sqlite_pass_the_suite() {
@@ -20,10 +19,12 @@ async fn the_views_in_a_table_of_sqlite_pass_the_suite() {
         .connect("sqlite::memory:")
         .await
         .expect("SQLite opens");
-    sqlx::query(sqlx::AssertSqlSafe(saved_view_table::<Sqlite>("saved_view")))
-        .execute(&pool)
+    create_saved_views::<Sqlite>(&pool, "saved_view")
         .await
         .expect("the table is created");
+    create_saved_views::<Sqlite>(&pool, "saved_view")
+        .await
+        .expect("the table is there already");
 
     suite::check(&ViewTable::<Sqlite>::new(pool, "saved_view")).await;
 }

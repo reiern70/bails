@@ -1455,3 +1455,44 @@ async fn a_list_is_drawn_and_grouped_by_its_columns_with_the_sums_of_its_amounts
     assert_eq!(drawn(&dan), ["1: 2", "2: 1"]);
     dan.assert_not_contains("Latin");
 }
+
+/// The application starts and works for a user of the database that may not create tables, once its own two are there
+/// (#1793).
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_user_of_the_database_without_the_right_to_create_tables_is_enough() {
+    let (_, pool) = anonymous_shop("crudifier_shop_clerk").await;
+    sqlx::raw_sql(
+        "do $$ begin create role crudifier_shop_clerk login password 'clerk';
+            exception when duplicate_object then null; end $$;
+         grant usage on schema public, sales to crudifier_shop_clerk;
+         grant select, insert, update, delete on all tables in schema public, sales to crudifier_shop_clerk;
+         grant usage on all sequences in schema public, sales to crudifier_shop_clerk;
+         revoke update, delete on bails_audit from crudifier_shop_clerk;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let options = (*pool.connect_options()).clone().username("crudifier_shop_clerk").password("clerk");
+    let clerk = PgPool::connect_with(options).await.unwrap();
+
+    audit::create(&clerk).await.expect("the log is there");
+    views::create(&clerk).await.expect("the table of the views is there");
+    shop_admin::drift(&clerk).await.unwrap();
+    let mut tester = Tester::new(builder(&clerk, rights(), &[], Mode::Development).build());
+    sign_in_as(&mut tester, "ana", "secret").await;
+    tester.start::<public::language::Page>(public::language::Opened::default()).await;
+    tester.assert_contains("English");
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:name", "Latin")
+        .fill("fields:last_update", "2026-12-31T14:30")
+        .submit_with("save")
+        .await;
+    assert_eq!(texts(&pool, "select action from bails_audit").await, ["insert"]);
+
+    pool.execute("drop table bails_view").await.unwrap();
+    let error = views::create(&clerk).await.unwrap_err();
+    assert!(error.to_string().contains("the table bails_view is not there"), "{error}");
+}

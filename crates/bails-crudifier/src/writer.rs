@@ -4011,6 +4011,54 @@ mod tests {
         }
     }
 
+    /// A form refuses no text of a list that its database takes (#1807).
+    #[test]
+    fn a_list_of_texts_is_as_strict_as_the_database_at_most() {
+        let page = |engine: Engine, check: &str| {
+            let mut item = relation(
+                "item",
+                RelationKind::Table,
+                &["id"],
+                vec![
+                    column("id", "int4", TypeKind::Base, true),
+                    column("a", "text", TypeKind::Base, false),
+                ],
+            );
+            item.checks.push(crate::model::Check {
+                name: "item_a".to_owned(),
+                definition: check.to_owned(),
+                columns: vec!["a".to_owned()],
+            });
+            let database = Database {
+                engine,
+                schemas: vec!["public".to_owned()],
+                relations: vec![item],
+                domains: Vec::new(),
+                enums: Vec::new(),
+            };
+            let project = write(&database, &plan(&database), &WriteOptions::default());
+            let noted = project
+                .notes
+                .iter()
+                .any(|n| n.message.starts_with("left to the database"));
+            (project.files.values().cloned().collect::<String>(), noted)
+        };
+        let list = "CHECK (a IN ('x', 'y'))";
+        for (engine, validator) in [
+            (Engine::Postgres, "OneOf::new([\"x\", \"y\"]))"),
+            (Engine::MySql, "OneOf::new([\"x\", \"y\"]).ignoring_case())"),
+            (Engine::Sqlite, "OneOf::new([\"x\", \"y\"]).ignoring_case())"),
+        ] {
+            let (files, noted) = page(engine, list);
+            assert!(files.contains(validator), "{engine:?}");
+            assert!(!noted, "{engine:?}");
+        }
+        // As `char(2)` keeps it.
+        let (files, noted) = page(Engine::Postgres, "CHECK (a = ANY (ARRAY['x '::bpchar, 'yy'::bpchar]))");
+        assert!(!files.contains("OneOf::new"));
+        assert!(noted, "the check is noted");
+    }
+
     fn database() -> Database {
         let mut id = column("item_id", "int4", TypeKind::Base, true);
         id.generated_key = true;
