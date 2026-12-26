@@ -794,9 +794,49 @@ function errorsCall(key: unknown, errors: unknown): void {
 	const host = hostByKey(key);
 	const editor = host && editors.get(host);
 	if (host && editor) {
+		if (pressed) {
+			held.set(host, [key, errors]);
+			return;
+		}
+		held.delete(host);
 		editor.refused = false;
 		showErrors(host, editor, problemsOf(errors, editor.view.state.doc.length));
 	}
+}
+
+/**
+ * Whether the main button of the mouse, or a finger, is down. The bar of the errors moves what is below the editor as
+ * it comes and goes, so a button there would move from under the pointer, and the press be no click (#1798).
+ */
+let pressed = false;
+
+/** The errors the server sent during the press, by their editor: shown once it ends. */
+const held = new Map<HTMLElement, [key: unknown, errors: unknown]>();
+
+/** The timer that ends the press, after its click. */
+let pressEnd = 0;
+
+function pressStarts(event: PointerEvent): void {
+	if (event.isPrimary && event.button === 0) {
+		// one that follows at once is not ended by the timer of the one before
+		window.clearTimeout(pressEnd);
+		pressed = true;
+	}
+}
+
+/** The press ended: its click comes first, then the errors held. */
+function pressEnds(): void {
+	if (!pressed) {
+		return;
+	}
+	window.clearTimeout(pressEnd);
+	pressEnd = window.setTimeout(() => {
+		pressed = false;
+		for (const [host, [key, errors]] of [...held]) {
+			held.delete(host);
+			errorsCall(key, errors);
+		}
+	});
 }
 
 /** An update left an editor as it is: it shows why the form refused its text, or no longer. */
@@ -808,6 +848,7 @@ function kept(event: Event): void {
 		return;
 	}
 	const refused = next.hasAttribute(REFUSED_ATTRIBUTE);
+	held.delete(host);
 	if (refused || editor.refused) {
 		editor.refused = refused;
 		showErrors(host, editor, problemsOf(jsonOf(next, ERRORS_ATTRIBUTE), editor.view.state.doc.length));
@@ -997,6 +1038,7 @@ function forget(host: HTMLElement): void {
 		editor.scroll.end();
 		editor.view.destroy();
 		editors.delete(host);
+		held.delete(host);
 	}
 }
 
@@ -1788,6 +1830,11 @@ function start(): void {
 	document.addEventListener('focusin', focusin);
 	document.addEventListener('focusout', focusout);
 	document.addEventListener('click', click);
+	document.addEventListener('pointerdown', pressStarts, true);
+	for (const end of ['pointerup', 'pointercancel', 'contextmenu', 'dragend']) {
+		document.addEventListener(end, pressEnds, true);
+	}
+	window.addEventListener('blur', pressEnds);
 	window.addEventListener('pagehide', () => editors.forEach((_, host) => announce(host, 'antilia-code-editor:leave')));
 	document.addEventListener(KEPT_EVENT, kept);
 	onDiscard(() => editors.keys(), restore);
