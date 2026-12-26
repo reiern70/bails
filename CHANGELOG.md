@@ -409,6 +409,17 @@ what an application has to change.
 - **The code editor's errors stay as they are during a press (#1798).** They went, or came, as the press of a button
   took the focus from the editor, which moved the page under the pointer, so the press could miss its button. They are
   now shown once it ends.
+- **The lists of a generated application are faster on tables of millions of rows.** `cargo update` gives it to an
+  application written before, with nothing to write again.
+  - The name of a referenced row is read for the rows of the page alone, not for each row that the page skips, a sort
+    compares or a group counts; a sort by it joins the other table (#1802).
+  - On PostgreSQL, a search that few rows meet finds them first and sorts them after (#1803). The guide of Crudifier
+    says which index a search can use.
+  - The facets that count the same filtered rows read them once, in one query, on PostgreSQL and SQLite (#1804).
+    `Faceted::facets_at_once` does it, which a provider of your own may leave out.
+  - A list of a view numbers the rows of the page alone, unless it is filtered or sorted (#1805).
+  - The tabs of a panel's chart and groups, and the choice of what they group by, no longer read the former rows and
+    groups first (#1806).
 
 ## 0.1.0 (2026-12-23)
 

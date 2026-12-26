@@ -24,6 +24,8 @@ struct ChartsView;
 
 /// The part of the panel that holds the tabs, and its element.
 pub(super) const VIEWS: &str = "views";
+/// The part of the panel that holds the chart and its form, and its element.
+pub(super) const CHARTED: &str = "charted";
 
 /// The values of the choice of a measure: the count, and the prefixes of a sum and an average.
 const COUNT: &str = "count";
@@ -428,7 +430,7 @@ where
         })
         // Its handlers render it again, in place of the table.
         .with_markup_id();
-        (charted, markup_of("charted"))
+        (charted, markup_of(CHARTED))
     }
 }
 

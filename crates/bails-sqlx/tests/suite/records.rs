@@ -7,7 +7,7 @@ use std::sync::Arc;
 use bails::data::facet::FACET_ROWS;
 use bails::data::filter::{Criterion, Date, Filters, Number};
 use bails::data::group::{GroupedProvider, Grouping, Groups, Measure, Period};
-use bails::data::{CrudProvider, Faceted, Identifiable, Query, Refusal, Saved, Sort, Written};
+use bails::data::{CrudProvider, FacetAsked, Faceted, Identifiable, Query, Refusal, Saved, Sort, Written};
 use bails::{Answer, App, BoxFuture, Error, ErrorKind, Mode, PageContext, Resource, ResourceContext, Result};
 use bails_test::Tester;
 use http::StatusCode;
@@ -138,6 +138,28 @@ impl<T: CrudProvider<Row = Note, Filter = Filters> + Faceted + GroupedProvider> 
                             .collect::<Vec<_>>()
                     )
                 }
+                // The facets named in `facet`, from one reading; null when each is to be counted on its own.
+                "facets" => {
+                    let rows = match usize::try_from(op.rows).unwrap_or(0) {
+                        0 => FACET_ROWS,
+                        rows => rows,
+                    };
+                    let max = usize::try_from(op.count).unwrap_or(0);
+                    let asked: Vec<FacetAsked<'_>> =
+                        op.facet.split(',').map(|key| FacetAsked { key, max, rows }).collect();
+                    let counts = self.facets_at_once(&asked, &filters, cx).await?;
+                    json!(counts.map(|facets| {
+                        facets
+                            .iter()
+                            .map(|counts| {
+                                counts
+                                    .iter()
+                                    .map(|count| json!([count.value, count.label, count.count]))
+                                    .collect::<Vec<_>>()
+                            })
+                            .collect::<Vec<_>>()
+                    }))
+                }
                 "groups" => {
                     let grouping: Grouping = serde_json::from_str(&op.grouping)
                         .map_err(|error| Error::new(ErrorKind::BadRequest, error.to_string()))?;
@@ -211,9 +233,9 @@ pub async fn insert_note(records: &Arc<dyn Ops>, user: i64, text: &str, rank: i6
 /// Checks the criteria of dates and of yes or no on `events`: notes in a table with the columns `day`, a date, and
 /// `done`, a boolean, filtered as `day` and `done`, which hold for the user 1 the notes
 /// `(1, 2024-02-28, true)`, `(2, 2024-02-29 23:59:59 or 2024-02-29, false)`, `(3, 2024-03-01, true)` and
-/// `(4, 2025-01-01, false)`.
+/// `(4, 2025-01-01, false)`. Whether the database counts several facets `at_once` is its own.
 #[allow(dead_code, reason = "each test file runs the checks its database has")]
-pub async fn check_kinds(events: Arc<dyn Ops>) {
+pub async fn check_kinds(events: Arc<dyn Ops>, at_once: bool) {
     let mut ana = tester(&events, Some(1));
     let day = |text| Date::parse(text);
     let dates = |from, to| Criterion::Dates(from, to);
@@ -305,6 +327,34 @@ pub async fn check_kinds(events: Arc<dyn Ops>) {
         ..facet("month", &[], 10)
     };
     assert_eq!(run(&mut ana, matching).await, json!([["2024-02", null, 2]]));
+    // Several facets counted from one reading of the rows a filter keeps, as each on its own (#1804).
+    let kept = [("day", dates(day("2024-02-29"), None))];
+    let together = |rows, criteria: &[(&str, Criterion)]| Op {
+        op: "facets".to_owned(),
+        rows,
+        ..facet("done,year,month", criteria, 2)
+    };
+    let counted = run(&mut ana, together(0, &kept)).await;
+    if at_once {
+        let mut each = Vec::new();
+        for key in ["done", "year", "month"] {
+            each.push(run(&mut ana, facet(key, &kept, 2)).await);
+        }
+        assert_eq!(counted, json!(each));
+        assert_eq!(counted[1], json!([["2025", null, 1], ["2024", null, 2]]));
+    } else {
+        assert_eq!(counted, Value::Null);
+    }
+    assert_eq!(
+        run(&mut ana, together(2, &kept)).await,
+        Value::Null,
+        "more rows than a facet counts"
+    );
+    assert_eq!(
+        run(&mut ana, together(0, &[])).await,
+        Value::Null,
+        "each facet of all the rows soon ends its own reading"
+    );
     check_groups(&mut ana).await;
 }
 

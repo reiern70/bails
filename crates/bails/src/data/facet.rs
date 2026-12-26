@@ -58,6 +58,17 @@ impl FacetCount {
     }
 }
 
+/// A facet asked with others: see [`Faceted::facets_at_once`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FacetAsked<'a> {
+    /// The key of the criterion of its column.
+    pub key: &'a str,
+    /// The most values it gives.
+    pub max: usize,
+    /// How many records it counts.
+    pub rows: usize,
+}
+
 /// Records that count the values of their columns: a facets panel shows those counts beside its check boxes.
 pub trait Faceted: DataProvider {
     /// The values of the column the criterion `key` filters, among the records `filter` keeps, each with how many
@@ -87,4 +98,17 @@ pub trait Faceted: DataProvider {
         rows: usize,
         cx: &PageContext<'_>,
     ) -> impl Future<Output = Result<Vec<FacetCount>>> + Send;
+
+    /// What [`facet`](Self::facet) gives for each of the facets `asked`, in their order, from one reading of the records
+    /// `filter` keeps (#1804); `None`, as by default, when the provider has no better way than to count each on its
+    /// own, which the caller then does.
+    fn facets_at_once(
+        &self,
+        asked: &[FacetAsked<'_>],
+        filter: &Self::Filter,
+        cx: &PageContext<'_>,
+    ) -> impl Future<Output = Result<Option<Vec<Vec<FacetCount>>>>> + Send {
+        let _ = (asked, filter, cx);
+        std::future::ready(Ok(None))
+    }
 }

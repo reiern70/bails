@@ -1,13 +1,17 @@
 //! The tab Groups of a CRUD panel (#883): the records the search and the filters keep, grouped by a column, each
 //! group closed with its count and the sum of a number; opening one shows its rows in the panel's table, paged.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use antilia_widgets::crud::{Charting, ColumnFilter, Columns, Crud, CrudState, EDIT_ACTION};
 use antilia_widgets::table::{ACTION_EVENT, Column, TableData};
 use antilia_widgets::{Notifications, WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{Criterion, Filters, Groups, Identifiable, InRequest, MemoryCrud};
 use bails::table::TableTextsExt;
 use bails::{
-    App, Component, Container, DataPage, InState, Loaded, Mode, PageContext, Result, TextField, Texts, lens, template,
+    App, Component, ComponentPath, Container, DataPage, InState, Loaded, Mode, PageContext, Result, TextField, Texts,
+    lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
@@ -95,6 +99,10 @@ const PER_PAGE: u64 = 2;
 
 struct CataloguePage;
 
+/// How often a test's page read its rows and groups.
+#[derive(Clone, Default)]
+struct Loads(Arc<AtomicU64>);
+
 impl DataPage for CataloguePage {
     type Params = ();
     type State = Catalogue;
@@ -105,10 +113,28 @@ impl DataPage for CataloguePage {
     }
 
     async fn load(catalogue: &Catalogue, cx: &PageContext<'_>) -> Result<Shown> {
+        if let Some(Loads(loads)) = cx.extension::<Loads>() {
+            loads.fetch_add(1, Ordering::Relaxed);
+        }
         Ok(Shown {
             rows: catalogue.items.rows(&ITEMS, PER_PAGE, cx).await?,
             groups: catalogue.items.groups(&ITEMS, cx).await?,
         })
+    }
+
+    async fn load_for_event(
+        catalogue: &Catalogue,
+        target: &ComponentPath,
+        cx: &PageContext<'_>,
+    ) -> Result<Option<Shown>> {
+        let rows = catalogue
+            .items
+            .rows_for_event(&ITEMS, PER_PAGE, "items", target, cx)
+            .await?;
+        Ok(rows.map(|rows| Shown {
+            rows,
+            groups: Groups::default(),
+        }))
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
@@ -300,6 +326,29 @@ async fn the_form_groups_by_month_and_a_row_opens_from_its_group() {
         .fire_with("items:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", "5")])
         .await;
     tester.assert_contains("value=\"Easel\"");
+}
+
+#[tokio::test]
+async fn choosing_what_to_group_by_does_not_read_the_former_groups() {
+    let loads = Loads::default();
+    let mut tester = catalogue().await.with_extension(loads.clone());
+    let read = || loads.0.swap(0, Ordering::Relaxed);
+    tester.click("items:views:groups").await;
+    assert_eq!(read(), 1, "the tab");
+    let form = tester.form("items:groups:form").select("by", "added:month");
+    form.submit_with("show").await;
+    assert_eq!(
+        groups(&tester),
+        ["2026-09|One row|Sum of Price: 25", "2026-11|One row|Sum of Price: 60"]
+    );
+    assert_eq!(read(), 1, "the groups chosen alone (#1806)");
+    open(&mut tester, "2026-11").await;
+    assert_eq!(names(&tester), ["Easel"]);
+    assert_eq!(
+        read(),
+        2,
+        "a group is found among those shown, and then its rows are read"
+    );
 }
 
 #[tokio::test]

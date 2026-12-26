@@ -181,6 +181,22 @@ pub async fn check(lines: Arc<dyn Lines>) {
         "the rows grouped by their level"
     );
 
+    let past = read(
+        &mut tester,
+        Read {
+            first: 2,
+            count: 1,
+            ..Read::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        shown(&past["rows"]),
+        [row(3, "b", "warn")],
+        "a page past others keeps its places (#1805)"
+    );
+    assert_eq!(past["row"], Value::Null, "no row is before the first place");
+
     let matching = read(
         &mut tester,
         Read {

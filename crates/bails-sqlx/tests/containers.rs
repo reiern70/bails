@@ -394,7 +394,7 @@ async fn the_records_in_a_table_of_postgres_pass_the_suite() {
         .filter("rank", "rank", Filtered::Number)
         .filter("text", "text", Filtered::Text);
     let events: SqlCrud<bails_sqlx::Postgres, Note> = SqlCrud::new(pool_events, events).scope("owner", owner);
-    suite::check_kinds(Arc::new(events)).await;
+    suite::check_kinds(Arc::new(events), true).await;
 }
 
 /// The suite on a table and columns whose names need quotes, in a schema (#910).
@@ -645,6 +645,19 @@ async fn the_records_of_postgres_read_the_label_of_a_reference() {
     let prices: SqlCrud<bails_sqlx::Postgres, keys::Price> =
         SqlCrud::new(pool, price_table(currency.read_when(|_| false)));
     keys::check_unread_labels(Arc::new(keys::Prices(prices))).await;
+}
+
+#[tokio::test]
+async fn a_search_of_postgres_finds_the_same_rows_whether_few_or_many_hold_its_text() {
+    let (_container, pool) = postgres(keys::CURRENCY).await;
+    let many = "INSERT INTO price (code, version, currency, amount) SELECT 'c' || lpad(n::text, 4, '0'), 1, \
+                CASE WHEN n % 2 = 1 THEN 'USD' ELSE 'EUR' END, n FROM generate_series(1, 1500) AS n";
+    for sql in [keys::PRICE, keys::CURRENCIES, many] {
+        sqlx::query(sql).execute(&pool).await.expect("the prices are ready");
+    }
+    let table = price_table(Join::new("currency", "currency", "name").key("code")).searched(["code"]);
+    let prices: SqlCrud<bails_sqlx::Postgres, keys::Price> = SqlCrud::new(pool, table);
+    keys::check_searched(Arc::new(keys::Prices(prices))).await;
 }
 
 #[tokio::test]
@@ -1056,7 +1069,7 @@ async fn check_records_on_mysql(server: &str) {
         .filter("rank", r#""rank""#, Filtered::Number)
         .filter("text", "text", Filtered::Text);
     let events: SqlCrud<MySql, Note> = SqlCrud::new(pool, events).scope("owner", owner);
-    suite::check_kinds(Arc::new(events)).await;
+    suite::check_kinds(Arc::new(events), false).await;
 
     let quoted = "CREATE TABLE `Note Book` (id BIGINT AUTO_INCREMENT PRIMARY KEY, `Order` BIGINT NOT NULL, \
                   `user` BIGINT NOT NULL, text TEXT NOT NULL, `rank` BIGINT NOT NULL)";

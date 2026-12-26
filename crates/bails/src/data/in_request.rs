@@ -5,8 +5,8 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use super::{
-    CrudProvider, DataProvider, FacetCount, Faceted, GroupedProvider, Grouping, Groups, IdOf, Query, Saved, Versioned,
-    Written,
+    CrudProvider, DataProvider, FacetAsked, FacetCount, Faceted, GroupedProvider, Grouping, Groups, IdOf, Query, Saved,
+    Versioned, Written,
 };
 use crate::{Error, ErrorKind, Keyed, PageContext, Result};
 
@@ -129,6 +129,15 @@ impl<P: Faceted + 'static> Faceted for InRequest<P> {
         cx: &PageContext<'_>,
     ) -> Result<Vec<FacetCount>> {
         Self::of(cx)?.facet_matching(key, filter, term, max, rows, cx).await
+    }
+
+    async fn facets_at_once(
+        &self,
+        asked: &[FacetAsked<'_>],
+        filter: &P::Filter,
+        cx: &PageContext<'_>,
+    ) -> Result<Option<Vec<Vec<FacetCount>>>> {
+        Self::of(cx)?.facets_at_once(asked, filter, cx).await
     }
 }
 

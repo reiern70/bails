@@ -7,8 +7,8 @@ use std::hash::Hash;
 use std::str::FromStr;
 
 use bails::data::{
-    Criterion, CrudProvider, DataProvider, FacetCount, Faceted, GroupedProvider, Grouping, Groups, IdOf, Identifiable,
-    Query, Saved, Versioned, Written,
+    Criterion, CrudProvider, DataProvider, FacetAsked, FacetCount, Faceted, GroupedProvider, Grouping, Groups, IdOf,
+    Identifiable, Query, Saved, Versioned, Written,
 };
 use bails::{Error, ErrorKind, EventContext, Keyed, PageContext, Result};
 
@@ -206,6 +206,15 @@ impl<P: Faceted> Faceted for ReadOnly<P> {
         cx: &PageContext<'_>,
     ) -> impl Future<Output = Result<Vec<FacetCount>>> + Send {
         self.0.facet_matching(key, filter, term, max, rows, cx)
+    }
+
+    fn facets_at_once(
+        &self,
+        asked: &[FacetAsked<'_>],
+        filter: &P::Filter,
+        cx: &PageContext<'_>,
+    ) -> impl Future<Output = Result<Option<Vec<Vec<FacetCount>>>>> + Send {
+        self.0.facets_at_once(asked, filter, cx)
     }
 }
 
