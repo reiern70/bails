@@ -163,8 +163,8 @@ use bails::data::facet::{MAX_FACET_VALUES, NO, YES};
 use bails::data::filter::{Criterion, Filters, Number};
 use bails::data::group::{Group, GroupedProvider, Grouping, Groups, Measure, Period};
 use bails::data::{
-    Constraint, CrudProvider, DataProvider, FacetCount, Faceted, Identifiable, Query, Refusal, Saved, SortOrder,
-    Versioned, Written,
+    Constraint, CrudProvider, DataProvider, FacetAsked, FacetCount, Faceted, Identifiable, Query, Refusal, Saved,
+    SortOrder, Versioned, Written,
 };
 use bails::{BoxFuture, Error, ErrorKind, PageContext, Result};
 use sqlx::error::{BoxDynError, DatabaseError};
@@ -228,6 +228,18 @@ pub trait RecordsDialect: Dialect {
             ShownAs::Size => Self::whole(&format!("OCTET_LENGTH({column})")),
             ShownAs::Text | ShownAs::Bits | ShownAs::Geometry => Self::text(column),
         }
+    }
+
+    /// Whether the rows a text keeps are found first and sorted after when they are few (#1803): where the database
+    /// would otherwise look for them in the order of the page, row after row, as PostgreSQL may.
+    fn finds_first() -> bool {
+        false
+    }
+
+    /// Whether a common table expression named several times in a statement is read once, so that several facets
+    /// count the same rows in one statement (#1804). MariaDB reads it each time.
+    fn reads_once() -> bool {
+        true
     }
 
     /// The time now as an audit log keeps it, a text.
@@ -379,6 +391,10 @@ fn broken_on_sqlite(kind: &sqlx::error::ErrorKind, message: &str) -> Broken {
 
 #[cfg(feature = "postgres")]
 impl RecordsDialect for crate::Postgres {
+    fn finds_first() -> bool {
+        true
+    }
+
     fn holds(column: &str, parameter: &str) -> String {
         format!("CAST({column} AS TEXT) ILIKE {parameter} ESCAPE '\\'")
     }
@@ -434,6 +450,10 @@ impl RecordsDialect for crate::Postgres {
 
 #[cfg(feature = "mysql")]
 impl RecordsDialect for crate::MySql {
+    fn reads_once() -> bool {
+        false
+    }
+
     /// `\` escapes in a pattern of MySQL and MariaDB unless told otherwise; the connection's collation, the
     /// server's own for `utf8mb4` unless the URL names one, ignores the case.
     fn holds(column: &str, parameter: &str) -> String {
@@ -972,16 +992,13 @@ impl Table {
     }
 
     /// The labels of the references, each a subquery named as it is read, or no text where the request of `cx` may
-    /// not read it; and the columns only shown.
-    fn labels<D: RecordsDialect>(&self, cx: &PageContext<'_>) -> impl Iterator<Item = String> {
-        let shown = self.shown.iter().map(|&(column, shown, read_as)| {
-            let value = D::shown(column, shown);
-            match shown {
-                ShownAs::Size => format!("{value} AS {read_as}"),
-                _ => format!("SUBSTR({value}, 1, {MAX_SHOWN}) AS {read_as}"),
-            }
-        });
-        let labels = self.joins.iter().enumerate().map(|(n, join)| {
+    /// not read it; and the columns only shown. The rows are those the statement names `rows`.
+    fn labels<D: RecordsDialect>(&self, rows: &str, cx: &PageContext<'_>) -> impl Iterator<Item = String> {
+        let shown = self
+            .shown
+            .iter()
+            .map(|&(column, shown, read_as)| format!("{} AS {read_as}", shown_value::<D>(column, shown)));
+        let labels = self.joins.iter().enumerate().map(move |(n, join)| {
             let Join {
                 column,
                 table,
@@ -994,11 +1011,81 @@ impl Table {
                 return format!("{} AS {read_as}", D::text("NULL"));
             }
             format!(
-                "(SELECT {JOINED}{n}.{label} FROM {table} AS {JOINED}{n} WHERE {JOINED}{n}.{key} = {}.{column}) AS {read_as}",
-                self.name
+                "(SELECT {JOINED}{n}.{label} FROM {table} AS {JOINED}{n} WHERE {JOINED}{n}.{key} = {rows}.{column}) AS {read_as}"
             )
         });
         labels.chain(shown)
+    }
+
+    /// What a sort by `column` orders by: `None` when it is the label of a reference the request of `cx` may not read,
+    /// which tells nothing.
+    fn ordered<D: RecordsDialect>(&self, column: &'static str, cx: &PageContext<'_>) -> Option<Ordered<'_>> {
+        if let Some(join) = self.joins.iter().find(|join| join.read_as == column) {
+            return join.is_read(cx).then_some(Ordered::Label(join));
+        }
+        let shown = self.shown.iter().find(|(.., read_as)| *read_as == column);
+        Some(Ordered::Value(shown.map_or_else(
+            || column.to_owned(),
+            |&(column, shown, _)| shown_value::<D>(column, shown),
+        )))
+    }
+
+    /// The statement that reads a page of the rows of `source` that meet `conditions`, in the order of `sort` and then
+    /// of `ties`; its last two parameters are how many rows it reads and how many it skips. The labels are read of
+    /// the rows of the page alone, outside the subquery that finds them: beside it, the database would read them of
+    /// each row it skips or sorts too (#1802). A sort by a label joins the other table instead. With `counted`, each
+    /// row has the number of all the rows as [`FOUND_ROWS`].
+    fn page<D: RecordsDialect>(
+        &self,
+        source: &str,
+        conditions: &[String],
+        sort: Option<(Ordered<'_>, SortOrder)>,
+        ties: &str,
+        counted: bool,
+        cx: &PageContext<'_>,
+    ) -> String {
+        let mut joined = String::new();
+        let order = match sort {
+            None => ties.to_owned(),
+            Some((by, order)) => {
+                let by = match by {
+                    Ordered::Value(value) => value,
+                    Ordered::Label(Join {
+                        column,
+                        table,
+                        key,
+                        label,
+                        ..
+                    }) => {
+                        joined = format!(
+                            " LEFT JOIN (SELECT {key} AS {SORT_KEY}, {label} AS {SORT_LABEL} FROM {table}) AS \
+                             {JOINED}sort ON {SORT_KEY} = {column}"
+                        );
+                        SORT_LABEL.to_owned()
+                    }
+                };
+                let direction = match order {
+                    SortOrder::Ascending => "ASC",
+                    SortOrder::Descending => "DESC",
+                };
+                format!("{by} {direction}, {ties}")
+            }
+        };
+        let number = if counted {
+            format!(", {} AS {FOUND_ROWS}", D::whole("COUNT(*) OVER ()"))
+        } else {
+            String::new()
+        };
+        let page = format!(
+            "SELECT *{number} FROM {source}{joined}{} ORDER BY {order} LIMIT ? OFFSET ?",
+            where_clause(conditions)
+        );
+        let labels: String = self.labels::<D>(PAGE, cx).map(|label| format!(", {label}")).collect();
+        if labels.is_empty() {
+            page
+        } else {
+            format!("SELECT *{labels} FROM ({page}) AS {PAGE} ORDER BY {order}")
+        }
     }
 
     /// The conditions that the key's columns hold the values bound next.
@@ -1019,6 +1106,23 @@ impl Table {
             .iter()
             .find(|(other, _)| *other == key)
             .map(|(_, column)| *column)
+    }
+}
+
+/// What a sort of a [`Table`] orders by.
+enum Ordered<'t> {
+    /// A column, or the value of one only shown.
+    Value(String),
+    /// The label of a reference.
+    Label(&'t Join),
+}
+
+/// The value of `column` that a record only shows `shown`, no longer than [`MAX_SHOWN`].
+fn shown_value<D: RecordsDialect>(column: &str, shown: ShownAs) -> String {
+    let value = D::shown(column, shown);
+    match shown {
+        ShownAs::Size => value,
+        _ => format!("SUBSTR({value}, 1, {MAX_SHOWN})"),
     }
 }
 
@@ -2159,6 +2263,22 @@ const FACET_COUNT: &str = "bails_facet_count";
 /// The name of the records a facet counts, and under which how many it counted is read.
 const FACET_ROWS: &str = "bails_facet_rows";
 
+/// The names of the facet a count is of, when one statement counts several, and of the count's place in it.
+const FACET: &str = "bails_facet";
+const FACET_PLACE: &str = "bails_facet_place";
+
+/// The name of the rows of a page, whose labels are read outside the subquery that finds them.
+const PAGE: &str = "bails_page";
+/// The names of the key and the label of the rows of another table a sort by their label joins.
+const SORT_KEY: &str = "bails_sort_key";
+const SORT_LABEL: &str = "bails_sort_label";
+
+/// The name of the rows a filter keeps, found before they are sorted or counted, and of how many they are.
+const FOUND: &str = "bails_found";
+const FOUND_ROWS: &str = "bails_found_rows";
+/// How many rows a text keeps at most for them to be found first and sorted after, whatever the page.
+const MOST_FOUND: u64 = 10_000;
+
 /// The prefix of the names of the tables a label is read from.
 const JOINED: &str = "bails_joined_";
 
@@ -2395,28 +2515,22 @@ where
     }
 
     async fn rows(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Result<Vec<R>> {
+        if D::finds_first()
+            && holds_text(query.filter)
+            && let Some(rows) = self.found(query, cx).await?
+        {
+            return Ok(rows);
+        }
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
         conditions.extend(self.filtered(query.filter, &mut values)?);
-        let key: Vec<String> = self.table.key.iter().map(|column| format!("{column} ASC")).collect();
-        let key = key.join(", ");
-        let order = match query
-            .sort
-            .and_then(|sort| Some((self.table.sorted_by(&sort.key)?, sort.order)))
-        {
-            Some((column, SortOrder::Ascending)) => format!("{column} ASC, {key}"),
-            Some((column, SortOrder::Descending)) => format!("{column} DESC, {key}"),
-            None => key,
-        };
         values.add(bigint(query.count)).add(bigint(query.first));
-        let mut selected = vec!["*".to_owned()];
-        selected.extend(self.table.labels::<D>(cx));
-        let sql = statement::<D>(&format!(
-            "SELECT {} FROM {}{} ORDER BY {order} LIMIT ? OFFSET ?",
-            selected.join(", "),
-            self.table.name,
-            where_clause(&conditions)
-        ));
+        let sort = self.sort_of(query, cx);
+        let sql = statement::<D>(
+            &self
+                .table
+                .page::<D>(self.table.name, &conditions, sort, &self.ties(), false, cx),
+        );
         let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;
@@ -2430,12 +2544,82 @@ where
     }
 }
 
+/// Whether `filters` keep the rows that hold a text, which no plain index finds.
+fn holds_text(filters: &Filters) -> bool {
+    !filters.text().is_empty() || filters.criteria().any(|(_, c)| matches!(c, Criterion::Contains(_)))
+}
+
+impl<D, R, N> SqlCrud<D, R, N>
+where
+    D: RecordsDialect,
+    D::Database: RecordsSql,
+    R: TableRecord<D::Database> + 'static,
+    R::Id: Key<D::Database>,
+    i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    f64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    bool: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+{
+    /// The order of the rows a sort leaves equal: that of their keys.
+    fn ties(&self) -> String {
+        let key: Vec<String> = self.table.key.iter().map(|column| format!("{column} ASC")).collect();
+        key.join(", ")
+    }
+
+    /// What `query` sorts by, if the table names it and the request may read it.
+    fn sort_of(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Option<(Ordered<'_>, SortOrder)> {
+        let sort = query.sort?;
+        let column = self.table.sorted_by(&sort.key)?;
+        Some((self.table.ordered::<D>(column, cx)?, sort.order))
+    }
+
+    /// The page of `query` when its filter keeps few rows: they are found first, in any order, by as many processes as
+    /// the database likes, and sorted after (#1803). `None` when there are more, which is soon seen, or when the page
+    /// has none.
+    ///
+    /// Few are three times those up to the page's last, as a reading in the page's order, by one process, ends at that
+    /// last one: of more, it reads less of the table than several processes that look for them all.
+    async fn found(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Result<Option<Vec<R>>> {
+        let mut values = Values::new();
+        let mut conditions = self.conditions(None, cx, &mut values)?;
+        conditions.extend(self.filtered(query.filter, &mut values)?);
+        let most = query
+            .first
+            .saturating_add(query.count)
+            .saturating_mul(3)
+            .min(MOST_FOUND);
+        values.add(bigint(most + 1));
+        values.add(bigint(query.count)).add(bigint(query.first));
+        let found = format!(
+            "(SELECT * FROM {}{} LIMIT ?) AS {FOUND}",
+            self.table.name,
+            where_clause(&conditions)
+        );
+        let sort = self.sort_of(query, cx);
+        let sql = statement::<D>(&self.table.page::<D>(&found, &[], sort, &self.ties(), true, cx));
+        let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
+            .await
+            .map_err(failed)?;
+        let Some(first) = rows.first() else {
+            return Ok(None);
+        };
+        if D::Database::number(first, FOUND_ROWS).map_err(failed)? > bigint(most) {
+            return Ok(None);
+        }
+        let rows = rows.iter().map(|row| R::from_row(row).map_err(failed));
+        rows.collect::<Result<_>>().map(Some)
+    }
+}
+
 /// The names a grouped statement reads its columns as.
 const GROUP: &str = "bails_group";
 const GROUP_LABEL: &str = "bails_group_label";
 const GROUP_COUNT: &str = "bails_group_count";
 const GROUP_TOTAL: &str = "bails_group_total";
 const GROUP_SUM: &str = "bails_group_sum";
+/// The names of the groups whose labels are read, and of the value each has.
+const GROUPED: &str = "bails_grouped";
+const GROUPED_BY: &str = "bails_grouped_by";
 
 impl<D, R, N> GroupedProvider for SqlCrud<D, R, N>
 where
@@ -2504,20 +2688,18 @@ where
         Some(period) => {
             conditions.push(format!("{column} IS NOT NULL"));
             let grouped = D::period(&table.dated::<D>(column), period);
-            (grouped, "NULL".to_owned())
+            (grouped, None)
         }
         None => {
-            let label = match table
+            let join = table
                 .joins
                 .iter()
-                .find(|join| join.column == column && join.is_read(cx))
-            {
-                Some(join) => format!(
-                    "(SELECT {JOINED}g.{} FROM {} AS {JOINED}g WHERE {JOINED}g.{} = {name}.{column})",
-                    join.label, join.table, join.key
-                ),
-                None => "NULL".to_owned(),
-            };
+                .find(|join| join.column == column && join.is_read(cx));
+            let label = join.map(|Join { table, key, label, .. }| {
+                format!(
+                    "(SELECT {JOINED}g.{label} FROM {table} AS {JOINED}g WHERE {JOINED}g.{key} = {GROUPED}.{GROUPED_BY})"
+                )
+            });
             (format!("{name}.{column}"), label)
         }
     };
@@ -2526,24 +2708,45 @@ where
         (Measure::Average(_), Some(measured)) => D::fraction(&format!("AVG({})", D::fraction(measured))),
         _ => D::fraction("NULL"),
     };
-    let order = match (period, grouping.measured()) {
+    let inner_order = match (period, grouping.measured()) {
         (Some(_), _) => format!("{grouped} DESC"),
         (None, Measure::Count) => format!("COUNT(*) DESC, {grouped} ASC"),
         (None, _) => format!("COALESCE({total}, 0) DESC, {grouped} ASC"),
     };
     let most = grouping.most_groups();
     values.add(i64::from(most) + 1);
-    let sql = statement::<D>(&format!(
-        "SELECT {} AS {GROUP}, {label} AS {GROUP_LABEL}, COUNT(*) AS {GROUP_COUNT}, \
-         {total} AS {GROUP_TOTAL}{sums} FROM {name}{} GROUP BY {grouped} ORDER BY {order} LIMIT ?",
+    let rows = where_clause(&conditions);
+    let measures = format!("COUNT(*) AS {GROUP_COUNT}, {total} AS {GROUP_TOTAL}{sums}");
+    let sql = if let Some(label) = label {
+        // The labels of the groups read, not of each the table has (#1802).
+        let order = match grouping.measured() {
+            Measure::Count => format!("{GROUP_COUNT} DESC"),
+            _ => format!("COALESCE({GROUP_TOTAL}, 0) DESC"),
+        };
+        let mut read = format!("{GROUP_COUNT}, {GROUP_TOTAL}");
+        for n in 0..grouping.sums().len() {
+            let _ = write!(read, ", {GROUP_SUM}{n}");
+        }
+        format!(
+            "SELECT {} AS {GROUP}, {label} AS {GROUP_LABEL}, {read} FROM (SELECT {grouped} AS {GROUPED_BY}, {measures} \
+             FROM {name}{rows} GROUP BY {grouped} ORDER BY {inner} LIMIT ?) AS {GROUPED} \
+             ORDER BY {order}, {GROUPED_BY} ASC",
+            D::text(GROUPED_BY),
+            inner = inner_order,
+        )
+    } else {
         // A period is a text already, and MySQL takes it as grouped by only as it is.
-        if period.is_some() {
+        let value = if period.is_some() {
             grouped.clone()
         } else {
             D::text(&grouped)
-        },
-        where_clause(&conditions)
-    ));
+        };
+        format!(
+            "SELECT {value} AS {GROUP}, NULL AS {GROUP_LABEL}, {measures} FROM {name}{rows} GROUP BY {grouped} \
+             ORDER BY {inner_order} LIMIT ?"
+        )
+    };
+    let sql = statement::<D>(&sql);
     let rows = D::Database::fetch_all(pool, sql, values.into_arguments()?)
         .await
         .map_err(failed)?;
@@ -2629,6 +2832,24 @@ where
     ) -> Result<Vec<FacetCount>> {
         self.counted(key, filter, term, max, rows, cx).await
     }
+
+    /// One query for all of them when the filter keeps some of the records: those it keeps are read once, and each
+    /// facet counts them (#1804). `None` when they are more than a facet counts, as each then ends its own reading
+    /// soon, and on MySQL, as MariaDB would read them once for each facet all the same.
+    async fn facets_at_once(
+        &self,
+        asked: &[FacetAsked<'_>],
+        filter: &Filters,
+        cx: &PageContext<'_>,
+    ) -> Result<Option<Vec<Vec<FacetCount>>>> {
+        if !shares::<D>(asked, filter) {
+            return Ok(None);
+        }
+        let mut values = Values::new();
+        let mut conditions = self.conditions(None, cx, &mut values)?;
+        conditions.extend(self.filtered(filter, &mut values)?);
+        counted_at_once::<D>(&self.pool, &self.table, asked, &conditions, values, cx).await
+    }
 }
 
 impl<D, R, N> SqlCrud<D, R, N>
@@ -2660,6 +2881,159 @@ where
     }
 }
 
+/// Whether the facets `asked` are worth counting in one statement: several, of rows a filter keeps.
+fn shares<D: RecordsDialect>(asked: &[FacetAsked<'_>], filter: &Filters) -> bool {
+    D::reads_once() && asked.len() > 1 && (!filter.text().is_empty() || filter.criteria().next().is_some())
+}
+
+/// The counts of the facets `asked` of `table`, of the rows that meet `conditions`, whose values are bound in `values`,
+/// read once; `None` when they are more than a facet counts.
+///
+/// # Errors
+///
+/// As [`counted`]'s.
+async fn counted_at_once<'a, D>(
+    pool: &'a Pool<D::Database>,
+    table: &Table,
+    asked: &[FacetAsked<'_>],
+    conditions: &[String],
+    mut values: Values<'a, D::Database>,
+    cx: &PageContext<'_>,
+) -> Result<Option<Vec<Vec<FacetCount>>>>
+where
+    D: RecordsDialect,
+    D::Database: RecordsSql,
+    i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+{
+    let facets = asked
+        .iter()
+        .map(|facet| FacetSql::new::<D>(table, facet.key, cx))
+        .collect::<Result<Vec<_>>>()?;
+    let most = asked.iter().map(|facet| facet.rows).min().unwrap_or(0);
+    let most = bigint(u64::try_from(most).unwrap_or(u64::MAX));
+    values.add(most.saturating_add(1));
+    let mut columns: Vec<&str> = facets.iter().map(|facet| facet.column).collect();
+    columns.sort_unstable();
+    columns.dedup();
+    let (none, zero) = (D::text("NULL"), D::whole("0"));
+    let mut sql = format!(
+        "WITH {FOUND} AS (SELECT {} FROM {}{} LIMIT ?) SELECT {zero} AS {FACET}, {zero} AS {FACET_PLACE}, \
+         {none} AS {FACET_VALUE}, {none} AS {FACET_LABEL}, {} AS {FACET_COUNT} FROM {FOUND}",
+        columns.join(", "),
+        table.name,
+        where_clause(conditions),
+        D::whole("COUNT(*)"),
+    );
+    for (n, (facet, asked)) in facets.iter().zip(asked).enumerate() {
+        values.add(bigint(u64::try_from(asked.max.min(MAX_FACET_VALUES)).unwrap_or(0)));
+        let label = facet.labelled(FOUND).unwrap_or_else(|| "NULL".to_owned());
+        let _ = write!(
+            sql,
+            " UNION ALL SELECT {}, {}, {}, {}, {} FROM (SELECT {} AS {FACET_VALUE}, {} AS {FACET_LABEL}, \
+             COUNT(*) AS {FACET_COUNT} FROM {FOUND} WHERE {} IS NOT NULL GROUP BY {} ORDER BY {} LIMIT ?) AS {FACET}_{n}",
+            D::whole(&(n + 1).to_string()),
+            D::whole(&format!("ROW_NUMBER() OVER (ORDER BY {})", facet.order)),
+            D::text(FACET_VALUE),
+            D::text(FACET_LABEL),
+            D::whole(FACET_COUNT),
+            facet.value,
+            label,
+            facet.column,
+            facet.grouped,
+            facet.order,
+        );
+    }
+    let _ = write!(sql, " ORDER BY {FACET}, {FACET_PLACE}");
+    let read = D::Database::fetch_all(pool, statement::<D>(&sql), values.into_arguments()?)
+        .await
+        .map_err(failed)?;
+    let mut counts = vec![Vec::new(); asked.len()];
+    for row in &read {
+        let facet = D::Database::number(row, FACET).map_err(failed)?;
+        let count = D::Database::number(row, FACET_COUNT).map_err(failed)?;
+        let Some(facet) = usize::try_from(facet).ok().and_then(|facet| facet.checked_sub(1)) else {
+            // The first row counts them all.
+            if count > most {
+                return Ok(None);
+            }
+            continue;
+        };
+        if let Some(counts) = counts.get_mut(facet) {
+            counts.push(FacetCount {
+                value: D::Database::text(row, FACET_VALUE).map_err(failed)?.unwrap_or_default(),
+                label: D::Database::text(row, FACET_LABEL).map_err(failed)?,
+                count: u64::try_from(count).unwrap_or(0),
+                more: false,
+            });
+        }
+    }
+    Ok(Some(counts))
+}
+
+/// How a statement counts the values of a facet.
+struct FacetSql<'t> {
+    column: &'static str,
+    /// Its value as text.
+    value: String,
+    grouped: String,
+    order: String,
+    /// The reference whose label describes its values, if the request reads it.
+    join: Option<&'t Join>,
+}
+
+impl<'t> FacetSql<'t> {
+    /// The facet `key` of `table`.
+    ///
+    /// # Errors
+    ///
+    /// A `key` the table does not filter by, or by a kind no facet counts.
+    fn new<D: RecordsDialect>(table: &'t Table, key: &str, cx: &PageContext<'_>) -> Result<Self> {
+        let Some(&(_, column, kind)) = table.filters.iter().find(|(other, ..)| *other == key) else {
+            return Err(Error::new(
+                ErrorKind::BadRequest,
+                format!("the records are not filtered by {key:?}"),
+            ));
+        };
+        if !kind.faceted() {
+            return Err(Error::new(
+                ErrorKind::BadRequest,
+                format!("{key:?} is filtered as {kind:?}, which no facet counts"),
+            ));
+        }
+        let value = match kind {
+            Filtered::YesNo => format!("CASE WHEN {column} THEN '{YES}' ELSE '{NO}' END"),
+            Filtered::Period(period) => D::period(&table.dated::<D>(column), period),
+            _ => D::text(column),
+        };
+        let (grouped, order, join) = match kind {
+            Filtered::Period(_) => (value.clone(), format!("{FACET_VALUE} DESC"), None),
+            _ => (
+                column.to_owned(),
+                format!("{FACET_COUNT} DESC, {FACET_VALUE} ASC"),
+                table
+                    .joins
+                    .iter()
+                    .find(|join| join.column == column && join.is_read(cx)),
+            ),
+        };
+        Ok(Self {
+            column,
+            value,
+            grouped,
+            order,
+            join,
+        })
+    }
+
+    /// The label of the value of a row of `of`.
+    fn labelled(&self, of: &str) -> Option<String> {
+        let column = self.column;
+        self.join.map(|Join { table, key, label, .. }| {
+            format!("(SELECT {JOINED}0.{label} FROM {table} AS {JOINED}0 WHERE {JOINED}0.{key} = {of}.{column})")
+        })
+    }
+}
+
 /// The counts of the values of the facet `key` of `table` whose text or label holds `term`; all of them for an empty
 /// one. The rows that meet `conditions`, whose values are bound in `values`, are read, up to `rows` and one more, by a
 /// subquery, which the counts group; a window sums them all, to tell whether there were more.
@@ -2685,53 +3059,27 @@ where
     i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
 {
-    let Some(&(_, column, kind)) = table.filters.iter().find(|(other, ..)| *other == key) else {
-        return Err(Error::new(
-            ErrorKind::BadRequest,
-            format!("the records are not filtered by {key:?}"),
-        ));
-    };
-    if !kind.faceted() {
-        return Err(Error::new(
-            ErrorKind::BadRequest,
-            format!("{key:?} is filtered as {kind:?}, which no facet counts"),
-        ));
-    }
+    let facet = FacetSql::new::<D>(table, key, cx)?;
+    let FacetSql {
+        column,
+        value,
+        grouped,
+        order,
+        ..
+    } = &facet;
     conditions.push(format!("{column} IS NOT NULL"));
-    let value = match kind {
-        Filtered::YesNo => format!("CASE WHEN {column} THEN '{YES}' ELSE '{NO}' END"),
-        Filtered::Period(period) => D::period(&table.dated::<D>(column), period),
-        _ => D::text(column),
-    };
-    let (grouped, order) = match kind {
-        Filtered::Period(_) => (value.as_str(), format!("{FACET_VALUE} DESC")),
-        _ => (column, format!("{FACET_COUNT} DESC, {FACET_VALUE} ASC")),
-    };
     let mut selected = vec![
         format!("{value} AS {FACET_VALUE}"),
         format!("COUNT(*) AS {FACET_COUNT}"),
         format!("{} AS {FACET_ROWS}", D::whole("SUM(COUNT(*)) OVER ()")),
     ];
-    let join = (!matches!(kind, Filtered::Period(_)))
-        .then(|| {
-            table
-                .joins
-                .iter()
-                .find(|join| join.column == column && join.is_read(cx))
-        })
-        .flatten();
-    let labelled = |of: &str| {
-        join.map(|Join { table, key, label, .. }| {
-            format!("(SELECT {JOINED}0.{label} FROM {table} AS {JOINED}0 WHERE {JOINED}0.{key} = {of}.{column})")
-        })
-    };
-    if let Some(labelled) = labelled(FACET_ROWS) {
+    if let Some(labelled) = facet.labelled(FACET_ROWS) {
         selected.push(format!("{labelled} AS {FACET_LABEL}"));
     }
-    let labelled = labelled(table.name);
+    let labelled = facet.labelled(table.name);
     if !term.is_empty() {
         let pattern = pattern(term);
-        let mut held = vec![D::holds(&value, "?")];
+        let mut held = vec![D::holds(value, "?")];
         values.add(pattern.clone());
         if let Some(labelled) = &labelled {
             held.push(D::holds(labelled, "?"));
@@ -2757,7 +3105,7 @@ where
             let counted = D::Database::number(row, FACET_ROWS).map_err(failed)?;
             Ok(FacetCount {
                 value: D::Database::text(row, FACET_VALUE).map_err(failed)?.unwrap_or_default(),
-                label: if join.is_some() {
+                label: if facet.join.is_some() {
                     D::Database::text(row, FACET_LABEL).map_err(failed)?
                 } else {
                     None
@@ -2786,7 +3134,7 @@ where
         let conditions = self.conditions(Some(key), cx, &mut values)?;
         let versioning = self.versioning();
         let mut selected = vec!["*".to_owned()];
-        selected.extend(self.table.labels::<D>(cx));
+        selected.extend(self.table.labels::<D>(self.table.name, cx));
         match versioning {
             Versioning::Column(_) => {}
             Versioning::Expression(expression) => selected.push(format!("{expression} AS {VERSION}")),

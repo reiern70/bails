@@ -170,6 +170,22 @@ Some options of `cargo bails admin`; `cargo bails admin --help` lists them all:
 | `--check` | Fails when the database is no longer as the application knows it |
 | `--update` | Writes the application anew after the database changed, keeping your own changes to the code |
 
+## Tables with millions of rows
+
+The lists page, sort and filter in the database, so its indexes decide how fast they are. A sort or a range by a column
+is quick with an index on it, and so is a view whose rows an index gives in the order of its first columns.
+
+A search looks for a text anywhere in the columns, which no ordinary index finds: the database reads the whole table.
+On PostgreSQL a trigram index does find it, one for each column the search looks in. The expression has to be the one of
+the search, `CAST(column AS TEXT)`, also for a column that is a text already:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX CONCURRENTLY ON orders USING gin (CAST(reference AS TEXT) gin_trgm_ops);
+```
+
+The search uses them only when every column it looks in has one. They take space, and time at each write.
+
 ## The sample databases
 
 [Pagila](https://github.com/devrimgunduz/pagila) is under the MIT License. AdventureWorks is

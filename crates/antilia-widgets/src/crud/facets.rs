@@ -18,7 +18,7 @@ use bails::ajax::AjaxAttributes;
 use bails::components::LabelValue;
 use bails::data::facet::{FACET_ROWS, MAX_FACET_VALUES, NO, YES};
 use bails::data::filter::{self, MAX_VALUES};
-use bails::data::{Criterion, FacetCount, Faceted, Filters};
+use bails::data::{Criterion, FacetAsked, FacetCount, Faceted, Filters};
 use bails::form::{FeedbackPanel, Field, FormPart, ValidationError};
 use bails::load::{Load, Loader};
 use bails::{
@@ -297,6 +297,15 @@ trait Counts: Send + Sync {
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, Result<Vec<FacetCount>>>;
 
+    /// The counts of several facets, each with the most values it asks for, from one reading of the records; `None`
+    /// when each is to be counted on its own.
+    fn at_once<'a>(
+        &'a self,
+        asked: &'a [FacetAsked<'a>],
+        filters: &'a Filters,
+        cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, Result<Option<Vec<Vec<FacetCount>>>>>;
+
     fn matching<'a>(
         &'a self,
         facet: &'a Facet,
@@ -316,6 +325,15 @@ impl<P: Faceted<Filter = Filters>> Counts for P {
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, Result<Vec<FacetCount>>> {
         Box::pin(self.facet(&facet.key, filters, max, facet.rows, cx))
+    }
+
+    fn at_once<'a>(
+        &'a self,
+        asked: &'a [FacetAsked<'a>],
+        filters: &'a Filters,
+        cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, Result<Option<Vec<Vec<FacetCount>>>>> {
+        Box::pin(self.facets_at_once(asked, filters, cx))
     }
 
     fn matching<'a>(
@@ -679,42 +697,83 @@ impl<T: 'static, R: 'static> Loader<T> for AllCounts<T, R> {
         (master, facets)
     }
 
-    /// A query a group, but a closed one, and a second one for a group whose values chosen are not all among those
+    /// Those counted under the same filters in one query, if the records can (#1804), else a query a group, but a closed
+    /// one, and a second one for a group whose values chosen are not all among those
     /// most held, as its chips name them; a detail's within its master's row, and none without it.
     async fn load(&self, (master, key): &Self::Key, cx: &PageContext<'_>) -> Result<Self::Value> {
         let Some(master) = MasterKey::checked(master.as_ref().map(Option::as_ref), *cx).await? else {
             return Ok(Vec::new());
         };
         let cx = &within(&master, *cx);
-        let asked = key.iter().map(|(key, filters, max, chosen)| async move {
-            let facet = self
-                .facets
-                .iter()
-                .find(|facet| facet.key == *key)
-                .ok_or_else(|| Error::new(ErrorKind::Internal, format!("no facet {key:?}")))?;
-            let mut filters: Filters = serde_json::from_str(filters)
-                .map_err(|error| Error::internal("the filters of a facet's counts", error))?;
-            let held = if *max == 0 {
-                Vec::new()
-            } else {
-                self.counts
-                    .counts(facet, &filters, (*max).min(MAX_FACET_VALUES), cx)
-                    .await?
-            };
-            let missing: Vec<&str> = chosen
-                .iter()
-                .filter(|value| !held.iter().any(|count| count.value == **value))
-                .map(String::as_str)
-                .collect();
-            let chosen = if missing.is_empty() {
-                Vec::new()
-            } else {
-                filters.set(key, Some(Criterion::any_of(missing.iter().copied())));
-                self.counts.counts(facet, &filters, missing.len(), cx).await?
-            };
-            Ok::<_, Error>(Loaded { held, chosen })
+        let mut together = self.together(key, cx).await?;
+        let asked = key.iter().enumerate().map(|(n, (key, filters, max, chosen))| {
+            let counted = together.remove(&n);
+            async move {
+                let facet = self
+                    .facets
+                    .iter()
+                    .find(|facet| facet.key == *key)
+                    .ok_or_else(|| Error::new(ErrorKind::Internal, format!("no facet {key:?}")))?;
+                let mut filters: Filters = serde_json::from_str(filters)
+                    .map_err(|error| Error::internal("the filters of a facet's counts", error))?;
+                let held = match counted {
+                    Some(counted) => counted,
+                    None if *max == 0 => Vec::new(),
+                    None => {
+                        self.counts
+                            .counts(facet, &filters, (*max).min(MAX_FACET_VALUES), cx)
+                            .await?
+                    }
+                };
+                let missing: Vec<&str> = chosen
+                    .iter()
+                    .filter(|value| !held.iter().any(|count| count.value == **value))
+                    .map(String::as_str)
+                    .collect();
+                let chosen = if missing.is_empty() {
+                    Vec::new()
+                } else {
+                    filters.set(key, Some(Criterion::any_of(missing.iter().copied())));
+                    self.counts.counts(facet, &filters, missing.len(), cx).await?
+                };
+                Ok::<_, Error>(Loaded { held, chosen })
+            }
         });
         try_join_all(asked).await
+    }
+}
+
+impl<T: 'static, R: 'static> AllCounts<T, R> {
+    /// The counts of the facets of `key` that several ask under the same filters, by their places, where the records
+    /// count them from one reading.
+    async fn together(
+        &self,
+        key: &[(String, String, usize, Vec<String>)],
+        cx: &PageContext<'_>,
+    ) -> Result<BTreeMap<usize, Vec<FacetCount>>> {
+        let mut alike: BTreeMap<&str, Vec<(usize, FacetAsked<'_>)>> = BTreeMap::new();
+        for (n, (key, filters, max, _)) in key.iter().enumerate() {
+            let Some(facet) = self.facets.iter().find(|facet| facet.key == *key && *max > 0) else {
+                continue;
+            };
+            let asked = FacetAsked {
+                key,
+                max: (*max).min(MAX_FACET_VALUES),
+                rows: facet.rows,
+            };
+            alike.entry(filters).or_default().push((n, asked));
+        }
+        let read = alike
+            .into_iter()
+            .filter(|(_, facets)| facets.len() > 1)
+            .map(|(filters, facets)| async move {
+                let filters: Filters = serde_json::from_str(filters)
+                    .map_err(|error| Error::internal("the filters of the facets' counts", error))?;
+                let (places, asked): (Vec<_>, Vec<_>) = facets.into_iter().unzip();
+                let counted = self.counts.at_once(&asked, &filters, cx).await?.unwrap_or_default();
+                Ok::<_, Error>(places.into_iter().zip(counted).collect::<Vec<_>>())
+            });
+        Ok(try_join_all(read).await?.into_iter().flatten().collect())
     }
 }
 

@@ -6,13 +6,13 @@ use std::sync::Arc;
 
 use bails::Keyed;
 use bails::data::filter::Filters;
-use bails::data::{DataProvider, FacetCount, Faceted, GroupedProvider, Grouping, Groups, Query, SortOrder};
+use bails::data::{DataProvider, FacetAsked, FacetCount, Faceted, GroupedProvider, Grouping, Groups, Query};
 use bails::{PageContext, Result};
 use sqlx::{Encode, FromRow, Pool, Type};
 
 use super::{
-    RecordsDialect, RecordsSql, Table, Values, bigint, column_name, counted, failed, filtered, grouped, statement,
-    where_clause,
+    RecordsDialect, RecordsSql, Table, Values, bigint, column_name, counted, counted_at_once, failed, filtered,
+    grouped, shares, statement, where_clause,
 };
 use crate::Dialect;
 
@@ -33,9 +33,12 @@ const PLACED: &str = "bails_placed";
 ///
 /// ```sql
 /// SELECT COUNT(*) FROM import_log WHERE (CAST(line AS TEXT) LIKE ? ESCAPE '\')
+/// SELECT *, CAST(ROW_NUMBER() OVER (ORDER BY read_at, line) + ? AS BIGINT) AS bails_place FROM (SELECT * FROM import_log ORDER BY read_at, line LIMIT ? OFFSET ?) AS bails_placed ORDER BY bails_place ASC
 /// SELECT * FROM (SELECT *, CAST(ROW_NUMBER() OVER (ORDER BY read_at, line) AS BIGINT) AS bails_place FROM import_log) AS bails_placed WHERE (CAST(line AS TEXT) LIKE ? ESCAPE '\') ORDER BY line DESC, bails_place ASC LIMIT ? OFFSET ?
-/// SELECT * FROM (SELECT *, CAST(ROW_NUMBER() OVER (ORDER BY read_at, line) AS BIGINT) AS bails_place FROM import_log) AS bails_placed WHERE bails_place = ?
 /// ```
+///
+/// All the rows, unsorted, are numbered a page at a time; with a filter or a sort the database numbers them all for each
+/// page, which takes seconds with millions of rows. An index on the columns of `placed_by` helps both.
 ///
 /// It is cheap to clone: the clones share the pool.
 pub struct SqlList<D: Dialect, R> {
@@ -96,19 +99,35 @@ impl<D: Dialect, R> SqlList<D, R> {
 }
 
 impl<D: RecordsDialect, R> SqlList<D, R> {
-    /// The rows of the table, each with its place, to read from as [`PLACED`].
-    fn placed(&self, cx: &PageContext<'_>) -> String {
-        let order = if self.placed_by.is_empty() {
+    /// The order of the places, as a clause, or nothing.
+    fn order(&self) -> String {
+        if self.placed_by.is_empty() {
             String::new()
         } else {
             format!("ORDER BY {}", self.placed_by.join(", "))
-        };
-        let mut selected = vec![
-            "*".to_owned(),
-            format!("{} AS {PLACE}", D::whole(&format!("ROW_NUMBER() OVER ({order})"))),
-        ];
-        selected.extend(self.table.labels::<D>(cx));
-        format!("(SELECT {} FROM {}) AS {PLACED}", selected.join(", "), self.table.name)
+        }
+    }
+
+    /// The rows of the table, each with its place, to read from as [`PLACED`].
+    fn placed(&self) -> String {
+        let place = D::whole(&format!("ROW_NUMBER() OVER ({})", self.order()));
+        format!("(SELECT *, {place} AS {PLACE} FROM {}) AS {PLACED}", self.table.name)
+    }
+
+    /// The statement that reads a page of all the rows, in their places: a row's is how many the page skips and its
+    /// own in the page, so the database numbers no other (#1805). Its parameters are how many rows it skips, how many
+    /// it reads, and how many it skips again.
+    fn page(&self, cx: &PageContext<'_>) -> String {
+        let order = self.order();
+        let place = D::whole(&format!("ROW_NUMBER() OVER ({order}) + ?"));
+        let labels: String = (self.table.labels::<D>(PLACED, cx))
+            .map(|label| format!(", {label}"))
+            .collect();
+        format!(
+            "SELECT *, {place} AS {PLACE}{labels} FROM (SELECT * FROM {} {order} LIMIT ? OFFSET ?) AS {PLACED} \
+             ORDER BY {PLACE} ASC",
+            self.table.name
+        )
     }
 }
 
@@ -146,20 +165,20 @@ where
     async fn rows(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Result<Vec<R>> {
         let mut values = Values::new();
         let conditions = filtered::<D>(&self.table, query.filter, &mut values)?;
-        let order = match query
-            .sort
-            .and_then(|sort| Some((self.table.sorted_by(&sort.key)?, sort.order)))
-        {
-            Some((column, SortOrder::Ascending)) => format!("{column} ASC, {PLACE} ASC"),
-            Some((column, SortOrder::Descending)) => format!("{column} DESC, {PLACE} ASC"),
-            None => format!("{PLACE} ASC"),
+        let sort = query.sort.and_then(|sort| {
+            let column = self.table.sorted_by(&sort.key)?;
+            Some((self.table.ordered::<D>(column, cx)?, sort.order))
+        });
+        let (first, count) = (bigint(query.first), bigint(query.count));
+        let sql = if conditions.is_empty() && sort.is_none() {
+            values.add(first).add(count).add(first);
+            self.page(cx)
+        } else {
+            values.add(count).add(first);
+            let ties = format!("{PLACE} ASC");
+            (self.table).page::<D>(&self.placed(), &conditions, sort, &ties, false, cx)
         };
-        values.add(bigint(query.count)).add(bigint(query.first));
-        let sql = statement::<D>(&format!(
-            "SELECT * FROM {}{} ORDER BY {order} LIMIT ? OFFSET ?",
-            self.placed(cx),
-            where_clause(&conditions)
-        ));
+        let sql = statement::<D>(&sql);
         let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;
@@ -167,9 +186,13 @@ where
     }
 
     async fn row(&self, place: &i64, cx: &PageContext<'_>) -> Result<Option<R>> {
+        let first = place.saturating_sub(1);
+        if first < 0 {
+            return Ok(None);
+        }
         let mut values = Values::new();
-        values.add(*place);
-        let sql = statement::<D>(&format!("SELECT * FROM {} WHERE {PLACE} = ?", self.placed(cx)));
+        values.add(first).add(1_i64).add(first);
+        let sql = statement::<D>(&self.page(cx));
         let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;
@@ -215,6 +238,21 @@ where
         let mut values = Values::new();
         let conditions = filtered::<D>(&self.table, filter, &mut values)?;
         counted::<D>(&self.pool, &self.table, key, conditions, values, term, max, rows, cx).await
+    }
+
+    /// One query for all of them, as [`SqlCrud`](super::SqlCrud)'s.
+    async fn facets_at_once(
+        &self,
+        asked: &[FacetAsked<'_>],
+        filter: &Filters,
+        cx: &PageContext<'_>,
+    ) -> Result<Option<Vec<Vec<FacetCount>>>> {
+        if !shares::<D>(asked, filter) {
+            return Ok(None);
+        }
+        let mut values = Values::new();
+        let conditions = filtered::<D>(&self.table, filter, &mut values)?;
+        counted_at_once::<D>(&self.pool, &self.table, asked, &conditions, values, cx).await
     }
 }
 

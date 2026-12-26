@@ -112,7 +112,7 @@ async fn the_records_in_a_table_of_sqlite_pass_the_suite() {
         .filter("rank", "rank", Filtered::Number)
         .filter("text", "text", Filtered::Text);
     let records: SqlCrud<Sqlite, Note> = SqlCrud::new(pool_events.clone(), events.clone()).scope("owner", owner);
-    suite::check_kinds(Arc::new(records)).await;
+    suite::check_kinds(Arc::new(records), true).await;
 
     // The same days as numbers, and one still a text (#1568).
     for (counted, number) in [
@@ -128,7 +128,7 @@ async fn the_records_in_a_table_of_sqlite_pass_the_suite() {
         .expect("the days are numbers");
         let records: SqlCrud<Sqlite, Note> =
             SqlCrud::new(pool_events.clone(), events.clone().counted("day", counted)).scope("owner", owner);
-        suite::check_kinds(Arc::new(records)).await;
+        suite::check_kinds(Arc::new(records), true).await;
         sqlx::raw_sql("UPDATE event SET day = (SELECT day FROM days WHERE days.id = event.id); DROP TABLE days")
             .execute(&pool_events)
             .await
