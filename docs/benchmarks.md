@@ -1164,8 +1164,8 @@ the search that finds nothing to 8 ms and the filter by a text to 0.4 s, but the
 Intel Core Ultra 9 275HX, 8 cores for the machine, 15 GB of memory; Linux 7.0, Rust 1.100.1, PostgreSQL 17 in Docker on
 the same machine with 2 GB of `shared_buffers` and its other settings for queries as they come. Bails at `24354167`, a
 release build with `Mode::Development`, which the test's client needs, so the pages carry a little more HTML. The table
-was in memory. The machine was not idle: other sessions had been building on it when the run began, and Bails' own
-builds were held back during it. The values are arithmetic on the row's number, so real data will have other plans.
+was in memory. The machine was not idle: other sessions had been building on it when the run began; the
+builds that share its lock waited, others may not have. The values are arithmetic on the row's number, so real data will have other plans.
 
 Every query of 20 ms and more is in [the results](../bench/results/2026-12-26-lists/report.txt);
 [`bench/lists/run.sh`](../bench/lists/run.sh) runs it again.
