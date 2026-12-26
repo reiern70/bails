@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use antilia_widgets::crud::{SavedViews, SqlViewStore, ViewStore};
 use bails::PageContext;
-use bails_sqlx::views::saved_view_table;
+use bails_sqlx::views::create_saved_views;
 use sqlx::postgres::PgPool;
 
 use crate::access;
@@ -24,16 +24,14 @@ impl Views {
     }
 }
 
-/// Creates the table of the views in the database of `pool`, unless it is there.
+/// Creates the table of the views in the database of `pool`, unless it is there; only then does the user of the database
+/// need the right to create tables.
 ///
 /// # Errors
 ///
-/// When the database refuses.
-pub async fn create(pool: &PgPool) -> Result<(), sqlx::Error> {
-    sqlx::query(sqlx::AssertSqlSafe(saved_view_table::<bails_sqlx::Postgres>(TABLE)))
-        .execute(pool)
-        .await?;
-    Ok(())
+/// When the table is not there and the database refuses to create it, or does not answer.
+pub async fn create(pool: &PgPool) -> bails::Result<()> {
+    create_saved_views::<bails_sqlx::Postgres>(pool, TABLE).await
 }
 
 /// The views of the list at `route`, of rows of `table`, for the user of the request being answered: saved, opened

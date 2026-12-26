@@ -352,6 +352,11 @@ what an application has to change.
   `--update` adds them to one written before, or takes them out with `--no-views`. `bails_sqlx::views::saved_view_table`
   creates its table unless it is there. In `antilia-widgets`, a view another user shares names the row a filter refers
   to by its key, not by the label its owner saw.
+- **A generated application starts for a user of the database who may not create tables (#1793)**, once its own two,
+  `bails_audit` and `bails_view`, are there. It created them with `CREATE TABLE IF NOT EXISTS`, which PostgreSQL, MySQL
+  and MariaDB refuse to such a user even when the table is there. When one is missing, the error names it.
+  `cargo bails admin --update` gives it to an application written before. In `bails-sqlx`, `records::create_audit_log`
+  and `views::create_saved_views` do it.
 - **The lists of a generated application have a chart and groups (#1767).** One whose table or view has a column of few
   values (an enum, a reference, yes or no, a text) or of dates has the tabs Chart and Groups, with the count of each
   group's rows and the sum and the average of their amounts: its numbers but keys, references, those that look like

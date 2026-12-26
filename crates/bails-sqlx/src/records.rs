@@ -170,7 +170,7 @@ use bails::{BoxFuture, Error, ErrorKind, PageContext, Result};
 use sqlx::error::{BoxDynError, DatabaseError};
 use sqlx::{Arguments, AssertSqlSafe, Database, Decode, Encode, FromRow, Pool, Row, Type};
 
-use crate::{Counted, Dialect, numbered};
+use crate::{Counted, Dialect, create_unless_there, numbered};
 
 mod list;
 
@@ -1965,6 +1965,29 @@ pub fn audit_log_table<D: RecordsDialect>(log: &'static str) -> String {
         table_name(log),
         D::generated_key()
     ))
+}
+
+/// Creates the audit log `log` in the database of `pool` with [`audit_log_table`], unless it is there. When it is, the
+/// user of the database needs no right to create tables, which PostgreSQL, MySQL and MariaDB ask for the statement alone
+/// (#1793).
+///
+/// # Errors
+///
+/// When the log is not there and the database refuses to create it, or does not answer.
+///
+/// # Panics
+///
+/// As [`audit_log_table`].
+pub async fn create_audit_log<D: RecordsDialect>(pool: &Pool<D::Database>, log: &'static str) -> Result<()> {
+    let statement = audit_log_table::<D>(log);
+    let mut parts: Vec<String> = name_parts(log)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(part, quoted)| if quoted { part } else { D::unquoted(&part) })
+        .collect();
+    let name = parts.pop().unwrap_or_default();
+    let schema = parts.pop().unwrap_or_default();
+    create_unless_there::<D>(pool, &schema, &name, &statement).await
 }
 
 /// A change in an audit log (see [`SqlCrud::audited`]), as a list of the log reads it: the records of

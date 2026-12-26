@@ -27,13 +27,13 @@ use bails::data::group::Period;
 use bails::session::{Forgotten, SessionStore};
 use bails::state::{BackingLimits, InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore};
 use bails_sqlx::records::{
-    AuditEntry, Filtered, Join, PLACE, SqlCrud, SqlList, Table, TableRecord, Values, audit_log_table,
+    AuditEntry, Filtered, Join, PLACE, SqlCrud, SqlList, Table, TableRecord, Values, audit_log_table, create_audit_log,
 };
 use bails_sqlx::sqlx::mysql::{MySqlPool, MySqlPoolOptions, MySqlRow};
 use bails_sqlx::sqlx::postgres::PgPoolOptions;
 use bails_sqlx::sqlx::postgres::PgRow;
 use bails_sqlx::sqlx::{self, FromRow, Row};
-use bails_sqlx::views::{ViewTable, saved_view_table};
+use bails_sqlx::views::{ViewTable, create_saved_views, saved_view_table};
 use bails_sqlx::{
     DatabaseBacking, DatabaseStore, DatabaseStoreLimits, Dialect, MySql, MySqlBacking, MySqlStore, PostgresBacking,
     PostgresStore, TimeSpan,
@@ -671,6 +671,102 @@ async fn the_records_of_postgres_write_their_changes_into_an_audit_log() {
         let log: SqlCrud<bails_sqlx::Postgres, AuditEntry> = SqlCrud::new(pool, AuditEntry::table("audit"));
         audit::check(Arc::new(notes), Arc::new(log), Arc::new(lost)).await;
     }
+}
+
+/// A user who may not create tables starts with those that are there, even one it may only write to, and is told which
+/// one is missing (#1793).
+#[tokio::test]
+async fn the_tables_that_are_there_need_no_right_to_create_on_postgres() {
+    let (container, pool) = postgres("CREATE SCHEMA logs").await;
+    // One of the same name in another schema is not the application's.
+    for sql in [
+        "CREATE ROLE clerk LOGIN PASSWORD 'clerk'",
+        "GRANT USAGE ON SCHEMA logs TO clerk",
+        "CREATE TABLE logs.saved_view (id BIGINT)",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    let options = (*pool.connect_options()).clone().username("clerk").password("clerk");
+    let clerk = PgPoolOptions::new().connect_with(options).await.unwrap();
+
+    for missing in ["audit", "logs.audit", "\"Audit\""] {
+        let error = create_audit_log::<bails_sqlx::Postgres>(&clerk, missing)
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("is not there and cannot be created"),
+            "{error}"
+        );
+        create_audit_log::<bails_sqlx::Postgres>(&pool, missing).await.unwrap();
+        create_audit_log::<bails_sqlx::Postgres>(&clerk, missing).await.unwrap();
+    }
+    create_audit_log::<bails_sqlx::Postgres>(&clerk, "Audit")
+        .await
+        .expect("unquoted, it is audit");
+
+    let error = create_saved_views::<bails_sqlx::Postgres>(&clerk, "saved_view")
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("the table saved_view is not there"),
+        "{error}"
+    );
+    create_saved_views::<bails_sqlx::Postgres>(&pool, "saved_view")
+        .await
+        .unwrap();
+    create_saved_views::<bails_sqlx::Postgres>(&clerk, "saved_view")
+        .await
+        .unwrap();
+    drop(container);
+}
+
+#[tokio::test]
+async fn the_tables_that_are_there_need_no_right_to_create_on_mysql() {
+    let container = Mysql::default().with_tag("8.4").start().await.expect("MySQL starts");
+    let port = container.get_host_port_ipv4(3306).await.unwrap();
+    check_no_right_to_create_on_mysql(port).await;
+}
+
+#[tokio::test]
+async fn the_tables_that_are_there_need_no_right_to_create_on_mariadb() {
+    let container = Mariadb::default()
+        .with_tag("11.4")
+        .start()
+        .await
+        .expect("MariaDB starts");
+    let port = container.get_host_port_ipv4(3306).await.unwrap();
+    check_no_right_to_create_on_mysql(port).await;
+}
+
+/// As on PostgreSQL, but that the server shows a user only the tables on which it has a right.
+async fn check_no_right_to_create_on_mysql(port: u16) {
+    let root = MySqlPool::connect(&format!("mysql://root@127.0.0.1:{port}/test"))
+        .await
+        .unwrap();
+    for sql in [
+        "CREATE TABLE note (id BIGINT)",
+        "CREATE USER 'clerk'@'%' IDENTIFIED BY 'clerk'",
+        "GRANT SELECT ON test.note TO 'clerk'@'%'",
+    ] {
+        sqlx::raw_sql(sql).execute(&root).await.unwrap();
+    }
+    let clerk = MySqlPool::connect(&format!("mysql://clerk:clerk@127.0.0.1:{port}/test"))
+        .await
+        .unwrap();
+
+    let error = create_audit_log::<MySql>(&clerk, "audit").await.unwrap_err();
+    assert!(error.to_string().contains("the table audit is not there"), "{error}");
+    assert!(create_saved_views::<MySql>(&clerk, "saved_view").await.is_err());
+    create_audit_log::<MySql>(&root, "audit").await.unwrap();
+    create_saved_views::<MySql>(&root, "saved_view").await.unwrap();
+    for sql in [
+        "GRANT INSERT ON test.audit TO 'clerk'@'%'",
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON test.saved_view TO 'clerk'@'%'",
+    ] {
+        sqlx::raw_sql(sql).execute(&root).await.unwrap();
+    }
+    create_audit_log::<MySql>(&clerk, "audit").await.unwrap();
+    create_saved_views::<MySql>(&clerk, "saved_view").await.unwrap();
 }
 
 impl FromRow<'_, PgRow> for list::Line {

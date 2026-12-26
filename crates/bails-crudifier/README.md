@@ -114,8 +114,13 @@ export BAILS_ADMIN_USERS=ana:admin:a-password
 cargo run
 ```
 
-Then open <http://localhost:3000>. The application creates one table of its own in the database, `bails_audit`, the
-audit log.
+Then open <http://localhost:3000>. The application creates two tables of its own in the database: `bails_audit`,
+the audit log, and `bails_view`, the saved views (not with `--no-views`).
+
+It creates them only when they are not there. So start it once with a user who may create tables, and from then on
+`DATABASE_URL` can name one who may only read and write rows: in `bails_audit` it needs `SELECT` and `INSERT`, in
+`bails_view` `SELECT`, `INSERT`, `UPDATE` and `DELETE`. On PostgreSQL, your own tables with a `serial` key need `USAGE`
+on its sequence too.
 
 It reads PostgreSQL, MySQL and MariaDB by a `mysql://` URL, and SQLite by a `sqlite://path/to/file.db` one.
 
