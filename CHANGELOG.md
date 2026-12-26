@@ -334,7 +334,9 @@ what an application has to change.
   new validators `OneOf`, of a list of values, and `Digits`, of a decimal's, and `Range::more_than` and
   `Range::less_than`, whose bound is refused; their messages are `not-one-of` and `too-many-digits`, which an
   application that writes every message itself has to add. `cargo bails admin --update` gives an application written
-  before its validators.
+  before its validators. The list of a text ignores case on MySQL, MariaDB and SQLite, whose columns may (#1807); on
+  MySQL and MariaDB the form still refuses a text that differs from the list's by an accent alone, which their default
+  collations take.
 - **The generated application shows the values whose type has no field (#1764).** Arrays, ranges and the other types a
   database writes as text are read as their first 500 characters, and the binary ones as their size, in the list and in
   the dialog, and never written; a `tsvector` stays out. A table with such a column that must have a value, and has no

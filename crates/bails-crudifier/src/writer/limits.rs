@@ -165,14 +165,17 @@ fn validators(f: &Field<'_>, rules: &[Rule]) -> Option<Vec<String>> {
             Constant::Number(_) => None,
         }),
         RustType::Text => {
-            // The collations of MySQL and MariaDB, and `citext`, tell no case.
-            let ignores_case = f.engine == Engine::MySql || f.mapping.cast.is_some();
+            // The collations of MySQL and MariaDB, `citext`, and `NOCASE` of SQLite, which its schema's reader does not
+            // see, tell no case. The database still refuses what only the form takes (#1807).
+            let ignores_case = f.engine != Engine::Postgres || f.mapping.cast.is_some();
             let mut validators = Vec::new();
             for rule in rules {
                 let Rule::OneOf(values) = rule else { return None };
                 let mut texts = Vec::new();
                 for value in values {
                     match value {
+                        // The field trims what it is given, so it would never match, as `char(n)` does.
+                        Constant::Text(text) if text.trim() != text => return None,
                         Constant::Text(text) if text.is_ascii() || f.engine != Engine::MySql => texts.push(lit(text)),
                         _ => return None,
                     }
