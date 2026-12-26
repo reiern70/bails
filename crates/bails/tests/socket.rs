@@ -3,7 +3,10 @@
 //! answers as it answers them by Ajax; the cookies an answer sets reach the browser through the cookie path, sealed for
 //! the browser's session.
 
+use std::convert::Infallible;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bails::ajax::{AJAX_HEADER, STATE_FIELD, TOKEN_FIELD};
@@ -18,8 +21,10 @@ use bails::{
     Result, SealedSessionStore, SealedStore, SessionStore, template,
 };
 use bails_test::Tester;
-use http::header::{HOST, ORIGIN, SET_COOKIE};
+use bytes::Bytes;
+use http::header::{COOKIE, HOST, ORIGIN, SET_COOKIE};
 use http::{HeaderMap, Method, Request, StatusCode};
+use http_body::Frame;
 use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -607,6 +612,40 @@ async fn a_login_over_the_socket_brings_its_cookies_sealed_for_the_page_to_set_b
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "the cookies changed since");
+}
+
+/// A body that never comes.
+struct Silent;
+
+impl http_body::Body for Silent {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<std::result::Result<Frame<Bytes>, Infallible>>> {
+        Poll::Pending
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_cookie_path_waits_for_a_body_no_longer_than_the_idle_timeout() {
+    let app = builder().websockets().body_idle_timeout(Duration::from_secs(5)).build();
+    let page = Opened::new(&app).await;
+    let request = Request::post(COOKIE_PATH)
+        .header(HOST, "bails.test")
+        .header(ORIGIN, "http://bails.test")
+        .header(COOKIE, page.cookie())
+        .header("content-type", "application/x-www-form-urlencoded")
+        .extension(Timer::new(|duration| Box::pin(tokio::time::sleep(duration))))
+        .body(Silent)
+        .unwrap();
+
+    let answer = tokio::time::timeout(Duration::from_secs(60), app.clone().call(request)).await;
+
+    let answer = answer.expect("it does not wait for ever").unwrap();
+    assert_eq!(answer.status(), StatusCode::REQUEST_TIMEOUT);
 }
 
 #[tokio::test]

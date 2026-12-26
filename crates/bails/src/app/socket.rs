@@ -15,7 +15,7 @@ use http::header::{
 };
 use http::request::Parts;
 use http::{Extensions, HeaderMap, HeaderValue, Method, Request, Response, StatusCode, Uri};
-use http_body_util::{BodyExt, Limited};
+use http_body_util::BodyExt;
 use serde::Deserialize;
 
 use super::push::{Connection, Entry, Pulse, plain};
@@ -26,7 +26,7 @@ use crate::lifecycle::OverSocket;
 use crate::session::SessionCookies;
 use crate::socket::{Accepted, COOKIE_FIELD, Close, Outgoing, Upgrades};
 use crate::state::cookie;
-use crate::{Body, BoxError, BoxFuture};
+use crate::{Body, BoxError, BoxFuture, ErrorKind};
 
 /// The most events a socket keeps waiting while it handles one; the page sends one at a time.
 const MAX_WAITING: usize = 8;
@@ -516,10 +516,14 @@ impl Inner {
         let Some(session) = self.sessions.sent(&parts.headers).map(|sent| sent.id) else {
             return plain(StatusCode::FORBIDDEN, "Forbidden");
         };
-        let Ok(body) = Limited::new(body, MAX_COOKIE_BODY).collect().await else {
-            return plain(StatusCode::BAD_REQUEST, "Bad Request");
+        let body = match self.unread(parts, body).whole(MAX_COOKIE_BODY as u64).await {
+            Ok(body) => body,
+            Err(error) if error.kind() == ErrorKind::TimedOut => {
+                return plain(StatusCode::REQUEST_TIMEOUT, "Request Timeout");
+            }
+            Err(_) => return plain(StatusCode::BAD_REQUEST, "Bad Request"),
         };
-        let fields: Vec<(String, String)> = form_urlencoded::parse(&body.to_bytes()).into_owned().collect();
+        let fields: Vec<(String, String)> = form_urlencoded::parse(&body).into_owned().collect();
         let field = |name: &str| {
             fields
                 .iter()
