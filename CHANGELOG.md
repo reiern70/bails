@@ -361,6 +361,9 @@ what an application has to change.
   facets, which undid it before when they were sent; and the groups of a yes-or-no column show «Yes» and «No».
 - **The showcase shows `TimeField` and `ZonedDatePicker`** (#1782), on its page of the date and time pickers: a time of
   day alone, and a moment on the clock of the time zone chosen.
+- **The code editor's errors stay as they are during a press (#1798).** They went, or came, as the press of a button
+  took the focus from the editor, which moved the page under the pointer, so the press could miss its button. They are
+  now shown once it ends.
 
 ## 0.1.0 (2026-12-23)
 
