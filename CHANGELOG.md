@@ -105,6 +105,28 @@ what an application has to change.
   50,000 cells more than they have, the editor takes the spans out of those that ask for too many, and keeps only the
   content of a table whose rows still fall too far short of its widest. The server keeps a `colspan` of 1,000 and
   a `rowspan` of 65,534 at most, as HTML does.
+- **Security**: visitors who only open pages no longer push out the pages of those at work, nor sign users out, with the
+  stores in memory (GHSA-fj24-22m8-vwmr). When `MemoryStore` is full, the pages no event used go first, and in
+  `MemorySessionStore` the sessions that hold none of the application's data, as long as they are more than a quarter;
+  before, it was whoever had waited longest. To do, for a site anyone can reach: limit the requests of an address in
+  front of the application, as [Deploying a first application](docs/deploying.md) shows now, since this makes a flood
+  dearer and does not stop one.
+- **Security**: on Rocket behind a proxy, a client can no longer choose the address and the host the application takes it
+  for (GHSA-rv46-452g-fhhm). Rocket drops a header whose value is not UTF-8, so the proxy's own could be made to
+  disappear. Without `X-Forwarded-For` the client's address is not known there now, and without `X-Forwarded-Host` the
+  forwarded host is not used. To do, on Rocket: have the proxy set both, and remove `Forwarded`, which alone is not read
+  any more. An adapter of your own for a server that drops headers puts the new `bails::https::LossyHeaders` into its
+  requests.
+- **Security**: a file for the application's `FileParts` is kept only once the page's access rule let the submit in and
+  its form was found (GHSA-3w69-m279-f43c). `FileSink::finish` ran before, so a request that was then refused left its
+  files. It runs right before the event's handler now, and a sink of a refused submit is dropped unfinished, as one of a
+  body that broke off.
+- **Security**: `body_idle_timeout` holds for the requests that set the cookies of a WebSocket's answers too
+  (GHSA-9hwc-hhrq-xv36), which waited for their body as long as the client liked.
+- **Security**: `MarkdownPolicy` finds the addresses of links and images that it missed and a renderer did not
+  (GHSA-gg9f-xp72-wwhw), so a `javascript:` link or another site's image could stay in the Markdown of a rich text. To
+  do, for Markdown kept before: clean it again as it is shown, or clean the HTML your renderer gives with
+  `RichTextPolicy`, which is good to do in any case.
 
 ### Breaking changes
 
