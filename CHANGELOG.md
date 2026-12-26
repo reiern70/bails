@@ -127,8 +127,8 @@ what an application has to change.
   before, it was whoever had waited longest. To do, for a site anyone can reach: limit the requests of an address in
   front of the application, as [Deploying a first application](docs/deploying.md) shows now, since this makes a flood
   dearer and does not stop one.
-- **Security**: on Rocket behind a proxy, a client can no longer choose the address and the host the application takes it
-  for (GHSA-rv46-452g-fhhm). Rocket drops a header whose value is not UTF-8, so the proxy's own could be made to
+- **Security**: on Rocket behind a proxy, a client can no longer choose the address and the host the application takes
+  it for (GHSA-rv46-452g-fhhm). Rocket drops a header whose value is not UTF-8, so the proxy's own could be made to
   disappear. Without `X-Forwarded-For` the client's address is not known there now, and without `X-Forwarded-Host` the
   forwarded host is not used. To do, on Rocket: have the proxy set both, and remove `Forwarded`, which alone is not read
   any more. An adapter of your own for a server that drops headers puts the new `bails::https::LossyHeaders` into its
