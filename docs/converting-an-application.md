@@ -68,15 +68,13 @@ public class HelpDeskApplication extends WebApplication {
 ```sh
 cargo new helpdesk
 cd helpdesk
-cargo add --git https://github.com/reiern70/bails bails bails-axum
-cargo add --git https://github.com/reiern70/bails --dev bails-test
-cargo add axum
+cargo add bails bails-axum axum
+cargo add --dev bails-test
 cargo add serde --features derive
 cargo add tokio --features macros,net,rt-multi-thread
 ```
 
-Bails comes from its repository here, as the converter writes markup that is newer than the version 0.1.0 of crates.io,
-such as `<bails:label>`. These are the imports of the whole page:
+It takes Bails 0.2.0 or later: the converter writes markup that 0.1.0 does not have, such as `<bails:label>`. These are the imports of the whole page:
 
 ```rust
 use std::net::SocketAddr;
@@ -142,7 +140,7 @@ These are the help desk's:
 Install the converter, give it the folders of the sources, and have it write into the crate:
 
 ```sh
-cargo install --git https://github.com/reiern70/bails bails-convert
+cargo install --locked bails-convert
 cargo bails-convert templates ../helpdesk-wicket/src/main/java --out src
 ```
 

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "examples/*", "deploy/site"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 # The minimum supported Rust version; the README names it too, and CI builds on it.
 rust-version = "1.88"
@@ -12,13 +12,13 @@ repository = "https://github.com/reiern70/bails"
 publish = false
 
 [workspace.dependencies]
-bails = { path = "crates/bails", version = "0.1.0" }
-bails-axum = { path = "crates/bails-axum", version = "0.1.0" }
-bails-sqlx = { path = "crates/bails-sqlx", version = "0.1.0" }
-bails-macros = { path = "crates/bails-macros", version = "0.1.0" }
-bails-template = { path = "crates/bails-template", version = "0.1.0" }
-bails-test = { path = "crates/bails-test", version = "0.1.0" }
-antilia-widgets = { path = "crates/antilia-widgets", version = "0.1.0" }
+bails = { path = "crates/bails", version = "0.2.0" }
+bails-axum = { path = "crates/bails-axum", version = "0.2.0" }
+bails-sqlx = { path = "crates/bails-sqlx", version = "0.2.0" }
+bails-macros = { path = "crates/bails-macros", version = "0.2.0" }
+bails-template = { path = "crates/bails-template", version = "0.2.0" }
+bails-test = { path = "crates/bails-test", version = "0.2.0" }
+antilia-widgets = { path = "crates/antilia-widgets", version = "0.2.0" }
 # Bails' favicon, which the examples serve (#101).
 favicon = { path = "examples/favicon" }
 # Bootstrap's and daisyUI's style sheets, which the examples serve for the looks of the widgets (#223).

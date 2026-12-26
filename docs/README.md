@@ -27,6 +27,6 @@ checked as the crate compiles, updated by Ajax without JavaScript of your own. W
   [`bails-test`](https://docs.rs/bails-test), [`bails-sqlx`](https://docs.rs/bails-sqlx),
   [`antilia-widgets`](https://docs.rs/antilia-widgets).
 - The [examples](../examples/README.md) are small applications to run and read, each with its tests.
-- The crates are on [crates.io](https://crates.io/crates/bails), at 0.1.0. The guide follows the branch `main`, which is
-  ahead of it: the [changelog](../CHANGELOG.md) says what is not released yet.
+- The crates are on [crates.io](https://crates.io/crates/bails), at 0.2.0. The guide follows the branch `main`, which may
+  be ahead of it: the [changelog](../CHANGELOG.md) says what is not released yet.
 - A question, or a mistake in these pages: open an [issue](https://github.com/reiern70/bails/issues).

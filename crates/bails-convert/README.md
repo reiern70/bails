@@ -5,14 +5,13 @@ the templates and the [Fluent](https://projectfluent.org) texts of [Bails](https
 writes a skeleton of its pages in Rust.
 
 ```sh
-cargo install --git https://github.com/reiern70/bails bails-convert
+cargo install --locked bails-convert
 cargo bails-convert templates src/main/java src/main/resources --out src
 cargo bails-convert texts src/main/java src/main/resources --out texts
 cargo bails-convert pages src/main/java src/main/resources --out src
 ```
 
-The templates are for the Bails of the same repository: some of their markup, as `<bails:label>`, is newer than the
-version 0.1.0 of crates.io.
+The templates are for Bails 0.2.0 or later: some of their markup, as `<bails:label>`, is not in 0.1.0.
 
 Give each command every folder with templates, texts or Java classes: the classes tell the layout of a template and
 which texts are the application's, and the texts are named after their templates. It changes none of their files. Without

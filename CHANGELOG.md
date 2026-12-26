@@ -8,7 +8,12 @@ Bails follows [Semantic Versioning](https://semver.org). Before 1.0, a minor ver
 interfaces, and its entry here says what changed and how to move to it; a patch version (0.1.0 to 0.1.1) fixes without
 breaking. The minimum supported Rust version is raised only in a minor version.
 
-## Unreleased
+## 0.2.0 (2026-12-26)
+
+The changes that correct security problems come first, then the ones that break code, then everything else. "To do" says
+what an application has to change.
+
+### Security
 
 - **Security**: SVG and other XML answers get the Content Security Policy, `X-Frame-Options` and
   `Cross-Origin-Opener-Policy`, as HTML ones do (#1667). An SVG image opened by itself is a document that runs
@@ -29,6 +34,80 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **Crudifier**, security: the MCP server it writes leaves out more columns that look like secrets by their names, as
   `jwt`, `passhash` and `contrasena` (#1665). It stays a guess: look over the columns in `src/mcp/tables.rs`. An
   application generated before needs `cargo bails admin --update`.
+- **Security**: the database crates are on `sqlx` 0.9, which takes the patched `libsqlite3-sys` (RUSTSEC-2026-0459) and
+  `rsa` (RUSTSEC-2023-0071) (#1686). `bails-sqlx` and `bails-crudifier` need **Rust 1.94** for it, and so do the
+  applications Crudifier writes and `antilia-widgets` with its feature `sqlx`; the other crates stay at their versions,
+  1.88 for most. To do, in an application that uses `bails-sqlx`:
+  - ask for `sqlx = "0.9.1"` in place of 0.8. The feature `sqlite` of `bails-sqlx` asks for the patched
+    `libsqlite3-sys`, so the `Cargo.lock` of an application on 0.8 moves to it. `sqlx` alone still accepts the old one:
+    run `cargo update -p libsqlite3-sys` if you use its SQLite without `bails-sqlx`, or if Cargo finds no version of
+    `libsqlite3-sys` because the lock has `sqlx` 0.9 with the old one already. Another crate that links SQLite, as
+    `rusqlite` does, has to take `libsqlite3-sys` 0.39 or 0.40 too.
+  - wrap the SQL that is no literal in `sqlx::AssertSqlSafe(…)`, once you checked that no value of a request is written
+    into it: `sqlx::query(AssertSqlSafe(saved_view_table::<Sqlite>("saved_view")))`.
+  - the argument types of `sqlx` have no lifetime any more, which an `Encode` of your own may name.
+  - `hostaddr` in a PostgreSQL URL is the address alone, and TLS checks the name of the host, as `libpq` does: a URL
+    with `sslmode=verify-full` and no host but `hostaddr` needs the host's name too.
+  - on MySQL and MariaDB the collation of a connection is the server's default for `utf8mb4`, in place of
+    `utf8mb4_unicode_ci`: name one with `?collation=` if your statements compare or sort by it.
+
+  An application Crudifier wrote moves with `cargo bails admin --update`, which writes its manifests too. `sqlx` 0.9.1
+  runs no migrations while a `.sql` in `migrations/` is not named as one: move `mark-applied.sql`, which
+  `--with-migrations` wrote there, out of it. It is in `migrations/baseline/` now.
+- **Security**: the connections to the stores can be encrypted (#1671). `bails-sqlx` and `bails-redis` were built
+  without TLS, so PostgreSQL and MySQL were reached in the clear, and a `rediss://` URL, which the documentation named,
+  did not connect. Both have a feature `tls` now, off by default. To do, when a store is on another machine: turn it on,
+  and use `?sslmode=verify-full`, `?ssl-mode=VERIFY_IDENTITY` or `rediss://`. No default changed, but a SQL store logs a
+  warning when its URL chooses no mode of TLS and its host is another machine. Crudifier and the applications it writes
+  for PostgreSQL and MySQL have TLS built in, and so use it when the server offers it.
+- **Security**: a logout ends the session though another of its requests is still answered (#1660). That request wrote
+  the session back as it ended, or renewed it under a new id, so whoever had the cookie stayed signed in. Now it keeps
+  nothing of what it did to the session, on any server that shares the store. A login that ends after the logout does
+  not carry the session's data to a new id either (#1683), and the same holds for a session whose time runs out during
+  a request. To do: a `SessionStore` of your own must write the new `SessionStore::replace`, which has no
+  default, so it does not compile without it. One that keeps the sessions on the server writes only while it still has
+  the session, in one step; one that wraps another calls its `replace`; one in the browser saves. Its documentation says
+  how, and `SessionStoreSuite` checks it.
+- **Security**: a page that reads its pushes slower than they come is checked at each heartbeat interval too (#1666). As
+  long as something waited for it, the access rule was not asked again, so it kept getting pushes after its right was
+  taken away or its session ended. While a check is on its way, what waits stays; a session that is gone gets nothing of
+  it.
+- **Security**: a second `visible_when` or `enabled_when` on a component, or on an item of Antilia Widgets' menu, no
+  longer takes the place of the first (#1718). The first was dropped without a word, so a link with a rule for
+  administrators and then one of its own was shown to everyone. Now all of them have to say so; a field with two
+  `required_when` is required while either says so. To do: a component whose second rule was meant to replace the first
+  needs only the second.
+- **Security**: `set_attribute` and `append_attribute` write no URL that runs code (#1673): `javascript:` and
+  `vbscript:` where the browser follows or loads a URL, and `data:` in a script or for the page of a frame. Such a URL
+  fails the render in development, and is left out with a warning in production. Other URLs are written as before.
+- **Crudifier**, security: a user who may not read a table no longer sees what names its rows, such as a customer's
+  name, through the references of the tables they may read (#1659): not in the lists, their filters and facets, the
+  forms and their search, nor the page of a row's details; they see the key instead. An application generated before
+  needs its pages written again: `cargo bails admin --update`, then build and deploy it. Applications that write their
+  own pages have `Join::read_when` in `bails-sqlx` and `Lookup::read_when` in `antilia-widgets`.
+- **Crudifier**, security: the sign-in page takes five wrong passwords for a name from an address in fifteen minutes,
+  and fifty from an address, then refuses more until they end (#1664). Behind a proxy, set the new `BAILS_HOST` and
+  `BAILS_PROXIES`, or all its users share one count. `bails::sign_in::SignInLimit::begin` gives a sign-in form of an
+  application's own the same limit.
+- **Security**: the fields of a form are taken apart only after the request token is checked, so a refused request no
+  longer takes some forty times the memory of its body (#1674).
+- **The rich text editor deletes no other user's file (#1661).** A user could write the address of another's image or
+  file into a text of their own, save it, open it again and take it out, which had the store delete it. A store is now
+  asked first, by the new `may_delete` of `RichTextImageStore` and `RichTextAttachmentStore`, for each file of a text
+  saved before; only those uploaded since the text was last saved go unasked. **To do:** a store that deletes files
+  implements `may_delete`, answering whether the file is the user's of the request; until it does, the files taken out
+  of texts saved before are kept.
+- **A crafted text no longer holds the server (#1662, #1663, #1675).** Cleaning the HTML of a rich text, highlighting
+  its code and reading the addresses of its Markdown take time and memory that grow with the text's length, where a text
+  within the editor's limit took seconds, or gigabytes of memory. HTML nested 512 elements deep or more, which was never
+  kept, is left out before it is parsed, its words kept.
+- **A table of huge spans no longer freezes the rich text editor (#1668).** When the tables of a text ask for over
+  50,000 cells more than they have, the editor takes the spans out of those that ask for too many, and keeps only the
+  content of a table whose rows still fall too far short of its widest. The server keeps a `colspan` of 1,000 and
+  a `rowspan` of 65,534 at most, as HTML does.
+
+### Breaking changes
+
 - **Breaking: the calls of a handler that name a component take a `Handle` only** (#1784), so one that names it wrong is
   an error of the compiler, not of the event: `cx.add`, `focus`, `remove`, `insert`, `call_on` and `visit_children`,
   their `…_inside`, and `update` and `focus` of `current::target()`. To do, where yours names a path:
@@ -54,6 +133,40 @@ breaking. The minimum supported Rust version is raised only in a minor version.
     variants with values (#1225), so `as` no longer makes a number of them.
   - `AjaxResponse` has the field `page` (#1611), and `Piece` of `bails-template` has `LabelName` and `HeadItems`
     (#1583, #1579).
+- **Breaking, in tests: `Tester::assert_invisible` fails for a component the page cannot have (#1737).** It passed for
+  any path the page shows nothing at, so also for one with a typo, or an id that was renamed, and a test that a button
+  is hidden from a visitor then checked nothing. The failure tells the ids there are beside it. A row that is not there,
+  a component left out, and one inside a parent that is not rendered are hidden as before. To do: name the right
+  component in the tests that fail now. A component that wraps another forwards the new `Component::child_ids`, which
+  `Probe` checks; what is inside one that does not give it, or inside a `Box<dyn Component>`, is not checked.
+- **Breaking: a step or an action that a widget does not have fails the page (#1732)** where the call was to check, ask
+  or refuse something: in `Wizard::validator`, `AntiliaTable::confirm`, `RowActions::hide` and `RowActions::disable`.
+  Until now such a validator never ran, the question was never asked and the action stayed allowed on the row, without a
+  word. To do: name a step or an action the widget has; the error says which name and at which template.
+- **Breaking: `Desktop::panes` and `Theme::custom` take an enum instead of `bool`s (#1733)**, so a call says what it
+  asks for. To do: `.panes(false, _)` is `.panes(Panes::Hidden)`, `.panes(true, false)` is `.panes(Panes::Fixed)` and
+  `.panes(true, true)`, the default, `.panes(Panes::Editable)`; the last argument of `Theme::custom` is `Shade::Light`
+  for `false` and `Shade::Dark` for `true`, in the Rust the theme editor writes too. The state kept of a theme is the
+  same.
+- **Breaking: a component is found by its handle without the rows of the page's lists (#1747)**: it is looked for from
+  the component whose event runs outwards, and a list whose rows are of types that carry no handle
+  (`Component::handleless`) builds none of them. So `.handle(…)` gives a component of another type, as `on_remove` does,
+  `Decorated<S, C, PRESENCE, true>`. To do, where that does not compile: name that type where a function gives a
+  `Decorated` with a handle, and in place of `if own { label.handle(OWN) } else { label }` box both, or end each branch
+  with what takes the component. A component of your own that holds others may say `handleless` and `is_handleless`, as
+  `loadless`; without them it is walked as before.
+- **Breaking: one call opens or closes a window of a `Desktop` in the page's state and in the browser (#1734)**:
+  `DesktopAt::activate` and `close` take the `DesktopState` too, so the two no longer disagree when a handler forgets
+  one. To do: `DesktopAt::new(&DESKTOP).activate(cx, &mut page.desktop, "help")` takes the place of both lines, and the
+  handler's own `page.desktop.activate("help")` goes. `DesktopState::activate` and `close` stay for a page's `init`.
+- **Breaking: `Saved::Refused` holds a `Refusal`, why the storage refused a record** (#1762): the kind of `Constraint`
+  and the fields it is about, where the CRUD panel says so. A `CrudProvider` that knows neither gives
+  `Saved::Refused(Refusal::default())`, which reads as before; `Saved` is `Clone` but no longer `Copy`. `SqlCrud` finds
+  the kind, and the fields of the constraints named with `Table::constraint`, which Crudifier writes: an application it
+  wrote gets them with `cargo bails admin --update`.
+
+### New, changed and corrected
+
 - **A component of your own that wraps another forwards the new methods**: of `Component`, `for_each_closed_child`
   (#1714), `child_ids`, `handleless` and `is_handleless`, `loadless` and `is_loadless`; of `Field`, `bound_to`; of
   `FormHandler`, `checks_dependents`, `takes_inner_submits` and `limits`. Each has a default, so it compiles without
@@ -139,113 +252,41 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   - notifications work on a page that has no state (#1529);
   - a file attached to a Markdown text is a file again as the text loads (#1229);
   - a column dragged by its header moves under a copy of the header, not the browser's box of a link (#1559).
-- **Security**: the database crates are on `sqlx` 0.9, which takes the patched `libsqlite3-sys` (RUSTSEC-2026-0459) and `rsa`
-  (RUSTSEC-2023-0071) (#1686). `bails-sqlx` and `bails-crudifier` need **Rust 1.94** for it, and so do the applications
-  Crudifier writes and `antilia-widgets` with its feature `sqlx`; the other crates stay at their versions, 1.88 for
-  most. To do, in an application that uses `bails-sqlx`:
-  - ask for `sqlx = "0.9.1"` in place of 0.8. The feature `sqlite` of `bails-sqlx` asks for the patched `libsqlite3-sys`,
-    so the `Cargo.lock` of an application on 0.8 moves to it. `sqlx` alone still accepts the old one: run
-    `cargo update -p libsqlite3-sys` if you use its SQLite without `bails-sqlx`, or if Cargo finds no version of
-    `libsqlite3-sys` because the lock has `sqlx` 0.9 with the old one already. Another crate that links SQLite, as
-    `rusqlite` does, has to take `libsqlite3-sys` 0.39 or 0.40 too.
-  - wrap the SQL that is no literal in `sqlx::AssertSqlSafe(…)`, once you checked that no value of a request is written
-    into it: `sqlx::query(AssertSqlSafe(saved_view_table::<Sqlite>("saved_view")))`.
-  - the argument types of `sqlx` have no lifetime any more, which an `Encode` of your own may name.
-  - `hostaddr` in a PostgreSQL URL is the address alone, and TLS checks the name of the host, as `libpq` does: a URL
-    with `sslmode=verify-full` and no host but `hostaddr` needs the host's name too.
-  - on MySQL and MariaDB the collation of a connection is the server's default for `utf8mb4`, in place of
-    `utf8mb4_unicode_ci`: name one with `?collation=` if your statements compare or sort by it.
-
-  An application Crudifier wrote moves with `cargo bails admin --update`, which writes its manifests too. `sqlx` 0.9.1
-  runs no migrations while a `.sql` in `migrations/` is not named as one: move `mark-applied.sql`, which
-  `--with-migrations` wrote there, out of it. It is in `migrations/baseline/` now.
-- **Breaking, in tests: `Tester::assert_invisible` fails for a component the page cannot have (#1737).** It passed for any
-  path the page shows nothing at, so also for one with a typo, or an id that was renamed, and a test that a button is
-  hidden from a visitor then checked nothing. The failure tells the ids there are beside it. A row that is not there, a
-  component left out, and one inside a parent that is not rendered are hidden as before. To do: name the right component
-  in the tests that fail now. A component that wraps another forwards the new `Component::child_ids`, which `Probe`
-  checks; what is inside one that does not give it, or inside a
-  `Box<dyn Component>`, is not checked.
 - **Names a typo cannot get into** (#1708), all optional; text is still taken everywhere, though deprecated for topics
   (#1721). `bails::dom` has the DOM's events, `.on(dom::CLICK, …)`. `push::TopicOf<T>` is a topic with the type of its
   data, one constant for `Push::fire_of` and for the new `ComponentExt::on_topic`. `text_key!("count")` is a text's key
   that `Texts::check` looks for, as it does for the templates'. `antilia-widgets` exports the events `ACTION_EVENT` and
   `CHOOSE_EVENT` of `autocomplete`, and `FAILED_EVENT` and `CANCELED_EVENT` of `upload`.
-- **Topics of pushes are typed, and their names as text deprecated** (#1721). The methods that take a topic as text still
-  work as before, with a warning as the application compiles that says what to write in their place. To move, declare each
-  topic once, with the type of its data, `const NOTES: TopicOf<Note> = TopicOf::new("notes")`, a `TopicOf<()>` when it
-  brings none, and rename: `on_push("notes", |state, cx, data| …)` to `on_topic(NOTES, |state, cx, note| …)`, whose
-  handler gets a `Note` rather than a `&Value`; `subscribe("notes")` to `subscribe_to(NOTES)`; `Push::fire("notes",
-  json!(…))` to `fire_of(NOTES, &note)?`; and `Audience::topic("notes")` to `NOTES`, or `Audience::from(NOTES)`. In
-  `antilia-widgets`, a table's `pushed_rows` and an infinite list's `pushed` to `rows_topic(ROWS)`, and `RowsPush::fire`
-  to `fire_of(ROWS)`, of a `TopicOf<RowsPush>`. A name known only at run time goes into the same methods, as
-  `Topic::parse(name)?`. The type has to fit what is already pushed: data that is not of it is a bad request, and the
-  handler does not run, so a `TopicOf<()>` takes `null` and not `{}`.
-- **Security**: the connections to the stores can be encrypted (#1671). `bails-sqlx` and `bails-redis` were built without
-  TLS, so PostgreSQL and MySQL were reached in the clear, and a `rediss://` URL, which the documentation named, did not
-  connect. Both have a feature `tls` now, off by default. To do, when a store is on another machine: turn it on, and use
-  `?sslmode=verify-full`, `?ssl-mode=VERIFY_IDENTITY` or `rediss://`. No default changed, but a SQL store logs a warning
-  when its URL chooses no mode of TLS and its host is another machine. Crudifier and the applications it writes for
-  PostgreSQL and MySQL have TLS built in, and so use it when the server offers it.
-- **Security**: a logout ends the session though another of its requests is still answered (#1660). That request wrote
-  the session back as it ended, or renewed it under a new id, so whoever had the cookie stayed signed in. Now it keeps
-  nothing of what it did to the session, on any server that shares the store. The same holds for a session whose time
-  runs out during a request. To do: a `SessionStore` of your own must write the new `SessionStore::replace`, which has no
-  default, so it does not compile without it. One that keeps the sessions on the server writes only while it still has
-  the session, in one step; one that wraps another calls its `replace`; one in the browser saves. Its documentation says
-  how, and `SessionStoreSuite` checks it.
-- **Security**: a page that reads its pushes slower than they come is checked at each heartbeat interval too (#1666). As
-  long as something waited for it, the access rule was not asked again, so it kept getting pushes after its right was
-  taken away or its session ended. While a check is on its way, what waits stays; a session that is gone gets nothing of
-  it.
-- **Security**: a second `visible_when` or `enabled_when` on a component, or on an item of Antilia Widgets' menu, no
-  longer takes the place of the first (#1718). The first was dropped without a word, so a link with a rule for
-  administrators and then one of its own was shown to everyone. Now all of them have to say so; a field with two
-  `required_when` is required while either says so. To do: a component whose second rule was meant to replace the first
-  needs only the second.
+- **Topics of pushes are typed, and their names as text deprecated** (#1721). The methods that take a topic as text
+  still work as before, with a warning as the application compiles that says what to write in their place. To move,
+  declare each topic once, with the type of its data, `const NOTES: TopicOf<Note> = TopicOf::new("notes")`, a
+  `TopicOf<()>` when it brings none, and rename: `on_push("notes", |state, cx, data| …)` to `on_topic(NOTES, |state, cx,
+  note| …)`, whose handler gets a `Note` rather than a `&Value`; `subscribe("notes")` to `subscribe_to(NOTES)`;
+  `Push::fire("notes", json!(…))` to `fire_of(NOTES, &note)?`; and `Audience::topic("notes")` to `NOTES`, or
+  `Audience::from(NOTES)`. In `antilia-widgets`, a table's `pushed_rows` and an infinite list's `pushed` to
+  `rows_topic(ROWS)`, and `RowsPush::fire` to `fire_of(ROWS)`, of a `TopicOf<RowsPush>`. A name known only at run time
+  goes into the same methods, as `Topic::parse(name)?`. The type has to fit what is already pushed: data that is not of
+  it is a bad request, and the handler does not run, so a `TopicOf<()>` takes `null` and not `{}`.
 - **A name that a widget does not have is logged as a warning (#1707)**, once: of a step, a tab, a window or a column
   that a call such as `Wizard::show_when` or `AntiliaTable::component_cells` gives. The page shows as before; the call
   still does nothing.
-- **Breaking: a step or an action that a widget does not have fails the page (#1732)** where the call was to check, ask
-  or refuse something: in `Wizard::validator`, `AntiliaTable::confirm`, `RowActions::hide` and `RowActions::disable`.
-  Until now such a validator never ran, the question was never asked and the action stayed allowed on the row, without a
-  word. To do: name a step or an action the widget has; the error says which name and at which template.
-- **A page left with several editors changed keeps the text of each (#1704).** What each sends as the page is left ran at
-  the same time over the same version of the page, so a reload could show all but one of them without the last typing.
-  Such events now run one after the other.
+- **A page left with several editors changed keeps the text of each (#1704).** What each sends as the page is left ran
+  at the same time over the same version of the page, so a reload could show all but one of them without the last
+  typing. Such events now run one after the other.
 - **A page loaded again right after typing shows the last of it, also when it reaches the server before the text does
   (#1704).** The client names what it sent as the page is left in the cookie `bails-leaving`, for ten seconds, and the
   server waits for it, up to a second. The cookie holds random ids alone.
 - The guide reads as one site, with a search: `docs/` is an mdBook, with a start page by where the reader comes from
   (#33). New pages: forms and validation, sessions and signing in, and deploying a first application.
-- **Breaking: `Desktop::panes` and `Theme::custom` take an enum instead of `bool`s (#1733)**, so a call says what it
-  asks for. To do: `.panes(false, _)` is `.panes(Panes::Hidden)`, `.panes(true, false)` is `.panes(Panes::Fixed)` and
-  `.panes(true, true)`, the default, `.panes(Panes::Editable)`; the last argument of `Theme::custom` is `Shade::Light`
-  for `false` and `Shade::Dark` for `true`, in the Rust the theme editor writes too. The state kept of a theme is the
-  same.
 - **An Ajax event loads less** (#1655): `DataPage::load_for_event` says what a page needs before an event's handler, and
   `TableRows::load_for_event` answers it for a data table, so a sort or a search reads the rows once. Components that
   load nothing are no longer walked for loaders.
-- **Breaking: a component is found by its handle without the rows of the page's lists (#1747)**: it is looked for from
-  the component whose event runs outwards, and a list whose rows are of types that carry no handle
-  (`Component::handleless`) builds none of them. So `.handle(…)` gives a component of another type, as `on_remove` does,
-  `Decorated<S, C, PRESENCE, true>`. To do, where that does not compile: name that type where a function gives a
-  `Decorated` with a handle, and in place of `if own { label.handle(OWN) } else { label }` box both, or end each branch
-  with what takes the component. A component of your own that holds others may say `handleless` and `is_handleless`, as
-  `loadless`; without them it is walked as before.
-- **A list of widgets builds no rows to find a handle** (#1757): the components of `antilia-widgets` say `handleless`
-  as Bails' own do, a wrapper or a container as what it holds, and an `AntiliaTable` as the types of its component cells.
+- **A list of widgets builds no rows to find a handle** (#1757): the components of `antilia-widgets` say `handleless` as
+  Bails' own do, a wrapper or a container as what it holds, and an `AntiliaTable` as the types of its component cells.
 - **`FileBacking` costs far less** (#1679): it keeps the versions of a page in one file, not one file each, so small
-  pages take about a tenth of the CPU for a write, and a third of the disk. It writes the files of an older version anew when
-  it opens; going back to 0.1.0 does not find the pages written since. `Queued` no longer writes a version forgotten
-  while it waited.
-- **Security**: `set_attribute` and `append_attribute` write no URL that runs code (#1673): `javascript:` and `vbscript:`
-  where the browser follows or loads a URL, and `data:` in a script or for the page of a frame. Such a URL fails the
-  render in development, and is left out with a warning in production. Other URLs are written as before.
-- **Breaking: one call opens or closes a window of a `Desktop` in the page's state and in the browser (#1734)**:
-  `DesktopAt::activate` and `close` take the `DesktopState` too, so the two no longer disagree when a handler forgets
-  one. To do: `DesktopAt::new(&DESKTOP).activate(cx, &mut page.desktop, "help")` takes the place of both lines, and the
-  handler's own `page.desktop.activate("help")` goes. `DesktopState::activate` and `close` stay for a page's `init`.
+  pages take about a tenth of the CPU for a write, and a third of the disk. It writes the files of an older version anew
+  when it opens; going back to 0.1.0 does not find the pages written since. `Queued` no longer writes a version
+  forgotten while it waited.
 - `bails-convert`: the command `cargo bails-convert templates` converts the HTML templates of a Wicket application, and
   lists what is left to do by hand (#35). `docs/converting-an-application.md` converts a small application with it, step
   by step.
@@ -253,65 +294,33 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   Fluent's, named after their templates, with the keys Bails gives the messages of validators, and lists what is left to
   do by hand (#35).
 - `bails-convert`: the command `cargo bails-convert pages` writes a skeleton of each page and panel of a Wicket
-  application from its template and its Java class: the struct, the parameters, the state and a component for each id, with
-  a `todo!()` that names the Java method in the place of its logic (#35).
-  It keeps a password out of the stored state, writes `optional()` for one that is not required, and says which
-  validator an `EmailTextField` and a `UrlTextField` have by themselves. A panel that extends another has one too when its
-  `<wicket:extend>` is inside a `<wicket:panel>`, and a layout with its `<wicket:child/>` inside an element with an id,
-  which has none, is told what to change.
+  application from its template and its Java class: the struct, the parameters, the state and a component for each id,
+  with a `todo!()` that names the Java method in the place of its logic (#35). It keeps a password out of the stored
+  state, writes `optional()` for one that is not required, and says which validator an `EmailTextField` and a
+  `UrlTextField` have by themselves. A panel that extends another has one too when its `<wicket:extend>` is inside a
+  `<wicket:panel>`, and a layout with its `<wicket:child/>` inside an element with an id, which has none, is told what
+  to change.
 - The example `moved` (#35): a Wicket application of our own, what `cargo bails-convert` wrote of it, and the Bails
   application it became, with the same tests; the guide says what that took and what the skeletons leave open.
 - The showcase's page of panels has a `Border`: a titled box around markup of the page, which its title folds (#1754).
 - **Crudifier** reads MySQL and MariaDB (#1253) and SQLite (#1252) besides PostgreSQL. An edit leaves the values a form
   cannot show as they are: MySQL's zero dates, its times beyond a day and the empty value of an enum (#1532, #1544); and
   SQLite's that are not of their column's type show as they are stored (#1568).
-- **Crudifier**, security: a user who may not read a table no longer sees what names its rows, such as a customer's
-  name, through the references of the tables they may read (#1659): not in the lists, their filters and facets, the
-  forms and their search, nor the page of a row's details; they see the key instead. An application generated before
-  needs its pages written again: `cargo bails admin --update`, then build and deploy it. Applications that write their
-  own pages have `Join::read_when` in `bails-sqlx` and `Lookup::read_when` in `antilia-widgets`.
-- **Crudifier**, security: the sign-in page takes five wrong passwords for a name from an address in fifteen minutes,
-  and fifty from an address, then refuses more until they end (#1664). Behind a proxy, set the new `BAILS_HOST` and
-  `BAILS_PROXIES`, or all its users share one count. `bails::sign_in::SignInLimit::begin` gives a sign-in form of an
-  application's own the same limit.
 - **Antilia Widgets**: `Reading::load_for_event`, `CrudState::rows_for_event` and `tree_grid::needs_nodes` answer
   `load_for_event` for a table, a CRUD panel and a tree grid; `PageContext::event` tells it the event (#1678).
   `CrudState::rows_for_event_with` does so for a panel whose rows the page reads with a `Reading` of its own (#1728).
-- **Crudifier**: a sort, a search or another page of a generated page reads its rows once (#1696). An application generated
-  before needs its pages written again: `cargo bails admin --update`.
+- **Crudifier**: a sort, a search or another page of a generated page reads its rows once (#1696). An application
+  generated before needs its pages written again: `cargo bails admin --update`.
 - **Crudifier**: every generated list exports the rows its search and filters keep, as CSV and Excel (#1761).
 - An application that announces its Ajax answers loads a page's data once for an event that `load_for_event` answers, as
   the others do, unless a listener changes the state or the session, or the application has a request listener (#1697).
 - **Antilia Widgets**: `TabsAt`, `DesktopAt`, `CodeEditorAt`, `RichTextEditorAt` and `SplitPanelAt` take a `Handle`
-  (#1524, #1533); the CRUD dialog keeps open and says so when the database refuses a write (#1531); the notifications show the
-  feedback of every Ajax answer by themselves (#1528); the rich text editor takes features of the page's own, with
-  menus and tools (#1228).
-- **Security**: the fields of a form are taken apart only after the request token is checked, so a refused request no
-  longer takes some forty times the memory of its body (#1674).
+  (#1524, #1533); the CRUD dialog keeps open and says so when the database refuses a write (#1531); the notifications
+  show the feedback of every Ajax answer by themselves (#1528); the rich text editor takes features of the page's own,
+  with menus and tools (#1228).
 - The browser's offset from UTC, as `ClientInfo` gives it, is within eighteen hours for `-32768` too, which passed the
   limit, or panicked in a debug build (#1672).
 - The showcase's page of links opens a popup window, closes it by its own link and counts its closings (#1755).
-
-- **The rich text editor deletes no other user's file (#1661).** A user could write the address of another's image or
-  file into a text of their own, save it, open it again and take it out, which had the store delete it. A store is now
-  asked first, by the new `may_delete` of `RichTextImageStore` and `RichTextAttachmentStore`, for each file of a text
-  saved before; only those uploaded since the text was last saved go unasked. **To do:** a store that deletes files
-  implements `may_delete`, answering whether the file is the user's of the request; until it does, the files taken out
-  of texts saved before are kept.
-- **A crafted text no longer holds the server (#1662, #1663, #1675).** Cleaning the HTML of a rich text, highlighting its
-  code and reading the addresses of its Markdown take time and memory that grow with the text's length, where a text
-  within the editor's limit took seconds, or gigabytes of memory. HTML nested 512 elements deep or more, which was
-  never kept, is left out before it is parsed, its words kept.
-
-- **A table of huge spans no longer freezes the rich text editor (#1668).** When the tables of a text ask for over
-  50,000 cells more than they have, the editor takes the spans out of those that ask for too many, and keeps only the
-  content of a table whose rows still fall too far short of its widest. The server keeps a `colspan` of 1,000 and
-  a `rowspan` of 65,534 at most, as HTML does.
-- **Breaking: `Saved::Refused` holds a `Refusal`, why the storage refused a record** (#1762): the kind of `Constraint` and
-  the fields it is about, where the CRUD panel says so. A `CrudProvider` that knows neither gives
-  `Saved::Refused(Refusal::default())`, which reads as before; `Saved` is `Clone` but no longer `Copy`. `SqlCrud` finds the
-  kind, and the fields of the constraints named with `Table::constraint`, which Crudifier writes: an application it wrote
-  gets them with `cargo bails admin --update`.
 - **A `cargo bails` from crates.io writes applications that take Bails from there too, at its own version** (#1778), the
   new `Source::Release`, in place of the last commit of the repository, which may stop them from building. `--update`
   moves them to the version of the `cargo bails` that runs it. `--bails-git`, `--bails-rev` and `--bails-path` do as
@@ -319,36 +328,37 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   application written before stays on the repository: to move it, write `"bails": "Release"` in place of the `bails` of
   its `.bails-admin/options.json`, then run `cargo bails admin --update`.
 - **The generated forms check what their columns take (#1763).** Crudifier writes validators from the length of
-  `varchar(n)` and `char(n)`, the digits of `numeric(p, s)`, and the CHECK constraints of one column that compare it with a
-  constant, a range or a list of values, those of a PostgreSQL domain too. Any other check is left to the database, and the
-  generator's report names it. MySQL's checks that are `NOT ENFORCED` are not read. In `bails::form`, new validators
-  `OneOf`, of a list of values, and `Digits`, of a decimal's, and `Range::more_than` and `Range::less_than`, whose bound is
-  refused; their messages are `not-one-of` and `too-many-digits`, which an application that writes every message itself has
-  to add. `cargo bails admin --update` gives an application written before its validators.
+  `varchar(n)` and `char(n)`, the digits of `numeric(p, s)`, and the CHECK constraints of one column that compare it
+  with a constant, a range or a list of values, those of a PostgreSQL domain too. Any other check is left to the
+  database, and the generator's report names it. MySQL's checks that are `NOT ENFORCED` are not read. In `bails::form`,
+  new validators `OneOf`, of a list of values, and `Digits`, of a decimal's, and `Range::more_than` and
+  `Range::less_than`, whose bound is refused; their messages are `not-one-of` and `too-many-digits`, which an
+  application that writes every message itself has to add. `cargo bails admin --update` gives an application written
+  before its validators.
 - **The generated application shows the values whose type has no field (#1764).** Arrays, ranges and the other types a
-  database writes as text are read as their first 500 characters, and the binary ones as their size, in the list and in the
-  dialog, and never written; a `tsvector` stays out. A table with such a column that must have a value, and has no default,
-  offers no «New», nor a `create` tool of the MCP server, and the generator's report says why. In `bails-sqlx`,
+  database writes as text are read as their first 500 characters, and the binary ones as their size, in the list and in
+  the dialog, and never written; a `tsvector` stays out. A table with such a column that must have a value, and has no
+  default, offers no «New», nor a `create` tool of the MCP server, and the generator's report says why. In `bails-sqlx`,
   `Table::shown` reads a column so, as `ShownAs` says.
 - **Every text of a generated application is in a file to translate (#1765).** The texts of each table's page are in
   `texts/{de,es,fr}/<table>.ftl` too, copies of the English ones, and the captions of the menu and the home page in
-  `texts/<language>/menu.ftl`: `MENU` holds their keys. A page says the comment of its table under its title, and its form
-  that of each column under its field, the first 300 characters. `cargo bails admin --update` adds the files, and merges
-  what a new column adds with what was translated.
+  `texts/<language>/menu.ftl`: `MENU` holds their keys. A page says the comment of its table under its title, and its
+  form that of each column under its field, the first 300 characters. `cargo bails admin --update` adds the files, and
+  merges what a new column adds with what was translated.
 - **The lists of a generated application have saved views (#1766).** A user saves how a list is searched, filtered and
-  sorted, and its columns, under a name, for themselves or shared with whoever may read the table: `Crud::views`, kept by
-  `SqlViewStore` in the table `bails_view`, which the application creates when it starts, and which the generator and the
-  drift check leave out as they do `bails_audit`. `cargo bails admin --no-views` writes an application without them;
+  sorted, and its columns, under a name, for themselves or shared with whoever may read the table: `Crud::views`, kept
+  by `SqlViewStore` in the table `bails_view`, which the application creates when it starts, and which the generator and
+  the drift check leave out as they do `bails_audit`. `cargo bails admin --no-views` writes an application without them;
   `--update` adds them to one written before, or takes them out with `--no-views`. `bails_sqlx::views::saved_view_table`
-  creates its table unless it is there. In `antilia-widgets`, a view another user shares names the row a filter refers to
-  by its key, not by the label its owner saw.
+  creates its table unless it is there. In `antilia-widgets`, a view another user shares names the row a filter refers
+  to by its key, not by the label its owner saw.
 - **The lists of a generated application have a chart and groups (#1767).** One whose table or view has a column of few
   values (an enum, a reference, yes or no, a text) or of dates has the tabs Chart and Groups, with the count of each
-  group's rows and the sum and the average of their amounts: its numbers but keys, references, those that look like secrets
-  and those that name or date, as a number, a rank or a year. The rows of a reference's group are named only to who may
-  read its table. In `bails-sqlx`, `SqlList` groups its rows too. In `antilia-widgets`, `CrudState::detail_groups` reads
-  the groups of a detail panel; a click on a bar chooses its value among the panel's facets, which undid it before when
-  they were sent; and the groups of a yes-or-no column show «Yes» and «No».
+  group's rows and the sum and the average of their amounts: its numbers but keys, references, those that look like
+  secrets and those that name or date, as a number, a rank or a year. The rows of a reference's group are named only to
+  who may read its table. In `bails-sqlx`, `SqlList` groups its rows too. In `antilia-widgets`,
+  `CrudState::detail_groups` reads the groups of a detail panel; a click on a bar chooses its value among the panel's
+  facets, which undid it before when they were sent; and the groups of a yes-or-no column show «Yes» and «No».
 - **The showcase shows `TimeField` and `ZonedDatePicker`** (#1782), on its page of the date and time pickers: a time of
   day alone, and a moment on the clock of the time zone chosen.
 - **The code editor's errors stay as they are during a press (#1798).** They went, or came, as the press of a button

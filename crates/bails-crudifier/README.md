@@ -90,15 +90,12 @@ a primary key, are read-only.
 
 ## Use it on your own database
 
-You need Rust 1.94 or later and a PostgreSQL, MySQL, MariaDB or SQLite database. Version 0.1.0, on
-[crates.io](https://crates.io/crates/bails-crudifier), reads PostgreSQL only; MySQL, MariaDB and SQLite came after it, so install
-Crudifier from this repository until the next version:
+You need Rust 1.94 or later and a PostgreSQL, MySQL, MariaDB or SQLite database. Install Crudifier
+from [crates.io](https://crates.io/crates/bails-crudifier):
 
 ```sh
-cargo install --locked --git https://github.com/reiern70/bails bails-crudifier
+cargo install --locked bails-crudifier
 ```
-
-For PostgreSQL, `cargo install --locked bails-crudifier` installs the released version.
 
 Write the application of a database:
 
