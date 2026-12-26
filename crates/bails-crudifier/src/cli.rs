@@ -14,7 +14,7 @@ use crate::drift::{self, SNAPSHOT};
 use crate::migrations::{self, Baseline};
 use crate::reader::{ReadError, SchemaPool};
 use crate::update::{self, Updated};
-use crate::writer::{Project, REPOSITORY};
+use crate::writer::{Project, REPOSITORY, secrets};
 use crate::{Database, ReadOptions, Source, THEMES, WriteOptions, plan, write};
 
 /// How to call the command, shown by `--help` and after a wrong argument.
@@ -44,6 +44,9 @@ Options:
                            the token of a role, and write them when it is told to; with --update, add it
       --no-views           Let users save no views of the lists, for a database in which the application may not create
                            the table bails_view that keeps them; with --update, take them out
+      --show <COLUMN>      Show the values of this column, as schema.table.column, though it looks like a secret by its
+                           name, once per column: the pages leave those out, and the audit log keeps no value of them;
+                           with --update, besides those shown before. The MCP server gives none of them even so
       --check              Write nothing: compare the database with the schema.json of the project in --out, and
                            fail when a table or a view changed, is gone or is new
       --update             Write the project in --out anew from the database, of the schemas and with the options
@@ -114,6 +117,7 @@ where
     let mut out = None;
     let mut name = None;
     let mut schemas = Vec::new();
+    let mut shown_columns = Vec::new();
     let mut path = None;
     let mut git = None;
     let mut rev = None;
@@ -166,6 +170,10 @@ where
             "--theme" => &mut theme,
             "--schema" => {
                 schemas.push(value(&flag, inline, &mut args)?);
+                continue;
+            }
+            "--show" => {
+                shown_columns.push(value(&flag, inline, &mut args)?);
                 continue;
             }
             _ => return Err(format!("unknown argument {:?}", shown(&flag))),
@@ -229,6 +237,7 @@ where
             theme,
             mcp,
             views,
+            shown: shown_columns,
             ..WriteOptions::default()
         },
         check,
@@ -402,6 +411,7 @@ pub async fn run(admin: &Admin) -> Result<Written, String> {
     pool.close().await;
     let database = read.map_err(|e| e.to_string())?;
     let baseline = baseline?;
+    check_shown(&database, &admin.options.shown)?;
     let plan = plan(&database);
     let mut options = admin.options.clone();
     options.place(&plan);
@@ -422,6 +432,17 @@ pub async fn run(admin: &Admin) -> Result<Written, String> {
         written.notes.extend(baseline.notes);
     }
     Ok(written)
+}
+
+/// Refuses a column of `--show` that `database` does not have: written wrong, it would stay hidden without a word.
+fn check_shown(database: &Database, columns: &[String]) -> Result<(), String> {
+    match secrets::unknown(database, columns) {
+        Some(column) => Err(format!(
+            "--show {:?} is not a column of the database, as schema.table.column",
+            shown(column)
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The plan's and the writer's notes of `project`, a line each.
@@ -448,6 +469,9 @@ pub async fn update(admin: &Admin) -> Result<(Updated, Vec<String>), String> {
     let mut options = update::options(&admin.out)?;
     options.mcp |= admin.options.mcp;
     options.views &= admin.options.views;
+    options.shown.extend(admin.options.shown.iter().cloned());
+    options.shown.sort_unstable();
+    options.shown.dedup();
     if admin.crates {
         options.crates.get_or_insert_default();
     }
@@ -467,6 +491,7 @@ pub async fn update(admin: &Admin) -> Result<(Updated, Vec<String>), String> {
     if database.engine != snapshot.engine {
         return Err(drift::OTHER_SERVER.to_owned());
     }
+    check_shown(&database, &admin.options.shown)?;
     let plan = plan(&database);
     options.place(&plan);
     let project = write(&database, &plan, &options);
@@ -609,6 +634,13 @@ mod tests {
         assert!(admin("admin --update --from postgres://h/db --out shop").update);
         assert!(!admin("admin --from postgres://h/db --out shop").update);
         assert!(parse(args("admin --update --check --from postgres://h/db"), None).is_err());
+    }
+
+    #[test]
+    fn a_column_is_shown_as_often_as_asked() {
+        let a = admin("admin --from postgres://h/db --show public.film.hash --show=sales.badge.pin");
+        assert_eq!(a.options.shown, ["public.film.hash", "sales.badge.pin"]);
+        assert!(parse(args("admin --from postgres://h/db --show"), None).is_err());
     }
 
     #[test]

@@ -137,6 +137,96 @@ async fn a_language_is_added_edited_and_deleted_and_the_log_says_so() {
 }
 
 #[tokio::test]
+async fn a_secret_is_written_and_nothing_shows_it() {
+    let (mut tester, pool) = shop("secrets").await;
+    sqlx::raw_sql(
+        "insert into member (password_hash, name, api_key, password_changed_at)
+            values ('hash-of-ana', 'Ana', 'key-of-ana', '2026-12-31 14:30:00');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let held = "select concat_ws(' ', name, password_hash, api_key) from member order by member_id";
+    let secrets = ["hash-of", "key-of", "third-hash"];
+    let shows_none = |tester: &Tester| {
+        for secret in secrets {
+            tester.assert_not_contains(secret);
+        }
+    };
+
+    tester
+        .start::<shop::member::Page>(shop::member::Opened::default())
+        .await;
+    tester.assert_contains(">Ana<").assert_contains("2026");
+    shows_none(&tester);
+
+    // An edit that leaves them empty keeps them.
+    act(&mut tester, EDIT_ACTION, "1").await;
+    tester.assert_contains("Not shown. Leave it empty to keep what it holds.");
+    shows_none(&tester);
+    tester
+        .form("crud:edit:form")
+        .fill("fields:name", "Anna")
+        .submit_with("save")
+        .await;
+    assert_eq!(texts(&pool, held).await, ["Anna hash-of-ana key-of-ana"]);
+    shows_none(&tester);
+    act(&mut tester, EDIT_ACTION, "1").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:api_key", "new-key-of-anna")
+        .submit_with("save")
+        .await;
+    assert_eq!(texts(&pool, held).await, ["Anna hash-of-ana new-key-of-anna"]);
+    shows_none(&tester);
+
+    // A new row needs the one its column does.
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:name", "Rita")
+        .submit_with("save")
+        .await;
+    tester.assert_contains("Password hash is required");
+    assert_eq!(texts(&pool, held).await.len(), 1);
+    tester
+        .form("crud:edit:form")
+        .fill("fields:password_hash", "third-hash")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, held).await,
+        ["Anna hash-of-ana new-key-of-anna", "Rita third-hash"]
+    );
+    shows_none(&tester);
+
+    // The log says that they changed, and an export has none of them.
+    let log = "select coalesce(\"before\", '') || ' ' || \"after\" from bails_audit order by id";
+    let anna = r#""name":"Anna","password_changed_at":"2026-12-31 14:30:00""#;
+    let ana = anna.replace("Anna", "Ana");
+    assert_eq!(
+        texts(&pool, log).await,
+        [
+            format!("{{{ana}}} {{{anna}}}"),
+            format!(
+                "{{{anna}}} {{{}}}",
+                anna.replacen(',', r#","api_key":"(changed, not kept)","#, 1)
+            ),
+            r#" {"password_hash":"(changed, not kept)","name":"Rita","password_changed_at":null}"#.to_owned(),
+        ]
+    );
+    tester.start::<audit::Page>(()).await;
+    tester.assert_contains("(changed, not kept)");
+    shows_none(&tester);
+    tester
+        .start::<shop::member::Page>(shop::member::Opened::default())
+        .await;
+    let csv = exported(&mut tester, "member").await;
+    assert!(csv.contains("Rita"), "{csv}");
+    assert!(!secrets.iter().any(|secret| csv.contains(secret)), "{csv}");
+}
+
+#[tokio::test]
 async fn a_film_is_added_edited_and_refused() {
     let (mut tester, pool) = shop("film").await;
     tester.start::<shop::film::Page>(shop::film::Opened::default()).await;

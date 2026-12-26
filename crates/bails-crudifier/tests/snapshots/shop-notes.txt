@@ -4,6 +4,7 @@ sales.badge.photo: shown, not written: bytea has no field yet
 sales.badge.valid: shown, not written: ranges (daterange) have no field yet
 public.film_list: listed, not written: a view
 sales.badge.photo: no row can be created: it must have a value, and has no field
+sales.coupon.access_token: looks like a secret: the form writes it, and no page shows it; --show sales.coupon.access_token shows it
 sales.import_log: listed, not written: it has no primary key
 sales.revenue: listed, not written: a view
 public.film: left to the database: film_free, CHECK (((rental_rate > (0)::numeric) OR (title <> 'Free'::text)))

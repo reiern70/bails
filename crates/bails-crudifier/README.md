@@ -81,7 +81,12 @@ the rentals of one customer.
 **Roles.** People sign in, and a role says what they may read, create, edit and delete, table by table.
 Where a table refers to one they may not read, they see the key, not the name.
 
-**The audit log.** Every change is kept: who made it, when, and the values before and after.
+**The audit log.** Every change is kept: who made it, when, and the values before and after. A role that may read
+`audit` sees those of every table, whatever else it may read.
+
+**Secrets.** A column that looks like a secret by its name, such as `password_hash` or `api_key`, is shown nowhere: not
+in the lists, their search, filters, charts and exports, nor in the audit log, which says only that it changed. A form
+takes a new value for it, and left empty keeps the one the row has.
 
 ![The audit log, with the values before and after a change](../../docs/images/crudifier/audit-log.png)
 
@@ -141,9 +146,13 @@ must overwrite `X-Forwarded-For` and remove `Forwarded`, or the reverse, never p
 where they do not agree on who a request came from, it counts as the proxy's. Each server counts on its own, and starts
 anew when it is restarted.
 
-The MCP server gives no column that looks like a secret by its name, such as `password_hash` or `jwt`. That is a guess:
-the columns it gives are listed in `src/mcp/tables.rs`. Look them over, and take out those an agent must not read;
-`--update` keeps what you took out.
+Which columns look like secrets is a guess by their names. `cargo bails admin` lists those it hides, and shows one that
+is no secret, such as the hash of a file, with `--show public.film.file_hash`. A table whose key looks like a secret
+has no pages, for its key would be in every address and list. A date, a yes or no, or the id of a row is shown by any
+name, as `password_changed_at` is. Look over the columns shown too: a secret by another name may be among them.
+
+The MCP server gives no column that looks like a secret, not even one of `--show`. The columns it gives are listed in
+`src/mcp/tables.rs`. Look them over, and take out those an agent must not read; `--update` keeps what you took out.
 
 Some options of `cargo bails admin`; `cargo bails admin --help` lists them all:
 
@@ -151,6 +160,7 @@ Some options of `cargo bails admin`; `cargo bails admin --help` lists them all:
 |---|---|
 | `--schema sales` | Reads this schema alone; give it once per schema |
 | `--theme dark` | The style of the pages until a user chooses one |
+| `--show public.film.file_hash` | Shows this column, though it looks like a secret; give it once per column |
 | `--mcp` | Adds an MCP server, through which AI agents read the tables with the rights of a role |
 | `--check` | Fails when the database is no longer as the application knows it |
 | `--update` | Writes the application anew after the database changed, keeping your own changes to the code |
