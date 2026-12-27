@@ -8,6 +8,14 @@ Bails follows [Semantic Versioning](https://semver.org). Before 1.0, a minor ver
 interfaces, and its entry here says what changed and how to move to it; a patch version (0.1.0 to 0.1.1) fixes without
 breaking. The minimum supported Rust version is raised only in a minor version.
 
+## Unreleased
+
+- **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
+  depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
+  page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and
+  policy; its events and versions are of its own URL. A provider at `/` is the application's home page when none is
+  named. In `bails-test`, `assert_page` and `params` know the page there.
+
 ## 0.2.0 (2026-12-26)
 
 The changes that correct security problems come first, then the ones that break code, then everything else. "To do" says
