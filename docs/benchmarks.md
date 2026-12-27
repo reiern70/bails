@@ -1160,12 +1160,14 @@ What takes about a second or more is in bold. Three reasons are behind all of it
   count, and the facets, which share one reading. With 625,000 rows found, the page itself is soon full, and only the
   count reads the whole table.
 - **What is asked needs all the rows**: groups add them up, a sort by a label joins them, and a page far down skips
-  those before it. PostgreSQL takes the months for many groups, so it sorts the rows by them instead of hashing them.
+  those before it. PostgreSQL takes the months for many groups, so it sorts the rows by them instead of hashing them
+  ([#1821]).
 - **A view has no key, so its rows are numbered.** The first page and those without a filter and a sort number their own
   rows alone, but a sort or a search needs the numbers of all 10 million, in the order of all the columns, before the
-  sort or the text is looked at.
+  sort or the text is looked at ([#1820]).
 
-The facets themselves are cheap while their filter keeps many rows, as they count the first 10,000 only.
+The facets themselves are cheap while their filter keeps many rows, as they count the first 10,000 only. The count of all
+the rows that some steps read twice is [#1822].
 
 An index for texts, as [the guide of Crudifier](../crates/bails-crudifier/README.md#tables-with-millions-of-rows) has
 it, on each of the three columns searched (`pg_trgm`, 383 MB together), measured on the same commit and table after the
@@ -1181,6 +1183,10 @@ these. The values are arithmetic on the row's number, so real data will have oth
 
 Every query of 20 ms and more is in [the results](../bench/results/2026-12-27-lists/report.txt);
 [`bench/lists/run.sh`](../bench/lists/run.sh) runs it again.
+
+[#1820]: https://github.com/reiern70/bails/issues/1820
+[#1821]: https://github.com/reiern70/bails/issues/1821
+[#1822]: https://github.com/reiern70/bails/issues/1822
 
 ## What this part does not cover yet
 

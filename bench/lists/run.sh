@@ -19,7 +19,7 @@ OUT=target/lists
 URL=postgres://postgres:secret@127.0.0.1:$PORT/postgres
 mkdir -p "$OUT"
 
-[ -n "${KEEP:-}" ] || trap 'docker rm -f "$NAME" >/dev/null' EXIT
+[ -n "${KEEP:-}" ] || trap 'docker rm -f -v "$NAME" >/dev/null' EXIT
 if [ -z "$(docker ps -q -f "name=^$NAME\$")" ]; then
 	# The settings of a small server; every statement goes into the log with its time.
 	docker run -d --name "$NAME" -e POSTGRES_PASSWORD=secret -p "127.0.0.1:$PORT:5432" --shm-size=1g \
