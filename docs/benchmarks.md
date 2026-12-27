@@ -1120,6 +1120,74 @@ The issue's guesses, for these pages:
 Every number is in the results of the [first run](../bench/results/2026-12-24-showcase/summary.md), with Bails as of
 `d0a774d2`, and of the [second](../bench/results/2026-12-24-1655/summary.md), as of `faa5437e`.
 
+## Generated lists of ten million rows (#1768)
+
+The admin application that `cargo bails admin` generates, over a table `orders` of 10 million rows (1 GB, and 0.8 GB of
+indexes) that refers to one of 100,000 customers, and over a view of it. Each row is what a user waits for after one
+click: the time of the whole request, in process, so without a network or a browser, and with the queries of the list,
+its count and its three facets, which ran one after the other. The median of three runs, with the lowest and the
+highest:
+
+| Step | Time | What takes it |
+|---|---:|---|
+| The first page | 0.18 s (0.18 to 0.18) | the count |
+| The next page | 0.35 s (0.35 to 0.37) | the count, read twice |
+| Page 1,000 | 0.35 s (0.35 to 0.35) | the same |
+| The page in the middle | 0.71 s (0.71 to 0.73) | the 5 million rows skipped, and the count, read twice |
+| The last page | **1.0 s** (1.0 to 1.1) | the 10 million rows skipped, and the count, read twice |
+| Sort by a column with an index | 0.18 s (0.18 to 0.18) | the count |
+| Sort by a column without one | 0.55 s (0.54 to 0.55) | the sort, and the count |
+| Sort by a reference, which sorts by its label | **1.7 s** (1.7 to 1.7) | the join of all the rows with the customers |
+| Search, one row found | **5.3 s** (5.3 to 5.3) | two scans of the table: the rows, and their count |
+| Search, 625,000 rows found | **2.3 s** (2.3 to 2.3) | a scan for the count |
+| Search, nothing found | **2.6 s** (2.5 to 2.6) | the same |
+| Filter a column by a text, one row found | **3.7 s** (3.7 to 3.7) | three scans: the rows, their count, and the facets |
+| One day of a column with an index | 0.20 s (0.20 to 0.20) | the count of all the rows |
+| A range of a column without one | 0.96 s (0.95 to 0.96) | a scan for the count, and one for the facets |
+| A value of a facet | 0.64 s (0.64 to 0.64) | the counts of the rows chosen and of all the rows |
+| Groups by a state | **1.2 s** (1.2 to 1.2) | a scan that adds up all the rows |
+| Groups by the reference | **2.1 s** (2.1 to 2.2) | the same, into 100,000 groups, more than `work_mem` holds |
+| Groups by month | **3.3 s** (3.3 to 3.4) | the sort of all the rows by the text of their month, on disk |
+| Open a record | 0.35 s (0.35 to 0.35) | the count, read twice |
+| The view: its first page | 0.18 s (0.17 to 0.18) | the count |
+| The view: the page in the middle | **1.4 s** (1.4 to 1.4) | the 5 million rows skipped, in the order of all the columns |
+| The view: a sort | **4.1 s** (4.1 to 4.1) | the numbers of all its rows |
+| The view: search, one row found | **10.8 s** (10.8 to 10.8) | the numbers of all its rows, and a scan for the count |
+
+What takes about a second or more is in bold. Three reasons are behind all of it:
+
+- **A text is looked for in every row** where no index finds it, and once for each query of the list: the rows, their
+  count, and the facets, which share one reading. With 625,000 rows found, the page itself is soon full, and only the
+  count reads the whole table.
+- **What is asked needs all the rows**: groups add them up, a sort by a label joins them, and a page far down skips
+  those before it. PostgreSQL takes the months for many groups, so it sorts the rows by them instead of hashing them
+  ([#1821]).
+- **A view has no key, so its rows are numbered.** The first page and those without a filter and a sort number their own
+  rows alone, but a sort or a search needs the numbers of all 10 million, in the order of all the columns, before the
+  sort or the text is looked at ([#1820]).
+
+The facets themselves are cheap while their filter keeps many rows, as they count the first 10,000 only. The count of all
+the rows that some steps read twice is [#1822].
+
+An index for texts, as [the guide of Crudifier](../crates/bails-crudifier/README.md#tables-with-millions-of-rows) has
+it, on each of the three columns searched (`pg_trgm`, 383 MB together), measured on the same commit and table after the
+runs above: the search for one row took 0.23 s, the one that finds nothing 0.01 s, and the filter by a text 0.52 s. It
+does not help where many rows are found, 2.1 s with 625,000, nor in the view, 8.9 s, where it finds the count alone.
+
+AMD Ryzen 7 5800H (8 cores, 16 hardware threads), 31 GB of memory; Linux 6.8, Rust 1.100.1, PostgreSQL 17.12 in Docker
+on the same machine with 2 GB of `shared_buffers` and its other settings for queries as they come. Bails at `eb51eac0`,
+a release build with `Mode::Development`, which the test's client needs, so the pages carry a little more HTML. The
+table was in memory. Nothing was built during the runs, and the machine was more than 99% idle just before them; the
+three containers of the demo and some idle sessions were up. A full run ten minutes earlier gave medians within 4% of
+these. The values are arithmetic on the row's number, so real data will have other plans.
+
+Every query of 20 ms and more is in [the results](../bench/results/2026-12-27-lists/report.txt);
+[`bench/lists/run.sh`](../bench/lists/run.sh) runs it again.
+
+[#1820]: https://github.com/reiern70/bails/issues/1820
+[#1821]: https://github.com/reiern70/bails/issues/1821
+[#1822]: https://github.com/reiern70/bails/issues/1822
+
 ## What this part does not cover yet
 
 - Bails' SQL stores, for the pages' states.
@@ -1137,6 +1205,7 @@ bench/run.sh build cluster       # two servers: needs Docker, for Redis, and ss
 bench/run.sh showcase            # the pages with PostgreSQL, about 4 hours: needs Docker (bench/showcase.sh)
 bench/run.sh build rates limits  # some of its steps
 bench/run.sh build awake         # the button, with the server's cores kept from sleeping
+bench/lists/run.sh               # the generated lists of ten million rows: needs Docker
 bench/run.sh regress             # before a release: against bench/baseline.json, the last release's (#844)
 bench/run.sh baseline            # writes the numbers of this checkout there
 ```

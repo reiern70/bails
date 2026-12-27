@@ -23,6 +23,9 @@ sessions between two Tomcats, and the bytes that move between them. It needs Doc
 PostgreSQL: in Bails, in Wicket on Jetty and in Wicket on Spring Boot (`wicket-spring/`), under loads of fixed rates too,
 with the pauses of Wicket's collector. Its steps are in `showcase.sh`, and each can be named alone. It needs Docker.
 
+`bench/lists/run.sh` times the lists that `cargo bails admin` generates, over a table of ten million rows, with the
+queries of each step (#1768). It needs Docker, for PostgreSQL.
+
 Before a release, `bench/run.sh regress` compares Bails' flows with those of the last release, `baseline.json`, and
 fails when one is worse by more than a quarter; `bench/run.sh baseline` writes them there (#844).
 
