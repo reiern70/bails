@@ -34,6 +34,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   named in the user's language: a source has the request's context, and a `TreeProvider` asks `current::request()`.
 - **Bails Widgets**: an `InfiniteList` made `upwards` shows the newest row last, as a chat or a log (#1888): it stays at
   its end as rows come, or where the user scrolled to, and loads the earlier ones as its top comes into sight.
+- **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
+  depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
+  page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and
+  policy; its events and versions are of its own URL. A provider at `/` is the application's home page when none is
+  named. In `bails-test`, `assert_page` and `params` know the page there.
 
 ## 0.2.0 (2026-12-26)
 

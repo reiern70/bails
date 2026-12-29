@@ -592,7 +592,7 @@ impl Guard {
                 // The sign-in page in the language of the request's URLs, when its path began with one (#184).
                 let sign_in_url = exchange.prefixed(&sign_in.url);
                 if !exchange.resource && !security::is_prefetch(&exchange.parts) {
-                    let destination = security::destination(&exchange.page_url(), &sign_in_url);
+                    let destination = security::destination(&exchange.asked_url(), &sign_in_url);
                     if let Some(destination) = destination {
                         exchange
                             .session

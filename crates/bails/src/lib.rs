@@ -229,7 +229,7 @@ pub use ajax::AjaxResponse;
 pub use announce::{AjaxAnswer, Announcement, Reach};
 pub use app::{
     App, AppBuilder, DefaultErrorPages, Document, DuplicateTabs, ErrorPage, ErrorPages, ExpiredPages, PageHost,
-    SessionEndGuard,
+    PageProvider, ProvidedPage, SessionEndGuard,
 };
 pub use bails_macros::{asset, lens, template};
 pub use behavior::Behavior;

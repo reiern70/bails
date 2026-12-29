@@ -198,7 +198,7 @@ use bails::ajax::{
 use bails::form::{DEFAULT_BUTTON_CLASS, Level};
 use bails::handle::Address;
 use bails::head::{CrossOrigin, LinkRel, Preload};
-use bails::inspect::Inspector;
+use bails::inspect::{Inspector, ProvidedUrl};
 use bails::push::MARK_META;
 use bails::socket::SOCKET_HEADER;
 use bails::state::SessionId;
@@ -369,6 +369,8 @@ pub struct Tester {
     ajax: Option<AjaxResponse>,
     /// The bytes of the last answer's body as the application sent it, compressed or not (#768).
     sent_bytes: usize,
+    /// The own URL of the page the last answer's URL had a provider choose (#1811).
+    provided: Option<String>,
     /// The current page's connection, through which the server pushes to it (#13).
     push: Option<push::Connection>,
     /// The id of the last push the current page got, which it tells the server when it connects again.
@@ -401,6 +403,8 @@ type AddExtension = Box<dyn Fn(&mut Extensions) + Send + Sync>;
 /// An answer of the application: the current page.
 struct Answer {
     url: String,
+    /// The page's own URL, when a page provider at `url` chose it (#1811).
+    provided: Option<String>,
     status: StatusCode,
     headers: HeaderMap,
     body: String,
@@ -422,6 +426,7 @@ impl Answer {
     fn new(url: String, status: StatusCode, headers: HeaderMap, body: String) -> Self {
         let mut answer = Self {
             url,
+            provided: None,
             status,
             headers,
             body,
@@ -489,6 +494,7 @@ impl Tester {
             current: None,
             ajax: None,
             sent_bytes: 0,
+            provided: None,
             push: None,
             push_last: None,
             pushed: None,
@@ -1083,7 +1089,7 @@ impl Tester {
                 page.status
             ));
         }
-        match self.app.params_of::<P>(&page.url) {
+        match self.app.params_of::<P>(page.provided.as_ref().unwrap_or(&page.url)) {
             Ok(params) => params,
             Err(error) => self.fail(format_args!("expected the page {}: {error}", type_name::<P>())),
         }
@@ -1119,7 +1125,8 @@ impl Tester {
         self
     }
 
-    /// Asserts that the current page is a `P`: its answer is a success, and its URL one of `P`'s.
+    /// Asserts that the current page is a `P`: its answer is a success, and its URL one of `P`'s, or that of a
+    /// [`PageProvider`](bails::PageProvider) that chose it (#1811).
     #[track_caller]
     pub fn assert_page<P: DataPage>(&self) -> &Self {
         self.params::<P>();
@@ -1951,11 +1958,13 @@ impl Tester {
         }
         if let Some(url) = &ajax.url {
             page.url = resolve(&page.url, url);
+            page.provided = None;
         } else if let (Some(base), Some(state)) = (&ajax.base, &ajax.state) {
             let token = state.rsplit_once('~').map_or(state.as_str(), |(token, _)| token);
             let query = if base.contains('?') { '&' } else { '?' };
             let url = format!("{base}{query}s={}", utf8_percent_encode(token, QUERY_VALUE));
             page.url = resolve(&page.url, &url);
+            page.provided = None;
         }
         for item in &ajax.head {
             // The page's modules have started: the client adds no import map (#1386).
@@ -2048,6 +2057,7 @@ impl Tester {
                 String::from_utf8_lossy(&body).into_owned(),
             );
             answer.tree = self.inspected().map(tree::Tree::from);
+            answer.provided = self.provided.take();
             let location = answer.headers.get(LOCATION).filter(|_| answer.status.is_redirection());
             let refresh = (!self.javascript && answer.is_html())
                 .then(|| noscript_refresh(&answer.body))
@@ -2125,6 +2135,7 @@ impl Tester {
             .body(body)
             .unwrap_or_else(|error| panic!("cannot send a request to `{url}`: {error}"));
         let (parts, body) = self.call(request).await;
+        self.provided = parts.extensions.get::<ProvidedUrl>().map(|url| url.0.clone());
         let body = match body.collect().await {
             Ok(collected) => collected.to_bytes(),
             Err(never) => match never {},
