@@ -8,7 +8,8 @@
 //! [development](#in-development). A template's `<bails:head>` asks for one with
 //! `<link rel="stylesheet" bails:asset="cart.css">` or `<script type="module" bails:asset="cart.js"></script>`, which
 //! every application serves without being told: the `#[template]` macro registers it with `inventory` (#255), which
-//! registers nothing on the platforms it does not support (see [`template`](crate::template)). Its [`url`](Asset::url) is known
+//! registers nothing on the platforms it does not support (see [`template`](crate::template)). The markup names a picture
+//! or another file next to the template with `<img alt="Shop" bails:asset="logo.png">` (#1814). An asset's [`url`](Asset::url) is known
 //! without the application, so a component writes it into the page, or into its head items, wherever it renders. The
 //! JavaScript client is one: [`client_url`](crate::ajax::client_url).
 //!
@@ -271,6 +272,21 @@ impl Asset {
         asset
     }
 
+    /// What the `#[template]` macro writes for a `bails:asset="…"` of the markup (#1814): the file `file`, its path in its
+    /// package after the package's name, `shop/src/logo.png`, by which it is named; else as [`__in_module`](Self::__in_module).
+    #[doc(hidden)]
+    pub const fn __in_package(
+        _module: &'static str,
+        file: &'static str,
+        content_type: &'static str,
+        bytes: &'static [u8],
+        source: Option<&'static development::File>,
+    ) -> Self {
+        let mut asset = Self::new(file, content_type, bytes);
+        asset.source = source;
+        asset
+    }
+
     /// The asset with its content minified, `bytes`, as `cart.min.js` holds `cart.js` (#323): an application that
     /// [minifies](crate::AppBuilder::minifying), as in production, serves them at the URL of their own hash, and writes
     /// the asset's head items with that URL. [`url`](Self::url), [`integrity`](Self::integrity) and
@@ -528,6 +544,19 @@ impl fmt::Debug for Asset {
             .field("len", &self.bytes.len())
             .finish_non_exhaustive()
     }
+}
+
+/// The asset of `file` that a template named when the application was built, for one that is read again (#1814).
+pub(crate) fn of_template(file: &std::path::Path) -> Option<&'static Asset> {
+    let file = file.canonicalize().ok()?;
+    let compiled = inventory::iter::<__private::TemplateAsset>
+        .into_iter()
+        .map(|asset| asset.0);
+    // The crate's own tests register none, which every application of theirs would serve.
+    #[cfg(test)]
+    let compiled = compiled.chain([&crate::reread::tests::LOGO]);
+    let mut compiled = compiled;
+    compiled.find(|asset| asset.source.is_some_and(|source| source.is(&file)))
 }
 
 /// The assets an application serves, by URL.

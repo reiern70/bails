@@ -81,6 +81,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   the sheets it imports (#1813): each is compiled in and served, and the sheet has its URL with its hash. They were not
   found. To do: a file such a sheet names that is not there does not compile any more; put it next to the sheet, write
   its URL from the root, or make the sheet with `Asset::new`, which serves it as it is given.
+- A template names a picture next to it in its markup alone, `<img alt="Shop" bails:asset="logo.png">` (#1814), and so a
+  `<source>`, a `<video>`, its poster with `bails:asset-poster`, an `<audio>`, a `<track>`, an `<a>` to a file such as a
+  PDF, a `<link rel="icon">` and a `<link rel="preload">`: the file is compiled in and served with its hash, in the form
+  of the page's language and style. `bails-convert` writes it for the files in a `<wicket:link>`. `asset!` knows more
+  extensions, as those of sound, video and PDF.
 
 ## 0.2.0 (2026-12-26)
 

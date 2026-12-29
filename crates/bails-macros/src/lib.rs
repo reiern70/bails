@@ -100,7 +100,11 @@ use proc_macro::TokenStream;
 /// again in development, and served by every application, which the macro registers it with (#255). It registers it
 /// with `inventory`, as the texts a template uses, which works on Linux, macOS, iOS, FreeBSD, Android, Windows, and
 /// WebAssembly when the module's constructors run (`__wasm_call_ctors`, as `wasm-bindgen` does); on another platform
-/// nothing is registered and the asset is not served, so use `asset!` and `AppBuilder::asset` there.
+/// nothing is registered and the asset is not served, so use `asset!` and `AppBuilder::asset` there. An `<img>`, a
+/// `<source>`, a `<video>`, an `<audio>`, a `<track>`, an `<a>` or a `<link rel="icon">` anywhere in a template names its
+/// file with `bails:asset="logo.png"` too, and a `<video>` its poster with `bails:asset-poster`, in the place of `src`,
+/// `srcset`, `href` or `poster` (#1814): that asset is named by the file's path in its package, so all the templates that
+/// name it share its URL, and it has its forms in styles and languages, `logo.es.png`.
 ///
 /// `<bails:head-items/>`, in the `<head>` of a page's template or of its layout, is where the page writes its head
 /// items and the client's script, which go before `</head>` without it: what the template writes after it comes after

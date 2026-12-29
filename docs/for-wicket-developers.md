@@ -1682,6 +1682,12 @@ development reads again (#255, see [Layouts](layouts.md)). Inline items, as `OnD
 `JavaScriptHeaderItem.forScript`, have no equivalent, as the server sends no code: a script module registers its
 functions, and `Bails.onNodeAdded` starts what an Ajax answer brings.
 
+A picture in a `<wicket:link>` is `<img alt="Shop" bails:asset="logo.png">` (#1814): the file next to the template, or in
+a folder below it, compiled in and served like those of the head, its URL with a hash and under the base path. It goes on
+an `<img>`, a `<source>`, a `<video>`, whose poster is a `bails:asset-poster`, an `<audio>`, a `<track>` and an `<a>` to a
+file such as a PDF, and on a `<link rel="icon">` or a `<link rel="preload">`. A file that is not there does not compile.
+`logo.es.png` next to it is the picture of the pages in Spanish, as a template has its forms.
+
 A style sheet the visitor chooses, such as a theme, gets a name, `HeadItem::style(url).named("theme")`: an Ajax answer
 that brings another one of that name replaces the page's once it has loaded, and one that brings a `<meta>` the page has
 gives it the new content (#1606).

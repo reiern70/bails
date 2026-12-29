@@ -35,6 +35,11 @@ impl File {
     pub const fn new(file: &'static str, crate_dir: &'static str) -> Self {
         Self { file, crate_dir }
     }
+
+    /// Whether it is `file`, a canonical path.
+    pub(super) fn is(&self, file: &Path) -> bool {
+        Path::new(self.file) == file
+    }
 }
 
 impl fmt::Debug for File {

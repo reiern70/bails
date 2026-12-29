@@ -284,17 +284,41 @@ pub struct MessageAttribute {
 /// A `bails:href="/favicon.svg"` of a template (#331), or `bails:src`, `bails:action`, `bails:formaction` or
 /// `bails:poster`: the attribute `href`, whose value is a path within the application, written with the
 /// [base path](crate::AppBuilder::base_path) in front
-/// ([`RenderContext::url_of_path`](crate::RenderContext::url_of_path)).
+/// ([`RenderContext::url_of_path`](crate::RenderContext::url_of_path)); or a `bails:asset="logo.png"` (#1814): the
+/// attribute `src`, whose value is the URL of the file next to the template
+/// ([`RenderContext::url_of_asset`](crate::RenderContext::url_of_asset)).
 #[derive(Debug)]
 pub struct PathAttribute {
     name: &'static str,
     path: &'static str,
+    asset: Option<&'static crate::asset::Asset>,
 }
 
 impl PathAttribute {
     /// The attribute `name`, whose value is `path`, not escaped.
     pub const fn new(name: &'static str, path: &'static str) -> Self {
-        Self { name, path }
+        Self {
+            name,
+            path,
+            asset: None,
+        }
+    }
+
+    /// The attribute `name`, whose value is the URL of `asset` (#1814).
+    pub const fn asset(name: &'static str, asset: &'static crate::asset::Asset) -> Self {
+        Self {
+            name,
+            path: "",
+            asset: Some(asset),
+        }
+    }
+
+    /// Its value, for what `cx` renders.
+    pub(crate) fn value(&self, cx: &crate::RenderContext<'_>) -> crate::Result<String> {
+        match self.asset {
+            Some(asset) => Ok(cx.url_of_asset(asset)),
+            None => cx.url_of_path(self.path),
+        }
     }
 
     /// The attribute the path goes into, in lowercase: `href`.
@@ -302,9 +326,10 @@ impl PathAttribute {
         self.name
     }
 
-    /// The path within the application, not escaped.
+    /// The path within the application, not escaped; the [name](crate::asset::Asset::name) of the asset for a
+    /// `bails:asset`.
     pub fn path(&self) -> &'static str {
-        self.path
+        self.asset.map_or(self.path, crate::asset::Asset::name)
     }
 }
 
