@@ -34,6 +34,11 @@
 //! before did not have, such as a key added in one language only; then the texts stay as they were, and in development
 //! the problem is logged.
 //!
+//! An application whose administrator edits its texts lists them with [`Texts::entries`], keeps what they change, and
+//! gives it back from a [`TextSource`], or an [`AsyncTextSource`] for a database, that
+//! [overrides](TextSource::overrides) the texts it has (#1870). The handler that saved a change has them read again with
+//! the [`SharedTexts`] of its request's extensions, whose error says why a change is not taken.
+//!
 //! A text is a Fluent message, `title = Orders`, or one of its attributes, `email.placeholder`. A template's texts can
 //! refer to the application's messages and terms (`{ -brand }`). Placeables are not wrapped in Unicode isolation
 //! marks, which would end up in the page's text; `<bdi>` isolates a right-to-left name in HTML.
@@ -73,6 +78,9 @@
 //! [`EventContext::text_with`](crate::EventContext::text_with), in the request's language: what a handler keeps in the
 //! state so stays in that language, where a `Text` it keeps takes the language of each render.
 //!
+//! What somebody else reads, as an email a handler or a task sends, takes its reader's language: [`Texts::text_in`]
+//! (#1868).
+//!
 //! An attribute whose value is a text is written `bails:message-` and its name, one each (#242):
 //!
 //! ```html
@@ -102,6 +110,11 @@
 //! it sits in, from the page's down to its innermost panel, then in the application's bundle. In each template's
 //! bundle, the key is tried first after the component's path from that template's component, its segments joined by
 //! `-`, then alone: `form-name-required`, then `required`, for `required` at `form:name`.
+//!
+//! So a plain key of the page, or of its layout, hides the same key of every panel in it: `title` of `layout.ftl` goes
+//! before `title` of `polls.ftl`. In [`Mode::Development`](crate::Mode::Development) that is logged, once, with both
+//! templates (#1869). A panel for any page has keys that no page uses for its own, `polls-title`; and a page that words
+//! a panel's text on purpose names it after the panel's path, which is not logged.
 //!
 //! A template that extends a layout (#36) has the texts of its layouts too, after its own, as a Wicket page has those
 //! of the pages it extends: `home.html`, which extends `layout.html`, looks a text up in `home`, then in `layout`, for
@@ -160,10 +173,14 @@ use crate::markup::{Element, HeadPart, Message, MessagePart, Node};
 use crate::reread::{Refused, Stamp, confined, stamp};
 use crate::{ComponentPath, Error, ErrorKind, Markup, Result};
 
+mod entries;
 pub(crate) mod labels;
 mod reload;
+mod sources;
 
+pub use entries::TextEntry;
 pub(crate) use reload::Shelf;
+pub use sources::{AsyncTextSource, SharedTexts, SourceText, TextSource};
 
 /// The application's texts, in every language it speaks: Fluent bundles read by a [`TextsBuilder`], at startup, and
 /// again when the application reads them again ([`App::reload_texts`](crate::App::reload_texts)).
@@ -175,11 +192,20 @@ pub struct Texts {
     languages: Vec<Bundles>,
     /// What the texts were read from, to read them again (#255); none for the default.
     recipe: Option<Arc<Recipe>>,
+    /// What its asynchronous sources gave (#1870); none for the default.
+    loaded: Option<Loaded>,
     /// The files read from the recipe's directories, each with its time and size as they were just before it was read.
     files: Files,
     /// The missing texts shown by their keys and logged (#1146), each with its language.
     shown_missing: Mutex<BTreeSet<(String, String)>>,
+    /// Whether a template's text that another template's hides is logged (#1869), as in development.
+    warns_hidden: bool,
+    /// Those logged, each by its template and key, and by the template that hides it.
+    hidden: Mutex<BTreeSet<(String, String)>>,
 }
+
+/// The arguments every message of a validation has (#9), which a language may leave out.
+const ALWAYS_GIVEN: [&str; 2] = ["label", "input"];
 
 /// How many missing texts are logged, so that keys made at run time fill neither the log nor the memory.
 const MISSING_LOGGED: usize = 1000;
@@ -207,8 +233,11 @@ struct Bundle {
 static NONE: Texts = Texts {
     languages: Vec::new(),
     recipe: None,
+    loaded: None,
     files: BTreeMap::new(),
     shown_missing: Mutex::new(BTreeSet::new()),
+    warns_hidden: false,
+    hidden: Mutex::new(BTreeSet::new()),
 };
 
 impl Texts {
@@ -280,6 +309,40 @@ impl Texts {
             .map(|found| Language((**found).clone()))
     }
 
+    /// The application's text `key` in `language`, with `args`, and [`Args::new`] for none (#1868): for what its reader
+    /// asked for in no request, or in somebody else's, as an email, or the row of a report a task writes.
+    ///
+    /// ```
+    /// use bails::{Args, Language, Texts};
+    ///
+    /// let texts = Texts::builder()
+    ///     .add("en", "mail-subject = Your order { $number }")
+    ///     .add("es", "mail-subject = Su pedido { $number }")
+    ///     .default_language("en")
+    ///     .build()
+    ///     .unwrap();
+    /// let reader = Language::parse("es-PA").unwrap();
+    /// let subject = texts.text_in(&reader, "mail-subject", &Args::new().with("number", "A-7"));
+    /// assert_eq!(subject.unwrap(), "Su pedido A-7");
+    /// ```
+    ///
+    /// The language is the application's that matches `language`, `es` for `es-PA`, whose numbers and dates are
+    /// written as `es-PA` writes them; else the default one. A text missing in it comes from the default language too.
+    /// The texts of the templates are not looked up. [`App::texts`](crate::App::texts) gives a task the texts, and
+    /// [`EventContext::texts`](crate::EventContext::texts) a handler.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) when there is no such text, unless the texts
+    /// [show the keys](TextsBuilder::show_missing_keys) of those, or it cannot be formatted with `args`.
+    pub fn text_in(&self, language: &Language, key: &str, args: &Args) -> Result<String> {
+        let default = self.default_language().unwrap_or(language);
+        let (spoken, locale) = match self.speaks(language) {
+            Some(spoken) => (spoken, language),
+            None => (default.clone(), default),
+        };
+        let (scope, root) = (Scope::default(), ComponentPath::root());
+        self.find(&spoken, locale, &scope, &root, key, Some(args))
+    }
+
     /// Checks that every language has the same keys, in the application's bundle and in each template's, and that
     /// every language has each text a template uses with `<bails:message>` or a `bails:message-…` attribute (#242), or
     /// a choice declared with [`choice_texts!`](crate::choice_texts) shows (#264) or the code names with
@@ -299,6 +362,11 @@ impl Texts {
     /// be found without the page it sits in: in the template's own bundle, after the path from the template's root
     /// or alone, then in the bundles of the layouts it extends (#36), or in the application's bundle. The texts of
     /// its `<bails:head>`s are the template's component's.
+    ///
+    /// Each text takes the same arguments in every language (#1871): `{ $owner }` in one alone is an error, as is an
+    /// argument of a text a template uses, which gives none. Only `label` and `input`, which every message of a
+    /// validation is given, may be in some languages alone. Another language that has no use for one names it
+    /// in a selector whose only variant is the default one.
     pub fn check(&self) -> Result<()> {
         self.problems().into_result("")
     }
@@ -311,12 +379,14 @@ impl Texts {
         }
         let no_keys = BTreeSet::new();
         let mut different = Vec::new();
+        let mut uneven = Vec::new();
         for name in names {
             let all: BTreeSet<&String> = self
                 .languages
                 .iter()
                 .flat_map(|bundles| bundles.keys(name, &no_keys))
                 .collect();
+            uneven.extend(all.iter().filter_map(|key| self.uneven(name, key)));
             for bundles in &self.languages {
                 let own = bundles.keys(name, &no_keys);
                 let missing: Vec<String> = all
@@ -325,19 +395,16 @@ impl Texts {
                     .map(|key| format!("`{key}`"))
                     .collect();
                 if !missing.is_empty() {
-                    let bundle = match name {
-                        None => "the application's texts".to_owned(),
-                        Some(name) => format!("the texts of `{name}`"),
-                    };
                     different.push(format!(
-                        "{} lacks, of {bundle}: {}",
+                        "{} lacks, of {}: {}",
                         bundles.language,
+                        texts_of(name),
                         missing.join(", ")
                     ));
                 }
             }
         }
-        let (missing, misplaced) = self.missing(
+        let (missing, misplaced, unfilled) = self.missing(
             inventory::iter::<private::TemplateTexts>
                 .into_iter()
                 .map(|texts| texts.0),
@@ -346,18 +413,77 @@ impl Texts {
             different,
             missing,
             misplaced,
+            uneven,
+            unfilled,
             choices: self.missing_choices(inventory::iter::<private::ChoiceTexts>.into_iter()),
             code: self.missing_code(inventory::iter::<private::CodeText>.into_iter()),
         }
     }
 
-    /// The texts `templates` use that some language lacks, and those that do not place the children of their messages
-    /// (#263), one line each, by template and in the order of each template.
-    fn missing(&self, templates: impl Iterator<Item = &'static Markup>) -> (Vec<String>, Vec<String>) {
+    /// What is wrong with the text `key` of the template `name`, or of the application, when it takes an argument in one
+    /// language that it does not take in another (#1871): the code gives the same ones in every language, so the one
+    /// more is most often a misspelled one, whose text fails to render.
+    fn uneven(&self, name: Option<&str>, key: &str) -> Option<String> {
+        let taken: Vec<(&Language, BTreeSet<&str>)> = self
+            .languages
+            .iter()
+            .filter_map(|bundles| {
+                let bundle = bundles.bundle(name).filter(|bundle| bundle.keys.contains(key))?;
+                Some((&bundles.language, bundle.args(key)))
+            })
+            .collect();
+        let all: BTreeSet<&str> = taken
+            .iter()
+            .flat_map(|(_, args)| args)
+            .copied()
+            .filter(|arg| !ALWAYS_GIVEN.contains(arg))
+            .collect();
+        let uneven: Vec<String> = all
+            .into_iter()
+            .filter_map(|arg| {
+                let (with, without): (Vec<_>, Vec<_>) = taken.iter().partition(|(_, args)| args.contains(arg));
+                let named = |languages: Vec<&(&Language, _)>| {
+                    let names: Vec<String> = languages.iter().map(|(language, _)| language.to_string()).collect();
+                    names.join(", ")
+                };
+                (!without.is_empty()).then(|| format!("`{arg}` in {} and not in {}", named(with), named(without)))
+            })
+            .collect();
+        (!uneven.is_empty()).then(|| format!("`{key}`, of {}, takes {}", texts_of(name), uneven.join(", ")))
+    }
+
+    /// The languages in which the text of `message`, the first of `candidates` found, takes arguments, which a template
+    /// does not give (#1871): one line each.
+    fn unfilled(&self, message: &Message, candidates: &[(Option<&str>, String)]) -> Vec<String> {
+        let mut lines = Vec::new();
+        for bundles in &self.languages {
+            let args = candidates.iter().find_map(|(template, key)| {
+                let bundle = bundles.bundle(*template)?;
+                bundle.keys.contains(key).then(|| bundle.args(key))
+            });
+            let args: Vec<String> = args.iter().flatten().map(|arg| format!("`{arg}`")).collect();
+            if !args.is_empty() {
+                lines.push(format!(
+                    "{}: the text `{}` in {} takes {}",
+                    message.location(),
+                    message.key(),
+                    bundles.language,
+                    args.join(", ")
+                ));
+            }
+        }
+        lines
+    }
+
+    /// The texts `templates` use that some language lacks, those that do not place the children of their messages
+    /// (#263), and those that take arguments a template does not give, one line each, by template and in the order of
+    /// each template.
+    fn missing(&self, templates: impl Iterator<Item = &'static Markup>) -> (Vec<String>, Vec<String>, Vec<String>) {
         let mut templates: Vec<&'static Markup> = templates.collect();
         templates.sort_by_key(|markup| markup.location());
         let mut found = Vec::new();
         let mut misplaced = Vec::new();
+        let mut unfilled = Vec::new();
         for markup in templates {
             let bundles = bundles_of(markup);
             let mut uses = Vec::new();
@@ -373,11 +499,14 @@ impl Texts {
                     candidates.push((Some(name), key.to_owned()));
                 }
                 candidates.push((None, key.to_owned()));
-                if !message.parts().is_empty() {
-                    for line in self.misplaced(message, &candidates) {
-                        if !misplaced.contains(&line) {
-                            misplaced.push(line);
-                        }
+                let (lines, wrong) = if message.parts().is_empty() {
+                    (self.unfilled(message, &candidates), &mut unfilled)
+                } else {
+                    (self.misplaced(message, &candidates), &mut misplaced)
+                };
+                for line in lines {
+                    if !wrong.contains(&line) {
+                        wrong.push(line);
                     }
                 }
                 let no_keys = BTreeSet::new();
@@ -416,7 +545,7 @@ impl Texts {
                 }
             }
         }
-        (found, misplaced)
+        (found, misplaced, unfilled)
     }
 
     /// The texts of `declared` choices (#264) that some language has neither in the application's bundle nor, under the
@@ -480,10 +609,7 @@ impl Texts {
         let mut lines = Vec::new();
         for bundles in &self.languages {
             let text = candidates.iter().find_map(|(template, key)| {
-                let bundle = match template {
-                    Some(name) => bundles.templates.get(*name)?,
-                    None => &bundles.application,
-                };
+                let bundle = bundles.bundle(*template)?;
                 bundle.format(key, Some(&args), &bundles.language).transpose()
             });
             let problem = match text {
@@ -569,16 +695,13 @@ impl Texts {
                 format!("`{key}` is not the key of a text: a Fluent identifier, with an attribute after a `.`"),
             ));
         }
+        let asked = key;
         let candidates = scope.candidates(path, key);
         let requested = self.languages.iter().position(|bundles| bundles.language == *language);
         let order = requested.into_iter().chain((requested != Some(0)).then_some(0));
         for bundles in order.filter_map(|index| self.languages.get(index)) {
             for (template, key) in &candidates {
-                let bundle = match template {
-                    Some(name) => bundles.templates.get(*name),
-                    None => Some(&bundles.application),
-                };
-                let Some(bundle) = bundle.filter(|bundle| bundle.keys.contains(key)) else {
+                let Some(bundle) = bundles.bundle(*template).filter(|bundle| bundle.keys.contains(key)) else {
                     continue;
                 };
                 let filled = match args.filter(|args| args.has_texts()) {
@@ -586,11 +709,68 @@ impl Texts {
                     None => None,
                 };
                 if let Some(text) = bundle.format(key, filled.as_ref().or(args), locale)? {
+                    if self.warns_hidden {
+                        self.warn_hidden(bundles, scope, &candidates, (*template, key.as_str()), asked);
+                    }
                     return Ok(Some(text));
                 }
             }
         }
         Ok(None)
+    }
+
+    /// The same texts, which log each text of a template that the plain key of another template around it hides
+    /// (#1869), when `warns`: what an application in development does.
+    pub(crate) fn warning_of_hidden(mut self, warns: bool) -> Self {
+        self.warns_hidden = warns;
+        self
+    }
+
+    /// Logs, once, that the text `asked`, found in `bundles` as the `found` of `candidates`, is not the one of a
+    /// template further in, a panel's, since a template around it, the page's or its layout's, has the same key with no
+    /// path before it (#1869). Under the path to the component, as `polls-title`, the outer template words the text on
+    /// purpose, and nothing is logged.
+    fn warn_hidden(
+        &self,
+        bundles: &Bundles,
+        scope: &Scope,
+        candidates: &[(Option<&str>, String)],
+        found: (Option<&str>, &str),
+        asked: &str,
+    ) {
+        let (Some(outer), true) = (found.0, found.1 == asked) else {
+            return;
+        };
+        let Some(depth) = scope.depth(outer) else {
+            return;
+        };
+        let hidden = candidates.iter().find_map(|(template, key)| {
+            let inner = (*template).filter(|inner| *inner != outer)?;
+            let further_in = scope.depth(inner).is_some_and(|at| at > depth);
+            let has = || {
+                bundles
+                    .templates
+                    .get(inner)
+                    .is_some_and(|bundle| bundle.keys.contains(key))
+            };
+            (further_in && has()).then_some((inner, key))
+        });
+        let Some((inner, key)) = hidden else {
+            return;
+        };
+        let mut logged = self.hidden.lock().unwrap_or_else(PoisonError::into_inner);
+        if logged.len() >= MISSING_LOGGED || !logged.insert((format!("{inner} {key}"), outer.to_owned())) {
+            return;
+        }
+        drop(logged);
+        let own_key = candidates
+            .iter()
+            .find(|(template, key)| *template == Some(outer) && key != asked)
+            .map_or(asked, |(_, key)| key.as_str());
+        tracing::warn!(
+            "the text `{key}` of `{inner}` is not shown: `{outer}`, around it, has a text `{asked}` too, which goes \
+             first; give one of the two another key or, to word it in `{outer}` on purpose, name it `{own_key}` there"
+        );
     }
 
     /// `args`, those of the text `outer`, each [`Text`] among them looked up and formatted as `outer` is (#364).
@@ -649,6 +829,10 @@ pub(crate) struct Problems {
     missing: Vec<String>,
     /// The texts that do not place the children of their messages (#263).
     misplaced: Vec<String>,
+    /// The texts that take an argument in one language and not in another (#1871).
+    uneven: Vec<String>,
+    /// The texts the templates use that take arguments (#1871).
+    unfilled: Vec<String>,
     /// The texts of the choices declared with `choice_texts!` that are missing (#264).
     choices: Vec<String>,
     /// The texts named with `text_key!` that are missing (#1708).
@@ -658,32 +842,18 @@ pub(crate) struct Problems {
 impl Problems {
     /// The problems of these that `before` did not have.
     pub(crate) fn since(self, before: &Problems) -> Problems {
+        let new = |mut lines: Vec<String>, before: &[String]| {
+            lines.retain(|line| !before.contains(line));
+            lines
+        };
         Problems {
-            different: self
-                .different
-                .into_iter()
-                .filter(|line| !before.different.contains(line))
-                .collect(),
-            missing: self
-                .missing
-                .into_iter()
-                .filter(|line| !before.missing.contains(line))
-                .collect(),
-            misplaced: self
-                .misplaced
-                .into_iter()
-                .filter(|line| !before.misplaced.contains(line))
-                .collect(),
-            choices: self
-                .choices
-                .into_iter()
-                .filter(|line| !before.choices.contains(line))
-                .collect(),
-            code: self
-                .code
-                .into_iter()
-                .filter(|line| !before.code.contains(line))
-                .collect(),
+            different: new(self.different, &before.different),
+            missing: new(self.missing, &before.missing),
+            misplaced: new(self.misplaced, &before.misplaced),
+            uneven: new(self.uneven, &before.uneven),
+            unfilled: new(self.unfilled, &before.unfilled),
+            choices: new(self.choices, &before.choices),
+            code: new(self.code, &before.code),
         }
     }
 
@@ -709,6 +879,18 @@ impl Problems {
                 self.misplaced.join("\n")
             ));
         }
+        if !self.uneven.is_empty() {
+            report.push(format!(
+                "the languages' texts take different arguments:\n{}",
+                self.uneven.join("\n")
+            ));
+        }
+        if !self.unfilled.is_empty() {
+            report.push(format!(
+                "the templates use texts that take arguments, which only code gives:\n{}",
+                self.unfilled.join("\n")
+            ));
+        }
         if !self.choices.is_empty() {
             report.push(format!("the choices' texts are missing:\n{}", self.choices.join("\n")));
         }
@@ -726,26 +908,39 @@ impl Problems {
     }
 }
 
+/// The texts of the application, or of the template `name`, as a problem names them.
+fn texts_of(name: Option<&str>) -> String {
+    match name {
+        None => "the application's texts".to_owned(),
+        Some(name) => format!("the texts of `{name}`"),
+    }
+}
+
 impl Bundles {
+    /// The application's bundle (`None`), or the template `name`'s.
+    fn bundle(&self, name: Option<&str>) -> Option<&Bundle> {
+        match name {
+            None => Some(&self.application),
+            Some(name) => self.templates.get(name),
+        }
+    }
+
     /// The keys of the application's bundle (`None`) or of the template `name`'s; `none` when there is no such
     /// bundle.
     fn keys<'a>(&'a self, name: Option<&str>, none: &'a BTreeSet<String>) -> &'a BTreeSet<String> {
-        match name {
-            None => &self.application.keys,
-            Some(name) => self.templates.get(name).map_or(none, |bundle| &bundle.keys),
-        }
+        self.bundle(name).map_or(none, |bundle| &bundle.keys)
     }
 }
 
 impl Bundle {
-    /// A bundle of `language` with the messages of `inherited`, under the messages of `own`; the problems it finds,
-    /// a message defined twice in `own`, go to `problems`. The messages inherited are texts of the bundle too when
-    /// `built_in`.
+    /// A bundle of `language` with the messages of `inherited`, under the messages of `own`, under those of `changes`;
+    /// the problems it finds, a message defined twice in `own` or in one source of `changes`, go to `problems`. The
+    /// messages inherited are texts of the bundle too when `built_in`.
     fn new(
         language: &Language,
         inherited: &[Arc<FluentResource>],
         built_in: bool,
-        own: &[(Arc<FluentResource>, &str)],
+        [own, changes]: [&Resources<'_>; 2],
         problems: &mut Vec<String>,
     ) -> Self {
         let mut fluent = FluentBundle::new_concurrent(vec![language.0.clone()]);
@@ -762,14 +957,18 @@ impl Bundle {
             .collect();
         let mut keys = BTreeSet::new();
         let mut own_names = HashSet::new();
-        for (resource, origin) in own {
+        let sources = own.iter().map(|source| (source, false));
+        for ((resource, origin), changes) in sources.chain(changes.iter().map(|source| (source, true))) {
+            // A change goes over a message of any source, but its own does not define one twice.
+            let mut its_names = HashSet::new();
             crate::format::fluent::check(resource.as_ref(), origin, problems);
             for entry in resource.entries() {
                 let Some((name, id)) = entry_name(entry) else {
                     continue;
                 };
                 keys.extend(entry_keys(entry));
-                if !own_names.insert(name) {
+                let new = own_names.insert(name);
+                if !its_names.insert(name) || !(new || changes) {
                     problems.push(format!("{origin}: `{name}` is defined twice, as a message or a term"));
                 } else if let Some(other) = names.insert(name, id.clone())
                     && other != id
@@ -798,17 +997,7 @@ impl Bundle {
         if !self.keys.contains(key) {
             return Ok(None);
         }
-        let (id, attribute) = key
-            .split_once('.')
-            .map_or((key, None), |(id, attribute)| (id, Some(attribute)));
-        let Some(message) = self.fluent.get_message(id) else {
-            return Ok(None);
-        };
-        let pattern = match attribute {
-            Some(attribute) => message.get_attribute(attribute).map(|attribute| attribute.value()),
-            None => message.value(),
-        };
-        let Some(pattern) = pattern else {
+        let Some(pattern) = self.pattern(key) else {
             return Ok(None);
         };
         let args = args.map(Args::to_fluent);
@@ -916,25 +1105,11 @@ enum Step {
     Source(Source),
     Dir(PathBuf),
     Own(Box<dyn TextSource>),
+    Async(Box<dyn AsyncTextSource>),
 }
 
-/// Where texts come from besides files and the sources added (#246): a database that translators edit, or texts per
-/// tenant. Read when the texts are built, and each time they are read again
-/// ([`App::reload_texts`](crate::App::reload_texts)).
-pub trait TextSource: Send + Sync + 'static {
-    /// The name its problems are reported under, as a file's path: `<name>/<language>.ftl, line 3, column 5`.
-    fn name(&self) -> String;
-
-    /// The languages it has texts in, such as `es` or `pt-BR`.
-    fn languages(&self) -> Result<Vec<String>>;
-
-    /// The Fluent source of the application's bundle in `language`; `None` when it has none.
-    fn application(&self, language: &str) -> Result<Option<String>>;
-
-    /// The Fluent sources of the templates' bundles in `language`, each after its template's name: `address` for
-    /// `address.html`.
-    fn templates(&self, language: &str) -> Result<Vec<(String, String)>>;
-}
+/// What the asynchronous sources of a recipe gave when they were last read, in their order.
+type Loaded = Arc<Vec<Vec<SourceText>>>;
 
 /// A Fluent source, for the application's bundle or a template's.
 #[derive(Clone)]
@@ -944,8 +1119,24 @@ struct Source {
     /// Where it comes from, for the problems found in it: a file, or what was added.
     origin: String,
     ftl: String,
-    /// Whether it is Bails' own, under the application's.
-    built_in: bool,
+    layer: Layer,
+}
+
+/// Which texts a source's go over.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layer {
+    /// None: they are Bails' own, under the application's.
+    BuiltIn,
+    /// Those of Bails' own.
+    Application,
+    /// Every other's (#1870).
+    Change,
+}
+
+impl Layer {
+    fn of(overrides: bool) -> Self {
+        if overrides { Self::Change } else { Self::Application }
+    }
 }
 
 impl TextsBuilder {
@@ -957,7 +1148,7 @@ impl TextsBuilder {
             template: None,
             origin: format!("the texts added in {language}"),
             ftl: ftl.into(),
-            built_in: false,
+            layer: Layer::Application,
         }));
         self
     }
@@ -970,7 +1161,7 @@ impl TextsBuilder {
             template: None,
             origin: format!("Bails' texts in {language}"),
             ftl: ftl.to_owned(),
-            built_in: true,
+            layer: Layer::BuiltIn,
         }));
         self
     }
@@ -983,7 +1174,7 @@ impl TextsBuilder {
             template: Some(template.to_owned()),
             origin: format!("the texts of `{template}` added in {language}"),
             ftl: ftl.into(),
-            built_in: false,
+            layer: Layer::Application,
         }));
         self
     }
@@ -1000,11 +1191,20 @@ impl TextsBuilder {
         self
     }
 
-    /// Reads the texts of `source` when the texts are built and each time they are read again (#246). A source of at
+    /// Reads the texts of `source` when the texts are built and each time they are read again (#246). One that
+    /// [overrides](TextSource::overrides) changes the texts of the others (#1870). A source of at
     /// most 4 MiB, of a template whose name is letters, digits, `-` and `_`, is taken; any other is a problem
     /// [`build`](Self::build) reports.
     pub fn source(mut self, source: impl TextSource) -> Self {
         self.recipe.steps.push(Step::Own(Box::new(source)));
+        self
+    }
+
+    /// Reads the texts of `source`, by waiting for them, when the texts are built, with
+    /// [`build_async`](Self::build_async), and each time [`SharedTexts::reload`] reads them again (#1870). They are
+    /// taken as those of a [`source`](Self::source).
+    pub fn async_source(mut self, source: impl AsyncTextSource) -> Self {
+        self.recipe.steps.push(Step::Async(Box::new(source)));
         self
     }
 
@@ -1025,18 +1225,57 @@ impl TextsBuilder {
 
     /// The texts; an error of kind [`Internal`](ErrorKind::Internal) that lists every problem found: a file that
     /// cannot be read, a name that is not a language, a source that does not parse, a message defined twice in a
-    /// bundle, or a default language missing or without texts.
+    /// bundle, or a default language missing or without texts. An [`async_source`](Self::async_source) is one too:
+    /// [`build_async`](Self::build_async) reads it.
     pub fn build(self) -> Result<Texts> {
-        Arc::new(self.recipe).read()
+        let waits = self.recipe.steps.iter().find_map(|step| match step {
+            Step::Async(source) => Some(source.name()),
+            _ => None,
+        });
+        if let Some(name) = waits {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("cannot read the texts:\n{name}: an asynchronous source is read with `build_async`"),
+            ));
+        }
+        Arc::new(self.recipe).read(Loaded::default())
+    }
+
+    /// The texts, as [`build`](Self::build) gives them, those of the [`async_source`](Self::async_source)s too.
+    pub async fn build_async(self) -> Result<Texts> {
+        let recipe = Arc::new(self.recipe);
+        let loaded = recipe.load().await?;
+        recipe.read(loaded)
     }
 }
 
 impl Recipe {
-    /// The texts of the recipe: its sources, and those of its directories as they are now.
-    fn read(self: Arc<Self>) -> Result<Texts> {
+    /// What its asynchronous sources give now; an error that lists those that cannot be read.
+    async fn load(&self) -> Result<Loaded> {
+        let mut loaded = Vec::new();
+        let mut problems = Vec::new();
+        for step in &self.steps {
+            if let Step::Async(source) = step {
+                match source.read().await {
+                    Ok(texts) => loaded.push(texts),
+                    Err(error) => problems.push(format!("{}: {error}", source.name())),
+                }
+            }
+        }
+        if problems.is_empty() {
+            Ok(Arc::new(loaded))
+        } else {
+            Err(unreadable(&problems))
+        }
+    }
+
+    /// The texts of the recipe: its sources, those of its directories as they are now, and `loaded`, those its
+    /// asynchronous sources gave.
+    fn read(self: Arc<Self>, loaded: Loaded) -> Result<Texts> {
         let mut problems = Vec::new();
         let mut files = Files::new();
         let mut read = Vec::new();
+        let mut waited = loaded.iter();
         for step in &self.steps {
             match step {
                 Step::Source(source) => read.push(Cow::Borrowed(source)),
@@ -1050,14 +1289,21 @@ impl Recipe {
                                 template,
                                 origin: file.display().to_string(),
                                 ftl,
-                                built_in: false,
+                                layer: Layer::Application,
                             })),
                             Err(problem) => problems.push(problem),
                         }
                     }
                 }
                 Step::Own(source) => {
-                    read.extend(own_sources(source.as_ref(), &mut problems).into_iter().map(Cow::Owned))
+                    let given = own_sources(source.as_ref(), &mut problems);
+                    let layer = Layer::of(source.overrides());
+                    read.extend(checked(&source.name(), layer, given, &mut problems).map(Cow::Owned));
+                }
+                Step::Async(source) => {
+                    let given = waited.next().cloned().unwrap_or_default();
+                    let layer = Layer::of(source.overrides());
+                    read.extend(checked(&source.name(), layer, given, &mut problems).map(Cow::Owned));
                 }
             }
         }
@@ -1095,35 +1341,49 @@ impl Recipe {
         for (language, sources) in by_language {
             let mut built_in = Vec::new();
             let mut application = Vec::new();
-            let mut templates: BTreeMap<&str, Vec<(Arc<FluentResource>, &str)>> = BTreeMap::new();
+            let mut application_changes = Vec::new();
+            let mut templates: BTreeMap<&str, [Resources<'_>; 2]> = BTreeMap::new();
             for source in sources {
                 let Some(resource) = parse(source, &mut problems) else {
                     continue;
                 };
+                let changes = source.layer == Layer::Change;
                 match &source.template {
-                    None if source.built_in => built_in.push(resource),
+                    None if source.layer == Layer::BuiltIn => built_in.push(resource),
+                    None if changes => application_changes.push((resource, source.origin.as_str())),
                     None => application.push((resource, source.origin.as_str())),
-                    Some(template) => templates
-                        .entry(template.as_str())
-                        .or_default()
+                    Some(template) => templates.entry(template.as_str()).or_default()[usize::from(changes)]
                         .push((resource, source.origin.as_str())),
                 }
             }
+            let application_changes = completed(application_changes, &built_in, &application);
             let inherited: Vec<Arc<FluentResource>> = built_in
                 .iter()
-                .chain(application.iter().map(|(resource, _)| resource))
+                .chain(
+                    application
+                        .iter()
+                        .chain(&application_changes)
+                        .map(|(resource, _)| resource),
+                )
                 .map(Arc::clone)
                 .collect();
             let templates = templates
                 .into_iter()
-                .map(|(name, own)| {
+                .map(|(name, [own, changes])| {
+                    let changes = completed(changes, &[], &own);
                     (
                         name.to_owned(),
-                        Bundle::new(&language, &inherited, false, &own, &mut problems),
+                        Bundle::new(&language, &inherited, false, [&own, &changes], &mut problems),
                     )
                 })
                 .collect();
-            let application = Bundle::new(&language, &built_in, true, &application, &mut problems);
+            let application = Bundle::new(
+                &language,
+                &built_in,
+                true,
+                [&application, &application_changes],
+                &mut problems,
+            );
             languages.push(Bundles {
                 language,
                 application,
@@ -1132,10 +1392,7 @@ impl Recipe {
         }
 
         if !problems.is_empty() {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!("cannot read the texts:\n{}", problems.join("\n")),
-            ));
+            return Err(unreadable(&problems));
         }
         if let Some(default) = default
             && let Some(at) = languages.iter().position(|bundles| bundles.language == default)
@@ -1145,8 +1402,11 @@ impl Recipe {
         Ok(Texts {
             languages,
             recipe: Some(self),
+            loaded: Some(loaded),
             files,
             shown_missing: Mutex::default(),
+            warns_hidden: false,
+            hidden: Mutex::default(),
         })
     }
 
@@ -1169,6 +1429,29 @@ impl Recipe {
         }
         files
     }
+}
+
+/// The error of texts that cannot be read, which lists `problems`.
+fn unreadable(problems: &[String]) -> Error {
+    Error::new(
+        ErrorKind::Internal,
+        format!("cannot read the texts:\n{}", problems.join("\n")),
+    )
+}
+
+/// Fluent sources, each with where it comes from.
+type Resources<'r> = Vec<(Arc<FluentResource>, &'r str)>;
+
+/// The sources `changes`, in their order, each with what it leaves out of the messages it changes (#1870): those of
+/// `built_in`, of `own` over them, and of the changes before it.
+fn completed<'r>(changes: Resources<'r>, built_in: &[Arc<FluentResource>], own: &Resources<'r>) -> Resources<'r> {
+    let mut completed: Resources<'r> = Vec::new();
+    for (change, origin) in changes {
+        let under = own.iter().chain(&completed).map(|(resource, _)| resource);
+        let change = sources::over(change, built_in.iter().chain(under));
+        completed.push((change, origin));
+    }
+    completed
 }
 
 /// The most a file of texts may hold: 4 MiB.
@@ -1215,21 +1498,20 @@ fn ftl_files(dir: &Path, problems: &mut Vec<String>) -> Vec<(PathBuf, String, Op
     found
 }
 
-/// The sources of the application's `source` (#246), each named as a file of a directory would be.
-fn own_sources(source: &dyn TextSource, problems: &mut Vec<String>) -> Vec<Source> {
+/// The sources of the application's `source` (#246).
+fn own_sources(source: &dyn TextSource, problems: &mut Vec<String>) -> Vec<SourceText> {
     let name = source.name();
-    let mut found = Vec::new();
+    let mut given = Vec::new();
     let languages = match source.languages() {
         Ok(languages) => languages,
         Err(error) => {
             problems.push(format!("{name}: {error}"));
-            return found;
+            return given;
         }
     };
-    let mut given: Vec<(&str, Option<String>, String)> = Vec::new();
     for language in &languages {
         match source.application(language) {
-            Ok(Some(ftl)) => given.push((language, None, ftl)),
+            Ok(Some(ftl)) => given.push(SourceText::new(None, language, ftl)),
             Ok(None) => {}
             Err(error) => problems.push(format!("{name}/{language}.ftl: {error}")),
         }
@@ -1237,12 +1519,29 @@ fn own_sources(source: &dyn TextSource, problems: &mut Vec<String>) -> Vec<Sourc
             Ok(templates) => given.extend(
                 templates
                     .into_iter()
-                    .map(|(template, ftl)| (language.as_str(), Some(template), ftl)),
+                    .map(|(template, ftl)| SourceText::new(Some(&template), language, ftl)),
             ),
             Err(error) => problems.push(format!("{name}/{language}: {error}")),
         }
     }
-    for (language, template, ftl) in given {
+    given
+}
+
+/// The texts `given` by the source `name`, each named as a file of a directory would be, but those of a template with
+/// no name of one, or too long, which are problems.
+fn checked(
+    name: &str,
+    layer: Layer,
+    given: Vec<SourceText>,
+    problems: &mut Vec<String>,
+) -> impl Iterator<Item = Source> {
+    let mut found = Vec::new();
+    for SourceText {
+        template,
+        language,
+        ftl,
+    } in given
+    {
         let origin = match &template {
             Some(template) => format!("{name}/{language}/{template}.ftl"),
             None => format!("{name}/{language}.ftl"),
@@ -1253,15 +1552,15 @@ fn own_sources(source: &dyn TextSource, problems: &mut Vec<String>) -> Vec<Sourc
             problems.push(format!("{origin}: more than 4 MiB"));
         } else {
             found.push(Source {
-                language: language.to_owned(),
+                language,
                 template,
                 origin,
                 ftl,
-                built_in: false,
+                layer,
             });
         }
     }
-    found
+    found.into_iter()
 }
 
 /// Whether `name` can be a template's: letters, digits, `-` and `_`, at most 128.
@@ -1806,6 +2105,14 @@ impl Scope {
                 .extend(bundles_of(child).into_iter().map(|name| (name.into(), depth)));
         }
         self.push(std::ptr::eq(parent, child));
+    }
+
+    /// The depth of the first component, from the page down, that renders the template `name` or one that extends it.
+    fn depth(&self, name: &str) -> Option<usize> {
+        self.owners
+            .iter()
+            .find(|(owner, _)| owner == name)
+            .map(|(_, depth)| *depth)
     }
 
     /// Where the text `key` of the component at `path` is looked for, in order: in the bundle of each template the
@@ -2389,7 +2696,9 @@ title = La dirección de { -brand }
             texts.is_first_miss(&lang("en"), &format!("made-{made}"));
         }
         assert_eq!(texts.shown_missing.lock().unwrap().len(), MISSING_LOGGED);
-        let again = Arc::clone(texts.recipe.as_ref().unwrap()).read().unwrap();
+        let again = Arc::clone(texts.recipe.as_ref().unwrap())
+            .read(Loaded::default())
+            .unwrap();
         assert_eq!(text(&again, "en", "hint", None).unwrap(), "hint", "read again");
     }
 
@@ -2736,6 +3045,60 @@ title = La dirección de { -brand }
              `order`, `intro` in `order`, `intro` in the application's texts"
         );
         assert!(texts.missing([&NOTHING].into_iter()).0.is_empty());
+    }
+
+    #[test]
+    fn the_check_finds_an_argument_a_language_or_a_template_does_not_give() {
+        let texts = |en: &str, es: &str| {
+            Texts::builder()
+                .add("en", en)
+                .add("es", es)
+                .add_template("order", "en", "intro = Fill it in\nhint = A name")
+                .add_template("order", "es", "intro = Llénelo\nhint = Un nombre")
+                .default_language("en")
+                .build()
+                .unwrap()
+        };
+        let uneven = |en: &str, es: &str| texts(en, es).problems().uneven;
+        assert_eq!(
+            uneven(
+                "title = Rooms of { $owner }\nmail = { $a }\n    .hint = { $b } { $c }",
+                "title = Salas\nmail = { $a }\n    .hint = { $c } { $d }",
+            ),
+            [
+                "`mail.hint`, of the application's texts, takes `b` in en and not in es, `d` in es and not in en",
+                "`title`, of the application's texts, takes `owner` in en and not in es",
+            ]
+        );
+        // In another order, in a selector or a function, or in one that says it has no use for it.
+        assert_eq!(
+            uneven(
+                "title = { $a } { NUMBER($b) }",
+                "title =\n    { $b ->\n        [one] { $a }\n       *[other] x\n    }"
+            ),
+            [""; 0]
+        );
+        assert_eq!(
+            uneven("title = { $a }", "title =\n    { $a ->\n       *[other] x\n    }"),
+            [""; 0]
+        );
+        // Every message of a validation is given its field's label and input.
+        assert_eq!(
+            uneven("taken = { $label } is taken: { $input }", "taken = Ya existe"),
+            [""; 0]
+        );
+        // One that a language lacks is told once, as lacking.
+        assert_eq!(uneven("title = { $a }", "other = x"), [""; 0]);
+
+        // The template gives none, whatever the languages agree on.
+        let both = texts("title = Rooms of { $owner }", "title = Salas de { $owner }");
+        assert_eq!(
+            both.missing([&ORDER].into_iter()).2,
+            [
+                "templates/order.html:1:5: the text `title` in en takes `owner`",
+                "templates/order.html:1:5: the text `title` in es takes `owner`",
+            ]
+        );
     }
 
     /// The texts of #244's tests: numbers and dates in four languages.
