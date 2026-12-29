@@ -48,6 +48,22 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   empty there. A form that refuses its input, and an event that takes a component away, run `init` once more.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
+- A text can be read in the language of somebody else than who sent the request, as an email in its reader's:
+  `Texts::text_in(&language, key, &args)`, of `cx.texts()` in a handler, `current::request()`'s `texts()` in a service,
+  and `app.texts()` in a task without a request (#1868).
+- In development, a panel's text that a plain key of the page or of its layout hides is logged, once, with both
+  templates and the key that words it on purpose (#1869): a panel's `title` showed the layout's, and nothing said so.
+- The texts can be edited in the application (#1870):
+  - a `TextSource` whose `overrides` says so changes the texts of the others, one value or attribute at a time, where a
+    text defined twice stays a problem otherwise;
+  - `Texts::entries` lists them all, with their patterns and arguments;
+  - `AsyncTextSource` is a source that waits, as for a query, given to `TextsBuilder::async_source` and read by
+    `build_async`, and `SourceText::text` makes one of its texts from a key and a pattern;
+  - `SharedTexts`, in every request's extensions and from `App::shared_texts`, has a handler read the texts again.
+- `Texts::check` compares the arguments a text takes in each language, and finds those of a text a template uses, which
+  gives none (#1871): `title = Rooms of { $owner }` passed it, and `App::reload_texts`, and the page answered 500. To
+  do, where a language has no use for an argument the others take, other than the `label` and `input` of a validation's
+  message: name it in a selector whose only variant is the default one.
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
   depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and

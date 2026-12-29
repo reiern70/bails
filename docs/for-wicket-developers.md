@@ -300,6 +300,23 @@ its directory, symbolic links resolved, and up to 4 MiB. Texts added to the buil
 with the same rule, and answers why when it does not take them, as clearing Wicket's localizer and properties caches
 would read the `.properties` again.
 
+A page where an administrator edits the texts has what it needs (#1870). `Texts::entries` lists each text with its
+language, its template, its key, its pattern and the arguments it takes, those of `form_texts` and `widget_texts` among
+them. An `AsyncTextSource` reads what they changed from a database, a row each, and its `overrides` puts the changes over
+the application's own texts, one text at a time. The handler that saved a change has the texts read again, and shows why
+when they are refused:
+
+```rust
+let texts = cx.extension::<SharedTexts>().cloned();
+if let Some(texts) = texts
+    && let Err(error) = texts.reload().await
+{
+    cx.error(error.to_string());
+}
+```
+
+Each server of a cluster reads its own texts again.
+
 Wicket's pages show a change at the next reload by hand. `AppBuilder::live_reload(true)` has Bails' pages reload by
 themselves in development: each subscribes, in its `<html>`, to the application's own topic, and its connection to
 the server (#13) looks at the files at the poll interval, at least 100 ms apart. When a template a page rendered, an
@@ -2003,6 +2020,10 @@ thanks = Thank you for writing, { $name }!
 
 From [`examples/guestbook/texts/en/guestbook.ftl`](../examples/guestbook/texts/en/guestbook.ftl).
 
+As in Wicket, the page's texts, and its layout's, go before those of a panel in it, so a page can word a panel's text its
+own way: `polls-title` for the `title` of the panel `polls`. A plain `title` of the page or the layout goes before it
+too, which is seldom meant: development logs it (#1869). Give the panel a key that no page uses for its own.
+
 `<wicket:message key="title"/>` is `<bails:message key="title">Guestbook</bails:message>`, whose content only
 previews the template. A tag's `wicket:message="placeholder:search.hint,title:search.title"` is
 `bails:message-placeholder="search-hint" bails:message-title="search-title"`, one attribute each (#242): on a plain
@@ -2042,8 +2063,11 @@ at each render in the page's language: a label of it follows `set_language`, by 
 URL; a plain string goes into any attribute, as an `AttributeModifier`'s does. A missing text fails the render, as a
 missing resource throws in Wicket, and `Texts::check` cannot know the keys the code names: render such pages in each
 language in a test. A handler that keeps a `Text` in the state, rather than the text it read, keeps no language: the
-page shows it in its own. Fluent's plurals and selectors, in the texts themselves, replace `ChoiceFormat`.
-`Texts::check`, in a test, finds the keys one language has and another lacks. The texts of a directory are read again in
+page shows it in its own. What somebody else reads, as an email, takes its reader's language, not that of the request
+that causes it: `Texts::text_in(&language, key, &args)`, of `cx.texts()` in a handler and of `app.texts()` in a task, as
+`Localizer.getString` with a locale (#1868). Fluent's plurals and selectors, in the texts themselves, replace `ChoiceFormat`.
+`Texts::check`, in a test, finds the keys one language has and another lacks, and the arguments a text takes in one
+language and not in another (#1871). The texts of a directory are read again in
 development when a file changes, and in any mode with `App::reload_texts` ([above](#development-mode)). Where a Wicket
 page writes `<html lang>` itself, from `getLocale()`, Bails writes it on a page whose `<html>` has none: the request's
 language, and `dir="rtl"` for one written right to left (#252). How a `.properties` file becomes a `.ftl` one is in
@@ -2484,7 +2508,7 @@ What the sections above do not name, in short; each name's API documentation has
 | `setStatus`, `setHeader` of the `WebResponse` | `PageContext::set_status`, `set_header` (#1122) |
 | `setInternalErrorPage`, `setAccessDeniedPage` with a page | `AppBuilder::error_page::<P>(kind, params)` (#1029) |
 | `ComponentRenderer.renderPage`, for a mail | `App::document(&language)` (#1124) |
-| `Localizer` with a locale, outside a request | `App::texts` (#1134), or `App::document` |
+| `Localizer` with a locale, outside a request | `app.texts().text_in(&language, key, &args)` (#1868), or `App::document` |
 
 ### Sessions, sign-in and push
 
@@ -2503,7 +2527,7 @@ What the sections above do not name, in short; each name's API documentation has
 | `Image` with `srcset` | `SrcSet` and `UrlOf` as an attribute's value (#1125) |
 | `MetaDataHeaderItem.forLinkTag` | The head's links of each `LinkRel`, with `hreflang` (#1137) |
 | `JavaScriptContentHeaderItem` of a data block | `HeadItem::json`, for JSON-LD and the like (#1386) |
-| `IStringResourceLoader` | The trait `TextSource`, read again with `App::reload_texts` (#246) |
+| `IStringResourceLoader` | The traits `TextSource`, read again with `App::reload_texts` (#246), and `AsyncTextSource`, with `SharedTexts::reload` (#1870) |
 | CSP `blocking()` and `reporting()` together, embedder policy | `SecurityHeaders::csp_report_only`, `embedder_policy` (#1131, #1132) |
 | A CSP of one page | `Page::policy`, a `PagePolicy` (#1592) |
 | `XForwardedRequestWrapperFactory` | `Https::behind_proxy`, and `ClientAddress` for the browser's address (#1130) |
