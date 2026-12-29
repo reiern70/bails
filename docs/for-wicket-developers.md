@@ -26,6 +26,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `WebApplication.init()`, `mountPage`, `mountResource` | `App::builder().mount::<P>(…)`, `.mount_resource::<R>(…)`, served by Axum |
 | The servlet context's path and the filter's `filterMappingUrlPattern`, `getContextPath()`, `getFilterPath()` | `AppBuilder::base_path("/shop")`, from the configuration; every URL Bails writes begins with it (#199) |
 | `getHomePage()`, `setResponsePage(getHomePage())` | `AppBuilder::home::<P>()`, or the page mounted at `/`; `cx.redirect_home()` (#184) |
+| A `getHomePage()` that depends on the user, an `IPageProvider` of one's own | `AppBuilder::mount_provider::<Home>("/")`, a `PageProvider` that chooses the page at each request (#1811) |
 | `RuntimeConfigurationType.DEVELOPMENT` and its warning in the log | `Mode::Development`, which answers only the machines near it (#272) |
 | Markup and `.properties` read again in development, `ResourceSettings.setResourcePollFrequency` | Templates and texts read again in `Mode::Development`, `AppBuilder::poll_interval` (#255) |
 | `DebugSettings.setAjaxDebugModeEnabled`, the Ajax debug window; `DebugBar` of `wicket-devutils` | `AppBuilder::client_log`, the calls in the browser's console; `AppBuilder::debug_bar`; in `Mode::Development` only (#184) |
@@ -132,6 +133,35 @@ at `/`, or the one `AppBuilder::home::<P>()` names, with its default parameters 
 handler sends the browser there with `cx.redirect_home()`, as a sign-in does with nowhere to go back to, and so does
 a page's `init` (#296), and a component links to it with `cx.home_url()`. An application with neither has no home page,
 and the error pages no such link.
+
+`getHomePage()` runs for each request, so it may give each user another page. In Bails a `PageProvider` does (#1811),
+mounted at `/` or at any other path with `AppBuilder::mount_provider`: its `page` reads the session, or anything else of
+the request, and gives a mounted page with its parameters, which answers there without a redirect.
+
+```rust
+struct Home;
+
+impl PageProvider for Home {
+    type Params = ();
+
+    async fn page(_params: (), cx: &PageContext<'_>) -> Result<ProvidedPage> {
+        Ok(match cx.session::<User>()?.role {
+            Role::Admin => ProvidedPage::of::<AdminHome>(()),
+            Role::Seller => ProvidedPage::of::<SalesHome>(()),
+            Role::Guest => ProvidedPage::of::<Welcome>(()),
+        })
+    }
+}
+
+let app = App::builder()
+    .mount_provider::<Home>("/")
+    .mount::<AdminHome>("/admin")
+    // …
+```
+
+The page is asked its access, its HTTPS and its policy as at its own path, and its events and versions are of its own
+URL: the address bar shows `/` until the page's first new version, `/admin?s=…`. The provider is asked again whenever
+the browser comes back to `/`, by a reload or after the user signs in.
 
 `Mode::Development` is Wicket's development mode: the `bails:` attributes stay in the HTML, each component's element
 gets its path, and error pages show details. `Mode::Production`, the default, strips them. See [Development
@@ -2294,6 +2324,7 @@ says how Bails names them, and how inheritance maps to Rust.
 | `IValidator<T>`, `IFormValidator` | `Validator<T>`; a form's validator is a `Validator<S>` of the state, given to `Form::validator` |
 | `IFormSubmitter` | `Submitter<S>` |
 | `IResource` | `Resource`, mounted by its type |
+| `IPageProvider` | `PageProvider`, mounted by its type, which gives a mounted page and its parameters (#1811) |
 | `IRequestCycleListener` | `RequestListener`, every method with a default |
 | `IExceptionMapper` | No trait: `RequestListener::map_failure` |
 | `ISessionListener` | `SessionListener`, every method with a default |
@@ -2322,7 +2353,7 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
 | Wicket | Bails |
 |---|---|
 | **Application settings** | |
-| `getHomePage()` | `AppBuilder::home::<P>()`, or the page mounted at `/` (#184) |
+| `getHomePage()` | `AppBuilder::home::<P>()`, or the page mounted at `/` (#184); a `PageProvider` at `/` for one that depends on the request (#1811) |
 | `setAccessDeniedPage`, `setInternalErrorPage`, `setPageExpiredErrorPage` | `AppBuilder::error_pages` with an `ErrorPages`; `DefaultErrorPages` by default |
 | `setDefaultMaximumUploadSize` | `AppBuilder::body_limit`, `file_limit`, `file_count_limit`, `upload_dir` |
 | `setUploadProgressUpdatesEnabled` | The `UploadProgress` component, which needs no setting |
@@ -2374,6 +2405,7 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
 | **Request mappers** | |
 | `HttpsConfig`, `HttpsMapper` | `AppBuilder::https(Https::host("example.com"))`, `.require_https::<P>()`, `Https::everywhere()` (#184) |
 | A mapper of one's own after the mounted ones | `AppBuilder::fallback(…)` (#184) |
+| A mapper of one's own that chooses the page of a path | `AppBuilder::mount_provider::<P>(path)`, a `PageProvider` (#1811) |
 | The locale in the first segment, as `LocaleFirstMapper` | `AppBuilder::language_prefix(true)` (#184) |
 | **CSP and WebSocket settings** | |
 | `getCspSettings()` | `AppBuilder::security_headers` with a `Csp` (#183) |

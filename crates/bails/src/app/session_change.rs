@@ -122,6 +122,7 @@ impl App {
             started: None,
             prefix: None,
             base_path: inner.base.clone(),
+            asked_at: None,
         };
         let scope = Scope::new(Arc::clone(inner), exchange, None);
         let changed = async {
