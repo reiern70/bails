@@ -557,6 +557,13 @@ impl Feedback {
         self.messages.push(message);
     }
 
+    /// Makes the message at `at`, in the order they were added, one about the component at `path` (#1844).
+    pub(crate) fn move_message(&mut self, at: usize, path: ComponentPath) {
+        if let Some(message) = self.messages.get_mut(at) {
+            message.path = path;
+        }
+    }
+
     /// Keeps `input`, the values each field was sent, by the fields' paths, in place of the input kept before.
     pub fn set_input(&mut self, input: Vec<(ComponentPath, Vec<String>)>) {
         self.input = input;

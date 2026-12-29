@@ -7,15 +7,19 @@
 //! `<span class="antilia-datepicker-zone">` the box is described by; its wrapper has the class
 //! `antilia-datepicker-zoned`. It offers no Now, which would be the browser's clock's. The server converts the date and
 //! time sent to the moment: a time the zone's clocks skip as they change, which never happens there, is refused as
-//! `antilia-datepicker-never`; one they go through twice is refused as `antilia-datepicker-twice`, or is the earlier of
-//! the two moments with [`earlier_when_twice`](ZonedDatePicker::earlier_when_twice).
+//! `antilia-datepicker-never`. One they go through twice is the moment the state has, when that is one of the two
+//! (#1842); else it is refused as `antilia-datepicker-twice`, or is the earlier of the two with
+//! [`earlier_when_twice`](ZonedDatePicker::earlier_when_twice). A picker that holds such a time, the state's or one
+//! just refused, shows both moments with their offsets, `10/25/2026, 02:30 AM (UTC+01:00)`, in a
+//! `<span class="antilia-datepicker-twice">` of radio buttons, for the user to choose.
 //!
 //! The zone is any `chrono::TimeZone` that has a name to show: `chrono::Utc`, a `FixedOffset`, or `chrono_tz::Tz`,
 //! which changes its offset with daylight saving time.
 //!
 //! # What the server takes
 //!
-//! As the date picker: only `YYYY-MM-DDTHH:MM`, with `:SS` or not, strictly, else `not-a-date-time`. A moment before
+//! As the date picker: only `YYYY-MM-DDTHH:MM`, with `:SS` or not, strictly, else `not-a-date-time`; and, of a time the
+//! clocks go through twice, the same with one of its two offsets, `2026-10-25T02:30+01:00`. A moment before
 //! the first ([`min`](ZonedDatePicker::min)) is refused as `antilia-datepicker-too-early`, one after the last as
 //! `antilia-datepicker-too-late`, the moments compared, not the times on the clock.
 
@@ -25,10 +29,10 @@ use std::marker::PhantomData;
 
 use bails::form::{Field, FormPart, ValidationError, Validator, validate_changing};
 use bails::{Binding, BoxFuture, Component, Error, ErrorKind, Head, Markup, PageContext, Place, RenderContext, Result};
-use chrono::{DateTime, Datelike, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, LocalResult, NaiveDate, NaiveDateTime, Offset, TimeZone, Timelike, Utc};
 
 use crate::calendar::Moment;
-use crate::date_picker::{self, DatePickerOptions, MAX_INPUT, Picked};
+use crate::date_picker::{self, DatePickerOptions, MAX_INPUT, Picked, Twice};
 use crate::input::{self, Configure};
 use crate::time_field::TIME_FIELD_CSS;
 
@@ -88,6 +92,46 @@ fn naive(moment: &Moment) -> Option<NaiveDateTime> {
         moment.minute.into(),
         moment.second.into(),
     )
+}
+
+/// The two moments of `local`, the earlier first, each with its offset as the form sends it, when the clocks of `zone`
+/// go through it twice.
+fn both<Z: TimeZone>(local: &NaiveDateTime, zone: &Z) -> Option<[(DateTime<Utc>, String); 2]> {
+    let found = zone.from_local_datetime(local);
+    if !matches!(found, LocalResult::Ambiguous(..)) {
+        return None;
+    }
+    let told = |at: DateTime<Z>| (at.with_timezone(&Utc), at.offset().fix().to_string());
+    Some([told(found.clone().earliest()?), told(found.latest()?)])
+}
+
+/// `text` without the offset at its end, and the offset, empty when it has none.
+fn split_offset(text: &str) -> (&str, &str) {
+    let time = text.find('T').unwrap_or(text.len());
+    let at = text[time..].find(['+', '-']).map_or(text.len(), |at| time + at);
+    text.split_at(at)
+}
+
+/// The date and time `input` holds, and the offset sent with that same time, empty when there is none: the `<input>`
+/// sends the time, and the radio button of one of its two moments the time with the offset, alone as it changes.
+fn sent(input: &[String]) -> (&str, &str) {
+    let mut all = input.iter().map(|sent| split_offset(sent.trim()));
+    let Some((time, offset)) = all.next() else {
+        return ("", "");
+    };
+    if !offset.is_empty() {
+        return (time, offset);
+    }
+    let same = |other: &str| match (Moment::parse(other, true), Moment::parse(time, true)) {
+        (Some(other), Some(time)) => other == time,
+        _ => false,
+    };
+    let offset = all.find(|(other, _)| same(other)).map_or("", |(_, offset)| offset);
+    (time, offset)
+}
+
+fn naive_of(text: &str) -> Option<NaiveDateTime> {
+    naive(&Moment::parse(text, true)?)
 }
 
 fn no_date_time() -> ValidationError {
@@ -169,7 +213,7 @@ impl<L, T, F, K> ZonedDatePicker<L, T, F, K> {
     }
 
     /// The same zoned date picker, which takes the earlier of the two moments of a time the zone's clocks go through
-    /// twice as they change, and does not refuse it.
+    /// twice as they change, and does not refuse it, when the user chose neither and the state has neither.
     pub fn earlier_when_twice(mut self) -> Self {
         self.earlier = true;
         self
@@ -182,6 +226,25 @@ impl<L, T, F, K> ZonedDatePicker<L, T, F, K> {
     pub fn configure(mut self, configure: impl Fn(&mut DatePickerOptions) + Send + Sync + 'static) -> Self {
         self.configure = Some(Box::new(configure));
         self
+    }
+
+    /// The one of `both` whose offset is `offset`; without an offset, the one `stored` is, or else the earlier if the
+    /// picker [takes it](Self::earlier_when_twice).
+    fn chosen(
+        &self,
+        both: &[(DateTime<Utc>, String); 2],
+        offset: &str,
+        stored: Option<DateTime<Utc>>,
+    ) -> Option<DateTime<Utc>> {
+        if !offset.is_empty() {
+            return both.iter().find(|(_, own)| own == offset).map(|(at, _)| *at);
+        }
+        // The input has whole seconds.
+        let stored = stored.map(|stored| stored.timestamp());
+        both.iter()
+            .find(|(at, _)| Some(at.timestamp()) == stored)
+            .or(both.first().filter(|_| self.earlier))
+            .map(|(at, _)| *at)
     }
 
     /// The first and last moments the validators take, on the clock of `zone`, of those the picker can show.
@@ -262,20 +325,35 @@ where
         }
         let zone = (self.zone)(state);
         let options = self.configured(DatePickerOptions::with_texts(cx, true)?, &zone);
+        let stored = self.lens.read(state, T::instant).flatten();
+        let (value, offset) = match cx.input() {
+            Some(input) => {
+                let (time, offset) = sent(input);
+                // What is no time of the clocks' change is shown as it was sent.
+                let split = naive_of(time).is_some_and(|local| both(&local, &zone).is_some());
+                let whole = input.first().map_or("", String::as_str);
+                (if split { time } else { whole }.to_owned(), offset.to_owned())
+            }
+            None => (
+                stored.map(|instant| local_text(instant, &zone)).unwrap_or_default(),
+                String::new(),
+            ),
+        };
+        let twice = Moment::parse(&value, true).and_then(|moment| {
+            let both = both(&naive(&moment)?, &zone)?;
+            let chosen = self.chosen(&both, &offset, stored);
+            let offsets = both.map(|(at, offset)| (offset, chosen == Some(at)));
+            Some(Twice { moment, offsets })
+        });
         let picked = Picked {
             required: self.required || cx.is_required(),
             time: true,
             set_type: kind.is_none().then_some("datetime-local"),
             zone: Some(zone.to_string()),
+            twice,
             validated: self.validated(&zone),
         };
-        date_picker::render_picker(markup, cx, &options, &picked, || {
-            self.lens
-                .read(state, T::instant)
-                .flatten()
-                .map(|instant| local_text(instant, &zone))
-                .unwrap_or_default()
-        })
+        date_picker::render_picker(markup, cx, &options, &picked, value)
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
@@ -329,15 +407,15 @@ impl<L, T, F, K> ZonedDatePicker<L, T, F, K> {
         F: Fn(&S) -> Z,
         Z: TimeZone + Display + Send + 'static,
     {
-        let text = input.first().map_or("", |sent| sent.trim());
-        if text.is_empty() {
+        let (text, offset) = sent(input);
+        if text.is_empty() && offset.is_empty() {
             if self.required || cx.is_required() {
                 return Err(input::required());
             }
             self.lens.write(state, T::empty().ok_or_else(input::required)?);
             return Ok(());
         }
-        if text.len() > MAX_INPUT {
+        if text.len() + offset.len() > MAX_INPUT {
             return Err(no_date_time());
         }
         let moment = Moment::parse(text, true).ok_or_else(no_date_time)?;
@@ -355,15 +433,22 @@ impl<L, T, F, K> ZonedDatePicker<L, T, F, K> {
                 .with("time", date_picker::written(&moment, true, &options))
                 .with("zone", zone.to_string())
         };
-        let found = zone.from_local_datetime(&local);
-        let twice = matches!(found, LocalResult::Ambiguous(..));
-        let instant = match (twice, found.earliest()) {
-            (false, Some(at)) => at,
-            (true, Some(earliest)) if self.earlier => earliest,
-            (true, _) => return Err(clocks("antilia-datepicker-twice")),
-            (false, None) => return Err(clocks("antilia-datepicker-never")),
-        }
-        .with_timezone(&Utc);
+        let instant = match both(&local, &zone) {
+            Some(both) => {
+                let stored = self.lens.read(state, T::instant).flatten();
+                match self.chosen(&both, offset, stored) {
+                    Some(at) => at,
+                    None if offset.is_empty() => return Err(clocks("antilia-datepicker-twice")),
+                    None => return Err(no_date_time()),
+                }
+            }
+            None if !offset.is_empty() => return Err(no_date_time()),
+            None => zone
+                .from_local_datetime(&local)
+                .single()
+                .ok_or_else(|| clocks("antilia-datepicker-never"))?
+                .with_timezone(&Utc),
+        };
         if let Some(min) = self.min.filter(|min| instant < *min) {
             return Err(ValidationError::new("antilia-datepicker-too-early").with("min", written(min)));
         }
