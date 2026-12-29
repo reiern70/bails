@@ -13,7 +13,10 @@ cargo run --example showcase
 
 Then open <http://127.0.0.1:3000/crud>.
 
-This page follows that example: the record, its table, the page, the form, and what the panel guards.
+This page builds a smaller one: the record, its table, the page, the form, and what the panel guards. It uses `bails`,
+`antilia-widgets`, `bails-sqlx` with `sqlite`, `sqlx`, `chrono`, `serde` with `derive`, and
+`rust_decimal` with `serde-with-str`. CI compiles the code of this page, block after block, and runs its test
+(`examples/guide`).
 
 ## The record and its table
 
@@ -21,6 +24,53 @@ A record is a `serde` struct with a key ([`Keyed`](../crates/bails/src/model.rs)
 «New» starts from:
 
 ```rust
+use std::fmt;
+
+use antilia_widgets::crud::{Changed, Columns, Crud, CrudState};
+use antilia_widgets::table::{Column, TableData};
+use antilia_widgets::{DatePicker, Dropdown, Notifications, WidgetTextsExt, WidgetsExt, fields};
+use bails::data::{Filters, Identifiable, InRequest};
+use bails::form::{FormTextsExt, Range, ValidationError};
+use bails::{
+    App, Component, ComponentExt, Container, DataPage, Error, InState, Label, Loaded, Mode, PageContext, Result,
+    TextField, Texts, lens, template,
+};
+use bails_sqlx::records::{Condition, SqlCrud, Table, TableRecord, Values};
+use bails_sqlx::{SqlResultExt, Sqlite};
+use chrono::NaiveDate;
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use sqlx::sqlite::{SqlitePool, SqliteRow};
+use sqlx::{FromRow, Row};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Category {
+    Books,
+    Garden,
+    Kitchen,
+    Toys,
+}
+
+impl Category {
+    pub const ALL: [Category; 4] = [Category::Books, Category::Garden, Category::Kitchen, Category::Toys];
+
+    /// Its name, as the table keeps it and the page shows it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Category::Books => "Books",
+            Category::Garden => "Garden",
+            Category::Kitchen => "Kitchen",
+            Category::Toys => "Toys",
+        }
+    }
+}
+
+impl fmt::Display for Category {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Product {
     pub id: i64,
@@ -66,7 +116,49 @@ pub fn products(pool: SqlitePool) -> Products {
 ```
 
 The record reads itself from a row with `sqlx`'s `FromRow`, and binds the columns the table writes, in their order,
-with `TableRecord::bind`. The table has a key column, `id`, which the database gives, and a version column, `version`,
+with `TableRecord::bind`:
+
+```rust
+impl FromRow<'_, SqliteRow> for Product {
+    fn from_row(row: &SqliteRow) -> sqlx::Result<Self> {
+        let category: String = row.try_get("category")?;
+        let added: String = row.try_get("added")?;
+        Ok(Self {
+            id: row.try_get("id")?,
+            name: row.try_get("name")?,
+            price: Some(Decimal::new(row.try_get("price_cents")?, 2)),
+            category: Category::ALL.into_iter().find(|known| known.name() == category),
+            added: added.parse().ok(),
+        })
+    }
+}
+
+/// `price` in cents, as the table keeps it.
+fn cents(price: Decimal) -> Option<i64> {
+    i64::try_from((price * Decimal::ONE_HUNDRED).round()).ok()
+}
+
+impl TableRecord<sqlx::Sqlite> for Product {
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Sqlite>) {
+        values
+            .add(self.name.as_str())
+            .add(self.price.and_then(cents))
+            .add(self.category.map(|category| category.name()))
+            .add(self.added.map(|added| added.to_string()));
+    }
+}
+
+pub const SCHEMA: &str = "CREATE TABLE product (
+    id INTEGER PRIMARY KEY,
+    version BIGINT NOT NULL,
+    name TEXT NOT NULL,
+    price_cents BIGINT NOT NULL,
+    category TEXT NOT NULL,
+    added TEXT NOT NULL
+)";
+```
+
+The table has a key column, `id`, which the database gives, and a version column, `version`,
 which `SqlCrud` keep: an update or a delete names the version it read, and changes nothing when the row has another
 one since. The price is kept in cents, `price_cents`, so that it sorts as a number; the sort key the page's column
 names, `price`, orders by that column.
@@ -79,12 +171,23 @@ statement to the rows whose column holds the request's value, and an insert writ
 moderates, and every group for an administrator:
 
 ```rust
-SqlCrud::new(pool, table).scope_where(|cx| {
-    let user = signed_in(cx)?;
-    Ok((!user.is_admin).then(|| {
-        Condition::new("id IN (SELECT group_id FROM group_user WHERE user_id = ? AND is_moderator)").bind(user.id)
-    }))
-})
+/// The user who signed in, whom a layer of the application puts into the request's extensions.
+#[derive(Clone)]
+pub struct User {
+    pub id: i64,
+    pub is_admin: bool,
+}
+
+pub fn moderated<Group>(groups: SqlCrud<Sqlite, Group>) -> SqlCrud<Sqlite, Group> {
+    groups.scope_where(|cx| {
+        let user = cx
+            .extension::<User>()
+            .ok_or_else(|| Error::forbidden("nobody is signed in"))?;
+        Ok((!user.is_admin).then(|| {
+            Condition::new("id IN (SELECT group_id FROM group_user WHERE user_id = ? AND is_moderator)").bind(user.id)
+        }))
+    })
+}
 ```
 
 The search looks in the columns `searched` names, and in those of the row a reference points at when its join does, as
@@ -99,32 +202,48 @@ A record edited with a list of its own, as a room with its moderators, writes th
 transaction, with a hook that runs once its row is written, and another before it is deleted:
 
 ```rust
-SqlCrud::new(pool, table)
-    .after_save(|connection, id, room: &Room, _cx| {
-        Box::pin(async move {
-            sqlx::query("DELETE FROM moderator WHERE room_id = ?")
-                .bind(id)
-                .execute(&mut *connection)
-                .await
-                .or_failed()?;
-            for user in &room.moderators {
-                sqlx::query("INSERT INTO moderator (room_id, user_id) VALUES (?, ?)")
+pub struct Room {
+    pub id: i64,
+    pub name: String,
+    pub moderators: Vec<i64>,
+}
+
+impl Identifiable for Room {
+    type Id = i64;
+
+    fn id(&self) -> Option<i64> {
+        (self.id != 0).then_some(self.id)
+    }
+}
+
+pub fn with_moderators(rooms: SqlCrud<Sqlite, Room>) -> SqlCrud<Sqlite, Room> {
+    rooms
+        .after_save(|connection, id, room: &Room, _cx| {
+            Box::pin(async move {
+                sqlx::query("DELETE FROM moderator WHERE room_id = ?")
                     .bind(id)
-                    .bind(user)
                     .execute(&mut *connection)
                     .await
                     .or_failed()?;
-            }
-            Ok(())
+                for user in &room.moderators {
+                    sqlx::query("INSERT INTO moderator (room_id, user_id) VALUES (?, ?)")
+                        .bind(id)
+                        .bind(user)
+                        .execute(&mut *connection)
+                        .await
+                        .or_failed()?;
+                }
+                Ok(())
+            })
         })
-    })
-    .before_delete(|connection, id, _cx| {
-        Box::pin(async move {
-            let deleted = sqlx::query("DELETE FROM moderator WHERE room_id = ?").bind(id);
-            deleted.execute(connection).await.or_failed()?;
-            Ok(())
+        .before_delete(|connection, id, _cx| {
+            Box::pin(async move {
+                let deleted = sqlx::query("DELETE FROM moderator WHERE room_id = ?").bind(id);
+                deleted.execute(connection).await.or_failed()?;
+                Ok(())
+            })
         })
-    })
+}
 ```
 
 An error of a hook leaves nothing written. `or_failed`, of `bails_sqlx::SqlResultExt`, gives the error of a statement of
@@ -138,16 +257,6 @@ records into every request's extensions, and the components hold an
 
 ```rust
 pub const PRODUCTS: InRequest<Products> = InRequest::new();
-
-pub fn app(mode: Mode, products: Products) -> App {
-    App::builder()
-        .mount::<ShopPage>("/")
-        .extension(products)
-        .texts(texts())
-        .widgets()
-        .mode(mode)
-        .build()
-}
 ```
 
 A request that does not bring them is an internal error that names their type, and nothing of the request. A
@@ -160,7 +269,16 @@ panel's HTML writes them; the panel writes the rest: the toolbar with the search
 of actions, the dialogs and their buttons.
 
 ```html
+<!-- src/shop.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<bails:head><title>Products</title></bails:head>
+</head>
+<body>
 <div bails:id="notifications"></div>
+<p bails:id="changes" role="status">0</p>
 <div bails:id="products">
   <table bails:id="columns">
     <td bails:id="name">{{name}}</td>
@@ -179,6 +297,8 @@ of actions, the dialogs and their buttons.
       key="added">Date added</bails:message></label> <input type="date" bails:id="added"></div>
   </div>
 </div>
+</body>
+</html>
 ```
 
 The page is a [`DataPage`](../crates/bails/src/page.rs). Its state keeps the panel's [`CrudState`]: the table's page,
@@ -188,14 +308,41 @@ reads the page of rows the state asks for, as many as the panel shows, which the
 ```rust
 #[derive(Default, Serialize, Deserialize)]
 pub struct Shop {
-    pub products: CrudState<Product>,
+    pub products: CrudState<Product, Filters>,
+    /// How many products the user added, saved and deleted since opening the page.
+    pub changes: u32,
 }
 
 pub struct Shown {
-    pub products: TableRows<Product>,
+    pub products: TableData<Product>,
 }
 
 pub type View = Loaded<Shop, Shown>;
+
+/// How many products a page of the table shows.
+pub const PER_PAGE: u64 = 10;
+
+#[template("shop.html")]
+struct PageView;
+
+/// The categories the drop-down offers, none first.
+fn categories(_product: &Product) -> Vec<Option<Category>> {
+    let mut categories = vec![None];
+    categories.extend(Category::ALL.map(Some));
+    categories
+}
+
+/// The name of a choice of the drop-down, its option's value and its label.
+fn category_name(category: &Option<Category>) -> String {
+    category.as_ref().map(Category::name).unwrap_or_default().to_owned()
+}
+
+/// The highest price of a toy.
+fn toy_price_limit() -> Decimal {
+    Decimal::new(20_000, 2)
+}
+
+pub struct ShopPage;
 
 impl DataPage for ShopPage {
     type Params = ();
@@ -215,6 +362,16 @@ impl DataPage for ShopPage {
     fn build(_page: &View) -> Box<dyn Component<View>> {
         Box::new(PageView {
             notifications: Notifications::new(),
+            changes: Label::new(InState(lens!(Shop => changes)))
+                .with_markup_id()
+                .on_announce(|changed: &Changed<Product>, page: &mut View, cx| {
+                    match changed {
+                        Changed::Added { .. } | Changed::Saved { .. } | Changed::Deleted { .. } => page.changes += 1,
+                        // What a later version of the panel announces.
+                        _ => {}
+                    }
+                    cx.add_self();
+                }),
             products: Crud::new(PRODUCTS, InState(lens!(Shop => products)), |page: &View| {
                 &page.data().products
             })
@@ -276,15 +433,8 @@ closes the dialog with a warning that it is no longer in the list.
 Once it wrote a record, the panel announces it to the whole page (#185): a `Changed` of the records' type, `Added` or
 `Saved` with the record and its key, or `Deleted` with the key. Input refused, a record someone else changed and a
 record gone since write nothing, and announce nothing. The components next to the panel hear it and update themselves,
-without the panel knowing them, nor they the panel. The example's line above the panel counts the products the user
-added, saved and deleted since opening the page:
-
-```rust
-changes: ChangesLine.on_announce(|changed: &Changed<Product>, page: &mut View, cx| {
-    page.changes.count(changed);
-    cx.add_self();
-}),
-```
+without the panel knowing them, nor they the panel. The line `changes` of the page above counts so what the user added,
+saved and deleted since opening the page.
 
 `Changed` is `#[non_exhaustive]`, so a `match` on it ends with `_`, for what a later version of the panel announces.
 A panel of other records announces a `Changed` of their type, which a listener of `Changed<Product>` does not hear. The
@@ -307,51 +457,110 @@ as for every table of Bails (#151).
 
 ## Without JavaScript
 
-Without JavaScript, Bails' own table shows the same rows, written by the server from the same columns' templates, and
-the row's actions are links. Each link holds its row's key in the name of its event and has a key of its own, bound to
-the session and the page, so a link to a row the panel did not write is refused (`403`). The dialogs are forms the
-browser posts; the page loads again after each, with the dialog open or closed, and the messages that would be
-notifications are written in the panel, above the table.
-
-Both tables are in the page, and the panel's style sheet shows one: the server's until the data table of Advanced
-Widgets has drawn its rows, then that one alone. It tells by a hidden row the server writes into the data table's body,
-which Advanced Widgets replaces with the rows it draws, until Advanced Widgets marks a table that started
-([advanced-widgets#205](https://github.com/reiern70/advanced-widgets/issues/205)). A browser without JavaScript, or one
-where the widgets' scripts do not load, shows the server's table, which pages, sorts and searches, by Ajax when the
-client runs. A page whose Bails client fails to load while the widgets load is not covered until AW #205.
+The server writes the table whole, with the client or without it: its headers, its navigation, «New» and the actions of
+its rows are links. Each link holds its row's key in the name of its event and has a key of its own, bound to the session
+and the page, so a link to a row the panel did not write is refused (`403`). The dialogs are forms the browser posts; the
+page loads again after each, with the dialog open or closed, and the messages that would be notifications are written in
+the panel, above the table.
 
 ## Texts
 
 The panel's texts are the widgets' (`antilia-crud-…`), in English, German, Spanish and French. A page words them its
-own way in its template's bundle, as the example's dialogs say «New product»:
+own way in its template's bundle, as this one's dialogs say «New product».
+The headers of the columns are the texts of their ids, `name`; the label a field's message names it by is the text
+`label` of the field, at its path in the panel: `products-edit-form-fields-name-label = Name`. So these are the page's
+texts:
 
-```properties
+```ftl
+# texts/en/shop.ftl
 antilia-crud-new-title = New product
 antilia-crud-edit-title = Edit product
 antilia-crud-delete-title = Delete product
+name = Name
+price = Price
+category = Category
+added = Date added
+products-edit-form-fields-name-label = Name
+products-edit-form-fields-price-label = Price
+products-edit-form-fields-category-label = Category
+products-edit-form-fields-added-label = Date added
+toy-too-expensive = A toy costs at most { $max }.
 ```
 
-The headers of the columns are the texts of their ids, `name`; the label a field's message names it by is the text
-`label` of the field, at its path in the panel: `products-edit-form-fields-name-label = Name`. The example has its
-texts in English, Spanish, French and German, in `examples/showcase/texts/<language>/crud.ftl`, and the messages
-of its form's checks worded for the shop.
+and the application takes them with those of the forms and of the widgets, in each of its languages:
+
+```rust
+pub fn texts() -> Texts {
+    Texts::builder()
+        .dir("texts")
+        .form_texts(&["en"])
+        .widget_texts(&["en"])
+        .default_language("en")
+        .build()
+        .expect("the texts are read")
+}
+
+pub fn app(mode: Mode, products: Products) -> App {
+    App::builder()
+        .mount::<ShopPage>("/")
+        .extension(products)
+        .texts(texts())
+        .widgets()
+        .mode(mode)
+        .build()
+}
+```
+
+The showcase has its own in English, Spanish, French and German, in `examples/showcase/texts/<language>/crud.ftl`, with
+the messages of its form's checks worded for the shop.
 
 ## Testing
 
-The panel's parts are at `<panel>:toolbar:search`, `<panel>:toolbar:new`, `<panel>:messages`, `<panel>:table` (the
-data table), `<panel>:plain` (the server's), `<panel>:edit` (the dialog), `<panel>:edit:form`, whose fields are at
-`<panel>:edit:form:fields:<id>`, and `<panel>:delete:confirm`. With the tester, a row's button is the data table's
-event with the action and the key, as the browser sends it:
+The panel's parts are at `<panel>:toolbar:search`, `<panel>:toolbar:new`, `<panel>:messages`, `<panel>:table`,
+`<panel>:edit` (the dialog), `<panel>:edit:form`, whose fields are at `<panel>:edit:form:fields:<id>`, and
+`<panel>:delete:confirm`, the question before a delete, which is a form too. With the tester, a row's button is the
+table's event with the action and the key, as the browser sends it:
 
 ```rust
-tester
-    .fire_with("products:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", "8")])
-    .await;
-tester
-    .form("products:edit:form")
-    .fill("fields:price", "17.50")
-    .submit_with("save")
-    .await;
+use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION};
+use antilia_widgets::table::ACTION_EVENT;
+use bails_test::Tester;
+use sqlx::sqlite::SqlitePoolOptions;
+
+#[tokio::test]
+async fn a_product_is_added_edited_and_deleted() {
+    // One connection, kept: each to `sqlite::memory:` has a database of its own.
+    let pool = SqlitePoolOptions::new().max_connections(1).idle_timeout(None).max_lifetime(None);
+    let pool = pool.connect("sqlite::memory:").await.unwrap();
+    sqlx::query(SCHEMA).execute(&pool).await.unwrap();
+    let mut tester = Tester::new(app(Mode::Development, products(pool)));
+    tester.start::<ShopPage>(()).await;
+
+    tester.click("products:toolbar:new").await;
+    tester
+        .form("products:edit:form")
+        .fill("fields:name", "Kite")
+        .fill("fields:price", "15.75")
+        .select("fields:category", "Toys")
+        .fill("fields:added", "2026-02-09")
+        .submit_with("save")
+        .await;
+    tester.assert_contains("15.75");
+
+    let edit = [("action", EDIT_ACTION), ("key", "1")];
+    tester.fire_with("products:table", ACTION_EVENT, &edit).await;
+    tester
+        .form("products:edit:form")
+        .fill("fields:price", "17.50")
+        .submit_with("save")
+        .await;
+    tester.assert_contains("17.50");
+
+    let delete = [("action", DELETE_ACTION), ("key", "1")];
+    tester.fire_with("products:table", ACTION_EVENT, &delete).await;
+    tester.form("products:delete:confirm").submit().await;
+    tester.assert_text("changes", "3");
+}
 ```
 
 [`examples/showcase/tests/crud.rs`](../examples/showcase/tests/crud.rs) drives the demo so, with and without the client,

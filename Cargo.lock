@@ -2461,6 +2461,7 @@ dependencies = [
 name = "guide"
 version = "0.2.0"
 dependencies = [
+ "antilia-widgets",
  "argon2",
  "axum",
  "bails",
@@ -2469,7 +2470,9 @@ dependencies = [
  "bails-sqlx",
  "bails-test",
  "base64 0.23.1",
+ "chrono",
  "hmac",
+ "rust_decimal",
  "serde",
  "sha2",
  "sqlx",
