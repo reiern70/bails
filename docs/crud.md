@@ -75,6 +75,25 @@ Every name in a `Table` is a `&'static str` of the code, checked to be letters, 
 the search's text among them, is bound as a parameter. No statement is built from what a user typed. A table whose
 users see only some of its rows, such as a tenant's, has a scope: `SqlCrud::scope("tenant", |cx| …)` keeps every
 statement to the rows whose column holds the request's value, and an insert writes it.
+`SqlCrud::scope_where` takes a condition with bound values instead, or none for some requests, as the groups a user
+moderates, and every group for an administrator:
+
+```rust
+SqlCrud::new(pool, table).scope_where(|cx| {
+    let user = signed_in(cx)?;
+    Ok((!user.is_admin).then(|| {
+        Condition::new("id IN (SELECT group_id FROM group_user WHERE user_id = ? AND is_moderator)").bind(user.id)
+    }))
+})
+```
+
+The search looks in the columns `searched` names, and in those of the row a reference points at when its join does, as
+`Join::new("user_id", "user", "name").searched(["name", "email"])`. The list reads every column of its rows but those
+`Table::unlisted` names, such as the body of an email, which only a record opened reads; the record's `FromRow` says
+what it has without them, as `#[sqlx(default)]` does.
+
+A table that keeps its deleted rows names the column that marks them, a boolean:
+`Table::marks_deleted("deleted")`. A delete then writes `TRUE` into it, and no other statement sees the row again.
 
 ## The records in each request
 

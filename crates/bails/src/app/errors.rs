@@ -362,6 +362,7 @@ impl Inner {
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            remade: std::sync::Mutex::new(None),
             restarted: std::sync::atomic::AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
@@ -369,14 +370,15 @@ impl Inner {
             started: None,
             prefix: url_language.map(prefix::UrlPrefix::new),
             base_path: self.base.clone(),
+            asked_at: None,
         };
         let scope = Scope::new(Arc::clone(self), exchange, Some(answering));
         let answered = async {
             let exchange = &scope.exchange;
             let response = match &route.target {
                 routes::Target::Page(page) => page.fresh(self, route, exchange, path, &query, false).await?,
-                routes::Target::Resource(_) => {
-                    return Err(Error::new(ErrorKind::Internal, "an error page is a resource"));
+                routes::Target::Resource(_) | routes::Target::Provider(_) => {
+                    return Err(Error::new(ErrorKind::Internal, "an error page is no page"));
                 }
             };
             if response.status() != StatusCode::OK {

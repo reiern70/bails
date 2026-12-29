@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use super::base::{self, BasePath};
 use super::pages::PageHandler;
+use super::provider::{ProvidedPage, ProviderHandler};
 use super::resources::ResourceHandler;
 use super::sealed_urls::{MARK, UrlSeal};
 use super::sites::Sites;
@@ -192,6 +193,8 @@ pub(crate) enum Target {
     Page(Box<dyn PageHandler>),
     /// A resource (#26).
     Resource(Box<dyn ResourceHandler>),
+    /// What chooses the page that answers, at each request (#1811).
+    Provider(Box<dyn ProviderHandler>),
 }
 
 impl Target {
@@ -200,6 +203,7 @@ impl Target {
         match self {
             Self::Page(_) => "a page",
             Self::Resource(_) => "a resource",
+            Self::Provider(_) => "a page provider",
         }
     }
 }
@@ -531,6 +535,7 @@ impl Routes {
             let all = match &route.target {
                 Target::Page(_) => pages,
                 Target::Resource(resource) => resources && resource.sealable(),
+                Target::Provider(_) => false,
             };
             route.sealed = all || types.contains(&route.type_id);
         }
@@ -609,6 +614,8 @@ impl Routes {
                     && (!resource.clear_query().contains(&&*asked)
                         || form_urlencoded::parse(sealed.as_bytes()).any(|(name, _)| name == asked))
             }),
+            // Its URLs are never sealed.
+            Target::Provider(_) => false,
         };
         if let Some((route, front, hidden)) = self.unsealed(path) {
             let mut url = route.clear_url(&hidden);
@@ -672,7 +679,7 @@ impl Routes {
     /// Whether the resource of `type_id` lets its URLs be sealed (#1308); `None` when it is not mounted as a resource.
     pub(crate) fn seals_resource(&self, type_id: TypeId) -> Option<bool> {
         match &self.routes[*self.by_type.get(&type_id)?].target {
-            Target::Page(_) => None,
+            Target::Page(_) | Target::Provider(_) => None,
             Target::Resource(resource) => Some(resource.sealable()),
         }
     }
@@ -681,13 +688,14 @@ impl Routes {
     pub(crate) fn mounts_page(&self, type_id: TypeId) -> bool {
         self.by_type
             .get(&type_id)
-            .is_some_and(|index| !self.routes[*index].is_resource())
+            .is_some_and(|index| self.routes[*index].is_page())
     }
 
     /// Where `T` is mounted, as a resource or as a page.
     fn mounted<T: 'static>(&self, resource: bool) -> Result<&Route> {
         let route = self.by_type.get(&TypeId::of::<T>()).map(|index| &self.routes[*index]);
-        route.filter(|route| route.is_resource() == resource).ok_or_else(|| {
+        let wanted = |route: &&Route| if resource { route.is_resource() } else { route.is_page() };
+        route.filter(wanted).ok_or_else(|| {
             let kind = if resource { "a resource" } else { "a page" };
             Error::new(
                 ErrorKind::Internal,
@@ -723,7 +731,18 @@ impl Routes {
         (&self.routes[page.route], &page.url)
     }
 
-    /// The page mounted at `/`, as the home page when the application names none (#184).
+    /// The page `provided` names (#1811): its route, the values of its path's `{…}` segments, and the URL it writes,
+    /// before the URL listeners. An error of kind [`Internal`](ErrorKind::Internal) when the page is not mounted or its
+    /// parameters do not fit its path.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn provided(&self, provided: ProvidedPage) -> Result<(&Route, Vec<(String, String)>, String)> {
+        let (route, url) = provided.written(self)?;
+        let path = url.split_once('?').map_or(&*url, |(path, _)| path);
+        let params = route.path_params(&decoded_segments(path).unwrap_or_default());
+        Ok((route, params, url))
+    }
+
+    /// The page, or the page provider (#1811), mounted at `/`, as the home page when the application names none (#184).
     pub(crate) fn root_home(&self) -> Option<Home> {
         let route = self
             .routes
@@ -787,7 +806,7 @@ impl Routes {
             .parse()
             .map_err(|_| Error::new(ErrorKind::BadRequest, format!("`{url}` is not a URL")))?;
         let (route, path) = self.find(uri.path()).ok_or_else(other)?;
-        if route.type_id != TypeId::of::<P>() || route.is_resource() {
+        if route.type_id != TypeId::of::<P>() || !route.is_page() {
             return Err(other());
         }
         let query: Vec<(String, String)> = form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
@@ -892,6 +911,11 @@ impl Route {
     /// Whether a resource is mounted there, not a page.
     pub(crate) fn is_resource(&self) -> bool {
         matches!(self.target, Target::Resource(_))
+    }
+
+    /// Whether a page is mounted there, not a resource nor a page provider (#1811).
+    pub(crate) fn is_page(&self) -> bool {
+        matches!(self.target, Target::Page(_))
     }
 
     /// Whether a page that takes no events is mounted there (#1381).

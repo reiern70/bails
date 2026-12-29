@@ -166,6 +166,7 @@ mod noscript;
 pub(crate) mod pages;
 pub(crate) mod panics;
 pub(crate) mod prefix;
+pub(crate) mod provider;
 pub(crate) mod push;
 mod renders;
 pub(crate) mod resources;
@@ -214,6 +215,10 @@ use expired::Restarted;
 pub use host::PageHost;
 use pages::PageType;
 use panics::Panic;
+#[doc(hidden)]
+pub use provider::ProvidedUrl;
+use provider::{AskedAt, Provided, ProviderType};
+pub use provider::{PageProvider, ProvidedPage};
 use resources::ResourceType;
 use routes::{EVENT_PARAM, MountId, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 #[doc(hidden)]
@@ -248,7 +253,7 @@ use crate::session::{
 };
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
 use crate::state::{PAGE_STATE_FORMAT, SPENT_MARK_FORMAT};
-use crate::text::Shelf;
+use crate::text::{SharedTexts, Shelf};
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext,
     InstanceId, Language, MemorySessionStore, MemoryStore, Mode, Params, ReadSession, Resource, Result, SessionData,
@@ -467,8 +472,17 @@ impl App {
     /// read, as [`TextsBuilder::build`](crate::TextsBuilder::build) reports, or when [`Texts::check`] finds a problem
     /// in them that the texts before did not have: a key one language lacks, or a text a template uses that is
     /// missing. An application whose texts are not complete yet still takes changes that make nothing worse.
+    ///
+    /// It waits for nothing: the texts of an [`AsyncTextSource`](crate::AsyncTextSource) stay as they were last read,
+    /// until [`SharedTexts::reload`] reads them again.
     pub fn reload_texts(&self) -> Result<()> {
         self.inner.texts.reload()
+    }
+
+    /// The application's texts for a task, which reads them again with [`SharedTexts::reload`] (#1870). A handler finds
+    /// it in its request's extensions.
+    pub fn shared_texts(&self) -> SharedTexts {
+        SharedTexts(Arc::clone(&self.inner.texts))
     }
 }
 
@@ -823,13 +837,29 @@ impl AppBuilder {
         self
     }
 
+    /// Mounts provider `P` at `path` (#1811), such as `/` or `/orders/{id}`: it chooses, at each request, the mounted
+    /// page that answers there, without a redirect, as a home page that depends on who is signed in. The `{…}` segments
+    /// and the query become [`P::Params`](PageProvider::Params). At `/`, it is the application's [home
+    /// page](Self::home) when none is named. See [`PageProvider`].
+    ///
+    /// # Panics
+    ///
+    /// As [`mount`](Self::mount): when the path is malformed or under `/_bails/`, when a page, a resource or another
+    /// provider is mounted at the same path, or when `P` is mounted already.
+    pub fn mount_provider<P: PageProvider>(mut self, path: &str) -> Self {
+        self.routes
+            .mount::<P>(path, Target::Provider(Box::new(ProviderType::<P>::new())));
+        self
+    }
+
     /// Makes page `P`, with its default parameters, the application's home page (#184), as Wicket's `getHomePage`: where
     /// the error pages' link goes, where a handler sends the browser with
     /// [`EventContext::redirect_home`](crate::EventContext::redirect_home), as a sign-in page does when nothing was
     /// remembered of where the user was going, and what components link to with
     /// [`RenderContext::home_url`](crate::RenderContext::home_url). `P` may be mounted before or after.
     ///
-    /// Without it, the home page is the page mounted at `/`, if one is; else the application has none.
+    /// Without it, the home page is the page mounted at `/`, if one is, or the page a [`PageProvider`] there chooses for
+    /// each request (#1811); else the application has none.
     ///
     /// # Panics
     ///
@@ -2384,7 +2414,7 @@ impl AppBuilder {
                 })));
             page
         });
-        let texts = Shelf::new(self.texts);
+        let texts = Arc::new(Shelf::new(self.texts.warning_of_hidden(self.mode == Mode::Development)));
         let live_reload = (self.mode == Mode::Development && self.live_reload).then(|| LiveReload::new(&texts));
         let app = App {
             inner: Arc::new(Inner {
@@ -2669,7 +2699,7 @@ pub(crate) struct Inner {
     pub(crate) veil: Option<crate::ajax::Veil>,
     /// The application's texts, which can be read again while it runs (#255); each request answers with those of its
     /// start, [`Exchange::texts`].
-    texts: Shelf,
+    texts: Arc<Shelf>,
     sessions: Sessions,
     /// The sign-ins that outlast the session (#1127).
     sign_ins: Option<SignIns>,
@@ -2753,6 +2783,8 @@ pub(crate) struct Exchange {
     /// The version the request spent a render for (#176), until it saves what its event made: should it fail before,
     /// the page as it was is saved as that version, marked as failed.
     unsaved: std::sync::Mutex<Option<renders::Unsaved>>,
+    /// The page without a session the request makes again from its URL (#1864).
+    remade: std::sync::Mutex<Option<stateless::Remade>>,
     /// Whether the state of its event's page was gone, so the event runs on the page started again (#1126).
     restarted: AtomicBool,
     /// The place for detached events the request holds, once its event was detached (#176).
@@ -2767,6 +2799,8 @@ pub(crate) struct Exchange {
     pub(crate) prefix: Option<prefix::UrlPrefix>,
     /// The base path the URLs it writes begin with, before the language (#199).
     pub(crate) base_path: Option<BasePath>,
+    /// The URL of the provider that chose its page (#1811); none for a page asked for by its own URL.
+    pub(crate) asked_at: Option<AskedAt>,
 }
 
 impl Exchange {
@@ -2789,6 +2823,7 @@ impl Exchange {
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            remade: std::sync::Mutex::new(None),
             restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
@@ -2796,6 +2831,7 @@ impl Exchange {
             started: None,
             prefix: None,
             base_path: None,
+            asked_at: None,
         }
     }
 
@@ -2818,6 +2854,7 @@ impl Exchange {
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            remade: std::sync::Mutex::new(None),
             restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
@@ -2825,6 +2862,7 @@ impl Exchange {
             started: None,
             prefix: None,
             base_path: None,
+            asked_at: None,
         }
     }
 
@@ -2848,6 +2886,15 @@ impl Exchange {
     /// language its URLs begin with (#184).
     pub(crate) fn page_url(&self) -> String {
         self.prefixed(&self.base)
+    }
+
+    /// The URL the browser asked for, without Bails' own parameters: the page's, or that of the provider that chose it
+    /// (#1811), which chooses again when the browser comes back.
+    pub(crate) fn asked_url(&self) -> String {
+        match &self.asked_at {
+            Some(asked) => asked.url.clone(),
+            None => self.page_url(),
+        }
     }
 
     /// Whether the request asks for a page whose links hold its state token however long it is (#999).
@@ -3313,6 +3360,7 @@ impl Inner {
             extend(&mut parts.extensions);
         }
         parts.extensions.insert(self.pusher.clone());
+        parts.extensions.insert(SharedTexts(Arc::clone(&self.texts)));
         // A path that begins with a language is the rest of it, in that language (#184).
         if let Some((language, path)) = self.url_language(parts.uri.path()) {
             parts.uri = prefix::with_path(&parts.uri, &path);
@@ -3344,7 +3392,7 @@ impl Inner {
 
     /// Answers the request of `parts`, which `begun` when the request listeners follow it (#181): a download's URL, a
     /// report of the Content Security Policy, an asset, or a page or resource mounted at its path.
-    async fn dispatch<B>(self: &Arc<Self>, parts: Parts, body: B, begun: Option<Begun>) -> Response<Body>
+    async fn dispatch<B>(self: &Arc<Self>, mut parts: Parts, body: B, begun: Option<Begun>) -> Response<Body>
     where
         B: http_body::Body<Data = Bytes> + Send + 'static,
         B::Error: Into<BoxError>,
@@ -3381,11 +3429,13 @@ impl Inner {
             return response;
         }
         let refused = parts.extensions.get::<RefusedUrl>().is_some();
-        let mounted = match refused {
+        let mut mounted = match refused {
             true => None,
             false => self.routes.find(parts.uri.path()),
         };
         if let Some((route, _)) = &mounted
+            // The page a provider chooses is not known yet (#1811).
+            && !matches!(route.target, Target::Provider(_))
             && let Some(pages) = parts.extensions.get::<AnsweredPages>()
         {
             pages.reach(route.mount_id());
@@ -3398,21 +3448,13 @@ impl Inner {
         let started = self.live_reload.as_ref().map(|_| self.hub.mark());
         let (mut session, opened) = self.sessions.open(&parts.headers).await;
         let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
-        let mut base = routes::base_url(&parts.uri);
         let texts = self.texts.current(self.development_poll());
         let (language, locale, cookies) = self.language_and_cookies(&parts, &session, &texts);
-        let answering = mounted.as_ref().map(|(route, _)| answering(route, &parts));
-        let (tracked, opened) = match begun {
-            Some(begun) => {
-                let resolved = match (&mounted, &self.fallback) {
-                    (None, Some(_)) if !refused => Resolved::Fallback,
-                    _ => hooks::resolve(mounted.as_ref().map(|(route, _)| *route), answering.as_ref()),
-                };
-                let (tracked, begun) = begun.tracked(resolved);
-                // A request a listener's `begun` refused is answered as its error, whatever its session.
-                (Some(tracked), begun.and(opened))
-            }
-            None => (None, opened),
+        // A request a listener's `begun` refused is answered as its error, whatever its session.
+        let mut begun = begun;
+        let opened = match &mut begun {
+            Some(begun) => std::mem::replace(&mut begun.result, Ok(())).and(opened),
+            None => opened,
         };
         // A visitor whose session ended is signed in again before anything asks who they are (#1127).
         let (signed_in, opened) = match (&self.sign_ins, opened) {
@@ -3424,22 +3466,70 @@ impl Inner {
             }
             (_, opened) => (Answered::default(), opened),
         };
+        let session = Arc::new(
+            SessionCell::new(session)
+                .keyed(self.secret, !resource)
+                .answering(cookies)
+                .signed_in(signed_in),
+        );
+        let mut opened = opened.map(|()| None).map_err(Failure::from);
+        // A provider chooses the page, which the request is for from here on (#1811).
+        let mut asked_at = None;
+        if opened.is_ok()
+            && let Some((route, params)) = &mounted
+            && let Target::Provider(provider) = &route.target
+        {
+            let mounted_at = (*route, params.clone());
+            let provided = self
+                .provide(
+                    provider.as_ref(),
+                    mounted_at,
+                    &parts,
+                    &session,
+                    (&language, &locale),
+                    &texts,
+                )
+                .await;
+            opened = match provided {
+                Ok(Provided::Page(route, params, url, asked)) => {
+                    provider::parse(&url).map_err(Failure::from).map(|uri| {
+                        parts.uri = uri;
+                        if let Some(pages) = parts.extensions.get::<AnsweredPages>() {
+                            pages.reach(route.mount_id());
+                        }
+                        mounted = Some((route, params));
+                        asked_at = Some(asked);
+                        None
+                    })
+                }
+                Ok(Provided::Answered(response)) => Ok(Some(response)),
+                Err(failure) => Err(failure),
+            };
+        }
+        let mut base = routes::base_url(&parts.uri);
+        let answering = mounted.as_ref().map(|(route, _)| answering(route, &parts));
+        let tracked = begun.map(|begun| {
+            let resolved = match (&mounted, &self.fallback) {
+                (None, Some(_)) if !refused => Resolved::Fallback,
+                _ => hooks::resolve(mounted.as_ref().map(|(route, _)| *route), answering.as_ref()),
+            };
+            // Its `begun`'s error was taken already.
+            begun.tracked(resolved).0
+        });
         // The URL listeners map the page's URL, which its events, links and resources are written from (#181).
-        let opened = match &mounted {
-            Some((route, _)) if !route.is_resource() => {
-                opened.and_then(|()| self.routes.page_url(route, base.clone()).map(|mapped| base = mapped))
+        if opened.is_ok()
+            && let Some((route, _)) = &mounted
+            && !route.is_resource()
+        {
+            match self.routes.page_url(route, base.clone()) {
+                Ok(mapped) => base = mapped,
+                Err(error) => opened = Err(error.into()),
             }
-            _ => opened,
-        };
+        }
         let url_language = parts.extensions.get::<prefix::UrlLanguage>().map(|url| url.0.clone());
         let exchange = Exchange {
             parts,
-            session: Arc::new(
-                SessionCell::new(session)
-                    .keyed(self.secret, !resource)
-                    .answering(cookies)
-                    .signed_in(signed_in),
-            ),
+            session,
             ajax,
             base,
             language,
@@ -3448,6 +3538,7 @@ impl Inner {
             resource,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            remade: std::sync::Mutex::new(None),
             restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
@@ -3455,6 +3546,7 @@ impl Inner {
             started,
             prefix: url_language.clone().map(prefix::UrlPrefix::new),
             base_path: self.base.clone(),
+            asked_at,
         };
         // The language of the path is the user's choice once they navigate to it from the application's pages, or type
         // it, never by another site's link (#184).
@@ -3470,7 +3562,10 @@ impl Inner {
         // The request is the current one while it is answered, for the code it runs (#187).
         let scope = Scope::new(Arc::clone(self), exchange, answering);
         let answered = async {
-            let response = self.answer_exchange(&scope, mounted, opened, body).await;
+            let mut response = self.answer_exchange(&scope, mounted, opened, body).await;
+            if scope.exchange.asked_at.is_some() {
+                response.extensions_mut().insert(ProvidedUrl(scope.exchange.page_url()));
+            }
             if let Some(tracked) = &scope.exchange.tracked {
                 self.ended(&scope.exchange.parts, tracked, response.status()).await;
             }
@@ -3480,12 +3575,12 @@ impl Inner {
     }
 
     /// Answers the request of `scope`, whose session `opened` or failed to, with the page or resource `mounted` at its
-    /// path.
+    /// path, or with the answer it has already, of the provider at its path (#1811).
     async fn answer_exchange<B>(
         self: &Arc<Self>,
         scope: &Scope,
         mounted: Option<(&Route, Vec<(String, String)>)>,
-        opened: Result<()>,
+        opened: Result<Option<Response<Body>>, Failure>,
         body: B,
     ) -> Response<Body>
     where
@@ -3494,7 +3589,8 @@ impl Inner {
     {
         let exchange = &scope.exchange;
         let answered = match opened {
-            Ok(()) => {
+            Ok(Some(response)) => Ok(response),
+            Ok(None) => {
                 let routed = async {
                     if let Some(tracked) = &exchange.tracked {
                         self.resolved(&exchange.parts, tracked)?;
@@ -3508,7 +3604,7 @@ impl Inner {
                     Err(panic) => Err(Failure::panicked(scope.answering.as_ref(), &panic)),
                 }
             }
-            Err(error) => Err(error.into()),
+            Err(failure) => Err(failure),
         };
         // An event that orders a download without the client is answered with the file (#179).
         let answered = match answered {
@@ -3728,6 +3824,10 @@ impl Inner {
                 return self
                     .resource(resource.as_ref(), route, exchange, body, path_params, &query)
                     .await;
+            }
+            // The page it chose is what is mounted by now, or the request is answered.
+            Target::Provider(_) => {
+                return Err(Error::new(ErrorKind::Internal, "a page provider was not asked for its page").into());
             }
         };
         // The path's parameters, for a page started again should its version have expired (#184).

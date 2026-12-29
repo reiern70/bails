@@ -90,7 +90,7 @@ use crate::handle::{Address, Handle, Named};
 use crate::resource::{STATE_HEADER, TOKEN_HEADER};
 use crate::session::SessionGuard;
 use crate::text;
-use crate::{Args, ComponentPath, DataPage, Language, Mode, Resource, Result, SessionData};
+use crate::{Args, ComponentPath, DataPage, Language, Mode, Resource, Result, SessionData, Texts};
 
 thread_local! {
     /// The request whose future is being polled on this thread.
@@ -493,6 +493,12 @@ impl CurrentRequest {
             key,
             Some(args),
         )
+    }
+
+    /// The application's texts the request answers with, to read one in another language than the request's, as an
+    /// email's in its reader's (#1868): see [`Texts::text_in`].
+    pub fn texts(&self) -> &Texts {
+        &self.exchange().texts
     }
 
     /// The session's data, to read: `S` is the type given with

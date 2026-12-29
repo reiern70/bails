@@ -1,9 +1,9 @@
 //! Pages that start no session and store no state: those that take no events (#1381), and those whose events make the
 //! page again from its URL (#1611).
 
-use std::any::type_name;
-use std::sync::OnceLock;
+use std::any::{Any, type_name};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{OnceLock, PoisonError};
 
 use http::Response;
 
@@ -301,6 +301,61 @@ impl StatelessToken {
     }
 }
 
+/// The page without a session a request makes again (#1864): from what, and the state `init` made, until the event or
+/// the resource takes it.
+pub(crate) struct Remade {
+    source: Source,
+    state: Option<Box<dyn Any + Send>>,
+}
+
+/// What the parameters of a page without a session are read from: its state token, and the request's URL.
+pub(super) struct Source {
+    params: Option<String>,
+    path: Vec<(String, String)>,
+    query: Vec<(String, String)>,
+}
+
+impl Source {
+    pub(super) fn new(token: &StatelessToken, (path, query): &UrlParams<'_>) -> Self {
+        let own = token.params.is_none();
+        Self {
+            params: token.params.clone(),
+            path: if own { path.clone() } else { Vec::new() },
+            query: if own { query.to_vec() } else { Vec::new() },
+        }
+    }
+}
+
+impl Exchange {
+    /// Keeps the `state` of the page made again from `source`.
+    pub(super) fn keep_remade<S: Send + 'static>(&self, source: Source, state: S) {
+        *self.remade.lock().unwrap_or_else(PoisonError::into_inner) = Some(Remade {
+            source,
+            state: Some(Box::new(state)),
+        });
+    }
+
+    /// Takes the state of the page the request made again, the first time.
+    pub(super) fn take_remade<S: 'static>(&self) -> Option<S> {
+        let mut remade = self.remade.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = remade.as_mut()?.state.take()?;
+        state.downcast().ok().map(|state| *state)
+    }
+
+    /// The parameters the page `P` at `route` was made again from, when the request made it so.
+    pub(super) fn remade_params<P: DataPage>(&self, route: &Route) -> Result<Option<P::Params>> {
+        let remade = self.remade.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(Remade { source, .. }) = remade.as_ref() else {
+            return Ok(None);
+        };
+        match &source.params {
+            Some(params) => route.encoded_params(params),
+            None => route.params(source.path.clone(), &source.query),
+        }
+        .map(Some)
+    }
+}
+
 /// What an event of a page without a session did (#1611), for its answer.
 pub(super) struct Handled<P: DataPage> {
     /// The page as the event found it, which no store keeps.
@@ -362,7 +417,10 @@ pub(super) async fn answer<P: DataPage>(
     } = handled;
     if rejected {
         // A form refused its input after writing some of it: the state goes back.
-        page = Loaded::new(super::pages::open::<P>(app, route, &stored.state)?.0, page.into_data());
+        page = Loaded::new(
+            super::pages::opened_again::<P>(app, route, exchange, &stored).await?,
+            page.into_data(),
+        );
     }
     let changed = super::pages::seal::<P>(app, route, &page.state, &seen, &mut feedback, None)? != stored.state;
     // Whether the page's URL does not give the state the event left.
@@ -409,7 +467,7 @@ pub(super) async fn answer<P: DataPage>(
         // Without the client, the answer is the file, and the browser stays on the page.
         let urls = StatelessUrls::of::<P>(app, route, exchange, &base, at.0, &page.state)?;
         if download.unfound().is_some() {
-            let cx = PageContext::new(exchange, &app.routes, P::template());
+            let cx = PageContext::new(exchange, &app.routes, P::template(), at.0);
             let page = load::<P>(page.state, &cx).await?;
             by_handles::<P>(Wanted::default(), &ByHandle::default(), Some(&mut download), &page, &cx)?;
         }
@@ -430,7 +488,7 @@ pub(super) async fn answer<P: DataPage>(
             visits,
             for_messages,
         } = Asked::of(requested.filter(|_| !anew), rejected)?;
-        let cx = || PageContext::new(exchange, &app.routes, P::template());
+        let cx = || PageContext::new(exchange, &app.routes, P::template(), at.0);
         if let Some(wanted) = wanted {
             if fresh.is_none() {
                 page = load::<P>(page.state, &cx()).await?;
@@ -513,12 +571,13 @@ async fn whole<P: DataPage>(
     let mark = app.hub.mark();
     let going = std::sync::Mutex::new(None);
     let page_url = exchange.page_url();
-    let cx = PageContext::new(exchange, &app.routes, P::template()).showing(crate::page::Going {
+    let cx = PageContext::new(exchange, &app.routes, P::template(), instance).showing(crate::page::Going {
         to: &going,
         page_url: &page_url,
         base: exchange.base_path.as_ref(),
         route,
         itself: None,
+        asked_at: None,
     });
     let page = load::<P>(state, &cx).await?;
     if let Some(url) = sent(&going) {

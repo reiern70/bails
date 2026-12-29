@@ -78,6 +78,12 @@
 //! DELETE FROM note WHERE id = ? AND owner = ? AND version = ?
 //! ```
 //!
+//! With [`Table::marks_deleted`], a delete marks the row, and every other statement leaves the marked rows out:
+//!
+//! ```sql
+//! UPDATE note SET deleted = TRUE, version = version + 1 WHERE id = ? AND deleted = FALSE AND owner = ? AND version = ?
+//! ```
+//!
 //! An update that changed no row is [`Saved::Stale`]. A delete that changed none counts the records with its key, in
 //! the scope: there is none, the record is [`Written::Gone`]; there is one, it is [`Written::Changed`]. The search keeps the records any of whose searched
 //! columns hold the text the user typed, trimmed, whatever its case (on SQLite, the case of ASCII letters), its `%`,
@@ -134,6 +140,12 @@
 //! SELECT *, (SELECT bails_joined_0.name FROM customer AS bails_joined_0 WHERE bails_joined_0.id = purchase.customer_id) AS customer_name FROM purchase WHERE id = ?
 //! ```
 //!
+//! With [`Join::searched`], the search looks in that row too, unless the request may not read it:
+//!
+//! ```sql
+//! SELECT COUNT(*) FROM purchase WHERE (customer_id IN (SELECT bails_joined_s.id FROM customer AS bails_joined_s WHERE CAST(bails_joined_s.name AS TEXT) LIKE ? ESCAPE '\'))
+//! ```
+//!
 //! The records' filter is [`Filters`]: with the search, a [`Criterion`] for each column [`Table::filter`] names, its
 //! values bound as parameters; a criterion of another key, or not of its column's [`Filtered`] kind, is a bad request.
 //!
@@ -157,7 +169,7 @@ use std::fmt::Write as _;
 use std::hash::Hash;
 use std::marker::PhantomData;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bails::data::facet::{MAX_FACET_VALUES, NO, YES};
 use bails::data::filter::{Criterion, Filters, Number};
@@ -168,7 +180,10 @@ use bails::data::{
 };
 use bails::{BoxFuture, Error, ErrorKind, PageContext, Result};
 use sqlx::error::{BoxDynError, DatabaseError};
-use sqlx::{Arguments, AssertSqlSafe, Database, Decode, Encode, FromRow, Pool, Row, Type};
+use sqlx::{
+    Arguments, AssertSqlSafe, Column, Database, Decode, Encode, Executor, FromRow, Pool, Row, SqlSafeStr, Statement,
+    Type,
+};
 
 use crate::{Counted, Dialect, create_unless_there, numbered};
 
@@ -750,6 +765,8 @@ pub struct Table {
     fields: Vec<(&'static str, &'static str)>,
     shown: Vec<(&'static str, ShownAs, &'static str)>,
     unlogged: Vec<&'static str>,
+    marked: Option<&'static str>,
+    unlisted: Vec<&'static str>,
 }
 
 impl Table {
@@ -776,6 +793,8 @@ impl Table {
             fields: Vec::new(),
             shown: Vec::new(),
             unlogged: Vec::new(),
+            marked: None,
+            unlisted: Vec::new(),
         }
     }
 
@@ -822,7 +841,8 @@ impl Table {
         self
     }
 
-    /// The same table, whose search looks for the text in `columns`.
+    /// The same table, whose search looks for the text in `columns`, its own; [`Join::searched`] looks in those of the row
+    /// a reference points at too.
     pub fn searched(mut self, columns: impl IntoIterator<Item = &'static str>) -> Self {
         self.searched = columns.into_iter().map(column_name).collect();
         self
@@ -887,6 +907,37 @@ impl Table {
         self
     }
 
+    /// The same table, whose list does not read `columns` (#1829), such as the body of an email or the value of a secret:
+    /// the rows of a page come without them, and a record found by its key with them. The record reads them all the same,
+    /// so it says what it has without one: `#[sqlx(default)]` in `sqlx`'s derive of [`FromRow`]. What describes a column,
+    /// as the size [`shown`](Self::shown) of a file, is read for a page still.
+    ///
+    /// The names of the other columns are asked of the database once, by the first page.
+    ///
+    /// ```
+    /// use bails_sqlx::records::{ShownAs, Table};
+    ///
+    /// let table = Table::new("email")
+    ///     .columns(["subject", "body"])
+    ///     .shown("attachment", ShownAs::Size, "attachment_size")
+    ///     .unlisted(["body", "attachment"]);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When one of `columns` is the key: a mistake of the code. One the table does not have is an error of each page.
+    pub fn unlisted(mut self, columns: impl IntoIterator<Item = &'static str>) -> Self {
+        self.unlisted = columns.into_iter().map(column_name).collect();
+        for column in &self.unlisted {
+            assert!(
+                !self.key.contains(column),
+                "the list of the table `{}` reads its key `{column}`",
+                self.name
+            );
+        }
+        self
+    }
+
     /// The same table, whose [audit log](self#audit-log) never keeps the values of `columns`, such as a password's hash
     /// or a token: when a change gave one another value, the values after it have [`NOT_LOGGED`] in its place, and when it
     /// did not, or the row is deleted, nothing of it.
@@ -910,6 +961,36 @@ impl Table {
                 self.name
             );
         }
+        self
+    }
+
+    /// The same table, which keeps its deleted rows (#1826): [`SqlCrud`] deletes a row by writing `TRUE` into its column
+    /// `column`, a boolean, in place of removing it, and an insert writes `FALSE` into it. A row so marked is in no
+    /// statement of theirs, as one that is not there. The delete checks the version and the scopes and writes the audit
+    /// log as any other, and sets a version column to the next.
+    ///
+    /// The database still counts the marked rows: a unique constraint refuses a value one of them has, unless it leaves
+    /// them out, and no foreign key refuses the delete of a row others point at. A [`SqlList`] does not look at the
+    /// column.
+    ///
+    /// ```
+    /// use bails_sqlx::records::Table;
+    ///
+    /// let table = Table::new("note").columns(["text"]).marks_deleted("deleted");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When `column` is the key or the version; and [`SqlCrud::new`] when it is one the records write: a mistake of the
+    /// code.
+    pub fn marks_deleted(mut self, column: &'static str) -> Self {
+        let column = column_name(column);
+        assert!(
+            !self.key.contains(&column) && self.version != Some(column),
+            "the column `{column}` that marks the deleted rows of the table `{}` is the key or the version",
+            self.name
+        );
+        self.marked = Some(column);
         self
     }
 
@@ -1034,10 +1115,12 @@ impl Table {
     /// of `ties`; its last two parameters are how many rows it reads and how many it skips. The labels are read of
     /// the rows of the page alone, outside the subquery that finds them: beside it, the database would read them of
     /// each row it skips or sorts too (#1802). A sort by a label joins the other table instead. With `counted`, each
-    /// row has the number of all the rows as [`FOUND_ROWS`].
+    /// row has the number of all the rows as [`FOUND_ROWS`]. Of the columns of `source`, a row has those [`listed`].
+    #[allow(clippy::too_many_arguments)]
     fn page<D: RecordsDialect>(
         &self,
         source: &str,
+        listed: &str,
         conditions: &[String],
         sort: Option<(Ordered<'_>, SortOrder)>,
         ties: &str,
@@ -1076,16 +1159,22 @@ impl Table {
         } else {
             String::new()
         };
+        let labels: String = self.labels::<D>(PAGE, cx).map(|label| format!(", {label}")).collect();
+        // The labels and the order may look at a column the list does not read.
+        let read = if labels.is_empty() { listed } else { "*" };
         let page = format!(
-            "SELECT *{number} FROM {source}{joined}{} ORDER BY {order} LIMIT ? OFFSET ?",
+            "SELECT {read}{number} FROM {source}{joined}{} ORDER BY {order} LIMIT ? OFFSET ?",
             where_clause(conditions)
         );
-        let labels: String = self.labels::<D>(PAGE, cx).map(|label| format!(", {label}")).collect();
         if labels.is_empty() {
-            page
-        } else {
-            format!("SELECT *{labels} FROM ({page}) AS {PAGE} ORDER BY {order}")
+            return page;
         }
+        let number = if counted && listed != "*" {
+            format!(", {FOUND_ROWS}")
+        } else {
+            String::new()
+        };
+        format!("SELECT {listed}{number}{labels} FROM ({page}) AS {PAGE} ORDER BY {order}")
     }
 
     /// The conditions that the key's columns hold the values bound next.
@@ -1093,7 +1182,11 @@ impl Table {
         self.key.iter().map(|column| format!("{column} = ?"))
     }
 
-    /// The column the sort key `key` orders by, if the table names one.
+    /// Whether it searches in a column, its own or of the row a reference points at.
+    fn searches(&self) -> bool {
+        !self.searched.is_empty() || self.joins.iter().any(|join| !join.searched.is_empty())
+    }
+
     /// Whether it filters by `criterion` under the key `key`.
     fn takes(&self, key: &str, criterion: &Criterion) -> bool {
         self.filters
@@ -1101,12 +1194,52 @@ impl Table {
             .any(|&(other, _, kind)| other == key && kind.takes(criterion))
     }
 
+    /// The column the sort key `key` orders by, if the table names one.
     fn sorted_by(&self, key: &str) -> Option<&'static str> {
         self.sorts
             .iter()
             .find(|(other, _)| *other == key)
             .map(|(_, column)| *column)
     }
+}
+
+/// The columns a list of `table` reads of its rows, in SQL: all of them, or those the database says it has but the
+/// [unlisted](Table::unlisted), whose names `known` keeps from then on.
+///
+/// # Errors
+///
+/// When the database does not tell them, or one of the unlisted is not among them, which the list would then read.
+async fn listed<D>(pool: &Pool<D::Database>, table: &Table, known: &OnceLock<String>) -> Result<String>
+where
+    D: RecordsDialect,
+    D::Database: RecordsSql,
+{
+    if table.unlisted.is_empty() {
+        return Ok("*".to_owned());
+    }
+    if let Some(known) = known.get() {
+        return Ok(known.clone());
+    }
+    let sql = statement::<D>(&format!("SELECT * FROM {}", table.name));
+    let mut columns = D::Database::columns(pool, sql).await.map_err(failed)?;
+    for unlisted in &table.unlisted {
+        let name = bare(unlisted);
+        let before = columns.len();
+        columns.retain(|column| !column.eq_ignore_ascii_case(&name));
+        if columns.len() == before {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the table `{}` has no column `{unlisted}`, which its list leaves out",
+                    table.name
+                ),
+            ));
+        }
+    }
+    let quoted: Vec<String> = (columns.iter())
+        .map(|column| format!("\"{}\"", column.replace('"', "\"\"")))
+        .collect();
+    Ok(known.get_or_init(|| quoted.join(", ")).clone())
 }
 
 /// What a sort of a [`Table`] orders by.
@@ -1148,6 +1281,7 @@ pub struct Join {
     label: &'static str,
     read_as: String,
     read_when: Option<ReadWhen>,
+    searched: Vec<&'static str>,
 }
 
 impl Join {
@@ -1167,6 +1301,7 @@ impl Join {
             label,
             read_as: label_name(table, label),
             read_when: None,
+            searched: Vec::new(),
         }
     }
 
@@ -1184,10 +1319,19 @@ impl Join {
 
     /// The same reference, whose label only the requests `allowed` gives `true` for read (#1659), as those of a user
     /// who may read the other table. For any other the label is `NULL` wherever it would be read: in the records, in
-    /// their order, in the counts of a facet and of a group, and in the search of a facet's values. The column's own
+    /// their order, in the counts of a facet and of a group, and in the search of a facet's values, and the records' search
+    /// does not look in the other table ([`searched`](Self::searched)). The column's own
     /// value, the key, is read all the same.
     pub fn read_when(mut self, allowed: fn(&PageContext<'_>) -> bool) -> Self {
         self.read_when = Some(ReadWhen(allowed));
+        self
+    }
+
+    /// The same reference, whose row the search of the records looks in too (#1828): a record is found when `columns` of
+    /// that row, the label's among them only if named, hold the text, as the members of a group by the name, the login or
+    /// the email of their user.
+    pub fn searched(mut self, columns: impl IntoIterator<Item = &'static str>) -> Self {
+        self.searched = columns.into_iter().map(column_name).collect();
         self
     }
 
@@ -1626,6 +1770,10 @@ pub trait RecordsSql: Database {
         arguments: Self::Arguments,
     ) -> BoxFuture<'c, sqlx::Result<u64>>;
 
+    /// The names of the columns of the rows `sql` gives, which is not run.
+    #[doc(hidden)]
+    fn columns<'a>(pool: &'a Pool<Self>, sql: String) -> BoxFuture<'a, sqlx::Result<Vec<String>>>;
+
     #[doc(hidden)]
     fn number(row: &Self::Row, column: &str) -> sqlx::Result<i64>;
 
@@ -1714,6 +1862,17 @@ macro_rules! records_sql {
                 })
             }
 
+            fn columns<'a>(pool: &'a Pool<Self>, sql: String) -> BoxFuture<'a, sqlx::Result<Vec<String>>> {
+                Box::pin(async move {
+                    let prepared = pool.prepare(AssertSqlSafe(sql).into_sql_str()).await?;
+                    Ok(prepared
+                        .columns()
+                        .iter()
+                        .map(|column| column.name().to_owned())
+                        .collect())
+                })
+            }
+
             fn number(row: &Self::Row, column: &str) -> sqlx::Result<i64> {
                 row.try_get(column)
             }
@@ -1762,11 +1921,99 @@ struct Audit {
 /// Who makes the changes of a request.
 type AuditUser = dyn Fn(&PageContext<'_>) -> Result<Option<String>> + Send + Sync;
 
-/// A scope of [`SqlCrud`]: a column, its value for a request, and whether the records write it.
-struct Scope<DB: Database> {
-    column: &'static str,
-    value: Box<ScopeValue<DB>>,
-    written: bool,
+/// A scope of [`SqlCrud`].
+enum Scope<DB: Database> {
+    /// A column, its value for a request, and whether the records write it.
+    Column {
+        column: &'static str,
+        value: Box<ScopeValue<DB>>,
+        written: bool,
+    },
+    /// The condition of a request, if it has one.
+    Condition(Box<ScopeCondition<DB>>),
+}
+
+impl<DB: Database> Scope<DB> {
+    /// The column whose value it is.
+    fn column(&self) -> Option<&'static str> {
+        match self {
+            Self::Column { column, .. } => Some(column),
+            Self::Condition(_) => None,
+        }
+    }
+
+    /// Whether a write may leave the record out of it: not where every insert writes its value and no update does.
+    fn may_be_left(&self) -> bool {
+        match self {
+            Self::Column { written, .. } => *written,
+            Self::Condition(_) => true,
+        }
+    }
+}
+
+/// Gives the condition of a request, if it has one.
+type ScopeCondition<DB> = dyn Fn(&PageContext<'_>) -> Result<Option<Condition<DB>>> + Send + Sync;
+
+/// Binds a value of a [`Condition`].
+type BoundValue<DB> = Box<dyn for<'q> FnOnce(&mut Values<'q, DB>) + Send>;
+
+/// A condition of SQL on the rows of a table, with the values of its parameters, for [`SqlCrud::scope_where`]. The SQL
+/// is the application's own, never of a request; each value is bound to a `?`, whatever the database.
+pub struct Condition<DB: Database> {
+    sql: &'static str,
+    values: Vec<BoundValue<DB>>,
+}
+
+impl<DB: Database> Condition<DB> {
+    /// The condition `sql`, with a `?` for each value [`bind`](Self::bind) gives next, and no other `?`, even in a text.
+    pub fn new(sql: &'static str) -> Self {
+        Self {
+            sql,
+            values: Vec::new(),
+        }
+    }
+
+    /// The same condition, with `value` bound to its next `?`.
+    pub fn bind<V>(mut self, value: V) -> Self
+    where
+        V: for<'q> Encode<'q, DB> + Type<DB> + Send + 'static,
+    {
+        self.values.push(Box::new(move |values| {
+            values.add(value);
+        }));
+        self
+    }
+
+    /// The condition as SQL, its values bound into `values`.
+    ///
+    /// # Errors
+    ///
+    /// When it has not as many `?` as values, which would give a value to the parameter of another condition.
+    fn add_to(self, values: &mut Values<'_, DB>) -> Result<String> {
+        let parameters = self.sql.matches('?').count();
+        if parameters != self.values.len() {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the condition `{}` has {parameters} parameters and {} values",
+                    self.sql,
+                    self.values.len()
+                ),
+            ));
+        }
+        for value in self.values {
+            value(values);
+        }
+        Ok(format!("({})", self.sql))
+    }
+}
+
+impl<DB: Database> fmt::Debug for Condition<DB> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Condition")
+            .field("sql", &self.sql)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A [`CrudProvider`] in one table of a SQL database, on SQLite, PostgreSQL or MySQL: see the [module](self).
@@ -1777,6 +2024,8 @@ pub struct SqlCrud<D: Dialect, R, N = ()> {
     table: Arc<Table>,
     scopes: Arc<[Arc<Scope<D::Database>>]>,
     audit: Option<Arc<Audit>>,
+    /// The columns its list reads, once a page asked for them: see [`listed`].
+    listed: Arc<OnceLock<String>>,
     record: PhantomData<fn() -> (R, N)>,
 }
 
@@ -1787,6 +2036,7 @@ impl<D: Dialect, R, N> Clone for SqlCrud<D, R, N> {
             table: self.table.clone(),
             scopes: self.scopes.clone(),
             audit: self.audit.clone(),
+            listed: self.listed.clone(),
             record: PhantomData,
         }
     }
@@ -1798,7 +2048,11 @@ impl<D: Dialect, R, N> fmt::Debug for SqlCrud<D, R, N> {
             .field("table", &self.table)
             .field(
                 "scopes",
-                &self.scopes.iter().map(|scope| scope.column).collect::<Vec<_>>(),
+                &self
+                    .scopes
+                    .iter()
+                    .filter_map(|scope| scope.column())
+                    .collect::<Vec<_>>(),
             )
             .field("audit", &self.audit.as_ref().map(|audit| audit.log))
             .finish_non_exhaustive()
@@ -1807,12 +2061,22 @@ impl<D: Dialect, R, N> fmt::Debug for SqlCrud<D, R, N> {
 
 impl<D: Dialect, R, N> SqlCrud<D, R, N> {
     /// The records of `table` in the database of `pool`, which every user sees, until a [`scope`](Self::scope).
+    ///
+    /// # Panics
+    ///
+    /// When the records write the column that [marks the deleted rows](Table::marks_deleted): a mistake of the code.
     pub fn new(pool: Pool<D::Database>, table: Table) -> Self {
+        assert!(
+            table.marked.is_none_or(|marked| !table.columns.contains(&marked)),
+            "the records of the table `{}` write the column that marks its deleted rows",
+            table.name
+        );
         Self {
             pool,
             table: Arc::new(table),
             scopes: Arc::new([]),
             audit: None,
+            listed: Arc::default(),
             record: PhantomData,
         }
     }
@@ -1848,6 +2112,7 @@ impl<D: Dialect, R, N> SqlCrud<D, R, N> {
             table: self.table,
             scopes: self.scopes,
             audit: self.audit,
+            listed: self.listed,
             record: PhantomData,
         }
     }
@@ -1868,9 +2133,9 @@ impl<D: Dialect, R, N> SqlCrud<D, R, N> {
     /// # Panics
     ///
     /// When `column` is not letters, digits and underscores, starting with a letter or an underscore, or is the key,
-    /// the version, a label or the column of another scope: a mistake of the code.
+    /// the version, the mark of the deleted rows, a label or the column of another scope: a mistake of the code.
     pub fn scope<V>(
-        mut self,
+        self,
         column: &'static str,
         value: impl Fn(&PageContext<'_>) -> Result<V> + Send + Sync + 'static,
     ) -> Self
@@ -1882,19 +2147,56 @@ impl<D: Dialect, R, N> SqlCrud<D, R, N> {
         assert!(
             !table.key.contains(&column)
                 && Some(column) != table.version
+                && Some(column) != table.marked
                 && table.joins.iter().all(|join| join.read_as != column)
-                && self.scopes.iter().all(|scope| scope.column != column),
-            "the scope's column `{column}` is the key, the version, a label or another scope's"
+                && self.scopes.iter().all(|scope| scope.column() != Some(column)),
+            "the scope's column `{column}` is the key, the version, the deleted rows' mark, a label or another scope's"
         );
-        let mut scopes = self.scopes.to_vec();
-        scopes.push(Arc::new(Scope {
+        let written = table.columns.contains(&column);
+        self.add_scope(Scope::Column {
             column,
             value: Box::new(move |cx, values| {
                 values.add(value(cx)?);
                 Ok(())
             }),
-            written: table.columns.contains(&column),
-        }));
+            written,
+        })
+    }
+
+    /// The same records, kept to those that meet the condition `condition` gives for the request, or to all of them
+    /// where it gives `None` (#1827), as the groups a user moderates, and every group for an administrator:
+    ///
+    /// ```
+    /// # #[cfg(feature = "sqlite")]
+    /// # mod example {
+    /// # #[derive(Clone)] struct User { id: i64, is_admin: bool }
+    /// use bails_sqlx::records::{Condition, SqlCrud};
+    ///
+    /// # fn kept<Group>(groups: SqlCrud<bails_sqlx::Sqlite, Group>) -> SqlCrud<bails_sqlx::Sqlite, Group> {
+    /// groups.scope_where(|cx| {
+    ///     let user = cx
+    ///         .extension::<User>()
+    ///         .ok_or_else(|| bails::Error::forbidden("nobody is logged in"))?;
+    ///     Ok((!user.is_admin).then(|| {
+    ///         Condition::new("id IN (SELECT group_id FROM group_user WHERE user_id = ? AND is_moderator)").bind(user.id)
+    ///     }))
+    /// })
+    /// # }
+    /// # }
+    /// ```
+    ///
+    /// The condition is in every statement, beside those of the other scopes. An insert or an update that leaves the
+    /// record out of it is `Forbidden`, and writes nothing. An error of `condition` is the method's.
+    pub fn scope_where(
+        self,
+        condition: impl Fn(&PageContext<'_>) -> Result<Option<Condition<D::Database>>> + Send + Sync + 'static,
+    ) -> Self {
+        self.add_scope(Scope::Condition(Box::new(condition)))
+    }
+
+    fn add_scope(mut self, scope: Scope<D::Database>) -> Self {
+        let mut scopes = self.scopes.to_vec();
+        scopes.push(Arc::new(scope));
         self.scopes = scopes.into();
         self
     }
@@ -1920,9 +2222,19 @@ where
             conditions.extend(self.table.key_conditions());
             key.bind(values);
         }
+        conditions.extend(self.table.marked.map(|marked| format!("{marked} = FALSE")));
         for scope in self.scopes.iter() {
-            conditions.push(format!("{} = ?", scope.column));
-            (scope.value)(cx, values)?;
+            match &**scope {
+                Scope::Column { column, value, .. } => {
+                    conditions.push(format!("{column} = ?"));
+                    value(cx, values)?;
+                }
+                Scope::Condition(condition) => {
+                    if let Some(condition) = condition(cx)? {
+                        conditions.push(condition.add_to(values)?);
+                    }
+                }
+            }
         }
         Ok(conditions)
     }
@@ -1945,14 +2257,19 @@ where
     }
 
     /// The conditions of `filters`, with their values bound into `values`: see [`filtered`].
-    fn filtered(&self, filters: &Filters, values: &mut Values<'_, D::Database>) -> Result<Vec<String>>
+    fn filtered(
+        &self,
+        filters: &Filters,
+        values: &mut Values<'_, D::Database>,
+        cx: &PageContext<'_>,
+    ) -> Result<Vec<String>>
     where
         String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
         i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
         f64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
         bool: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     {
-        filtered::<D>(&self.table, filters, values)
+        filtered::<D>(&self.table, filters, values, cx)
     }
 
     /// Whether there is a record whose key is `key`, in the scope.
@@ -2286,6 +2603,7 @@ const JOINED: &str = "bails_joined_";
 const VERSION: &str = "bails_version";
 
 /// How [`SqlCrud`] keeps the version of a record.
+#[derive(Clone, Copy)]
 enum Versioning {
     /// In a column of the table.
     Column(&'static str),
@@ -2327,6 +2645,7 @@ fn filtered<D: RecordsDialect>(
     table: &Table,
     filters: &Filters,
     values: &mut Values<'_, D::Database>,
+    cx: &PageContext<'_>,
 ) -> Result<Vec<String>>
 where
     String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
@@ -2336,17 +2655,29 @@ where
 {
     let mut conditions = Vec::new();
     let text = filters.text();
-    if !text.is_empty() && !table.searched.is_empty() {
+    if !text.is_empty() && table.searches() {
         let pattern = pattern(text);
-        let held: Vec<String> = table
-            .searched
-            .iter()
-            .map(|column| {
-                values.add(pattern.clone());
-                D::holds(column, "?")
-            })
-            .collect();
-        conditions.push(format!("({})", held.join(" OR ")));
+        let mut held = |column: &str| {
+            values.add(pattern.clone());
+            D::holds(column, "?")
+        };
+        let mut found: Vec<String> = table.searched.iter().map(|column| held(column)).collect();
+        for join in (table.joins.iter()).filter(|join| !join.searched.is_empty() && join.is_read(cx)) {
+            let Join { column, table, key, .. } = join;
+            let named = (join.searched.iter())
+                .map(|searched| held(&format!("{JOINED}s.{searched}")))
+                .collect::<Vec<_>>();
+            found.push(format!(
+                "{column} IN (SELECT {JOINED}s.{key} FROM {table} AS {JOINED}s WHERE {})",
+                named.join(" OR ")
+            ));
+        }
+        conditions.push(if found.is_empty() {
+            // The request may look in none of what the table searches.
+            "1 = 0".to_owned()
+        } else {
+            format!("({})", found.join(" OR "))
+        });
     }
     for (key, criterion) in filters.criteria() {
         let Some(&(_, column, kind)) = table.filters.iter().find(|(other, ..)| *other == key) else {
@@ -2498,7 +2829,7 @@ where
     async fn count(&self, filter: &Filters, cx: &PageContext<'_>) -> Result<u64> {
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
-        conditions.extend(self.filtered(filter, &mut values)?);
+        conditions.extend(self.filtered(filter, &mut values, cx)?);
         let sql = statement::<D>(&format!(
             "SELECT COUNT(*) FROM {}{}",
             self.table.name,
@@ -2523,14 +2854,16 @@ where
         }
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
-        conditions.extend(self.filtered(query.filter, &mut values)?);
+        conditions.extend(self.filtered(query.filter, &mut values, cx)?);
         values.add(bigint(query.count)).add(bigint(query.first));
         let sort = self.sort_of(query, cx);
-        let sql = statement::<D>(
-            &self
-                .table
-                .page::<D>(self.table.name, &conditions, sort, &self.ties(), false, cx),
-        );
+        let listed = listed::<D>(&self.pool, &self.table, &self.listed).await?;
+        let sql =
+            statement::<D>(
+                &self
+                    .table
+                    .page::<D>(self.table.name, &listed, &conditions, sort, &self.ties(), false, cx),
+            );
         let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;
@@ -2582,7 +2915,7 @@ where
     async fn found(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Result<Option<Vec<R>>> {
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
-        conditions.extend(self.filtered(query.filter, &mut values)?);
+        conditions.extend(self.filtered(query.filter, &mut values, cx)?);
         let most = query
             .first
             .saturating_add(query.count)
@@ -2596,7 +2929,8 @@ where
             where_clause(&conditions)
         );
         let sort = self.sort_of(query, cx);
-        let sql = statement::<D>(&self.table.page::<D>(&found, &[], sort, &self.ties(), true, cx));
+        let listed = listed::<D>(&self.pool, &self.table, &self.listed).await?;
+        let sql = statement::<D>(&(self.table).page::<D>(&found, &listed, &[], sort, &self.ties(), true, cx));
         let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;
@@ -2640,7 +2974,7 @@ where
     async fn groups(&self, filter: &Filters, grouping: &Grouping, cx: &PageContext<'_>) -> Result<Groups> {
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
-        conditions.extend(self.filtered(filter, &mut values)?);
+        conditions.extend(self.filtered(filter, &mut values, cx)?);
         grouped::<D>(&self.pool, &self.table, conditions, values, grouping, cx).await
     }
 }
@@ -2847,7 +3181,7 @@ where
         }
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
-        conditions.extend(self.filtered(filter, &mut values)?);
+        conditions.extend(self.filtered(filter, &mut values, cx)?);
         counted_at_once::<D>(&self.pool, &self.table, asked, &conditions, values, cx).await
     }
 }
@@ -2876,7 +3210,7 @@ where
     ) -> Result<Vec<FacetCount>> {
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
-        conditions.extend(self.filtered(filter, &mut values)?);
+        conditions.extend(self.filtered(filter, &mut values, cx)?);
         counted::<D>(&self.pool, &self.table, key, conditions, values, term, max, rows, cx).await
     }
 }
@@ -3214,7 +3548,17 @@ where
             }
             Versioning::Values => conditions.extend(self.unchanged(read, &mut values)),
         }
-        let sql = statement::<D>(&format!("DELETE FROM {}{}", self.table.name, where_clause(&conditions)));
+        let delete = match (self.table.marked, versioning) {
+            (None, _) => format!("DELETE FROM {}", self.table.name),
+            (Some(marked), Versioning::Column(version)) => {
+                format!(
+                    "UPDATE {} SET {marked} = TRUE, {version} = {version} + 1",
+                    self.table.name
+                )
+            }
+            (Some(marked), _) => format!("UPDATE {} SET {marked} = TRUE", self.table.name),
+        };
+        let sql = statement::<D>(&format!("{delete}{}", where_clause(&conditions)));
         let changed = match D::Database::execute_on(&mut transaction, sql, values.into_arguments()?).await {
             Ok(changed) => changed,
             Err(error) => {
@@ -3270,10 +3614,21 @@ where
             columns.push(version);
             written.push("1");
         }
-        for scope in self.scopes.iter().filter(|scope| !scope.written) {
-            columns.push(scope.column);
-            written.push("?");
-            (scope.value)(cx, &mut values)?;
+        if let Some(marked) = table.marked {
+            columns.push(marked);
+            written.push("FALSE");
+        }
+        for scope in self.scopes.iter() {
+            if let Scope::Column {
+                column,
+                value,
+                written: false,
+            } = &**scope
+            {
+                columns.push(column);
+                written.push("?");
+                value(cx, &mut values)?;
+            }
         }
         let sql = format!(
             "INSERT INTO {} ({}) VALUES ({})",
@@ -3399,10 +3754,10 @@ where
         Ok(Saved::Updated)
     }
 
-    /// A `Forbidden` error when the record whose key is `key`, just written on `connection`, holds another value
-    /// than its scope's in a column the records write; nothing when no scope is such a column.
+    /// A `Forbidden` error when the record whose key is `key`, just written on `connection`, is out of a scope, by a
+    /// column the records write or by a condition; nothing when no scope is such.
     async fn check_written(&self, connection: &mut Connection<D>, key: &R::Id, cx: &PageContext<'_>) -> Result<()> {
-        if !self.scopes.iter().any(|scope| scope.written) {
+        if !self.scopes.iter().any(|scope| scope.may_be_left()) {
             return Ok(());
         }
         let mut values = Values::new();
@@ -3424,7 +3779,7 @@ where
         } else {
             Err(Error::new(
                 ErrorKind::Forbidden,
-                "the record writes a value out of its scope",
+                "the record is written out of its scope",
             ))
         }
     }

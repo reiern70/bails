@@ -31,7 +31,7 @@ use super::routes::{
     with_param,
 };
 use super::security::{AnswerLinkKeys, LINK_NONCE_LEN, MAX_PUSH_PARAMS, REQUEST_PAD_LEN, StatelessToken};
-use super::stateless::{self, Handled, StatelessUrls};
+use super::stateless::{self, Handled, Source, StatelessUrls};
 use super::updates::{Rendering, Wanted, inside, read};
 use super::url_params::Written;
 use super::{Exchange, Inner, compressed_json, html_response, security};
@@ -456,13 +456,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // To the page itself with the same parameters too, which starts it again.
             let going = std::sync::Mutex::new(None);
             let page_url = exchange.page_url();
-            let cx = PageContext::new(exchange, &app.routes, P::template()).showing(crate::page::Going {
-                to: &going,
-                page_url: &page_url,
-                base: exchange.base_path.as_ref(),
-                route,
-                itself: None,
-            });
+            let cx = PageContext::new(exchange, &app.routes, P::template(), stored.key.instance).showing(
+                crate::page::Going {
+                    to: &going,
+                    page_url: &page_url,
+                    base: exchange.base_path.as_ref(),
+                    route,
+                    itself: None,
+                    asked_at: None,
+                },
+            );
             let page = load::<P>(state, &cx).await?;
             if let Some(url) = sent(&going) {
                 return app.redirect(exchange, &url);
@@ -541,7 +544,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
         render: EventRender,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
-            let (state, mut seen, before_feedback, before_outcome) = open::<P>(app, route, &stored.state)?;
+            let (state, mut seen, before_feedback, before_outcome) = opened::<P>(app, route, exchange, &stored)?;
             // The page and the application's rule are asked before the page's data loads and before its component is
             // looked for, so a refused request learns nothing of them, and before the render is spent (#160).
             if let Some(answer) = admit::<P>(app, route, exchange, P::params(&state).as_ref(), Requested::Event)? {
@@ -575,7 +578,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             };
             let mut targets = vec![target.clone()];
             targets.extend(outside_path(&event));
-            let cx = PageContext::new(exchange, &app.routes, P::template());
+            let cx = PageContext::new(exchange, &app.routes, P::template(), stored.key.instance);
             // What the page says the event needs, when that is not all its data (#1655). The components that hear their
             // presence are known without it only when the version keeps them.
             let alone = (targets.len() == 1 && seen.heard.is_some()).then_some((&target, &event));
@@ -636,6 +639,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 ask_pages(&app.page_listeners, |listener| listener.handling(&info, &heard))?;
             }
             let came_from = render.token().clone();
+            // One sent again goes on from a version whose URL the browser may not have (#1043).
+            let shows_version = !matches!(render, EventRender::Next(..));
             let mut made_calls = Vec::new();
             let version = match render {
                 EventRender::Spent(Spent::First(version), _) => version,
@@ -749,7 +754,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
             crate::configure::forget();
             // What the handler announced, its listeners hear (#185), any of which may read the page's data.
             if partial && !cx.announcements().is_empty() {
-                page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes, P::template())).await?;
+                page.data = P::load(
+                    &page.state,
+                    &PageContext::new(exchange, &app.routes, P::template(), stored.key.instance),
+                )
+                .await?;
                 partial = false;
                 root = P::build(&page);
             }
@@ -770,7 +779,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     if !app.may_commit {
                         loaded = Some((app.hub.mark(), loaded_from::<P>(exchange, &page.state)?));
                     }
-                    page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes, P::template())).await?;
+                    page.data = P::load(
+                        &page.state,
+                        &PageContext::new(exchange, &app.routes, P::template(), stored.key.instance),
+                    )
+                    .await?;
                     partial = false;
                     root = P::build(&page);
                 }
@@ -990,6 +1003,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if kept.is_some() {
                 made.1 = stored.key.version;
             }
+            // The browser shows the version already, at the URL it has, which may be the page's own (#1862).
+            let moves = kept.is_none() || !shows_version;
             if listening(app) && unchanged {
                 let heard = EventInfo::new(&target, event.name(), false);
                 tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
@@ -1023,7 +1038,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     // Without the client, the answer is the file, read from the new version, and the browser stays on
                     // the page.
                     if download.unfound().is_some() {
-                        let cx = PageContext::new(exchange, &app.routes, P::template());
+                        let cx = PageContext::new(exchange, &app.routes, P::template(), key.instance);
                         let page = load::<P>(page.state, &cx).await?;
                         by_handles::<P>(Wanted::default(), &ByHandle::default(), Some(&mut download), &page, &cx)?;
                     }
@@ -1040,11 +1055,15 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     let mark = app.hub.mark();
                     (
                         mark,
-                        load::<P>(page.state, &PageContext::new(exchange, &app.routes, P::template())).await?,
+                        load::<P>(
+                            page.state,
+                            &PageContext::new(exchange, &app.routes, P::template(), key.instance),
+                        )
+                        .await?,
                     )
                 }
             };
-            let cx = PageContext::new(exchange, &app.routes, P::template());
+            let cx = PageContext::new(exchange, &app.routes, P::template(), key.instance);
             let Some(wanted) = by_handles::<P>(wanted, &by_handle, download.as_mut(), &page, &cx)? else {
                 // A handle named the page's root: the page renders anew, as when its path does.
                 exchange.session.lock().keep_calls(kept_calls);
@@ -1072,7 +1091,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 |answer| {
                     // A call beside an upload leaves the page on its version, which the upload's answer moves on (#811).
                     answer.state = beside.is_none().then(|| urls.events.clone());
-                    answer.url = beside.is_none().then(|| url.clone());
+                    answer.url = moves.then(|| url.clone());
                     answer.mark = signed_mark(app, exchange, &urls, &mark);
                     if let Some(download) = &download {
                         let session = exchange
@@ -1125,8 +1144,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
         event: Event,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
+            let source = Source::new(&token, &url);
             let params = token.page_params::<P>(route, url)?;
-            let (stored, made) = match remade::<P>(app, route, exchange, params, token.instance).await? {
+            let (stored, made) = match remade::<P>(app, route, exchange, (params, source), token.instance).await? {
                 (Restarted::Made(stored), made) => (stored, made),
                 (Restarted::Answered(response), _) => return Ok(response),
             };
@@ -1144,11 +1164,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
         token: StatelessToken,
     ) -> BoxFuture<'a, Result<Restarted>> {
         Box::pin(async move {
+            let source = Source::new(&token, &url);
             let params = token.page_params::<P>(route, url)?;
             if let Some(answer) = admit::<P>(app, route, exchange, Some(&params), Requested::ComponentResource)? {
                 return Ok(Restarted::Answered(answer));
             }
-            let (made, _) = remade::<P>(app, route, exchange, params, token.instance).await?;
+            let (made, _) = remade::<P>(app, route, exchange, (params, source), token.instance).await?;
             Ok(made)
         })
     }
@@ -1163,12 +1184,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
         target: ComponentPath,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
-            let (state, _, feedback, _) = open::<P>(app, route, &stored.state)?;
+            let (state, _, feedback, _) = opened::<P>(app, route, exchange, &stored)?;
             let own = P::params(&state);
             if let Some(answer) = admit::<P>(app, route, exchange, own.as_ref(), Requested::ComponentResource)? {
                 return Ok(answer);
             }
-            let page = load::<P>(state, &PageContext::new(exchange, &app.routes, P::template())).await?;
+            let page = load::<P>(
+                state,
+                &PageContext::new(exchange, &app.routes, P::template(), stored.key.instance),
+            )
+            .await?;
             let at = (stored.key.instance, stored.key.version);
             tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
                 listener.loaded(info)
@@ -1179,7 +1204,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let ready = crate::load::run(
                 root.as_ref(),
                 &page,
-                &PageContext::new(exchange, &app.routes, P::template()),
+                &PageContext::new(exchange, &app.routes, P::template(), stored.key.instance),
                 Focus::Lazy(&target),
             )
             .await?;
@@ -1201,7 +1226,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 texts: &exchange.texts,
                 language: &exchange.language,
                 feedback: &feedback,
-                page: PageContext::new(exchange, &app.routes, P::template()),
+                page: PageContext::new(exchange, &app.routes, P::template(), stored.key.instance),
                 listeners: &app.ajax_listeners,
                 components: &app.component_listeners,
                 forward_panics: app.forward_panics,
@@ -1250,12 +1275,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
         targets: Vec<ComponentPath>,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
-            let (state, ..) = open::<P>(app, route, &stored.state)?;
+            let (state, ..) = opened::<P>(app, route, exchange, &stored)?;
             let own = P::params(&state);
             if let Some(answer) = admit::<P>(app, route, exchange, own.as_ref(), Requested::ComponentResource)? {
                 return Ok(answer);
             }
-            let cx = PageContext::new(exchange, &app.routes, P::template());
+            let cx = PageContext::new(exchange, &app.routes, P::template(), stored.key.instance);
             let page = load::<P>(state, &cx).await?;
             let at = (stored.key.instance, stored.key.version);
             tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
@@ -1289,13 +1314,17 @@ impl<P: DataPage> PageHandler for PageType<P> {
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
             // The page the browser shows stays as it is, so the version a `POST` makes keeps its feedback (#9).
-            let (state, mut seen, mut feedback, _) = open::<P>(app, route, &stored.state)?;
+            let (state, mut seen, mut feedback, _) = opened::<P>(app, route, exchange, &stored)?;
             // The page and the application's rule are asked before the page's data loads (#160).
             let own = P::params(&state);
             if let Some(answer) = admit::<P>(app, route, exchange, own.as_ref(), Requested::ComponentResource)? {
                 return Ok(answer);
             }
-            let mut page = load::<P>(state, &PageContext::new(exchange, &app.routes, P::template())).await?;
+            let mut page = load::<P>(
+                state,
+                &PageContext::new(exchange, &app.routes, P::template(), stored.key.instance),
+            )
+            .await?;
             let opened = (stored.key.instance, stored.key.version);
             tell::<P>(app, route, exchange, opened, &page.state, |listener, info| {
                 listener.loaded(info)
@@ -1309,7 +1338,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let targets = [target.clone()];
             let root = built::<P>(
                 &page,
-                &PageContext::new(exchange, &app.routes, P::template()),
+                &PageContext::new(exchange, &app.routes, P::template(), stored.key.instance),
                 Focus::Paths(&targets),
             )
             .await?;
@@ -1325,6 +1354,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             )
             .with_language_prefix(app.language_prefix)
             .at(target.clone())
+            .of_page(stored.key.instance)
             .arrived(body, app.body_limit as u64);
             // A `POST` may change the state, and so the components the page holds (#766).
             let posted = exchange.parts.method == Method::POST;
@@ -1457,7 +1487,7 @@ async fn remade<P: DataPage>(
     app: &Inner,
     route: &Route,
     exchange: &Exchange,
-    params: P::Params,
+    (params, source): (P::Params, Source),
     instance: InstanceId,
 ) -> Result<(Restarted, Vec<Call>)> {
     let kept = exchange.session.lock().take_calls();
@@ -1480,6 +1510,7 @@ async fn remade<P: DataPage>(
             ..key
         },
     };
+    exchange.keep_remade(source, page.state);
     Ok((Restarted::Made(stored), made))
 }
 
@@ -1515,12 +1546,13 @@ async fn start_of<P: DataPage>(
     let going = std::sync::Mutex::new(None);
     let page_url = exchange.page_url();
     let itself = route.url(&params).ok();
-    let cx = PageContext::new(exchange, &app.routes, P::template()).showing(crate::page::Going {
+    let cx = PageContext::new(exchange, &app.routes, P::template(), instance).showing(crate::page::Going {
         to: &going,
         page_url: &page_url,
         base: exchange.base_path.as_ref(),
         route,
         itself: itself.as_deref(),
+        asked_at: exchange.asked_at.as_ref(),
     });
     let state = P::init(params, &cx).await?;
     if let Some(url) = sent(&going) {
@@ -1609,13 +1641,15 @@ impl<P: DataPage> Opens for Opening<P> {
             let (_, access) = asked::<P>(app, route, exchange, P::params(&state).as_ref(), Requested::Version);
             let (state, seen) = if access == Access::Allow {
                 let going = std::sync::Mutex::new(None);
-                let cx = PageContext::new(exchange, &app.routes, P::template()).showing(crate::page::Going {
-                    to: &going,
-                    page_url: &page_url,
-                    base: exchange.base_path.as_ref(),
-                    route,
-                    itself: None,
-                });
+                let cx =
+                    PageContext::new(exchange, &app.routes, P::template(), key.instance).showing(crate::page::Going {
+                        to: &going,
+                        page_url: &page_url,
+                        base: exchange.base_path.as_ref(),
+                        route,
+                        itself: None,
+                        asked_at: None,
+                    });
                 let page = load::<P>(state, &cx).await?;
                 let seen = match sent(&going) {
                     Some(_) => crate::hooks::Kept::default(),
@@ -2181,12 +2215,12 @@ pub(super) async fn updated<P: DataPage>(
         feedback,
         urls,
     } = updating;
-    let cx = PageContext::new(exchange, &app.routes, P::template());
+    let cx = PageContext::new(exchange, &app.routes, P::template(), stored.key.instance);
     let wanted = by_visits::<P>(wanted, visits, page, target)?;
     let carriers = |handle: Handle, sender: &ComponentPath| carriers_near::<P>(page, handle, sender);
     // The application's Ajax listeners see what the handler asked for, and add to it (#152).
     let mut listened = AjaxAnswerContext::new::<P>(
-        PageContext::new(exchange, &app.routes, P::template()),
+        PageContext::new(exchange, &app.routes, P::template(), stored.key.instance),
         &page.state,
         event,
         target,
@@ -2212,7 +2246,7 @@ pub(super) async fn updated<P: DataPage>(
         texts: &exchange.texts,
         language: &exchange.language,
         feedback,
-        page: PageContext::new(exchange, &app.routes, P::template()),
+        page: PageContext::new(exchange, &app.routes, P::template(), stored.key.instance),
         listeners: &app.ajax_listeners,
         components: &app.component_listeners,
         forward_panics: app.forward_panics,
@@ -2262,6 +2296,7 @@ pub(super) async fn updated<P: DataPage>(
     }
     if answer.redirect.is_none() && !answer.reload {
         warn_unshown(feedback.messages());
+        exchange.session.lock().renders();
     }
     Ok(Some((answer, root)))
 }
@@ -2349,8 +2384,12 @@ async fn removals<P: DataPage>(
 ) -> Result<Vec<ComponentPath>> {
     let mut carriers: HashMap<(Handle, ComponentPath), Vec<ComponentPath>> = HashMap::new();
     if asked.iter().any(|removal| removal.component.handle().is_some()) {
-        let (state, ..) = open::<P>(app, route, &stored.state)?;
-        let old = load::<P>(state, &PageContext::new(exchange, &app.routes, P::template())).await?;
+        let state = opened_again::<P>(app, route, exchange, stored).await?;
+        let old = load::<P>(
+            state,
+            &PageContext::new(exchange, &app.routes, P::template(), stored.key.instance),
+        )
+        .await?;
         crate::configure::forget();
         let root = P::build(&old);
         for removal in &asked {
@@ -2492,7 +2531,11 @@ async fn presences<P: DataPage>(
         if fresh.is_none() {
             // Before the components read the data they render: the mark of a page that subscribes only now (#139).
             fresh = Some(app.hub.mark());
-            page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes, P::template())).await?;
+            page.data = P::load(
+                &page.state,
+                &PageContext::new(exchange, &app.routes, P::template(), stored.key.instance),
+            )
+            .await?;
         }
         crate::configure::forget();
         now = crate::hooks::present(P::build(page).as_ref(), page, true)?;
@@ -2505,8 +2548,12 @@ async fn presences<P: DataPage>(
     let mut calls = Vec::new();
     rows_changed.remove(root.as_ref(), page, exchange.ajax, &mut calls)?;
     if changed.removes() || rows_changed.removes() {
-        let (state, ..) = open::<P>(app, route, &stored.state)?;
-        let old = load::<P>(state, &PageContext::new(exchange, &app.routes, P::template())).await?;
+        let state = opened_again::<P>(app, route, exchange, stored).await?;
+        let old = load::<P>(
+            state,
+            &PageContext::new(exchange, &app.routes, P::template(), stored.key.instance),
+        )
+        .await?;
         let old_root = P::build(&old);
         changed.remove(old_root.as_ref(), &old, exchange.ajax, &mut calls)?;
         rows_changed.remove(old_root.as_ref(), &old, exchange.ajax, &mut calls)?;
@@ -2624,6 +2671,38 @@ pub(super) fn open<P: DataPage>(app: &Inner, route: &Route, bytes: &[u8]) -> Res
         );
     }
     opened.map_err(|unsealed| unsealed.error(route.pattern()))
+}
+
+/// As [`open`], the page of the request's `stored` version; that of a page without a session with the state `init` made,
+/// what Serde skips in it included (#1864), the first time.
+fn opened<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    stored: &StoredState,
+) -> Result<Opened<P::State>> {
+    let mut opened = open::<P>(app, route, &stored.state)?;
+    if let Some(state) = exchange.take_remade() {
+        opened.0 = state;
+    }
+    Ok(opened)
+}
+
+/// The state of the request's `stored` version, once [`opened`] gave it to the event; that of a page without a session
+/// made by `init` once more, as what Serde skips in it is kept nowhere (#1864).
+pub(super) async fn opened_again<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    stored: &StoredState,
+) -> Result<P::State> {
+    match exchange.remade_params::<P>(route)? {
+        Some(params) => {
+            let cx = PageContext::new(exchange, &app.routes, P::template(), stored.key.instance);
+            P::init(params, &cx).await
+        }
+        None => Ok(open::<P>(app, route, &stored.state)?.0),
+    }
 }
 
 /// Why a version of a page's state did not open (#233).
@@ -2981,7 +3060,7 @@ async fn begun<P: DataPage>(
     tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
         listener.render_started(info, Rendered::Page);
     });
-    let cx = PageContext::new(exchange, &app.routes, P::template());
+    let cx = PageContext::new(exchange, &app.routes, P::template(), at.0);
     built::<P>(page, &cx, Focus::Page).await
 }
 
@@ -3104,7 +3183,7 @@ fn draw<P: DataPage>(
     mark: &Mark,
 ) -> Result<Response<Body>> {
     let kept = urls.kept();
-    let context = PageContext::new(exchange, &app.routes, P::template());
+    let context = PageContext::new(exchange, &app.routes, P::template(), at.0);
     let panels = Panels::of_page(root.as_ref(), page, (context.locale().clone(), context.style()));
     let recording = inspecting(app, exchange);
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, urls.events())
@@ -3117,7 +3196,7 @@ fn draw<P: DataPage>(
         .with_component_listeners(&app.component_listeners, app.forward_panics)
         .with_feedback(feedback)
         .with_panels(&panels)
-        .with_page(PageContext::new(exchange, &app.routes, P::template()))
+        .with_page(PageContext::new(exchange, &app.routes, P::template(), at.0))
         .with_nonce(exchange.nonce())
         .with_head_places()
         .whole_page();
@@ -3182,6 +3261,7 @@ fn draw<P: DataPage>(
     if app.noscript_notice {
         html = noscript::with_notice(html, &noscript::notice(&exchange.texts, &exchange.language));
     }
+    exchange.session.lock().renders();
     inspect::<P>(exchange, &page.state, recording.as_ref());
     // The development aids (#184), never in production.
     let debug = app.debug.map(|aids| {

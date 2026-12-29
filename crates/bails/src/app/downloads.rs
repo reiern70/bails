@@ -164,6 +164,7 @@ impl Inner {
             resource: true,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            remade: std::sync::Mutex::new(None),
             restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
@@ -171,6 +172,7 @@ impl Inner {
             started: None,
             prefix: None,
             base_path: self.base.clone(),
+            asked_at: None,
         };
         // The current request (#187), which reads as the resource's once its URL is known.
         let scope = Scope::new(Arc::clone(self), exchange, None);
@@ -381,6 +383,7 @@ impl Inner {
             resource: exchange.resource,
             instance: Some(instance),
             unsaved: std::sync::Mutex::new(None),
+            remade: std::sync::Mutex::new(None),
             restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
@@ -388,6 +391,7 @@ impl Inner {
             started: None,
             prefix: url_language.map(prefix::UrlPrefix::new),
             base_path: self.base.clone(),
+            asked_at: None,
         };
         let scope = Scope::new(Arc::clone(self), redispatched, answering);
         let answered = async {

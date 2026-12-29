@@ -26,6 +26,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `WebApplication.init()`, `mountPage`, `mountResource` | `App::builder().mount::<P>(…)`, `.mount_resource::<R>(…)`, served by Axum |
 | The servlet context's path and the filter's `filterMappingUrlPattern`, `getContextPath()`, `getFilterPath()` | `AppBuilder::base_path("/shop")`, from the configuration; every URL Bails writes begins with it (#199) |
 | `getHomePage()`, `setResponsePage(getHomePage())` | `AppBuilder::home::<P>()`, or the page mounted at `/`; `cx.redirect_home()` (#184) |
+| A `getHomePage()` that depends on the user, an `IPageProvider` of one's own | `AppBuilder::mount_provider::<Home>("/")`, a `PageProvider` that chooses the page at each request (#1811) |
 | `RuntimeConfigurationType.DEVELOPMENT` and its warning in the log | `Mode::Development`, which answers only the machines near it (#272) |
 | Markup and `.properties` read again in development, `ResourceSettings.setResourcePollFrequency` | Templates and texts read again in `Mode::Development`, `AppBuilder::poll_interval` (#255) |
 | `DebugSettings.setAjaxDebugModeEnabled`, the Ajax debug window; `DebugBar` of `wicket-devutils` | `AppBuilder::client_log`, the calls in the browser's console; `AppBuilder::debug_bar`; in `Mode::Development` only (#184) |
@@ -75,7 +76,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset`, `asset!("panel.css")` next to the code (#255) |
 | `getHeaderContributorListeners()`, `setHeaderResponseDecorator` | `AppBuilder::head`, `AppBuilder::head_decorator` |
 | `getResourceBundles()`, `ResourceBundleReference` | `AppBuilder::bundle` with a `Bundle`, `AppBuilder::bundling` |
-| `IResource`, `AbstractAjaxBehavior` callbacks | `Resource`, `ComponentExt::with_resource` |
+| `IResource`, `AbstractAjaxBehavior` callbacks | `Resource`, `ComponentExt::with_resource`, `with_resource_async` for one that waits (#1860) |
 | `AjaxDownloadBehavior` | `EventContext::download` with a `Download`, `ComponentExt::on_downloaded`, `on_download_failed` |
 | `ListView`, `RepeatingView` | `ListView` (rows by key), `RepeatingView` |
 | `DataTable`, `SortableDataProvider`, `FilterToolbar` | `bails::table::DataTable`, `DataProvider`, `Toolbar::Filters` |
@@ -132,6 +133,35 @@ at `/`, or the one `AppBuilder::home::<P>()` names, with its default parameters 
 handler sends the browser there with `cx.redirect_home()`, as a sign-in does with nowhere to go back to, and so does
 a page's `init` (#296), and a component links to it with `cx.home_url()`. An application with neither has no home page,
 and the error pages no such link.
+
+`getHomePage()` runs for each request, so it may give each user another page. In Bails a `PageProvider` does (#1811),
+mounted at `/` or at any other path with `AppBuilder::mount_provider`: its `page` reads the session, or anything else of
+the request, and gives a mounted page with its parameters, which answers there without a redirect.
+
+```rust
+struct Home;
+
+impl PageProvider for Home {
+    type Params = ();
+
+    async fn page(_params: (), cx: &PageContext<'_>) -> Result<ProvidedPage> {
+        Ok(match cx.session::<User>()?.role {
+            Role::Admin => ProvidedPage::of::<AdminHome>(()),
+            Role::Seller => ProvidedPage::of::<SalesHome>(()),
+            Role::Guest => ProvidedPage::of::<Welcome>(()),
+        })
+    }
+}
+
+let app = App::builder()
+    .mount_provider::<Home>("/")
+    .mount::<AdminHome>("/admin")
+    // …
+```
+
+The page is asked its access, its HTTPS and its policy as at its own path, and its events and versions are of its own
+URL: the address bar shows `/` until the page's first new version, `/admin?s=…`. The provider is asked again whenever
+the browser comes back to `/`, by a reload or after the user signs in.
 
 `Mode::Development` is Wicket's development mode: the `bails:` attributes stay in the HTML, each component's element
 gets its path, and error pages show details. `Mode::Production`, the default, strips them. See [Development
@@ -269,6 +299,23 @@ its directory, symbolic links resolved, and up to 4 MiB. Texts added to the buil
 `include_str!`, are compiled in and never change. In any mode, `App::reload_texts` reads the texts again on demand,
 with the same rule, and answers why when it does not take them, as clearing Wicket's localizer and properties caches
 would read the `.properties` again.
+
+A page where an administrator edits the texts has what it needs (#1870). `Texts::entries` lists each text with its
+language, its template, its key, its pattern and the arguments it takes, those of `form_texts` and `widget_texts` among
+them. An `AsyncTextSource` reads what they changed from a database, a row each, and its `overrides` puts the changes over
+the application's own texts, one text at a time. The handler that saved a change has the texts read again, and shows why
+when they are refused:
+
+```rust
+let texts = cx.extension::<SharedTexts>().cloned();
+if let Some(texts) = texts
+    && let Err(error) = texts.reload().await
+{
+    cx.error(error.to_string());
+}
+```
+
+Each server of a cluster reads its own texts again.
 
 Wicket's pages show a change at the next reload by hand. `AppBuilder::live_reload(true)` has Bails' pages reload by
 themselves in development: each subscribes, in its `<html>`, to the application's own topic, and its connection to
@@ -1977,6 +2024,10 @@ thanks = Thank you for writing, { $name }!
 
 From [`examples/guestbook/texts/en/guestbook.ftl`](../examples/guestbook/texts/en/guestbook.ftl).
 
+As in Wicket, the page's texts, and its layout's, go before those of a panel in it, so a page can word a panel's text its
+own way: `polls-title` for the `title` of the panel `polls`. A plain `title` of the page or the layout goes before it
+too, which is seldom meant: development logs it (#1869). Give the panel a key that no page uses for its own.
+
 `<wicket:message key="title"/>` is `<bails:message key="title">Guestbook</bails:message>`, whose content only
 previews the template. A tag's `wicket:message="placeholder:search.hint,title:search.title"` is
 `bails:message-placeholder="search-hint" bails:message-title="search-title"`, one attribute each (#242): on a plain
@@ -2016,8 +2067,11 @@ at each render in the page's language: a label of it follows `set_language`, by 
 URL; a plain string goes into any attribute, as an `AttributeModifier`'s does. A missing text fails the render, as a
 missing resource throws in Wicket, and `Texts::check` cannot know the keys the code names: render such pages in each
 language in a test. A handler that keeps a `Text` in the state, rather than the text it read, keeps no language: the
-page shows it in its own. Fluent's plurals and selectors, in the texts themselves, replace `ChoiceFormat`.
-`Texts::check`, in a test, finds the keys one language has and another lacks. The texts of a directory are read again in
+page shows it in its own. What somebody else reads, as an email, takes its reader's language, not that of the request
+that causes it: `Texts::text_in(&language, key, &args)`, of `cx.texts()` in a handler and of `app.texts()` in a task, as
+`Localizer.getString` with a locale (#1868). Fluent's plurals and selectors, in the texts themselves, replace `ChoiceFormat`.
+`Texts::check`, in a test, finds the keys one language has and another lacks, and the arguments a text takes in one
+language and not in another (#1871). The texts of a directory are read again in
 development when a file changes, and in any mode with `App::reload_texts` ([above](#development-mode)). Where a Wicket
 page writes `<html lang>` itself, from `getLocale()`, Bails writes it on a page whose `<html>` has none: the request's
 language, and `dir="rtl"` for one written right to left (#252). How a `.properties` file becomes a `.ftl` one is in
@@ -2298,6 +2352,7 @@ says how Bails names them, and how inheritance maps to Rust.
 | `IValidator<T>`, `IFormValidator` | `Validator<T>`; a form's validator is a `Validator<S>` of the state, given to `Form::validator` |
 | `IFormSubmitter` | `Submitter<S>` |
 | `IResource` | `Resource`, mounted by its type |
+| `IPageProvider` | `PageProvider`, mounted by its type, which gives a mounted page and its parameters (#1811) |
 | `IRequestCycleListener` | `RequestListener`, every method with a default |
 | `IExceptionMapper` | No trait: `RequestListener::map_failure` |
 | `ISessionListener` | `SessionListener`, every method with a default |
@@ -2326,7 +2381,7 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
 | Wicket | Bails |
 |---|---|
 | **Application settings** | |
-| `getHomePage()` | `AppBuilder::home::<P>()`, or the page mounted at `/` (#184) |
+| `getHomePage()` | `AppBuilder::home::<P>()`, or the page mounted at `/` (#184); a `PageProvider` at `/` for one that depends on the request (#1811) |
 | `setAccessDeniedPage`, `setInternalErrorPage`, `setPageExpiredErrorPage` | `AppBuilder::error_pages` with an `ErrorPages`; `DefaultErrorPages` by default |
 | `setDefaultMaximumUploadSize` | `AppBuilder::body_limit`, `file_limit`, `file_count_limit`, `upload_dir` |
 | `setUploadProgressUpdatesEnabled` | The `UploadProgress` component, which needs no setting |
@@ -2378,6 +2433,7 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
 | **Request mappers** | |
 | `HttpsConfig`, `HttpsMapper` | `AppBuilder::https(Https::host("example.com"))`, `.require_https::<P>()`, `Https::everywhere()` (#184) |
 | A mapper of one's own after the mounted ones | `AppBuilder::fallback(…)` (#184) |
+| A mapper of one's own that chooses the page of a path | `AppBuilder::mount_provider::<P>(path)`, a `PageProvider` (#1811) |
 | The locale in the first segment, as `LocaleFirstMapper` | `AppBuilder::language_prefix(true)` (#184) |
 | **CSP and WebSocket settings** | |
 | `getCspSettings()` | `AppBuilder::security_headers` with a `Csp` (#183) |
@@ -2430,7 +2486,7 @@ What the sections above do not name, in short; each name's API documentation has
 | `setDefaultFormProcessing(false)` | `Button::keep_input`, or `take_input(path)` for one field; `cx.input` and `cx.clear_input` in its handler (#1383) |
 | `Button` beside an `AjaxButton` | `Button::posts_page` (#471) |
 | `FeedbackPanel.setMaxMessages`, a sorting comparator | `FeedbackPanel::max_messages`, `ordered_by`, `errors_first` (#1161) |
-| `Session.info` shown after a redirect | `cx.message_on_next_page(level, text)`, shown by the next page's `FeedbackPanel` (#278) |
+| `Session.info` shown after a redirect | `cx.message_on_next_page(level, text)`, shown by the next page's `FeedbackPanel` (#278); any value with `cx.leave_for_next_page(key, value)`, which that page's `load` or a component reads with `left_for_next_page(key)` (#1861) |
 
 ### Ajax
 
@@ -2456,7 +2512,7 @@ What the sections above do not name, in short; each name's API documentation has
 | `setStatus`, `setHeader` of the `WebResponse` | `PageContext::set_status`, `set_header` (#1122) |
 | `setInternalErrorPage`, `setAccessDeniedPage` with a page | `AppBuilder::error_page::<P>(kind, params)` (#1029) |
 | `ComponentRenderer.renderPage`, for a mail | `App::document(&language)` (#1124) |
-| `Localizer` with a locale, outside a request | `App::texts` (#1134), or `App::document` |
+| `Localizer` with a locale, outside a request | `app.texts().text_in(&language, key, &args)` (#1868), or `App::document` |
 
 ### Sessions, sign-in and push
 
@@ -2475,7 +2531,7 @@ What the sections above do not name, in short; each name's API documentation has
 | `Image` with `srcset` | `SrcSet` and `UrlOf` as an attribute's value (#1125) |
 | `MetaDataHeaderItem.forLinkTag` | The head's links of each `LinkRel`, with `hreflang` (#1137) |
 | `JavaScriptContentHeaderItem` of a data block | `HeadItem::json`, for JSON-LD and the like (#1386) |
-| `IStringResourceLoader` | The trait `TextSource`, read again with `App::reload_texts` (#246) |
+| `IStringResourceLoader` | The traits `TextSource`, read again with `App::reload_texts` (#246), and `AsyncTextSource`, with `SharedTexts::reload` (#1870) |
 | CSP `blocking()` and `reporting()` together, embedder policy | `SecurityHeaders::csp_report_only`, `embedder_policy` (#1131, #1132) |
 | A CSP of one page | `Page::policy`, a `PagePolicy` (#1592) |
 | `XForwardedRequestWrapperFactory` | `Https::behind_proxy`, and `ClientAddress` for the browser's address (#1130) |

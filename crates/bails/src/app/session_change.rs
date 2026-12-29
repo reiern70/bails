@@ -115,6 +115,7 @@ impl App {
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            remade: std::sync::Mutex::new(None),
             restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
@@ -122,6 +123,7 @@ impl App {
             started: None,
             prefix: None,
             base_path: inner.base.clone(),
+            asked_at: None,
         };
         let scope = Scope::new(Arc::clone(inner), exchange, None);
         let changed = async {
