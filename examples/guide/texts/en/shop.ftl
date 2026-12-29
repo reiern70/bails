@@ -10,3 +10,4 @@ products-edit-form-fields-price-label = Price
 products-edit-form-fields-category-label = Category
 products-edit-form-fields-added-label = Date added
 toy-too-expensive = A toy costs at most { $max }.
+last-product = A shop sells one product at least.

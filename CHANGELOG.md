@@ -115,6 +115,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **Bails Widgets**: a button among the fields of a `Crud`'s form that keeps the input or skips its checks, as an «Add a
   line», runs its handler on the record and leaves the dialog open (#1836); the panel saved the record, and closed. Enter
   in a field saves, though such a button comes before «Save».
+- A rule of the application's own refuses to save or to delete a record with its reason, which the `Crud` shows in place
+  of its own text (#1835): `Refusal::because(Text::new("last-product"))` in a provider's `Saved::Refused` or
+  `Written::Refused`, or as the error of an `after_save` or a `before_delete` of `SqlCrud`. To do: `Written::Refused` holds
+  a `Refusal` now, so match `Written::Refused(_)` and give `Written::Refused(Refusal::default())`; a `Refusal` written
+  with its fields takes `reason: None`; `Written` is no longer `Copy`, nor are it, `Saved` and `Refusal` `Eq` and `Hash`.
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
   depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and

@@ -164,6 +164,7 @@
 //! fields the refusal names, or above the form when it has none of them ([`Saved::Refused`]). «Delete» asks first, in a
 //! dialog of its own; the record is deleted at the version it was read at ([`Written`]): one gone since gets the warning
 //! above, and one the storage refuses to delete keeps the dialog open, which says so.
+//! A refusal with a [reason](bails::data::Refusal::because) says that, in place of the panel's text.
 //!
 //! Every [`CrudProvider`] keeps to the records the user may see ([scope](CrudProvider#scope)): the panel shows,
 //! reads, saves and deletes only those, as its records give them.
@@ -2059,7 +2060,7 @@ where
                 close_edit(self.crud_mut(state)?, cx, crud);
                 return gone(cx, crud);
             }
-            Saved::Stale => return not_saved(cx, crud, CHANGED, &[]),
+            Saved::Stale => return not_saved(cx, crud, Text::new(CHANGED), &[]),
             Saved::Refused(refusal) => {
                 let key = match refusal.constraint {
                     Some(Constraint::Unique) => REFUSED_UNIQUE,
@@ -2070,9 +2071,10 @@ where
                 };
                 let shown = refusal.fields.iter().map(String::as_str);
                 let shown: Vec<&str> = shown.filter(|id| shows(&editing.draft, id)).collect();
-                return not_saved(cx, crud, key, &shown);
+                let text = refusal.reason.unwrap_or_else(|| Text::new(key));
+                return not_saved(cx, crud, text, &shown);
             }
-            Saved::Taken => return not_saved(cx, crud, TAKEN, &self.key_fields),
+            Saved::Taken => return not_saved(cx, crud, Text::new(TAKEN), &self.key_fields),
         };
         close_edit(self.crud_mut(state)?, cx, crud);
         let done = if editing.key.is_none() { ADDED } else { SAVED };
@@ -2104,10 +2106,10 @@ where
             }
             None => Written::Gone,
         };
-        if written == Written::Refused {
+        if let Written::Refused(refusal) = written {
             self.crud_mut(state)?.deleting = Some(deleting);
             let form = path_below(crud, &[DELETE, "confirm"]);
-            let text = cx.text(DELETE_REFUSED)?;
+            let text = refusal.reason.unwrap_or_else(|| Text::new(DELETE_REFUSED));
             cx.message_for(form.clone(), Level::Error, text);
             cx.add_path(form.as_str());
             return Ok(());
@@ -2120,7 +2122,7 @@ where
                 (Level::Success, text)
             }
             Written::Changed => (Level::Warning, cx.text(DELETE_CHANGED)?),
-            Written::Gone | Written::Refused => (Level::Warning, cx.text(GONE)?),
+            Written::Gone | Written::Refused(_) => (Level::Warning, cx.text(GONE)?),
         };
         say(cx, crud, level, text);
         refresh(cx, crud, self.shows_groups_in(state));
@@ -3278,10 +3280,9 @@ impl<'a, T: Send + Sync, R: Send + Sync + 'static, F: 'static> OnDraft<'a, T, R,
     }
 }
 
-/// Keeps the dialog that edits open with the text `key`, on the form's `fields`, or above the form without any.
-fn not_saved(cx: &mut EventContext<'_>, crud: &ComponentPath, key: &'static str, fields: &[&str]) -> Result<()> {
+/// Keeps the dialog that edits open with `text`, on the form's `fields`, or above the form without any.
+fn not_saved(cx: &mut EventContext<'_>, crud: &ComponentPath, text: Text, fields: &[&str]) -> Result<()> {
     let form = path_below(crud, &[EDIT, EDIT_FORM]);
-    let text = cx.text(key)?;
     if fields.is_empty() {
         cx.message_for(form.clone(), Level::Error, text.clone());
     }

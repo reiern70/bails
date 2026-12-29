@@ -432,6 +432,27 @@ When another user saved the record since the dialog opened it, the update change
 says that someone else changed it, so it was not saved. A delete is at the version read too. A record deleted since
 closes the dialog with a warning that it is no longer in the list.
 
+A rule of the application's own refuses a save or a delete with its reason, a text of the page, which the dialog
+shows: `Saved::Refused` and `Written::Refused` of a `CrudProvider` hold a `Refusal`, and a hook of `SqlCrud` gives one as
+its error, which leaves nothing written:
+
+```rust
+use bails::Text;
+use bails::data::Refusal;
+
+pub fn keeps_the_last(products: Products) -> Products {
+    products.before_delete(|connection, _id, _cx| {
+        Box::pin(async move {
+            let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM product");
+            if count.fetch_one(connection).await.or_failed()? == 1 {
+                return Err(Refusal::because(Text::new("last-product")).into());
+            }
+            Ok(())
+        })
+    })
+}
+```
+
 ## What the panel announces
 
 Once it wrote a record, the panel announces it to the whole page (#185): a `Changed` of the records' type, `Added` or
@@ -489,6 +510,7 @@ products-edit-form-fields-price-label = Price
 products-edit-form-fields-category-label = Category
 products-edit-form-fields-added-label = Date added
 toy-too-expensive = A toy costs at most { $max }.
+last-product = A shop sells one product at least.
 ```
 
 and the application takes them with those of the forms and of the widgets, in each of its languages:

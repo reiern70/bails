@@ -9,7 +9,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use super::DataProvider;
-use crate::{Keyed, PageContext, Result};
+use crate::{Error, ErrorKind, Keyed, PageContext, Result, Text};
 
 /// A record with an id of its own, such as a database's key: `None` until it is saved for the first time.
 ///
@@ -89,18 +89,50 @@ pub enum Constraint {
     Required,
 }
 
-/// Why the storage refused a record ([`Saved::Refused`]), as far as the provider knows: nothing by default. It holds no
-/// text of the storage, which may tell the values of records the user may not see.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+/// Why the storage refused to save a record ([`Saved::Refused`]) or to delete it ([`Written::Refused`]), as far as the
+/// provider knows: nothing by default. It holds no text of the storage, which may tell the values of records the user
+/// may not see.
+///
+/// A rule of the application's own says why with a text of its bundles, which the CRUD panel shows in place of its own:
+/// `Written::Refused(Refusal::because(Text::new("user-is-yourself")))`. A hook of `bails-sqlx`'s `SqlCrud` refuses
+/// what it runs for with the same as its error, `Err(Refusal::because(…).into())`.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Refusal {
     /// The kind of constraint the record breaks, or `None` for another reason or one not known.
     pub constraint: Option<Constraint>,
     /// The fields of the record it is about, named as in the form that edits it; empty when they are not known.
     pub fields: Vec<String>,
+    /// What the user is told, a text of the application's.
+    pub reason: Option<Text>,
+}
+
+impl Refusal {
+    /// A refusal the user is told `reason` of.
+    pub fn because(reason: Text) -> Self {
+        Self {
+            reason: Some(reason),
+            ..Self::default()
+        }
+    }
+}
+
+impl Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the application refused what was asked of a record")
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// A [`BadRequest`](ErrorKind::BadRequest) error whose cause is the refusal.
+impl From<Refusal> for Error {
+    fn from(refusal: Refusal) -> Self {
+        Self::new(ErrorKind::BadRequest, refusal.to_string()).with_source(refusal)
+    }
 }
 
 /// What came of a [`CrudProvider::save`].
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq)]
 #[must_use = "a save that was refused wrote nothing, and the user is told"]
 pub enum Saved<I> {
     /// The record was new and is inserted, with this id, which the provider chose.
@@ -117,7 +149,7 @@ pub enum Saved<I> {
 }
 
 /// What came of a [`CrudProvider::delete`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq)]
 #[must_use = "a delete that was refused deleted nothing, and the user is told"]
 pub enum Written {
     /// The record was deleted.
@@ -127,8 +159,9 @@ pub enum Written {
     /// Nothing was deleted: there is no record with the id, as one deleted since, or the user may not see it. The
     /// two are one answer, so that it tells nothing of the records the user may not see.
     Gone,
-    /// Nothing was deleted: the storage refused it, as a database where another record still refers to this one.
-    Refused,
+    /// Nothing was deleted: the storage refused it, as a database where another record still refers to this one, or a
+    /// rule of the application's, whose [reason](Refusal::because) the user is told.
+    Refused(Refusal),
 }
 
 /// The storage of one kind of [`Identifiable`] records that a screen lists, searches, creates, edits and deletes, such
