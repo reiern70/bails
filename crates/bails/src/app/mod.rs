@@ -245,7 +245,7 @@ use crate::lifecycle::{
     PageListener, RequestListener, Resolved, SessionListener, Tracked, Unmatched, UrlListener,
 };
 use crate::listener::AjaxRequestListener;
-use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
+use crate::push::{MemoryPushBus, PUSH_PATH, Push, PushBus, Pushed, Pusher};
 use crate::request_body;
 use crate::session::{
     Answered, RequestSession, SESSION_FORMAT, SESSION_PATH, SessionCell, SessionCookies, SessionType, SessionTypes,
@@ -4438,9 +4438,9 @@ impl Inner {
     }
 
     /// Sends what a handler pushed, once its event is handled (#13).
-    pub(crate) fn push_all(&self, pushes: Vec<(Audience, Push)>) {
-        for (to, push) in pushes {
-            self.pusher.send(to, push);
+    pub(crate) fn push_all(&self, pushes: Vec<Pushed>) {
+        for pushed in pushes {
+            self.pusher.publish(pushed);
         }
     }
 

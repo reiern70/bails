@@ -102,6 +102,7 @@ impl Entry {
             to: Audience::Page(PageKey::new(String::new())),
             push,
             reconnect: false,
+            but: None,
         }))
     }
 
@@ -211,6 +212,8 @@ struct Logged {
     count: u64,
     id: String,
     to: Audience,
+    /// The page of `to` it was not for (#1879).
+    but: Option<PageKey>,
     /// The push, while the hub keeps it whole.
     entry: Option<Arc<Entry>>,
 }
@@ -357,6 +360,7 @@ impl Hub {
             count: state.count,
             id: entry.pushed.id.clone(),
             to: entry.pushed.to.clone(),
+            but: entry.pushed.but.clone(),
             entry: (self.replay > 0).then(|| Arc::clone(&entry)),
         };
         state.log.push_back(logged);
@@ -369,7 +373,7 @@ impl Hub {
         }
         let mut gone = Vec::new();
         for (id, held) in state.connections.of(&entry.pushed.to) {
-            if !held.mailbox.put(Arc::clone(&entry)) {
+            if entry.pushed.but.as_ref() != Some(&held.subscriber.page) && !held.mailbox.put(Arc::clone(&entry)) {
                 gone.push(id);
             }
         }
@@ -474,7 +478,7 @@ impl Hub {
         let mut missed = Vec::new();
         let skip = usize::try_from(from + 1 - first).unwrap_or(usize::MAX);
         for logged in state.log.iter().skip(skip) {
-            if subscriber.wants(&logged.to) {
+            if subscriber.wants(&logged.to) && logged.but.as_ref() != Some(&subscriber.page) {
                 match &logged.entry {
                     Some(entry) => missed.push(Arc::clone(entry)),
                     None => return CatchUp::Lost,

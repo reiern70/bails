@@ -23,7 +23,7 @@ use crate::form::{Brought, EventMessages, MessagesOf};
 use crate::form::{Feedback, FileSink, Level, Message, MessageText, UploadedFiles, ValidationError};
 use crate::given::{self, Gifts};
 use crate::handle::{Address, Handle, Named};
-use crate::push::{Audience, PageKey, Push};
+use crate::push::{Audience, PageKey, Push, Pushed};
 use crate::session::SessionCell;
 use crate::socket::SOCKET_HEADER;
 use crate::text::Scope;
@@ -408,7 +408,7 @@ pub struct EventContext<'r> {
     /// Whether the page said its socket is open (#1118): another server may hold it.
     said_socket: bool,
     /// What the handler pushed, which goes once the event is handled (#13).
-    pushes: Vec<(Audience, Push)>,
+    pushes: Vec<Pushed>,
     /// The download the handler ordered (#179).
     download: Option<Ordered>,
     /// What the handler and the listeners announced, which the listeners hear once the handler is done (#185).
@@ -2138,7 +2138,8 @@ impl<'r> EventContext<'r> {
     /// Pushes `push` to the pages of `to` that have a connection open, on every server, once the event is handled (#13):
     /// a [`TopicOf`](crate::push::TopicOf) or a [`Topic`](crate::push::Topic), a [`SessionKey`](crate::SessionKey), such as this
     /// session's, [`PageContext::session_key`], or a [`PageKey`], such as this page's, [`page_key`](Self::page_key).
-    /// Pushes to this page reach it too, besides the answer to this event. A handler whose form refused its input
+    /// Pushes to this page reach it too, besides the answer to this event, but those of
+    /// [`push_to_others`](Self::push_to_others). A handler whose form refused its input
     /// pushes nothing, and neither does one that fails.
     ///
     /// ```
@@ -2157,7 +2158,29 @@ impl<'r> EventContext<'r> {
     /// # }
     /// ```
     pub fn push(&mut self, to: impl Into<Audience>, push: Push) {
-        self.pushes.push((to.into(), push));
+        self.pushes.push(Pushed::new(to.into(), push));
+    }
+
+    /// Pushes `push` as [`push`](Self::push) does, but not to the page the event is sent to (#1879), which shows already
+    /// what it did, or is about to go to another.
+    ///
+    /// ```
+    /// # use bails::EventContext;
+    /// # use bails::push::{Push, TopicOf};
+    /// const ROOM: TopicOf<()> = TopicOf::new("room");
+    ///
+    /// # fn left(cx: &mut EventContext<'_>) -> bails::Result<()> {
+    /// cx.push_to_others(ROOM, Push::new().fire_of(ROOM, &())?);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the context is not of an event sent to a page, as in a test that makes one of its own.
+    pub fn push_to_others(&mut self, to: impl Into<Audience>, push: Push) {
+        let pushed = Pushed::new(to.into(), push).but(self.page_key());
+        self.pushes.push(pushed);
     }
 
     /// Announces `payload` to the whole page (#185): the application's listeners, then every component of the page
@@ -2430,7 +2453,7 @@ impl<'r> EventContext<'r> {
     }
 
     /// What the handler pushed, which goes once the event is handled (#13).
-    pub(crate) fn take_pushes(&mut self) -> Vec<(Audience, Push)> {
+    pub(crate) fn take_pushes(&mut self) -> Vec<Pushed> {
         std::mem::take(&mut self.pushes)
     }
 
