@@ -636,6 +636,10 @@ pub struct Pushed {
     /// The page of `to` it does not go to (#1879), as the one that sent it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) but: Option<PageKey>,
+    /// Whether it says that the browser left the page it goes to (#1881), for the connection listeners of the server the
+    /// page was connected to; it is never sent to a page.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) left: bool,
 }
 
 impl Pushed {
@@ -647,6 +651,7 @@ impl Pushed {
             push,
             reconnect: false,
             but: None,
+            left: false,
         }
     }
 
@@ -663,6 +668,14 @@ impl Pushed {
         Self {
             reconnect: true,
             ..Self::new(to, Push::new())
+        }
+    }
+
+    /// What says that the browser left `page` (#1881).
+    pub(crate) fn left(page: PageKey) -> Self {
+        Self {
+            left: true,
+            ..Self::new(page.into(), Push::new())
         }
     }
 

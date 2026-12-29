@@ -471,11 +471,12 @@
 //! - [`ended`](ConnectionListener::ended), once for each `opened`, with its [`ConnectionEnd`].
 //!
 //! They hear pages, not single connections. One that breaks and comes back within the application's
-//! [`push_grace`](crate::AppBuilder::push_grace), 15 seconds by default, is not told of at all, nor is a reload of the
-//! page's stored version. So a page that is closed is told gone once that time is up, and a page the server knows will
-//! not come back at once. The server finds a connection that broke without a word, as of a computer that lost its
-//! network, when a heartbeat fails, so within about the [`push_heartbeat`](crate::AppBuilder::push_heartbeat) more. A
-//! login renews the session and its key, so its pages are heard anew under the new one, and end under the old one.
+//! [`push_grace`](crate::AppBuilder::push_grace), 15 seconds by default, is not told of at all. A page the browser
+//! left, for another or as it was closed, says so as it goes (#1881), and has 2 seconds to come back, so a reload of the
+//! page's stored version is not told of either; one the server knows will not come back is told gone at once. The server
+//! finds a connection that broke without a word, as of a computer that lost its network, when a heartbeat fails, so
+//! within about the [`push_heartbeat`](crate::AppBuilder::push_heartbeat) more. A login renews the
+//! session and its key, so its pages are heard anew under the new one, and end under the old one.
 //!
 //! The time is watched by the task the server's adapter runs ([`App::sweeping`]); an application served otherwise calls
 //! [`App::sweep_connections`]. The listeners hear a page's changes in order, one at a time. A panic in one is caught and
@@ -1288,7 +1289,8 @@ pub trait ConnectionListener: Send + Sync + 'static {
 #[non_exhaustive]
 pub enum ConnectionEnd {
     /// The browser closed the page or went to another, or its connection broke, and it did not connect again within the
-    /// application's [`push_grace`](crate::AppBuilder::push_grace): the server cannot tell which.
+    /// application's [`push_grace`](crate::AppBuilder::push_grace), or within 2 seconds where the browser said that it left
+    /// the page.
     Left,
     /// Its session ended, or a login gave it a new key, under which its pages connect again.
     SessionEnded,
