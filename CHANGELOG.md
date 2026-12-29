@@ -10,6 +10,13 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ## Not yet released
 
+### Security
+
+- **Security**: a `Crud` refuses «Edit» and «Delete» on a row that `row_actions` leaves them out of, or disables them on
+  (#1833). The row did not show them, but their event, sent by hand, still opened the dialog, and the record could be
+  changed or deleted. `permits` was always checked. To do: nothing, unless a record was protected by `row_actions` alone
+  in an application that runs 0.2.0 or older; check it there in the records' provider too.
+
 ### New, changed and corrected
 
 - **Bails Widgets**: a required `Dropdown` whose state's value is none of its choices, as `None` without `None` among

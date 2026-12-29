@@ -1807,6 +1807,14 @@ enum Act {
 }
 
 impl Act {
+    /// The name of the row's action.
+    fn action(self) -> &'static str {
+        match self {
+            Self::Edit => EDIT_ACTION,
+            Self::Delete => DELETE_ACTION,
+        }
+    }
+
     /// The write the action leads to.
     fn write(self) -> Write {
         match self {
@@ -1937,7 +1945,12 @@ where
         crud: &ComponentPath,
     ) -> Result<()> {
         // Only the key of a row of the page the state shows, as the page read them for this event.
-        let shown = (self.rows)(state).find(key).and_then(P::id_of);
+        let row = (self.rows)(state).find(key);
+        // What `row_actions` leaves out of the row or disables on it is refused as well, as the table does (#1833).
+        if row.is_some_and(|row| !self.table.allows(row, act.action())) {
+            return Err(not_permitted());
+        }
+        let shown = row.and_then(P::id_of);
         let Some(master) = self.master(state, cx).await? else {
             return gone(cx, crud);
         };
