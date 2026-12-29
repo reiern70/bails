@@ -1,6 +1,6 @@
 //! What writes numbers and dates without the feature `formats` (#244): plain, whatever the locale.
 
-use super::{DateOptions, Moment, NumberOptions, Value};
+use super::{DateOptions, Day, Moment, NumberOptions, Value};
 use crate::Language;
 
 /// `value` as it is: a decimal with its scale, a float as Rust writes it.
@@ -18,6 +18,12 @@ pub(super) fn moment(moment: &Moment, options: &DateOptions, _language: &Languag
         return Err("a date has no time: `timeStyle` and `hour12` go only with a date and a time".to_owned());
     }
     Ok(moment.iso().replacen('T', " ", 1))
+}
+
+/// The month of `day` as ISO 8601 writes it: `2026-12`.
+pub(super) fn month(day: &Day, _language: &Language) -> Result<String, String> {
+    let day = day.iso();
+    Ok(day.rsplit_once('-').map_or(day.as_str(), |(month, _)| month).to_owned())
 }
 
 /// Monday, ISO 8601's first day of the week.

@@ -22,6 +22,29 @@ const MESSAGES: Handle = Handle::new();
 #[template("templates/unshown.html")]
 struct GuestView;
 
+#[template("templates/unshown_bare.html")]
+struct BareView;
+
+/// A page without a feedback panel.
+struct BarePage;
+
+impl Page for BarePage {
+    type Params = ();
+    type State = ();
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<()> {
+        Ok(())
+    }
+
+    fn build(_: &()) -> Box<dyn Component<()>> {
+        Box::new(BareView {
+            on: Link::new(|_: &mut (), cx| {
+                cx.redirect::<GuestPage>(()).expect("the page is mounted");
+            }),
+        })
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Guest {
     name: String,
@@ -59,6 +82,10 @@ impl Page for GuestPage {
                 cx.message(Level::Error, "Refused.");
                 cx.add(&MESSAGES);
                 guest.added = true;
+            }),
+            away: Link::new(|_: &mut Guest, cx| {
+                cx.message_on_next_page(Level::Error, "Saved, secret.");
+                cx.redirect::<BarePage>(()).expect("the page is mounted");
             }),
             messages: FeedbackPanel::new().at_least(Level::Error).handle(MESSAGES),
         })
@@ -105,6 +132,13 @@ impl tracing::Subscriber for Warnings {
             let (_, about) = text.split_once("level=").expect("the level");
             self.0.lock().unwrap().push(about.to_owned());
         }
+        if let Some((_, about)) = text.split_once("the page shows no message left by") {
+            assert!(!about.contains("secret"));
+            self.0
+                .lock()
+                .unwrap()
+                .push(about.split_once("page=").expect("the page").1.to_owned());
+        }
     }
 
     fn enter(&self, _span: &span::Id) {}
@@ -122,6 +156,7 @@ async fn tester(mode: Mode) -> Tester {
         .mode(mode)
         .texts(texts)
         .mount::<GuestPage>("/guest")
+        .mount::<BarePage>("/bare")
         .build();
     let mut tester = Tester::new(app);
     tester.start::<GuestPage>(()).await;
@@ -160,6 +195,20 @@ async fn a_whole_page_is_too() {
 
     tester.click("tell").await;
     assert_eq!(warnings.take(), [r#"Info component=tell key="told""#]);
+}
+
+#[tokio::test]
+async fn a_page_that_leaves_a_message_for_the_next_page_kept_is_told_of() {
+    let warnings = Warnings::default();
+    let _guard = capture::set_default(warnings.clone());
+    let mut tester = tester(Mode::Development).await;
+
+    tester.click("away").await.assert_page::<BarePage>();
+    assert_eq!(warnings.take(), [r#""unshown::BarePage" kept=1"#]);
+
+    // The next page has the panel.
+    tester.click("on").await.assert_contains("Saved, secret.");
+    assert_eq!(warnings.take(), [""; 0]);
 }
 
 #[tokio::test]

@@ -400,7 +400,7 @@ pub(crate) use panel::{AroundParts, Reading};
 pub use rules::{Constrained, Constraint, FormRules, Rules};
 pub use sorted_choices::{LabelOrder, SortedByLabel, arranged};
 pub use text_choices::{ChoiceKey, TextChoices};
-pub(crate) use unshown::{Told, note_shown, warn_unshown};
+pub(crate) use unshown::{Told, note_shown, warn_kept, warn_unshown};
 pub use uploaded::UploadedFile;
 #[cfg(feature = "decimal")]
 pub use validate::Digits;

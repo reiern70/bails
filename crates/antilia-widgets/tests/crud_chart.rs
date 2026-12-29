@@ -322,3 +322,13 @@ async fn the_style_sheet_of_the_chart_is_served() {
     tester.get(&url).await;
     tester.assert_status(StatusCode::OK);
 }
+
+#[tokio::test]
+async fn the_axis_of_a_count_has_whole_numbers_alone() {
+    let mut tester = catalogue().await;
+    tester.click("items:views:chart").await;
+    assert_eq!(drawn(&tester), ["home: 2", "tool: 2", "art: 1"]);
+    tester.assert_not_contains(">0.5</text>");
+    tester.assert_not_contains(">1.5</text>");
+    tester.assert_contains(">1</text>");
+}

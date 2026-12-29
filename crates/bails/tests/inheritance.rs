@@ -60,12 +60,19 @@ impl Page for OrdersPage {
     type Params = ();
     type State = Orders;
 
-    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Orders> {
+    async fn init(_params: (), cx: &PageContext<'_>) -> Result<Orders> {
+        // The page's own texts, then its layouts' (#1867).
+        assert_eq!(cx.text("title")?, "Orders");
+        assert_eq!(cx.text("back")?, "Back to the shop");
         Ok(Orders {
             user: "Ana".into(),
             count: 2,
             said: None,
         })
+    }
+
+    fn template() -> Option<&'static Markup> {
+        Some(<OrdersView<Admin<Base<()>, ()>, (), (), (), ()> as Template>::markup())
     }
 
     fn build(_orders: &Orders) -> Box<dyn Component<Orders>> {

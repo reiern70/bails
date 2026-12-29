@@ -23,7 +23,7 @@ use crate::client_info::CLIENT_INFO_EVENT;
 use crate::component::{ChangeKind, child_ids_of, child_of, for_each_child_of, no_such_event};
 use crate::configure::Configure;
 use crate::form::{FeedbackPanel, FormPart, MessageText};
-use crate::format::{Date, DateTime, Number};
+use crate::format::{Date, DateTime, Month, Number};
 use crate::handle::{Address, Named};
 use crate::handler::{Awaited, EventHandler, KeepsClientInfo};
 use crate::hooks::{HookContext, Presence, Stage};
@@ -247,6 +247,13 @@ impl LabelValue for Number {
 
 /// A date written in the page's locale (#244).
 impl LabelValue for Date {
+    fn into_label(self, cx: &RenderContext<'_>) -> Result<String> {
+        self.format(cx.locale())
+    }
+}
+
+/// A month and its year written in the page's locale (#1872).
+impl LabelValue for Month {
     fn into_label(self, cx: &RenderContext<'_>) -> Result<String> {
         self.format(cx.locale())
     }
@@ -1083,6 +1090,13 @@ impl AttributeValue for Number {
 
 /// A date written in the page's locale (#244).
 impl AttributeValue for Date {
+    fn into_attribute(self, cx: &RenderContext<'_>) -> Result<Option<String>> {
+        self.format(cx.locale()).map(Some)
+    }
+}
+
+/// A month and its year written in the page's locale (#1872).
+impl AttributeValue for Month {
     fn into_attribute(self, cx: &RenderContext<'_>) -> Result<Option<String>> {
         self.format(cx.locale()).map(Some)
     }

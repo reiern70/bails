@@ -135,15 +135,23 @@ macro_rules! gregorian {
     };
 }
 
+/// ICU4X's date of `day`.
+fn day(day: &Day) -> Result<IcuDate<Gregorian>, Problem> {
+    IcuDate::try_new_gregorian(day.year, day.month, day.day).map_err(|error| format!("{}: {error}", day.iso()))
+}
+
+/// The month of `date` and its year, in words, written in `language`.
+pub(super) fn month(date: &Day, language: &Language) -> Result<String, Problem> {
+    let first = day(date)?;
+    gregorian!((&locale(language)).into(), YM::long(), &first)
+}
+
 /// `moment` written in `language` as `options` say.
 pub(super) fn moment(moment: &Moment, options: &DateOptions, language: &Language) -> Result<String, Problem> {
     let mut prefs: DateTimeFormatterPreferences = (&locale(language)).into();
     if let Some(hour12) = options.hour12 {
         prefs.hour_cycle = Some(if hour12 { HourCycle::H12 } else { HourCycle::H23 });
     }
-    let day = |day: &Day| {
-        IcuDate::try_new_gregorian(day.year, day.month, day.day).map_err(|error| format!("{}: {error}", day.iso()))
-    };
     let precision = |style: Option<TimeStyle>| match style {
         Some(TimeStyle::Medium) => TimePrecision::Second,
         Some(TimeStyle::Short) | None => TimePrecision::Minute,
