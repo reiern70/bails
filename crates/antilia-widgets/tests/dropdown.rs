@@ -232,6 +232,8 @@ fn app() -> App {
         .mount::<ContractPage>("/contract")
         .mount::<ContractNonePage>("/contract-none")
         .mount::<TripPage>("/trip")
+        .mount::<StayPage>("/stay")
+        .mount::<AnyStayPage>("/any-stay")
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
@@ -701,4 +703,89 @@ async fn the_label_of_the_choice_of_none_is_the_placeholder() {
         country.contains(r#"<span class="antilia-dropdown-text">Choose &lt;one&gt;</span>"#),
         "{country}"
     );
+}
+
+/// A page whose required drop-down has no choice of none.
+struct StayPage;
+
+impl Page for StayPage {
+    type Params = ();
+    type State = Trip;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Trip> {
+        Ok(Trip::default())
+    }
+
+    fn build(_trip: &Trip) -> Box<dyn Component<Trip>> {
+        Box::new(TripView {
+            form: Form::new(trip_view::Form {
+                country: Dropdown::new(lens!(Trip => country), |_: &Trip| {
+                    ["Norway", "Spain"].map(str::to_owned).to_vec()
+                })
+                .required(),
+            }),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_required_drop_down_without_a_choice_of_none_sends_none_until_one_is_chosen() {
+    let mut tester = Tester::new(app());
+    tester.start::<StayPage>(()).await;
+    let empty = r#"<option value="" selected=""></option><option value="Norway">Norway</option>"#;
+    let country = written(&tester, "form:country");
+    assert!(country.contains(empty), "{country}");
+    assert!(
+        country.contains(r#"<span class="antilia-dropdown-value antilia-dropdown-placeholder">Choose…</span>"#),
+        "{country}"
+    );
+
+    // As a browser sends it when nobody chose: it is refused, and still not chosen.
+    tester.form("form").submit().await;
+    let country = written(&tester, "form:country");
+    assert!(country.contains(r#"aria-invalid="true""#), "{country}");
+    assert!(country.contains(empty), "{country}");
+
+    tester.form("form").select("country", "Spain").submit().await;
+    let country = written(&tester, "form:country");
+    assert!(country.contains(r#"<option value="Spain" selected="">"#), "{country}");
+    assert!(
+        !country.contains(r#"<option value="""#),
+        "one chosen, no empty option: {country}"
+    );
+}
+
+/// A page whose drop-down is not required and has no choice of none; its first choice is disabled.
+struct AnyStayPage;
+
+impl Page for AnyStayPage {
+    type Params = ();
+    type State = Trip;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Trip> {
+        Ok(Trip::default())
+    }
+
+    fn build(_trip: &Trip) -> Box<dyn Component<Trip>> {
+        Box::new(TripView {
+            form: Form::new(trip_view::Form {
+                country: Dropdown::new(lens!(Trip => country), |_: &Trip| {
+                    ["Norway", "Spain"].map(str::to_owned).to_vec()
+                })
+                .disabled_when(|_: &Trip, country: &String| country == "Norway"),
+            }),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_drop_down_not_required_shows_the_choice_the_browser_takes() {
+    let mut tester = Tester::new(app());
+    tester.start::<AnyStayPage>(()).await;
+    let country = written(&tester, "form:country");
+    assert!(
+        country.contains(r#"<span class="antilia-dropdown-value">Spain</span>"#),
+        "{country}"
+    );
+    tester.assert_value("form:country", "Spain");
 }

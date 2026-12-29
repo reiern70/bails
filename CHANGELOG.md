@@ -8,8 +8,22 @@ Bails follows [Semantic Versioning](https://semver.org). Before 1.0, a minor ver
 interfaces, and its entry here says what changed and how to move to it; a patch version (0.1.0 to 0.1.1) fixes without
 breaking. The minimum supported Rust version is raised only in a minor version.
 
-## Unreleased
+## Not yet released
 
+### Security
+
+- **Security**: a `Crud` refuses «Edit» and «Delete» on a row that `row_actions` leaves them out of, or disables them on
+  (#1833). The row did not show them, but their event, sent by hand, still opened the dialog, and the record could be
+  changed or deleted. `permits` was always checked. To do: nothing, unless a record was protected by `row_actions` alone
+  in an application that runs 0.2.0 or older; check it there in the records' provider too.
+
+### New, changed and corrected
+
+- **Bails Widgets**: a required `Dropdown` whose state's value is none of its choices, as `None` without `None` among
+  them, writes an empty option and shows its placeholder (#1841). The browser chose the first option by itself, so the
+  form sent a choice nobody had made and `required` never refused it.
+- **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
+  and got a 404, so the chart was black, its letters too large.
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
   depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and
