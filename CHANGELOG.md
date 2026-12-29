@@ -36,6 +36,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - A page that takes events without a session, with `StatelessEvents`, keeps what Serde skips in the state its `init` made
   for the event's handler and for its components' resources (#1864): the token of a link in a `#[serde(skip)]` field was
   empty there. A form that refuses its input, and an event that takes a component away, run `init` once more.
+- In development, a page that shows no message left by `EventContext::message_on_next_page` logs a warning (#1865): it has
+  no `FeedbackPanel` that takes it, as one with `Notifications` alone, and the message waited on without a word.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that

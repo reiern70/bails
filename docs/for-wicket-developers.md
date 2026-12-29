@@ -2513,7 +2513,7 @@ What the sections above do not name, in short; each name's API documentation has
 | Wicket | Bails |
 |---|---|
 | `DebugBar`, `InspectorBug` | `AppBuilder::debug_bar`, its component inspector, and `debug_figure` for a figure of the application's (#1149, #1394) |
-| The log of feedback messages left unrendered | A warning in development (#1160) |
+| The log of feedback messages left unrendered | A warning in development (#1160), and one of a message for the next page that the page shown leaves waiting (#1865) |
 | `WicketTester.startComponentInPage` | `Tester::start_component`, in `bails-test` (#1140) |
 
 Wicket Extensions' rating panel, captcha and thumbnail resource have no counterpart.

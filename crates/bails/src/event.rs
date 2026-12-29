@@ -1247,6 +1247,9 @@ impl<'r> EventContext<'r> {
     /// the Ajax answer that [keeps the page](Self::keep_page) renders it in the components it updates that show it,
     /// such as the feedback panels the application's [Ajax listeners](crate::AjaxRequestListener) add. It is about no
     /// component: its path is the page's.
+    ///
+    /// A page without such a panel leaves it for the next one, and [`Mode::Development`](crate::Mode::Development) warns
+    /// of it (#1865): the `Notifications` of Bails Widgets show what their own `cx.notify(…)` sends.
     pub fn message_on_next_page(&mut self, level: Level, text: impl Into<MessageText>) {
         let Some(message) = self.asked(Message::new(ComponentPath::root(), level, text)) else {
             return;
