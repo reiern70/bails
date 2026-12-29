@@ -25,7 +25,7 @@ use crate::Language;
 type Problem = String;
 
 /// ICU4X's locale of `language`; the root locale, `und`, when ICU4X cannot read it.
-fn locale(language: &Language) -> Locale {
+pub(super) fn locale(language: &Language) -> Locale {
     Locale::try_from_str(&language.to_string()).unwrap_or(Locale::UNKNOWN)
 }
 

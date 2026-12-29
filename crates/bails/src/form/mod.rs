@@ -328,6 +328,8 @@ mod groups;
 mod limits;
 mod lists;
 mod mask;
+#[cfg(feature = "formats")]
+mod names;
 mod option_groups;
 mod optional_choice;
 mod outside;
@@ -335,6 +337,7 @@ mod panel;
 mod process;
 pub(crate) mod room;
 mod rules;
+mod sorted_choices;
 mod text_choices;
 mod unshown;
 mod uploaded;
@@ -386,6 +389,8 @@ pub use groups::{Check, CheckGroup, CheckGroupSelector, Radio, RadioGroup};
 pub use limits::FormLimits;
 pub use lists::{ListChoice, ListMultipleChoice};
 pub use mask::{Mask, MaskError};
+#[cfg(feature = "formats")]
+pub use names::{CountryNames, LanguageNames};
 pub use option_groups::{ChoiceGroup, ChoiceGroups, Ungrouped};
 pub(crate) use optional_choice::EmptyText;
 pub use optional_choice::OptionalChoice;
@@ -393,6 +398,7 @@ pub(crate) use outside::{Outside, find as outside_button, path as outside_path, 
 pub use panel::FieldPanel;
 pub(crate) use panel::{AroundParts, Reading};
 pub use rules::{Constrained, Constraint, FormRules, Rules};
+pub use sorted_choices::{LabelOrder, SortedByLabel, arranged};
 pub use text_choices::{ChoiceKey, TextChoices};
 pub(crate) use unshown::{Told, note_shown, warn_unshown};
 pub use uploaded::UploadedFile;

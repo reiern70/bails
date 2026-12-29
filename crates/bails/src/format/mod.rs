@@ -123,6 +123,7 @@ pub(crate) mod fluent;
 mod icu;
 #[cfg(feature = "formats")]
 pub(crate) mod input;
+pub(crate) mod names;
 #[cfg(not(feature = "formats"))]
 mod plain;
 

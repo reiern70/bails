@@ -80,6 +80,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and
   policy; its events and versions are of its own URL. A provider at `/` is the application's home page when none is
   named. In `bails-test`, `assert_page` and `params` know the page there.
+- Choices of countries and of languages by their names, which an application no longer writes (#1847): the renderers
+  `CountryNames` and `LanguageNames` show the codes of ISO 3166-1 and the tags of languages in the page's language, and
+  their `values()` are all of them. And `sorted_by_label()` of every field of choices, those of Bails Widgets too, shows
+  the choices in the order of their labels, as the page's language orders them, whatever renderer they have.
 
 ## 0.2.0 (2026-12-26)
 
