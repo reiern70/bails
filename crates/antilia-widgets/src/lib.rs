@@ -283,6 +283,7 @@ pub mod page_loading_veil;
 pub mod palette;
 pub mod popover;
 mod progress_bar;
+pub mod qr_code;
 pub mod resizable;
 pub mod rich_text;
 pub mod scrollbar;
@@ -345,6 +346,7 @@ pub use page_loading_veil::PageLoadingVeil;
 pub use palette::{DisabledChoices, NoneDisabled, Palette, PaletteMatch, PaletteMatcher, PaletteOptions};
 pub use popover::{Popover, PopoverDesign, PopoverOptions, PopoverPlacement, PopoverState, PopoverVariant};
 pub use progress_bar::{ProgressBar, ProgressOptions, progress_styles};
+pub use qr_code::{Correction, QrCode};
 pub use resizable::{Resizable, ResizableSize, ResizeAxis};
 pub use rich_text::{
     HtmlSanitizer, JsonSanitizer, MarkdownPolicy, MarkdownSanitizer, RICH_TEXT_TRUSTED_TYPES, RichTextCleaning,

@@ -44,6 +44,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   named in the user's language: a source has the request's context, and a `TreeProvider` asks `current::request()`.
 - **Bails Widgets**: an `InfiniteList` made `upwards` shows the newest row last, as a chat or a log (#1888): it stays at
   its end as rows come, or where the user scrolled to, and loads the earlier ones as its top comes into sight.
+- **Bails Widgets**: `QrCode` draws the QR code of a text as SVG (#1890), as a link or the `otpauth:` URI of a second
+  factor, black on white in every theme; its page tells the text to nobody but the camera.
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
   depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and

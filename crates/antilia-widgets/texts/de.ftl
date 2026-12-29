@@ -648,6 +648,7 @@ antilia-rich-text-editor-suggest-failed = Es konnte nichts gefunden werden.
 antilia-rich-text-editor-permanent-failed = { $name } konnte nicht dauerhaft gespeichert werden.
 antilia-chart-empty = Keine Datensätze zum Zeichnen.
 antilia-chart-others = Andere
+antilia-qr-code = QR-Code
 antilia-crud-view-table = Tabelle
 antilia-crud-view-chart = Diagramm
 antilia-crud-chart-by = Gruppieren nach
