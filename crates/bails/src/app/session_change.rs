@@ -115,6 +115,7 @@ impl App {
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            remade: std::sync::Mutex::new(None),
             restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),

@@ -31,7 +31,7 @@ use super::routes::{
     with_param,
 };
 use super::security::{AnswerLinkKeys, LINK_NONCE_LEN, MAX_PUSH_PARAMS, REQUEST_PAD_LEN, StatelessToken};
-use super::stateless::{self, Handled, StatelessUrls};
+use super::stateless::{self, Handled, Source, StatelessUrls};
 use super::updates::{Rendering, Wanted, inside, read};
 use super::url_params::Written;
 use super::{Exchange, Inner, compressed_json, html_response, security};
@@ -543,7 +543,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
         render: EventRender,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
-            let (state, mut seen, before_feedback, before_outcome) = open::<P>(app, route, &stored.state)?;
+            let (state, mut seen, before_feedback, before_outcome) = opened::<P>(app, route, exchange, &stored)?;
             // The page and the application's rule are asked before the page's data loads and before its component is
             // looked for, so a refused request learns nothing of them, and before the render is spent (#160).
             if let Some(answer) = admit::<P>(app, route, exchange, P::params(&state).as_ref(), Requested::Event)? {
@@ -1133,8 +1133,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
         event: Event,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
+            let source = Source::new(&token, &url);
             let params = token.page_params::<P>(route, url)?;
-            let (stored, made) = match remade::<P>(app, route, exchange, params, token.instance).await? {
+            let (stored, made) = match remade::<P>(app, route, exchange, (params, source), token.instance).await? {
                 (Restarted::Made(stored), made) => (stored, made),
                 (Restarted::Answered(response), _) => return Ok(response),
             };
@@ -1152,11 +1153,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
         token: StatelessToken,
     ) -> BoxFuture<'a, Result<Restarted>> {
         Box::pin(async move {
+            let source = Source::new(&token, &url);
             let params = token.page_params::<P>(route, url)?;
             if let Some(answer) = admit::<P>(app, route, exchange, Some(&params), Requested::ComponentResource)? {
                 return Ok(Restarted::Answered(answer));
             }
-            let (made, _) = remade::<P>(app, route, exchange, params, token.instance).await?;
+            let (made, _) = remade::<P>(app, route, exchange, (params, source), token.instance).await?;
             Ok(made)
         })
     }
@@ -1171,7 +1173,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
         target: ComponentPath,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
-            let (state, _, feedback, _) = open::<P>(app, route, &stored.state)?;
+            let (state, _, feedback, _) = opened::<P>(app, route, exchange, &stored)?;
             let own = P::params(&state);
             if let Some(answer) = admit::<P>(app, route, exchange, own.as_ref(), Requested::ComponentResource)? {
                 return Ok(answer);
@@ -1262,7 +1264,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
         targets: Vec<ComponentPath>,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
-            let (state, ..) = open::<P>(app, route, &stored.state)?;
+            let (state, ..) = opened::<P>(app, route, exchange, &stored)?;
             let own = P::params(&state);
             if let Some(answer) = admit::<P>(app, route, exchange, own.as_ref(), Requested::ComponentResource)? {
                 return Ok(answer);
@@ -1301,7 +1303,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
             // The page the browser shows stays as it is, so the version a `POST` makes keeps its feedback (#9).
-            let (state, mut seen, mut feedback, _) = open::<P>(app, route, &stored.state)?;
+            let (state, mut seen, mut feedback, _) = opened::<P>(app, route, exchange, &stored)?;
             // The page and the application's rule are asked before the page's data loads (#160).
             let own = P::params(&state);
             if let Some(answer) = admit::<P>(app, route, exchange, own.as_ref(), Requested::ComponentResource)? {
@@ -1474,7 +1476,7 @@ async fn remade<P: DataPage>(
     app: &Inner,
     route: &Route,
     exchange: &Exchange,
-    params: P::Params,
+    (params, source): (P::Params, Source),
     instance: InstanceId,
 ) -> Result<(Restarted, Vec<Call>)> {
     let kept = exchange.session.lock().take_calls();
@@ -1497,6 +1499,7 @@ async fn remade<P: DataPage>(
             ..key
         },
     };
+    exchange.keep_remade(source, page.state);
     Ok((Restarted::Made(stored), made))
 }
 
@@ -2368,7 +2371,7 @@ async fn removals<P: DataPage>(
 ) -> Result<Vec<ComponentPath>> {
     let mut carriers: HashMap<(Handle, ComponentPath), Vec<ComponentPath>> = HashMap::new();
     if asked.iter().any(|removal| removal.component.handle().is_some()) {
-        let (state, ..) = open::<P>(app, route, &stored.state)?;
+        let state = opened_again::<P>(app, route, exchange, stored).await?;
         let old = load::<P>(
             state,
             &PageContext::new(exchange, &app.routes, P::template(), stored.key.instance),
@@ -2532,7 +2535,7 @@ async fn presences<P: DataPage>(
     let mut calls = Vec::new();
     rows_changed.remove(root.as_ref(), page, exchange.ajax, &mut calls)?;
     if changed.removes() || rows_changed.removes() {
-        let (state, ..) = open::<P>(app, route, &stored.state)?;
+        let state = opened_again::<P>(app, route, exchange, stored).await?;
         let old = load::<P>(
             state,
             &PageContext::new(exchange, &app.routes, P::template(), stored.key.instance),
@@ -2655,6 +2658,38 @@ pub(super) fn open<P: DataPage>(app: &Inner, route: &Route, bytes: &[u8]) -> Res
         );
     }
     opened.map_err(|unsealed| unsealed.error(route.pattern()))
+}
+
+/// As [`open`], the page of the request's `stored` version; that of a page without a session with the state `init` made,
+/// what Serde skips in it included (#1864), the first time.
+fn opened<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    stored: &StoredState,
+) -> Result<Opened<P::State>> {
+    let mut opened = open::<P>(app, route, &stored.state)?;
+    if let Some(state) = exchange.take_remade() {
+        opened.0 = state;
+    }
+    Ok(opened)
+}
+
+/// The state of the request's `stored` version, once [`opened`] gave it to the event; that of a page without a session
+/// made by `init` once more, as what Serde skips in it is kept nowhere (#1864).
+pub(super) async fn opened_again<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    stored: &StoredState,
+) -> Result<P::State> {
+    match exchange.remade_params::<P>(route)? {
+        Some(params) => {
+            let cx = PageContext::new(exchange, &app.routes, P::template(), stored.key.instance);
+            P::init(params, &cx).await
+        }
+        None => Ok(open::<P>(app, route, &stored.state)?.0),
+    }
 }
 
 /// Why a version of a page's state did not open (#233).

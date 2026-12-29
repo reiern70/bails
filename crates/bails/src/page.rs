@@ -41,7 +41,9 @@ use crate::{
 /// a public search, a sign-in or a contact form, whose visit starts no session and stores nothing.
 ///
 /// An event makes the page's state again with [`init`](Page::init), from its URL's parameters, through the page's
-/// access, the application's access rule and the page listeners, and runs its handler on it. After an Ajax event the
+/// access, the application's access rule and the page listeners, and runs its handler on it, with what Serde skips in it
+/// too: a token of the URL in a `#[serde(skip)]` field is there (#1864). A form that refuses its input, or an event that
+/// removes a component, makes the state once more. After an Ajax event the
 /// parameters are those [`params`](Page::params) gave for the state it left. When the answer has messages to show, a
 /// refused form's among them, the page renders in the answer itself; otherwise the browser goes to the page's URL. A
 /// handler that writes to the session starts one.

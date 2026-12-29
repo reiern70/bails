@@ -33,6 +33,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   or a script reads the version from the URL after such an event.
 - The error of `EventContext::param` for a value longer than 4096 bytes says how to read it, and so does its
   documentation (#1863): with `cx.params().get(…)`.
+- A page that takes events without a session, with `StatelessEvents`, keeps what Serde skips in the state its `init` made
+  for the event's handler and for its components' resources (#1864): the token of a link in a `#[serde(skip)]` field was
+  empty there. A form that refuses its input, and an event that takes a component away, run `init` once more.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
 
