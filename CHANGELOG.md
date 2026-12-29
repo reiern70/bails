@@ -37,6 +37,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - `bails-sqlx`: on PostgreSQL, the groups by a month or a year no longer sort all the rows on disk (#1821).
 - `bails-sqlx`: `SqlList::keyed_by("order_id")` keys the rows of a view by a column of whole numbers that tells them
   apart, in place of their number, so a sort or a search no longer numbers millions of rows first (#1820).
+- An event that changes no rows has them counted once in place of twice (#1822): the next page, a page by its number, the
+  rows a page and the opening of a record, where no handler of the application's runs. The providers of `bails-sqlx` do
+  so by themselves; one of your own counts through `PageContext::counted`, and `PageContext::rows_unchanged` says it of
+  a handler of your own.
 - **Bails Widgets**: a required `Dropdown` whose state's value is none of its choices, as `None` without `None` among
   them, writes an empty option and shows its placeholder (#1841). The browser chose the first option by itself, so the
   form sent a choice nobody had made and `required` never refused it.

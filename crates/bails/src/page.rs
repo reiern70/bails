@@ -1582,6 +1582,11 @@ impl<'r> PageContext<'r> {
         }
     }
 
+    /// The rows the request's providers counted (#1822).
+    pub(crate) fn counts(&self) -> &crate::data::Counts {
+        self.session.counts()
+    }
+
     /// The master's row the records of a detail are read for (#888), if they are.
     pub(crate) fn master(&self) -> Option<&'r crate::data::Master> {
         self.master

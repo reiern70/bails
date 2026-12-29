@@ -3054,22 +3054,26 @@ where
     type Filter = Filters;
 
     async fn count(&self, filter: &Filters, cx: &PageContext<'_>) -> Result<u64> {
-        let mut values = Values::new();
-        let mut conditions = self.conditions(None, cx, &mut values)?;
-        conditions.extend(self.filtered(filter, &mut values, cx)?);
-        let sql = statement::<D>(&format!(
-            "SELECT COUNT(*) FROM {}{}",
-            self.table.name,
-            where_clause(&conditions)
-        ));
-        let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
-            .await
-            .map_err(failed)?;
-        let count = match row {
-            Some(row) => D::Database::first_number(&row).map_err(failed)?,
-            None => 0,
+        let count = async {
+            let mut values = Values::new();
+            let mut conditions = self.conditions(None, cx, &mut values)?;
+            conditions.extend(self.filtered(filter, &mut values, cx)?);
+            let sql = statement::<D>(&format!(
+                "SELECT COUNT(*) FROM {}{}",
+                self.table.name,
+                where_clause(&conditions)
+            ));
+            let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
+                .await
+                .map_err(failed)?;
+            let count = match row {
+                Some(row) => D::Database::first_number(&row).map_err(failed)?,
+                None => 0,
+            };
+            Ok(u64::try_from(count).unwrap_or(0))
         };
-        Ok(u64::try_from(count).unwrap_or(0))
+        cx.counted(CountKey::new(&self.table, Some(&self.scopes), filter), count)
+            .await
     }
 
     async fn rows(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Result<Vec<R>> {
@@ -3204,6 +3208,35 @@ where
     }
     let rows = rows.iter().map(|row| R::from_row(row).map_err(failed));
     rows.collect::<Result<_>>().map(Some)
+}
+
+/// What a provider counts, by which a request [keeps](PageContext::counted) the number (#1822): the table and the scopes
+/// of the provider or a clone of it, and the filter.
+struct CountKey<DB: Database> {
+    table: Arc<Table>,
+    scopes: Option<Arc<[Arc<Scope<DB>>]>>,
+    filter: Filters,
+}
+
+impl<DB: Database> CountKey<DB> {
+    fn new(table: &Arc<Table>, scopes: Option<&Arc<[Arc<Scope<DB>>]>>, filter: &Filters) -> Self {
+        Self {
+            table: table.clone(),
+            scopes: scopes.cloned(),
+            filter: filter.clone(),
+        }
+    }
+}
+
+impl<DB: Database> PartialEq for CountKey<DB> {
+    fn eq(&self, other: &Self) -> bool {
+        let scopes = match (&self.scopes, &other.scopes) {
+            (Some(own), Some(others)) => Arc::ptr_eq(own, others),
+            (None, None) => true,
+            _ => false,
+        };
+        Arc::ptr_eq(&self.table, &other.table) && scopes && self.filter == other.filter
+    }
 }
 
 /// The names a grouped statement reads its columns as.
