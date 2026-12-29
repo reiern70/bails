@@ -166,6 +166,9 @@
 //! # }
 //! ```
 //!
+//! A lazy panel (#1816) shows its placeholder until the test loads its content, with [`load_lazy`](Tester::load_lazy), or
+//! that of all the page's panels with [`load_all_lazy`](Tester::load_all_lazy).
+//!
 //! A file is attached to a form's file input with [`attach`](FormTester::attach), as a user who chooses it: the
 //! form's submit then goes as `multipart/form-data`, as the client sends it (#66), and its files reach the
 //! application's [`FileParts`](bails::form::FileParts).
@@ -222,6 +225,7 @@ pub use session::SessionChange;
 pub mod backings;
 mod component;
 mod csp;
+mod lazy;
 mod markup;
 mod probe;
 mod push;
@@ -1768,30 +1772,8 @@ impl Tester {
                 return None;
             }
             None => {
-                let (status, headers, body) = self.send(&Method::POST, &url, Some(body), true).await;
-                let answer = Answer::new(
-                    url.clone(),
-                    status,
-                    headers,
-                    String::from_utf8_lossy(&body).into_owned(),
-                );
-                let is_json = answer
-                    .headers
-                    .get(CONTENT_TYPE)
-                    .is_some_and(|value| value.as_bytes().starts_with(b"application/json"));
-                if answer.status != StatusCode::OK || !is_json {
-                    let page = answer.headers.get(ERROR_PAGE_HEADER);
-                    let page = page.and_then(|url| url.to_str().ok()).map(str::to_owned);
-                    self.current = Some(answer);
-                    self.show_error_page(page).await;
-                    return None;
-                }
-                serde_json::from_str(&answer.body).unwrap_or_else(|error| {
-                    panic!(
-                        "the answer to `{url}` is no answer of the Ajax protocol: {error}\n{}",
-                        answer.body
-                    )
-                })
+                let answer = self.send(&Method::POST, &url, Some(body), true).await;
+                self.ajax_answer_of(&url, answer).await?
             }
         };
         // The client fetches a download only for an answer that keeps the page.
@@ -1801,6 +1783,38 @@ impl Tester {
             .filter(|_| ajax.redirect.is_none() && !ajax.reload);
         self.answered(&url, ajax).await;
         download
+    }
+
+    /// The Ajax answer that a request to `url` was answered with; `None` when it is an error, which becomes the current
+    /// page, or the error page it names.
+    async fn ajax_answer_of(
+        &mut self,
+        url: &str,
+        (status, headers, body): (StatusCode, HeaderMap, Vec<u8>),
+    ) -> Option<AjaxResponse> {
+        let answer = Answer::new(
+            url.to_owned(),
+            status,
+            headers,
+            String::from_utf8_lossy(&body).into_owned(),
+        );
+        let is_json = answer
+            .headers
+            .get(CONTENT_TYPE)
+            .is_some_and(|value| value.as_bytes().starts_with(b"application/json"));
+        if answer.status != StatusCode::OK || !is_json {
+            let page = answer.headers.get(ERROR_PAGE_HEADER);
+            let page = page.and_then(|url| url.to_str().ok()).map(str::to_owned);
+            self.current = Some(answer);
+            self.show_error_page(page).await;
+            return None;
+        }
+        Some(serde_json::from_str(&answer.body).unwrap_or_else(|error| {
+            panic!(
+                "the answer to `{url}` is no answer of the Ajax protocol: {error}\n{}",
+                answer.body
+            )
+        }))
     }
 
     /// Goes to `page`, the error page a failed event names, as the client does (#1138); stays without one.
