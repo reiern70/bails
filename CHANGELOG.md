@@ -29,6 +29,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   writes each value on its bar or point (#1885). To do: a `match` on `ChartKind` takes its new variant.
 - **Bails Widgets**: a `Tree` made `multiple` selects several nodes at once, with Ctrl and Shift or the keys, and
   without JavaScript by its links; `TreeState::selection` has their keys (#1886).
+- **Bails Widgets**: a `Tree` or a `TreeGrid` of rows of a database takes a `LoadedTree` of a `TreeSource`, whose roots
+  and children are read `async`, for each request, those of closed branches never (#1887). A node of either kind is
+  named in the user's language: a source has the request's context, and a `TreeProvider` asks `current::request()`.
 
 ## 0.2.0 (2026-12-26)
 

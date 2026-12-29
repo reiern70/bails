@@ -43,6 +43,7 @@ use std::sync::Arc;
 
 use bails::ajax::{AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
 use bails::handle::Address;
+use bails::load::Loads;
 use bails::resource::Answer;
 use bails::{
     BoxFuture, Child, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup,
@@ -54,6 +55,7 @@ use serde_json::{Value, json};
 use crate::table::BodyHeight;
 use crate::table::template::fill;
 use crate::tree_grid::{TreeIcons, TreeProvider};
+use crate::tree_source::{self, Nodes as Read};
 use crate::{Icon, assets, modules};
 
 /// The event a branch's toggle sends, with [`KEY_FIELD`] and, from a tree made [`json`](Tree::json),
@@ -449,12 +451,21 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
     fn shown_nodes(&self, state: &S, tree: &TreeState) -> Result<Vec<Shown<P::Node>>> {
         let mut shown = Vec::new();
         let mut seen = HashSet::new();
-        self.walk(state, tree, self.provider.roots(state)?, 1, &mut seen, &mut shown)?;
+        let nodes = Read::shown(&self.provider, state, &tree.expanded)?;
+        self.walk(&nodes, state, tree, nodes.roots()?, 1, &mut seen, &mut shown)?;
         Ok(shown)
     }
 
+    /// Declares what its provider loads for it.
+    fn declare(&self, state: &S, loads: &mut Loads<'_>) {
+        let open = self.state.get(state).map(|tree| &tree.expanded);
+        tree_source::declare(&self.provider, state, open, loads);
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         &self,
+        read: &Read<'_, S, P>,
         state: &S,
         tree: &TreeState,
         nodes: Vec<P::Node>,
@@ -472,11 +483,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
             }
             let branch = self.provider.has_children(state, &node);
             let expanded = branch && level < MOST_LEVEL && tree.expanded.contains(&key);
-            let children = if expanded {
-                self.provider.children(state, &node)?
-            } else {
-                Vec::new()
-            };
+            let children = if expanded { read.children(&node)? } else { Vec::new() };
             shown.push(Shown {
                 node,
                 key,
@@ -485,7 +492,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
                 expanded,
             });
             if expanded {
-                self.walk(state, tree, children, level + 1, seen, shown)?;
+                self.walk(read, state, tree, children, level + 1, seen, shown)?;
             }
         }
         Ok(())
@@ -767,11 +774,11 @@ where
     }
 
     fn loadless() -> bool {
-        true
+        !P::LOADS
     }
 
     fn is_loadless(&self) -> bool {
-        true
+        !P::LOADS
     }
 
     fn handleless() -> bool {
@@ -818,11 +825,15 @@ where
     }
 
     fn loadless() -> bool {
-        true
+        !P::LOADS
     }
 
     fn is_loadless(&self) -> bool {
-        true
+        !P::LOADS
+    }
+
+    fn loaders(&self, state: &S, loads: &mut Loads<'_>) {
+        self.tree.declare(state, loads);
     }
 
     fn handleless() -> bool {
@@ -861,33 +872,49 @@ pub(crate) fn owner(path: &ComponentPath) -> ComponentPath {
     path.parent().and_then(|nodes| nodes.parent()).unwrap_or_default()
 }
 
-/// The children of the branch whose lineage, root first, `params` give in [`KEY_FIELD`], as JSON: each node's key,
-/// whether it is a leaf, its fields, its own icons and, for a branch `open`, its own children, those of each parent as `order` puts them.
-pub(crate) fn branch_children<S, P: TreeProvider<S>>(
+/// The lineage, root first, of the branch whose children `params` ask for, in [`KEY_FIELD`].
+fn lineage(params: &Params) -> Result<Vec<&str>> {
+    let lineage: Vec<&str> = params.get_all(KEY_FIELD).take(MOST_LEVEL).collect();
+    if lineage.is_empty() || lineage.len() >= MOST_LEVEL || lineage.iter().any(|key| key.len() > MOST_KEY) {
+        return Err(no_branch());
+    }
+    Ok(lineage)
+}
+
+fn no_branch() -> Error {
+    Error::new(ErrorKind::BadRequest, "the tree has no such branch")
+}
+
+/// The children of the branch `params` name, as JSON: each node's key, whether it is a leaf, its fields, its own icons
+/// and, for a branch `open`, its own children, those of each parent as `order` puts them.
+pub(crate) async fn branch_children<S, P: TreeProvider<S>>(
     provider: &P,
     open: &BTreeSet<String>,
     params: &Params,
     icons: &NodeIcons<'_, S, P::Node>,
-    order: &dyn Fn(&mut [P::Node]),
-) -> Result<Answer> {
+    order: &(dyn Fn(&mut [P::Node]) + Sync),
+    cx: &ResourceContext<'_>,
+) -> Result<Answer>
+where
+    S: Sync,
+{
     let state = icons.state;
-    let refused = || Error::new(ErrorKind::BadRequest, "the tree has no such branch");
-    let lineage: Vec<&str> = params.get_all(KEY_FIELD).take(MOST_LEVEL).collect();
-    if lineage.is_empty() || lineage.len() >= MOST_LEVEL || lineage.iter().any(|key| key.len() > MOST_KEY) {
-        return Err(refused());
-    }
-    let mut nodes = provider.roots(state)?;
+    let lineage = lineage(params)?;
+    let read = Read::branch(provider, state, &lineage, open, &cx.page_context())
+        .await?
+        .ok_or_else(no_branch)?;
+    let mut nodes = read.roots()?;
     for key in &lineage {
         let node = nodes
             .into_iter()
             .find(|node| provider.key(node) == *key)
             .filter(|node| provider.has_children(state, node))
-            .ok_or_else(refused)?;
-        nodes = provider.children(state, &node)?;
+            .ok_or_else(no_branch)?;
+        nodes = read.children(&node)?;
     }
     let (mut count, mut seen) = (0, HashSet::new());
     let nodes = nodes_json(
-        provider,
+        &read,
         open,
         icons,
         order,
@@ -901,7 +928,7 @@ pub(crate) fn branch_children<S, P: TreeProvider<S>>(
 
 #[allow(clippy::too_many_arguments)]
 fn nodes_json<S, P: TreeProvider<S>>(
-    provider: &P,
+    read: &Read<'_, S, P>,
     open: &BTreeSet<String>,
     icons: &NodeIcons<'_, S, P::Node>,
     order: &dyn Fn(&mut [P::Node]),
@@ -910,7 +937,7 @@ fn nodes_json<S, P: TreeProvider<S>>(
     count: &mut usize,
     seen: &mut HashSet<String>,
 ) -> Result<Vec<Value>> {
-    let state = icons.state;
+    let (state, provider) = (icons.state, read.provider);
     order(&mut nodes);
     let mut out = Vec::new();
     for node in nodes {
@@ -933,17 +960,8 @@ fn nodes_json<S, P: TreeProvider<S>>(
             entry["iconOpen"] = icon.markup().into();
         }
         if !leaf && level < MOST_LEVEL && open.contains(&key) {
-            let children = provider.children(state, &node)?;
-            entry["children"] = Value::Array(nodes_json(
-                provider,
-                open,
-                icons,
-                order,
-                children,
-                level + 1,
-                count,
-                seen,
-            )?);
+            let children = read.children(&node)?;
+            entry["children"] = Value::Array(nodes_json(read, open, icons, order, children, level + 1, count, seen)?);
         }
         out.push(entry);
     }
@@ -1096,11 +1114,15 @@ where
     }
 
     fn loadless() -> bool {
-        true
+        !P::LOADS
     }
 
     fn is_loadless(&self) -> bool {
-        true
+        !P::LOADS
+    }
+
+    fn loaders(&self, state: &S, loads: &mut Loads<'_>) {
+        self.declare(state, loads);
     }
 
     fn handleless() -> bool {
@@ -1234,19 +1256,19 @@ where
         name: &'a str,
         params: &'a Params,
         state: &'a mut S,
-        _cx: &'a ResourceContext<'_>,
+        cx: &'a ResourceContext<'_>,
     ) -> BoxFuture<'a, Result<Answer>> {
-        let answer = if self.json && name == CHILDREN_RESOURCE {
-            self.tree(state).and_then(|tree| {
-                branch_children(&self.provider, &tree.expanded, params, &self.icons_of(state), &|_| {})
-            })
-        } else {
-            Err(Error::new(
-                ErrorKind::NotFound,
-                format!("the tree has no resource `{name}`"),
-            ))
-        };
-        Box::pin(ready(answer))
+        Box::pin(async move {
+            if !self.json || name != CHILDREN_RESOURCE {
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    format!("the tree has no resource `{name}`"),
+                ));
+            }
+            let state = &*state;
+            let open = &self.tree(state)?.expanded;
+            branch_children(&self.provider, open, params, &self.icons_of(state), &|_| {}, cx).await
+        })
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
