@@ -346,6 +346,9 @@ async fn only_a_manager_closes_the_desk() {
 - **Serve it over HTTPS**, or the password crosses the network in clear: see [Deploying](deploying.md).
 - Since 0.2.0 there is a panel that does this page's work, `bails::sign_in::SignInPanel`, with a limit of the attempts,
   a «stay signed in» and its texts in four languages.
+- **A second step**, as a code after the password: the panel's check gives `Checked::Owes` and redirects to the page that
+  asks for it, which signs the user in. The documentation of
+  [`bails::sign_in`](https://docs.rs/bails/latest/bails/sign_in/) shows both.
 - The documentation of [`bails::access`](https://docs.rs/bails/latest/bails/access/) and of
   [`bails::session`](https://docs.rs/bails/latest/bails/session/) has the rest. An application behind the sign-in of
   another shows how in [One sign-in](migrating-from-wicket.md#one-sign-in).

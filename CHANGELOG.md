@@ -75,6 +75,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and
   policy; its events and versions are of its own URL. A provider at `/` is the application's home page when none is
   named. In `bails-test`, `assert_page` and `params` know the page there.
+- The check of a `SignInPanel` can answer that the password is right and something is still owed (#1873), as a code, a new
+  password or terms to accept: it redirects to the page of that step and gives `Checked::Owes`, and nobody is signed in
+  until that page does it. `Credentials::stay` tells that page whether the user asked to stay signed in. To do: nothing,
+  as a check may still give `Option<String>`.
 
 ## 0.2.0 (2026-12-26)
 
