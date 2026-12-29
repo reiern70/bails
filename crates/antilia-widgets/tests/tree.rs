@@ -111,6 +111,7 @@ struct Garden {
     taxa: TreeState,
     json: TreeState,
     bare: TreeState,
+    several: TreeState,
     chosen: String,
 }
 
@@ -124,6 +125,7 @@ impl Page for TreesPage {
         Ok(Garden {
             taxa: TreeState::expanded(["plants"]),
             json: TreeState::expanded(["animals", "flowers"]),
+            several: TreeState::expanded(["plants", "flowers", "animals"]),
             ..Garden::default()
         })
     }
@@ -157,6 +159,12 @@ impl Page for TreesPage {
                 .height_of(BodyHeight::Parent(100))
                 .node_icon(own_icon)
                 .handle(JSON),
+            several: Tree::new(lens!(Garden => several), Taxa { empty: false })
+                .multiple()
+                .on_select(|garden: &mut Garden, _: &Taxon, cx| {
+                    garden.chosen = garden.several.selection().collect::<Vec<_>>().join(" ");
+                    cx.add(&CHOSEN);
+                }),
             bare: Tree::new(lens!(Garden => bare), Taxa { empty: true }),
             chosen: Label::new(|garden: &Garden| garden.chosen.clone()).handle(CHOSEN),
         })
@@ -505,4 +513,61 @@ async fn a_node_has_an_icon_of_its_own() {
         html.contains(r#"data-antilia-tree-icon-open="&lt;i class=&quot;book-open&quot;"#),
         "{html}"
     );
+}
+
+/// Selects the node `key` of the tree of several in the mode `mode`, and has the keys then selected.
+async fn selected(tester: &mut Tester, key: &str, mode: Option<&str>) -> String {
+    let mut fields = vec![("key", key)];
+    fields.extend(mode.map(|mode| ("mode", mode)));
+    tester.fire_with("several", "select", &fields).await;
+    tester.assert_status(StatusCode::OK);
+    let marked: String = written(tester, "several")
+        .split("<li")
+        .filter(|item| item.contains("aria-selected=\"true\""))
+        .filter_map(|item| item.split("data-key=\"").nth(1)?.split('"').next())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut kept: Vec<&str> = marked.split(' ').collect();
+    kept.sort_unstable();
+    tester.assert_text("chosen", &kept.join(" "));
+    marked
+}
+
+#[tokio::test]
+async fn several_nodes_are_selected_one_more_or_a_range() {
+    let mut tester = page().await;
+    assert!(written(&tester, "several").contains("role=\"tree\" aria-multiselectable=\"true\""));
+    assert!(!written(&tester, "taxa").contains("aria-multiselectable"));
+    assert_eq!(selected(&mut tester, "cat", None).await, "cat");
+    assert_eq!(selected(&mut tester, "rose", Some("toggle")).await, "rose cat");
+    assert_eq!(selected(&mut tester, "cat", Some("toggle")).await, "rose");
+    // From the last clicked, the cat, up, the branches between left out.
+    assert_eq!(selected(&mut tester, "ferns", Some("range")).await, "ferns cat");
+    assert_eq!(selected(&mut tester, "rose", Some("range")).await, "rose ferns cat");
+    assert_eq!(selected(&mut tester, "ferns", None).await, "ferns");
+    assert_eq!(selected(&mut tester, "cat", Some("range")).await, "ferns cat");
+}
+
+#[tokio::test]
+async fn a_link_without_javascript_selects_one_more_or_leaves_it_out() {
+    let mut tester = page().await;
+    for (key, kept) in [("rose", "rose"), ("cat", "cat rose"), ("rose", "cat")] {
+        let url = link(&tester, "several", "select", key);
+        tester.get(&url).await;
+        tester.assert_text("chosen", kept);
+    }
+}
+
+#[tokio::test]
+async fn a_tree_of_one_refuses_to_select_several_and_one_of_several_an_unknown_mode() {
+    for (tree, key, mode) in [
+        ("taxa", "ferns", "toggle"),
+        ("taxa", "ferns", "range"),
+        ("several", "ferns", "all"),
+        ("several", "plants", "toggle"),
+    ] {
+        let mut tester = page().await;
+        tester.fire_with(tree, "select", &[("key", key), ("mode", mode)]).await;
+        tester.assert_status(StatusCode::BAD_REQUEST);
+    }
 }

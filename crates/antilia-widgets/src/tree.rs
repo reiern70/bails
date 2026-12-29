@@ -19,6 +19,13 @@
 //! builds their items from the template, filling its fields as text alone. It tells the server what the user opened
 //! or closed by the same toggle, with [`EXPANDED_FIELD`], which renders nothing again.
 //!
+//! # Several nodes selected
+//!
+//! In a tree made [`multiple`](Tree::multiple) a click selects one node, a click with Ctrl, or Command, selects one
+//! more or leaves it out, and one with Shift selects those from the last clicked to it; on the node focused, Space
+//! does as Ctrl's click, and Shift with Space, or with the arrows up and down, as Shift's. Without JavaScript each link
+//! selects one more or leaves it out. [`TreeState::selection`] has them all.
+//!
 //! # Events
 //!
 //! A node sends [`SELECT_EVENT`] when the user selects it, and [`ACTION_EVENT`] with [`ACTION_FIELD`] when they click
@@ -68,6 +75,16 @@ pub const EXPANDED_FIELD: &str = "expanded";
 /// The field of the name of an action.
 pub const ACTION_FIELD: &str = "action";
 
+/// The field of a selection in a tree made [`multiple`](Tree::multiple): [`TOGGLE_MODE`] or [`RANGE_MODE`]; without it
+/// the node is the only one selected.
+pub const MODE_FIELD: &str = "mode";
+
+/// The [`MODE_FIELD`] of a node selected beside the others, or left out.
+pub const TOGGLE_MODE: &str = "toggle";
+
+/// The [`MODE_FIELD`] of the nodes selected from the last clicked to this one.
+pub const RANGE_MODE: &str = "range";
+
 /// The resource of a branch's children, as JSON.
 pub const CHILDREN_RESOURCE: &str = "children";
 
@@ -94,6 +111,15 @@ const TREE_ATTRIBUTE: &str = "data-antilia-tree";
 
 /// The attribute of the URL of a JSON tree's children.
 const CHILDREN_ATTRIBUTE: &str = "data-antilia-tree-children";
+
+/// The attribute of a tree whose nodes are selected several at once.
+const MULTIPLE_ATTRIBUTE: &str = "data-antilia-tree-multiple";
+
+/// The attribute of the keys of the nodes selected in a JSON tree of several, a JSON array, which its module keeps.
+const SELECTION_ATTRIBUTE: &str = "data-antilia-tree-selection";
+
+/// The attribute of the key of the node a range starts from in a JSON tree of several.
+const ANCHOR_ATTRIBUTE: &str = "data-antilia-tree-anchor";
 
 /// The attribute of a tree's height, `240px`, `100%` or `80vh`, which its module sets.
 const HEIGHT_ATTRIBUTE: &str = "data-antilia-height";
@@ -130,13 +156,19 @@ pub(crate) static TREE_OWN_CSS: bails::asset::Asset = bails::asset::Asset::new(
     include_bytes!("tree.css"),
 );
 
-/// What a [`Tree`] keeps in the page's state: the branches open and the node selected.
+/// What a [`Tree`] keeps in the page's state: the branches open and the nodes selected.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TreeState {
     #[serde(default)]
     expanded: BTreeSet<String>,
     #[serde(default)]
     selected: Option<String>,
+    /// The other nodes selected, in a tree of several.
+    #[serde(default)]
+    also: BTreeSet<String>,
+    /// The node a range starts from, the last clicked without Shift.
+    #[serde(default)]
+    anchor: Option<String>,
 }
 
 impl TreeState {
@@ -144,7 +176,7 @@ impl TreeState {
     pub fn expanded<K: Into<String>>(keys: impl IntoIterator<Item = K>) -> Self {
         Self {
             expanded: keys.into_iter().map(Into::into).collect(),
-            selected: None,
+            ..Self::default()
         }
     }
 
@@ -163,15 +195,64 @@ impl TreeState {
         self.expanded.remove(key);
     }
 
-    /// The key of the node selected.
+    /// The key of the node selected; in a tree made [`multiple`](Tree::multiple), of one of them, the last clicked if
+    /// it is selected.
     pub fn selected(&self) -> Option<&str> {
         self.selected.as_deref()
     }
 
-    /// Selects the node `key`, or none.
+    /// The keys of all the nodes selected, in the order of the keys. One stays when its branch closes, and when its
+    /// node is gone: what an application does with them checks each.
+    pub fn selection(&self) -> impl Iterator<Item = &str> {
+        let one = self.selected.as_deref();
+        let before = self.also.iter().map(String::as_str).filter(move |key| Some(*key) < one);
+        let after = self.also.iter().map(String::as_str).filter(move |key| Some(*key) > one);
+        before.chain(one).chain(after)
+    }
+
+    /// Whether the node `key` is selected.
+    pub fn is_selected(&self, key: &str) -> bool {
+        self.selected.as_deref() == Some(key) || self.also.contains(key)
+    }
+
+    /// Selects the node `key` alone, or none.
     pub fn select(&mut self, key: Option<String>) {
+        self.also.clear();
+        self.anchor.clone_from(&key);
         self.selected = key;
     }
+
+    /// Selects the nodes `keys` alone, as a tree made [`multiple`](Tree::multiple) shows them.
+    pub fn select_all<K: Into<String>>(&mut self, keys: impl IntoIterator<Item = K>) {
+        self.also = keys.into_iter().map(Into::into).collect();
+        self.selected = self.also.pop_first();
+        self.anchor.clone_from(&self.selected);
+    }
+
+    /// Selects the node `key` beside the others, or leaves it out.
+    fn toggle(&mut self, key: String) {
+        self.anchor = Some(key.clone());
+        if self.selected.as_ref() == Some(&key) {
+            self.selected = self.also.pop_first();
+        } else if !self.also.remove(&key) {
+            self.also.extend(self.selected.replace(key));
+        }
+    }
+
+    /// Selects the nodes `keys` alone, `key` the last of them clicked; the next range starts where this one does.
+    fn select_range(&mut self, keys: impl IntoIterator<Item = String>, key: String) {
+        self.also = keys.into_iter().collect();
+        self.also.remove(&key);
+        self.selected = Some(key);
+    }
+}
+
+/// How a selection changes those there are.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    One,
+    Toggle,
+    Range,
 }
 
 type NodeHandler<S, N> = Arc<dyn Fn(&mut S, &N, &mut EventContext<'_>) + Send + Sync>;
@@ -226,6 +307,7 @@ pub struct Tree<S, P: TreeProvider<S>, L> {
     provider: P,
     label: Option<Cow<'static, str>>,
     select_branches: bool,
+    multiple: bool,
     open_on_select: bool,
     json: bool,
     height: Option<BodyHeight>,
@@ -244,6 +326,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
             provider,
             label: None,
             select_branches: false,
+            multiple: false,
             open_on_select: false,
             json: false,
             height: None,
@@ -270,6 +353,12 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
     /// The same tree, whose branches are selected too, not its leaves alone.
     pub fn select_branches(mut self) -> Self {
         self.select_branches = true;
+        self
+    }
+
+    /// The same tree, whose nodes are selected several at once, with Ctrl and Shift: see the [module](self).
+    pub fn multiple(mut self) -> Self {
+        self.multiple = true;
         self
     }
 
@@ -319,7 +408,8 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
         }
     }
 
-    /// The same tree, which runs `handler` with the node the user selected, once the state keeps it.
+    /// The same tree, which runs `handler` with the node the user selected, once the state keeps it; in a tree made
+    /// [`multiple`](Self::multiple), with the node clicked, which may have been left out.
     pub fn on_select(
         mut self,
         handler: impl Fn(&mut S, &P::Node, &mut EventContext<'_>) + Send + Sync + 'static,
@@ -426,7 +516,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
         let selectable = self.is_selectable(shown.branch);
-        let selected = selectable && tree.selected.as_deref() == Some(shown.key.as_str());
+        let selected = selectable && tree.is_selected(&shown.key);
         let path = cx.path().clone();
         let out = cx.out();
         let mut class = String::from("antilia-tree-item");
@@ -512,6 +602,36 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
         Ok(())
     }
 
+    /// How the selection `event` changes those there are.
+    fn mode(&self, event: &Event, cx: &EventContext<'_>) -> Result<Mode> {
+        match cx.param::<String>(MODE_FIELD)?.as_deref() {
+            // A link without JavaScript, whose name has the key, can say no more.
+            None if self.multiple && event.name() != SELECT_EVENT => Ok(Mode::Toggle),
+            None => Ok(Mode::One),
+            Some(TOGGLE_MODE) if self.multiple => Ok(Mode::Toggle),
+            Some(RANGE_MODE) if self.multiple => Ok(Mode::Range),
+            Some(_) => Err(Error::new(ErrorKind::BadRequest, "the tree does not select so")),
+        }
+    }
+
+    /// The keys of the nodes shown and selectable from the last one clicked to `key`; of `key` alone when the tree
+    /// does not show that one.
+    fn range(&self, key: &str, state: &S) -> Result<Vec<String>> {
+        let tree = self.tree(state)?;
+        let shown = self.shown_nodes(state, tree)?;
+        let at = |key: &str| shown.iter().position(|each| each.key == key);
+        let to = at(key);
+        let from = tree.anchor.as_deref().and_then(at).or(to);
+        let (Some(from), Some(to)) = (from, to) else {
+            return Ok(Vec::new());
+        };
+        Ok(shown[from.min(to)..=from.max(to)]
+            .iter()
+            .filter(|each| self.is_selectable(each.branch))
+            .map(|each| each.key.clone())
+            .collect())
+    }
+
     fn handle(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
         let (name, key) = requested(event, cx)?;
         if key.is_empty() || key.len() > MOST_KEY {
@@ -546,7 +666,23 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
             handler(state, &shown.node, cx);
             return Ok(());
         }
-        let open_on_select = self.open_on_select && name == SELECT_EVENT && shown.branch;
+        let mode = if name == SELECT_EVENT {
+            if !self.is_selectable(shown.branch) {
+                return Err(Error::new(
+                    ErrorKind::BadRequest,
+                    "the tree does not select its branches",
+                ));
+            }
+            self.mode(event, cx)?
+        } else {
+            Mode::One
+        };
+        let range = if mode == Mode::Range {
+            self.range(&key, state)?
+        } else {
+            Vec::new()
+        };
+        let open_on_select = self.open_on_select && name == SELECT_EVENT && mode == Mode::One && shown.branch;
         let tree = self
             .state
             .get_mut(state)
@@ -570,13 +706,17 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
             }
         }
         if name == SELECT_EVENT {
-            if !self.is_selectable(shown.branch) {
-                return Err(Error::new(
-                    ErrorKind::BadRequest,
-                    "the tree does not select its branches",
-                ));
+            match mode {
+                Mode::One => tree.select(Some(key)),
+                Mode::Toggle if tree.also.len() >= MOST_NODES && !tree.is_selected(&key) => {
+                    return Err(Error::new(
+                        ErrorKind::BadRequest,
+                        "the tree has too many nodes selected",
+                    ));
+                }
+                Mode::Toggle => tree.toggle(key),
+                Mode::Range => tree.select_range(range, key),
             }
-            tree.selected = Some(key);
         }
         cx.keep_page();
         if !self.json {
@@ -999,6 +1139,16 @@ where
         if self.select_branches {
             cx.set_attribute("data-antilia-tree-select-branches", "");
         }
+        if self.multiple {
+            cx.set_attribute(MULTIPLE_ATTRIBUTE, "");
+            if self.json {
+                let keys = Value::from_iter(tree.selection());
+                cx.set_attribute(SELECTION_ATTRIBUTE, &keys.to_string());
+                if let Some(anchor) = &tree.anchor {
+                    cx.set_attribute(ANCHOR_ATTRIBUTE, anchor);
+                }
+            }
+        }
         if self.json {
             cx.set_attribute("data-antilia-tree-expand", &texts.expand);
             cx.set_attribute("data-antilia-tree-collapse", &texts.collapse);
@@ -1019,6 +1169,9 @@ where
         cx.open_tag(markup);
         let out = cx.out();
         out.markup("<ul class=\"antilia-tree-group\" role=\"tree\"");
+        if self.multiple {
+            out.markup(" aria-multiselectable=\"true\"");
+        }
         if let Some(label) = &label {
             out.attribute("aria-label", label);
         }
@@ -1113,6 +1266,7 @@ impl<S, P: TreeProvider<S>, L> fmt::Debug for Tree<S, P, L> {
         f.debug_struct("Tree")
             .field("json", &self.json)
             .field("select_branches", &self.select_branches)
+            .field("multiple", &self.multiple)
             .field("open_on_select", &self.open_on_select)
             .field("height", &self.height)
             .finish_non_exhaustive()
@@ -1122,6 +1276,25 @@ impl<S, P: TreeProvider<S>, L> fmt::Debug for Tree<S, P, L> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_state_keeps_the_nodes_selected_and_one_of_them() {
+        let all = |tree: &TreeState| tree.selection().map(str::to_owned).collect::<Vec<_>>();
+        let mut tree = TreeState::default();
+        for key in ["b", "c", "a"] {
+            tree.toggle(key.to_owned());
+        }
+        assert_eq!((all(&tree).concat().as_str(), tree.selected()), ("abc", Some("a")));
+        tree.toggle("a".to_owned());
+        assert_eq!((all(&tree).concat().as_str(), tree.selected()), ("bc", Some("b")));
+        tree.toggle("c".to_owned());
+        tree.toggle("b".to_owned());
+        assert_eq!((all(&tree).len(), tree.selected()), (0, None));
+        tree.select_all(["y", "x"]);
+        assert!(tree.is_selected("x") && tree.is_selected("y"));
+        tree.select(Some("z".to_owned()));
+        assert_eq!(all(&tree), ["z"]);
+    }
 
     #[test]
     fn a_links_event_names_its_key_in_hexadecimal_and_back() {

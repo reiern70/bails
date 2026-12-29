@@ -648,7 +648,9 @@ mod tests {
     #[test]
     fn values_too_close_are_written_one_in_so_many() {
         let points: Vec<Point> = (0..100).map(|n| Point::new("x", 1000.0 + f64::from(n))).collect();
-        let written = drawn(ChartKind::Line, true, &points).matches("antilia-chart-value").count();
+        let written = drawn(ChartKind::Line, true, &points)
+            .matches("antilia-chart-value")
+            .count();
         assert!((10..=16).contains(&written), "{written}");
     }
 
@@ -702,7 +704,14 @@ mod tests {
     fn the_svg_escapes_what_it_writes() {
         let mut out = HtmlWriter::new();
         let points = [Point::new("<b>&", 2.0), Point::new("\"x\"", 1.0)];
-        draw(&mut out, ChartKind::Bars, Axis::default(), &points, &[None, None], "a <title>");
+        draw(
+            &mut out,
+            ChartKind::Bars,
+            Axis::default(),
+            &points,
+            &[None, None],
+            "a <title>",
+        );
         let svg = out.into_string();
         assert!(!svg.contains("<b>"), "{svg}");
         assert!(svg.contains("&lt;b&gt;&amp;"), "{svg}");
