@@ -33,6 +33,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - `FileField::max_size_of`, `FilesField::max_size_of` and `FilesField::max_total_of` read a limit from the page's state,
   such as a setting an administrator changes (#1845). To do, for a file field of your own that a `FilePicker` draws:
   implement `FileControl<S>`, whose `file_max_size` and `total_max_size` take the state, in place of `FileControl`.
+- `TextChoices::text_key` is public: the key of a choice's text, for a label or a message outside the field, of the
+  choices `choice_texts!` declares (#1846).
 
 ## 0.2.0 (2026-12-26)
 

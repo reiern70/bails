@@ -68,15 +68,37 @@ impl TextChoices {
 
     /// The text of the choice of key `key`, for the component being rendered.
     pub fn text(&self, key: &str, cx: &RenderContext<'_>) -> String {
-        if key.is_empty() {
-            return cx.text(&self.text_key("none")).unwrap_or_default();
-        }
-        let key = self.text_key(key);
-        cx.text(&key).unwrap_or(key)
+        let text = self.text_key(key);
+        cx.text(&text)
+            .unwrap_or_else(|_| if key.is_empty() { String::new() } else { text })
     }
 
-    /// The key of the text of the choice of key `key`.
-    pub(crate) fn text_key(&self, key: &str) -> String {
+    /// The key of the text of the choice of key `key`, `level-some`, or `level-none` of the empty one: for a label, a
+    /// column or a message that shows the choice outside its field (#1846), in the language of the component.
+    ///
+    /// ```standalone_crate
+    /// use bails::form::ChoiceKey;
+    /// use bails::{Text, choice_texts};
+    ///
+    /// enum Size {
+    ///     Small,
+    ///     Large,
+    /// }
+    ///
+    /// choice_texts! {
+    ///     static SIZES: "size" = Size { Small => "small", Large => "large" };
+    /// }
+    ///
+    /// let chosen = Size::Large;
+    /// assert_eq!(SIZES.text_key(&chosen.key()), "size-large");
+    /// // In a handler: cx.info(message(&chosen));
+    /// fn message(size: &Size) -> Text {
+    ///     Text::new(SIZES.text_key(&size.key()))
+    /// }
+    /// # message(&Size::Small);
+    /// ```
+    pub fn text_key(&self, key: &str) -> String {
+        let key = if key.is_empty() { "none" } else { key };
         format!("{}-{key}", self.prefix)
     }
 }
