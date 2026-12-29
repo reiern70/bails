@@ -126,6 +126,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **Bails Widgets**: the columns of an `AntiliaTable`, so of a `Crud`, that opened without rows grow for those that come
   (#1832), as the first record added or a pushed one; their cells were cut, and «Delete» was out of sight, until the page
   loaded again.
+- The guide of the CRUD panel tells how the choices of a form's field come from the database without a copy in the record
+  (#1837): a `Loader` loads them for the request that shows or takes them, `Dropdown::new(…, Load::new(Suppliers, …))`
+  with `.loads(Suppliers)`.
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
   depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and

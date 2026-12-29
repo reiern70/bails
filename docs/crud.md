@@ -418,6 +418,47 @@ A button among the fields that changes the record, as the «Add a line» of a li
 (`Button::keep_input`) or skips its checks (`Button::skip_validation`): its handler gets the record, and the dialog
 stays open. Every other button of the form saves the record, after its handler. Enter in a field is «Save».
 
+The fields see the record alone, and not the page. Choices that come from the database are loaded for the request that
+shows or takes them, by a [`Loader`](../crates/bails/src/load.rs), which gets the request's context; so they are neither
+in the record nor in the page's state:
+
+```rust
+use bails::load::{Load, Loader};
+
+/// Loads the names of the shop's suppliers.
+#[derive(Clone)]
+pub struct Suppliers;
+
+impl<S: ?Sized> Loader<S> for Suppliers {
+    type Key = ();
+    type Value = Vec<String>;
+
+    fn key(&self, _record: &S) {}
+
+    async fn load(&self, _key: &(), cx: &PageContext<'_>) -> Result<Vec<String>> {
+        let pool = cx
+            .extension::<SqlitePool>()
+            .ok_or_else(|| Error::forbidden("the request has no database"))?;
+        sqlx::query_scalar("SELECT name FROM supplier ORDER BY name")
+            .fetch_all(pool)
+            .await
+            .or_failed()
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Order {
+    pub supplier: String,
+}
+
+pub fn supplier() -> impl Component<Order> {
+    Dropdown::new(lens!(Order => supplier), Load::new(Suppliers, Vec::clone)).loads(Suppliers)
+}
+```
+
+The key of a loader can hold what the choices depend on in the record, as the country whose towns they are. Two fields of
+one loader and key share one load.
+
 The record is kept in the page's state, which Bails stores with `postcard`: a format that does not name the types of
 its values. A field whose `Deserialize` reads any form, as `rust_decimal`'s `Decimal` does by default, is kept in its
 `str` form, as the price above.
