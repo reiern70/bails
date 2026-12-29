@@ -122,14 +122,13 @@ async fn a_disabled_choice_is_so_in_the_select_and_in_the_list() {
 }
 
 #[tokio::test]
-async fn with_nothing_chosen_the_button_shows_the_first_choice_that_is_not_disabled() {
-    let tester = pizza("", "Ham", "Tomato").await;
-    tester
-        .assert_contains(r#"<span class="antilia-dropdown-value">Pesto</span>"#)
-        .assert_value("form:sauce", "Pesto");
-
-    let tester = pizza("", "Ham", "Tomato,Pesto,Cream").await;
-    tester.assert_not_contains(r#"<span class="antilia-dropdown-value">Pesto</span>"#);
+async fn with_nothing_chosen_a_required_field_shows_no_choice_as_chosen() {
+    for sold_out in ["Tomato", "Tomato,Pesto,Cream"] {
+        let tester = pizza("", "Ham", sold_out).await;
+        tester
+            .assert_not_contains(r#"<span class="antilia-dropdown-value">Pesto</span>"#)
+            .assert_value("form:sauce", "");
+    }
 }
 
 #[tokio::test]

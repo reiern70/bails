@@ -574,6 +574,7 @@ pub fn assets() -> &'static [&'static Asset] {
             .chain(modules::ALL)
             .copied()
             .chain([
+                &chart::CHART_CSS,
                 &crud::CRUD_CSS,
                 &field::FIELD_CSS,
                 &floating_panel::FRAME_CSS,

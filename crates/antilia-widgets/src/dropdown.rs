@@ -269,7 +269,7 @@ impl<M, R, G, D> Choices<M, R, G, D> {
         } else {
             HashSet::from_iter(disabled.shown_one(cx.input(), held.into_iter().next()))
         };
-        let entries: Vec<Entry> = choices
+        let mut entries: Vec<Entry> = choices
             .iter()
             .map(|choice| Entry {
                 value: self.renderer.value(choice),
@@ -277,9 +277,24 @@ impl<M, R, G, D> Choices<M, R, G, D> {
                 attributes: self.renderer.attributes(choice, cx),
                 group: self.groups.group(choice, cx),
                 disabled: self.disabled.is_disabled(state, choice),
+                is_none: false,
             })
             .collect();
-        let selected: Vec<bool> = entries.iter().map(|entry| chosen.contains(&entry.value)).collect();
+        // The browser takes the first option when none is selected, so a required field would send a choice nobody made:
+        // an option of none goes before the others while there is nothing chosen (#1841).
+        let required = self.required || cx.is_required();
+        if !multiple
+            && required
+            && !entries
+                .iter()
+                .any(|entry| entry.value.is_empty() || chosen.contains(&entry.value))
+        {
+            entries.insert(0, Entry::none());
+        }
+        let selected: Vec<bool> = entries
+            .iter()
+            .map(|entry| chosen.contains(&entry.value) || entry.is_none)
+            .collect();
         // What the button shows, and the list marks chosen: those selected, or for one choice the one the browser
         // takes, the last selected, else the first that is not disabled.
         let shown: Vec<bool> = if multiple {
@@ -328,7 +343,7 @@ impl<M, R, G, D> Choices<M, R, G, D> {
             entries: &entries,
             shown: &shown,
             multiple,
-            required: self.required || cx.is_required(),
+            required,
             enabled: cx.is_enabled(),
             invalid: cx.is_invalid(),
             described_by: described_by.into_ids(),
@@ -360,6 +375,7 @@ pub(crate) fn write_choice(
             attributes: TagAttributes::new(),
             group: None,
             disabled: false,
+            is_none: false,
         })
         .collect();
     let shown: Vec<bool> = (0..entries.len()).map(|at| at == chosen).collect();
@@ -407,6 +423,22 @@ struct Entry {
     attributes: TagAttributes,
     group: Option<String>,
     disabled: bool,
+    /// Whether it is the option of none the drop-down writes itself.
+    is_none: bool,
+}
+
+impl Entry {
+    /// The option of none a required drop-down writes while nothing is chosen, shown as the placeholder.
+    fn none() -> Self {
+        Self {
+            value: String::new(),
+            label: String::new(),
+            attributes: TagAttributes::new(),
+            group: None,
+            disabled: false,
+            is_none: true,
+        }
+    }
 }
 
 /// The `<option>`s of the `<select>`, in `<optgroup>`s by their groups, those `selected` so.
@@ -728,7 +760,8 @@ impl Drawn<'_> {
 ///
 /// A choice that may be left empty is an `Option`, with `None` among the choices as the option of value `""`; while it
 /// is chosen, the drop-down shows its label dimmed, or its placeholder if the label is empty.
-/// [Required](Self::required), the field refuses it.
+/// [Required](Self::required), the field refuses it, and needs no `None` among the choices: while the state's value is
+/// none of them, the drop-down writes an empty option itself, so the form never sends a choice nobody made.
 ///
 /// ```
 /// use bails::lens;

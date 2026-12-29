@@ -310,3 +310,15 @@ async fn without_javascript_the_tabs_and_the_bars_are_links() {
     tester.get(&url).await;
     assert_eq!(names(&tester), ["Easel"]);
 }
+
+#[tokio::test]
+async fn the_style_sheet_of_the_chart_is_served() {
+    let mut tester = catalogue().await;
+    let html = tester.html();
+    let start = html
+        .find("/_bails/widgets/chart")
+        .expect("the page asks for the chart's style sheet");
+    let url = html[start..].split('"').next().unwrap().to_owned();
+    tester.get(&url).await;
+    tester.assert_status(StatusCode::OK);
+}
