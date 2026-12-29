@@ -68,11 +68,13 @@
 //!   time short, `12/31/2026, 2:30 PM`. `DATETIME` chooses another style; with `timeStyle` alone a date and time shows
 //!   its time alone.
 //! - **A moment**, from a `chrono::DateTime<Utc>`, is text, `2026-12-31T14:30:00Z`, in every language: which date and
-//!   time it is depends on a time zone, which the texts do not know.
+//!   time it is depends on a time zone, which the texts do not know. [`Arg::in_zone`](crate::Arg::in_zone) gives them
+//!   its date and time in one (#1872).
 //!
 //! # In code
 //!
-//! A [`Number`], a [`Date`] or a [`DateTime`] is written in a locale with its `format`, and a [`Label`](crate::Label)
+//! A [`Number`], a [`Date`], a [`Month`] or a [`DateTime`], of a moment [in a time zone](DateTime::in_zone) too, is
+//! written in a locale with its `format`, and a [`Label`](crate::Label)
 //! or an attribute shows one in the locale of each render:
 //!
 //! ```
@@ -363,7 +365,47 @@ impl From<chrono::NaiveDate> for Date {
     }
 }
 
-/// A date and a time to write in a locale, with no time zone; see the [module](self).
+/// A month with its year to write in a locale (#1872), as the title of a calendar: `December 2026`, `diciembre de 2026`.
+///
+/// ```
+/// use bails::Language;
+/// use bails::format::Month;
+///
+/// let month = Month::new(2026, 12).unwrap();
+/// # #[cfg(feature = "formats")] {
+/// assert_eq!(month.format(&Language::parse("en").unwrap()).unwrap(), "December 2026");
+/// assert_eq!(month.format(&Language::parse("es").unwrap()).unwrap(), "diciembre de 2026");
+/// # }
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct Month(Day);
+
+impl Month {
+    /// The month `month`, 1 to 12, of `year`; `None` when there is no such month.
+    pub fn new(year: i32, month: u8) -> Option<Self> {
+        Day::new(year, month, 1).map(Self)
+    }
+
+    /// The month and its year written in `locale`; `2026-12` without the feature `formats`.
+    pub fn format(&self, locale: &Language) -> Result<String> {
+        engine::month(&self.0, locale)
+            .map_err(|problem| Error::new(ErrorKind::Internal, format!("cannot format the month: {problem}")))
+    }
+}
+
+/// The month of a date.
+#[cfg(feature = "chrono")]
+impl From<chrono::NaiveDate> for Month {
+    fn from(date: chrono::NaiveDate) -> Self {
+        Self(Day {
+            day: 1,
+            ..Day::of(date)
+        })
+    }
+}
+
+/// A date and a time to write in a locale, with no time zone, or those of a moment [in one](Self::in_zone); see the
+/// [module](self).
 ///
 /// ```
 /// use bails::Language;
@@ -429,6 +471,42 @@ impl DateTime {
             )
         })
     }
+}
+
+#[cfg(feature = "chrono")]
+impl DateTime {
+    /// The date and the time of `moment` in `zone` (#1872): any `chrono::TimeZone`, as the `Tz` of the crate
+    /// `chrono-tz`, which reads a name such as `America/Panama`, a user's or the browser's
+    /// ([`ClientInfo::time_zone`](crate::client_info::ClientInfo::time_zone)).
+    ///
+    /// ```
+    /// use bails::Label;
+    /// use bails::format::DateTime;
+    /// use chrono::{FixedOffset, Utc};
+    ///
+    /// struct Order {
+    ///     placed: chrono::DateTime<Utc>,
+    ///     zone: FixedOffset,
+    /// }
+    ///
+    /// let placed = Label::new(|order: &Order| DateTime::in_zone(order.placed, &order.zone));
+    /// # let _ = placed;
+    /// ```
+    pub fn in_zone<M: chrono::TimeZone, Z: chrono::TimeZone>(moment: chrono::DateTime<M>, zone: &Z) -> Self {
+        local(moment, zone).into()
+    }
+}
+
+/// The date and the time of `moment` in `zone`; in UTC when `chrono` cannot write it there, at the ends of its years.
+#[cfg(feature = "chrono")]
+pub(crate) fn local<M: chrono::TimeZone, Z: chrono::TimeZone>(
+    moment: chrono::DateTime<M>,
+    zone: &Z,
+) -> chrono::NaiveDateTime {
+    use chrono::Offset;
+    let utc = moment.naive_utc();
+    let offset = zone.offset_from_utc_datetime(&utc).fix();
+    utc.checked_add_offset(offset).unwrap_or(utc)
 }
 
 #[cfg(feature = "chrono")]
