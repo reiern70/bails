@@ -1,6 +1,6 @@
-antilia-crud-new-title = New product
-antilia-crud-edit-title = Edit product
-antilia-crud-delete-title = Delete product
+products-edit-title-antilia-crud-new-title = New product
+products-edit-title-antilia-crud-edit-title-record = Edit “{ $record }”
+products-delete-antilia-crud-delete-title = Delete product
 name = Name
 price = Price
 category = Category

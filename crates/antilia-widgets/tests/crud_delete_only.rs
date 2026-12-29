@@ -80,6 +80,12 @@ impl<const EDITS: bool> DataPage for PeoplePage<EDITS> {
 fn tester() -> (Tester, MemoryCrud<Person>) {
     let texts = Texts::builder()
         .add("en", "name = Name\n")
+        .add_template(
+            "crud_read_only",
+            "en",
+            "people-delete-antilia-crud-delete-title = Remove a person\n\
+             people-delete-confirm-question-antilia-crud-delete-question = Is this person to go?\n",
+        )
         .widget_texts(&["en"])
         .table_texts(&["en"])
         .build()
@@ -118,6 +124,10 @@ async fn a_panel_that_only_deletes_has_no_form_and_deletes_after_its_question() 
     assert!(tester.element("people:edit").is_none(), "no dialog that edits");
 
     act(&mut tester, DELETE_ACTION).await;
+    // The keys that word the question of this panel alone (#1840).
+    tester
+        .assert_contains("Remove a person")
+        .assert_text("people:delete:confirm:question", "Is this person to go?");
     tester.form("people:delete:confirm").submit().await;
     tester.assert_status(StatusCode::OK);
     let left: Vec<u64> = store.all().into_iter().map(|stored| stored.record.id).collect();

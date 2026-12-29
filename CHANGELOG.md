@@ -134,6 +134,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **Bails Widgets**: `AntiliaTable::row_attributes` gives the whole row a class, or attributes, by its data (#1839), as
   `DataTable::row_attributes` does: that of a message that failed. Not for a table whose rows are read as JSON, which
   renders an error with it. A table of your own writes them with `TagAttributes::write_row`.
+- The documentation of `Crud` tells how each of two panels of a page words its own dialogs, and that `confirm_discard`
+  sees the changes of fields alone, until an element with `data-modified="true"` tells of others (#1840).
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
   depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and

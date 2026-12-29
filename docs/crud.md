@@ -418,6 +418,9 @@ A button among the fields that changes the record, as the «Add a line» of a li
 (`Button::keep_input`) or skips its checks (`Button::skip_validation`): its handler gets the record, and the dialog
 stays open. Every other button of the form saves the record, after its handler. Enter in a field is «Save».
 
+`Crud::confirm_discard` has the dialog ask before it closes over changes. The browser sees those of the fields alone, not
+what such a button changed: an element among the fields with `data-modified="true"` tells it.
+
 The fields see the record alone, and not the page. Choices that come from the database are loaded for the request that
 shows or takes them, by a [`Loader`](../crates/bails/src/load.rs), which gets the request's context; so they are neither
 in the record nor in the page's state:
@@ -556,16 +559,18 @@ the panel, above the table.
 ## Texts
 
 The panel's texts are the widgets' (`antilia-crud-…`), in English, German, Spanish and French. A page words them its
-own way in its template's bundle, as this one's dialogs say «New product».
+own way in its template's bundle, as this one's dialogs say «New product». The plain key, `antilia-crud-new-title`, words
+it for every panel of the page; the one that names a panel has the path of the part that shows it before:
+`products-edit-title-` for the titles of the dialog that edits, `products-delete-` for that of the question.
 The headers of the columns are the texts of their ids, `name`; the label a field's message names it by is the text
 `label` of the field, at its path in the panel: `products-edit-form-fields-name-label = Name`. So these are the page's
 texts:
 
 ```ftl
 # texts/en/shop.ftl
-antilia-crud-new-title = New product
-antilia-crud-edit-title = Edit product
-antilia-crud-delete-title = Delete product
+products-edit-title-antilia-crud-new-title = New product
+products-edit-title-antilia-crud-edit-title-record = Edit “{ $record }”
+products-delete-antilia-crud-delete-title = Delete product
 name = Name
 price = Price
 category = Category
@@ -628,6 +633,7 @@ async fn a_product_is_added_edited_and_deleted() {
     tester.start::<ShopPage>(()).await;
 
     tester.click("products:toolbar:new").await;
+    tester.assert_text("products:edit:title", "New product");
     tester
         .form("products:edit:form")
         .fill("fields:name", "Kite")
@@ -640,6 +646,7 @@ async fn a_product_is_added_edited_and_deleted() {
 
     let edit = [("action", EDIT_ACTION), ("key", "1")];
     tester.fire_with("products:table", ACTION_EVENT, &edit).await;
+    tester.assert_text("products:edit:title", "Edit “Kite”");
     tester
         .form("products:edit:form")
         .fill("fields:price", "17.50")
@@ -649,6 +656,7 @@ async fn a_product_is_added_edited_and_deleted() {
 
     let delete = [("action", DELETE_ACTION), ("key", "1")];
     tester.fire_with("products:table", ACTION_EVENT, &delete).await;
+    tester.assert_contains("Delete product");
     tester.form("products:delete:confirm").submit().await;
     tester.assert_text("changes", "3");
 }

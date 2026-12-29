@@ -14,7 +14,7 @@
 //! The panel's element holds two elements: one with the columns of the table, as an [`AntiliaTable`]'s HTML writes
 //! them, each a template of its cells; and one with the fields that edit a record, as any panel's HTML writes them.
 //! The panel writes the rest: the toolbar, the table, its actions, the dialogs and their buttons. A panel that only
-//! [lists](bails::data::ReadOnly), or that only [deletes](Crud::permits), has no form's element.
+//! [lists](ReadOnly), or that only [deletes](Crud::permits), has no form's element.
 //!
 //! ```html
 //! <div bails:id="products">
@@ -209,6 +209,16 @@
 //! The panel's texts are the widgets' (`antilia-crud-…`, [`WidgetTextsExt`](crate::WidgetTextsExt)), and the headers'
 //! and fields' the application's, as for any table and form. A record is named in its messages by what
 //! [`describe`](Crud::describe) gives, «“Garden hose” was saved», or else as «the record».
+//!
+//! The text of a plain key in the bundle of the page's template, `antilia-crud-new-title`, is that of every panel of the
+//! page. One panel's own has there the path of the part that shows it before the key (#1840); of the panel at
+//! `products`:
+//!
+//! - `products-edit-title-antilia-crud-new-title`, `products-edit-title-antilia-crud-edit-title` and, with `describe`,
+//!   `products-edit-title-antilia-crud-edit-title-record`, the titles of the dialog that edits;
+//! - `products-delete-antilia-crud-delete-title`, the title of the one that deletes, and
+//!   `products-delete-confirm-question-antilia-crud-delete-question`, its question, which ends in `-record` with
+//!   `describe`.
 //!
 //! # Creating from elsewhere
 //!
@@ -1683,6 +1693,10 @@ impl<T, P: Records, K> Crud<T, P, K> {
 
     /// The dialog that edits a record asks before it closes over changes, as [`Dialog::confirm_discard`] does (#1026);
     /// a [floating](Self::floating) panel does not, but Escape leaves it open over changes.
+    ///
+    /// The browser sees the changes of the form's fields alone. It misses what an event changed in the record without
+    /// one, as an «Add a line» does to a list, until an element among the fields says so with `data-modified="true"`
+    /// (#1840).
     pub fn confirm_discard(mut self) -> Self {
         self.panel.confirm_discard = true;
         self
