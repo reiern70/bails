@@ -377,7 +377,9 @@ pub use fields::{
     CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, PasswordField, TEXT_AREA_MAX_LENGTH,
     TEXT_FIELD_MAX_LENGTH, TextArea, TextField,
 };
-pub use file_fields::{FileControl, FileField, FileTextsExt, FilesField, UploadProgress, file_text_languages};
+pub use file_fields::{
+    FileControl, FileField, FileTextsExt, FilesField, LimitsOf, UploadProgress, file_text_languages,
+};
 pub use file_type::FileType;
 pub use files::{FilePart, FileParts, FileSink};
 pub use groups::{Check, CheckGroup, CheckGroupSelector, Radio, RadioGroup};

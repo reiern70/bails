@@ -135,6 +135,53 @@ impl Page for AcceptsPage {
     }
 }
 
+/// The page above with limits of its state (#1845), which an administrator may change while a page is open.
+#[template("templates/accepts.html")]
+struct LimitedView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Limited {
+    letter: Option<UploadedFile>,
+    clips: Vec<UploadedFile>,
+    other: Option<UploadedFile>,
+    largest: u64,
+    total: u64,
+}
+
+struct LimitedPage;
+
+impl Page for LimitedPage {
+    type Params = ();
+    type State = Limited;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Limited> {
+        Ok(Limited {
+            largest: 10,
+            total: 15,
+            ..Limited::default()
+        })
+    }
+
+    fn build(_state: &Limited) -> Box<dyn Component<Limited>> {
+        Box::new(LimitedView {
+            messages: FeedbackPanel::new(),
+            form: Form::new(limited_view::Form {
+                letter: FileField::new(lens!(Limited => letter))
+                    .max_size(1)
+                    .max_size_of(|state: &Limited| state.largest),
+                clips: FilesField::new(lens!(Limited => clips))
+                    .max_size_of(|state: &Limited| state.largest)
+                    .max_total_of(|state: &Limited| state.total),
+                other: FileField::new(lens!(Limited => other)),
+                save: Button::new(|state: &mut Limited, _cx| {
+                    state.largest = 20;
+                    state.total = 0;
+                }),
+            }),
+        })
+    }
+}
+
 /// A directory of its own for a test, deleted at its end: the uploads' and the kept files'.
 struct Scratch(PathBuf);
 
@@ -190,6 +237,7 @@ fn app(scratch: &Scratch) -> App {
     App::builder()
         .mount::<ClaimPage>("/claim")
         .mount::<AcceptsPage>("/accepts")
+        .mount::<LimitedPage>("/limited")
         .upload_dir(scratch.uploads())
         .upload_memory_limit(16)
         .file_count_limit(5)
@@ -366,6 +414,31 @@ async fn a_file_past_its_fields_limits_is_its_fields_error_and_leaves_nothing() 
         assert_eq!(scratch.uploaded(), Vec::<PathBuf>::new(), "{why}");
         assert_eq!(files(&scratch.kept()), Vec::<PathBuf>::new(), "{why}");
     }
+}
+
+#[tokio::test]
+async fn a_field_reads_its_limits_from_the_state() {
+    let scratch = Scratch::new();
+    let mut tester = Tester::new(app(&scratch));
+    tester.start::<LimitedPage>(()).await;
+
+    let mut send = async |letter: usize, clips: &[usize], messages: &[&str]| {
+        let mut form = tester
+            .form("form")
+            .attach("letter", "letter.txt", "text/plain", vec![b'l'; letter]);
+        for size in clips {
+            form = form.attach("clips", "clip.txt", "text/plain", vec![b'c'; *size]);
+        }
+        form.submit_with("save").await;
+        tester.assert_feedback("messages", messages);
+    };
+    send(11, &[], &["letter takes files of at most 10 B: letter.txt is larger."]).await;
+    send(10, &[11], &["clips takes files of at most 10 B: clip.txt is larger."]).await;
+    send(10, &[8, 8], &["clips takes at most 15 B of files together."]).await;
+    send(10, &[8, 7], &[]).await;
+    // The handler changed the limits: 20 bytes each, and none for them together.
+    send(21, &[], &["letter takes files of at most 20 B: letter.txt is larger."]).await;
+    send(20, &[20, 20], &[]).await;
 }
 
 #[tokio::test]

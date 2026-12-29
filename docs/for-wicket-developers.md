@@ -1254,6 +1254,10 @@ let attachments = FilesField::new(lens!(Claim => attachments))
 
 From the documentation of `bails::form`, [`crates/bails/src/form/mod.rs`](../crates/bails/src/form/mod.rs).
 
+A limit that is a setting of the application's is read from the page's state, with
+`.max_size_of(|claim: &Claim| claim.settings.largest)` and `FilesField::max_total_of`
+([#1845](https://github.com/reiern70/bails/issues/1845)).
+
 An `UploadProgressBar` is an `UploadProgress` on a `<progress>` inside the form. Wicket's bar asks the server, again
 and again, how much of the files came; Bails' client knows how much it sent, and fills the bar as the bytes go, with no
 resource to mount. It tells the page's scripts too, as the topic `/ajax/call/progress` and the `progress` of their Ajax

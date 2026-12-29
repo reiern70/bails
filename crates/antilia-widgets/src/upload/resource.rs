@@ -426,12 +426,12 @@ impl<S> UploadToResourceField<S> {
     }
 }
 
-impl<S> bails::form::FileControl for UploadToResourceField<S> {
+impl<S> bails::form::FileControl<S> for UploadToResourceField<S> {
     fn takes_several(&self) -> bool {
         self.several
     }
 
-    fn file_max_size(&self) -> Option<u64> {
+    fn file_max_size(&self, _state: &S) -> Option<u64> {
         self.max_size
     }
 
@@ -439,7 +439,7 @@ impl<S> bails::form::FileControl for UploadToResourceField<S> {
         Some(self.count_max())
     }
 
-    fn total_max_size(&self) -> Option<u64> {
+    fn total_max_size(&self, _state: &S) -> Option<u64> {
         self.max_total
     }
 
@@ -477,7 +477,7 @@ impl<S: Send + Sync> Component<S> for UploadToResourceField<S> {
         true
     }
 
-    fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         crate::input::expect_element(markup, &["input"], "an UploadToResourceField")?;
         let id = cx
             .markup_id(markup)
@@ -493,7 +493,7 @@ impl<S: Send + Sync> Component<S> for UploadToResourceField<S> {
             multiple: self.several,
             enabled,
         };
-        drawn.wrapper(cx, self);
+        drawn.wrapper(cx, self, state);
         if enabled {
             let prefix = bails::ajax::EVENT_ATTRIBUTE_PREFIX;
             let url = crate::input::without_state(&cx.resource_url(RESOURCE));
