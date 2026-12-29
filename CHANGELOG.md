@@ -72,6 +72,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   named in the user's language: a source has the request's context, and a `TreeProvider` asks `current::request()`.
 - **Bails Widgets**: an `InfiniteList` made `upwards` shows the newest row last, as a chat or a log (#1888): it stays at
   its end as rows come, or where the user scrolled to, and loads the earlier ones as its top comes into sight.
+- **Bails Widgets**: `QrCode` draws the QR code of a text as SVG (#1890), as a link or the `otpauth:` URI of a second
+  factor, black on white in every theme; its page tells the text to nobody but the camera.
+- **Bails Widgets**: `EventCalendar` shows events by month, week or day (#1889), each at its hour and those of the same
+  time side by side, without JavaScript or a `style` attribute; its state's `days` are those whose events to load.
 - A text can be read in the language of somebody else than who sent the request, as an email in its reader's:
   `Texts::text_in(&language, key, &args)`, of `cx.texts()` in a handler, `current::request()`'s `texts()` in a service,
   and `app.texts()` in a task without a request (#1868).
