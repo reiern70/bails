@@ -45,6 +45,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and
   policy; its events and versions are of its own URL. A provider at `/` is the application's home page when none is
   named. In `bails-test`, `assert_page` and `params` know the page there.
+- `bails::format` writes a moment in a time zone, `DateTime::in_zone(moment, &zone)`, and `Arg::in_zone` gives it to a
+  text; and a month with its year, `Month`: «December 2026», «diciembre de 2026» (#1872).
 
 ## 0.2.0 (2026-12-26)
 
