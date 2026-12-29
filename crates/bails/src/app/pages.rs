@@ -638,6 +638,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 ask_pages(&app.page_listeners, |listener| listener.handling(&info, &heard))?;
             }
             let came_from = render.token().clone();
+            // One sent again goes on from a version whose URL the browser may not have (#1043).
+            let shows_version = !matches!(render, EventRender::Next(..));
             let mut made_calls = Vec::new();
             let version = match render {
                 EventRender::Spent(Spent::First(version), _) => version,
@@ -990,6 +992,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if kept.is_some() {
                 made.1 = stored.key.version;
             }
+            // The browser shows the version already, at the URL it has, which may be the page's own (#1862).
+            let moves = kept.is_none() || !shows_version;
             if listening(app) && unchanged {
                 let heard = EventInfo::new(&target, event.name(), false);
                 tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
@@ -1076,7 +1080,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 |answer| {
                     // A call beside an upload leaves the page on its version, which the upload's answer moves on (#811).
                     answer.state = beside.is_none().then(|| urls.events.clone());
-                    answer.url = beside.is_none().then(|| url.clone());
+                    answer.url = moves.then(|| url.clone());
                     answer.mark = signed_mark(app, exchange, &urls, &mark);
                     if let Some(download) = &download {
                         let session = exchange

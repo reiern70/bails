@@ -338,7 +338,8 @@ the browser download without leaving the page (#179). The names are constants in
 - `url` (string): the page's new URL, which replaces the current entry of the history (`history.replaceState`), so
   reloading and bookmarks show this version: the page's URL with the version's token in `s`. When the page gives the
   parameters of its state's URL (`Page::params`, #65), such as the tab chosen, it is the URL of those parameters, so
-  the address bar follows what the page shows; else the one the page was opened with.
+  the address bar follows what the page shows; else the one the page was opened with. An answer of the version the page
+  shows already, as of an event that changed nothing, has neither `url` nor `base`, and the address bar stays (#1862).
 - `base` (string): in place of `url` when the version's token is longer than 64 characters, as one that holds the state
   itself (#999), so the answer holds it once: the same URL without `s`, to which the client adds, as the last parameter,
   the token of `state` up to its last `~`.
@@ -395,7 +396,7 @@ items to load; then `prepend`, `updates`, `focus` and `append`, so the component
 then `download`.
 
 The server (#10) answers an event whose handler adds components, moves the focus, calls a function, or is an Ajax
-behavior (`ComponentExt::on`) with `state`, `url` and those `updates`, the `head` items of the components they render,
+behavior (`ComponentExt::on`) with `state`, `url` when the page changed, and those `updates`, the `head` items of the components they render,
 `focus` and `append`: the rest of the page stays as it is.
 
 A handler may also ask for a call that follows the browser to the next page it shows (#63,
@@ -460,7 +461,7 @@ visible and enabled; then, before the handler runs, it spends the render. The re
 version with a number higher than every one of the page's: two events from two renders of one version, as after the back
 button or in two tabs, make two versions, and neither overwrites the other. A first event whose handler leaves the
 page's state as it was and tells nothing, on a page that shows no message, makes none (#218): the store keeps the
-version it came from, and the answer goes on with its token, the same `url`, and a new render. A later event of the same
+version it came from, and the answer goes on with its token, no `url` (#1862), and a new render. A later event of the same
 render, a form or a link sent twice or an Ajax event sent again, runs no handler: the server waits for what the first
 made, for up to `AppBuilder::stale_wait`, 10 seconds by default, holding no lock and no connection to the store, and
 answers as the first did: a `303`, or `redirect`, to its version, or to where its handler sent the browser, another page

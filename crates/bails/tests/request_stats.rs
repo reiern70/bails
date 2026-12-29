@@ -8,7 +8,7 @@ use bails::{
     Answer, App, AppBuilder, Component, ComponentExt, Handle, Label, Link, Mode, Page, PageContext, Resource,
     ResourceContext, Result, template,
 };
-use bails_test::Tester;
+use bails_test::{Tester, without_renders};
 use bytes::Bytes;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -168,7 +168,8 @@ async fn the_statistics_name_no_url_query_session_or_token() {
     let mut tester = Tester::new(app.clone());
     tester.start::<CounterPage>(()).await;
     tester.click("remember").await;
-    let url = tester.url().to_owned();
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    let url = format!("/counter?s={}", without_renders(answer.state.as_deref().unwrap()));
     tester.get(&url).await;
     tester.get("/nowhere/hunter2?token=hunter3").await;
     tester.fetch_url("/photos/7?secret=hunter4").await;
