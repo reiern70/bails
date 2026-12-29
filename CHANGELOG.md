@@ -112,6 +112,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **Bails Widgets**: in development, a table's cell that takes a field its rows do not have, as `{{public}}` of rows with
   `is_public`, fails the page (#1825), and the error names the column and the fields there are. The cell was empty, and
   nothing said so; it still is in production. To do: correct the templates the error names.
+- **Bails Widgets**: a button among the fields of a `Crud`'s form that keeps the input or skips its checks, as an «Add a
+  line», runs its handler on the record and leaves the dialog open (#1836); the panel saved the record, and closed. Enter
+  in a field saves, though such a button comes before «Save».
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
   depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and

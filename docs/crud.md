@@ -414,6 +414,10 @@ at the record the dialog edits. They are any form fields: Bails' own, or the inp
 drop-down and the date picker here. A check of the whole record is the panel's `validator`; its error goes to the field
 its `at` names.
 
+A button among the fields that changes the record, as the «Add a line» of a list, keeps the input
+(`Button::keep_input`) or skips its checks (`Button::skip_validation`): its handler gets the record, and the dialog
+stays open. Every other button of the form saves the record, after its handler. Enter in a field is «Save».
+
 The record is kept in the page's state, which Bails stores with `postcard`: a format that does not name the types of
 its values. A field whose `Deserialize` reads any form, as `rust_decimal`'s `Decimal` does by default, is kept in its
 `str` form, as the price above.

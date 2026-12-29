@@ -31,8 +31,10 @@
 //! The panel takes the struct that the `#[template]` macro writes for its element ([`Crud::with_children`]), as a
 //! [`Dialog`] or a [`Form`] takes theirs: at the columns' element, the [`Columns`], [`Column`]s as an
 //! [`AntiliaTable`]'s; at the form's, a [`Container`] (or [`Fields`]) of components of the record, not of the page:
-//! `TextField::new(lens!(Product => name))`, which the panel points at the record the dialog edits. The form holds
-//! fields; a check of the whole record is a [validator](Crud::validator).
+//! `TextField::new(lens!(Product => name))`, which the panel points at the record the dialog edits. A check of
+//! the whole record is a [validator](Crud::validator). A [`Button`] among the fields that
+//! [keeps the input](Button::keep_input) or [skips the checks](Button::skip_validation), as an «Add a line» does, runs
+//! its handler on the record and leaves the dialog open; the panel saves for every other one, as for «Save».
 //!
 //! # State and rows
 //!
@@ -227,6 +229,7 @@
 use std::borrow::{Borrow, Cow};
 use std::future::ready;
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use bails::asset::Asset;
@@ -3045,6 +3048,9 @@ struct EditForm<'a, T, P: Records> {
     /// The application's fields, and the element they are written with.
     fields: &'a dyn Component<P::Row>,
     markup: &'a Markup,
+    /// Whether the form took the input of the submit being answered: not one of a button that keeps the input, or that
+    /// skips its checks, which runs its own handler alone (#1836).
+    taken: AtomicBool,
 }
 
 impl<'a, T, P> EditForm<'a, T, P>
@@ -3077,7 +3083,9 @@ where
                 }),
                 &[Part::BUTTON],
             ),
-        });
+        })
+        // Enter in a field saves, though the fields may hold a button, which comes before «Save».
+        .default_button("save");
         // The form writes the attributes of the check; the handler runs in `validated`.
         let form = if crud.validating.is_some() {
             form.validating(|_, _| {})
@@ -3089,6 +3097,7 @@ where
             form: Box::new(form),
             fields,
             markup,
+            taken: AtomicBool::new(false),
         }
     }
 }
@@ -3138,6 +3147,9 @@ where
     ) -> BoxFuture<'b, Result<()>> {
         if event.name() != "submit" {
             return self.form.on_event(event, state, cx);
+        }
+        if !self.taken.swap(false, Ordering::Relaxed) {
+            return Box::pin(ready(Ok(())));
         }
         Box::pin(async move {
             let crud = cx.around(EDIT);
@@ -3189,7 +3201,9 @@ where
         true
     }
 
+    /// The record is saved as the form answers its event, once every handler ran.
     fn submit<'a>(&'a self, _state: &'a mut T, _cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        self.taken.store(true, Ordering::Relaxed);
         Box::pin(std::future::ready(()))
     }
 
