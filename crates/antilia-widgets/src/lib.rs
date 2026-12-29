@@ -266,6 +266,7 @@ pub mod dialog;
 mod download_button;
 pub mod dropdown;
 mod editor_sends;
+pub mod event_calendar;
 mod field;
 pub mod floating_panel;
 #[cfg(feature = "font-awesome")]
@@ -334,6 +335,7 @@ pub use dialog::{ConfirmDiscard, Dialog, DialogClose, DialogSize, DialogState};
 pub use download_button::DownloadButton;
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups, TextGroups};
 pub use editor_sends::{EditorSends, EditorWait};
+pub use event_calendar::{CalendarEvent, CalendarView, EventCalendar, EventCalendarState};
 pub use field::{DrawnAsField, FieldExt};
 pub use floating_panel::{FloatingPanel, Placement};
 pub use icon::Icon;
@@ -583,6 +585,7 @@ pub fn assets() -> &'static [&'static Asset] {
                 &field::FIELD_CSS,
                 &floating_panel::FRAME_CSS,
                 &lazy_panel::LAZY_PANEL_CSS,
+                &event_calendar::EVENT_CALENDAR_CSS,
                 &look::BUTTONS_CSS,
                 &menu::NO_SCRIPT_CSS,
                 &theme_editor::THEME_EDITOR_CSS,

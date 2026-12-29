@@ -1,0 +1,776 @@
+/*
+ * The calendar of events (#1889). An event is at its hour, and beside those of the same time, by the classes at the end
+ * of this sheet, as a page's policy takes no style attribute: `antilia-at-h9 antilia-at-t3` is 9:30, and
+ * `antilia-for-h1` an hour long.
+ */
+
+.antilia-event-calendar {
+	--antilia-event-calendar-hour: 3rem;
+	color: var(--antilia-theme-text, CanvasText);
+}
+
+.antilia-event-calendar-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	margin-bottom: 0.5rem;
+}
+
+.antilia-event-calendar-links {
+	display: flex;
+	gap: 0.25rem;
+}
+
+.antilia-event-calendar-title {
+	font-weight: 600;
+}
+
+.antilia-event-calendar-link {
+	padding: 0.25rem 0.75rem;
+	border: 1px solid var(--antilia-theme-border, GrayText);
+	border-radius: var(--antilia-look-radius, 0.4em);
+	color: inherit;
+	text-decoration: none;
+}
+
+.antilia-event-calendar-link:hover {
+	background: var(--antilia-theme-hover, transparent);
+}
+
+.antilia-event-calendar-link[aria-current] {
+	background: var(--antilia-theme-primary, Highlight);
+	color: var(--antilia-theme-on-primary, HighlightText);
+}
+
+.antilia-event-calendar table {
+	width: 100%;
+	border-collapse: collapse;
+	table-layout: fixed;
+}
+
+.antilia-event-calendar th {
+	padding: 0.25rem;
+	font-weight: 600;
+	text-align: center;
+}
+
+.antilia-event-calendar abbr {
+	text-decoration: none;
+}
+
+.antilia-event-calendar-cell,
+.antilia-event-calendar-day {
+	padding: 0.25rem;
+	border: 1px solid var(--antilia-theme-border, GrayText);
+	vertical-align: top;
+}
+
+.antilia-event-calendar-month .antilia-event-calendar-cell {
+	height: 6.5rem;
+}
+
+.antilia-event-calendar--other .antilia-event-calendar-number {
+	opacity: 0.6;
+}
+
+.antilia-event-calendar-number,
+.antilia-event-calendar-more {
+	display: inline-block;
+	padding: 0 0.4em;
+	border-radius: 1em;
+	color: inherit;
+	text-decoration: none;
+}
+
+.antilia-event-calendar-number:hover,
+.antilia-event-calendar-more:hover {
+	text-decoration: underline;
+}
+
+.antilia-event-calendar--today .antilia-event-calendar-number {
+	background: var(--antilia-theme-primary, Highlight);
+	color: var(--antilia-theme-on-primary, HighlightText);
+}
+
+.antilia-event-calendar-more {
+	font-size: 0.8em;
+}
+
+.antilia-event-calendar-list,
+.antilia-event-calendar-lanes {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.antilia-event-calendar-event {
+	display: block;
+	box-sizing: border-box;
+	margin-bottom: 1px;
+	padding: 0.1em 0.4em;
+	overflow: hidden;
+	border-left: 3px solid var(--antilia-theme-primary, Highlight);
+	border-radius: 0.25em;
+	background: var(--antilia-theme-primary-soft, ButtonFace);
+	color: var(--antilia-theme-primary-text, ButtonText);
+	font-size: 0.8em;
+	line-height: 1.3;
+	overflow-wrap: anywhere;
+	text-decoration: none;
+}
+
+.antilia-event-calendar-month .antilia-event-calendar-event {
+	overflow-wrap: normal;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+a.antilia-event-calendar-event:hover {
+	text-decoration: underline;
+}
+
+.antilia-event-calendar a:focus-visible {
+	outline: 2px solid var(--antilia-theme-accent, Highlight);
+	outline-offset: 1px;
+}
+
+.antilia-event-calendar-hours thead td,
+.antilia-event-calendar-hours th[scope="row"],
+.antilia-event-calendar-scale {
+	width: 5rem;
+	padding: 0 0.5rem 0 0;
+	font-size: 0.8em;
+	font-weight: 400;
+	text-align: right;
+	vertical-align: top;
+}
+
+.antilia-event-calendar-scale div {
+	box-sizing: border-box;
+	height: var(--antilia-event-calendar-hour);
+}
+
+.antilia-event-calendar-day {
+	padding: 0;
+}
+
+.antilia-event-calendar-lanes {
+	position: relative;
+	height: calc(var(--hours) * var(--antilia-event-calendar-hour));
+	background: repeating-linear-gradient(
+		to bottom,
+		var(--antilia-theme-border, GrayText) 0 1px,
+		transparent 1px var(--antilia-event-calendar-hour)
+	);
+}
+
+.antilia-event-calendar-lanes > li {
+	--at-h: 0;
+	--at-t: 0;
+	--at-u: 0;
+	--for-h: 0;
+	--for-t: 0;
+	--for-u: 0;
+	position: absolute;
+	top: calc((var(--at-h) + var(--at-t) / 6 + var(--at-u) / 60 - var(--from)) * var(--antilia-event-calendar-hour));
+	left: calc(var(--lane) / var(--lanes) * 100%);
+	box-sizing: border-box;
+	width: calc(100% / var(--lanes));
+	height: calc((var(--for-h) + var(--for-t) / 6 + var(--for-u) / 60) * var(--antilia-event-calendar-hour));
+	padding: 1px;
+}
+
+.antilia-event-calendar-lanes .antilia-event-calendar-event {
+	height: 100%;
+	margin: 0;
+}
+
+.antilia-event-calendar-lanes.antilia-from-0 {
+	--from: 0;
+}
+
+.antilia-event-calendar-lanes.antilia-from-1 {
+	--from: 1;
+}
+
+.antilia-event-calendar-lanes.antilia-from-2 {
+	--from: 2;
+}
+
+.antilia-event-calendar-lanes.antilia-from-3 {
+	--from: 3;
+}
+
+.antilia-event-calendar-lanes.antilia-from-4 {
+	--from: 4;
+}
+
+.antilia-event-calendar-lanes.antilia-from-5 {
+	--from: 5;
+}
+
+.antilia-event-calendar-lanes.antilia-from-6 {
+	--from: 6;
+}
+
+.antilia-event-calendar-lanes.antilia-from-7 {
+	--from: 7;
+}
+
+.antilia-event-calendar-lanes.antilia-from-8 {
+	--from: 8;
+}
+
+.antilia-event-calendar-lanes.antilia-from-9 {
+	--from: 9;
+}
+
+.antilia-event-calendar-lanes.antilia-from-10 {
+	--from: 10;
+}
+
+.antilia-event-calendar-lanes.antilia-from-11 {
+	--from: 11;
+}
+
+.antilia-event-calendar-lanes.antilia-from-12 {
+	--from: 12;
+}
+
+.antilia-event-calendar-lanes.antilia-from-13 {
+	--from: 13;
+}
+
+.antilia-event-calendar-lanes.antilia-from-14 {
+	--from: 14;
+}
+
+.antilia-event-calendar-lanes.antilia-from-15 {
+	--from: 15;
+}
+
+.antilia-event-calendar-lanes.antilia-from-16 {
+	--from: 16;
+}
+
+.antilia-event-calendar-lanes.antilia-from-17 {
+	--from: 17;
+}
+
+.antilia-event-calendar-lanes.antilia-from-18 {
+	--from: 18;
+}
+
+.antilia-event-calendar-lanes.antilia-from-19 {
+	--from: 19;
+}
+
+.antilia-event-calendar-lanes.antilia-from-20 {
+	--from: 20;
+}
+
+.antilia-event-calendar-lanes.antilia-from-21 {
+	--from: 21;
+}
+
+.antilia-event-calendar-lanes.antilia-from-22 {
+	--from: 22;
+}
+
+.antilia-event-calendar-lanes.antilia-from-23 {
+	--from: 23;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-1 {
+	--hours: 1;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-2 {
+	--hours: 2;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-3 {
+	--hours: 3;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-4 {
+	--hours: 4;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-5 {
+	--hours: 5;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-6 {
+	--hours: 6;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-7 {
+	--hours: 7;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-8 {
+	--hours: 8;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-9 {
+	--hours: 9;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-10 {
+	--hours: 10;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-11 {
+	--hours: 11;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-12 {
+	--hours: 12;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-13 {
+	--hours: 13;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-14 {
+	--hours: 14;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-15 {
+	--hours: 15;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-16 {
+	--hours: 16;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-17 {
+	--hours: 17;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-18 {
+	--hours: 18;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-19 {
+	--hours: 19;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-20 {
+	--hours: 20;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-21 {
+	--hours: 21;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-22 {
+	--hours: 22;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-23 {
+	--hours: 23;
+}
+
+.antilia-event-calendar-lanes.antilia-hours-24 {
+	--hours: 24;
+}
+
+.antilia-event-calendar-lanes > .antilia-lane-0 {
+	--lane: 0;
+}
+
+.antilia-event-calendar-lanes > .antilia-lane-1 {
+	--lane: 1;
+}
+
+.antilia-event-calendar-lanes > .antilia-lane-2 {
+	--lane: 2;
+}
+
+.antilia-event-calendar-lanes > .antilia-lane-3 {
+	--lane: 3;
+}
+
+.antilia-event-calendar-lanes > .antilia-lane-4 {
+	--lane: 4;
+}
+
+.antilia-event-calendar-lanes > .antilia-lane-5 {
+	--lane: 5;
+}
+
+.antilia-event-calendar-lanes > .antilia-lane-6 {
+	--lane: 6;
+}
+
+.antilia-event-calendar-lanes > .antilia-lane-7 {
+	--lane: 7;
+}
+
+.antilia-event-calendar-lanes > .antilia-lane-8 {
+	--lane: 8;
+}
+
+.antilia-event-calendar-lanes > .antilia-lane-9 {
+	--lane: 9;
+}
+
+.antilia-event-calendar-lanes > .antilia-lane-10 {
+	--lane: 10;
+}
+
+.antilia-event-calendar-lanes > .antilia-lane-11 {
+	--lane: 11;
+}
+
+.antilia-event-calendar-lanes > .antilia-lanes-1 {
+	--lanes: 1;
+}
+
+.antilia-event-calendar-lanes > .antilia-lanes-2 {
+	--lanes: 2;
+}
+
+.antilia-event-calendar-lanes > .antilia-lanes-3 {
+	--lanes: 3;
+}
+
+.antilia-event-calendar-lanes > .antilia-lanes-4 {
+	--lanes: 4;
+}
+
+.antilia-event-calendar-lanes > .antilia-lanes-5 {
+	--lanes: 5;
+}
+
+.antilia-event-calendar-lanes > .antilia-lanes-6 {
+	--lanes: 6;
+}
+
+.antilia-event-calendar-lanes > .antilia-lanes-7 {
+	--lanes: 7;
+}
+
+.antilia-event-calendar-lanes > .antilia-lanes-8 {
+	--lanes: 8;
+}
+
+.antilia-event-calendar-lanes > .antilia-lanes-9 {
+	--lanes: 9;
+}
+
+.antilia-event-calendar-lanes > .antilia-lanes-10 {
+	--lanes: 10;
+}
+
+.antilia-event-calendar-lanes > .antilia-lanes-11 {
+	--lanes: 11;
+}
+
+.antilia-event-calendar-lanes > .antilia-lanes-12 {
+	--lanes: 12;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h1 {
+	--at-h: 1;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h2 {
+	--at-h: 2;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h3 {
+	--at-h: 3;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h4 {
+	--at-h: 4;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h5 {
+	--at-h: 5;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h6 {
+	--at-h: 6;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h7 {
+	--at-h: 7;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h8 {
+	--at-h: 8;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h9 {
+	--at-h: 9;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h10 {
+	--at-h: 10;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h11 {
+	--at-h: 11;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h12 {
+	--at-h: 12;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h13 {
+	--at-h: 13;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h14 {
+	--at-h: 14;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h15 {
+	--at-h: 15;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h16 {
+	--at-h: 16;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h17 {
+	--at-h: 17;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h18 {
+	--at-h: 18;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h19 {
+	--at-h: 19;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h20 {
+	--at-h: 20;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h21 {
+	--at-h: 21;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h22 {
+	--at-h: 22;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-h23 {
+	--at-h: 23;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-t1 {
+	--at-t: 1;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-t2 {
+	--at-t: 2;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-t3 {
+	--at-t: 3;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-t4 {
+	--at-t: 4;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-t5 {
+	--at-t: 5;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-u1 {
+	--at-u: 1;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-u2 {
+	--at-u: 2;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-u3 {
+	--at-u: 3;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-u4 {
+	--at-u: 4;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-u5 {
+	--at-u: 5;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-u6 {
+	--at-u: 6;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-u7 {
+	--at-u: 7;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-u8 {
+	--at-u: 8;
+}
+
+.antilia-event-calendar-lanes > .antilia-at-u9 {
+	--at-u: 9;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h1 {
+	--for-h: 1;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h2 {
+	--for-h: 2;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h3 {
+	--for-h: 3;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h4 {
+	--for-h: 4;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h5 {
+	--for-h: 5;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h6 {
+	--for-h: 6;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h7 {
+	--for-h: 7;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h8 {
+	--for-h: 8;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h9 {
+	--for-h: 9;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h10 {
+	--for-h: 10;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h11 {
+	--for-h: 11;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h12 {
+	--for-h: 12;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h13 {
+	--for-h: 13;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h14 {
+	--for-h: 14;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h15 {
+	--for-h: 15;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h16 {
+	--for-h: 16;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h17 {
+	--for-h: 17;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h18 {
+	--for-h: 18;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h19 {
+	--for-h: 19;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h20 {
+	--for-h: 20;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h21 {
+	--for-h: 21;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h22 {
+	--for-h: 22;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h23 {
+	--for-h: 23;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-h24 {
+	--for-h: 24;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-t1 {
+	--for-t: 1;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-t2 {
+	--for-t: 2;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-t3 {
+	--for-t: 3;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-t4 {
+	--for-t: 4;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-t5 {
+	--for-t: 5;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-u1 {
+	--for-u: 1;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-u2 {
+	--for-u: 2;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-u3 {
+	--for-u: 3;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-u4 {
+	--for-u: 4;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-u5 {
+	--for-u: 5;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-u6 {
+	--for-u: 6;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-u7 {
+	--for-u: 7;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-u8 {
+	--for-u: 8;
+}
+
+.antilia-event-calendar-lanes > .antilia-for-u9 {
+	--for-u: 9;
+}
