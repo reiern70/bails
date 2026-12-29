@@ -60,7 +60,7 @@ use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic, TopicOf};
 use bails::table::last_page;
 use bails::{
     Announcement, Answer, Args, BoxFuture, Child, Component, ComponentPath, Download, EachChild, Error, ErrorKind,
-    Event, EventContext, Head, HtmlWriter, Keyed, Lens, Markup, Model, NamedRef, PageContext, Params, Reach,
+    Event, EventContext, Head, HtmlWriter, Keyed, Lens, Markup, Mode, Model, NamedRef, PageContext, Params, Reach,
     RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
 };
 use serde::{Deserialize, Serialize};
@@ -3773,6 +3773,45 @@ where
         Box::new(CellRows { table: self, markup })
     }
 
+    /// In development, refuses a template of `cells` that takes a value the rows do not have, as `values`, the first
+    /// one's, tells: its cells would be empty without a word (#1825). A column with a field that is not in `values`, as
+    /// one `serde` renames, flattens or skips, is not checked: its rows have names it does not tell.
+    fn check_placeholders(&self, cells: &[Cells<'_, R>], values: &Value, cx: &RenderContext<'_>) -> Result<()> {
+        let Some(row) = values.as_object().filter(|_| cx.mode() == Mode::Development) else {
+            return Ok(());
+        };
+        for cells in cells {
+            let Some((markup, column)) = cells.header else {
+                continue;
+            };
+            let names = column.fields().names();
+            if column.bar().is_some()
+                || self.component_of(markup.id()).is_some()
+                || !names.iter().all(|name| row.contains_key(*name))
+            {
+                continue;
+            }
+            let unknown = template::paths(&cells.source)
+                .into_iter()
+                .find(|path| !row.contains_key(path.split('.').next().unwrap_or_default()));
+            if let Some(path) = unknown {
+                let fields: Vec<&str> = row.keys().map(String::as_str).collect();
+                return Err(Error::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "the column `{}` of the table, at {}, shows `{path}`, which its rows do not have: the column \
+                         uses `{}`, and a row has `{}`",
+                        markup.id(),
+                        markup.location(),
+                        names.join("`, `"),
+                        fields.join("`, `"),
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Writes `rows` from the index `from`, each with its id, its key, its number and its cells, its templates filled
     /// with its data.
     #[allow(clippy::too_many_arguments)]
@@ -3824,6 +3863,9 @@ where
                     format!("the row `{key}` of the table does not serialize: {error}"),
                 )
             })?;
+            if index == from {
+                self.check_placeholders(cells, &values, cx)?;
+            }
             let meta = json!({ "key": key, "number": number, "selected": is_selected });
             let parity = if index % 2 == 0 {
                 Part::TABLE_ROW_EVEN
@@ -4032,6 +4074,9 @@ where
                 .saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
                 .saturating_add(1);
             let entry = self.entry(shown, number, selected(shown), &|key| cx.text(key))?;
+            if index == 0 {
+                self.check_placeholders(cells, &entry.data, cx)?;
+            }
             let element = format!("{id}-row-{}", entry.key);
             let link = |action: &str| cx.link_url(&link_event(action, Some(&entry.key)));
             body.push_str(&json::fill(
