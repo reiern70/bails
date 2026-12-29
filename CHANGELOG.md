@@ -75,6 +75,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and
   policy; its events and versions are of its own URL. A provider at `/` is the application's home page when none is
   named. In `bails-test`, `assert_page` and `params` know the page there.
+- An Ajax update or insert of a component inside an `<svg>` or a `<math>` is read as SVG or MathML, and as HTML inside a
+  `<foreignObject>` (#1812): a circle or a row of shapes vanished at its first update, without an error.
 
 ## 0.2.0 (2026-12-26)
 
