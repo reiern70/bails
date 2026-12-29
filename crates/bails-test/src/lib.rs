@@ -1184,11 +1184,12 @@ impl Tester {
     }
 
     /// Asserts that the element of the component at `path` has the attribute `name` with `value`. A flag without a
-    /// value, as `disabled`, has the empty value.
+    /// value, as `disabled`, has the empty value. Of a widget around a form control, as a drop-down's `<div>` around its
+    /// `<select>`, an attribute the element does not have is the control's (#1843), as `aria-invalid`.
     #[track_caller]
     pub fn assert_attribute(&self, path: &(impl NamedRef + ?Sized), name: &str, value: &str) -> &Self {
         let path = &self.named(path);
-        match self.shown(path).attribute(name) {
+        match self.attribute_of(path, name).as_deref() {
             Some(actual) if actual == value => {}
             Some(actual) => self.fail(format_args!(
                 "expected `{path}` to have {name}={value:?}, but it has {name}={actual:?}"
@@ -1200,11 +1201,12 @@ impl Tester {
         self
     }
 
-    /// Asserts that the element of the component at `path` has no attribute `name`.
+    /// Asserts that the element of the component at `path` has no attribute `name`, nor the form control a widget has
+    /// inside it (#1843).
     #[track_caller]
     pub fn assert_no_attribute(&self, path: &(impl NamedRef + ?Sized), name: &str) -> &Self {
         let path = &self.named(path);
-        if let Some(actual) = self.shown(path).attribute(name) {
+        if let Some(actual) = self.attribute_of(path, name) {
             self.fail(format_args!(
                 "expected `{path}` to have no {name}, but it has {name}={actual:?}"
             ));
@@ -1235,13 +1237,13 @@ impl Tester {
         self
     }
 
-    /// Asserts that the field at `path` is marked required (#1142): its element has `aria-required="true"` or
-    /// `required`.
+    /// Asserts that the field at `path` is marked required (#1142): its element, or the form control a widget has inside
+    /// it (#1843), has `aria-required="true"` or `required`.
     #[track_caller]
     pub fn assert_required(&self, path: &(impl NamedRef + ?Sized)) -> &Self {
         let path = &self.named(path);
-        let element = self.shown(path);
-        if element.attribute("required").is_none() && element.attribute("aria-required") != Some("true") {
+        let of = |name: &str| self.attribute_of(path, name);
+        if of("required").is_none() && of("aria-required").as_deref() != Some("true") {
             self.fail(format_args!(
                 "expected `{path}` to be required, but its element is not marked so"
             ));
@@ -1402,12 +1404,14 @@ impl Tester {
         self
     }
 
-    /// Asserts that the last step's Ajax answer moves the focus to the element of the component at `path` (#10).
+    /// Asserts that the last step's Ajax answer moves the focus to the element of the component at `path` (#10), or, of a
+    /// widget around a form control, to the control (#1843): the browser gives the focus to no `<div>`.
     #[track_caller]
     pub fn assert_focus(&self, path: &(impl NamedRef + ?Sized)) -> &Self {
         let path = &self.named(path);
         let focus = self.kept_page().focus.clone();
         let element = self.shown(path);
+        let element = self.control_at(path).unwrap_or(element);
         let id = element.attribute("id");
         if focus.is_none() || focus.as_deref() != id {
             self.fail(format_args!(
@@ -1636,6 +1640,26 @@ impl Tester {
                 self.components_told()
             )),
         }
+    }
+
+    /// The form control of the component at `path`: its element, or the one inside it with the component's path, as the
+    /// control a widget draws over (#64).
+    #[track_caller]
+    fn control_at(&self, path: &str) -> Option<Element> {
+        let is_control = |element: &Element| CONTROLS_OF_FORMS.contains(&element.name());
+        match self.find_preferring(path, is_control) {
+            Found::Element(element) => Some(element).filter(is_control),
+            Found::Placeholder | Found::Missing => None,
+        }
+    }
+
+    /// The attribute `name` of the element of the component at `path`, which the page must show, or else that of its
+    /// form control.
+    #[track_caller]
+    fn attribute_of(&self, path: &str, name: &str) -> Option<String> {
+        let element = self.shown(path);
+        let own = element.attribute(name).map(str::to_owned);
+        own.or_else(|| self.control_at(path)?.attribute(name).map(str::to_owned))
     }
 
     #[track_caller]

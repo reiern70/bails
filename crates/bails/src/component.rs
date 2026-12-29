@@ -229,8 +229,8 @@ pub trait Component<S>: Send + Sync {
         0
     }
 
-    /// The id a `bails:for` that names the component writes (#316), `id` being that of its element: `id` itself by
-    /// default; that of the control, for a component that draws one inside its element. Components that wrap another
+    /// The id a `bails:for` that names the component writes (#316), and that an Ajax answer which focuses it names
+    /// (#1843), `id` being that of its element: `id` itself by default; that of the control, for a component that draws one inside its element. Components that wrap another
     /// give what the wrapped one gives.
     fn control_id(&self, id: String) -> String {
         id

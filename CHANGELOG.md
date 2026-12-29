@@ -128,6 +128,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - `bails-test`: the tester loads the content of a lazy panel into its page (#1816), as Wicket's
   `AjaxLazyLoadPanelTester`: `load_lazy`, or `load_all_lazy` for all those of the page, `load_lazy_if_ready` and
   `load_lazy_within` for a panel with `ready_when`, and `assert_not_loaded`.
+- `focus` and `focus_path` give the focus to the control of a widget that draws around one, a `Dropdown`, a `DatePicker`,
+  an `Autocomplete` or a `Chips` (#1843): the element around it takes none, so it stayed where it was. In `bails-test`,
+  `assert_focus`, `assert_attribute` and `assert_required` find that control too. To do: `assert_no_attribute` fails now
+  for an attribute the control has.
 
 ## 0.2.0 (2026-12-26)
 
