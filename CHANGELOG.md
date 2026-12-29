@@ -54,6 +54,16 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   a layout, with examples (#1867); the error of `PageContext::text` for a text it does not find names it.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
+- **Bails Widgets**: a `Chart` draws a pie, `ChartKind::Pie`, with a legend of each part's value and share; `whole` says
+  that its values are whole numbers, so its axis has no halves, as that of a `Crud`'s counts now; and `show_values`
+  writes each value on its bar or point (#1885). To do: a `match` on `ChartKind` takes its new variant.
+- **Bails Widgets**: a `Tree` made `multiple` selects several nodes at once, with Ctrl and Shift or the keys, and
+  without JavaScript by its links; `TreeState::selection` has their keys (#1886).
+- **Bails Widgets**: a `Tree` or a `TreeGrid` of rows of a database takes a `LoadedTree` of a `TreeSource`, whose roots
+  and children are read `async`, for each request, those of closed branches never (#1887). A node of either kind is
+  named in the user's language: a source has the request's context, and a `TreeProvider` asks `current::request()`.
+- **Bails Widgets**: an `InfiniteList` made `upwards` shows the newest row last, as a chat or a log (#1888): it stays at
+  its end as rows come, or where the user scrolled to, and loads the earlier ones as its top comes into sight.
 - A text can be read in the language of somebody else than who sent the request, as an email in its reader's:
   `Texts::text_in(&language, key, &args)`, of `cx.texts()` in a handler, `current::request()`'s `texts()` in a service,
   and `app.texts()` in a task without a request (#1868).
@@ -89,6 +99,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - `bails:srcset` on an `<img>` or a `<source>`, and `bails:imagesrcset` on a `<link rel="preload" as="image">`, put the
   application's base path before each path of the list, as `bails:src` does before its one (#1815). A list a browser
   would not read whole does not compile.
+- `bails::format` writes a moment in a time zone, `DateTime::in_zone(moment, &zone)`, and `Arg::in_zone` gives it to a
+  text; and a month with its year, `Month`: «December 2026», «diciembre de 2026» (#1872).
 
 ## 0.2.0 (2026-12-26)
 
