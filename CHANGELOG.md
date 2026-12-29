@@ -38,6 +38,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   empty there. A form that refuses its input, and an event that takes a component away, run `init` once more.
 - In development, a page that shows no message left by `EventContext::message_on_next_page` logs a warning (#1865): it has
   no `FeedbackPanel` that takes it, as one with `Notifications` alone, and the message waited on without a word.
+- An Ajax answer leaves out a row of a list that is gone once the page's data is loaded for it (#1866), as when another
+  user deletes it right after the handler named it with `insert_inside` or `add_path`. The whole answer failed.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that

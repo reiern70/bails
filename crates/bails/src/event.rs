@@ -1292,6 +1292,8 @@ impl<'r> EventContext<'r> {
     /// - It is found wherever it is: of several that carry the handle, those nearest to the component whose event runs,
     ///   each of them when they are equally near.
     /// - A component within another one added renders with it, once.
+    /// - A row of a list that is gone when the answer loads the page's data, as another user deleted it after the
+    ///   handler named it, is left out (#1866), by [`insert_inside`](Self::insert_inside) too.
     /// - A component the handler hid renders as its placeholder, so a later update can show it again. One that is
     ///   not on the page, because a component around it is hidden, is left out.
     /// - The component must write an element of its own, which its update replaces: a [`ListView`](crate::ListView)
