@@ -91,6 +91,7 @@
 //! A page builds its components without a request, and records over a database hold its pool, which the application
 //! puts into the requests' extensions: [`InRequest`] stands for the provider or the records of each request.
 
+mod counts;
 mod crud;
 pub mod facet;
 pub mod filter;
@@ -106,6 +107,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Keyed, PageContext, Result};
 
+pub(crate) use counts::Counts;
 pub use crud::{Constraint, CrudProvider, IdOf, Identifiable, Reference, Refusal, Saved, Versioned, Written};
 pub use facet::{FacetAsked, FacetCount, Faceted};
 pub use filter::{Criterion, Filters, Searched};
@@ -119,6 +121,9 @@ pub use memory::{MemoryCrud, MemoryCrudBuilder};
 /// Each method reads for one request, with what the request brings in its [`PageContext`]: the database pool the
 /// application put into its extensions, the user in its session, its language. An error is answered as the
 /// request's: a page's, a resource's or an event's.
+///
+/// An event reads the rows before its handler and again after it. A provider that takes long to count them counts
+/// through [`PageContext::counted`], so an event that changes none, as a page turned, has them counted once.
 ///
 /// # Sort keys in an enum of the application's
 ///
